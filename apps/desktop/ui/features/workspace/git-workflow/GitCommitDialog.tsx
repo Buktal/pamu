@@ -639,7 +639,7 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
   );
 }
 
-// Renders the shared local Git Commit dialog managed by `ExecutionRootDeliveryHost`.
+// Renders the shared local Git Commit dialog mounted by `ExecutionRootDeliveryHost`.
 export function GitCommitDialog() {
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const status = useWorkspaceGitStore((state) => state.status);

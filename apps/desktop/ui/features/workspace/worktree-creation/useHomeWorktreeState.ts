@@ -1,6 +1,6 @@
 /**
- * React hook managing HomeView's per-draft Worktree selection, `pamu:start-thread-in-worktree`
- * external handoff consumption, and the new-Worktree creation progress & 3-way recovery lifecycle.
+ * React hook managing HomeView's per-draft Worktree selection, `useWorkbenchSyncStore`
+ * `pendingStartInWorktree` handoff consumption, and the new-Worktree creation progress & 3-way recovery lifecycle.
  */
 
 import type {
@@ -9,11 +9,7 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  consumePendingStartInWorktree,
-  subscribeStartThreadInWorktree,
-} from "@/features/workspace/worktreeShared";
-import type { ComposerRichDraftPayload } from "@/state";
+import { type ComposerRichDraftPayload, useWorkbenchSyncStore } from "@/state";
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
@@ -58,13 +54,17 @@ interface PendingPayloadSnapshot {
   references: WorkspaceReference[];
 }
 
-// Derives initial Home Worktree selection, honoring any buffered "start thread in worktree" handoff.
-function resolveInitialWorktreeSelection(
+// Peeks initial Home Worktree selection without mutating Zustand during render (StrictMode-safe).
+export function resolveInitialWorktreeSelection(
   workspaceId: string | null,
 ): HomeWorktreeSelection {
-  const handoffPath = consumePendingStartInWorktree(workspaceId);
-  if (handoffPath) {
-    return { enabled: true, mode: "existing", worktreePath: handoffPath };
+  const pending = useWorkbenchSyncStore.getState().pendingStartInWorktree;
+  if (workspaceId && pending && pending.workspaceId === workspaceId) {
+    return {
+      enabled: true,
+      mode: "existing",
+      worktreePath: pending.worktreePath,
+    };
   }
   return createDefaultHomeWorktreeSelection();
 }
@@ -123,7 +123,9 @@ function useHomeWorktreeSelectionSync(
   const prevWorkspaceIdRef = useRef<string | null>(activeWorkspaceId);
 
   useEffect(() => {
-    const handoffPath = consumePendingStartInWorktree(activeWorkspaceId);
+    const handoffPath = useWorkbenchSyncStore
+      .getState()
+      .consumePendingStartInWorktree(activeWorkspaceId);
     if (handoffPath) {
       setWorktreeSelection({
         enabled: true,
@@ -140,12 +142,15 @@ function useHomeWorktreeSelectionSync(
   }, [activeWorkspaceId, setWorktreeSelection]);
 
   useEffect(() => {
-    return subscribeStartThreadInWorktree((detail) => {
-      const consumed = consumePendingStartInWorktree(detail.workspaceId);
+    return useWorkbenchSyncStore.subscribe((state, prev) => {
+      const req = state.pendingStartInWorktree;
+      if (!req || req === prev.pendingStartInWorktree) return;
+      const consumed = state.consumePendingStartInWorktree(req.workspaceId);
+      prevWorkspaceIdRef.current = req.workspaceId;
       setWorktreeSelection({
         enabled: true,
         mode: "existing",
-        worktreePath: consumed ?? detail.worktreePath,
+        worktreePath: consumed ?? req.worktreePath,
       });
       setPendingCreation(null);
     });

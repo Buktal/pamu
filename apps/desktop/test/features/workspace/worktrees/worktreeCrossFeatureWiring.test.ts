@@ -1,13 +1,12 @@
 /**
- * Cross-feature integration tests verifying the live event wiring between
- * worktree entry points (TitleBar workspace popover & Home Worktree composer) and
+ * Cross-feature integration tests verifying the live `workbenchSyncStore` + `shellLifecycleCoordinator`
+ * wiring between worktree entry points (TitleBar workspace popover & Home Worktree composer) and
  * (`ManagedWorktreesDialog` store, shell modal predicate, and "New session here" handoff):
- * 1. TitleBar `dispatchOpenManageWorktrees` (`pamu:open-manage-worktrees`) opens
- *    `ManagedWorktreesDialog`, fetches live managed worktrees via `DesktopTransport`,
- *    and activates `isBlockingModalOpen()`.
- * 2. Dialog "New session here" (`dispatchStartThreadInWorktree` -> `pamu:start-thread-in-worktree`)
- *    switches navigation to Home for the target workspace and pre-selects Worktree ON +
- *    `mode: "existing"` for both already-mounted Home subscribers and freshly mounted Home views.
+ * 1. TitleBar `requestOpenManageWorktrees` opens `ManagedWorktreesDialog` via `shellLifecycleCoordinator`
+ *    and fetches live managed worktrees via `DesktopTransport`.
+ * 2. Dialog "New session here" (`requestStartThreadInWorktree`) switches navigation to Home for the
+ *    target workspace and pre-selects Worktree ON + `mode: "existing"` for both already-mounted Home
+ *    subscribers and freshly mounted Home views.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -15,26 +14,22 @@ import type {
   ManagedWorktreeInfo,
   ManagedWorktreeListResult,
 } from "@pamu/contracts";
-import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  resetAppStateForTests,
+  startShellLifecycleForTests,
+} from "#test/support/resetAppState";
 import { installTestTransports } from "#test/support/transportHarness";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import {
   buildThreadWorktreeStrategy,
-  consumePendingStartInWorktree,
-  dispatchOpenManageWorktrees as dispatchOpenFromTitleBar,
   type HomeWorktreeSelection,
-  OPEN_MANAGE_WORKTREES_EVENT,
-  START_THREAD_IN_WORKTREE_EVENT,
-  subscribeStartThreadInWorktree,
 } from "@/features/workspace/worktree-creation";
+import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage";
 import {
-  dispatchStartThreadInWorktree as dispatchStartFromManageDialog,
-  OPEN_MANAGE_WORKTREES_EVENT as MANAGE_OPEN_EVENT,
-  START_THREAD_IN_WORKTREE_EVENT as MANAGE_START_EVENT,
-  subscribeOpenManageWorktrees,
-  useManagedWorktreesDialogStore,
-} from "@/features/workspace/worktree-manage";
-import { isBlockingModalOpen, useNavigationStore } from "@/state";
+  isBlockingModalOpen,
+  useNavigationStore,
+  useWorkbenchSyncStore,
+} from "@/state";
 
 // Builds one deterministic ManagedWorktreeInfo fixture for cross-feature wiring assertions.
 function makeWorktree(
@@ -90,10 +85,7 @@ afterEach(() => {
 });
 
 describe("Cross-feature Worktree UI wiring", () => {
-  test("TitleBar 'Manage Worktrees...' event opens ManagedWorktreesDialog, loads live entries, and sets blocking modal state", async () => {
-    expect(OPEN_MANAGE_WORKTREES_EVENT).toBe(MANAGE_OPEN_EVENT);
-    expect(START_THREAD_IN_WORKTREE_EVENT).toBe(MANAGE_START_EVENT);
-
+  test("TitleBar 'Manage Worktrees...' request opens ManagedWorktreesDialog via shellLifecycleCoordinator and loads live entries", async () => {
     const wt = makeWorktree({ workspaceId: "ws-repo-1", bucket: "a1b2c3d4" });
     const listedWorkspaceIds: string[] = [];
 
@@ -106,16 +98,14 @@ describe("Cross-feature Worktree UI wiring", () => {
       },
     });
 
-    const disposeDialogListener = subscribeOpenManageWorktrees((wsId) => {
-      void useManagedWorktreesDialogStore.getState().openDialog(wsId);
-    });
+    const disposeLifecycle = startShellLifecycleForTests();
 
     try {
       expect(useManagedWorktreesDialogStore.getState().open).toBe(false);
       expect(isBlockingModalOpen()).toBe(false);
 
-      // Dispatch from the TitleBar popover seam.
-      dispatchOpenFromTitleBar("ws-repo-1");
+      // Request from the TitleBar popover seam through workbenchSyncStore.
+      useWorkbenchSyncStore.getState().requestOpenManageWorktrees("ws-repo-1");
       await Promise.resolve();
       await Promise.resolve();
 
@@ -124,30 +114,37 @@ describe("Cross-feature Worktree UI wiring", () => {
       expect(state.workspaceId).toBe("ws-repo-1");
       expect(listedWorkspaceIds).toEqual(["ws-repo-1"]);
       expect(state.list?.worktrees.map((item) => item.path)).toEqual([wt.path]);
+      expect(useWorkbenchSyncStore.getState().pendingOpenManageWorktrees).toBe(
+        null,
+      );
       expect(isBlockingModalOpen()).toBe(false);
 
       // Closing dialog resets open flag cleanly.
       state.closeDialog();
       expect(useManagedWorktreesDialogStore.getState().open).toBe(false);
     } finally {
-      disposeDialogListener();
+      disposeLifecycle();
     }
   });
 
-  test("Dialog 'New session here' event switches Thread view to Home with Worktree ON and existing mode pre-selected", () => {
+  test("Dialog 'New session here' request switches Thread view to Home with Worktree ON and existing mode pre-selected", () => {
     const targetPath = "/data/worktrees/deadbeef/pamu";
     useNavigationStore.getState().selectThread("thread-old", "ws-other");
     expect(useNavigationStore.getState().activeThreadId).toBe("thread-old");
 
-    // 1. Navigating from Thread view (HomeView not yet mounted): event switches to Home and buffers handoff.
-    dispatchStartFromManageDialog("ws-repo-1", targetPath);
+    // 1. Navigating from Thread view (HomeView not yet mounted): request switches to Home and buffers handoff.
+    useWorkbenchSyncStore
+      .getState()
+      .requestStartThreadInWorktree("ws-repo-1", targetPath);
 
     expect(useNavigationStore.getState().activeView).toBe("home");
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-repo-1");
     expect(useNavigationStore.getState().activeThreadId).toBeNull();
 
     // HomeView mount consumes the buffered handoff and initializes Worktree ON + existing mode.
-    const consumedOnMount = consumePendingStartInWorktree("ws-repo-1");
+    const consumedOnMount = useWorkbenchSyncStore
+      .getState()
+      .consumePendingStartInWorktree("ws-repo-1");
     expect(consumedOnMount).toBe(targetPath);
     const initialSelection: HomeWorktreeSelection = consumedOnMount
       ? { enabled: true, mode: "existing", worktreePath: consumedOnMount }
@@ -162,21 +159,32 @@ describe("Cross-feature Worktree UI wiring", () => {
       worktreePath: targetPath,
     });
     // Buffer is consumed exactly once so subsequent fresh Home drafts reset to disabled.
-    expect(consumePendingStartInWorktree("ws-repo-1")).toBeNull();
+    expect(
+      useWorkbenchSyncStore
+        .getState()
+        .consumePendingStartInWorktree("ws-repo-1"),
+    ).toBeNull();
 
-    // 2. While HomeView is already mounted: live subscriber receives the handoff immediately.
+    // 2. While HomeView is already mounted: live store subscriber receives the handoff immediately.
     const liveSelections: HomeWorktreeSelection[] = [];
-    const unsub = subscribeStartThreadInWorktree((detail) => {
-      const consumed = consumePendingStartInWorktree(detail.workspaceId);
+    const unsub = useWorkbenchSyncStore.subscribe((next, prev) => {
+      const pending = next.pendingStartInWorktree;
+      if (!pending || pending === prev.pendingStartInWorktree) return;
+      const consumed = useWorkbenchSyncStore
+        .getState()
+        .consumePendingStartInWorktree(pending.workspaceId);
+      if (!consumed) return;
       liveSelections.push({
         enabled: true,
         mode: "existing",
-        worktreePath: consumed ?? detail.worktreePath,
+        worktreePath: consumed,
       });
     });
     try {
       const secondPath = "/data/worktrees/feedface/pamu";
-      dispatchStartFromManageDialog("ws-repo-1", secondPath);
+      useWorkbenchSyncStore
+        .getState()
+        .requestStartThreadInWorktree("ws-repo-1", secondPath);
       expect(liveSelections).toEqual([
         {
           enabled: true,

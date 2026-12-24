@@ -14,13 +14,7 @@ import type {
 } from "@pamu/contracts";
 import { executeHomeNewWorktreeSubmission } from "@/features/shell/home/useHomeSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
-import {
-  consumePendingStartInWorktree,
-  dispatchOpenManageWorktrees,
-  dispatchStartThreadInWorktree,
-  OPEN_MANAGE_WORKTREES_EVENT,
-  START_THREAD_IN_WORKTREE_EVENT,
-} from "@/features/workspace/worktree-creation";
+import { resolveInitialWorktreeSelection } from "@/features/workspace/worktree-creation/useHomeWorktreeState";
 import {
   applyCreationProgressRecord,
   buildThreadWorktreeStrategy,
@@ -33,6 +27,7 @@ import {
   type PendingWorktreeCreationState,
   validateWorktreeCustomBranchName,
 } from "@/features/workspace/worktree-creation/worktreeCreationModel";
+import { useWorkbenchSyncStore } from "@/state";
 
 // Builds a minimal Workspace fixture for eligibility checks.
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -333,46 +328,68 @@ describe("worktreeCreationModel", () => {
   });
 });
 
-describe("worktreeEvents", () => {
-  test("dispatches pamu:open-manage-worktrees with workspaceId detail", () => {
-    const received: Array<string | null> = [];
-    const listener = (event: Event) => {
-      received.push(
-        (event as CustomEvent<{ workspaceId?: string }>).detail?.workspaceId ??
-          null,
-      );
-    };
-    globalThis.addEventListener(OPEN_MANAGE_WORKTREES_EVENT, listener);
-    try {
-      dispatchOpenManageWorktrees("ws-42");
-      expect(received).toEqual(["ws-42"]);
-    } finally {
-      globalThis.removeEventListener(OPEN_MANAGE_WORKTREES_EVENT, listener);
+describe("worktree handoffs in workbenchSyncStore", () => {
+  test("buffers and consumes pendingOpenManageWorktrees once", () => {
+    const sync = useWorkbenchSyncStore.getState();
+    sync.reset();
+    sync.requestOpenManageWorktrees("ws-42");
+    const pendingOpen =
+      useWorkbenchSyncStore.getState().pendingOpenManageWorktrees;
+    expect(pendingOpen?.workspaceId).toBe("ws-42");
+    if (!pendingOpen) {
+      throw new Error("Expected pendingOpenManageWorktrees to be queued");
     }
+    // A stale sequence must not clear a newer request.
+    sync.consumePendingOpenManageWorktrees(pendingOpen.seq - 1);
+    expect(
+      useWorkbenchSyncStore.getState().pendingOpenManageWorktrees?.seq,
+    ).toBe(pendingOpen.seq);
+    sync.consumePendingOpenManageWorktrees(pendingOpen.seq);
+    expect(
+      useWorkbenchSyncStore.getState().pendingOpenManageWorktrees,
+    ).toBeNull();
   });
 
-  test("buffers and consumes pamu:start-thread-in-worktree handoff for target workspace", () => {
-    globalThis.dispatchEvent(
-      new CustomEvent(START_THREAD_IN_WORKTREE_EVENT, {
-        detail: {
-          workspaceId: "ws-1",
-          worktreePath: "/data/worktrees/a1b2c3d4/pamu",
-        },
-      }),
-    );
+  test("buffers and consumes pendingStartInWorktree handoff for target workspace", () => {
+    const sync = useWorkbenchSyncStore.getState();
+    sync.reset();
+    sync.requestStartThreadInWorktree("ws-1", "/data/worktrees/a1b2c3d4/pamu");
 
     // Non-matching workspace leaves the handoff queued.
-    expect(consumePendingStartInWorktree("ws-other")).toBeNull();
+    expect(sync.consumePendingStartInWorktree("ws-other")).toBeNull();
     // Matching workspace consumes it once.
-    expect(consumePendingStartInWorktree("ws-1")).toBe(
+    expect(sync.consumePendingStartInWorktree("ws-1")).toBe(
       "/data/worktrees/a1b2c3d4/pamu",
     );
-    expect(consumePendingStartInWorktree("ws-1")).toBeNull();
+    expect(sync.consumePendingStartInWorktree("ws-1")).toBeNull();
 
-    // Helper dispatch also queues the handoff cleanly.
-    dispatchStartThreadInWorktree("ws-2", "/data/worktrees/bbbbbbbb/repo");
-    expect(consumePendingStartInWorktree("ws-2")).toBe(
+    // Subsequent handoff overwrites and consumes cleanly.
+    sync.requestStartThreadInWorktree("ws-2", "/data/worktrees/bbbbbbbb/repo");
+    expect(sync.consumePendingStartInWorktree("ws-2")).toBe(
       "/data/worktrees/bbbbbbbb/repo",
+    );
+  });
+
+  test("resolveInitialWorktreeSelection peeks without clearing pending handoff under StrictMode", () => {
+    const sync = useWorkbenchSyncStore.getState();
+    sync.reset();
+    sync.requestStartThreadInWorktree("ws-strict", "/data/worktrees/1234/repo");
+
+    expect(resolveInitialWorktreeSelection("ws-strict")).toEqual({
+      enabled: true,
+      mode: "existing",
+      worktreePath: "/data/worktrees/1234/repo",
+    });
+    expect(resolveInitialWorktreeSelection("ws-strict")).toEqual({
+      enabled: true,
+      mode: "existing",
+      worktreePath: "/data/worktrees/1234/repo",
+    });
+    expect(
+      useWorkbenchSyncStore.getState().pendingStartInWorktree?.worktreePath,
+    ).toBe("/data/worktrees/1234/repo");
+    expect(sync.consumePendingStartInWorktree("ws-strict")).toBe(
+      "/data/worktrees/1234/repo",
     );
   });
 

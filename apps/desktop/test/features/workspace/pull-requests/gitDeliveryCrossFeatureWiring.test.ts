@@ -48,6 +48,7 @@ import {
   retryCommitPushAndRefreshPullRequest,
   submitCommitAndPushAndRefreshPullRequest,
   submitPushAndRefreshPullRequest,
+  subscribeExecutionRootDeliverySync,
   syncDeliveryFromGitSnapshot,
 } from "@/features/workspace/delivery";
 import {
@@ -1017,5 +1018,73 @@ describe("Git remote delivery cross-feature wiring", () => {
     expect(zhHtml).toContain('data-testid="exit-git-deliveries-section"');
     expect(zhHtml).toContain("推送中");
     expect(zhHtml).toContain("创建 PR 中");
+  });
+
+  test("subscribeExecutionRootDeliverySync propagates git and activeThreadId updates synchronously with zero render lag and cleans up on dispose", async () => {
+    installTestTransports({
+      agent: {
+        getBranchPullRequestStatus:
+          async (): Promise<BranchPullRequestStatus> => ({
+            available: true,
+            unavailableReason: null,
+            message: null,
+            forgeKind: "github",
+            host: "github.com",
+            repositoryKey: "Buktal/pamu",
+            currentBranch: "feat/sync-check",
+            pullRequest: null,
+            compareUrl: null,
+            fromCache: false,
+            retryAfterMs: null,
+          }),
+        listThreadPullRequests: async () => [],
+      },
+    });
+
+    const dispose = subscribeExecutionRootDeliverySync();
+    try {
+      const status = makeGitStatus({
+        branch: "feat/sync-check",
+        aheadCount: 2,
+      });
+      const rootKey = `${WORKSPACE_ID}::${WORKSPACE_PATH}`;
+      workspaceGitStore.setState({
+        workspaceId: WORKSPACE_ID,
+        worktreePath: null,
+        rootKey,
+        revision: 7,
+        status,
+      });
+
+      // Synchronous propagation with no awaited render or microtask.
+      expect(gitWorkflowStore.getState().rootKey).toBe(rootKey);
+      expect(gitWorkflowStore.getState().workspaceId).toBe(WORKSPACE_ID);
+      expect(gitWorkflowStore.getState().syncedBranch).toBe("feat/sync-check");
+      expect(gitWorkflowStore.getState().syncedRevision).toBe(7);
+      expect(pullRequestStore.getState().activeRootKey).toBe(rootKey);
+      expect(pullRequestStore.getState().activeBranch).toBe("feat/sync-check");
+
+      useNavigationStore
+        .getState()
+        .selectThread(THREAD_AUTHOR_ID, WORKSPACE_ID);
+      expect(pullRequestStore.getState().activeThreadId).toBe(THREAD_AUTHOR_ID);
+
+      // Disposing stops all subsequent sync updates.
+      dispose();
+      dispose();
+
+      workspaceGitStore.setState({
+        revision: 99,
+        status: makeGitStatus({ branch: "feat/after-dispose", aheadCount: 0 }),
+      });
+      useNavigationStore.getState().selectThread(THREAD_PEER_ID, WORKSPACE_ID);
+
+      expect(gitWorkflowStore.getState().syncedRevision).toBe(7);
+      expect(gitWorkflowStore.getState().syncedBranch).toBe("feat/sync-check");
+      expect(pullRequestStore.getState().activeBranch).toBe("feat/sync-check");
+      expect(pullRequestStore.getState().activeThreadId).toBe(THREAD_AUTHOR_ID);
+    } finally {
+      dispose();
+    }
   });
 });

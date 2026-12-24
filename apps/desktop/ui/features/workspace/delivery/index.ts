@@ -12,6 +12,7 @@ export {
   retryCommitPushAndRefreshPullRequest,
   submitCommitAndPushAndRefreshPullRequest,
   submitPushAndRefreshPullRequest,
+  subscribeExecutionRootDeliverySync,
   syncDeliveryFromGitSnapshot,
   useActiveBranchPullRequest,
 } from "./executionRootDelivery";
