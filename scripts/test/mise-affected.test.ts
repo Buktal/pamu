@@ -60,6 +60,25 @@ function parseAffectedTaskNames(raw: string): Set<string> {
   return names;
 }
 
+// Builds an isolated subprocess environment so outer CI runner variables (e.g. `GITHUB_SHA`) never override fixture repos.
+function buildIsolatedFixtureEnv(root: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined) continue;
+    if (
+      key === "CI" ||
+      key.startsWith("GITHUB_") ||
+      key.startsWith("GIT_") ||
+      key.startsWith("MISE_AFFECTED_")
+    ) {
+      continue;
+    }
+    env[key] = value;
+  }
+  env.MISE_TRUSTED_CONFIG_PATHS = root;
+  return env;
+}
+
 // Queries `mise run --affected --affected-json --tag affected` for the fixture repo.
 function queryAffected(root: string, extraArgs: string[] = []): Set<string> {
   const proc = Bun.spawnSync(
@@ -74,7 +93,12 @@ function queryAffected(root: string, extraArgs: string[] = []): Set<string> {
       "affected",
       ...extraArgs,
     ],
-    { cwd: root, stdout: "pipe", stderr: "pipe" },
+    {
+      cwd: root,
+      env: buildIsolatedFixtureEnv(root),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
   );
   if (proc.exitCode !== 0) {
     throw new Error(
