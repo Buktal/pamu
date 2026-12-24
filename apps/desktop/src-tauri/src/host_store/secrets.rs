@@ -20,7 +20,7 @@ use std::{
 
 use chacha20poly1305::{
     Key, XChaCha20Poly1305, XNonce,
-    aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
+    aead::{Aead, Generate, KeyInit, Payload},
 };
 use pamu_agent_runtime::{
     CommandFailureCode,
@@ -218,6 +218,7 @@ impl OsKeyringMasterKeyProvider {
             keyring::Error::Invalid(_, _) => "invalid",
             keyring::Error::Ambiguous(_) => "ambiguous",
             keyring::Error::NoEntry => "no_entry",
+            keyring::Error::NoDefaultStore => "no_default_store",
             _ => "other",
         };
         let error_id = diagnostics::failure(stage::STORAGE, summary);
@@ -467,7 +468,7 @@ impl InstanceSecretStore {
             let loaded = match self.key_provider.load_key()? {
                 Some(existing) => Zeroizing::new(existing),
                 None => {
-                    let generated = XChaCha20Poly1305::generate_key(&mut OsRng);
+                    let generated = Key::generate();
                     let mut raw = Zeroizing::new([0u8; 32]);
                     raw.copy_from_slice(generated.as_slice());
                     self.key_provider.store_key(&raw)?;
@@ -545,12 +546,13 @@ impl InstanceSecretStore {
         }
         let nonce_start = VAULT_HEADER.len();
         let ciphertext_start = nonce_start + NONCE_BYTES;
-        let nonce = XNonce::from_slice(&bytes[nonce_start..ciphertext_start]);
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
+        let nonce = XNonce::try_from(&bytes[nonce_start..ciphertext_start])
+            .map_err(|_| SecretStoreError::DecryptionFailed)?;
+        let cipher = XChaCha20Poly1305::new(key.into());
         let plaintext = Zeroizing::new(
             cipher
                 .decrypt(
-                    nonce,
+                    &nonce,
                     Payload {
                         msg: &bytes[ciphertext_start..],
                         aad: VAULT_HEADER,
@@ -573,8 +575,8 @@ impl InstanceSecretStore {
         vault: &SecretVaultPayload,
     ) -> Result<(), SecretStoreError> {
         let payload = Zeroizing::new(serde_json::to_vec(vault).map_err(|_| SecretStoreError::Io)?);
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
+        let nonce = XNonce::generate();
+        let cipher = XChaCha20Poly1305::new(key.into());
         let ciphertext = cipher
             .encrypt(
                 &nonce,

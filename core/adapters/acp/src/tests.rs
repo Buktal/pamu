@@ -406,7 +406,9 @@ mod policy {
 
     #[test]
     fn acp_usage_normalization_and_rate_limit_error_extraction() {
-        use agent_client_protocol::v1::schema::{Cost, SessionUpdate, Usage, UsageUpdate};
+        use agent_client_protocol::v1::schema::{
+            Cost, SessionUpdate, TokenUsage, Usage, UsageUpdate,
+        };
         use serde_json::json;
         use uuid::Uuid;
 
@@ -424,21 +426,26 @@ mod policy {
         ));
         assert_eq!(turn.observed_cumulative_cost_usd, Some(0.045));
 
-        // `Usage::new(total_tokens, input_tokens, output_tokens)`
-        let acp_usage = Usage::new(1_300, 1_000, 300)
+        let acp_usage = Usage::new(1_300)
+            .input_tokens(1_000)
+            .output_tokens(300)
             .cached_read_tokens(400)
             .thought_tokens(100);
-        let report = crate::events::normalize_acp_prompt_usage(
-            Some(&acp_usage),
-            Some("gemini-2.5-pro".into()),
-            Some(0.045),
-        )
-        .expect("normalized acp usage");
+        let token_events = crate::events::translate_update(
+            &mut turn,
+            SessionUpdate::TokenUsage(TokenUsage::new(acp_usage).model("gemini-2.5-pro")),
+        );
+        assert!(token_events.is_empty());
+        let report = turn
+            .observed_token_usage
+            .into_report(None, Some(0.045))
+            .expect("normalized acp usage");
         // Overlapping cache_read (400) subtracted from input (1000 -> 600), thought (100) from output (300 -> 200).
         assert_eq!(report.input_tokens, 600);
         assert_eq!(report.cache_read_tokens, 400);
         assert_eq!(report.output_tokens, 200);
         assert_eq!(report.reasoning_tokens, 100);
+        assert_eq!(report.model_id.as_deref(), Some("gemini-2.5-pro"));
         assert_eq!(report.provider_reported_cost_usd, Some(0.045));
 
         let err = agent_client_protocol::Error::new(-32001, "429 Rate limit exceeded")

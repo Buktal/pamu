@@ -11,7 +11,8 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AgentCapabilities, AuthMethod, AuthMethodId, AuthenticateRequest, ClientCapabilities,
-        ElicitationCapabilities, ElicitationFormCapabilities, InitializeRequest,
+        ClientSessionCapabilities, ElicitationCapabilities, ElicitationFormCapabilities,
+        InitializeRequest, TokenUsageCapabilities,
     },
 };
 
@@ -442,6 +443,7 @@ pub fn build_initialize_request() -> InitializeRequest {
     meta.insert("terminal-auth".into(), serde_json::Value::Bool(true));
     let client_caps = ClientCapabilities::default()
         .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()))
+        .session(ClientSessionCapabilities::new().token_usage(TokenUsageCapabilities::new()))
         .meta(meta);
     InitializeRequest::new(ProtocolVersion::V1).client_capabilities(client_caps)
 }
