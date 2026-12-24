@@ -204,13 +204,9 @@ pub trait MasterKeyProvider: Send + Sync {
 struct OsKeyringMasterKeyProvider;
 
 impl OsKeyringMasterKeyProvider {
-    /// Logs a controlled diagnostic summary for an OS keyring failure without exposing secret material.
-    fn log_keyring_error(
-        operation: &'static str,
-        summary: &'static str,
-        err: &keyring::Error,
-    ) -> SecretStoreError {
-        let kind = match err {
+    /// Classifies a `keyring::Error` into a stable diagnostic kind tag without secret or host payloads.
+    fn classify_keyring_error(err: &keyring::Error) -> &'static str {
+        match err {
             keyring::Error::NoStorageAccess(_) => "no_storage_access",
             keyring::Error::PlatformFailure(_) => "platform_failure",
             keyring::Error::BadEncoding(_) => "bad_encoding",
@@ -220,6 +216,21 @@ impl OsKeyringMasterKeyProvider {
             keyring::Error::NoEntry => "no_entry",
             keyring::Error::NoDefaultStore => "no_default_store",
             _ => "other",
+        }
+    }
+
+    /// Logs a controlled diagnostic summary for an OS keyring failure without exposing secret material.
+    fn log_keyring_error(
+        operation: &'static str,
+        summary: &'static str,
+        err: &keyring::Error,
+    ) -> SecretStoreError {
+        let kind = match err {
+            keyring::Error::NoDefaultStore => match keyring::Entry::store_status() {
+                Err(init_err) => Self::classify_keyring_error(init_err),
+                Ok(()) => "no_default_store",
+            },
+            other => Self::classify_keyring_error(other),
         };
         let error_id = diagnostics::failure(stage::STORAGE, summary);
         let error_id_text = error_id.to_string();

@@ -47,7 +47,7 @@ pub fn discover_primary_binary_in(
     extra_dirs: &[PathBuf],
 ) -> AgentDiscoveryResult {
     if let Some(explicit) = process::sanitize_configured_path(configured_binary)
-        && let Some(found) = process::find_executable_path(&explicit)
+        && let Some(found) = process::find_executable_in_path(&explicit)
     {
         return build_result(&found);
     }

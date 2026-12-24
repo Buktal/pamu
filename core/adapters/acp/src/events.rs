@@ -219,6 +219,8 @@ pub(super) fn translate_update(turn: &mut Turn, update: SessionUpdate) -> Vec<Pr
 }
 
 /// Splits an ACP `Usage` payload into non-overlapping `(input, output, cache_read, cache_write, reasoning)`.
+/// Per the ACP schema contract, `cachedReadTokens` and `cachedWriteTokens` are subsets of `inputTokens`,
+/// and `thoughtTokens` is a subset of `outputTokens`.
 fn split_non_overlapping_usage(
     u: &agent_client_protocol::v1::schema::Usage,
 ) -> (u64, u64, u64, u64, u64) {
@@ -227,23 +229,10 @@ fn split_non_overlapping_usage(
     let thought = u.thought_tokens.unwrap_or(0);
     let raw_input = u.input_tokens.unwrap_or(0);
     let raw_output = u.output_tokens.unwrap_or(0);
-    let raw_sum = raw_input
-        .saturating_add(raw_output)
-        .saturating_add(cache_read)
-        .saturating_add(cache_write)
-        .saturating_add(thought);
-    // ACP `inputTokens` includes cached input and `outputTokens` includes thought tokens;
-    // subtract overlapping cache/thought buckets when raw totals exceed `total_tokens`.
-    let (input, output) = if u.total_tokens > 0 && raw_sum > u.total_tokens {
-        (
-            raw_input
-                .saturating_sub(cache_read)
-                .saturating_sub(cache_write),
-            raw_output.saturating_sub(thought),
-        )
-    } else {
-        (raw_input, raw_output)
-    };
+    let input = raw_input
+        .saturating_sub(cache_read)
+        .saturating_sub(cache_write);
+    let output = raw_output.saturating_sub(thought);
     (input, output, cache_read, cache_write, thought)
 }
 

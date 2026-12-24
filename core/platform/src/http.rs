@@ -257,11 +257,11 @@ pub enum BoundedHttpError {
     #[error("HTTP request timed out")]
     Timeout,
     #[error("HTTP request failed: {0}")]
-    Request(reqwest::Error),
+    Request(#[source] reqwest::Error),
     #[error("HTTP status {0}")]
     HttpStatus(u16),
     #[error("HTTP response stream failed: {0}")]
-    Stream(reqwest::Error),
+    Stream(#[source] reqwest::Error),
     #[error("HTTP response exceeded {max_bytes}-byte limit")]
     TooLarge {
         declared: Option<u64>,

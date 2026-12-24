@@ -92,7 +92,7 @@ tokio-util = { version = "0.7", features = ["codec", "rt"] }
 toml = "1.2"
 url = "2.5"
 uuid = { version = "1", features = ["v4", "v5"] }
-vte = "0.15"
+vte = { version = "0.15", default-features = false }
 which = "8"
 windows-sys = "0.61.2"
 yaml-rust2 = "0.13"

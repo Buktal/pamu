@@ -102,12 +102,7 @@ pub fn sanitize_configured_path(raw: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// Resolves an executable command name or explicit path on the local host (`PATH` / `PATHEXT` via `which`).
-pub fn find_executable_in_path(candidate: &str) -> Option<PathBuf> {
-    which::which(candidate).ok()
-}
-
-/// Resolves an explicit executable `Path` on the local host via `which`.
-pub fn find_executable_path(candidate: &Path) -> Option<PathBuf> {
+pub fn find_executable_in_path(candidate: impl AsRef<OsStr>) -> Option<PathBuf> {
     which::which(candidate).ok()
 }
 

@@ -36,7 +36,16 @@ impl StderrRingBuffer {
             return;
         }
         let mut collector = AnsiStripCollector(String::with_capacity(chunk.len()));
-        self.parser.advance(&mut collector, chunk);
+        for segment in chunk.split_inclusive(|&byte| byte == b'\n') {
+            let before_len = collector.0.len();
+            self.parser.advance(&mut collector, segment);
+            // If an unterminated escape sequence (e.g. OSC/DCS without BEL/ST) swallowed a newline,
+            // reset the parser so subsequent diagnostic stderr lines are not lost.
+            if segment.ends_with(b"\n") && !collector.0[before_len..].ends_with('\n') {
+                self.parser = vte::Parser::new();
+                collector.0.push('\n');
+            }
+        }
         if collector.0.is_empty() {
             return;
         }

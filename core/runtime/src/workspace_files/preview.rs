@@ -243,12 +243,13 @@ fn raster_image_mime_type(ext: &str) -> Option<&'static str> {
     }
 }
 
-/// Detects optional MIME hints for binary files via `infer` magic bytes, falling back to `mime_guess`.
+/// Detects optional MIME hints for binary files via `infer` magic bytes, falling back to non-text `mime_guess`.
 fn binary_hint_mime_type(bytes: &[u8], ext: Option<&str>) -> Option<String> {
     infer::get(bytes)
         .map(|kind| kind.mime_type().to_string())
         .or_else(|| {
             ext.and_then(|value| mime_guess::from_ext(value).first_raw())
+                .filter(|mime| !mime.starts_with("text/"))
                 .map(str::to_string)
         })
 }

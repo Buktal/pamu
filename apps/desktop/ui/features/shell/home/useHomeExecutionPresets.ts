@@ -372,12 +372,14 @@ function useSyncPersistedWorkspaceOverrides(params: {
     setModelOverrides,
     setPermissionOverrides,
   } = params;
-  const prevByWorkspaceRef = useRef<
-    LRUCache<string, PersistedWorkspaceDefaultsTuple>
-  >(createPersistedWorkspaceDefaultsCache());
+  const prevByWorkspaceRef = useRef<LRUCache<
+    string,
+    PersistedWorkspaceDefaultsTuple
+  > | null>(null);
 
   useEffect(() => {
     if (!activeWorkspace) return;
+    prevByWorkspaceRef.current ??= createPersistedWorkspaceDefaultsCache();
     const nextTuple: PersistedWorkspaceDefaultsTuple = {
       workspaceId: activeWorkspace.id,
       defaultInstanceId: activeWorkspace.defaultInstanceId ?? null,

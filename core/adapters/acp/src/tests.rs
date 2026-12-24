@@ -448,6 +448,21 @@ mod policy {
         assert_eq!(report.model_id.as_deref(), Some("gemini-2.5-pro"));
         assert_eq!(report.provider_reported_cost_usd, Some(0.045));
 
+        // Partial payload omitting `output_tokens` must still subtract cached subsets from `input_tokens`.
+        let mut partial_turn = crate::events::Turn::new(Uuid::new_v4());
+        let partial_usage = Usage::new(1_000).input_tokens(700).cached_read_tokens(200);
+        crate::events::translate_update(
+            &mut partial_turn,
+            SessionUpdate::TokenUsage(TokenUsage::new(partial_usage)),
+        );
+        let partial_report = partial_turn
+            .observed_token_usage
+            .into_report(None, None)
+            .expect("partial acp usage");
+        assert_eq!(partial_report.input_tokens, 500);
+        assert_eq!(partial_report.cache_read_tokens, 200);
+        assert_eq!(partial_report.output_tokens, 0);
+
         let err = agent_client_protocol::Error::new(-32001, "429 Rate limit exceeded")
             .data(json!({ "httpStatusCode": 429, "retryAfterMs": 25_000 }));
         let failure = crate::events::classify_acp_provider_failure(&err);

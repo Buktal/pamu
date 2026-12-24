@@ -1004,7 +1004,8 @@ setTimeout(() => process.exit(0), 15000);
         );
     }
 
-    /// Verifies `StderrRingBuffer` preserves stateful UTF-8 and ANSI parsing across pipe chunk boundaries.
+    /// Verifies `StderrRingBuffer` preserves stateful UTF-8 and ANSI parsing across pipe chunk boundaries
+    /// and recovers cleanly from unterminated OSC sequences across newlines.
     #[test]
     fn stderr_ring_buffer_handles_split_utf8_and_ansi_across_chunks() {
         use crate::extensions::StderrRingBuffer;
@@ -1017,11 +1018,13 @@ setTimeout(() => process.exit(0), 15000);
         ring.push_bytes(b"\x1b[3");
         ring.push_bytes(b"1merr:\xe4\xb8");
         ring.push_bytes(b"\xad\x1b[0m ok\n");
+        // An unterminated OSC sequence must not swallow subsequent diagnostic lines.
+        ring.push_bytes(b"\x1b]0;unterminated-title\nnext line survives\n");
 
         let rendered = ring
             .render_redacted(&[], &resolver)
             .expect("stderr tail must retain decoded text");
-        assert_eq!(rendered, "err:中 ok");
+        assert_eq!(rendered, "err:中 ok\n\nnext line survives");
         assert!(!ring.was_truncated());
     }
 }
