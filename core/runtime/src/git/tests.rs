@@ -1825,4 +1825,36 @@ mod remote_push_tests {
             crate::git::cli::ManagedWaitOutcome::Cancelled
         ));
     }
+
+    /// Verifies `drain_push_streams_bounded` aborts hung stdout/stderr readers within the timeout
+    /// so inherited hook FDs on a completed push never stall indefinitely.
+    #[tokio::test]
+    async fn drain_push_streams_bounded_aborts_hung_streams_within_timeout() {
+        use std::time::{Duration, Instant};
+        use tokio_util::task::AbortOnDropHandle;
+
+        let hung_stdout = AbortOnDropHandle::new(tokio::spawn(async {
+            std::future::pending::<crate::git::remote_push::BoundedStreamResult>().await
+        }));
+        let fast_stderr = AbortOnDropHandle::new(tokio::spawn(async {
+            crate::git::remote_push::BoundedStreamResult {
+                text: "done".into(),
+                truncated: false,
+            }
+        }));
+
+        let started = Instant::now();
+        let (out, err) = crate::git::remote_push::drain_push_streams_bounded(
+            hung_stdout,
+            fast_stderr,
+            Duration::from_millis(80),
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "hung push pipe must abort within bounded drain timeout"
+        );
+        assert!(out.text.is_empty());
+        assert!(err.text.is_empty());
+    }
 }

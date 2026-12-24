@@ -697,4 +697,44 @@ mod sessions {
             other => panic!("expected Protocol error, got {other:?}"),
         }
     }
+
+    /// Verifies `run_bridge_json_command_with_timeout` times out and terminates the child tree
+    /// when a stalled subprocess never drains stdin past the OS pipe buffer.
+    #[tokio::test]
+    async fn bridge_rpc_times_out_when_child_never_reads_stdin() {
+        use std::time::{Duration, Instant};
+
+        use pamu_provider_api::NativeSessionOpError;
+
+        let node = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        )
+        .expect("node executable must be available for bridge_rpc stdin timeout test");
+
+        let mut stalled_cmd = pamu_platform::process::command(&node);
+        stalled_cmd.args(["-e", "setTimeout(() => {}, 15000);"]);
+        // Payload larger than typical 64 KiB OS pipe buffer so `stdin.write_all` blocks without a reader.
+        let large_payload = serde_json::json!({ "blob": "a".repeat(256 * 1024) });
+        let started = Instant::now();
+        let err = crate::sessions::run_bridge_json_command_with_timeout(
+            stalled_cmd,
+            Some(&large_payload),
+            Duration::from_millis(150),
+            "claude bridge stdin timed out",
+            &[],
+        )
+        .await
+        .expect_err("stalled stdin write must time out");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "stalled stdin write took {:?}, expected bounded timeout",
+            started.elapsed()
+        );
+        assert!(
+            matches!(err, NativeSessionOpError::Timeout(ref msg) if msg.contains("claude bridge stdin timed out")),
+            "expected Timeout error, got {err:?}"
+        );
+    }
 }

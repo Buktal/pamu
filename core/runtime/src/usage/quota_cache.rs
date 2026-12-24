@@ -15,6 +15,7 @@ use std::{
 use lru::LruCache;
 use pamu_provider_api::{MAX_PROVIDER_INSTANCES, QUOTA_WINDOWS_MAX_SLOTS};
 use tokio::sync::broadcast;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::usage::{QuotaWindowSlot, RuntimeQuotaUpdatedEvent};
 
@@ -42,6 +43,9 @@ pub(super) struct QuotaWindowTracker {
     pub(super) disk_write_lock: StdMutex<()>,
     pub(super) cache_dirty: AtomicBool,
     persist_scheduled: AtomicBool,
+    shutting_down: AtomicBool,
+    shutdown_token: CancellationToken,
+    task_tracker: TaskTracker,
     push_throttle: StdMutex<LruCache<String, QuotaPushThrottle>>,
     events_tx: broadcast::Sender<RuntimeQuotaUpdatedEvent>,
 }
@@ -104,7 +108,12 @@ pub(crate) fn merge_instance_quota_windows(
 
 impl QuotaWindowTracker {
     /// Initializes a quota tracker seeded from `<data_dir>/cache/quota-windows.json` when disk-backed.
-    pub(super) fn new(database_path: &Path, data_dir: &Path) -> Arc<Self> {
+    pub(super) fn new(
+        database_path: &Path,
+        data_dir: &Path,
+        shutdown_token: CancellationToken,
+        task_tracker: TaskTracker,
+    ) -> Arc<Self> {
         let cache_path = (database_path != Path::new(":memory:"))
             .then(|| data_dir.join("cache").join(QUOTA_WINDOWS_CACHE_FILENAME));
         let initial_windows = cache_path
@@ -124,6 +133,9 @@ impl QuotaWindowTracker {
             disk_write_lock: StdMutex::new(()),
             cache_dirty: AtomicBool::new(false),
             persist_scheduled: AtomicBool::new(false),
+            shutting_down: AtomicBool::new(false),
+            shutdown_token,
+            task_tracker,
             push_throttle: StdMutex::new(LruCache::new(instance_cap)),
             events_tx,
         })
@@ -184,8 +196,10 @@ impl QuotaWindowTracker {
     }
 
     /// Flushes any throttled or pending quota cache snapshot to disk before shutdown exits,
-    /// always serializing behind `disk_write_lock` so an in-flight background write finishes first.
+    /// cancelling trailing timers and preventing any subsequent background disk writes.
     pub(super) async fn flush_on_shutdown(self: &Arc<Self>) {
+        self.shutting_down.store(true, Ordering::Release);
+        self.shutdown_token.cancel();
         if self.cache_path.is_none() {
             return;
         }
@@ -196,9 +210,12 @@ impl QuotaWindowTracker {
         .await;
     }
 
-    /// Coalesces concurrent quota-cache disk writes onto a single blocking worker loop.
+    /// Coalesces concurrent quota-cache disk writes onto a single tracked blocking worker loop.
     fn schedule_persist(self: &Arc<Self>) {
-        if self.cache_path.is_none() {
+        if self.cache_path.is_none()
+            || self.shutting_down.load(Ordering::Acquire)
+            || self.shutdown_token.is_cancelled()
+        {
             return;
         }
         self.cache_dirty.store(true, Ordering::Release);
@@ -210,7 +227,7 @@ impl QuotaWindowTracker {
             return;
         }
         let tracker = Arc::clone(self);
-        tokio::task::spawn_blocking(move || {
+        self.task_tracker.spawn_blocking(move || {
             tracker.drain_dirty_cache_sync();
         });
     }
@@ -255,6 +272,9 @@ impl QuotaWindowTracker {
         latest_slots: Vec<QuotaWindowSlot>,
         immediate_push: bool,
     ) {
+        if self.shutting_down.load(Ordering::Acquire) || self.shutdown_token.is_cancelled() {
+            return;
+        }
         let now = Instant::now();
         let scheduled = {
             let mut throttle = self.push_throttle.lock().expect("lock poisoned");
@@ -298,11 +318,19 @@ impl QuotaWindowTracker {
 
         let weak = Arc::downgrade(self);
         let key = instance_id.to_string();
-        tokio::spawn(async move {
-            tokio::time::sleep(delay).await;
+        let shutdown = self.shutdown_token.clone();
+        self.task_tracker.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return,
+                () = tokio::time::sleep(delay) => {}
+            }
             let Some(tracker) = weak.upgrade() else {
                 return;
             };
+            if tracker.shutting_down.load(Ordering::Acquire) || shutdown.is_cancelled() {
+                return;
+            }
             {
                 let mut throttle = tracker.push_throttle.lock().expect("lock poisoned");
                 let Some(entry) = throttle.get_mut(&key) else {

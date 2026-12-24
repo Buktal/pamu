@@ -632,3 +632,46 @@ async fn shared_git_cli_external_write_lease_gate_and_pre_removal_watcher_stop()
 
     services.runtime.shutdown().await;
 }
+
+/// Verifies `finish_stream_tasks_with_timeout` aborts hung stdout/stderr readers within the drain
+/// timeout and still preserves partial output captured before the hang.
+#[tokio::test]
+async fn finish_stream_tasks_aborts_hung_pipe_readers_within_drain_timeout() {
+    use std::time::{Duration, Instant};
+    use tokio::sync::mpsc;
+    use tokio_util::task::AbortOnDropHandle;
+
+    let (tx, mut rx) = mpsc::channel::<String>(4);
+    let tx_hung = tx.clone();
+    let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
+        let _ = tx_hung.send("partial worktree output\n".to_string()).await;
+        std::future::pending::<()>().await;
+    }));
+    drop(tx);
+
+    let stream_task = AbortOnDropHandle::new(tokio::spawn(async move {
+        let mut out = String::new();
+        while let Some(chunk) = rx.recv().await {
+            out.push_str(&chunk);
+        }
+        out
+    }));
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let started = Instant::now();
+    let collected = crate::worktrees::creation::finish_stream_tasks_with_timeout(
+        Some(stdout_task),
+        None,
+        stream_task,
+        Duration::from_millis(80),
+    )
+    .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "hung worktree pipe reader must abort within bounded drain timeout"
+    );
+    assert!(
+        collected.contains("partial worktree output"),
+        "expected captured prefix before hang, got: {collected:?}"
+    );
+}

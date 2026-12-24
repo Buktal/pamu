@@ -165,25 +165,16 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         .map_err(|err| NativeSessionOpError::Protocol(err.to_string()))?;
     let (mut child, mut stdin, stdout, stderr) =
         spawn_piped(command).map_err(NativeSessionOpError::Io)?;
-    let write_res = match payload_bytes {
-        Some(bytes) => stdin.write_all(&bytes).await,
-        None => Ok(()),
-    };
-    let _ = stdin.shutdown().await;
-    drop(stdin);
-    if let Err(err) = write_res {
-        let _ = child.kill_tree().await;
-        return Err(NativeSessionOpError::Io(
-            stderr
-                .format_error(
-                    format!("Failed to write Claude bridge request: {err}"),
-                    secret_values,
-                )
-                .await,
-        ));
-    }
 
-    let read_and_wait = async {
+    let io_and_wait = async {
+        if let Some(bytes) = payload_bytes {
+            stdin.write_all(&bytes).await.map_err(|err| {
+                NativeSessionOpError::Io(format!("Failed to write Claude bridge request: {err}"))
+            })?;
+        }
+        let _ = stdin.shutdown().await;
+        drop(stdin);
+
         let mut raw_stdout = Vec::new();
         {
             let mut capped = stdout.take((MAX_NDJSON_LINE_BYTES as u64) + 1);
@@ -200,7 +191,7 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         let _ = child.wait().await;
         Ok::<Vec<u8>, NativeSessionOpError>(raw_stdout)
     };
-    let raw_stdout = match timeout(op_timeout, read_and_wait).await {
+    let raw_stdout = match timeout(op_timeout, io_and_wait).await {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(err)) => {
             let _ = child.kill_tree().await;

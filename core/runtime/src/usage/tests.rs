@@ -63,7 +63,12 @@ async fn quota_cache_flush_on_shutdown_waits_for_inflight_disk_writer_even_when_
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("agent.sqlite3");
     let cache_path = dir.path().join("cache").join("quota-windows.json");
-    let tracker = QuotaWindowTracker::new(&db_path, dir.path());
+    let tracker = QuotaWindowTracker::new(
+        &db_path,
+        dir.path(),
+        tokio_util::sync::CancellationToken::new(),
+        tokio_util::task::TaskTracker::new(),
+    );
 
     tracker.record(
         "inst-flush",
@@ -120,5 +125,78 @@ async fn quota_cache_flush_on_shutdown_waits_for_inflight_disk_writer_even_when_
             .and_then(|slots| slots.first())
             .and_then(|slot| slot.used_percent),
         Some(42.0)
+    );
+}
+
+/// Verifies `QuotaWindowTracker::flush_on_shutdown` cancels trailing throttle timers via the
+/// runtime `CancellationToken` and prevents any post-shutdown writes to disk.
+#[tokio::test]
+async fn quota_cache_shutdown_cancels_trailing_timer_and_blocks_post_shutdown_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let cache_path = dir.path().join("cache").join("quota-windows.json");
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let tracker_tasks = tokio_util::task::TaskTracker::new();
+    let tracker = QuotaWindowTracker::new(
+        &db_path,
+        dir.path(),
+        shutdown.clone(),
+        tracker_tasks.clone(),
+    );
+
+    // Trigger immediate push followed by a second update within the 2s throttle window so a
+    // trailing sleep task is spawned onto `tracker_tasks`.
+    tracker.record(
+        "inst-trailing",
+        vec![QuotaWindowSlot {
+            window_id: "5h".into(),
+            label: "5h".into(),
+            used_percent: Some(10.0),
+            reset_at_ms: Some(1_700_000_000_000),
+        }],
+        false,
+    );
+    tracker.record(
+        "inst-trailing",
+        vec![QuotaWindowSlot {
+            window_id: "5h".into(),
+            label: "5h".into(),
+            used_percent: Some(55.0),
+            reset_at_ms: Some(1_700_000_000_000),
+        }],
+        false,
+    );
+
+    tracker.flush_on_shutdown().await;
+    tracker_tasks.close();
+    tokio::time::timeout(Duration::from_secs(1), tracker_tasks.wait())
+        .await
+        .expect("trailing quota timer and persist tasks must drain immediately on shutdown");
+
+    let persisted = load_persisted_quota_windows(&cache_path);
+    assert_eq!(
+        persisted
+            .get("inst-trailing")
+            .and_then(|slots| slots.first())
+            .and_then(|slot| slot.used_percent),
+        Some(55.0)
+    );
+
+    // Delete cache file and attempt a late post-shutdown record; nothing may recreate it.
+    let _ = std::fs::remove_file(&cache_path);
+    tracker.record(
+        "inst-trailing",
+        vec![QuotaWindowSlot {
+            window_id: "5h".into(),
+            label: "5h".into(),
+            used_percent: Some(99.0),
+            reset_at_ms: Some(1_700_000_000_000),
+        }],
+        true,
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !cache_path.exists(),
+        "post-shutdown quota record must never spawn background disk writes"
     );
 }

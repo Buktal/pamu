@@ -4,12 +4,15 @@
 
 use std::{collections::VecDeque, path::Path, process::Stdio, sync::Arc, time::Duration};
 
-use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_platform::process::{
+    DEFAULT_PIPE_DRAIN_TIMEOUT, ManagedChild, command as build_tokio_process_command,
+};
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
 };
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::{
     GitError, RuntimeError,
@@ -306,9 +309,9 @@ fn build_branch_changed_push_result(
 }
 
 /// Captured bounded stream result from one subprocess pipe.
-struct BoundedStreamResult {
-    text: String,
-    truncated: bool,
+pub(super) struct BoundedStreamResult {
+    pub(super) text: String,
+    pub(super) truncated: bool,
 }
 
 /// Spawns and monitors a non-force `git push` using explicit refspecs, reclaiming the entire
@@ -332,16 +335,12 @@ pub(crate) async fn execute_controlled_push(
     let stdout_pipe = child.take_stdout();
     let stderr_pipe = child.take_stderr();
     let max_bytes = params.bounds.max_output_bytes;
-    let stdout_task =
-        tokio::spawn(async move { read_bounded_push_stream(stdout_pipe, max_bytes).await });
-    let stderr_task =
-        tokio::spawn(async move { read_bounded_push_stream(stderr_pipe, max_bytes).await });
-
-    enum PushWaitState {
-        Exited(std::io::Result<std::process::ExitStatus>),
-        Cancelled,
-        TimedOut,
-    }
+    let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
+        read_bounded_push_stream(stdout_pipe, max_bytes).await
+    }));
+    let stderr_task = AbortOnDropHandle::new(tokio::spawn(async move {
+        read_bounded_push_stream(stderr_pipe, max_bytes).await
+    }));
 
     let wait_state = tokio::select! {
         biased;
@@ -350,42 +349,70 @@ pub(crate) async fn execute_controlled_push(
         status = child.wait() => PushWaitState::Exited(status),
     };
 
+    settle_controlled_push_outcome(
+        wait_state,
+        &mut child,
+        stdout_task,
+        stderr_task,
+        params.bounds.timeout,
+    )
+    .await
+}
+
+/// Wait outcome for one spawned `git push` child process.
+enum PushWaitState {
+    Exited(std::io::Result<std::process::ExitStatus>),
+    Cancelled,
+    TimedOut,
+}
+
+/// Reclaims any running child tree, drains bounded pipe tasks, and classifies push outcomes.
+async fn settle_controlled_push_outcome(
+    wait_state: PushWaitState,
+    child: &mut ManagedChild,
+    stdout_task: AbortOnDropHandle<BoundedStreamResult>,
+    stderr_task: AbortOnDropHandle<BoundedStreamResult>,
+    push_timeout: Duration,
+) -> Result<ControlledPushOutcome, RuntimeError> {
     match wait_state {
         PushWaitState::Cancelled => {
             let _ = child.kill_tree().await;
-            let (excerpt, truncated) =
-                join_push_streams_bounded(stdout_task, stderr_task, CANCELLED_STREAM_DRAIN_TIMEOUT)
-                    .await;
-            Ok(cancelled_push_outcome(excerpt, truncated))
+            let (stdout, stderr) = drain_push_streams_bounded(
+                stdout_task,
+                stderr_task,
+                CANCELLED_STREAM_DRAIN_TIMEOUT,
+            )
+            .await;
+            Ok(cancelled_push_outcome(
+                format_redacted_output_excerpt(&stdout.text, &stderr.text),
+                stdout.truncated || stderr.truncated,
+            ))
         }
         PushWaitState::TimedOut => {
             let _ = child.kill_tree().await;
-            let (excerpt, truncated) =
-                join_push_streams_bounded(stdout_task, stderr_task, CANCELLED_STREAM_DRAIN_TIMEOUT)
-                    .await;
+            let (stdout, stderr) = drain_push_streams_bounded(
+                stdout_task,
+                stderr_task,
+                CANCELLED_STREAM_DRAIN_TIMEOUT,
+            )
+            .await;
             Ok(ControlledPushOutcome {
                 ok: false,
                 failure_kind: Some(GitPushFailureKind::Timeout),
-                output_excerpt: excerpt,
-                output_truncated: truncated,
+                output_excerpt: format_redacted_output_excerpt(&stdout.text, &stderr.text),
+                output_truncated: stdout.truncated || stderr.truncated,
                 message: Some(format!(
                     "Git push timed out after {} seconds",
-                    params.bounds.timeout.as_secs().max(1)
+                    push_timeout.as_secs().max(1)
                 )),
             })
         }
         PushWaitState::Exited(Ok(status)) => {
-            let stdout = stdout_task.await.unwrap_or(BoundedStreamResult {
-                text: String::new(),
-                truncated: false,
-            });
-            let stderr = stderr_task.await.unwrap_or(BoundedStreamResult {
-                text: String::new(),
-                truncated: false,
-            });
+            let (stdout, stderr) =
+                drain_push_streams_bounded(stdout_task, stderr_task, DEFAULT_PIPE_DRAIN_TIMEOUT)
+                    .await;
             let output_truncated = stdout.truncated || stderr.truncated;
             let output_excerpt = format_redacted_output_excerpt(&stdout.text, &stderr.text);
-
             if status.success() {
                 return Ok(ControlledPushOutcome {
                     ok: true,
@@ -395,7 +422,6 @@ pub(crate) async fn execute_controlled_push(
                     message: None,
                 });
             }
-
             let (failure_kind, message) = classify_git_push_failure(&stderr.text);
             Ok(ControlledPushOutcome {
                 ok: false,
@@ -407,9 +433,12 @@ pub(crate) async fn execute_controlled_push(
         }
         PushWaitState::Exited(Err(error)) => {
             let _ = child.kill_tree().await;
-            let _ =
-                join_push_streams_bounded(stdout_task, stderr_task, CANCELLED_STREAM_DRAIN_TIMEOUT)
-                    .await;
+            let _ = drain_push_streams_bounded(
+                stdout_task,
+                stderr_task,
+                CANCELLED_STREAM_DRAIN_TIMEOUT,
+            )
+            .await;
             Err(RuntimeError::Git(GitError::PushFailed(redact_url(
                 &error.to_string(),
                 UrlRedactionPolicy::GitRemote,
@@ -519,41 +548,26 @@ fn push_bounded_tail(tail: &mut VecDeque<u8>, bytes: &[u8], cap: usize) {
     tail.extend(slice.iter().copied());
 }
 
-/// Awaits stdout/stderr capture tasks up to `drain_timeout`, aborting hung readers if a detached
-/// hook descendant keeps pipe descriptors open after process-tree termination.
-async fn join_push_streams_bounded(
-    stdout_task: tokio::task::JoinHandle<BoundedStreamResult>,
-    stderr_task: tokio::task::JoinHandle<BoundedStreamResult>,
+/// Awaits stdout/stderr capture tasks up to `drain_timeout`, aborting hung readers via
+/// `AbortOnDropHandle` if a detached hook descendant keeps pipe descriptors open after exit.
+pub(super) async fn drain_push_streams_bounded(
+    stdout_task: AbortOnDropHandle<BoundedStreamResult>,
+    stderr_task: AbortOnDropHandle<BoundedStreamResult>,
     drain_timeout: Duration,
-) -> (Option<String>, bool) {
-    let stdout_abort = stdout_task.abort_handle();
-    let stderr_abort = stderr_task.abort_handle();
-    match tokio::time::timeout(drain_timeout, join_push_streams(stdout_task, stderr_task)).await {
-        Ok(result) => result,
-        Err(_) => {
-            stdout_abort.abort();
-            stderr_abort.abort();
-            (None, false)
-        }
-    }
-}
-
-/// Awaits stdout/stderr capture tasks and formats their combined redacted excerpt and truncation flag.
-async fn join_push_streams(
-    stdout_task: tokio::task::JoinHandle<BoundedStreamResult>,
-    stderr_task: tokio::task::JoinHandle<BoundedStreamResult>,
-) -> (Option<String>, bool) {
-    let stdout = stdout_task.await.unwrap_or(BoundedStreamResult {
+) -> (BoundedStreamResult, BoundedStreamResult) {
+    let empty = || BoundedStreamResult {
         text: String::new(),
         truncated: false,
-    });
-    let stderr = stderr_task.await.unwrap_or(BoundedStreamResult {
-        text: String::new(),
-        truncated: false,
-    });
-    let truncated = stdout.truncated || stderr.truncated;
-    let excerpt = format_redacted_output_excerpt(&stdout.text, &stderr.text);
-    (excerpt, truncated)
+    };
+    let joined = tokio::time::timeout(drain_timeout, async {
+        let (out, err) = tokio::join!(stdout_task, stderr_task);
+        (
+            out.unwrap_or_else(|_| empty()),
+            err.unwrap_or_else(|_| empty()),
+        )
+    })
+    .await;
+    joined.unwrap_or_else(|_| (empty(), empty()))
 }
 
 /// Builds a cancelled `ControlledPushOutcome`.
