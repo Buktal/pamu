@@ -5,7 +5,6 @@ export {
   AcpAuthMethodsPanel,
   buildEnvVarSecretUpdateInput,
   runAgentAuthFlow,
-  runTerminalAuthHandoff,
   shouldShowAcpAuthPanel,
 } from "./AcpAuthMethodsPanel";
 

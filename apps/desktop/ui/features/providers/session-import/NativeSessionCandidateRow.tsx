@@ -16,8 +16,8 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppCheckbox } from "@/components/FormField";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { truncatePathMiddle } from "@/lib/executionRoot";
 import { formatRelativeTime } from "@/lib/format";
@@ -130,7 +130,7 @@ export function NativeSessionCandidateRow({
     >
       <div className="flex items-start gap-3">
         <div className="pt-0.5">
-          <Checkbox
+          <AppCheckbox
             checked={selected}
             disabled={!selectable || importing}
             aria-label={t("sessionImport.checkboxAria", { label: title })}

@@ -4,7 +4,7 @@
  */
 
 import type { ProviderInstanceConfig } from "@pamu/contracts";
-import { AlertTriangle } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -74,7 +74,7 @@ export function DeleteProviderInstanceDialogBody({
     <div data-testid="delete-provider-instance-body">
       <ConfirmDialogBody
         tone="destructive"
-        icon={<AlertTriangle />}
+        icon={<Trash2 />}
         title={t("provider.deleteInstanceTitle")}
         description={t("provider.deleteInstanceDescription", {
           name: instance.displayName,
@@ -126,7 +126,7 @@ export function DeleteProviderInstanceDialog({
       }}
       locked={deleting}
       tone="destructive"
-      icon={<AlertTriangle />}
+      icon={<Trash2 />}
       contentTestId="delete-provider-instance-dialog"
       contentClassName="sm:max-w-md"
       title={t("provider.deleteInstanceTitle")}

@@ -288,7 +288,7 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
     );
     expect(manageHtml).toContain('data-testid="marketplace-manage-view"');
     expect(manageHtml).toContain('data-testid="provider-setup-panel"');
-    expect(manageHtml).toContain("添加实例 / 自定义本地 ACP");
+    expect(manageHtml).toContain("添加智能体");
   });
 });
 
@@ -415,7 +415,18 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
     expect(html).toContain(
       'data-testid="marketplace-card-action-binary-only-agent" data-action-kind="website"',
     );
+    expect(html).toContain(
+      'data-testid="marketplace-card-action-codex" data-action-kind="manage"',
+    );
+    expect(html).toContain('data-testid="marketplace-card-upgrade-codex"');
+    expect(html).toContain("line-clamp-2");
     expect(html).toContain("官网安装");
+
+    const codex = catalog.entries.find((e) => e.id === "codex");
+    expect(codex).toBeDefined();
+    if (codex) {
+      expect(resolveMarketplaceCardAction(codex, ["codex"])).toBe("manage");
+    }
   });
 
   test("external installed CLI stays out of configured chat instances until explicitly added, and respects 64-instance cap", () => {
@@ -501,9 +512,9 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
     );
     expect(limitHtml).toContain('data-testid="marketplace-status-banner"');
     expect(limitHtml).toContain(
-      `已达到最大实例数量上限（${MAX_PROVIDER_INSTANCES} 个）`,
+      `最多可添加 ${MAX_PROVIDER_INSTANCES} 个智能体`,
     );
-    expect(limitHtml).toContain("前往实例管理");
+    expect(limitHtml).toContain("管理已配置");
   });
 
   test("MarketplacePage mounts store, detail, and manage views according to navigation state", () => {

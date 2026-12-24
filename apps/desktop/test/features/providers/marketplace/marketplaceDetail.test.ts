@@ -31,7 +31,6 @@ import {
   PROVIDER_UI_CATALOG,
   type ProviderInstanceState,
   runAgentAuthFlow,
-  runTerminalAuthHandoff,
 } from "@/features/providers";
 import {
   MarketplaceCommandDialogBody,
@@ -168,8 +167,8 @@ afterEach(async () => {
   await i18n.changeLanguage("zh-CN");
 });
 
-describe("MarketplaceDetailView — metadata, external links, embedded instances & remove vs uninstall command separation", () => {
-  test("renders version comparison, active path, HTTPS links, embedded ProviderDetailSection, and separated remove/uninstall triggers", () => {
+describe("MarketplaceDetailView — metadata, external links, concise account summary & remove vs uninstall separation", () => {
+  test("renders version comparison, HTTPS links, concise account summary linking to manage without duplicating ProviderDetailSection, and separated remove/uninstall triggers", () => {
     const entry = makeEntry();
     const acpInstance = makeAcpInstanceState({
       authStatus: "unauthenticated",
@@ -190,7 +189,6 @@ describe("MarketplaceDetailView — metadata, external links, embedded instances
         entry,
         allInstances: [acpInstance],
         atInstanceLimit: false,
-        hostActionsAvailable: true,
         busy: false,
         onBackToStore: () => {},
         onOpenManage: () => {},
@@ -199,13 +197,6 @@ describe("MarketplaceDetailView — metadata, external links, embedded instances
         onAddToPamu: () => {},
         onCloneInstance: () => {},
         onRequestRemoveInstance: () => {},
-        onRecheckInstance: async () => {},
-        onUpdateInstance: async () => null,
-        onToggleInstanceEnabled: async () => null,
-        onSetDefaultInstance: async () => {},
-        onBrowseExecutable: async () => null,
-        onBrowseDirectory: async () => null,
-        onOpenDocs: async () => {},
       }),
     );
 
@@ -213,21 +204,20 @@ describe("MarketplaceDetailView — metadata, external links, embedded instances
     expect(html).toContain('data-testid="marketplace-detail-website-link"');
     expect(html).toContain('data-testid="marketplace-detail-repo-link"');
 
-    // Version comparison & active path (without retired conflict diagnostics)
+    // One-line version comparison without healthy-state executable path noise
     expect(html).toContain("本机 v1.4.0 · 最新 v1.5.0");
-    expect(html).toContain("/usr/local/bin/goose");
     expect(html).not.toContain('data-testid="marketplace-detail-conflicts"');
 
-    // Strict separation: instance-level "Remove from Pamu" + secondary `⋯` menu for local CLI uninstall guidance
-    expect(html).toContain('data-testid="marketplace-detail-remove-instance"');
-    expect(html).toContain("从 Pamu 移除实例");
+    // Strict separation: instance-level Delete in summary row + secondary `⋯` menu for local CLI uninstall guidance
+    expect(html).toContain('data-testid="delete-instance-button"');
     expect(html).toContain('data-testid="marketplace-detail-more-menu"');
 
-    // Embedded ACP auth panel and ProviderDetailSection (strictly single instance, no duplication)
-    expect(html.match(/data-testid="acp-auth-panel-acp-goose"/g)).toHaveLength(
-      1,
+    // Concise account summary links to manage view instead of duplicating ProviderDetailSection
+    expect(html).toContain(
+      'data-testid="marketplace-detail-account-acp-goose"',
     );
-    expect(html).toContain('data-testid="provider-detail-section"');
+    expect(html).toContain('data-testid="marketplace-detail-manage-acp-goose"');
+    expect(html).not.toContain('data-testid="provider-detail-section"');
   });
 
   test("omits non-HTTPS external links cleanly", () => {
@@ -241,7 +231,6 @@ describe("MarketplaceDetailView — metadata, external links, embedded instances
         entry,
         allInstances: [],
         atInstanceLimit: true,
-        hostActionsAvailable: true,
         busy: false,
         onBackToStore: () => {},
         onOpenManage: () => {},
@@ -250,13 +239,6 @@ describe("MarketplaceDetailView — metadata, external links, embedded instances
         onAddToPamu: () => {},
         onCloneInstance: () => {},
         onRequestRemoveInstance: () => {},
-        onRecheckInstance: async () => {},
-        onUpdateInstance: async () => null,
-        onToggleInstanceEnabled: async () => null,
-        onSetDefaultInstance: async () => {},
-        onBrowseExecutable: async () => null,
-        onBrowseDirectory: async () => null,
-        onOpenDocs: async () => {},
       }),
     );
 
@@ -389,8 +371,6 @@ describe("AcpAuthMethodsPanel — decoupled CLI vs auth status and 3-way auth fl
     expect(html).toContain(
       'data-testid="acp-auth-panel-acp-goose" data-cli-ready="true" data-auth-status="unauthenticated"',
     );
-    expect(html).toContain("CLI 已安装可用");
-    expect(html).toContain("尚未完成认证登录");
 
     // All 3 auth methods rendered with proper kinds and zero-echo password input for env_var
     expect(html).toContain(
@@ -411,7 +391,7 @@ describe("AcpAuthMethodsPanel — decoupled CLI vs auth status and 3-way auth fl
     );
   });
 
-  test("executes agent auth, terminal integrated-drawer handoff, and zero-echo env_var secret persistence", async () => {
+  test("executes agent auth and zero-echo env_var secret persistence", async () => {
     const events: string[] = [];
 
     // 1. `agent` auth flow invokes authenticate then immediately re-probes instance
@@ -437,66 +417,7 @@ describe("AcpAuthMethodsPanel — decoupled CLI vs auth status and 3-way auth fl
     expect(authRes.auth.status).toBe("authenticated");
     expect(events).toEqual(["auth:acp-goose:agent-oauth", "recheck:acp-goose"]);
 
-    // 2. `terminal` auth flow hands off prepared command into Pamu's integrated terminal drawer
-    const termEvents: string[] = [];
-    const launched = await runTerminalAuthHandoff({
-      instanceId: "acp-goose",
-      methodId: "terminal-login",
-      terminalRoot: {
-        workspaceId: "ws-1",
-        worktreePath: null,
-        rootKey: "ws-1",
-        workspaceName: "pamu",
-      },
-      prepareTerminalAuth: async (req) => {
-        termEvents.push(`prepare:${req.instanceId}:${req.methodId}`);
-        return {
-          instanceId: req.instanceId,
-          methodId: req.methodId,
-          command: "goose",
-          args: ["auth", "login"],
-          displayCommand: "goose auth login",
-        };
-      },
-      createTerminalTab: async (target) => {
-        termEvents.push(`createTab:${target.workspaceId}`);
-        return { terminalId: "term-9" };
-      },
-      openTerminalDrawer: () => {
-        termEvents.push("openDrawer");
-      },
-      sendTerminalInput: async ({ terminalId, data }) => {
-        termEvents.push(`write:${terminalId}:${data.trim()}`);
-      },
-    });
-    expect(launched.launched).toBe(true);
-    expect(termEvents).toEqual([
-      "prepare:acp-goose:terminal-login",
-      "createTab:ws-1",
-      "openDrawer",
-      "write:term-9:goose auth login",
-    ]);
-
-    // Unbound workspace falls back cleanly without crashing
-    const fallback = await runTerminalAuthHandoff({
-      instanceId: "acp-goose",
-      methodId: "terminal-login",
-      terminalRoot: null,
-      prepareTerminalAuth: async () => ({
-        instanceId: "acp-goose",
-        methodId: "terminal-login",
-        command: "goose",
-        args: ["auth", "login"],
-        displayCommand: "goose auth login",
-      }),
-      createTerminalTab: async () => null,
-      openTerminalDrawer: () => {},
-      sendTerminalInput: async () => {},
-    });
-    expect(fallback.launched).toBe(false);
-    expect(fallback.command.displayCommand).toBe("goose auth login");
-
-    // 3. `env_var` zero-echo update persists new secret via SecretFieldPatch while preserving existing vars
+    // 2. `env_var` zero-echo update persists new secret via SecretFieldPatch while preserving existing vars
     const instance = makeAcpInstanceState().instance;
     const patch = buildEnvVarSecretUpdateInput(
       instance,

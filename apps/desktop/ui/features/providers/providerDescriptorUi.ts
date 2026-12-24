@@ -43,7 +43,6 @@ export interface ProviderUiMeta {
   id: ProviderKind;
   nameKey: TranslationKey;
   shortNameKey: TranslationKey;
-  protocolTagKey: TranslationKey;
   subtitleKey: TranslationKey;
   pathPlaceholderWindowsKey: TranslationKey;
   pathPlaceholderUnixKey: TranslationKey;
@@ -61,7 +60,6 @@ export const PROVIDER_UI_CATALOG: Readonly<
     id: "claude",
     nameKey: "provider.claudeName",
     shortNameKey: "provider.claudeShortName",
-    protocolTagKey: "provider.tagNative",
     subtitleKey: "provider.claudeSubtitle",
     pathPlaceholderWindowsKey: "provider.claudePathWindows",
     pathPlaceholderUnixKey: "provider.claudePathUnix",
@@ -78,7 +76,6 @@ export const PROVIDER_UI_CATALOG: Readonly<
     id: "codex",
     nameKey: "provider.codexName",
     shortNameKey: "provider.codexShortName",
-    protocolTagKey: "provider.tagNative",
     subtitleKey: "provider.codexSubtitle",
     pathPlaceholderWindowsKey: "provider.codexPathWindows",
     pathPlaceholderUnixKey: "provider.codexPathUnix",
@@ -95,7 +92,6 @@ export const PROVIDER_UI_CATALOG: Readonly<
     id: "antigravity",
     nameKey: "provider.antigravityName",
     shortNameKey: "provider.antigravityShortName",
-    protocolTagKey: "provider.tagAcp",
     subtitleKey: "provider.antigravitySubtitle",
     pathPlaceholderWindowsKey: "provider.antigravityPathWindows",
     pathPlaceholderUnixKey: "provider.antigravityPathUnix",
@@ -112,7 +108,6 @@ export const PROVIDER_UI_CATALOG: Readonly<
     id: "opencode",
     nameKey: "provider.opencodeName",
     shortNameKey: "provider.opencodeShortName",
-    protocolTagKey: "provider.tagHttp",
     subtitleKey: "provider.opencodeSubtitle",
     pathPlaceholderWindowsKey: "provider.opencodePathWindows",
     pathPlaceholderUnixKey: "provider.opencodePathUnix",
@@ -129,7 +124,6 @@ export const PROVIDER_UI_CATALOG: Readonly<
     id: "pi",
     nameKey: "provider.piName",
     shortNameKey: "provider.piShortName",
-    protocolTagKey: "provider.tagRpc",
     subtitleKey: "provider.piSubtitle",
     pathPlaceholderWindowsKey: "provider.piPathWindows",
     pathPlaceholderUnixKey: "provider.piPathUnix",
@@ -146,7 +140,6 @@ export const PROVIDER_UI_CATALOG: Readonly<
     id: "acp",
     nameKey: "provider.acpName",
     shortNameKey: "provider.acpShortName",
-    protocolTagKey: "provider.tagAcp",
     subtitleKey: "provider.acpSubtitle",
     pathPlaceholderWindowsKey: "provider.acpPathWindows",
     pathPlaceholderUnixKey: "provider.acpPathUnix",

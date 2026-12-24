@@ -16,7 +16,6 @@ import {
   DEFAULT_PROVIDER_CAPABILITIES as CONTRACT_DEFAULT_CAPABILITIES,
   type CreateProviderInstanceInput,
   type ProviderAuthChangedEvent,
-  type ProviderCapabilities,
   type ProviderConfig,
   type ProviderEnvVarEntry,
   type ProviderEnvVarPatch,
@@ -67,13 +66,13 @@ import {
   MAX_PROVIDER_INSTANCES,
   PROVIDER_UI_CATALOG,
 } from "@/features/providers/providerDescriptorUi";
-import { ProviderAuthSection } from "@/features/providers/status/ProviderAuthSection";
-import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCapabilityMatrix";
-import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
 import {
-  buildCapabilityMatrix,
-  DEFAULT_PROVIDER_CAPABILITIES,
-} from "@/features/providers/status/providerCapabilitiesModel";
+  AntigravityLoginButtons,
+  AntigravityLoginStatus,
+} from "@/features/providers/status/AntigravityLoginActions";
+import { ProviderLoginLine } from "@/features/providers/status/ProviderLoginLine";
+import { ProviderStatusLine } from "@/features/providers/status/ProviderStatusLine";
+import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import i18n from "@/i18n";
@@ -368,7 +367,6 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
       createElement(ProviderSetupPanelView, {
         grouped: { builtin: builtinStates, acp: acpStates },
         active: builtinStates[0],
-        instanceCount: allStored.length,
         atInstanceLimit: false,
         hostActionsAvailable: true,
         onSelectInstance: () => {},
@@ -556,18 +554,17 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
     };
 
     const claudeHtml = renderToStaticMarkup(
-      createElement(ProviderStatusInstallSection, {
+      createElement(ProviderStatusLine, {
         active: activeClaude,
         hostActionsAvailable: true,
-        supportsGuidance: true,
         guidance: installGuidance,
-        loadingGuidance: false,
+        latestVersion: null,
         onRecheck: () => {},
         onOpenDocs: () => {},
       }),
     );
     expect(claudeHtml).toContain("claude_node_too_old");
-    expect(claudeHtml).toContain("claude_bridge_ok");
+    expect(claudeHtml).not.toContain("claude_bridge_ok");
     expect(claudeHtml).toContain(
       "curl -fsSL https://claude.ai/install.sh | bash",
     );
@@ -605,12 +602,11 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
       docsUrl: "https://opencode.ai",
     };
     const ocHtml = renderToStaticMarkup(
-      createElement(ProviderStatusInstallSection, {
+      createElement(ProviderStatusLine, {
         active: activeOcV1,
         hostActionsAvailable: true,
-        supportsGuidance: true,
         guidance: upgradeGuidance,
-        loadingGuidance: false,
+        latestVersion: null,
         onRecheck: () => {},
         onOpenDocs: () => {},
       }),
@@ -620,80 +616,461 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
     expect(ocHtml).not.toContain("installer-upgrade-button");
   });
 
-  test("renders Antigravity 4 auth methods, conditional GCP/API key fields, in-app login/cancel/logout/refresh controls, and handles auth event lifecycle", async () => {
+  test("localizes backend English diagnostics, auth details, and unavailable reasons cleanly into zh-CN", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const claudeInstance = createDefaultBuiltinInstances().claude;
+    const agyInstance = createDefaultBuiltinInstances().antigravity;
+    const ocInstance = createDefaultBuiltinInstances().opencode;
+    if (!claudeInstance || !agyInstance || !ocInstance) {
+      throw new Error("expected default builtin instances");
+    }
+
+    const nodeTooOldState = makeInstanceState(claudeInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "unavailable",
+          kind: "other",
+          reason: "Claude SDK requires Node.js 18.14 or newer (found v16.20.0)",
+          diagnostics: [
+            {
+              code: "claude_node",
+              severity: "error",
+              summary:
+                "Claude SDK requires Node.js 18.14 or newer (found v16.20.0)",
+              detail:
+                "Install Node.js 18.14 or newer and ensure `node` is available on PATH.",
+            },
+          ],
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+    const nodeHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderStatusLine, {
+          active: nodeTooOldState,
+          hostActionsAvailable: true,
+          guidance: null,
+          latestVersion: null,
+          onRecheck: () => {},
+          onOpenDocs: () => {},
+        }),
+      ),
+    );
+    expect(nodeHtml).toContain(
+      "需要 Node.js 18.14 或更新版本（当前为 v16.20.0）",
+    );
+    expect(nodeHtml).not.toContain("Claude SDK requires");
+
+    const agyUnsigned = makeInstanceState(agyInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "available",
+          version: "1.0.0",
+          executablePath: "/usr/bin/agy",
+          auth: {
+            status: "unauthenticated",
+            detail: "Sign in with your Google account",
+          },
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+    const agyLoginHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderLoginLine, { active: agyUnsigned }),
+      ),
+    );
+    expect(agyLoginHtml).toContain("请使用 Google 账号登录");
+    expect(agyLoginHtml).not.toContain("Sign in with your Google account");
+
+    const ocTimeout = makeInstanceState(ocInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "unavailable",
+          kind: "other",
+          reason: "Timed out connecting to OpenCode server",
+          diagnostics: [],
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+    const ocHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderStatusLine, {
+          active: ocTimeout,
+          hostActionsAvailable: true,
+          guidance: null,
+          latestVersion: null,
+          onRecheck: () => {},
+          onOpenDocs: () => {},
+        }),
+      ),
+    );
+    expect(ocHtml).toContain("连接 OpenCode 服务超时");
+    expect(ocHtml).not.toContain("Timed out connecting");
+
+    // Verify multiline / stderr-suffixed adapter errors and core/platform CliProbeError localization
+    const renderReason = (reason: string) =>
+      renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(ProviderStatusLine, {
+            active: makeInstanceState(ocInstance, {
+              readiness: deriveProviderReadiness({
+                status: {
+                  status: "unavailable",
+                  kind: "other",
+                  reason,
+                  diagnostics: [],
+                },
+                isFetching: false,
+                configuredPath: null,
+                probeError: null,
+              }),
+            }),
+            hostActionsAvailable: true,
+            guidance: null,
+            latestVersion: null,
+            onRecheck: () => {},
+            onOpenDocs: () => {},
+          }),
+        ),
+      );
+
+    const ocMultilineStatus = renderReason(
+      "OpenCode server failed to start (exit code 1): port 4096 busy\ncheck logs",
+    );
+    expect(ocMultilineStatus).toContain(
+      "本机 OpenCode 服务启动失败（exit code 1）：port 4096 busy\ncheck logs",
+    );
+
+    const ocTimeoutDetail = renderReason(
+      "OpenCode server startup timed out: waiting for /health\nretry exhausted",
+    );
+    expect(ocTimeoutDetail).toContain(
+      "本机 OpenCode 服务启动超时：waiting for /health\nretry exhausted",
+    );
+
+    const acpStderrTimeout = renderReason(
+      "ACP initialize probe timed out (stderr: handshake stalled\nline 2)",
+    );
+    expect(acpStderrTimeout).toContain("连接超时：handshake stalled\nline 2");
+
+    const acpMultilineFail = renderReason(
+      "ACP initialize probe failed: EOF\nduring handshake",
+    );
+    expect(acpMultilineFail).toContain("初始化连接失败：EOF\nduring handshake");
+
+    const cliNotFound = renderReason(
+      "Executable not found for claude: \\\\?\\C:\\Tools\\claude.exe",
+    );
+    expect(cliNotFound).toContain("找不到 claude 程序：C:\\Tools\\claude.exe");
+    expect(cliNotFound).not.toContain("\\\\?\\");
+
+    const cliNotOnPath = renderReason("Could not find codex on PATH");
+    expect(cliNotOnPath).toContain("未在系统 PATH 中找到 codex");
+
+    const cliVersionStatus = renderReason(
+      "pi version check failed (exit status 127)",
+    );
+    expect(cliVersionStatus).toContain("检查 pi 版本失败（exit status 127）");
+
+    const acpUnavailable = renderReason("ACP CLI is currently unavailable");
+    expect(acpUnavailable).toContain("该自定义智能体当前不可用");
+  });
+
+  test("keeps healthy provider status/login to one clean line with zero collapsibles, no healthy diagnostics/paths, no capability matrix, and flat deduplicated settings", () => {
+    const claudeInstance = createDefaultBuiltinInstances().claude;
+    if (!claudeInstance) throw new Error("expected default claude instance");
+    const healthyClaude = makeInstanceState(claudeInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "available",
+          version: "2.1.347 (Claude Code)",
+          executablePath: "\\\\?\\E:\\Nvm\\nodejs\\claude.exe",
+          auth: {
+            status: "authenticated",
+            label: "Pro",
+            account: "dev@example.com",
+          },
+          diagnostics: [
+            {
+              code: "claude_bridge",
+              severity: "info",
+              summary: "Claude SDK bridge ready",
+              detail: "\\\\?\\D:\\app\\claude-bridge.mjs",
+            },
+            {
+              code: "claude_cli",
+              severity: "info",
+              summary: "Claude CLI ready",
+              detail: "\\\\?\\E:\\Nvm\\nodejs\\claude.exe",
+            },
+          ],
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+
+    const statusHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderStatusLine, {
+          active: healthyClaude,
+          hostActionsAvailable: true,
+          guidance: null,
+          latestVersion: null,
+          onRecheck: () => {},
+          onOpenDocs: () => {},
+        }),
+      ),
+    );
+    expect(statusHtml).toContain("v2.1.347");
+    expect(statusHtml).not.toContain("\\\\?\\");
+    expect(statusHtml).not.toContain("claude.exe");
+    expect(statusHtml).not.toContain("claude_bridge");
+    expect(statusHtml).not.toContain("provider-cli-guidance-card");
+    expect(statusHtml).not.toContain('data-slot="collapsible"');
+
+    const signedInHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderLoginLine, { active: healthyClaude }),
+      ),
+    );
+    expect(signedInHtml).toContain("Pro · dev@example.com");
+    expect(signedInHtml).not.toContain("claude auth login");
+    expect(signedInHtml).not.toContain('data-slot="collapsible"');
+
+    const unsignedClaude = makeInstanceState(claudeInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "available",
+          version: "2.1.347",
+          executablePath: "/usr/local/bin/claude",
+          auth: { status: "unauthenticated", detail: null },
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+    const signedOutHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderLoginLine, { active: unsignedClaude }),
+      ),
+    );
+    expect(signedOutHtml).toContain("claude auth login");
+    expect(signedOutHtml).toContain('data-testid="provider-login-copy"');
+
+    const baseDraft = createInstanceFormDraft(claudeInstance);
+    const formHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderConfigForm, {
+          active: healthyClaude,
+          draft: {
+            ...baseDraft,
+            environment: [
+              {
+                rowId: "managed-key",
+                name: "ANTHROPIC_API_KEY",
+                sensitive: true,
+                value: "",
+                hasStoredSecret: true,
+                secretMode: "keep",
+              },
+              {
+                rowId: "managed-url",
+                name: "ANTHROPIC_BASE_URL",
+                sensitive: false,
+                value: "https://openrouter.ai/api",
+                hasStoredSecret: false,
+                secretMode: "keep",
+              },
+              {
+                rowId: "custom-flag",
+                name: "CUSTOM_FLAG",
+                sensitive: false,
+                value: "enabled",
+                hasStoredSecret: false,
+                secretMode: "keep",
+              },
+            ],
+          },
+          isDirty: false,
+          hostActionsAvailable: true,
+          saving: false,
+          onDraftChange: () => {},
+          onBrowseExecutable: async () => null,
+          onBrowseDirectory: async () => null,
+          onSave: async () => {},
+          onResetDraft: () => {},
+        }),
+      ),
+    );
+    expect(formHtml).not.toContain("provider-advanced-config-toggle");
+    expect(formHtml).not.toContain('data-slot="collapsible"');
+    expect(formHtml).toContain('data-testid="provider-path-input"');
+    expect(formHtml).toContain('data-testid="provider-home-path-input"');
+    expect(formHtml).not.toContain("(ANTHROPIC_API_KEY)");
+    expect(formHtml).not.toContain("(CLAUDE_CONFIG_DIR)");
+    const envEditorSlice =
+      formHtml.split('data-testid="provider-env-editor"')[1] ?? "";
+    expect(envEditorSlice).toContain("CUSTOM_FLAG");
+    expect(envEditorSlice).not.toContain("ANTHROPIC_API_KEY");
+    expect(envEditorSlice).not.toContain("ANTHROPIC_BASE_URL");
+  });
+
+  test("renders Antigravity 4 auth methods flat in config, conditional GCP/API key fields, inline login/cancel/logout/refresh controls, and handles auth event lifecycle", async () => {
     const agyInstance = createDefaultBuiltinInstances().antigravity;
     if (!agyInstance) throw new Error("expected default antigravity instance");
     const activeAgy = makeInstanceState(agyInstance);
+    const agyDraft = createInstanceFormDraft(agyInstance);
 
-    // 1. OAuth Personal with active browser login + fallback URL
-    const oauthHtml = renderToStaticMarkup(
-      createElement(ProviderAuthSection, {
-        active: activeAgy,
-        authMethod: "oauth-personal",
-        apiKey: { hasStoredSecret: false, mode: "keep", inputValue: "" },
-        gcpProject: "",
-        gcpLocation: "",
-        onAuthMethodChange: () => {},
-        onApiKeyChange: () => {},
-        onGcpProjectChange: () => {},
-        onGcpLocationChange: () => {},
-        antigravityAuth: {
-          phase: "awaiting_browser",
-          isLoginInProgress: true,
-          authUrl: "https://accounts.google.com/o/oauth2/auth?state=xyz",
-          hint: "Complete Google sign-in in your browser",
-          error: null,
-          isLoggingOut: false,
-          isRefreshingModels: false,
-          refreshedModelCount: 4,
-          startLogin: () => {},
-          cancelLogin: () => {},
-          logout: () => {},
-          refreshModels: () => {},
-        },
-      }),
+    const inProgressController = {
+      phase: "awaiting_browser" as const,
+      isLoginInProgress: true,
+      authUrl: "https://accounts.google.com/o/oauth2/auth?state=xyz",
+      hint: "Complete Google sign-in in your browser",
+      error: null,
+      isLoggingOut: false,
+      isRefreshingModels: false,
+      refreshedModelCount: 4,
+      startLogin: () => {},
+      cancelLogin: () => {},
+      logout: () => {},
+      refreshModels: () => {},
+    };
+
+    // 1. OAuth Personal with active browser login + fallback URL in login row + 4 auth methods flat in config
+    const oauthLoginHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(
+          ProviderLoginLine,
+          {
+            active: activeAgy,
+            action: createElement(AntigravityLoginButtons, {
+              authMethod: "oauth-personal",
+              authenticated: false,
+              controller: inProgressController,
+            }),
+          },
+          createElement(AntigravityLoginStatus, {
+            authMethod: "oauth-personal",
+            authenticated: false,
+            controller: inProgressController,
+          }),
+        ),
+      ),
     );
-    expect(oauthHtml).toContain("agy-auth-method-oauth-personal");
-    expect(oauthHtml).toContain("agy-auth-method-oauth-business");
-    expect(oauthHtml).toContain("agy-auth-method-gemini-api-key");
-    expect(oauthHtml).toContain("agy-auth-method-agent-platform");
-    expect(oauthHtml).toContain("agy-cancel-login-button");
-    expect(oauthHtml).toContain("agy-auth-url-box");
-    expect(oauthHtml).toContain("agy-refresh-models-button");
-    expect(oauthHtml).toContain("agy-refreshed-models-count");
+    const oauthFormHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderConfigForm, {
+          active: activeAgy,
+          draft: { ...agyDraft, authMethod: "oauth-personal" },
+          isDirty: false,
+          hostActionsAvailable: true,
+          saving: false,
+          onDraftChange: () => {},
+          onBrowseExecutable: async () => null,
+          onBrowseDirectory: async () => null,
+          onSave: async () => {},
+          onResetDraft: () => {},
+        }),
+      ),
+    );
+    expect(oauthFormHtml).toContain("agy-auth-method-oauth-personal");
+    expect(oauthFormHtml).toContain("agy-auth-method-oauth-business");
+    expect(oauthFormHtml).toContain("agy-auth-method-gemini-api-key");
+    expect(oauthFormHtml).toContain("agy-auth-method-agent-platform");
+    expect(oauthLoginHtml).toContain("agy-cancel-login-button");
+    expect(oauthLoginHtml).toContain("agy-auth-url-box");
+    expect(oauthLoginHtml).toContain("agy-refresh-models-button");
+    expect(oauthLoginHtml).toContain("agy-refreshed-models-count");
 
     // 2. Enterprise Agent Platform renders GCP Project/Location + masked API key (never plaintext)
-    const enterpriseHtml = renderToStaticMarkup(
-      createElement(ProviderAuthSection, {
-        active: activeAgy,
-        authMethod: "agent-platform",
-        apiKey: { hasStoredSecret: true, mode: "keep", inputValue: "" },
-        gcpProject: "my-corp-gcp",
-        gcpLocation: "us-central1",
-        onAuthMethodChange: () => {},
-        onApiKeyChange: () => {},
-        onGcpProjectChange: () => {},
-        onGcpLocationChange: () => {},
-        antigravityAuth: {
-          phase: "idle",
-          isLoginInProgress: false,
-          authUrl: null,
-          hint: null,
-          error: null,
-          isLoggingOut: false,
-          isRefreshingModels: false,
-          refreshedModelCount: null,
-          startLogin: () => {},
-          cancelLogin: () => {},
-          logout: () => {},
-          refreshModels: () => {},
-        },
-      }),
+    const idleController = {
+      phase: "idle" as const,
+      isLoginInProgress: false,
+      authUrl: null,
+      hint: null,
+      error: null,
+      isLoggingOut: false,
+      isRefreshingModels: false,
+      refreshedModelCount: null,
+      startLogin: () => {},
+      cancelLogin: () => {},
+      logout: () => {},
+      refreshModels: () => {},
+    };
+    const enterpriseLoginHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderLoginLine, {
+          active: activeAgy,
+          action: createElement(AntigravityLoginButtons, {
+            authMethod: "agent-platform",
+            authenticated: false,
+            controller: idleController,
+          }),
+        }),
+      ),
     );
-    expect(enterpriseHtml).toContain("agy-gcp-project-input");
-    expect(enterpriseHtml).toContain("agy-gcp-location-input");
-    expect(enterpriseHtml).toContain("agy-apikey-masked-badge");
-    expect(enterpriseHtml).not.toContain("agy-login-button");
+    const enterpriseFormHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ProviderConfigForm, {
+          active: activeAgy,
+          draft: {
+            ...agyDraft,
+            authMethod: "agent-platform",
+            apiKey: { hasStoredSecret: true, mode: "keep", inputValue: "" },
+            gcpProject: "my-corp-gcp",
+            gcpLocation: "us-central1",
+          },
+          isDirty: false,
+          hostActionsAvailable: true,
+          saving: false,
+          onDraftChange: () => {},
+          onBrowseExecutable: async () => null,
+          onBrowseDirectory: async () => null,
+          onSave: async () => {},
+          onResetDraft: () => {},
+        }),
+      ),
+    );
+    expect(enterpriseFormHtml).toContain("agy-gcp-project-input");
+    expect(enterpriseFormHtml).toContain("agy-gcp-location-input");
+    expect(enterpriseFormHtml).toContain("agy-apikey-masked-badge");
+    expect(enterpriseLoginHtml).not.toContain("agy-login-button");
 
     // 3. Scoped ShellTransport auth event subscription + command handlers round-trip cleanly
     const authEvents = createEventChannel<AntigravityAuthEvent>();
@@ -845,70 +1222,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     expect(cleared?.environment[0]?.secretRef).toBeNull();
   });
 
-  test("renders accurate Capability Matrix for built-ins and generic ACP baseline vs negotiated capabilities", () => {
-    const claudeHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "claude",
-        capabilities: DEFAULT_PROVIDER_CAPABILITIES.claude,
-        isNegotiated: false,
-      }),
-    );
-    expect(claudeHtml).toContain(
-      'data-testid="capability-row-pdfInline" data-capability-state="supported"',
-    );
-    expect(claudeHtml).toContain(
-      'data-testid="capability-row-hotSwitchPermission" data-capability-state="supported"',
-    );
-
-    const piHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "pi",
-        capabilities: DEFAULT_PROVIDER_CAPABILITIES.pi,
-        isNegotiated: false,
-      }),
-    );
-    expect(piHtml).toContain(
-      'data-testid="capability-row-hotSwitchPermission" data-capability-state="unsupported"',
-    );
-
-    const acpBaselineHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "acp",
-        capabilities: DEFAULT_PROVIDER_CAPABILITIES.acp,
-        isNegotiated: false,
-      }),
-    );
-    expect(acpBaselineHtml).toContain("capability-matrix-acp-badge");
-    expect(acpBaselineHtml).toContain(
-      'data-testid="capability-row-resume" data-capability-state="negotiated-pending"',
-    );
-    expect(acpBaselineHtml).toContain(
-      'data-testid="capability-row-modelCatalog" data-capability-state="negotiated-pending"',
-    );
-
-    const negotiatedCaps: ProviderCapabilities = {
-      ...DEFAULT_PROVIDER_CAPABILITIES.acp,
-      resume: true,
-      modelCatalog: true,
-      imageInline: true,
-      slashCommands: false,
-    };
-    const acpNegotiatedHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "acp",
-        capabilities: negotiatedCaps,
-        isNegotiated: true,
-      }),
-    );
-    expect(acpNegotiatedHtml).toContain(
-      'data-testid="capability-row-resume" data-capability-state="supported"',
-    );
-    expect(acpNegotiatedHtml).toContain(
-      'data-testid="capability-row-slashCommands" data-capability-state="unsupported"',
-    );
-  });
-
-  test("renders Pi 1.0 external MCP unsupported notice strictly on Pi provider detail panels", () => {
+  test("renders Pi 1.0 external MCP unsupported notice strictly on Pi detail panels and never renders a capability matrix", () => {
     const builtins = createDefaultBuiltinInstances();
     if (!builtins.pi || !builtins.claude) {
       throw new Error("expected builtin pi and claude instances");
@@ -940,11 +1254,15 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     const piDetailHtml = renderDetail(makeInstanceState(builtins.pi));
     expect(piDetailHtml).toContain('data-testid="pi-mcp-unsupported-notice"');
     expect(piDetailHtml).toContain("Pi 1.0");
+    expect(piDetailHtml).not.toContain("provider-capability-matrix");
+    expect(piDetailHtml).not.toContain("capability-row-");
 
     const claudeDetailHtml = renderDetail(makeInstanceState(builtins.claude));
     expect(claudeDetailHtml).not.toContain(
       'data-testid="pi-mcp-unsupported-notice"',
     );
+    expect(claudeDetailHtml).not.toContain("provider-capability-matrix");
+    expect(claudeDetailHtml).not.toContain('data-slot="collapsible"');
   });
 
   test("persists unsaved Antigravity auth draft before Sign In / Refresh Models and aborts on save failure", async () => {
@@ -1064,87 +1382,6 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     });
     expect(marketplaceInput.accentColor).toBe(
       CONTRACT_DEFAULT_ACCENT_COLOR.acp,
-    );
-  });
-
-  test("renders all 23 ProviderCapabilities rows and dynamic states inside ProviderCapabilityMatrix", () => {
-    const claudeMatrix = buildCapabilityMatrix({
-      providerKind: "claude",
-      providerBaseline: DEFAULT_PROVIDER_CAPABILITIES.claude,
-    });
-    expect(claudeMatrix.items).toHaveLength(23);
-    expect(claudeMatrix.items.map((item) => item.key)).toEqual(
-      Object.keys(
-        DEFAULT_PROVIDER_CAPABILITIES.claude,
-      ) as (keyof ProviderCapabilities)[],
-    );
-
-    const claudeHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "claude",
-        capabilities: DEFAULT_PROVIDER_CAPABILITIES.claude,
-        isNegotiated: false,
-      }),
-    );
-    for (const item of claudeMatrix.items) {
-      expect(claudeHtml).toContain(`data-testid="capability-row-${item.key}"`);
-    }
-    expect(claudeHtml).toContain(
-      'data-testid="capability-row-maxInlineAttachmentBytes" data-capability-state="supported"',
-    );
-    expect(claudeHtml).toContain("28 MB");
-    expect(claudeHtml).toContain(
-      'data-testid="capability-row-subagentCancel" data-capability-state="supported"',
-    );
-    expect(claudeHtml).toContain(
-      'data-testid="capability-row-contextUsage" data-capability-state="supported"',
-    );
-    expect(claudeHtml).toContain(
-      'data-testid="capability-row-dynamicCapabilities" data-capability-state="unsupported"',
-    );
-
-    const openCodeHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "opencode",
-        capabilities: DEFAULT_PROVIDER_CAPABILITIES.opencode,
-        isNegotiated: false,
-      }),
-    );
-    expect(openCodeHtml).toContain(
-      'data-testid="capability-row-subagentCancel" data-capability-state="supported"',
-    );
-
-    const piHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "pi",
-        capabilities: DEFAULT_PROVIDER_CAPABILITIES.pi,
-        isNegotiated: false,
-      }),
-    );
-    expect(piHtml).toContain(
-      'data-testid="capability-row-subagentCancel" data-capability-state="unsupported"',
-    );
-
-    const acpPendingHtml = renderToStaticMarkup(
-      createElement(ProviderCapabilityMatrix, {
-        providerKind: "acp",
-        capabilities: DEFAULT_PROVIDER_CAPABILITIES.acp,
-        isNegotiated: false,
-      }),
-    );
-    for (const item of claudeMatrix.items) {
-      expect(acpPendingHtml).toContain(
-        `data-testid="capability-row-${item.key}"`,
-      );
-    }
-    expect(acpPendingHtml).toContain(
-      'data-testid="capability-row-subagents" data-capability-state="negotiated-pending"',
-    );
-    expect(acpPendingHtml).toContain(
-      'data-testid="capability-row-maxInlineAttachmentBytes" data-capability-state="negotiated-pending"',
-    );
-    expect(acpPendingHtml).toContain(
-      'data-testid="capability-row-dynamicCapabilities" data-capability-state="supported"',
     );
   });
 

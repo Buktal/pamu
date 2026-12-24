@@ -702,7 +702,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(manageHtml).toContain(
       'data-testid="marketplace-import-native-sessions-button"',
     );
-    expect(manageHtml).toContain("导入原生会话…");
+    expect(manageHtml).toContain("导入外部对话…");
 
     // Even a plain non-git non-empty workspace exposes the `···` button when import is wired.
     const workspaceGroupHtml = renderMarkup(
@@ -822,7 +822,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(htmlZh).toContain("PID 7742");
     expect(htmlZh).toContain("克隆副本导入");
     expect(htmlZh).toContain("已达到单次扫描上限或扫描超时");
-    expect(htmlZh).toContain("导入已选原生会话 (1)");
+    expect(htmlZh).toContain("导入已选对话 (1)");
 
     await i18n.changeLanguage("en-US");
     const htmlEn = renderMarkup(
@@ -866,9 +866,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(htmlEn).toContain(
       'data-testid="native-session-import-empty-instances"',
     );
-    expect(htmlEn).toContain(
-      "No enabled Provider instances support session discovery",
-    );
+    expect(htmlEn).toContain("No enabled agents support chat import");
   });
 
   test("renders three-state batch report with imported/skipped/failed counts, permission clamp, truncation, and jump links", () => {
@@ -931,10 +929,10 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(html).toContain("Imported API refactor");
     expect(html).toContain("权限已自动降为询问模式");
     expect(html).toContain("历史已按上限截断");
-    expect(html).toContain("已还原 200 轮只读历史");
+    expect(html).toContain("已还原 200 条只读回复");
     expect(html).toContain('data-testid="import-outcome-open-sess-ok-1"');
     expect(html).toContain('data-testid="import-outcome-open-sess-dup-2"');
-    expect(html).toContain("跳转到既有线程");
+    expect(html).toContain("跳转到已有对话");
     expect(html).toContain("目标原生会话正在被外部 CLI 进程占用");
   });
 });

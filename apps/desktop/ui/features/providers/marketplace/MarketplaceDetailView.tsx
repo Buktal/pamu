@@ -1,17 +1,15 @@
 /**
- * Complete single-agent detail workbench (`detail` view) inside the Agent Marketplace:
- * - Upper summary: icon, full description, controlled `https://` website/repository external links,
- *   local vs remote version comparison, active executable path, primary install/upgrade/website/add CTA,
- *   and top-right `⋯` dropdown menu strictly separating local CLI uninstall command guidance from
- *   "Remove from Pamu".
- * - Lower workbench: owned Pamu instance tabs, Clone/Add Instance, explicit "Remove from Pamu",
- *   and embedded `ProviderDetailSection` (hosting `AcpAuthMethodsPanel` when supported).
+ * Single-agent detail view (`detail`) inside the Agent Marketplace:
+ * - Summary card: icon, description, controlled `https://` website/repository links, one-line
+ *   local vs latest version, `outline` install/upgrade/website/add actions, and a `⋯` menu holding
+ *   local CLI uninstall guidance (kept strictly separate from removing an account from Pamu).
+ * - Configured accounts card: concise status summary rows with a jump button into Agent Management
+ *   and delete for non-built-in accounts, avoiding any duplicated embedded config form.
  */
 import type {
   CliGuidanceAction,
   MarketplaceAgentEntry,
   ProviderInstanceConfig,
-  UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
@@ -25,15 +23,15 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
-import { Button, Pressable } from "@/components/Button";
+import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
 import { SettingsCard } from "@/components/SettingsLayout";
+import { StatusBadge } from "@/components/StatusBadge";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -41,13 +39,15 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import {
   PROVIDER_UI_CATALOG,
-  ProviderDetailSection,
   type ProviderInstanceState,
+  readinessBadgeSpec,
+  resolveAccentDotClass,
 } from "@/features/providers";
 import { classifyExternalUrl } from "@/lib/externalUrl";
-import { appToast, type TerminalExecutionRootRef } from "@/state";
+import { appToast } from "@/state";
 import { AgentBrandIcon } from "./AgentBrandIcon";
 import {
+  formatMarketplaceVersionSummary,
   resolveConfiguredInstanceIds,
   resolveMarketplaceCardAction,
   versionBadgeSpec,
@@ -57,9 +57,7 @@ export interface MarketplaceDetailViewProps {
   entry: MarketplaceAgentEntry | null;
   allInstances: readonly ProviderInstanceState[];
   atInstanceLimit: boolean;
-  hostActionsAvailable: boolean;
   busy: boolean;
-  terminalRoot?: TerminalExecutionRootRef | null;
   onBackToStore: () => void;
   onOpenManage: (instanceId?: string) => void;
   onRefreshAgent: (agentId: string) => void;
@@ -70,18 +68,6 @@ export interface MarketplaceDetailViewProps {
   onAddToPamu: (entry: MarketplaceAgentEntry) => void;
   onCloneInstance: (entry: MarketplaceAgentEntry) => void;
   onRequestRemoveInstance: (instance: ProviderInstanceConfig) => void;
-  onRecheckInstance: (instanceId: string) => Promise<void>;
-  onUpdateInstance: (
-    input: UpdateProviderInstanceInput,
-  ) => Promise<ProviderInstanceConfig | null>;
-  onToggleInstanceEnabled: (
-    instanceId: string,
-    enabled: boolean,
-  ) => Promise<unknown>;
-  onSetDefaultInstance: (instanceId: string) => Promise<void>;
-  onBrowseExecutable: () => Promise<string | null>;
-  onBrowseDirectory: () => Promise<string | null>;
-  onOpenDocs: (providerId: string) => Promise<void>;
   onOpenExternalUrl?: (url: string) => Promise<void>;
 }
 
@@ -93,7 +79,7 @@ function resolveSafeHttpsLink(url: string | null | undefined): string | null {
   return classified.url.startsWith("https://") ? classified.url : null;
 }
 
-// Renders the upper agent metadata panel, external HTTPS links, and primary + `⋯` actions.
+// Renders the upper agent metadata card, controlled external HTTPS links, and outline actions.
 function MarketplaceDetailHeaderCard({
   entry,
   hasConfiguredInstance,
@@ -121,18 +107,8 @@ function MarketplaceDetailHeaderCard({
     hasConfiguredInstance ? ["present"] : [],
   );
   const isInstalled = entry.versionState !== "not_installed";
-
   const versionSummary =
-    entry.localVersion && entry.latestVersion
-      ? t("marketplace.versionPair", {
-          local: entry.localVersion,
-          latest: entry.latestVersion,
-        })
-      : entry.localVersion
-        ? t("marketplace.versionLocalLabel", { local: entry.localVersion })
-        : entry.latestVersion
-          ? t("marketplace.versionRemoteLabel", { latest: entry.latestVersion })
-          : t(badge.labelKey);
+    formatMarketplaceVersionSummary(entry, t) ?? t(badge.labelKey);
 
   return (
     <SettingsCard divided={false} className="gap-4 p-5">
@@ -164,6 +140,12 @@ function MarketplaceDetailHeaderCard({
               {entry.origin === "builtin"
                 ? t(PROVIDER_UI_CATALOG[entry.providerKind].subtitleKey)
                 : entry.description}
+            </p>
+            <p
+              data-testid="marketplace-detail-version"
+              className="font-mono text-xs tabular-nums text-muted-foreground"
+            >
+              {versionSummary}
             </p>
             {(safeWebsite || safeRepository) && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -214,7 +196,8 @@ function MarketplaceDetailHeaderCard({
           {primaryAction === "install" && (
             <Button
               type="button"
-              size="sm"
+              variant="outline"
+              size="lg"
               disabled={busy}
               data-testid="marketplace-detail-primary-install"
               onClick={() => onTriggerCliAction(entry, "install")}
@@ -226,7 +209,8 @@ function MarketplaceDetailHeaderCard({
           {primaryAction === "website" && (
             <Button
               type="button"
-              size="sm"
+              variant="outline"
+              size="lg"
               disabled={busy}
               data-testid="marketplace-detail-primary-website"
               onClick={() => onTriggerCliAction(entry, "install")}
@@ -235,10 +219,11 @@ function MarketplaceDetailHeaderCard({
               {t("marketplace.actionWebsite")}
             </Button>
           )}
-          {primaryAction === "upgrade" && (
+          {entry.versionState === "update_available" && (
             <Button
               type="button"
-              size="sm"
+              variant="outline"
+              size="lg"
               disabled={busy}
               data-testid="marketplace-detail-primary-upgrade"
               onClick={() => onTriggerCliAction(entry, "upgrade")}
@@ -250,8 +235,8 @@ function MarketplaceDetailHeaderCard({
           {isInstalled && !hasConfiguredInstance && (
             <Button
               type="button"
-              variant={primaryAction === "add_to_pamu" ? "default" : "outline"}
-              size="sm"
+              variant="outline"
+              size="lg"
               disabled={busy}
               data-testid="marketplace-detail-add-button"
               onClick={() => onAddToPamu(entry)}
@@ -261,7 +246,7 @@ function MarketplaceDetailHeaderCard({
             </Button>
           )}
 
-          {/* Secondary `⋯` menu strictly separating local CLI uninstall from Pamu instance removal */}
+          {/* Secondary `⋯` menu strictly separating local CLI uninstall from Pamu account removal */}
           {isInstalled && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -269,7 +254,7 @@ function MarketplaceDetailHeaderCard({
                   <Button
                     type="button"
                     variant="outline"
-                    size="icon-sm"
+                    size="icon-lg"
                     disabled={busy}
                     data-testid="marketplace-detail-more-menu"
                     aria-label={t("marketplace.detailMoreActionsLabel")}
@@ -292,47 +277,94 @@ function MarketplaceDetailHeaderCard({
           )}
         </div>
       </div>
-
-      <dl className="grid grid-cols-1 gap-3 border-t border-border-subtle pt-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-subtle-foreground">
-            {t("marketplace.detailOriginLabel")}
-          </dt>
-          <dd className="text-sm font-medium text-foreground">
-            {entry.origin === "builtin"
-              ? t("marketplace.badgeNative")
-              : t("marketplace.badgeExternal")}
-          </dd>
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <dt className="text-xs text-subtle-foreground">
-            {t("marketplace.detailVersionLabel")}
-          </dt>
-          <dd className="font-mono text-xs tabular-nums text-foreground">
-            {versionSummary}
-          </dd>
-        </div>
-        <div className="flex flex-col gap-0.5 sm:col-span-2">
-          <dt className="text-xs text-subtle-foreground">
-            {t("marketplace.detailPathLabel")}
-          </dt>
-          <dd className="break-all font-mono text-xs text-muted-foreground">
-            {entry.binaryPath ?? t("marketplace.detailNotDetected")}
-          </dd>
-        </div>
-      </dl>
     </SettingsCard>
   );
 }
 
-// Complete single-agent detail workbench embedding instance switcher, ACP 3-way auth, and ProviderDetailSection.
+// Renders one concise configured-account summary row with a jump button into Agent Management.
+function ConfiguredAccountSummaryRow({
+  item,
+  onOpenManage,
+  onRequestRemove,
+}: {
+  item: ProviderInstanceState;
+  onOpenManage: (instanceId: string) => void;
+  onRequestRemove: (instance: ProviderInstanceConfig) => void;
+}) {
+  const { t } = useTranslation();
+  const badge = readinessBadgeSpec(item.readiness.kind);
+
+  return (
+    <div
+      data-testid={`marketplace-detail-account-${item.instance.id}`}
+      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span
+          className={cn(
+            "size-2 shrink-0 rounded-full",
+            resolveAccentDotClass(
+              item.instance.accentColor,
+              item.instance.providerKind,
+            ),
+          )}
+        />
+        <span className="truncate text-base font-medium text-foreground">
+          {item.instance.displayName}
+        </span>
+        {item.isDefault && (
+          <StatusBadge tone="neutral">{t("provider.defaultBadge")}</StatusBadge>
+        )}
+        <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+          <span
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              item.instance.enabled ? badge.dotClass : "bg-subtle-foreground",
+            )}
+          />
+          <span>
+            {item.instance.enabled
+              ? t(badge.labelKey)
+              : t("provider.statusDisabled")}
+          </span>
+        </span>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          data-testid={`marketplace-detail-manage-${item.instance.id}`}
+          onClick={() => onOpenManage(item.instance.id)}
+        >
+          <SlidersHorizontal data-icon="inline-start" />
+          {t("marketplace.actionManage")}
+        </Button>
+        {!item.instance.builtinDefault && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-lg"
+            data-testid="delete-instance-button"
+            aria-label={t("provider.deleteInstance")}
+            onClick={() => onRequestRemove(item.instance)}
+            className="text-muted-foreground hover:text-destructive-surface-foreground"
+          >
+            <Trash2 />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Single-agent detail view with summary card and concise configured-accounts list linking to manage view.
 export function MarketplaceDetailView({
   entry,
   allInstances,
   atInstanceLimit,
-  hostActionsAvailable,
   busy,
-  terminalRoot = null,
   onBackToStore,
   onOpenManage,
   onRefreshAgent,
@@ -340,30 +372,20 @@ export function MarketplaceDetailView({
   onAddToPamu,
   onCloneInstance,
   onRequestRemoveInstance,
-  onRecheckInstance,
-  onUpdateInstance,
-  onToggleInstanceEnabled,
-  onSetDefaultInstance,
-  onBrowseExecutable,
-  onBrowseDirectory,
-  onOpenDocs,
   onOpenExternalUrl = openExternalUrl,
 }: MarketplaceDetailViewProps) {
   const { t } = useTranslation();
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(
-    null,
-  );
 
   if (!entry) {
     return (
       <div
         data-testid="marketplace-detail-not-found"
-        className="mx-auto flex w-full max-w-5xl flex-col gap-4"
+        className="mx-auto flex w-full max-w-4xl flex-col gap-4"
       >
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           onClick={onBackToStore}
           className="w-fit"
         >
@@ -390,21 +412,17 @@ export function MarketplaceDetailView({
   const ownedInstances = allInstances.filter((item) =>
     ownedIds.includes(item.instance.id),
   );
-  const activeInstance =
-    ownedInstances.find((item) => item.instance.id === selectedInstanceId) ??
-    ownedInstances[0] ??
-    null;
 
   return (
     <div
       data-testid={`marketplace-detail-view-${entry.id}`}
-      className="mx-auto flex w-full max-w-5xl flex-col gap-5"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           data-testid="marketplace-detail-back"
           onClick={onBackToStore}
         >
@@ -412,32 +430,21 @@ export function MarketplaceDetailView({
           {t("marketplace.backToStore")}
         </Button>
 
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            data-testid="marketplace-detail-refresh"
-            onClick={() => onRefreshAgent(entry.id)}
-          >
-            {busy ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RefreshCw data-icon="inline-start" />
-            )}
-            {t("marketplace.detailRefreshAction")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenManage(activeInstance?.instance.id)}
-          >
-            <SlidersHorizontal data-icon="inline-start" />
-            {t("marketplace.viewManage")}
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          disabled={busy}
+          data-testid="marketplace-detail-refresh"
+          onClick={() => onRefreshAgent(entry.id)}
+        >
+          {busy ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <RefreshCw data-icon="inline-start" />
+          )}
+          {t("marketplace.detailRefreshAction")}
+        </Button>
       </div>
 
       <MarketplaceDetailHeaderCard
@@ -449,101 +456,49 @@ export function MarketplaceDetailView({
         onOpenExternalUrl={onOpenExternalUrl}
       />
 
-      {/* Embedded Pamu instances & ACP 3-way auth workbench */}
-      <SettingsCard
-        divided={false}
-        testId="marketplace-detail-instances-section"
-        className="gap-4 p-5"
+      {/* Concise configured-accounts list linking directly to Agent Management */}
+      <section
+        data-testid="marketplace-detail-instances-section"
+        className="flex flex-col gap-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+          <h2 className="text-lg font-semibold text-foreground">
             {t("marketplace.detailInstancesTitle", {
               count: ownedInstances.length,
             })}
           </h2>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {ownedInstances.length > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={atInstanceLimit || busy}
-                data-testid="marketplace-detail-clone-instance"
-                onClick={() => onCloneInstance(entry)}
-              >
-                <Plus data-icon="inline-start" />
-                {t("marketplace.detailCloneInstanceAction")}
-              </Button>
-            )}
-            {activeInstance && !activeInstance.instance.builtinDefault && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                data-testid="marketplace-detail-remove-instance"
-                onClick={() => onRequestRemoveInstance(activeInstance.instance)}
-                className="text-destructive hover:text-destructive"
-              >
-                <Trash2 data-icon="inline-start" />
-                {t("marketplace.detailRemoveFromPamuAction")}
-              </Button>
-            )}
-          </div>
+          {ownedInstances.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              disabled={atInstanceLimit || busy}
+              data-testid="marketplace-detail-clone-instance"
+              onClick={() => onCloneInstance(entry)}
+            >
+              <Plus data-icon="inline-start" />
+              {t("marketplace.detailCloneInstanceAction")}
+            </Button>
+          )}
         </div>
 
         {ownedInstances.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="px-0.5 text-sm text-muted-foreground">
             {t("marketplace.detailInstancesEmpty")}
           </p>
         ) : (
-          <>
-            {ownedInstances.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {ownedInstances.map((item) => {
-                  const isSelected =
-                    activeInstance?.instance.id === item.instance.id;
-                  return (
-                    <Pressable
-                      key={item.instance.id}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => setSelectedInstanceId(item.instance.id)}
-                      className={cn(
-                        "rounded-lg border px-2.5 py-1 text-xs transition-colors",
-                        isSelected
-                          ? "border-border-hover bg-selected font-medium text-foreground"
-                          : "border-border-subtle bg-surface text-muted-foreground hover:bg-surface-hover",
-                      )}
-                    >
-                      {item.instance.displayName}
-                    </Pressable>
-                  );
-                })}
-              </div>
-            )}
-
-            {activeInstance && (
-              <div className="overflow-hidden rounded-xl border border-border-subtle bg-card">
-                <ProviderDetailSection
-                  key={activeInstance.instance.id}
-                  active={activeInstance}
-                  hostActionsAvailable={hostActionsAvailable}
-                  terminalRoot={terminalRoot}
-                  onRecheck={onRecheckInstance}
-                  onUpdate={onUpdateInstance}
-                  onToggleEnabled={onToggleInstanceEnabled}
-                  onSetDefault={onSetDefaultInstance}
-                  onRequestDelete={onRequestRemoveInstance}
-                  onBrowseExecutable={onBrowseExecutable}
-                  onBrowseDirectory={onBrowseDirectory}
-                  onOpenDocs={onOpenDocs}
-                />
-              </div>
-            )}
-          </>
+          <SettingsCard>
+            {ownedInstances.map((item) => (
+              <ConfiguredAccountSummaryRow
+                key={item.instance.id}
+                item={item}
+                onOpenManage={(id) => onOpenManage(id)}
+                onRequestRemove={onRequestRemoveInstance}
+              />
+            ))}
+          </SettingsCard>
         )}
-      </SettingsCard>
+      </section>
     </div>
   );
 }

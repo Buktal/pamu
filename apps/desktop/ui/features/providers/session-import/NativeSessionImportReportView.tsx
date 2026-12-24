@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppDialogFooter } from "@/components/Overlays";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import {
   isTranslationKey,
@@ -237,7 +238,7 @@ export function NativeSessionImportReportView({
         ))}
       </div>
 
-      <div className="flex items-center justify-between border-t border-border-subtle pt-3">
+      <AppDialogFooter className="shrink-0 sm:justify-between">
         <Button
           type="button"
           variant="outline"
@@ -251,13 +252,14 @@ export function NativeSessionImportReportView({
 
         <Button
           type="button"
+          variant="outline"
           size="sm"
           data-testid="import-report-close"
           onClick={onClose}
         >
           {t("sessionImport.closeAction")}
         </Button>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }

@@ -487,7 +487,7 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
     expect(html).toContain('role="alert"');
   });
 
-  test("wires isDirty into ProviderConfigForm (disables Reset when clean, shows unsaved badge when dirty, keeps Save & Probe clickable when valid)", () => {
+  test("wires isDirty into ProviderConfigForm (disables Reset and Save when clean, shows unsaved badge and primary Save when dirty)", () => {
     const claudeInst = createDefaultBuiltinInstances().claude;
     if (!claudeInst) throw new Error("expected default claude instance");
     const cleanDraft = createInstanceFormDraft(claudeInst);
@@ -510,8 +510,11 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
     expect(cleanHtml).toMatch(
       /data-testid="provider-reset-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-reset-button"/,
     );
-    expect(cleanHtml).not.toMatch(
+    expect(cleanHtml).toMatch(
       /data-testid="provider-save-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-save-button"/,
+    );
+    expect(cleanHtml).toMatch(
+      /data-variant="outline"[^>]*data-testid="provider-save-button"|data-testid="provider-save-button"[^>]*data-variant="outline"/,
     );
 
     const dirtyDraft = { ...cleanDraft, homePath: "/tmp/claude-work" };
@@ -532,6 +535,12 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
     expect(dirtyHtml).toContain("provider-unsaved-badge");
     expect(dirtyHtml).not.toMatch(
       /data-testid="provider-reset-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-reset-button"/,
+    );
+    expect(dirtyHtml).not.toMatch(
+      /data-testid="provider-save-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-save-button"/,
+    );
+    expect(dirtyHtml).toMatch(
+      /data-variant="default"[^>]*data-testid="provider-save-button"|data-testid="provider-save-button"[^>]*data-variant="default"/,
     );
   });
 
