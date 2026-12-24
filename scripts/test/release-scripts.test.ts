@@ -145,10 +145,11 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     ).toBe(false);
 
     const platformTests = jobs["rust-platform-checks"]?.steps?.find((step) =>
-      step.run?.includes("cargo nextest run --locked --workspace --lib"),
+      step.run?.includes("mise run ci:rust-platform"),
     );
     expect(platformTests).toBeDefined();
     expect(platformTests?.run).toContain("RUNNER_TEMP");
-    expect(platformTests?.run).toContain("ipc::tests::export_contracts");
+    const ciPlatformTask = readRepoUtf8(".config", "mise.toml");
+    expect(ciPlatformTask).toContain("ipc::tests::export_contracts");
   });
 });

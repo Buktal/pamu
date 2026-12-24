@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)]
     [string]$SetupPath,
     [switch]$RequireMissingWebView2,
-    [string]$XtaskBin = ''
+    [string]$XtaskBin = '',
+    [string]$FixturesDir = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,12 +114,12 @@ function Invoke-Xtask([string[]]$Arguments) {
 }
 
 # Verifies a fresh launch reaches readiness or records a numbered storage failure without rewriting the fixture.
-function Assert-StartMenuLaunch([string]$Location, [switch]$ExpectStorageFailure) {
+function Assert-StartMenuLaunch([string]$Location, [switch]$ExpectStorageFailure, [string]$ExpectedSha256 = '') {
     $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$($config.productName).lnk"
     $application = Join-Path $Location 'pamu.exe'
     $savedPath = $env:Path
     $runningApp = $null
-    $originalHash = if ($ExpectStorageFailure) { (Get-FileHash -LiteralPath $database -Algorithm SHA256).Hash } else { '' }
+    $originalHash = if ($ExpectStorageFailure) { $ExpectedSha256 } else { '' }
     try {
         if (Test-Path -LiteralPath $startupLog) {
             Remove-Item -LiteralPath $startupLog -Force
@@ -187,8 +188,20 @@ try {
 
     # Exercise the supported baseline and both original-file protection paths.
     foreach ($fixture in @('current', 'higher-version', 'corrupt')) {
-        Invoke-Xtask @('seed-smoke-db', $database, $fixture)
-        Assert-StartMenuLaunch $customLocation -ExpectStorageFailure:($fixture -ne 'current')
+        if ($FixturesDir) {
+            foreach ($sidecar in @("$database-wal", "$database-shm")) {
+                if (Test-Path -LiteralPath $sidecar) {
+                    Remove-Item -LiteralPath $sidecar -Force
+                }
+            }
+            Copy-Item -LiteralPath (Join-Path $FixturesDir "$fixture.sqlite3") -Destination $database -Force
+            $fixtureSha = (Get-Content -LiteralPath (Join-Path $FixturesDir "$fixture.sqlite3.sha256") -Raw).Trim()
+        } else {
+            $shaFile = Join-Path $testRoot "$fixture.sqlite3.sha256"
+            Invoke-Xtask @('seed-smoke-db', $database, $fixture, '--sha256-out', $shaFile)
+            $fixtureSha = (Get-Content -LiteralPath $shaFile -Raw).Trim()
+        }
+        Assert-StartMenuLaunch $customLocation -ExpectStorageFailure:($fixture -ne 'current') -ExpectedSha256 $fixtureSha
     }
 
     # Seed a Managed Worktrees sentinel, an Antigravity temp bucket, and an NTFS junction

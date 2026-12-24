@@ -5,16 +5,28 @@ inputs:
     description: Artifact name for the uploaded frontend and Claude bridge bundle.
     required: true
   use-cache:
-    description: Whether to enable mise tool download caching (disabled on release builds).
+    description: Whether to enable mise tool and Bun package caches (disabled on release builds).
     required: false
     default: "true"
+  mise-tools:
+    description: Space-separated mise tools to install (override to align with host cache key).
+    required: false
+    default: "bun node"
 runs:
   using: composite
   steps:
     - uses: ./.github/actions/setup-toolchain
       with:
-        mise-tools: "bun node"
+        mise-tools: ${{ inputs.mise-tools }}
         mise-cache: ${{ inputs.use-cache }}
+    - name: Restore Bun package cache
+      if: inputs.use-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+        restore-keys: |
+          bun-v1-${{ runner.os }}-
     - name: Install JavaScript dependencies
       shell: bash
       run: bun install --frozen-lockfile

@@ -11,12 +11,11 @@ ARG RUSTUP_INIT_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 # Layer 1: OS build dependencies and Tauri native libraries (clang + mold included).
-COPY scripts/packaging/install-ubuntu-build-dependencies.sh /tmp/install-ubuntu-build-dependencies.sh
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl git pkg-config unzip xz-utils zstd \
-    && bash /tmp/install-ubuntu-build-dependencies.sh \
-    && rm -rf /tmp/install-ubuntu-build-dependencies.sh /var/lib/apt/lists/*
+      build-essential ca-certificates clang curl file git mold patchelf pkg-config unzip xdg-utils xz-utils zstd \
+      libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 # Layer 2: Official mise binary (managed via Renovate docker datasource) + SHA-256-verified rustup.
 COPY --from=jdxcode/mise:2026.12.15@sha256:a91c955b883f6ea1f24d595685e2e5d5b59e5c664b90fa9145f309e596ce16e2 /usr/local/bin/mise /usr/local/bin/mise

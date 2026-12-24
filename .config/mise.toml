@@ -44,13 +44,14 @@ sources = [
   "apps/desktop/package.json",
   "apps/desktop/tsconfig*.json",
   "apps/desktop/vite.config.ts",
-  "packages/contracts/**",
+  "packages/contracts/*.{ts,json}",
   "packages/claude-bridge/src/**",
   "packages/claude-bridge/package.json",
   "packages/tsconfig/**",
   "scripts/build-claude-bridge.ts",
   "package.json",
   "bun.lock",
+  ".config/mise.lock",
 ]
 run = [
   "bunx --no-install tsc -b apps/desktop apps/desktop/tsconfig.node.json",
@@ -61,8 +62,22 @@ run = [
 description = "Run Biome formatting, linting, and import rules across the workspace."
 tags = ["affected"]
 sources = [
-  "**/*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css,md}",
-  "biome.json",
+  "*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css,md}",
+  ".config/**/*.{json,jsonc,md}",
+  ".github/**/*.{json,jsonc,md}",
+  "apps/desktop/*.{json,jsonc,ts,html,css}",
+  "apps/desktop/ui/**/*.{ts,tsx,css,json}",
+  "apps/desktop/test/**/*.{ts,tsx,json}",
+  "apps/desktop/src-tauri/*.json",
+  "apps/desktop/src-tauri/capabilities/*.json",
+  "core/adapters/pi/src/**/*.js",
+  "docs/**/*.md",
+  "packages/claude-bridge/*.json",
+  "packages/claude-bridge/src/**/*.{ts,tsx,json}",
+  "packages/claude-bridge/test/**/*.{ts,tsx,json}",
+  "packages/contracts/*.{ts,json}",
+  "packages/tsconfig/*.json",
+  "scripts/**/*.{ts,js,mjs,cjs,json}",
 ]
 run = "bunx --no-install biome ci --error-on-warnings"
 
@@ -110,8 +125,10 @@ sources = [
   "apps/desktop/ui/**/*.{ts,tsx,css}",
   "apps/desktop/test/**/*.{ts,tsx}",
   "apps/desktop/package.json",
-  "packages/claude-bridge/**/*.{ts,json}",
-  "packages/contracts/**",
+  "packages/claude-bridge/*.json",
+  "packages/claude-bridge/src/**/*.ts",
+  "packages/claude-bridge/test/**/*.ts",
+  "packages/contracts/*.{ts,json}",
   "packages/tsconfig/**",
   "scripts/**/*.ts",
   "knip.json",
@@ -149,22 +166,58 @@ run = "bun audit --audit-level=high"
 [tasks."secrets-scan"]
 description = "Scan tracked and working-tree files for secrets and private local-path leaks."
 tags = ["affected"]
-sources = ["**/*", ".gitleaks.toml"]
+sources = [
+  "*",
+  ".gitleaks.toml",
+  ".gitattributes",
+  ".gitignore",
+  ".cargo/**",
+  ".config/**",
+  ".github/**",
+  "apps/desktop/*.{json,html,ts,toml}",
+  "apps/desktop/ui/**",
+  "apps/desktop/test/**",
+  "apps/desktop/public/**",
+  "apps/desktop/src-tauri/**",
+  "core/**",
+  "docker/**",
+  "docs/**",
+  "packages/claude-bridge/*.json",
+  "packages/claude-bridge/src/**",
+  "packages/claude-bridge/test/**",
+  "packages/contracts/*.{ts,json}",
+  "packages/tsconfig/**",
+  "scripts/**",
+  "xtask/**",
+]
 run = "gitleaks dir --no-banner --no-color ."
 
 [tasks."repo-invariants"]
 description = "Run repository meta-invariant checks (always includes Cargo TOML dependency graph)."
 tags = ["affected"]
 sources = [
-  "**/*",
-  "Cargo.toml",
-  "core/**/Cargo.toml",
-  "apps/desktop/src-tauri/Cargo.toml",
-  "xtask/Cargo.toml",
-  "tsconfig.json",
-  "apps/desktop/tsconfig*.json",
-  "packages/*/tsconfig*.json",
-  "scripts/**/*",
+  "*",
+  ".gitleaks.toml",
+  ".gitattributes",
+  ".gitignore",
+  ".cargo/**",
+  ".config/**",
+  ".github/**",
+  "apps/desktop/*.{json,html,ts,toml}",
+  "apps/desktop/ui/**",
+  "apps/desktop/test/**",
+  "apps/desktop/public/**",
+  "apps/desktop/src-tauri/**",
+  "core/**",
+  "docker/**",
+  "docs/**",
+  "packages/claude-bridge/*.json",
+  "packages/claude-bridge/src/**",
+  "packages/claude-bridge/test/**",
+  "packages/contracts/*.{ts,json}",
+  "packages/tsconfig/**",
+  "scripts/**",
+  "xtask/**",
 ]
 run = "bun scripts/check-repo-invariants.ts"
 
@@ -175,8 +228,10 @@ sources = [
   "apps/desktop/ui/**/*.{ts,tsx}",
   "apps/desktop/test/**/*.{ts,tsx}",
   "apps/desktop/tsconfig*.json",
-  "packages/claude-bridge/**/*.{ts,json}",
-  "packages/contracts/**",
+  "packages/claude-bridge/*.json",
+  "packages/claude-bridge/src/**/*.ts",
+  "packages/claude-bridge/test/**/*.ts",
+  "packages/contracts/*.{ts,json}",
   "packages/tsconfig/**",
   "scripts/**/*.{ts,json}",
   "tsconfig.json",
@@ -197,7 +252,7 @@ sources = [
   "apps/desktop/package.json",
   "apps/desktop/tsconfig*.json",
   "apps/desktop/vite.config.ts",
-  "packages/contracts/**",
+  "packages/contracts/*.{ts,json}",
   "package.json",
   "bun.lock",
 ]
@@ -207,7 +262,13 @@ run = "bun test --cwd apps/desktop test"
 [tasks."test:claude-bridge"]
 description = "Run Claude bridge unit tests."
 tags = ["affected"]
-sources = ["packages/claude-bridge/**", "package.json", "bun.lock"]
+sources = [
+  "packages/claude-bridge/*.json",
+  "packages/claude-bridge/src/**",
+  "packages/claude-bridge/test/**",
+  "package.json",
+  "bun.lock",
+]
 run = "bun test --cwd packages/claude-bridge test"
 
 [tasks."test:scripts"]
@@ -221,14 +282,7 @@ sources = [
   ".config/cliff.toml",
   "apps/desktop/src-tauri/tauri*.conf.json",
   "apps/desktop/ui/lib/feedbackLinks*",
-  "docs/**",
-  "README.md",
-  "README.zh-CN.md",
-  "AGENTS.md",
-  "CLAUDE.md",
-  "DESIGN.md",
-  "GLOSSARY.md",
-  "packages/contracts/**",
+  "packages/contracts/*.{ts,json}",
   "package.json",
   "bun.lock",
 ]
@@ -248,7 +302,7 @@ sources = [
   ".config/cliff.toml",
   ".github/ISSUE_TEMPLATE/**",
   "apps/desktop/ui/lib/feedbackLinks*",
-  "packages/contracts/**",
+  "packages/contracts/*.{ts,json}",
   "scripts/test/docs.test.ts",
   "scripts/test/markdown-ast.ts",
   "scripts/test/release-notes-and-templates.test.ts",
@@ -262,7 +316,7 @@ depends = ["test:desktop", "test:claude-bridge", "test:scripts"]
 [tasks.actionlint]
 description = "Lint GitHub Actions workflow syntax and shell expressions."
 tags = ["affected"]
-sources = [".github/**"]
+sources = [".github/**", ".config/mise.lock"]
 run = "actionlint"
 
 [tasks.zizmor]
@@ -337,7 +391,7 @@ run = "cargo test --locked -p pamu --lib export_contracts"
 [tasks."contracts-check"]
 description = "Verify committed TypeScript contracts match Rust single-source exports read-only."
 tags = ["affected"]
-sources = ["packages/contracts/**"]
+sources = ["packages/contracts/*.{ts,json}"]
 wait_for = ["rust-all"]
 run = "cargo test --locked -p pamu --lib export_contracts"
 
@@ -353,6 +407,8 @@ sources = [
   ".config/deny.toml",
   ".config/nextest.toml",
   ".config/cliff.toml",
+  ".config/mise.lock",
+  "docker/ci.Dockerfile",
   "core/**",
   "apps/desktop/src-tauri/**",
   "xtask/**",
@@ -402,6 +458,76 @@ run = '''bun -e "import { execFileSync } from 'node:child_process'; const ref = 
 [tasks."check:affected-committed"]
 description = "Run affected verification tasks for committed branch changes (pre-push hook)."
 run = '''bun -e "import { execFileSync } from 'node:child_process'; const ref = ['@{u}', 'origin/main', 'main', 'HEAD~1'].find((r) => { try { execFileSync('git', ['rev-parse', '--verify', '-q', r], { stdio: 'ignore' }); return true; } catch { return false; } }); const args = ['run', '--affected', '--affected-committed', '--tag', 'affected', ...(ref ? ['--affected-base', ref] : [])]; const p = Bun.spawnSync(['mise', ...args], { stdio: ['inherit', 'inherit', 'inherit'] }); process.exit(p.exitCode);"'''
+
+[tasks."ci:rust-platform"]
+description = "Run targeted OS-boundary unit tests across cross-platform CI runners."
+hide = true
+tags = ["ci-route"]
+sources = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  ".cargo/**",
+  "clippy.toml",
+  ".config/nextest.toml",
+  ".config/mise.lock",
+  "core/platform/**",
+  "core/provider-api/**",
+  "core/adapters/support/**",
+  "core/adapters/acp/**",
+  "core/adapters/antigravity/**",
+  "core/adapters/opencode/**",
+  "core/adapters/pi/**",
+  "core/runtime/src/terminal/**",
+  "core/runtime/src/workspace/**",
+  "core/runtime/src/workspace_files/**",
+  "core/runtime/src/worktrees/**",
+  "core/runtime/src/checkpoints/**",
+  "core/runtime/src/git/**",
+  "core/runtime/src/pull_requests/**",
+  "core/runtime/src/storage/**",
+  "core/runtime/src/support/**",
+  "apps/desktop/src-tauri/**",
+  "xtask/**",
+]
+run = "cargo nextest run --locked --workspace --lib -P ci --no-fail-fast -E '(package(pamu) & not test(=ipc::tests::export_contracts)) | (package(pamu-agent-runtime) & test(/(^|::)(terminal|workspace|workspace_files|worktrees|checkpoints|git|pull_requests|storage|support)::/)) | package(pamu-platform) | package(pamu-provider-api) | package(pamu-adapter-support) | package(pamu-adapter-acp) | package(pamu-adapter-antigravity) | package(pamu-adapter-opencode) | package(pamu-adapter-pi) | package(xtask)'"
+
+[tasks."ci:packaging"]
+description = "Route main-branch desktop packaging runs when packaging inputs change."
+hide = true
+tags = ["ci-route"]
+sources = [
+  ".cargo/config.toml",
+  "Cargo.toml",
+  "Cargo.lock",
+  "core/**/Cargo.toml",
+  "package.json",
+  "bun.lock",
+  "apps/desktop/package.json",
+  "apps/desktop/tsconfig*.json",
+  "apps/desktop/vite.config.ts",
+  "packages/tsconfig/**",
+  "packages/claude-bridge/*.json",
+  "packages/claude-bridge/src/**",
+  "packages/claude-bridge/test/**",
+  ".config/mise.lock",
+  "rust-toolchain.toml",
+  "apps/desktop/src-tauri/Cargo.toml",
+  "apps/desktop/src-tauri/build.rs",
+  "apps/desktop/src-tauri/tauri*.conf.json",
+  "apps/desktop/src-tauri/capabilities/**",
+  "apps/desktop/src-tauri/icons/**",
+  "apps/desktop/src-tauri/windows/**",
+  "docker/smoke.Dockerfile",
+  "scripts/build-claude-bridge.ts",
+  "scripts/packaging/**",
+  "xtask/**",
+  ".github/actions/build-frontend-assets/**",
+  ".github/actions/package-desktop-app/**",
+  ".github/actions/setup-toolchain/**",
+  ".github/workflows/desktop-packages.yml",
+]
+run = "true"
 
 [tasks."check:all"]
 description = "Run the full workspace verification pipeline (static, automation, TS, and Rust)."

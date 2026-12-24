@@ -9,7 +9,7 @@
       "description": "Pin and refresh GHCR Ubuntu smoke container digests referenced in desktop-packages.yml.",
       "managerFilePatterns": ["/^\\.github/workflows/desktop-packages\\.yml$/"],
       "matchStrings": [
-        "image:\\s*(?<depName>ghcr\\.io/buktal/pamu-smoke):(?<currentValue>ubuntu-[0-9.]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+        "(?:image|SMOKE_IMAGE_[0-9_]+):\\s*(?<depName>ghcr\\.io/buktal/pamu-smoke):(?<currentValue>ubuntu-[0-9.]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ],
       "datasourceTemplate": "docker"
     },

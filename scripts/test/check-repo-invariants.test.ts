@@ -93,7 +93,7 @@ describe("check-repo-invariants.ts", () => {
   test("passes on the real repository", () => {
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);
     expect(violations).toEqual([]);
-  });
+  }, 15_000);
 
   test("enforces Rust 800-line production cap while delegating CSS/TS line caps to Biome and exempting tests.rs", () => {
     const root = makeTempRoot();

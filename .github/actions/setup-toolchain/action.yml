@@ -2,9 +2,13 @@ name: Setup locked toolchain
 description: Installs locked mise tools and/or the pinned Rust toolchain without configuring Rust or Bun caches.
 inputs:
   mise-tools:
-    description: Space-separated mise tool names to install from .config/mise.toml/.config/mise.lock (empty skips mise).
+    description: Space-separated mise tool names to install from .config/mise.toml/.config/mise.lock (empty skips mise unless mise-only is true).
     required: false
     default: ""
+  mise-only:
+    description: Install only the pinned mise CLI binary without running mise install or touching tool caches.
+    required: false
+    default: "false"
   mise-cache:
     description: Whether to cache mise downloads (disable for privileged release jobs).
     required: false
@@ -25,14 +29,15 @@ runs:
   using: composite
   steps:
     - name: Setup locked mise tools
-      if: inputs.mise-tools != ''
+      if: inputs.mise-tools != '' || inputs.mise-only == 'true'
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       env:
         MISE_LOCKED: "1"
       with:
         version: "2026.12.15"
+        install: ${{ inputs.mise-only != 'true' }}
         install_args: ${{ inputs.mise-tools }}
-        cache: ${{ inputs.mise-cache == 'true' }}
+        cache: ${{ inputs.mise-only != 'true' && inputs.mise-cache == 'true' }}
     - name: Read locked Rust toolchain channel
       id: rust-toolchain
       if: inputs.rust == 'true'
