@@ -1,4 +1,4 @@
-id: ui-index-no-class-or-enum
+id: ui-index-no-class
 valid:
   - |
     export { Button } from "./Button";

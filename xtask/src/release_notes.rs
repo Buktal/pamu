@@ -9,8 +9,6 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::cli::GenerateReleaseNotesCliArgs;
-
 /// Runs a short-lived CLI tool inside `repo_dir` without pulling tokio/reqwest into `xtask`.
 #[expect(
     clippy::disallowed_methods,
@@ -161,18 +159,4 @@ pub fn generate_release_notes(
             .map_err(|err| format!("Failed to write {}: {err}", dest.display()))?;
     }
     Ok(markdown)
-}
-
-/// Runs the `generate-release-notes` CLI subcommand.
-pub fn run_generate_release_notes(flags: &GenerateReleaseNotesCliArgs) -> Result<(), String> {
-    let markdown = generate_release_notes(
-        &flags.repo,
-        &flags.tag,
-        &flags.config,
-        flags.output.as_deref(),
-    )?;
-    if flags.output.is_none() {
-        print!("{markdown}");
-    }
-    Ok(())
 }

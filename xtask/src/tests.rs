@@ -38,10 +38,7 @@ use crate::{
     },
     run_cli,
     tauri_config::TauriConfig,
-    update_manifest::{
-        BuildManifestOptions, REQUIRED_PLATFORMS, build_update_manifest, is_valid_iso8601_utc,
-        validate_https_base_url, write_update_manifest,
-    },
+    update_manifest::{REQUIRED_PLATFORMS, is_valid_iso8601_utc, validate_https_base_url},
     verify_sig::{load_pubkey_from_tauri_config, parse_public_key, verify_artifact_signature},
 };
 
@@ -623,15 +620,8 @@ fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
 }
 
 #[test]
-fn build_update_manifest_verifies_in_process_and_fails_closed() {
-    let dir = tempdir().unwrap();
-    let root = dir.path();
-    let seeded = seed_four_platform_test_vectors(root, "0.2.0");
-    let pubkey = parse_public_key(&to_tauri_base64(TEST_PUBKEY_BOX)).unwrap();
-    let base_url = "https://github.com/Buktal/pamu/releases/download/v0.2.0";
-    let pub_date = "2026-11-28T00:00:00Z";
-
-    assert!(is_valid_iso8601_utc(pub_date));
+fn update_manifest_input_validators_enforce_utc_and_https_rules() {
+    assert!(is_valid_iso8601_utc("2026-11-28T00:00:00Z"));
     assert!(is_valid_iso8601_utc("2026-11-28T00:00:00.000Z"));
     assert!(is_valid_iso8601_utc("2026-11-28T00:00:00.5Z"));
     assert!(!is_valid_iso8601_utc("2026-11-28"));
@@ -642,148 +632,10 @@ fn build_update_manifest_verifies_in_process_and_fails_closed() {
     assert!(validate_https_base_url("http://example.com").is_err());
     assert!(validate_https_base_url("https://user:pass@example.com").is_err());
     assert!(validate_https_base_url("https://example.com/dl?a=1").is_err());
-
-    let out_json = root.join("out/latest.json");
-    let first = write_update_manifest(
-        &BuildManifestOptions {
-            version: "0.2.0",
-            notes: "Release 0.2.0",
-            pub_date,
-            base_url: "https://github.com/Buktal/pamu/releases/download/v0.2.0/",
-            artifacts_dir: root,
-            public_key: &pubkey,
-        },
-        &out_json,
-    )
-    .unwrap();
-    let second = build_update_manifest(&BuildManifestOptions {
-        version: "0.2.0",
-        notes: "Release 0.2.0",
-        pub_date,
-        base_url,
-        artifacts_dir: root,
-        public_key: &pubkey,
-    })
-    .unwrap();
-    assert_eq!(first.json, second.json);
     assert_eq!(
-        first
-            .manifest
-            .platforms
-            .keys()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-        REQUIRED_PLATFORMS
-    );
-    assert_eq!(first.checksums.len(), seeded.len());
-    for (filename, digest) in seeded.values() {
-        assert!(
-            first
-                .checksums
-                .iter()
-                .any(|row| row.artifact == *filename && row.sha256 == *digest)
-        );
-    }
-
-    // Wrong key fails closed.
-    let repo_conf =
-        PathBuf::from(env!("PAMU_WORKSPACE_ROOT")).join("apps/desktop/src-tauri/tauri.conf.json");
-    let repo_pubkey = load_pubkey_from_tauri_config(&repo_conf).unwrap();
-    let wrong_key_err = build_update_manifest(&BuildManifestOptions {
-        version: "0.2.0",
-        notes: "",
-        pub_date,
-        base_url,
-        artifacts_dir: root,
-        public_key: &repo_pubkey,
-    })
-    .unwrap_err();
-    assert!(wrong_key_err.contains("Invalid minisign signature"));
-
-    // Tampered 1-byte artifact fails even when SHA256SUMS is updated.
-    let tampered_dir = tempdir().unwrap();
-    let tampered_seeded = seed_four_platform_test_vectors(tampered_dir.path(), "0.2.0");
-    let (win_file, _) = &tampered_seeded["windows-x86_64"];
-    let bad_hash = write_fixture(
-        &tampered_dir.path().join("windows-x86_64").join(win_file),
-        b"Test",
-    );
-    fs::write(
-        tampered_dir.path().join("windows-x86_64/SHA256SUMS"),
-        format!("{bad_hash}  {win_file}\n"),
-    )
-    .unwrap();
-    assert!(
-        build_update_manifest(&BuildManifestOptions {
-            version: "0.2.0",
-            notes: "",
-            pub_date,
-            base_url,
-            artifacts_dir: tampered_dir.path(),
-            public_key: &pubkey,
-        })
-        .unwrap_err()
-        .contains("Invalid minisign signature")
-    );
-
-    // Plaintext minisign signature fails closed.
-    let plain_dir = tempdir().unwrap();
-    let plain_seeded = seed_four_platform_test_vectors(plain_dir.path(), "0.2.0");
-    let (linux_file, _) = &plain_seeded["linux-x86_64"];
-    fs::write(
-        plain_dir
-            .path()
-            .join("linux-x86_64")
-            .join(format!("{linux_file}.sig")),
-        TEST_PREHASHED_SIG_BOX,
-    )
-    .unwrap();
-    assert!(
-        build_update_manifest(&BuildManifestOptions {
-            version: "0.2.0",
-            notes: "",
-            pub_date,
-            base_url,
-            artifacts_dir: plain_dir.path(),
-            public_key: &pubkey,
-        })
-        .unwrap_err()
-        .contains("plaintext minisign .sig is not accepted")
-    );
-
-    // Missing platform and checksum mismatch fail closed.
-    fs::remove_dir_all(plain_dir.path().join("linux-x86_64")).unwrap();
-    assert!(
-        build_update_manifest(&BuildManifestOptions {
-            version: "0.2.0",
-            notes: "",
-            pub_date,
-            base_url,
-            artifacts_dir: plain_dir.path(),
-            public_key: &pubkey,
-        })
-        .unwrap_err()
-        .contains("linux-x86_64")
-    );
-    let bad_sha_dir = tempdir().unwrap();
-    let bad_sha_seeded = seed_four_platform_test_vectors(bad_sha_dir.path(), "0.2.0");
-    let (sha_win_file, _) = &bad_sha_seeded["windows-x86_64"];
-    fs::write(
-        bad_sha_dir.path().join("windows-x86_64/SHA256SUMS"),
-        format!("{}  {sha_win_file}\n", "0".repeat(64)),
-    )
-    .unwrap();
-    assert!(
-        build_update_manifest(&BuildManifestOptions {
-            version: "0.2.0",
-            notes: "",
-            pub_date,
-            base_url,
-            artifacts_dir: bad_sha_dir.path(),
-            public_key: &pubkey,
-        })
-        .unwrap_err()
-        .contains("SHA-256 mismatch")
+        validate_https_base_url("https://github.com/Buktal/pamu/releases/download/v0.2.0/")
+            .unwrap(),
+        "https://github.com/Buktal/pamu/releases/download/v0.2.0"
     );
 }
 
@@ -1081,7 +933,7 @@ fn run_cli_dispatches_all_release_subcommands_end_to_end() {
     assert!(pkg_dest.join("build.json").is_file());
     assert!(pkg_dest.join("SHA256SUMS").is_file());
 
-    // 3. generate-release-notes via run_cli, fed into build-update-manifest (--notes-file & --notes).
+    // 3. prepare-release end-to-end via run_cli generates notes and verified latest.json.
     let git_repo = root.join("repo");
     fs::create_dir_all(&git_repo).unwrap();
     run_git_test(&git_repo, &["init", "-b", "main"]);
@@ -1095,71 +947,38 @@ fn run_cli_dispatches_all_release_subcommands_end_to_end() {
     );
     let notes_path = root.join("release-notes.md");
     let cliff_conf = ws.join(".config/cliff.toml");
-    run_cli([
-        "xtask",
-        "generate-release-notes",
-        "--tag",
-        "v0.1.0",
-        "--repo",
-        &git_repo.to_string_lossy(),
-        "--config",
-        &cliff_conf.to_string_lossy(),
-        "--output",
-        &notes_path.to_string_lossy(),
-    ])
-    .unwrap();
-    let notes_text = fs::read_to_string(&notes_path).unwrap();
-
     let artifacts_dir = root.join("artifacts");
     seed_four_platform_test_vectors(&artifacts_dir, "0.1.0");
-    let out_manifest_file = root.join("latest-file.json");
+    let prepared_dir = root.join("prepared-cli");
     let pubkey_wrapped = to_tauri_base64(TEST_PUBKEY_BOX);
     run_cli([
         "xtask",
-        "build-update-manifest",
-        "--version",
-        "0.1.0",
+        "prepare-release",
+        "--tag",
+        "v0.1.0",
         "--pub-date",
         "2026-11-28T00:00:00Z",
         "--base-url",
         "https://github.com/Buktal/pamu/releases/download/v0.1.0",
         "--artifacts-dir",
         &artifacts_dir.to_string_lossy(),
-        "--output",
-        &out_manifest_file.to_string_lossy(),
-        "--pubkey",
-        &pubkey_wrapped,
-        "--notes-file",
+        "--output-dir",
+        &prepared_dir.to_string_lossy(),
+        "--notes-output",
         &notes_path.to_string_lossy(),
-    ])
-    .unwrap();
-    let parsed_file: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&out_manifest_file).unwrap()).unwrap();
-    assert_eq!(parsed_file["notes"].as_str(), Some(notes_text.as_str()));
-
-    let out_manifest_inline = root.join("latest-inline.json");
-    run_cli([
-        "xtask",
-        "build-update-manifest",
-        "--version",
-        "0.1.0",
-        "--pub-date",
-        "2026-11-28T00:00:00Z",
-        "--base-url",
-        "https://github.com/Buktal/pamu/releases/download/v0.1.0",
-        "--artifacts-dir",
-        &artifacts_dir.to_string_lossy(),
-        "--output",
-        &out_manifest_inline.to_string_lossy(),
+        "--repo",
+        &git_repo.to_string_lossy(),
+        "--cliff-config",
+        &cliff_conf.to_string_lossy(),
         "--pubkey",
         &pubkey_wrapped,
-        "--notes",
-        "CLI inline release",
     ])
     .unwrap();
-    let parsed_inline: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&out_manifest_inline).unwrap()).unwrap();
-    assert_eq!(parsed_inline["notes"].as_str(), Some("CLI inline release"));
+    let notes_text = fs::read_to_string(&notes_path).unwrap();
+    let parsed: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(prepared_dir.join("latest.json")).unwrap())
+            .unwrap();
+    assert_eq!(parsed["notes"].as_str(), Some(notes_text.as_str()));
 }
 
 #[test]
@@ -1431,7 +1250,67 @@ fn prepare_release_verifies_digests_signatures_and_rejects_duplicates_or_tamperi
     let manifest: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(out_dir.join("latest.json")).unwrap()).unwrap();
     assert_eq!(manifest["version"].as_str(), Some("0.2.0"));
-    assert_eq!(manifest["platforms"].as_object().unwrap().len(), 4);
+    assert_eq!(
+        manifest["platforms"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        REQUIRED_PLATFORMS
+    );
+
+    let run_prepare =
+        |artifacts: &std::path::Path, out: &std::path::Path, conf: Option<&std::path::Path>| {
+            let mut args = vec![
+                "xtask".to_string(),
+                "prepare-release".to_string(),
+                "--tag".to_string(),
+                "v0.2.0".to_string(),
+                "--pub-date".to_string(),
+                "2026-11-28T00:00:00Z".to_string(),
+                "--base-url".to_string(),
+                "https://github.com/Buktal/pamu/releases/download/v0.2.0/".to_string(),
+                "--artifacts-dir".to_string(),
+                artifacts.to_string_lossy().into_owned(),
+                "--output-dir".to_string(),
+                out.to_string_lossy().into_owned(),
+                "--notes-output".to_string(),
+                notes_path.to_string_lossy().into_owned(),
+                "--repo".to_string(),
+                git_repo.to_string_lossy().into_owned(),
+                "--cliff-config".to_string(),
+                cliff_conf.to_string_lossy().into_owned(),
+            ];
+            if let Some(tauri_conf) = conf {
+                args.push("--tauri-config".to_string());
+                args.push(tauri_conf.to_string_lossy().into_owned());
+            } else {
+                args.push("--pubkey".to_string());
+                args.push(pubkey_wrapped.clone());
+            }
+            run_cli(args)
+        };
+
+    // Identical inputs yield byte-identical latest.json.
+    let repeat_out = root.join("prepared-repeat");
+    run_prepare(&artifacts_dir, &repeat_out, None).unwrap();
+    assert_eq!(
+        fs::read_to_string(out_dir.join("latest.json")).unwrap(),
+        fs::read_to_string(repeat_out.join("latest.json")).unwrap()
+    );
+
+    // Wrong repo public key fails closed.
+    let repo_conf = ws.join("apps/desktop/src-tauri/tauri.conf.json");
+    assert!(
+        run_prepare(
+            &artifacts_dir,
+            &root.join("prepared-wrong-key"),
+            Some(&repo_conf)
+        )
+        .unwrap_err()
+        .contains("Invalid minisign signature")
+    );
 
     // Duplicate asset filename across two platform directories fails closed.
     let dup_dir = root.join("artifacts-dup");
@@ -1444,30 +1323,27 @@ fn prepare_release_verifies_digests_signatures_and_rejects_duplicates_or_tamperi
         let existing = fs::read_to_string(&p).unwrap();
         fs::write(&p, format!("{existing}{shared_hash}  {shared_name}\n")).unwrap();
     }
-    let dup_err = run_cli([
-        "xtask",
-        "prepare-release",
-        "--tag",
-        "v0.2.0",
-        "--pub-date",
-        "2026-11-28T00:00:00Z",
-        "--base-url",
-        "https://github.com/Buktal/pamu/releases/download/v0.2.0",
-        "--artifacts-dir",
-        &dup_dir.to_string_lossy(),
-        "--output-dir",
-        &root.join("prepared-dup").to_string_lossy(),
-        "--notes-output",
-        &notes_path.to_string_lossy(),
-        "--repo",
-        &git_repo.to_string_lossy(),
-        "--cliff-config",
-        &cliff_conf.to_string_lossy(),
-        "--pubkey",
-        &pubkey_wrapped,
-    ])
-    .unwrap_err();
-    assert!(dup_err.contains("Duplicate release asset filename"));
+    assert!(
+        run_prepare(&dup_dir, &root.join("prepared-dup"), None)
+            .unwrap_err()
+            .contains("Duplicate release asset filename")
+    );
+
+    // File listed in SHA256SUMS but absent from disk fails closed.
+    let missing_sum_dir = root.join("artifacts-missing-sum");
+    seed_four_platform_test_vectors(&missing_sum_dir, "0.2.0");
+    let linux_sums = missing_sum_dir.join("linux-x86_64/SHA256SUMS");
+    let existing_sums = fs::read_to_string(&linux_sums).unwrap();
+    fs::write(
+        &linux_sums,
+        format!("{existing_sums}{}  missing.deb\n", "a".repeat(64)),
+    )
+    .unwrap();
+    assert!(
+        run_prepare(&missing_sum_dir, &root.join("prepared-missing-sum"), None)
+            .unwrap_err()
+            .contains("Missing file \"missing.deb\" listed in SHA256SUMS")
+    );
 
     // Bad SHA-256 fails closed.
     let bad_sha_dir = root.join("artifacts-bad-sha");
@@ -1479,30 +1355,9 @@ fn prepare_release_verifies_digests_signatures_and_rejects_duplicates_or_tamperi
     )
     .unwrap();
     assert!(
-        run_cli([
-            "xtask",
-            "prepare-release",
-            "--tag",
-            "v0.2.0",
-            "--pub-date",
-            "2026-11-28T00:00:00Z",
-            "--base-url",
-            "https://github.com/Buktal/pamu/releases/download/v0.2.0",
-            "--artifacts-dir",
-            &bad_sha_dir.to_string_lossy(),
-            "--output-dir",
-            &root.join("prepared-bad-sha").to_string_lossy(),
-            "--notes-output",
-            &notes_path.to_string_lossy(),
-            "--repo",
-            &git_repo.to_string_lossy(),
-            "--cliff-config",
-            &cliff_conf.to_string_lossy(),
-            "--pubkey",
-            &pubkey_wrapped,
-        ])
-        .unwrap_err()
-        .contains("SHA-256 mismatch")
+        run_prepare(&bad_sha_dir, &root.join("prepared-bad-sha"), None)
+            .unwrap_err()
+            .contains("SHA-256 mismatch")
     );
 
     // Tampered artifact with updated SHA256SUMS still fails Ed25519 signature verification.
@@ -1516,29 +1371,31 @@ fn prepare_release_verifies_digests_signatures_and_rejects_duplicates_or_tamperi
     )
     .unwrap();
     assert!(
-        run_cli([
-            "xtask",
-            "prepare-release",
-            "--tag",
-            "v0.2.0",
-            "--pub-date",
-            "2026-11-28T00:00:00Z",
-            "--base-url",
-            "https://github.com/Buktal/pamu/releases/download/v0.2.0",
-            "--artifacts-dir",
-            &bad_sig_dir.to_string_lossy(),
-            "--output-dir",
-            &root.join("prepared-bad-sig").to_string_lossy(),
-            "--notes-output",
-            &notes_path.to_string_lossy(),
-            "--repo",
-            &git_repo.to_string_lossy(),
-            "--cliff-config",
-            &cliff_conf.to_string_lossy(),
-            "--pubkey",
-            &pubkey_wrapped,
-        ])
-        .unwrap_err()
-        .contains("Invalid minisign signature")
+        run_prepare(&bad_sig_dir, &root.join("prepared-bad-sig"), None)
+            .unwrap_err()
+            .contains("Invalid minisign signature")
+    );
+
+    // Plaintext minisign signature and missing platform directory fail closed.
+    let plain_dir = root.join("artifacts-plain-sig");
+    let plain_seeded = seed_four_platform_test_vectors(&plain_dir, "0.2.0");
+    let (plain_linux, _) = &plain_seeded["linux-x86_64"];
+    fs::write(
+        plain_dir
+            .join("linux-x86_64")
+            .join(format!("{plain_linux}.sig")),
+        TEST_PREHASHED_SIG_BOX,
+    )
+    .unwrap();
+    assert!(
+        run_prepare(&plain_dir, &root.join("prepared-plain-sig"), None)
+            .unwrap_err()
+            .contains("plaintext minisign .sig is not accepted")
+    );
+    fs::remove_dir_all(plain_dir.join("linux-x86_64")).unwrap();
+    assert!(
+        run_prepare(&plain_dir, &root.join("prepared-missing-plat"), None)
+            .unwrap_err()
+            .contains("linux-x86_64")
     );
 }

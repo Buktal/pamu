@@ -156,6 +156,38 @@
       }
     },
     {
+      "includes": ["apps/desktop/ui/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["..", "../*", "../**"],
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
+                  },
+                  {
+                    "group": ["#test", "#test/*", "#test/**"],
+                    "message": "Production source files must not import test helpers (#test/*)."
+                  },
+                  {
+                    "group": [
+                      "@tauri-apps/api",
+                      "@tauri-apps/api/*",
+                      "@tauri-apps/api/**"
+                    ],
+                    "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["apps/desktop/ui/lib/**", "apps/desktop/ui/state/**"],
       "linter": {
         "rules": {
@@ -271,43 +303,6 @@
                       "@/App.tsx"
                     ],
                     "message": "ui/agent/bridge.ts must not reverse-import ui/features or App.tsx."
-                  }
-                ]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "includes": [
-        "apps/desktop/ui/features/**",
-        "apps/desktop/ui/i18n/**",
-        "apps/desktop/ui/App.tsx",
-        "apps/desktop/ui/main.tsx"
-      ],
-      "linter": {
-        "rules": {
-          "style": {
-            "noRestrictedImports": {
-              "level": "error",
-              "options": {
-                "patterns": [
-                  {
-                    "group": ["..", "../*", "../**"],
-                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
-                  },
-                  {
-                    "group": ["#test", "#test/*", "#test/**"],
-                    "message": "Production source files must not import test helpers (#test/*)."
-                  },
-                  {
-                    "group": [
-                      "@tauri-apps/api",
-                      "@tauri-apps/api/*",
-                      "@tauri-apps/api/**"
-                    ],
-                    "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
                   }
                 ]
               }

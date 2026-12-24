@@ -56,6 +56,11 @@ impl BundleFormat {
             Self::Nsis => ".exe",
         }
     }
+
+    /// Returns true when `--release-stage` requires an updater `.sig` sidecar beside this format.
+    pub fn requires_release_sig(self) -> bool {
+        matches!(self, Self::AppImage)
+    }
 }
 
 /// Metadata recorded for a single collected installer artifact.
@@ -236,7 +241,9 @@ pub fn collect_desktop_package(
                 dest.display()
             )
         })?;
-        if opts.release_stage && item.format == "appimage" {
+        if opts.release_stage
+            && BundleFormat::parse(&item.format).is_some_and(BundleFormat::requires_release_sig)
+        {
             let sig_source = PathBuf::from(format!("{}.sig", source.display()));
             if !sig_source.is_file() {
                 return Err(format!(

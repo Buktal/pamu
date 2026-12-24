@@ -137,7 +137,7 @@ jobs:
   package-windows:
     name: Package windows-x64
     needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' && needs.build-frontend-assets.result != 'failure' && needs.seed-smoke-fixtures.result == 'success' }}
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -147,6 +147,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           mise-tools: "tauri-cli"
+          mise-cache: "false"
           rust: "true"
           rust-targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -187,7 +188,7 @@ jobs:
   package-macos:
     name: Package macos (arm64 + x64)
     needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' && needs.build-frontend-assets.result != 'failure' && needs.seed-smoke-fixtures.result == 'success' }}
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -199,6 +200,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           mise-tools: "tauri-cli"
+          mise-cache: "false"
           rust: "true"
           rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -258,7 +260,7 @@ jobs:
   package-ubuntu:
     name: Package ubuntu-x64
     needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' && needs.build-frontend-assets.result != 'failure' && needs.seed-smoke-fixtures.result == 'success' }}
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -282,6 +284,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           mise-tools: "tauri-cli"
+          mise-cache: "false"
           rust: "true"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -316,7 +319,7 @@ jobs:
   smoke-ubuntu:
     name: Smoke Ubuntu (24.04 + 26.04)
     needs: [preflight, package-ubuntu, seed-smoke-fixtures]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' && needs.package-ubuntu.result == 'success' && needs.seed-smoke-fixtures.result == 'success' }}
+    if: ${{ !cancelled() && needs.package-ubuntu.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -351,7 +354,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "${PWD}/startup-fixtures/xtask"
-          app_identifier="$(jq -r '.identifier' desktop-package/build.json)"
+          app_identifier="$(jq -er '.identifier' desktop-package/build.json)"
           test -n "$app_identifier"
           for smoke_image in "$SMOKE_IMAGE_24_04" "$SMOKE_IMAGE_26_04"; do
             if [[ "$smoke_image" != *"@sha256:"* ]]; then

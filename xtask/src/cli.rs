@@ -4,7 +4,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 
-use crate::{collect_package, release_notes, release_signing, update_manifest};
+use crate::{collect_package, release_signing, smoke_log, update_manifest};
 
 const DEFAULT_TAURI_CONFIG_PATH: &str = "apps/desktop/src-tauri/tauri.conf.json";
 const DEFAULT_CLIFF_CONFIG_PATH: &str = ".config/cliff.toml";
@@ -64,12 +64,8 @@ pub enum Command {
     PreflightRelease(PreflightReleaseCliArgs),
     /// Collect native installers for a target and emit `SHA256SUMS` (and `build.json` outside `--release-stage`).
     CollectDesktopPackage(CollectDesktopPackageCliArgs),
-    /// Build and verify a deterministic Tauri v2 `latest.json` updater manifest.
-    BuildUpdateManifest(BuildUpdateManifestCliArgs),
     /// Verify platform checksums/signatures in one pass, emit release notes, `latest.json`, and combined `SHA256SUMS`.
     PrepareRelease(PrepareReleaseCliArgs),
-    /// Generate Markdown release notes for a tag via `git-cliff`.
-    GenerateReleaseNotes(GenerateReleaseNotesCliArgs),
     /// Generate a startup smoke SQLite fixture via `pamu-agent-runtime` public APIs.
     SeedSmokeDb(SeedSmokeDbCliArgs),
     /// Poll a startup `pamu.log` JSONL file and/or verify SQLite fixture immutability.
@@ -172,58 +168,9 @@ pub struct CollectDesktopPackageCliArgs {
     /// Destination directory for copied installers, `SHA256SUMS`, and `build.json`.
     #[arg(long, default_value = "desktop-package", value_name = "PATH")]
     pub destination: PathBuf,
-    /// Release staging mode: include required `.sig` files and omit `build.json`.
+    /// Release staging mode: require updater `.sig` files (for formats that emit one, such as AppImage) and omit `build.json`.
     #[arg(long = "release-stage", default_value_t = false)]
     pub release_stage: bool,
-}
-
-/// CLI flags for `cargo xtask build-update-manifest`.
-#[derive(Debug, Args)]
-pub struct BuildUpdateManifestCliArgs {
-    /// Release SemVer string without leading `v`.
-    #[arg(long, value_name = "SEMVER")]
-    pub version: String,
-    /// Inline release notes string (used when `--notes-file` is omitted).
-    #[arg(long, default_value = "", value_name = "TEXT")]
-    pub notes: String,
-    /// Path to Markdown release notes file.
-    #[arg(long = "notes-file", value_name = "PATH")]
-    pub notes_file: Option<PathBuf>,
-    /// ISO-8601 UTC publication timestamp (defaults to current UTC time).
-    #[arg(long = "pub-date", value_name = "RFC3339")]
-    pub pub_date: Option<String>,
-    /// HTTPS base URL hosting uploaded release assets.
-    #[arg(long = "base-url", value_name = "URL")]
-    pub base_url: String,
-    /// Directory containing per-platform subdirectories of artifacts and `.sig` files.
-    #[arg(long = "artifacts-dir", value_name = "PATH")]
-    pub artifacts_dir: PathBuf,
-    /// Destination path for `latest.json`.
-    #[arg(long, value_name = "PATH")]
-    pub output: PathBuf,
-    /// Optional minisign public key overriding `tauri.conf.json`.
-    #[arg(long, value_name = "BASE64")]
-    pub pubkey: Option<String>,
-    /// Path to `tauri.conf.json` supplying `plugins.updater.pubkey`.
-    #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
-    pub tauri_config: PathBuf,
-}
-
-/// CLI flags for `cargo xtask generate-release-notes`.
-#[derive(Debug, Args)]
-pub struct GenerateReleaseNotesCliArgs {
-    /// Target release tag (for example `v0.1.0`).
-    #[arg(long, value_name = "TAG")]
-    pub tag: String,
-    /// Optional output file path (prints to stdout when omitted).
-    #[arg(long, value_name = "PATH")]
-    pub output: Option<PathBuf>,
-    /// Git repository root passed to `git-cliff`.
-    #[arg(long, default_value = ".", value_name = "PATH")]
-    pub repo: PathBuf,
-    /// Path to `cliff.toml`.
-    #[arg(long, default_value = DEFAULT_CLIFF_CONFIG_PATH, value_name = "PATH")]
-    pub config: PathBuf,
 }
 
 /// CLI arguments for `cargo xtask seed-smoke-db`.
@@ -286,17 +233,10 @@ where
         Command::CollectDesktopPackage(flags) => {
             collect_package::run_collect_desktop_package(&flags)
         }
-        Command::BuildUpdateManifest(flags) => update_manifest::run_build_update_manifest(&flags),
         Command::PrepareRelease(flags) => update_manifest::run_prepare_release(&flags),
-        Command::GenerateReleaseNotes(flags) => release_notes::run_generate_release_notes(&flags),
         Command::SeedSmokeDb(flags) => run_seed_smoke_db(flags),
-        Command::VerifySmokeLog(flags) => run_verify_smoke_log(&flags),
+        Command::VerifySmokeLog(flags) => smoke_log::run_verify_smoke_log(&flags),
     }
-}
-
-/// Dispatches `verify-smoke-log` (available even with `--no-default-features`).
-fn run_verify_smoke_log(flags: &VerifySmokeLogCliArgs) -> Result<(), String> {
-    crate::smoke_log::run_verify_smoke_log(flags)
 }
 
 /// Dispatches `seed-smoke-db` when compiled with the default `seed-smoke-db` feature.

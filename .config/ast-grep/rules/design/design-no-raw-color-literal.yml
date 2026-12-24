@@ -16,18 +16,8 @@ utils:
         regex: "^(?:style|fill|stroke|stopColor|color)$"
   in-style-or-class-context:
     any:
-      - inside:
-          stopBy: end
-          kind: jsx_attribute
-          has:
-            kind: property_identifier
-            regex: "^(?:className|[a-z][A-Za-z0-9]*ClassName|style|fill|stroke|stopColor|color)$"
-      - inside:
-          stopBy: end
-          kind: call_expression
-          has:
-            field: function
-            regex: "^(cn|cva)$"
+      - matches: in-class-context
+      - matches: in-style-attr
 rule:
   any:
     - all:

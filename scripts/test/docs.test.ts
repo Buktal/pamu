@@ -115,16 +115,22 @@ function normalizeRelativeTarget(raw: string): string | null {
   return trimmed.split("#")[0] || null;
 }
 
+// Extracts normalized local relative href targets from raw HTML markup (ignored by remark-validate-links).
+function extractHtmlHrefs(html: string): string[] {
+  const targets: string[] = [];
+  for (const match of html.matchAll(/href\s*=\s*["']([^"']+)["']/g)) {
+    const target = normalizeRelativeTarget(match[1]);
+    if (target) targets.push(target);
+  }
+  return targets;
+}
+
 // Extracts local relative link targets from mdast link/image/definition nodes (and optional HTML href).
 function extractRelativeLinksFromNodes(
   nodes: readonly (Content | Root)[],
   includeHtmlHref = false,
 ): string[] {
   const targets: string[] = [];
-  const pushIfRelative = (raw: string): void => {
-    const target = normalizeRelativeTarget(raw);
-    if (target) targets.push(target);
-  };
   for (const node of nodes) {
     visit(node, (child) => {
       if (
@@ -132,27 +138,23 @@ function extractRelativeLinksFromNodes(
         child.type === "image" ||
         child.type === "definition"
       ) {
-        pushIfRelative((child as Link | Image | Definition).url);
+        const target = normalizeRelativeTarget(
+          (child as Link | Image | Definition).url,
+        );
+        if (target) targets.push(target);
       } else if (includeHtmlHref && child.type === "html") {
-        for (const match of (child as Html).value.matchAll(
-          /href\s*=\s*["']([^"']+)["']/g,
-        )) {
-          pushIfRelative(match[1]);
-        }
+        targets.push(...extractHtmlHrefs((child as Html).value));
       }
     });
   }
   return targets;
 }
 
-// Extracts local relative targets from raw HTML href attributes (ignored by remark-validate-links).
+// Extracts local relative targets from all raw HTML nodes in a document tree.
 function extractHtmlRelativeHrefs(tree: Root): string[] {
   const targets: string[] = [];
   visit(tree, "html", (node: Html) => {
-    for (const match of node.value.matchAll(/href\s*=\s*["']([^"']+)["']/g)) {
-      const target = normalizeRelativeTarget(match[1]);
-      if (target) targets.push(target);
-    }
+    targets.push(...extractHtmlHrefs(node.value));
   });
   return targets;
 }

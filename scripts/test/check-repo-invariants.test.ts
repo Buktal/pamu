@@ -547,6 +547,13 @@ describe("check-repo-invariants.ts", () => {
     expect(featureTauri.exitCode).not.toBe(0);
     expect(featureTauri.stderr).toContain("lint/style/noRestrictedImports");
 
+    const unknownDirTauri = lintFixture(
+      "apps/desktop/ui/experimental/bad.ts",
+      'import { invoke } from "@tauri-apps/api/core";\nexport { invoke };\n',
+    );
+    expect(unknownDirTauri.exitCode).not.toBe(0);
+    expect(unknownDirTauri.stderr).toContain("lint/style/noRestrictedImports");
+
     const bridgeTauri = lintFixture(
       "apps/desktop/ui/agent/bridge.ts",
       'import { invoke } from "@tauri-apps/api/core";\nexport { invoke };\n',

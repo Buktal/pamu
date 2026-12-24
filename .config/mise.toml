@@ -62,22 +62,11 @@ run = [
 description = "Run Biome formatting, linting, and import rules across the workspace."
 tags = ["affected"]
 sources = [
-  "*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css,md}",
-  ".config/**/*.{json,jsonc,md}",
-  ".github/**/*.{json,jsonc,md}",
-  "apps/desktop/*.{json,jsonc,ts,html,css}",
-  "apps/desktop/ui/**/*.{ts,tsx,css,json}",
-  "apps/desktop/test/**/*.{ts,tsx,json}",
-  "apps/desktop/src-tauri/*.json",
-  "apps/desktop/src-tauri/capabilities/*.json",
-  "core/adapters/pi/src/**/*.js",
-  "docs/**/*.md",
-  "packages/claude-bridge/*.json",
-  "packages/claude-bridge/src/**/*.{ts,tsx,json}",
-  "packages/claude-bridge/test/**/*.{ts,tsx,json}",
-  "packages/contracts/*.{ts,json}",
-  "packages/tsconfig/*.json",
-  "scripts/**/*.{ts,js,mjs,cjs,json}",
+  "**/*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css,md}",
+  "!**/node_modules/**",
+  "!**/.cache/**",
+  "!target/**",
+  "!**/dist/**",
 ]
 run = "bunx --no-install biome ci --error-on-warnings"
 
@@ -167,28 +156,13 @@ run = "bun audit --audit-level=high"
 description = "Scan tracked and working-tree files for secrets and private local-path leaks."
 tags = ["affected"]
 sources = [
-  "*",
-  ".gitleaks.toml",
-  ".gitattributes",
-  ".gitignore",
-  ".cargo/**",
-  ".config/**",
-  ".github/**",
-  "apps/desktop/*.{json,html,ts,toml}",
-  "apps/desktop/ui/**",
-  "apps/desktop/test/**",
-  "apps/desktop/public/**",
-  "apps/desktop/src-tauri/**",
-  "core/**",
-  "docker/**",
-  "docs/**",
-  "packages/claude-bridge/*.json",
-  "packages/claude-bridge/src/**",
-  "packages/claude-bridge/test/**",
-  "packages/contracts/*.{ts,json}",
-  "packages/tsconfig/**",
-  "scripts/**",
-  "xtask/**",
+  "**/*",
+  "!**/node_modules/**",
+  "!**/.cache/**",
+  "!target/**",
+  "!.git/**",
+  "!**/dist/**",
+  "!apps/desktop/.stage/**",
 ]
 run = "gitleaks dir --no-banner --no-color ."
 
@@ -196,28 +170,13 @@ run = "gitleaks dir --no-banner --no-color ."
 description = "Run repository meta-invariant checks (always includes Cargo TOML dependency graph)."
 tags = ["affected"]
 sources = [
-  "*",
-  ".gitleaks.toml",
-  ".gitattributes",
-  ".gitignore",
-  ".cargo/**",
-  ".config/**",
-  ".github/**",
-  "apps/desktop/*.{json,html,ts,toml}",
-  "apps/desktop/ui/**",
-  "apps/desktop/test/**",
-  "apps/desktop/public/**",
-  "apps/desktop/src-tauri/**",
-  "core/**",
-  "docker/**",
-  "docs/**",
-  "packages/claude-bridge/*.json",
-  "packages/claude-bridge/src/**",
-  "packages/claude-bridge/test/**",
-  "packages/contracts/*.{ts,json}",
-  "packages/tsconfig/**",
-  "scripts/**",
-  "xtask/**",
+  "**/*",
+  "!**/node_modules/**",
+  "!**/.cache/**",
+  "!target/**",
+  "!.git/**",
+  "!**/dist/**",
+  "!apps/desktop/.stage/**",
 ]
 run = "bun scripts/check-repo-invariants.ts"
 
@@ -411,6 +370,7 @@ sources = [
   "packages/claude-bridge/package.json",
 ]
 depends = ["build:claude"]
+wait_for = ["cargo-deny"]
 run = [
   { task = "rust-fmt" },
   { task = "cargo-deny-offline" },
@@ -452,7 +412,8 @@ run = '''bun -e "import { execFileSync } from 'node:child_process'; const ref = 
 
 [tasks."check:affected-committed"]
 description = "Run affected verification tasks for committed branch changes (pre-push hook)."
-run = '''bun -e "import { execFileSync } from 'node:child_process'; const ref = ['@{u}', 'origin/main', 'main', 'HEAD~1'].find((r) => { try { execFileSync('git', ['rev-parse', '--verify', '-q', r], { stdio: 'ignore' }); return true; } catch { return false; } }); const args = ['run', '--affected', '--affected-committed', '--tag', 'affected', ...(ref ? ['--affected-base', ref] : [])]; const p = Bun.spawnSync(['mise', ...args], { stdio: ['inherit', 'inherit', 'inherit'] }); process.exit(p.exitCode);"'''
+env = { MISE_AFFECTED_COMMITTED = "1" }
+run = "mise run check:affected"
 
 [tasks."ci:rust-platform"]
 description = "Run targeted OS-boundary unit tests across cross-platform CI runners."
