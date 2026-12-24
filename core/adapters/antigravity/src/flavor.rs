@@ -60,7 +60,7 @@ pub fn adapter() -> AcpAdapter {
 }
 
 impl AcpFlavor for AntigravityFlavor {
-    /// Returns the registered driver identifier for Google Antigravity.
+    /// Returns the registered provider identifier for Google Antigravity.
     fn id(&self) -> &'static str {
         "antigravity"
     }

@@ -259,7 +259,7 @@ describe("createWorktreesDirectorySettingController", () => {
     // Native browse picks and saves immediately.
     const browsed = await controller.browse();
     expect(browsed).toBe(true);
-    expect(controller.getState().savedDirectory).toBe("/Volumes/SSD/pamu-wt");
+    expect(controller.getState().savedValue).toBe("/Volumes/SSD/pamu-wt");
     expect(controller.getState().info?.effectiveDirectory).toBe(
       "/Volumes/SSD/pamu-wt",
     );
@@ -268,7 +268,7 @@ describe("createWorktreesDirectorySettingController", () => {
     // Cancelled picker leaves state intact.
     harness.setPickHandler(async () => null);
     expect(await controller.browse()).toBe(false);
-    expect(controller.getState().savedDirectory).toBe("/Volumes/SSD/pamu-wt");
+    expect(controller.getState().savedValue).toBe("/Volumes/SSD/pamu-wt");
 
     // Invalid relative path is rejected client-side without touching IPC.
     controller.setDraft("relative/dir");
@@ -277,12 +277,12 @@ describe("createWorktreesDirectorySettingController", () => {
     expect(controller.getState().errorKey).toBe(
       "settings.general.worktreesDirectory.errorNotAbsolute",
     );
-    expect(controller.getState().savedDirectory).toBe("/Volumes/SSD/pamu-wt");
+    expect(controller.getState().savedValue).toBe("/Volumes/SSD/pamu-wt");
 
     // Clearing draft to blank and saving restores default (null).
     controller.setDraft("   ");
     expect(await controller.save()).toBe(true);
-    expect(controller.getState().savedDirectory).toBeNull();
+    expect(controller.getState().savedValue).toBeNull();
     expect(controller.getState().draft).toBe("");
     expect(controller.getState().info?.effectiveDirectory).toBe(
       "/home/dev/.pamu/worktrees",
@@ -300,7 +300,7 @@ describe("createWorktreesDirectorySettingController", () => {
     expect(controller.getState().errorKey).toBe(
       "settings.general.worktreesDirectory.errorSaveFailed",
     );
-    expect(controller.getState().savedDirectory).toBeNull();
+    expect(controller.getState().savedValue).toBeNull();
   });
 });
 
@@ -308,7 +308,7 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
   test("renders the configured folder, default placeholder, and inline validation errors in zh-CN and en-US", async () => {
     const state: WorktreesDirectorySettingState = {
       draft: "D:\\CustomWT",
-      savedDirectory: "D:\\CustomWT",
+      savedValue: "D:\\CustomWT",
       isDirty: false,
       saving: false,
       picking: false,

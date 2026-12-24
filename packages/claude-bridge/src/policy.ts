@@ -70,15 +70,14 @@ export interface ClaudeQueryPolicy {
 }
 
 const disableFlagSchema = z.union([z.literal("disable"), z.literal(true)]);
+const claudeSettingsPermissionsSchema = z.object({
+  disableBypassPermissionsMode: z.unknown().optional(),
+  disableAutoMode: z.unknown().optional(),
+});
 const claudeSettingsBypassSchema = z.object({
   disableBypassPermissionsMode: z.unknown().optional(),
   disableAutoMode: z.unknown().optional(),
-  permissions: z
-    .object({
-      disableBypassPermissionsMode: z.unknown().optional(),
-      disableAutoMode: z.unknown().optional(),
-    })
-    .optional(),
+  permissions: z.unknown().optional(),
 });
 
 // Returns whether a raw Claude settings flag disables a mode (`"disable"` or `true`).
@@ -93,12 +92,18 @@ function extractBypassRestrictions(raw: unknown): ClaudeBypassAvailability {
     return { bypassDisabled: false, autoDisabled: false };
   }
   const { data } = parsed;
+  const parsedPermissions = claudeSettingsPermissionsSchema.safeParse(
+    data.permissions,
+  );
+  const permissions = parsedPermissions.success
+    ? parsedPermissions.data
+    : undefined;
   const bypassDisabled =
-    isDisableFlagEnabled(data.permissions?.disableBypassPermissionsMode) ||
+    isDisableFlagEnabled(permissions?.disableBypassPermissionsMode) ||
     isDisableFlagEnabled(data.disableBypassPermissionsMode);
   const autoDisabled =
     isDisableFlagEnabled(data.disableAutoMode) ||
-    isDisableFlagEnabled(data.permissions?.disableAutoMode);
+    isDisableFlagEnabled(permissions?.disableAutoMode);
   return { bypassDisabled, autoDisabled };
 }
 

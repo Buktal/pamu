@@ -33,7 +33,7 @@ export function WorktreesDirectorySettingRowView({
   const { t } = useTranslation();
   const busy = state.saving || state.picking;
   const canReset =
-    !busy && (state.savedDirectory !== null || state.draft.trim().length > 0);
+    !busy && (state.savedValue !== null || state.draft.trim().length > 0);
   const defaultDir = state.info?.defaultDirectory ?? null;
 
   return (
@@ -93,7 +93,7 @@ export function WorktreesDirectorySettingRow() {
   );
 
   useEffect(() => {
-    controller.syncSavedDirectory(savedDirectory);
+    controller.syncSaved(savedDirectory);
   }, [controller, savedDirectory]);
 
   useEffect(() => {
@@ -106,7 +106,7 @@ export function WorktreesDirectorySettingRow() {
       onDraftChange={controller.setDraft}
       onSave={controller.save}
       onBrowse={controller.browse}
-      onResetToDefault={controller.resetToDefault}
+      onResetToDefault={controller.reset}
     />
   );
 }

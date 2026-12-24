@@ -12,7 +12,11 @@ import {
   pickWorkspaceDirectory,
 } from "@/agent/shell";
 import { normalizePathInput, useSettingsStore } from "@/state";
-import { createPathSettingController } from "./pathSettingController";
+import {
+  createPathSettingController,
+  type PathSettingController,
+  type PathSettingState,
+} from "./pathSettingController";
 
 export type WorktreesDirectoryValidationErrorReason =
   | "controlChars"
@@ -43,28 +47,15 @@ export type WorktreesDirectoryValidationResult =
       >;
     };
 
-export interface WorktreesDirectorySettingState {
-  draft: string;
-  savedDirectory: string | null;
-  isDirty: boolean;
-  saving: boolean;
-  picking: boolean;
-  loadingInfo: boolean;
-  info: ManagedWorktreeRootsInfo | null;
-  errorKey: WorktreesDirectoryErrorKey | null;
-  savedNotice: boolean;
-}
+export type WorktreesDirectorySettingState = PathSettingState<
+  ManagedWorktreeRootsInfo,
+  WorktreesDirectoryErrorKey
+>;
 
-export interface WorktreesDirectorySettingController {
-  getState: () => WorktreesDirectorySettingState;
-  subscribe: (listener: () => void) => () => void;
-  setDraft: (value: string) => void;
-  syncSavedDirectory: (savedDirectory: string | null) => void;
-  refreshInfo: () => Promise<ManagedWorktreeRootsInfo | null>;
-  save: () => Promise<boolean>;
-  browse: () => Promise<boolean>;
-  resetToDefault: () => Promise<boolean>;
-}
+export type WorktreesDirectorySettingController = PathSettingController<
+  ManagedWorktreeRootsInfo,
+  WorktreesDirectoryErrorKey
+>;
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: Intentionally rejects NUL and ASCII control characters matching Rust `char::is_control()`.
 const INVALID_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
@@ -172,7 +163,7 @@ export function validateWorktreesDirectoryInput(
 
 // Creates a framework-agnostic controller coordinating directory validation, native picking, save/rollback, and info refresh.
 export function createWorktreesDirectorySettingController(): WorktreesDirectorySettingController {
-  const base = createPathSettingController<
+  return createPathSettingController<
     ManagedWorktreeRootsInfo,
     WorktreesDirectoryErrorKey
   >({
@@ -184,41 +175,4 @@ export function createWorktreesDirectorySettingController(): WorktreesDirectoryS
     loadInfo: getWorktreesDirectoryInfo,
     saveFailedErrorKey: "settings.general.worktreesDirectory.errorSaveFailed",
   });
-
-  // Projects generic controller state onto the domain-specific `WorktreesDirectorySettingState` shape.
-  const projectState = (): WorktreesDirectorySettingState => {
-    const s = base.getState();
-    return {
-      draft: s.draft,
-      savedDirectory: s.savedValue,
-      isDirty: s.isDirty,
-      saving: s.saving,
-      picking: s.picking,
-      loadingInfo: s.loadingInfo,
-      info: s.info,
-      errorKey: s.errorKey,
-      savedNotice: s.savedNotice,
-    };
-  };
-
-  let cachedRaw = base.getState();
-  let cachedProjected = projectState();
-
-  return {
-    getState: () => {
-      const nextRaw = base.getState();
-      if (nextRaw !== cachedRaw) {
-        cachedRaw = nextRaw;
-        cachedProjected = projectState();
-      }
-      return cachedProjected;
-    },
-    subscribe: base.subscribe,
-    setDraft: base.setDraft,
-    syncSavedDirectory: base.syncSaved,
-    refreshInfo: base.refreshInfo,
-    save: base.save,
-    browse: base.browse,
-    resetToDefault: base.reset,
-  };
 }

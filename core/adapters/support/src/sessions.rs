@@ -307,10 +307,35 @@ pub const MIN_UNIX_EPOCH_SECONDS: i64 = 1_000_000_000;
 pub const MIN_UNIX_EPOCH_MILLIS: i64 = 1_000_000_000_000;
 
 /// Normalizes a numeric Unix timestamp (seconds or milliseconds) into epoch milliseconds.
-/// When `require_modern_epoch` is `true`, rejects values below [`MIN_UNIX_EPOCH_SECONDS`] so small
-/// integers (such as HTTP `429` or relative retry seconds) are never misread as epoch timestamps.
-fn normalize_unix_epoch_ms(raw: i64, require_modern_epoch: bool) -> Option<i64> {
-    if require_modern_epoch {
+/// Controls numeric epoch bounds and string timezone strictness when parsing JSON timestamps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpochParseMode {
+    /// Accepts any Unix epoch integer/float and timezone-less civil ISO-8601 strings as UTC.
+    PermissiveIso,
+    /// Rejects integers below [`MIN_UNIX_EPOCH_SECONDS`] and accepts ISO-8601 or civil UTC strings.
+    ModernIso,
+    /// Rejects integers below [`MIN_UNIX_EPOCH_SECONDS`] and requires explicit RFC 3339 timezone offsets.
+    ModernRfc3339,
+}
+
+impl EpochParseMode {
+    /// Returns whether numeric inputs below [`MIN_UNIX_EPOCH_SECONDS`] are rejected.
+    fn requires_modern_epoch(self) -> bool {
+        matches!(self, Self::ModernIso | Self::ModernRfc3339)
+    }
+}
+
+/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into epoch ms via `jiff`.
+pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
+    raw.trim()
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
+}
+
+/// Normalizes a raw Unix integer timestamp (seconds or ms) into epoch milliseconds.
+fn normalize_unix_epoch_ms(raw: i64, mode: EpochParseMode) -> Option<i64> {
+    if mode.requires_modern_epoch() {
         if raw >= MIN_UNIX_EPOCH_MILLIS {
             return Some(raw);
         }
@@ -327,41 +352,34 @@ fn normalize_unix_epoch_ms(raw: i64, require_modern_epoch: bool) -> Option<i64> 
 }
 
 /// Parses a JSON numeric epoch (seconds or ms) or RFC 3339 / ISO-8601 string into epoch milliseconds.
-pub fn parse_epoch_value_ms(
-    val: &Value,
-    require_modern_epoch: bool,
-    allow_civil_utc: bool,
-) -> Option<i64> {
+pub fn parse_epoch_value_ms(val: &Value, mode: EpochParseMode) -> Option<i64> {
     if let Some(number) = val.as_i64() {
-        return normalize_unix_epoch_ms(number, require_modern_epoch);
+        return normalize_unix_epoch_ms(number, mode);
     }
     if let Some(number) = val.as_u64().and_then(|n| i64::try_from(n).ok()) {
-        return normalize_unix_epoch_ms(number, require_modern_epoch);
+        return normalize_unix_epoch_ms(number, mode);
     }
     if let Some(float) = val.as_f64()
         && float.is_finite()
         && float >= 0.0
     {
-        let rounded = if require_modern_epoch {
+        let rounded = if mode.requires_modern_epoch() {
             float.round() as i64
         } else {
             float as i64
         };
-        return normalize_unix_epoch_ms(rounded, require_modern_epoch);
+        return normalize_unix_epoch_ms(rounded, mode);
     }
-    val.as_str().and_then(|raw| {
-        if allow_civil_utc {
-            parse_iso8601_ms(raw)
-        } else {
-            crate::failure::parse_rfc3339_utc_ms(raw)
-        }
+    val.as_str().and_then(|raw| match mode {
+        EpochParseMode::ModernRfc3339 => parse_rfc3339_utc_ms(raw),
+        EpochParseMode::PermissiveIso | EpochParseMode::ModernIso => parse_iso8601_ms(raw),
     })
 }
 
 /// Parses either a numeric Unix timestamp (seconds or milliseconds) or an ISO-8601 / RFC 3339
 /// timestamp string into Unix epoch milliseconds.
 pub fn parse_timestamp_ms(value: &Value) -> Option<i64> {
-    parse_epoch_value_ms(value, false, true)
+    parse_epoch_value_ms(value, EpochParseMode::PermissiveIso)
 }
 
 /// Parses an ISO-8601 / RFC 3339 timestamp string (`YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`) into epoch ms via `jiff`.
@@ -379,7 +397,7 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<i64> {
 /// Normalizes a provider quota reset value (Unix seconds/ms integer or float, or ISO-8601 string)
 /// into epoch ms, rejecting small integers below [`MIN_UNIX_EPOCH_SECONDS`].
 pub fn parse_quota_reset_ms(value: Option<&Value>) -> Option<i64> {
-    parse_epoch_value_ms(value?, true, true)
+    parse_epoch_value_ms(value?, EpochParseMode::ModernIso)
 }
 
 /// Scans `files` off the async runtime thread via `tokio::task::spawn_blocking`, enforcing both

@@ -41,7 +41,7 @@ fn resolve_host_context(
     Ok((data_dir, settings))
 }
 
-/// Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry).
+/// Lists the unified Agent Marketplace catalog (5 built-in native providers + validated ACP Registry).
 #[tauri::command]
 pub async fn shell_marketplace_list_catalog(
     main: MainWindow,

@@ -35,11 +35,11 @@ export function TerminalShellSettingRowView({
   const { t } = useTranslation();
   const busy = state.saving || state.picking;
   const canReset =
-    !busy && (state.savedShell !== null || state.draft.trim().length > 0);
-  const autoDetectedShell = state.shellInfo?.autoDetectedShell ?? null;
+    !busy && (state.savedValue !== null || state.draft.trim().length > 0);
+  const autoDetectedShell = state.info?.autoDetectedShell ?? null;
   const envOverride =
-    state.shellInfo?.source === "envOverride"
-      ? (state.shellInfo.envOverride ?? state.shellInfo.effectiveShell)
+    state.info?.source === "envOverride"
+      ? (state.info.envOverride ?? state.info.effectiveShell)
       : null;
 
   return (
@@ -111,11 +111,11 @@ export function TerminalShellSettingRow() {
   );
 
   useEffect(() => {
-    controller.syncSavedShell(savedShell);
+    controller.syncSaved(savedShell);
   }, [controller, savedShell]);
 
   useEffect(() => {
-    void controller.refreshShellInfo();
+    void controller.refreshInfo();
   }, [controller]);
 
   return (
@@ -124,7 +124,7 @@ export function TerminalShellSettingRow() {
       onDraftChange={controller.setDraft}
       onSave={controller.save}
       onBrowse={controller.browse}
-      onResetToAuto={controller.resetToAuto}
+      onResetToAuto={controller.reset}
     />
   );
 }

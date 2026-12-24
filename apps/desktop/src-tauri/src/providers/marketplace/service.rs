@@ -160,14 +160,7 @@ impl MarketplaceManager {
                 .build_builtin_entry(provider, data_dir, settings, true)
                 .await);
         }
-        let dir_owned = data_dir.to_path_buf();
-        let lookup_id = trimmed.clone();
-        let entry = tokio::task::spawn_blocking(move || {
-            AcpRegistryCache::in_data_dir(&dir_owned).find_cached_entry(&lookup_id)
-        })
-        .await
-        .map_err(|err| format!("读取智能体目录缓存失败：{err}"))?
-        .ok_or_else(|| format!("智能体目录中未找到条目：{trimmed}"))?;
+        let entry = Self::find_cached_registry_entry(data_dir, &trimmed).await?;
         Ok(self
             .build_registry_entry(entry, data_dir, settings, true)
             .await)
@@ -188,15 +181,23 @@ impl MarketplaceManager {
                 TargetPlatform::current(),
             ));
         }
+        let entry = Self::find_cached_registry_entry(data_dir, &trimmed).await?;
+        Ok(build_registry_guidance(&entry, action))
+    }
+
+    /// Reads one cached ACP Registry entry off the async runtime thread with consistent error mapping.
+    async fn find_cached_registry_entry(
+        data_dir: &Path,
+        agent_id: &str,
+    ) -> Result<AcpRegistryEntry, String> {
         let dir_owned = data_dir.to_path_buf();
-        let lookup_id = trimmed.clone();
-        let entry = tokio::task::spawn_blocking(move || {
+        let lookup_id = agent_id.to_string();
+        tokio::task::spawn_blocking(move || {
             AcpRegistryCache::in_data_dir(&dir_owned).find_cached_entry(&lookup_id)
         })
         .await
         .map_err(|err| format!("读取智能体目录缓存失败：{err}"))?
-        .ok_or_else(|| format!("智能体目录中未找到条目：{trimmed}"))?;
-        Ok(build_registry_guidance(&entry, action))
+        .ok_or_else(|| format!("智能体目录中未找到条目：{agent_id}"))
     }
 
     /// Probes and assembles one built-in first-class provider's `MarketplaceAgentEntry`.

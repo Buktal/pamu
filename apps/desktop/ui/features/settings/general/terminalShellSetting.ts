@@ -8,7 +8,11 @@ import {
 } from "@pamu/contracts";
 import { getTerminalShellInfo, pickTerminalShell } from "@/agent/shell";
 import { normalizePathInput, useSettingsStore } from "@/state";
-import { createPathSettingController } from "./pathSettingController";
+import {
+  createPathSettingController,
+  type PathSettingController,
+  type PathSettingState,
+} from "./pathSettingController";
 
 export type TerminalShellValidationErrorReason = "controlChars" | "tooLong";
 
@@ -30,28 +34,15 @@ export type TerminalShellValidationResult =
         | "settings.general.terminalShell.errorTooLong";
     };
 
-export interface TerminalShellSettingState {
-  draft: string;
-  savedShell: string | null;
-  isDirty: boolean;
-  saving: boolean;
-  picking: boolean;
-  loadingInfo: boolean;
-  shellInfo: TerminalShellInfo | null;
-  errorKey: TerminalShellErrorKey | null;
-  savedNotice: boolean;
-}
+export type TerminalShellSettingState = PathSettingState<
+  TerminalShellInfo,
+  TerminalShellErrorKey
+>;
 
-export interface TerminalShellSettingController {
-  getState: () => TerminalShellSettingState;
-  subscribe: (listener: () => void) => () => void;
-  setDraft: (value: string) => void;
-  syncSavedShell: (savedShell: string | null) => void;
-  refreshShellInfo: () => Promise<TerminalShellInfo | null>;
-  save: () => Promise<boolean>;
-  browse: () => Promise<boolean>;
-  resetToAuto: () => Promise<boolean>;
-}
+export type TerminalShellSettingController = PathSettingController<
+  TerminalShellInfo,
+  TerminalShellErrorKey
+>;
 
 const INVALID_SHELL_CONTROL_CHARS = /[\0\r\n]/;
 
@@ -86,10 +77,7 @@ export function validateTerminalShellInput(
 
 // Creates a framework-agnostic controller coordinating shell validation, native picking, save/rollback, and info refresh.
 export function createTerminalShellSettingController(): TerminalShellSettingController {
-  const base = createPathSettingController<
-    TerminalShellInfo,
-    TerminalShellErrorKey
-  >({
+  return createPathSettingController<TerminalShellInfo, TerminalShellErrorKey>({
     readSaved: () => useSettingsStore.getState().settings.terminalShell,
     validate: validateTerminalShellInput,
     persist: (value) => useSettingsStore.getState().setTerminalShell(value),
@@ -97,41 +85,4 @@ export function createTerminalShellSettingController(): TerminalShellSettingCont
     loadInfo: getTerminalShellInfo,
     saveFailedErrorKey: "settings.general.terminalShell.errorSaveFailed",
   });
-
-  // Projects generic controller state onto the domain-specific `TerminalShellSettingState` shape.
-  const projectState = (): TerminalShellSettingState => {
-    const s = base.getState();
-    return {
-      draft: s.draft,
-      savedShell: s.savedValue,
-      isDirty: s.isDirty,
-      saving: s.saving,
-      picking: s.picking,
-      loadingInfo: s.loadingInfo,
-      shellInfo: s.info,
-      errorKey: s.errorKey,
-      savedNotice: s.savedNotice,
-    };
-  };
-
-  let cachedRaw = base.getState();
-  let cachedProjected = projectState();
-
-  return {
-    getState: () => {
-      const nextRaw = base.getState();
-      if (nextRaw !== cachedRaw) {
-        cachedRaw = nextRaw;
-        cachedProjected = projectState();
-      }
-      return cachedProjected;
-    },
-    subscribe: base.subscribe,
-    setDraft: base.setDraft,
-    syncSavedShell: base.syncSaved,
-    refreshShellInfo: base.refreshInfo,
-    save: base.save,
-    browse: base.browse,
-    resetToAuto: base.reset,
-  };
 }

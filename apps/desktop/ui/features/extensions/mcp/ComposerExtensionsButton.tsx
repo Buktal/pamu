@@ -32,7 +32,7 @@ import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useWorkspaceExtensions } from "@/features/extensions/useWorkspaceExtensions";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { useNavigationStore } from "@/state";
+import { useNavigationStore, WORKSPACE_EXTENSIONS_QUERY_PREFIX } from "@/state";
 import { useExtensionUnreadStore } from "./extensionUnreadStore";
 import {
   computeComposerExtensionIndicator,
@@ -314,7 +314,7 @@ export function ComposerExtensionsButton({
   const syncExtensionsCache = async () => {
     await refresh();
     await queryClient.invalidateQueries({
-      queryKey: ["workspace-extensions"],
+      queryKey: [WORKSPACE_EXTENSIONS_QUERY_PREFIX],
     });
   };
 

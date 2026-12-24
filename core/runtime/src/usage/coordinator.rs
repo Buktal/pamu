@@ -332,14 +332,8 @@ impl UsageCoordinator {
         Ok(())
     }
 
-    /// Spawns a single cooldown- and TTL-gated background pricing sync tracked by the runtime exit barrier.
-    fn maybe_spawn_query_pricing_refresh(self: &Arc<Self>, now_ms: i64) {
-        if self.shutdown_token.is_cancelled()
-            || !self.pricing_auto_refresh
-            || !self.pricing_service.should_refresh_for_query(now_ms)
-        {
-            return;
-        }
+    /// Spawns one tracked background pricing sync that cancels cleanly on runtime shutdown.
+    fn spawn_background_pricing_sync(self: &Arc<Self>) {
         let service = Arc::clone(&self.pricing_service);
         let weak = Arc::downgrade(self);
         let shutdown = self.shutdown_token.clone();
@@ -353,6 +347,17 @@ impl UsageCoordinator {
                 *coordinator.pricing_status.write().expect("lock poisoned") = status;
             }
         });
+    }
+
+    /// Spawns a single cooldown- and TTL-gated background pricing sync tracked by the runtime exit barrier.
+    fn maybe_spawn_query_pricing_refresh(self: &Arc<Self>, now_ms: i64) {
+        if self.shutdown_token.is_cancelled()
+            || !self.pricing_auto_refresh
+            || !self.pricing_service.should_refresh_for_query(now_ms)
+        {
+            return;
+        }
+        self.spawn_background_pricing_sync();
     }
 
     /// Triggers off-thread raw-row bound enforcement and unpriced-model pricing refresh after live usage insert.
@@ -432,19 +437,7 @@ impl UsageCoordinator {
         ) {
             return;
         }
-        let service = Arc::clone(&self.pricing_service);
-        let weak = Arc::downgrade(self);
-        let shutdown = self.shutdown_token.clone();
-        self.task_tracker.spawn(async move {
-            let status = tokio::select! {
-                biased;
-                _ = shutdown.cancelled() => return,
-                status = service.sync(false) => status,
-            };
-            if let Some(coordinator) = weak.upgrade() {
-                *coordinator.pricing_status.write().expect("lock poisoned") = status;
-            }
-        });
+        self.spawn_background_pricing_sync();
     }
 
     /// Records a bounded probe status snapshot for `instance_key`.

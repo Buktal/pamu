@@ -134,7 +134,7 @@ export const commands = {
 	 */
 	shellAntigravityRefreshModels: (instanceId: string, workspacePath: string, options?: InvokeOptions) =>
 		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_refresh_models", { instanceId, workspacePath }, options)),
-	/** Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry). */
+	/** Lists the unified Agent Marketplace catalog (5 built-in native providers + validated ACP Registry). */
 	shellMarketplaceListCatalog: (forceRefresh: boolean | null, options?: InvokeOptions) =>
 		typedError<MarketplaceCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_list_catalog", { forceRefresh }, options)),
 	/** Force-refreshes local discovery and version comparison for one agent. */

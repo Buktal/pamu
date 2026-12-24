@@ -288,7 +288,10 @@ fn extract_timing_from_json(value: &Value, depth: usize) -> (Option<i64>, Option
                     | "next"
             )
         {
-            reset_at_ms = crate::sessions::parse_epoch_value_ms(val, true, false);
+            reset_at_ms = crate::sessions::parse_epoch_value_ms(
+                val,
+                crate::sessions::EpochParseMode::ModernRfc3339,
+            );
         }
         if retry_after_ms.is_none()
             && matches!(
@@ -379,13 +382,7 @@ fn extract_iso_timestamp_from_text(text: &str) -> Option<i64> {
     None
 }
 
-/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into epoch ms via `jiff`.
-pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
-    raw.trim()
-        .parse::<jiff::Timestamp>()
-        .ok()
-        .map(jiff::Timestamp::as_millisecond)
-}
+pub use crate::sessions::parse_rfc3339_utc_ms;
 
 /// Converts a `jiff::civil::DateTime` into Unix epoch milliseconds in UTC (`explicit_utc`) or host local timezone.
 fn civil_to_epoch_ms_dt(dt: jiff::civil::DateTime, explicit_utc: bool) -> Option<i64> {

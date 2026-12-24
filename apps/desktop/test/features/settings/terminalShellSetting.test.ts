@@ -254,9 +254,9 @@ describe("createTerminalShellSettingController", () => {
       envOverride: null,
     });
     const controller = createWiredController();
-    await controller.refreshShellInfo();
+    await controller.refreshInfo();
 
-    expect(controller.getState().shellInfo).toEqual({
+    expect(controller.getState().info).toEqual({
       effectiveShell: "pwsh",
       source: "autoDetected",
       envOverride: null,
@@ -276,18 +276,18 @@ describe("createTerminalShellSettingController", () => {
     expect(controller.getState().isDirty).toBe(false);
     expect(controller.getState().savedNotice).toBe(true);
     expect(controller.getState().errorKey).toBeNull();
-    expect(controller.getState().shellInfo?.source).toBe("settings");
-    expect(controller.getState().shellInfo?.effectiveShell).toBe(
+    expect(controller.getState().info?.source).toBe("settings");
+    expect(controller.getState().info?.effectiveShell).toBe(
       "/usr/local/bin/zsh",
     );
 
     // Reset back to automatic platform detection
-    const reset = await controller.resetToAuto();
+    const reset = await controller.reset();
     expect(reset).toBe(true);
     expect(useSettingsStore.getState().settings.terminalShell).toBeNull();
     expect(controller.getState().draft).toBe("");
-    expect(controller.getState().shellInfo?.source).toBe("autoDetected");
-    expect(controller.getState().shellInfo?.effectiveShell).toBe("pwsh");
+    expect(controller.getState().info?.source).toBe("autoDetected");
+    expect(controller.getState().info?.effectiveShell).toBe("pwsh");
   });
 
   test("picks executable via native picker (selected path saves cleanly; canceled null is a no-op)", async () => {
@@ -298,8 +298,8 @@ describe("createTerminalShellSettingController", () => {
       settings: await getDesktopSettings(),
     });
     const controller = createWiredController();
-    controller.syncSavedShell("pwsh");
-    await controller.refreshShellInfo();
+    controller.syncSaved("pwsh");
+    await controller.refreshInfo();
 
     // Canceled picker leaves draft and saved shell untouched
     harness.setPickHandler(async () => null);
@@ -318,7 +318,7 @@ describe("createTerminalShellSettingController", () => {
     expect(controller.getState().draft).toBe(
       "C:\\Program Files\\Git\\bin\\bash.exe",
     );
-    expect(controller.getState().shellInfo?.effectiveShell).toBe(
+    expect(controller.getState().info?.effectiveShell).toBe(
       "C:\\Program Files\\Git\\bin\\bash.exe",
     );
   });
@@ -334,7 +334,7 @@ describe("createTerminalShellSettingController", () => {
     });
     useSettingsStore.setState({ settings: await getDesktopSettings() });
     const controller = createTerminalShellSettingController();
-    controller.syncSavedShell("pwsh");
+    controller.syncSaved("pwsh");
 
     // Over 1,024 chars rejected without IPC write
     controller.setDraft("x".repeat(MAX_TERMINAL_SHELL_CHARS + 1));
@@ -367,7 +367,7 @@ describe("createTerminalShellSettingController", () => {
     });
 
     const controller = createWiredController();
-    controller.syncSavedShell("pwsh");
+    controller.syncSaved("pwsh");
     controller.setDraft("/bin/fish");
 
     const ok = await controller.save();
@@ -387,9 +387,9 @@ describe("createTerminalShellSettingController", () => {
       envOverride: "C:\\Env\\git-bash.exe",
     });
     const controller = createWiredController();
-    await controller.refreshShellInfo();
+    await controller.refreshInfo();
 
-    expect(controller.getState().shellInfo).toEqual({
+    expect(controller.getState().info).toEqual({
       effectiveShell: "C:\\Env\\git-bash.exe",
       source: "envOverride",
       envOverride: "C:\\Env\\git-bash.exe",
@@ -401,11 +401,11 @@ describe("createTerminalShellSettingController", () => {
     expect(await controller.save()).toBe(true);
     // Saved setting persists, while env override remains reported as active effective shell.
     expect(useSettingsStore.getState().settings.terminalShell).toBe("/bin/zsh");
-    expect(controller.getState().shellInfo?.source).toBe("envOverride");
-    expect(controller.getState().shellInfo?.envOverride).toBe(
+    expect(controller.getState().info?.source).toBe("envOverride");
+    expect(controller.getState().info?.envOverride).toBe(
       "C:\\Env\\git-bash.exe",
     );
-    expect(controller.getState().shellInfo?.configuredShell).toBe("/bin/zsh");
+    expect(controller.getState().info?.configuredShell).toBe("/bin/zsh");
   });
 });
 
@@ -425,12 +425,12 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
   ): TerminalShellSettingState {
     return {
       draft: "",
-      savedShell: null,
+      savedValue: null,
       isDirty: false,
       saving: false,
       picking: false,
       loadingInfo: false,
-      shellInfo: {
+      info: {
         effectiveShell: "pwsh",
         source: "autoDetected",
         envOverride: null,
@@ -469,8 +469,8 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
       createElement(TerminalShellSettingRowView, {
         state: makeViewState({
           draft: "/bin/zsh",
-          savedShell: "/bin/zsh",
-          shellInfo: {
+          savedValue: "/bin/zsh",
+          info: {
             effectiveShell: "/opt/env/fish",
             source: "envOverride",
             envOverride: "/opt/env/fish",
@@ -514,7 +514,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
       createElement(TerminalShellSettingRowView, {
         state: makeViewState({
           draft: "/bin/zsh",
-          savedShell: "/bin/zsh",
+          savedValue: "/bin/zsh",
           savedNotice: true,
         }),
         onDraftChange: noop,
