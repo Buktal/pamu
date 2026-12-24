@@ -23,11 +23,7 @@ export { evaluateTerminalKeyEvent, openTerminalWebLink };
 export const TERMINAL_RESIZE_THROTTLE_MS = 160;
 
 export type TerminalConnectionState =
-  | "idle"
-  | "connecting"
-  | "connected"
-  | "reconnecting"
-  | "error";
+  "idle" | "connecting" | "connected" | "reconnecting" | "error";
 
 export interface TerminalDimensions {
   cols: number;

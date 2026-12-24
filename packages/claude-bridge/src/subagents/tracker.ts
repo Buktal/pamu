@@ -38,9 +38,7 @@ import {
 } from "./protocol";
 
 type ClaudeTaskSystemMessage =
-  | SDKTaskStartedMessage
-  | SDKTaskProgressMessage
-  | SDKTaskNotificationMessage;
+  SDKTaskStartedMessage | SDKTaskProgressMessage | SDKTaskNotificationMessage;
 
 interface TrackedSubagent {
   nativeSubagentId: string;

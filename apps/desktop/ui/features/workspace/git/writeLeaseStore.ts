@@ -48,8 +48,7 @@ export interface CreateWorkspaceWriteLeaseStoreOptions {
 }
 
 type ActiveMutatingRootsReader =
-  | (() => Readonly<Record<string, ActiveMutatingExecutionRoot>>)
-  | null;
+  (() => Readonly<Record<string, ActiveMutatingExecutionRoot>>) | null;
 
 const INITIAL_WRITE_LEASE_STATE: WorkspaceWriteLeaseDataState = {
   executionRoot: null,

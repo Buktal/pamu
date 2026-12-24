@@ -43,9 +43,7 @@ import {
 } from "@/state";
 
 export type HelpMenuUpdateAction =
-  | "open-update-dialog"
-  | "check-and-open-about"
-  | "open-about-only";
+  "open-update-dialog" | "check-and-open-about" | "open-about-only";
 
 export interface TitleBarHelpMenuProps {
   hasLogDir: boolean;

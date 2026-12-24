@@ -13,10 +13,7 @@ export const MIN_TERMINAL_DRAWER_SIZE = 18;
 export const MAX_TERMINAL_DRAWER_SIZE = 70;
 
 export type TerminalNoticeKind =
-  | "executionRootLimit"
-  | "globalLimit"
-  | "writeTooLarge"
-  | "error";
+  "executionRootLimit" | "globalLimit" | "writeTooLarge" | "error";
 
 export interface TerminalInlineNotice {
   kind: TerminalNoticeKind;

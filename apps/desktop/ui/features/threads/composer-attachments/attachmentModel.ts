@@ -25,10 +25,7 @@ export {
 };
 
 export type ComposerAttachmentStatus =
-  | "queued"
-  | "staging"
-  | "ready"
-  | "failed";
+  "queued" | "staging" | "ready" | "failed";
 
 export interface ComposerAttachmentItem {
   id: string;

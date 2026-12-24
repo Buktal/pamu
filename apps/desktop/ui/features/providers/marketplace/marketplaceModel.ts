@@ -18,18 +18,10 @@ import type { TranslationKey } from "@/i18n";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
 
 export type MarketplaceFilterKey =
-  | "all"
-  | "installed"
-  | "upgradeable"
-  | "builtin"
-  | "external";
+  "all" | "installed" | "upgradeable" | "builtin" | "external";
 
 export type MarketplaceCardPrimaryAction =
-  | "install"
-  | "upgrade"
-  | "website"
-  | "add_to_pamu"
-  | "manage";
+  "install" | "upgrade" | "website" | "add_to_pamu" | "manage";
 
 export interface MarketplaceVersionBadgeSpec {
   labelKey: TranslationKey;

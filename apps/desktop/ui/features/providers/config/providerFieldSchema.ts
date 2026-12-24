@@ -73,8 +73,7 @@ export type AddInstanceValidationError =
   | "provider.invalidServerUrl";
 
 export type EditInstanceValidationError =
-  | "provider.acpCommandRequired"
-  | "provider.invalidServerUrl";
+  "provider.acpCommandRequired" | "provider.invalidServerUrl";
 
 export type ProviderFieldKind =
   | "path"

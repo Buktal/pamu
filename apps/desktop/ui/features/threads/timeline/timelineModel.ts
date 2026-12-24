@@ -35,10 +35,7 @@ export interface TimelineRow {
 }
 
 export type TimelineSearchTargetKind =
-  | "user_prompt"
-  | "assistant_text"
-  | "tool_call"
-  | "failure_summary";
+  "user_prompt" | "assistant_text" | "tool_call" | "failure_summary";
 
 export type SearchTargetHighlight = "none" | "match" | "active";
 

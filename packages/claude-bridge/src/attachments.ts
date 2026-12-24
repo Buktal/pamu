@@ -21,10 +21,7 @@ export interface ClaudePdfSessionBudget {
 }
 
 type ClaudeInlineImageMime =
-  | "image/png"
-  | "image/jpeg"
-  | "image/gif"
-  | "image/webp";
+  "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
 type UserContentBlock = Exclude<
   SDKUserMessage["message"]["content"],

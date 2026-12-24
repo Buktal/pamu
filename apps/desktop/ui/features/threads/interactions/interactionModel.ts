@@ -21,11 +21,7 @@ export const MAX_CACHED_INTERACTION_DRAFTS = MAX_CACHED_THREADS;
 const APPROVAL_TARGET_MAX_CHARS = 220;
 
 export type ApprovalImpactKind =
-  | "command"
-  | "write"
-  | "read"
-  | "network"
-  | "tool";
+  "command" | "write" | "read" | "network" | "tool";
 
 export type ApprovalOptionTone = "approve" | "deny" | "neutral";
 
