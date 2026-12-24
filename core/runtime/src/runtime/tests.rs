@@ -5253,4 +5253,56 @@ mod runtime_lifecycle_and_guard_hardening {
         assert_eq!(settled.status, TurnStatus::Failed);
         runtime.shutdown().await;
     }
+
+    /// Verifies `BackgroundProbeTicket` removes idle coordinator slots symmetrically on drop,
+    /// preventing unbounded slot retention across background-only probes and foreground preemptions.
+    #[tokio::test]
+    async fn background_probe_ticket_cleans_idle_slots_on_drop() {
+        use std::sync::Arc;
+
+        use crate::runtime::resolver::ProbePreemptionCoordinator;
+
+        let coordinator = Arc::new(ProbePreemptionCoordinator::default());
+
+        // Single background-only probe removes its slot upon drop.
+        {
+            let _ticket = coordinator
+                .try_begin_background_probe("inst-bg-only")
+                .expect("background probe must be admitted");
+            assert_eq!(coordinator.slots.lock().unwrap().len(), 1);
+        }
+        assert!(
+            coordinator.slots.lock().unwrap().is_empty(),
+            "background-only probe drop must remove idle slot"
+        );
+
+        // Concurrent sibling background probes retain the slot until the last ticket drops.
+        let ticket_a = coordinator
+            .try_begin_background_probe("inst-shared")
+            .expect("first ticket");
+        let ticket_b = coordinator
+            .try_begin_background_probe("inst-shared")
+            .expect("second ticket");
+        drop(ticket_a);
+        assert_eq!(coordinator.slots.lock().unwrap().len(), 1);
+        drop(ticket_b);
+        assert!(coordinator.slots.lock().unwrap().is_empty());
+
+        // Foreground preemption cancels background ticket, and dropping both clears the slot cleanly.
+        let mut bg = coordinator
+            .try_begin_background_probe("inst-preempt")
+            .expect("background ticket");
+        let fg = coordinator.begin_foreground("inst-preempt");
+        assert!(
+            coordinator
+                .try_begin_background_probe("inst-preempt")
+                .is_none(),
+            "new background probes must be suppressed while foreground guard is active"
+        );
+        bg.preempted().await;
+        drop(fg);
+        assert_eq!(coordinator.slots.lock().unwrap().len(), 1);
+        drop(bg);
+        assert!(coordinator.slots.lock().unwrap().is_empty());
+    }
 }

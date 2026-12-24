@@ -21,14 +21,16 @@ use super::{
     hooks::{CheckpointLifecycleHook, LifecycleHooks, SiblingBindings},
 };
 
-/// Coordinates stopping both Git and workspace-file watchers for an execution root prior to worktree removal.
+/// Coordinates stopping Git/workspace-file watchers and clearing checkpoint backoff state
+/// for an execution root prior to managed worktree removal.
 struct CompositeExecutionRootWatcherControl {
     git: GitService,
     workspace_files: WorkspaceFilesService,
+    checkpoints: CheckpointService,
 }
 
 impl ExecutionRootWatcherControl for CompositeExecutionRootWatcherControl {
-    /// Stops any active Git or workspace-file watchers observing `execution_root_key`.
+    /// Stops active watchers and removes checkpoint timeout backoff entries for `execution_root_key`.
     fn stop_watchers_for_execution_root<'a>(
         &'a self,
         execution_root_key: &'a str,
@@ -39,6 +41,8 @@ impl ExecutionRootWatcherControl for CompositeExecutionRootWatcherControl {
                 .await;
             self.workspace_files
                 .stop_watcher_for_execution_root(execution_root_key);
+            self.checkpoints
+                .clear_timeout_backoff_for_root_key(execution_root_key);
         })
     }
 }
@@ -102,25 +106,26 @@ pub(super) fn assemble_runtime_services(
         runtime.attachment_manager(),
         runtime.attachment_write_gate(),
     );
+    let checkpoints = CheckpointService::new(
+        options.checkpoint,
+        Arc::clone(&shared_git_cli),
+        runtime.clone(),
+        runtime.git_write_lease_gate(),
+        Arc::clone(&removal_gate),
+    );
     let watcher_control: Arc<dyn ExecutionRootWatcherControl> =
         Arc::new(CompositeExecutionRootWatcherControl {
             git: git.clone(),
             workspace_files: workspace_files.clone(),
+            checkpoints: checkpoints.clone(),
         });
     let worktrees = ManagedWorktreeService::with_shared_dependencies(
         options.worktree,
-        Arc::clone(&shared_git_cli),
-        runtime.clone(),
-        terminals.clone(),
-        Arc::clone(&removal_gate),
-        watcher_control,
-    );
-    let checkpoints = CheckpointService::new(
-        options.checkpoint,
         shared_git_cli,
         runtime.clone(),
-        runtime.git_write_lease_gate(),
+        terminals.clone(),
         removal_gate,
+        watcher_control,
     );
 
     let runtime_for_branch_sync = runtime.clone();

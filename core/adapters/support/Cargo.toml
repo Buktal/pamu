@@ -16,6 +16,7 @@ dunce = { workspace = true }
 futures-util = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
+lru = { workspace = true }
 pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 serde = { workspace = true }

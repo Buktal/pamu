@@ -26,6 +26,12 @@ pub const NATIVE_SESSION_FILE_TIMEOUT_MS: u64 = 5_000;
 /// Single-source total wall-clock timeout across one external native session scan invocation (30 seconds).
 pub const NATIVE_SESSION_SCAN_TIMEOUT_MS: u64 = 30_000;
 
+/// Single-source maximum recent turns retained when importing an external native session (ADR 0014).
+pub const NATIVE_SESSION_IMPORT_MAX_TURNS: usize = 200;
+
+/// Single-source maximum cumulative UTF-8 text bytes retained when importing one native session (4 MiB, ADR 0014).
+pub const NATIVE_SESSION_IMPORT_MAX_BYTES: usize = 4 * 1024 * 1024;
+
 /// Reported context window consumption for a native provider session.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

@@ -11,6 +11,7 @@ use std::{
 
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NATIVE_SESSION_FILE_TIMEOUT_MS,
+    NATIVE_SESSION_IMPORT_MAX_BYTES, NATIVE_SESSION_IMPORT_MAX_TURNS,
     NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES, NATIVE_SESSION_SCAN_MAX_TOTAL,
     NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS, NativeSessionListPage,
     NativeSessionSummary,
@@ -36,6 +37,18 @@ pub const DEFAULT_FILE_SCAN_TIMEOUT: Duration =
 /// Single-source total wall-clock budget for local directory session scans (30 seconds).
 pub const DEFAULT_TOTAL_SCAN_TIMEOUT: Duration =
     Duration::from_millis(NATIVE_SESSION_SCAN_TIMEOUT_MS);
+
+/// Single-source read-side history turn budget (200 turns, ADR 0014).
+pub const DEFAULT_IMPORT_MAX_TURNS: usize = NATIVE_SESSION_IMPORT_MAX_TURNS;
+
+/// Single-source read-side history cumulative UTF-8 byte budget (4 MiB, ADR 0014).
+pub const DEFAULT_IMPORT_MAX_BYTES: usize = NATIVE_SESSION_IMPORT_MAX_BYTES;
+
+/// Default per-field UTF-8 byte cap retained when accumulating imported prompt/response text (64 KiB).
+pub const DEFAULT_IMPORT_FIELD_MAX_BYTES: usize = 64 * 1024;
+
+/// Maximum compact tool summaries retained per imported turn during read-side collection.
+pub const MAX_IMPORTED_TOOLS_PER_TURN: usize = 64;
 
 /// Safety ceiling on bytes read from a single local JSONL history file (32 MiB) so runaway logs
 /// cannot exhaust memory before runtime 200-turn / 4 MiB truncation runs.
@@ -153,6 +166,77 @@ impl TurnPairAccumulator {
         }
         (self.turns, self.response_truncated)
     }
+}
+
+/// Computes the cumulative UTF-8 byte footprint of one `ImportedTurnRecord`.
+pub fn imported_turn_utf8_bytes(turn: &ImportedTurnRecord) -> usize {
+    let tool_bytes: usize = turn
+        .tool_summaries
+        .iter()
+        .map(|tool| {
+            tool.tool_name.len() + tool.title.len() + tool.summary.as_deref().map_or(0, str::len)
+        })
+        .sum();
+    turn.prompt.len() + turn.response.len() + tool_bytes
+}
+
+/// Clamps a single oversized imported turn in place so its UTF-8 text fits within `max_bytes`.
+pub fn clamp_imported_turn_to_bytes(
+    mut turn: ImportedTurnRecord,
+    max_bytes: usize,
+) -> ImportedTurnRecord {
+    turn.tool_summaries.clear();
+    let prompt_cut = turn
+        .prompt
+        .floor_char_boundary((max_bytes / 2).min(turn.prompt.len()));
+    turn.prompt.truncate(prompt_cut);
+    let remaining = max_bytes.saturating_sub(turn.prompt.len());
+    let response_cut = turn
+        .response
+        .floor_char_boundary(remaining.min(turn.response.len()));
+    turn.response.truncate(response_cut);
+    turn
+}
+
+/// Retains the most recent `max_turns` and at most `max_bytes` UTF-8 bytes of imported turns,
+/// dropping earliest turns first and returning `(kept_chronological, truncated, omitted_turns)`.
+pub fn apply_history_import_budget(
+    turns: Vec<ImportedTurnRecord>,
+    max_turns: usize,
+    max_bytes: usize,
+) -> (Vec<ImportedTurnRecord>, bool, u32) {
+    if turns.is_empty() {
+        return (Vec::new(), false, 0);
+    }
+    let total = turns.len();
+    if max_turns == 0 || max_bytes == 0 {
+        return (Vec::new(), true, u32::try_from(total).unwrap_or(u32::MAX));
+    }
+
+    let mut kept_rev: Vec<ImportedTurnRecord> = Vec::with_capacity(total.min(max_turns));
+    let mut used_bytes = 0usize;
+    let mut truncated = false;
+
+    for turn in turns.into_iter().rev() {
+        if kept_rev.len() >= max_turns {
+            truncated = true;
+            break;
+        }
+        let cost = imported_turn_utf8_bytes(&turn);
+        if used_bytes.saturating_add(cost) > max_bytes {
+            if kept_rev.is_empty() {
+                kept_rev.push(clamp_imported_turn_to_bytes(turn, max_bytes));
+            }
+            truncated = true;
+            break;
+        }
+        used_bytes = used_bytes.saturating_add(cost);
+        kept_rev.push(turn);
+    }
+
+    let omitted = u32::try_from(total.saturating_sub(kept_rev.len())).unwrap_or(u32::MAX);
+    kept_rev.reverse();
+    (kept_rev, truncated, omitted)
 }
 
 /// Reads at most `max_lines` lines and at most `max_bytes` UTF-8 bytes from the start of `path`.

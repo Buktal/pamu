@@ -5,6 +5,11 @@ import type {
   SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
+  NATIVE_SESSION_IMPORT_MAX_BYTES,
+  NATIVE_SESSION_IMPORT_MAX_TURNS,
+} from "@pamu/contracts";
+import {
+  applyClaudeHistoryBudget,
   normalizeClaudeSessionMessages,
   runClaudeListSessions,
   runClaudeReadSessionHistory,
@@ -146,5 +151,102 @@ describe("Claude bridge native session discovery & history", () => {
     );
     expect(history.turns).toHaveLength(1);
     expect(history.title).toBe("Check Cargo.toml");
+    expect(history.truncated).toBe(false);
+    expect(history.omittedTurns).toBe(0);
+  });
+
+  test("enforces 200-turn and 4 MiB read-side budgets on bridge history responses", async () => {
+    const buildMessages = (count: number, bodySize = 16): SessionMessage[] => {
+      const out: SessionMessage[] = [];
+      for (let i = 1; i <= count; i += 1) {
+        out.push({
+          type: "user",
+          uuid: `u-${i}`,
+          session_id: "sess-big",
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+          message: { role: "user", content: `prompt-${i}` },
+        });
+        out.push({
+          type: "assistant",
+          uuid: `a-${i}`,
+          session_id: "sess-big",
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+          message: {
+            role: "assistant",
+            content: `reply-${i}-${"x".repeat(bodySize)}`,
+          },
+        });
+      }
+      return out;
+    };
+
+    // Exact 200-turn limit stays untruncated.
+    const exact = await runClaudeReadSessionHistory(
+      { nativeSession: "sess-exact", dir: "/repo/pamu" },
+      {
+        listSessions: async () => [],
+        getSessionMessages: async () =>
+          buildMessages(NATIVE_SESSION_IMPORT_MAX_TURNS),
+      },
+    );
+    expect(exact.turns).toHaveLength(NATIVE_SESSION_IMPORT_MAX_TURNS);
+    expect(exact.truncated).toBe(false);
+    expect(exact.omittedTurns).toBe(0);
+
+    // Over 200 turns drops oldest turns and preserves initial title.
+    const overTurns = await runClaudeReadSessionHistory(
+      { nativeSession: "sess-over-turns", dir: "/repo/pamu" },
+      {
+        listSessions: async () => [],
+        getSessionMessages: async () =>
+          buildMessages(NATIVE_SESSION_IMPORT_MAX_TURNS + 5),
+      },
+    );
+    expect(overTurns.turns).toHaveLength(NATIVE_SESSION_IMPORT_MAX_TURNS);
+    expect(overTurns.truncated).toBe(true);
+    expect(overTurns.omittedTurns).toBe(5);
+    expect(overTurns.title).toBe("prompt-1");
+    expect(overTurns.turns[0]?.prompt).toBe("prompt-6");
+
+    // Over 4 MiB byte payload truncates on the read side so serialized wire JSON stays <= 4 MiB.
+    const overBytes = await runClaudeReadSessionHistory(
+      { nativeSession: "sess-over-bytes", dir: "/repo/pamu" },
+      {
+        listSessions: async () => [],
+        getSessionMessages: async () => buildMessages(6, 1024 * 1024),
+      },
+    );
+    expect(overBytes.truncated).toBe(true);
+    expect(overBytes.omittedTurns).toBeGreaterThanOrEqual(2);
+    expect(
+      Buffer.byteLength(
+        JSON.stringify({ ok: true, history: overBytes }),
+        "utf8",
+      ),
+    ).toBeLessThanOrEqual(NATIVE_SESSION_IMPORT_MAX_BYTES);
+
+    // Single turn exceeding the budget is clamped in place without failing.
+    const singleHuge = applyClaudeHistoryBudget(
+      [
+        {
+          prompt: "p".repeat(2000),
+          response: "r".repeat(2000),
+          toolSummaries: [],
+          nativeTurnRef: "a-1",
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+      10,
+      512,
+    );
+    expect(singleHuge.truncated).toBe(true);
+    expect(singleHuge.omittedTurns).toBe(0);
+    expect(singleHuge.turns).toHaveLength(1);
+    expect(
+      Buffer.byteLength(JSON.stringify(singleHuge.turns[0]), "utf8"),
+    ).toBeLessThanOrEqual(512);
   });
 });

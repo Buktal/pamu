@@ -737,4 +737,61 @@ mod sessions {
             "expected Timeout error, got {err:?}"
         );
     }
+
+    /// Verifies local Claude JSONL fallback enforces the 64 KiB per-response cap and the ADR 0014
+    /// 200-turn / 4 MiB read-side budget with accurate `truncated` and `omitted_turns`.
+    #[test]
+    fn local_jsonl_history_fallback_enforces_response_and_turn_budgets() {
+        use std::io::Write;
+
+        use pamu_adapter_support::sessions::{
+            DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_TURNS,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sess-bounded.jsonl");
+        let mut out = std::fs::File::create(&file).unwrap();
+        for idx in 1..=(DEFAULT_IMPORT_MAX_TURNS + 4) {
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "type": "user",
+                    "uuid": format!("u-{idx}"),
+                    "cwd": dir.path().to_string_lossy(),
+                    "message": { "role": "user", "content": format!("prompt-{idx}") }
+                })
+            )
+            .unwrap();
+            let reply = if idx == DEFAULT_IMPORT_MAX_TURNS + 4 {
+                "r".repeat(DEFAULT_IMPORT_FIELD_MAX_BYTES + 2048)
+            } else {
+                format!("reply-{idx}")
+            };
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "type": "assistant",
+                    "uuid": format!("a-{idx}"),
+                    "message": { "role": "assistant", "content": reply }
+                })
+            )
+            .unwrap();
+        }
+        drop(out);
+
+        let history =
+            crate::sessions::local_scan::parse_local_claude_jsonl_history(&file, "sess-bounded")
+                .expect("local fallback parse must succeed");
+        assert!(history.truncated);
+        assert_eq!(history.omitted_turns, 4);
+        assert_eq!(history.turns.len(), DEFAULT_IMPORT_MAX_TURNS);
+        assert_eq!(history.title.as_deref(), Some("prompt-1"));
+        assert_eq!(history.turns.first().unwrap().prompt, "prompt-5");
+        assert_eq!(
+            history.turns.last().unwrap().response.len(),
+            DEFAULT_IMPORT_FIELD_MAX_BYTES
+        );
+    }
 }

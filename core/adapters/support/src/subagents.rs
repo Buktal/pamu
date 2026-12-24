@@ -1,14 +1,22 @@
 //! Bounded native subagent lifecycle and interaction-bubbling state machine shared across adapters.
-//! Tracks child subagents by native identifier, manages `Waiting <-> Running` transitions for
-//! bubbled interactions, and prunes settled historical entries in FIFO order after each parent turn.
+//! Tracks child subagents in an `lru::LruCache` with immediate insert-time eviction of settled
+//! entries past `max_history` and a hard cross-turn cap (`max_total`) preventing leaked remote
+//! subagents that never emit terminal events from accumulating unbounded memory.
 
-use std::collections::{HashMap, VecDeque};
+use std::num::NonZeroUsize;
 
+use lru::LruCache;
 use pamu_provider_api::{ProviderEvent, SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus};
 use uuid::Uuid;
 
 /// Default maximum number of settled subagent records retained across turns within one session.
 pub const DEFAULT_MAX_SUBAGENT_HISTORY: usize = 128;
+
+/// Default hard upper bound on total tracked subagents (including active/unsettled entries) per session.
+pub const DEFAULT_MAX_TOTAL_SUBAGENTS: usize = DEFAULT_MAX_SUBAGENT_HISTORY * 2;
+
+/// Hard upper bound on concurrent bubbled subagent interaction links retained within one turn.
+pub const MAX_SUBAGENT_INTERACTIONS: usize = 256;
 
 /// Tracked metadata for one native subagent with optional adapter-specific extra state `E`.
 #[derive(Clone, Debug)]
@@ -50,28 +58,45 @@ impl<E> SubagentEntry<E> {
 
 /// Bounded per-session registry tracking native subagent lifecycles and bubbled interactions.
 pub struct SubagentRegistry<E = ()> {
-    entries: HashMap<String, SubagentEntry<E>>,
-    insertion_order: VecDeque<String>,
-    interaction_to_subagent: HashMap<Uuid, String>,
+    entries: LruCache<String, SubagentEntry<E>>,
+    interaction_to_subagent: LruCache<Uuid, String>,
     max_history: usize,
+    max_total: usize,
 }
 
 impl<E> Default for SubagentRegistry<E> {
-    /// Creates an empty registry bounded by [`DEFAULT_MAX_SUBAGENT_HISTORY`].
+    /// Creates an empty registry bounded by [`DEFAULT_MAX_SUBAGENT_HISTORY`] and [`DEFAULT_MAX_TOTAL_SUBAGENTS`].
     fn default() -> Self {
-        Self::new(DEFAULT_MAX_SUBAGENT_HISTORY)
+        Self::with_limits(DEFAULT_MAX_SUBAGENT_HISTORY, DEFAULT_MAX_TOTAL_SUBAGENTS)
     }
 }
 
 impl<E> SubagentRegistry<E> {
-    /// Creates an empty registry retaining at most `max_history` entries after turn-end pruning.
+    /// Creates an empty registry retaining at most `max_history` settled entries and a hard ceiling
+    /// of `max_history * 2` total entries (including unsettled active subagents).
     pub fn new(max_history: usize) -> Self {
+        let clamped = max_history.max(1);
+        let max_total = clamped.saturating_mul(2).max(clamped);
+        Self::with_limits(clamped, max_total)
+    }
+
+    /// Creates an empty registry with explicit settled (`max_history`) and hard total (`max_total`) bounds.
+    pub fn with_limits(max_history: usize, max_total: usize) -> Self {
+        let clamped_history = max_history.max(1);
+        let clamped_total = max_total.max(clamped_history);
         Self {
-            entries: HashMap::new(),
-            insertion_order: VecDeque::new(),
-            interaction_to_subagent: HashMap::new(),
-            max_history,
+            entries: LruCache::new(NonZeroUsize::new(clamped_total).expect("non-zero max_total")),
+            interaction_to_subagent: LruCache::new(
+                NonZeroUsize::new(MAX_SUBAGENT_INTERACTIONS).expect("non-zero interaction cap"),
+            ),
+            max_history: clamped_history,
+            max_total: clamped_total,
         }
+    }
+
+    /// Returns the configured hard upper bound on total tracked subagent entries.
+    pub fn max_total(&self) -> usize {
+        self.max_total
     }
 
     /// Returns the number of tracked subagent entries currently retained in memory.
@@ -86,33 +111,69 @@ impl<E> SubagentRegistry<E> {
 
     /// Returns whether `native_subagent_id` is currently tracked by this registry.
     pub fn contains(&self, native_subagent_id: &str) -> bool {
-        self.entries.contains_key(native_subagent_id)
+        self.entries.contains(native_subagent_id)
     }
 
     /// Returns a shared reference to a tracked subagent entry by native identifier.
     pub fn get(&self, native_subagent_id: &str) -> Option<&SubagentEntry<E>> {
-        self.entries.get(native_subagent_id)
+        self.entries.peek(native_subagent_id)
     }
 
-    /// Returns a mutable reference to a tracked subagent entry by native identifier.
+    /// Returns a mutable reference to a tracked subagent entry without perturbing insertion order.
     pub fn get_mut(&mut self, native_subagent_id: &str) -> Option<&mut SubagentEntry<E>> {
-        self.entries.get_mut(native_subagent_id)
+        self.entries.peek_mut(native_subagent_id)
     }
 
-    /// Looks up an existing subagent entry or inserts one created by `make_entry`, recording FIFO order.
+    /// Looks up an existing subagent entry or inserts one created by `make_entry`, enforcing both
+    /// settled (`max_history`) and hard total (`max_total`) bounds immediately at insert time.
     pub fn get_or_insert_with(
         &mut self,
         native_subagent_id: String,
         make_entry: impl FnOnce(&str) -> SubagentEntry<E>,
     ) -> &mut SubagentEntry<E> {
-        if !self.entries.contains_key(&native_subagent_id) {
+        if !self.entries.contains(&native_subagent_id) {
+            self.evict_for_insert();
             let entry = make_entry(&native_subagent_id);
-            self.insertion_order.push_back(native_subagent_id.clone());
-            self.entries.insert(native_subagent_id.clone(), entry);
+            self.entries.put(native_subagent_id.clone(), entry);
         }
         self.entries
-            .get_mut(&native_subagent_id)
+            .peek_mut(&native_subagent_id)
             .expect("inserted subagent entry must exist")
+    }
+
+    /// Evicts oldest settled entries when at `max_history`, falling back to hard oldest-entry
+    /// eviction when `max_total` is reached so leaked remote subagents cannot grow unbounded.
+    fn evict_for_insert(&mut self) {
+        if self.entries.len() >= self.max_history {
+            let settled_victim = self
+                .entries
+                .iter()
+                .rev()
+                .find(|(_, entry)| !entry.status.is_active())
+                .map(|(id, _)| id.clone());
+            if let Some(victim) = settled_victim {
+                self.entries.pop(&victim);
+                self.purge_interactions_for(&victim);
+            }
+        }
+        if self.entries.len() >= self.max_total
+            && let Some((evicted_id, _)) = self.entries.pop_lru()
+        {
+            self.purge_interactions_for(&evicted_id);
+        }
+    }
+
+    /// Removes any pending interaction mappings pointing at an evicted subagent ID.
+    fn purge_interactions_for(&mut self, subagent_id: &str) {
+        let stale: Vec<Uuid> = self
+            .interaction_to_subagent
+            .iter()
+            .filter(|(_, owner)| owner.as_str() == subagent_id)
+            .map(|(req_id, _)| *req_id)
+            .collect();
+        for req_id in stale {
+            self.interaction_to_subagent.pop(&req_id);
+        }
     }
 
     /// Marks `native_subagent_id` as `Waiting` for `request_id` and returns its `SubagentOrigin`
@@ -123,22 +184,23 @@ impl<E> SubagentRegistry<E> {
         native_subagent_id: &str,
         request_id: Uuid,
     ) -> Option<(SubagentOrigin, ProviderEvent)> {
-        let entry = self.entries.get_mut(native_subagent_id)?;
+        let entry = self.entries.peek_mut(native_subagent_id)?;
         entry.status = SubagentStatus::Waiting;
-        self.interaction_to_subagent
-            .insert(request_id, native_subagent_id.to_string());
         let origin = SubagentOrigin {
             subagent_id: entry.native_subagent_id.clone(),
             name: entry.name.clone(),
             role: entry.role.clone(),
         };
-        Some((origin, entry.lifecycle_event(turn_id)))
+        let event = entry.lifecycle_event(turn_id);
+        self.interaction_to_subagent
+            .put(request_id, native_subagent_id.to_string());
+        Some((origin, event))
     }
 
     /// Restores a waiting subagent back to `Running` when `request_id` settles.
     pub fn end_interaction(&mut self, turn_id: Uuid, request_id: Uuid) -> Option<ProviderEvent> {
-        let subagent_id = self.interaction_to_subagent.remove(&request_id)?;
-        let entry = self.entries.get_mut(&subagent_id)?;
+        let subagent_id = self.interaction_to_subagent.pop(&request_id)?;
+        let entry = self.entries.peek_mut(&subagent_id)?;
         if entry.status == SubagentStatus::Waiting {
             entry.status = SubagentStatus::Running;
             return Some(entry.lifecycle_event(turn_id));
@@ -146,26 +208,24 @@ impl<E> SubagentRegistry<E> {
         None
     }
 
-    /// Clears per-turn interaction links and prunes oldest settled (non-active) entries in FIFO
-    /// order so long-lived sessions never accumulate unbounded subagent history.
+    /// Clears per-turn interaction links and prunes oldest settled (non-active) entries down to
+    /// `max_history` while preserving active entries up to `max_total`.
     pub fn finish_turn(&mut self) {
         self.interaction_to_subagent.clear();
         if self.entries.len() <= self.max_history {
             return;
         }
-        let mut retained_order = VecDeque::with_capacity(self.insertion_order.len());
-        while let Some(id) = self.insertion_order.pop_front() {
-            let should_evict = self.entries.len() > self.max_history
-                && self
-                    .entries
-                    .get(&id)
-                    .is_some_and(|entry| !entry.status.is_active());
-            if should_evict {
-                self.entries.remove(&id);
-            } else if self.entries.contains_key(&id) {
-                retained_order.push_back(id);
-            }
+        let excess = self.entries.len() - self.max_history;
+        let victims: Vec<String> = self
+            .entries
+            .iter()
+            .rev()
+            .filter(|(_, entry)| !entry.status.is_active())
+            .take(excess)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in victims {
+            self.entries.pop(&id);
         }
-        self.insertion_order = retained_order;
     }
 }

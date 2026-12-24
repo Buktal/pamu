@@ -347,7 +347,7 @@ impl RuntimeInstanceResolver for DefaultProviderInstanceResolver {
 
 /// Per-instance coordination state ensuring foreground session startups preempt and suppress
 /// background probes for the same provider instance (preventing duplicate slow CLI spawns).
-struct InstanceProbeSlot {
+pub(super) struct InstanceProbeSlot {
     active_foreground: usize,
     preempt_tx: watch::Sender<u64>,
 }
@@ -356,7 +356,7 @@ struct InstanceProbeSlot {
 /// cancels in-flight background probes and suppresses new ones until foreground startup settles.
 #[derive(Default)]
 pub(super) struct ProbePreemptionCoordinator {
-    slots: StdMutex<HashMap<String, InstanceProbeSlot>>,
+    pub(super) slots: StdMutex<HashMap<String, InstanceProbeSlot>>,
 }
 
 /// RAII lease held across a foreground session open or authentication flow.
@@ -366,30 +366,54 @@ pub(super) struct ForegroundStartupGuard {
 }
 
 impl Drop for ForegroundStartupGuard {
+    /// Decrements the active foreground counter and removes the instance slot when fully idle.
     fn drop(&mut self) {
         let mut slots = self.coordinator.slots.lock().expect("lock poisoned");
         if let Some(slot) = slots.get_mut(&self.instance_id) {
             slot.active_foreground = slot.active_foreground.saturating_sub(1);
-            if slot.active_foreground == 0 && slot.preempt_tx.receiver_count() == 0 {
-                slots.remove(&self.instance_id);
-            }
         }
+        ProbePreemptionCoordinator::remove_slot_if_idle(&mut slots, &self.instance_id);
     }
 }
 
-/// Subscription handle held by one background probe so it aborts immediately on foreground preemption.
+/// Subscription handle held by one background probe so it aborts immediately on foreground preemption
+/// and releases its slot symmetrically on drop when no foreground or sibling probe remains.
 pub(super) struct BackgroundProbeTicket {
-    rx: watch::Receiver<u64>,
+    coordinator: Arc<ProbePreemptionCoordinator>,
+    instance_id: String,
+    rx: Option<watch::Receiver<u64>>,
 }
 
 impl BackgroundProbeTicket {
     /// Resolves immediately when a foreground startup preempts this background probe.
     pub(super) async fn preempted(&mut self) {
-        let _ = self.rx.changed().await;
+        if let Some(rx) = self.rx.as_mut() {
+            let _ = rx.changed().await;
+        }
+    }
+}
+
+impl Drop for BackgroundProbeTicket {
+    /// Releases the watch receiver under the coordinator lock and removes the slot when idle.
+    fn drop(&mut self) {
+        let mut slots = self.coordinator.slots.lock().expect("lock poisoned");
+        // Drop `rx` before checking `receiver_count()` so this ticket is no longer counted.
+        drop(self.rx.take());
+        ProbePreemptionCoordinator::remove_slot_if_idle(&mut slots, &self.instance_id);
     }
 }
 
 impl ProbePreemptionCoordinator {
+    /// Removes `instance_id` from `slots` once no foreground guards or background probe tickets remain.
+    fn remove_slot_if_idle(slots: &mut HashMap<String, InstanceProbeSlot>, instance_id: &str) {
+        let is_idle = slots.get(instance_id).is_some_and(|slot| {
+            slot.active_foreground == 0 && slot.preempt_tx.receiver_count() == 0
+        });
+        if is_idle {
+            slots.remove(instance_id);
+        }
+    }
+
     /// Marks a foreground startup active for `instance_id` and immediately signals any in-flight
     /// background probe on the same instance to yield.
     pub(super) fn begin_foreground(self: &Arc<Self>, instance_id: &str) -> ForegroundStartupGuard {
@@ -416,23 +440,30 @@ impl ProbePreemptionCoordinator {
     /// Attempts to register a background probe for `instance_id`; returns `None` if suppressed
     /// because a foreground startup is already in flight for the same instance.
     pub(super) fn try_begin_background_probe(
-        &self,
+        self: &Arc<Self>,
         instance_id: &str,
     ) -> Option<BackgroundProbeTicket> {
         let key = instance_id.trim().to_string();
         let mut slots = self.slots.lock().expect("lock poisoned");
-        let slot = slots.entry(key).or_insert_with(|| {
+        if slots
+            .get(&key)
+            .is_some_and(|slot| slot.active_foreground > 0)
+        {
+            return None;
+        }
+        let slot = slots.entry(key.clone()).or_insert_with(|| {
             let (tx, _) = watch::channel(0u64);
             InstanceProbeSlot {
                 active_foreground: 0,
                 preempt_tx: tx,
             }
         });
-        if slot.active_foreground > 0 {
-            return None;
-        }
         let mut rx = slot.preempt_tx.subscribe();
         rx.borrow_and_update();
-        Some(BackgroundProbeTicket { rx })
+        Some(BackgroundProbeTicket {
+            coordinator: Arc::clone(self),
+            instance_id: key,
+            rx: Some(rx),
+        })
     }
 }

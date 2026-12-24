@@ -1196,3 +1196,75 @@ mod elicitation {
         assert!(parse_elicitation_form(&req_unknown).is_none());
     }
 }
+
+mod replay_history_budget {
+    use agent_client_protocol::v1::schema::{
+        ContentBlock, ContentChunk, SessionUpdate, TextContent, ToolCall, ToolCallId,
+    };
+
+    use crate::sessions::ReplayHistoryCollector;
+
+    fn push_turn(collector: &mut ReplayHistoryCollector, prompt: &str, response: &str) {
+        collector.push_update(SessionUpdate::UserMessageChunk(ContentChunk::new(
+            ContentBlock::Text(TextContent::new(prompt)),
+        )));
+        collector.push_update(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            ContentBlock::Text(TextContent::new(response)),
+        )));
+    }
+
+    /// Verifies `ReplayHistoryCollector` stays untruncated at exact limit and enforces turn-count,
+    /// per-field byte, tool-count, and cumulative byte limits with accurate `omitted_turns`.
+    #[test]
+    fn enforces_turn_field_tool_and_total_byte_budgets() {
+        let mut at_limit = ReplayHistoryCollector::with_limits(3, 64, 512);
+        for idx in 1..=3 {
+            push_turn(&mut at_limit, &format!("p{idx}"), &format!("r{idx}"));
+        }
+        let ok = at_limit.finish();
+        assert!(!ok.truncated);
+        assert_eq!(ok.omitted_turns, 0);
+        assert_eq!(ok.turns.len(), 3);
+
+        // Over turn cap: keeps newest 3 turns and reports exact omitted count + initial title.
+        let mut over_turns = ReplayHistoryCollector::with_limits(3, 64, 4096);
+        for idx in 1..=5 {
+            push_turn(
+                &mut over_turns,
+                &format!("prompt-{idx}"),
+                &format!("reply-{idx}"),
+            );
+        }
+        let trimmed = over_turns.finish();
+        assert!(trimmed.truncated);
+        assert_eq!(trimmed.omitted_turns, 2);
+        assert_eq!(trimmed.title.as_deref(), Some("prompt-1"));
+        let prompts: Vec<&str> = trimmed.turns.iter().map(|t| t.prompt.as_str()).collect();
+        assert_eq!(prompts, vec!["prompt-3", "prompt-4", "prompt-5"]);
+
+        // Over cumulative byte cap + per-field byte cap + per-turn tool summary cap.
+        let mut over_bytes = ReplayHistoryCollector::with_limits(10, 40, 100);
+        for idx in 1..=4 {
+            push_turn(
+                &mut over_bytes,
+                &"u".repeat(30),
+                &format!("a-{idx}-{}", "x".repeat(60)),
+            );
+        }
+        for idx in 0..70 {
+            over_bytes.push_update(SessionUpdate::ToolCall(ToolCall::new(
+                ToolCallId::new(format!("tc-{idx}")),
+                format!("tool-{idx}"),
+            )));
+        }
+        let bounded = over_bytes.finish();
+        assert!(bounded.truncated);
+        assert!(bounded.omitted_turns >= 2);
+        assert!(bounded.turns.len() <= 2);
+        for turn in &bounded.turns {
+            assert!(turn.prompt.len() <= 40);
+            assert!(turn.response.len() <= 40);
+            assert!(turn.tool_summaries.len() <= 64);
+        }
+    }
+}

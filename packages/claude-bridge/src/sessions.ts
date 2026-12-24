@@ -10,6 +10,15 @@ import {
   type SDKSessionInfo,
   type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import {
+  NATIVE_SESSION_IMPORT_MAX_BYTES,
+  NATIVE_SESSION_IMPORT_MAX_TURNS,
+} from "@pamu/contracts";
+
+// Reserve headroom inside the 4 MiB NDJSON bridge stdout limit (`core/adapters/support/src/stdio.rs`)
+// for the JSON response envelope and field escaping so oversized sessions truncate cleanly in-process.
+const HISTORY_WIRE_ENVELOPE_RESERVE_BYTES = 16 * 1024;
+const MAX_BRIDGE_TOOL_SUMMARIES_PER_TURN = 64;
 
 export type ClaudeListSessionsInput = {
   dir?: string | null;
@@ -268,6 +277,137 @@ export async function runClaudeListSessions(
     }));
 }
 
+// Truncates a UTF-8 string cleanly to at most `maxBytes` bytes without splitting surrogate pairs.
+function truncateUtf8Bytes(raw: string, maxBytes: number): string {
+  if (maxBytes <= 0 || raw.length === 0) return "";
+  if (Buffer.byteLength(raw, "utf8") <= maxBytes) return raw;
+  let low = 0;
+  let high = raw.length;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    let end = mid;
+    const code = raw.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff && end < raw.length) {
+      end -= 1;
+    }
+    if (Buffer.byteLength(raw.slice(0, end), "utf8") <= maxBytes) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  let end = low;
+  if (end > 0) {
+    const code = raw.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return raw.slice(0, end);
+}
+
+// Measures the serialized UTF-8 byte cost of one turn (plus array comma overhead) over the JSON pipe.
+function serializedTurnBytes(turn: ClaudeImportedTurn): number {
+  return Buffer.byteLength(JSON.stringify(turn), "utf8") + 1;
+}
+
+// Clamps one oversized turn so its JSON-serialized wire footprint fits strictly within `maxBytes`.
+function clampSingleTurnToWireBudget(
+  turn: ClaudeImportedTurn,
+  maxBytes: number,
+): ClaudeImportedTurn {
+  const base: ClaudeImportedTurn = {
+    prompt: "",
+    response: "",
+    toolSummaries: [],
+    nativeTurnRef: turn.nativeTurnRef,
+    startedAt: turn.startedAt,
+    completedAt: turn.completedAt,
+  };
+  const available = Math.max(0, maxBytes - serializedTurnBytes(base));
+  // Binary search shrinks text safely even when JSON escaping expands characters (e.g. quotes/newlines).
+  const fitField = (text: string, budget: number): string => {
+    let candidate = truncateUtf8Bytes(text, budget);
+    while (
+      candidate.length > 0 &&
+      Buffer.byteLength(JSON.stringify(candidate), "utf8") - 2 > budget
+    ) {
+      candidate = truncateUtf8Bytes(
+        candidate,
+        Math.floor(Buffer.byteLength(candidate, "utf8") * 0.8),
+      );
+    }
+    return candidate;
+  };
+  const promptBudget = Math.floor(available / 2);
+  const prompt = fitField(turn.prompt, promptBudget);
+  const usedPrompt = Buffer.byteLength(JSON.stringify(prompt), "utf8") - 2;
+  const response = fitField(turn.response, Math.max(0, available - usedPrompt));
+  return { ...base, prompt, response };
+}
+
+// Applies the ADR 0014 recent-turns and 4 MiB cumulative budget on the bridge read side so large
+// sessions stay strictly within the 4 MiB bridge stdout frame ceiling and report accurate omission counts.
+export function applyClaudeHistoryBudget(
+  turns: readonly ClaudeImportedTurn[],
+  maxTurns: number = NATIVE_SESSION_IMPORT_MAX_TURNS,
+  maxBytes: number = NATIVE_SESSION_IMPORT_MAX_BYTES -
+    HISTORY_WIRE_ENVELOPE_RESERVE_BYTES,
+): {
+  turns: ClaudeImportedTurn[];
+  truncated: boolean;
+  omittedTurns: number;
+} {
+  if (turns.length === 0) {
+    return { turns: [], truncated: false, omittedTurns: 0 };
+  }
+  if (maxTurns <= 0 || maxBytes <= 0) {
+    return { turns: [], truncated: true, omittedTurns: turns.length };
+  }
+
+  const keptRev: ClaudeImportedTurn[] = [];
+  let usedBytes = 0;
+  let truncated = false;
+
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    if (keptRev.length >= maxTurns) {
+      truncated = true;
+      break;
+    }
+    const rawTurn = turns[index];
+    const normalizedTurn: ClaudeImportedTurn =
+      rawTurn.toolSummaries.length > MAX_BRIDGE_TOOL_SUMMARIES_PER_TURN
+        ? {
+            ...rawTurn,
+            toolSummaries: rawTurn.toolSummaries.slice(
+              0,
+              MAX_BRIDGE_TOOL_SUMMARIES_PER_TURN,
+            ),
+          }
+        : rawTurn;
+    if (normalizedTurn !== rawTurn) {
+      truncated = true;
+    }
+    const cost = serializedTurnBytes(normalizedTurn);
+    if (usedBytes + cost > maxBytes) {
+      if (keptRev.length === 0) {
+        keptRev.push(clampSingleTurnToWireBudget(normalizedTurn, maxBytes));
+      }
+      truncated = true;
+      break;
+    }
+    usedBytes += cost;
+    keptRev.push(normalizedTurn);
+  }
+
+  keptRev.reverse();
+  return {
+    turns: keptRev,
+    truncated,
+    omittedTurns: turns.length - keptRev.length,
+  };
+}
+
 // Reads normalized read-only history for one Claude native session via SDK `getSessionMessages`.
 export async function runClaudeReadSessionHistory(
   input: ClaudeReadHistoryInput,
@@ -282,14 +422,17 @@ export async function runClaudeReadSessionHistory(
     ? { dir: trimmedDir }
     : {};
   const messages = await deps.getSessionMessages(nativeSession, options);
-  const turns = normalizeClaudeSessionMessages(messages);
-  const title = turns[0]?.prompt ? compactSnippet(turns[0].prompt, 96) : null;
+  const allTurns = normalizeClaudeSessionMessages(messages);
+  const title = allTurns[0]?.prompt
+    ? compactSnippet(allTurns[0].prompt, 96)
+    : null;
+  const budgeted = applyClaudeHistoryBudget(allTurns);
   return {
     nativeSession,
     title,
     workspacePath: trimmedDir ?? null,
-    turns,
-    truncated: false,
-    omittedTurns: 0,
+    turns: budgeted.turns,
+    truncated: budgeted.truncated,
+    omittedTurns: budgeted.omittedTurns,
   };
 }

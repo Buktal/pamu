@@ -65,7 +65,8 @@ pub use protocol::{ProviderCommand, ProviderEvent, ProviderNotice};
 pub use session_ops::{
     CompactionTrigger, ContextUsage, ExternalSessionLockStatus, ForkNativeSessionRequest,
     ForkNativeSessionResult, ImportedToolSummary, ImportedTurnRecord,
-    NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
+    NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_IMPORT_MAX_BYTES,
+    NATIVE_SESSION_IMPORT_MAX_TURNS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
     NATIVE_SESSION_SCAN_MAX_TOTAL, NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
     NativeSessionSummary, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate,

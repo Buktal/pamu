@@ -27,15 +27,10 @@ pub const CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES: usize = 512;
 // --- Native Session Scan & Import bounds ---
 
 pub use pamu_provider_api::{
-    NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
+    NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_IMPORT_MAX_BYTES,
+    NATIVE_SESSION_IMPORT_MAX_TURNS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
     NATIVE_SESSION_SCAN_MAX_TOTAL, NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS,
 };
-
-/// Maximum recent turns restored into local SQLite when importing an external native session.
-pub const NATIVE_SESSION_IMPORT_MAX_TURNS: usize = 200;
-
-/// Maximum cumulative UTF-8 text bytes restored into local SQLite when importing one native session (4 MiB).
-pub const NATIVE_SESSION_IMPORT_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 // --- Context Compaction bounds ---
 

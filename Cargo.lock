@@ -3694,6 +3694,7 @@ dependencies = [
  "futures-util",
  "jiff 1.1.1",
  "log",
+ "lru",
  "pamu-platform",
  "pamu-provider-api",
  "serde",

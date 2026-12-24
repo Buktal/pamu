@@ -14,7 +14,8 @@ use serde_json::Value;
 use tokio::time::{Instant, timeout};
 
 use pamu_adapter_support::sessions::{
-    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
+    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES,
+    DEFAULT_IMPORT_MAX_TURNS, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
     DEFAULT_TOTAL_SCAN_TIMEOUT, MAX_LOCAL_HISTORY_LINES, TurnPairAccumulator,
 };
 use pamu_platform::{fs_atomic::read_bounded_regular_file, paths::user_home_dir, process};
@@ -509,9 +510,10 @@ fn apply_claude_history_record(
     }
 }
 
-/// Parses one local Claude `.jsonl` transcript (bounded to the trailing 32 MiB / 50k lines)
+/// Parses one local Claude `.jsonl` transcript (bounded to the trailing 32 MiB / 50k lines,
+/// 64 KiB per assistant response, and ADR 0014 200-turn / 4 MiB read-side budget)
 /// into read-only `NativeSessionHistory`.
-pub(super) fn parse_local_claude_jsonl_history(
+pub(crate) fn parse_local_claude_jsonl_history(
     path: &Path,
     native_session: &str,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
@@ -523,7 +525,7 @@ pub(super) fn parse_local_claude_jsonl_history(
     let mut title: Option<String> = None;
     let mut workspace_path: Option<String> = None;
     let mut source_permission_mode: Option<PermissionMode> = header_permission;
-    let mut acc = TurnPairAccumulator::default();
+    let mut acc = TurnPairAccumulator::with_max_response_bytes(DEFAULT_IMPORT_FIELD_MAX_BYTES);
 
     for (line_count, line_res) in reader.lines().enumerate() {
         let Ok(line) = line_res else {
@@ -548,20 +550,25 @@ pub(super) fn parse_local_claude_jsonl_history(
         }
     }
 
-    let turns = acc.finish();
+    let (all_turns, response_truncated) = acc.finish_with_truncated();
     if title.is_none() {
-        title = turns
+        title = all_turns
             .first()
             .and_then(|turn| sessions::compact_preview(&turn.prompt, 96));
     }
+    let (turns, budget_truncated, omitted_turns) = sessions::apply_history_import_budget(
+        all_turns,
+        DEFAULT_IMPORT_MAX_TURNS,
+        DEFAULT_IMPORT_MAX_BYTES,
+    );
 
     Ok(NativeSessionHistory {
         native_session: native_session.to_string(),
         title,
         workspace_path: workspace_path.map(PathBuf::from),
         turns,
-        truncated,
-        omitted_turns: 0,
+        truncated: truncated || response_truncated || budget_truncated,
+        omitted_turns,
         source_permission_mode,
     })
 }

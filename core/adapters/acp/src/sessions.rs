@@ -3,7 +3,7 @@
 //! only when `initialize` advertises `sessionCapabilities.list` AND (`loadSession` or
 //! `sessionCapabilities.resume`), otherwise returning `NativeSessionOpError::Unsupported`.
 
-use std::{path::PathBuf, time::Duration};
+use std::{collections::VecDeque, path::PathBuf, time::Duration};
 
 use agent_client_protocol::v1::{
     self,
@@ -11,7 +11,13 @@ use agent_client_protocol::v1::{
 };
 use tokio::time::timeout;
 
-use pamu_adapter_support::sessions;
+use pamu_adapter_support::{
+    sessions::{
+        self, DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES, DEFAULT_IMPORT_MAX_TURNS,
+        MAX_IMPORTED_TOOLS_PER_TURN,
+    },
+    turn::append_bounded_utf8,
+};
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
@@ -229,32 +235,76 @@ async fn collect_loaded_session_history(
             collector.push_update(update);
         }
     }
-    let turns = collector.finish();
-    let title = turns
-        .first()
-        .and_then(|turn| sessions::compact_preview(&turn.prompt, 96));
+    let collected = collector.finish();
     NativeSessionHistory {
         native_session: session_id.to_string(),
-        title,
+        title: collected.title,
         workspace_path: Some(canonical_cwd.to_path_buf()),
-        turns,
-        truncated: false,
-        omitted_turns: 0,
+        turns: collected.turns,
+        truncated: collected.truncated,
+        omitted_turns: collected.omitted_turns,
         source_permission_mode: None,
     }
 }
 
-/// Accumulates replayed ACP `session/load` notifications into ordered `ImportedTurnRecord`s.
-#[derive(Default)]
-struct ReplayHistoryCollector {
-    turns: Vec<ImportedTurnRecord>,
+/// Finalized read-only replay payload bounded to ADR 0014 turn and UTF-8 byte limits.
+pub(crate) struct CollectedReplayHistory {
+    pub(crate) title: Option<String>,
+    pub(crate) turns: Vec<ImportedTurnRecord>,
+    pub(crate) truncated: bool,
+    pub(crate) omitted_turns: u32,
+}
+
+/// Bounded accumulator converting replayed ACP `session/load` notifications into ordered
+/// `ImportedTurnRecord` entries while capping turns (200), per-field UTF-8 bytes (64 KiB),
+/// per-turn tool summaries (64), and cumulative retained UTF-8 bytes (4 MiB).
+pub(crate) struct ReplayHistoryCollector {
+    turns: VecDeque<ImportedTurnRecord>,
+    retained_bytes: usize,
     current: Option<ImportedTurnRecord>,
     in_assistant_phase: bool,
+    first_title: Option<String>,
+    truncated: bool,
+    omitted_turns: u32,
+    max_turns: usize,
+    max_field_bytes: usize,
+    max_total_bytes: usize,
+}
+
+impl Default for ReplayHistoryCollector {
+    /// Creates a collector governed by the ADR 0014 production bounds (200 turns / 4 MiB / 64 KiB field).
+    fn default() -> Self {
+        Self::with_limits(
+            DEFAULT_IMPORT_MAX_TURNS,
+            DEFAULT_IMPORT_FIELD_MAX_BYTES,
+            DEFAULT_IMPORT_MAX_BYTES,
+        )
+    }
 }
 
 impl ReplayHistoryCollector {
-    /// Applies one replayed `SessionUpdate` onto the current turn sequence.
-    fn push_update(&mut self, update: SessionUpdate) {
+    /// Creates a collector with explicit turn, per-field UTF-8 byte, and cumulative UTF-8 byte bounds.
+    pub(crate) fn with_limits(
+        max_turns: usize,
+        max_field_bytes: usize,
+        max_total_bytes: usize,
+    ) -> Self {
+        Self {
+            turns: VecDeque::new(),
+            retained_bytes: 0,
+            current: None,
+            in_assistant_phase: false,
+            first_title: None,
+            truncated: false,
+            omitted_turns: 0,
+            max_turns,
+            max_field_bytes,
+            max_total_bytes,
+        }
+    }
+
+    /// Applies one replayed `SessionUpdate` onto the bounded turn sequence.
+    pub(crate) fn push_update(&mut self, update: SessionUpdate) {
         match update {
             SessionUpdate::UserMessageChunk(chunk) => {
                 if let ContentBlock::Text(text) = chunk.content
@@ -263,11 +313,13 @@ impl ReplayHistoryCollector {
                     if self.in_assistant_phase
                         && let Some(prev) = self.current.take()
                     {
-                        self.turns.push(prev);
+                        self.commit_turn(prev);
                         self.in_assistant_phase = false;
                     }
                     let turn = self.current.get_or_insert_with(empty_imported_turn);
-                    turn.prompt.push_str(&text.text);
+                    if append_capped_field(&mut turn.prompt, &text.text, self.max_field_bytes) {
+                        self.truncated = true;
+                    }
                 }
             }
             SessionUpdate::AgentMessageChunk(chunk) => {
@@ -276,12 +328,18 @@ impl ReplayHistoryCollector {
                 {
                     self.in_assistant_phase = true;
                     let turn = self.current.get_or_insert_with(empty_imported_turn);
-                    turn.response.push_str(&text.text);
+                    if append_capped_field(&mut turn.response, &text.text, self.max_field_bytes) {
+                        self.truncated = true;
+                    }
                 }
             }
             SessionUpdate::ToolCall(tool_call) => {
                 self.in_assistant_phase = true;
                 let turn = self.current.get_or_insert_with(empty_imported_turn);
+                if turn.tool_summaries.len() >= MAX_IMPORTED_TOOLS_PER_TURN {
+                    self.truncated = true;
+                    return;
+                }
                 let title = sessions::compact_preview(&tool_call.title, 120)
                     .unwrap_or_else(|| "tool".to_string());
                 turn.tool_summaries.push(ImportedToolSummary {
@@ -294,23 +352,71 @@ impl ReplayHistoryCollector {
         }
     }
 
-    /// Finalizes accumulated replay records into trimmed non-empty turns.
-    fn finish(mut self) -> Vec<ImportedTurnRecord> {
+    /// Finalizes accumulated replay records into chronological turns obeying all memory bounds.
+    pub(crate) fn finish(mut self) -> CollectedReplayHistory {
         if let Some(last) = self.current.take() {
-            self.turns.push(last);
+            self.commit_turn(last);
         }
-        self.turns
-            .into_iter()
-            .filter_map(|mut turn| {
-                turn.prompt = turn.prompt.trim().to_string();
-                turn.response = turn.response.trim().to_string();
-                (!turn.prompt.is_empty()
-                    || !turn.response.is_empty()
-                    || !turn.tool_summaries.is_empty())
-                .then_some(turn)
-            })
-            .collect()
+        let turns: Vec<ImportedTurnRecord> = self.turns.into_iter().collect();
+        let title = self.first_title.or_else(|| {
+            turns
+                .first()
+                .and_then(|turn| sessions::compact_preview(&turn.prompt, 96))
+        });
+        CollectedReplayHistory {
+            title,
+            turns,
+            truncated: self.truncated,
+            omitted_turns: self.omitted_turns,
+        }
     }
+
+    /// Normalizes one completed turn, records the initial title, and evicts oldest turns to stay
+    /// within `max_turns` and `max_total_bytes` on the fly.
+    fn commit_turn(&mut self, mut turn: ImportedTurnRecord) {
+        turn.prompt = turn.prompt.trim().to_string();
+        turn.response = turn.response.trim().to_string();
+        if turn.prompt.is_empty() && turn.response.is_empty() && turn.tool_summaries.is_empty() {
+            return;
+        }
+        if self.first_title.is_none() {
+            self.first_title = sessions::compact_preview(&turn.prompt, 96);
+        }
+        if self.max_turns == 0 || self.max_total_bytes == 0 {
+            self.truncated = true;
+            self.omitted_turns = self.omitted_turns.saturating_add(1);
+            return;
+        }
+
+        let mut cost = sessions::imported_turn_utf8_bytes(&turn);
+        if cost > self.max_total_bytes {
+            turn = sessions::clamp_imported_turn_to_bytes(turn, self.max_total_bytes);
+            cost = sessions::imported_turn_utf8_bytes(&turn);
+            self.truncated = true;
+        }
+
+        self.turns.push_back(turn);
+        self.retained_bytes = self.retained_bytes.saturating_add(cost);
+        while self.turns.len() > self.max_turns
+            || (self.turns.len() > 1 && self.retained_bytes > self.max_total_bytes)
+        {
+            let Some(oldest) = self.turns.pop_front() else {
+                break;
+            };
+            self.retained_bytes = self
+                .retained_bytes
+                .saturating_sub(sessions::imported_turn_utf8_bytes(&oldest));
+            self.omitted_turns = self.omitted_turns.saturating_add(1);
+            self.truncated = true;
+        }
+    }
+}
+
+/// Appends `chunk` onto `target` up to `max_bytes` UTF-8 bytes and reports whether bytes were dropped.
+fn append_capped_field(target: &mut String, chunk: &str, max_bytes: usize) -> bool {
+    let before = target.len();
+    append_bounded_utf8(target, chunk, max_bytes);
+    target.len() - before < chunk.len()
 }
 
 /// Constructs an empty `ImportedTurnRecord` ready for replayed chunk accumulation.

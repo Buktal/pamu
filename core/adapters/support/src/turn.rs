@@ -3,8 +3,9 @@
 //! tool call lifecycle and output diff tracking (`ToolCallTrack`), pending interaction
 //! bookkeeping, single-shot `TurnStarted` semantics, and the single terminal-state rule.
 
-use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 
+use lru::LruCache;
 use uuid::Uuid;
 
 use pamu_provider_api::{ProviderEvent, ProviderFailure, ToolCallStatus, ToolKind, TurnStatus};
@@ -20,6 +21,26 @@ pub const MAX_TOOL_OUTPUT_TRACK_BYTES: usize = 64 * 1024;
 
 /// Upper bound in UTF-8 bytes retained for an active turn's compaction summary buffer (64 KiB).
 pub const MAX_COMPACTION_SUMMARY_BYTES: usize = 64 * 1024;
+
+/// Upper bound on active/recent tool calls retained in one turn's `ToolCallTrack` LRU map.
+pub const MAX_TRACKED_TOOL_CALLS: usize = 512;
+
+/// Upper bound on terminal tool call IDs retained for duplicate/late-event suppression in one turn.
+pub const MAX_COMPLETED_TOOL_CALLS: usize = 2048;
+
+/// Upper bound on concurrent assistant text block deduplication keys retained in one `TurnDriver`.
+pub const MAX_TRACKED_TEXT_BLOCKS: usize = 128;
+
+/// Upper bound on reasoning item deduplication keys retained in one `TurnDriver`.
+pub const MAX_TRACKED_REASONING_ITEMS: usize = 128;
+
+/// Upper bound on concurrent pending interaction requests tracked in one `TurnDriver`.
+pub const MAX_PENDING_INTERACTION_REQUESTS: usize = 64;
+
+/// Constructs a bounded `LruCache` from a non-zero compile-time capacity constant.
+fn bounded_lru<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
+    LruCache::new(NonZeroUsize::new(capacity.max(1)).expect("non-zero capacity"))
+}
 
 /// The turn's outcome fact as reported by the native side; terminal states are ruled by `terminal_status`.
 pub enum NativeOutcome {
@@ -214,36 +235,57 @@ impl TrackedToolCall {
 }
 
 /// Per-turn tool call lifecycle tracker deduplicating starts, progressive updates,
-/// streaming/cumulative output chunks, and completions across all native adapters.
-#[derive(Clone, Debug, Default)]
+/// streaming/cumulative output chunks, and completions across all native adapters under
+/// explicit LRU bounds (`MAX_TRACKED_TOOL_CALLS` / `MAX_COMPLETED_TOOL_CALLS`).
+#[derive(Debug)]
 pub struct ToolCallTrack {
-    calls: HashMap<String, TrackedToolCall>,
-    completed: HashSet<String>,
+    calls: LruCache<String, TrackedToolCall>,
+    completed: LruCache<String, ()>,
+}
+
+impl Default for ToolCallTrack {
+    /// Creates an empty bounded tool call tracker using `MAX_TRACKED_TOOL_CALLS` and `MAX_COMPLETED_TOOL_CALLS`.
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ToolCallTrack {
-    /// Creates an empty per-turn tool call tracker.
+    /// Creates an empty per-turn tool call tracker bounded by LRU eviction.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            calls: bounded_lru(MAX_TRACKED_TOOL_CALLS),
+            completed: bounded_lru(MAX_COMPLETED_TOOL_CALLS),
+        }
     }
 
-    /// Returns tracked metadata for `call_id` if the call has been started.
+    /// Returns the number of tool call descriptors currently retained in the LRU cache.
+    pub fn tracked_len(&self) -> usize {
+        self.calls.len()
+    }
+
+    /// Returns the number of terminal call IDs currently retained for completion deduplication.
+    pub fn completed_len(&self) -> usize {
+        self.completed.len()
+    }
+
+    /// Returns tracked metadata for `call_id` if the call is still retained.
     pub fn get(&self, call_id: &str) -> Option<&TrackedToolCall> {
-        self.calls.get(call_id)
+        self.calls.peek(call_id)
     }
 
-    /// Returns whether `call_id` has already emitted `ToolCallStarted`.
+    /// Returns whether `call_id` has already emitted `ToolCallStarted` and is currently tracked.
     pub fn is_started(&self, call_id: &str) -> bool {
-        self.calls.contains_key(call_id)
+        self.calls.contains(call_id)
     }
 
     /// Registers a tool call on first sight and produces `ToolCallStarted`; duplicate or
     /// post-completion starts are ignored.
     pub fn start(&mut self, turn_id: Uuid, start: ToolCallStart) -> Option<ProviderEvent> {
-        if self.calls.contains_key(&start.call_id) || self.completed.contains(&start.call_id) {
+        if self.calls.contains(&start.call_id) || self.completed.contains(&start.call_id) {
             return None;
         }
-        self.calls.insert(
+        self.calls.put(
             start.call_id.clone(),
             TrackedToolCall {
                 kind: start.kind,
@@ -310,7 +352,7 @@ impl ToolCallTrack {
         if self.completed.contains(&desc.call_id) {
             return None;
         }
-        if !self.calls.contains_key(&desc.call_id) {
+        if !self.calls.contains(&desc.call_id) {
             return self.start(turn_id, desc);
         }
         self.update(
@@ -398,18 +440,22 @@ impl ToolCallTrack {
         })
     }
 
-    /// Emits `ToolCallCompleted` once per `call_id`, marking the call terminal so duplicate
-    /// completions and late updates or output deltas are discarded.
+    /// Emits `ToolCallCompleted` once per `call_id`, immediately releases up to 64 KiB of
+    /// retained `emitted_output_prefix` heap memory, and records a lightweight terminal marker
+    /// so duplicate completions and late updates or output deltas are discarded.
     pub fn complete(
         &mut self,
         turn_id: Uuid,
         completion: ToolCallCompletion,
     ) -> Option<ProviderEvent> {
-        if !self.completed.insert(completion.call_id.clone()) {
+        if self.completed.contains(&completion.call_id) {
             return None;
         }
+        self.completed.put(completion.call_id.clone(), ());
         if let Some(tracked) = self.calls.get_mut(&completion.call_id) {
             tracked.completed = true;
+            // Release heap capacity immediately once no further snapshot diffing can occur.
+            tracked.emitted_output_prefix = String::new();
         }
         Some(ProviderEvent::ToolCallCompleted {
             turn_id,
@@ -425,15 +471,15 @@ impl ToolCallTrack {
 
 /// Per-turn state machine combining single-shot start, assistant text reconciliation,
 /// bounded reasoning deduplication, tool call lifecycle tracking, pending interaction
-/// bookkeeping, and terminal-state resolution.
+/// bookkeeping, and terminal-state resolution under explicit LRU capacity bounds.
 pub struct TurnDriver<P> {
     id: Uuid,
     stopping: bool,
     started: bool,
-    blocks: HashMap<String, TextTrack>,
-    reasoning: HashMap<String, ReasoningTrack>,
+    blocks: LruCache<String, TextTrack>,
+    reasoning: LruCache<String, ReasoningTrack>,
     tools: ToolCallTrack,
-    requests: HashMap<Uuid, P>,
+    requests: LruCache<Uuid, P>,
 }
 
 impl<P> TurnDriver<P> {
@@ -443,11 +489,26 @@ impl<P> TurnDriver<P> {
             id,
             stopping: false,
             started: false,
-            blocks: HashMap::new(),
-            reasoning: HashMap::new(),
+            blocks: bounded_lru(MAX_TRACKED_TEXT_BLOCKS),
+            reasoning: bounded_lru(MAX_TRACKED_REASONING_ITEMS),
             tools: ToolCallTrack::new(),
-            requests: HashMap::new(),
+            requests: bounded_lru(MAX_PENDING_INTERACTION_REQUESTS),
         }
+    }
+
+    /// Returns the number of assistant text block trackers currently retained.
+    pub fn tracked_text_block_count(&self) -> usize {
+        self.blocks.len()
+    }
+
+    /// Returns the number of reasoning item trackers currently retained.
+    pub fn tracked_reasoning_count(&self) -> usize {
+        self.reasoning.len()
+    }
+
+    /// Returns the number of pending interaction requests currently retained.
+    pub fn pending_request_count(&self) -> usize {
+        self.requests.len()
     }
 
     /// Returns the Pamu turn identifier owned by this driver.
@@ -482,7 +543,13 @@ impl<P> TurnDriver<P> {
         if text.is_empty() {
             return None;
         }
-        let track = self.blocks.entry(key.to_string()).or_default();
+        if !self.blocks.contains(key) {
+            self.blocks.put(key.to_string(), TextTrack::new());
+        }
+        let track = self
+            .blocks
+            .get_mut(key)
+            .expect("inserted text block track must exist");
         let addition = track.reconcile(text, delta);
         if addition.is_empty() {
             return None;
@@ -509,7 +576,14 @@ impl<P> TurnDriver<P> {
         if text.is_empty() {
             return None;
         }
-        let track = self.reasoning.entry(item_id.to_string()).or_default();
+        if !self.reasoning.contains(item_id) {
+            self.reasoning
+                .put(item_id.to_string(), ReasoningTrack::new());
+        }
+        let track = self
+            .reasoning
+            .get_mut(item_id)
+            .expect("inserted reasoning track must exist");
         let addition = track.reconcile(text, delta);
         if addition.is_empty() {
             return None;
@@ -578,14 +652,14 @@ impl<P> TurnDriver<P> {
         self.tools.complete(self.id, completion)
     }
 
-    /// Registers the adapter-side payload of a pending interaction.
+    /// Registers the adapter-side payload of a pending interaction under the LRU request cap.
     pub fn open_request(&mut self, id: Uuid, payload: P) {
-        self.requests.insert(id, payload);
+        self.requests.put(id, payload);
     }
 
     /// Takes and deregisters a pending interaction by Pamu request ID.
     pub fn take_request(&mut self, id: Uuid) -> Option<P> {
-        self.requests.remove(&id)
+        self.requests.pop(&id)
     }
 
     /// Finds the Pamu-side ID of a pending interaction matching `predicate`.
