@@ -16,6 +16,7 @@ mod services;
 mod session_ops;
 pub(crate) mod state;
 mod thread_ops;
+mod work_status;
 mod worktree_ops;
 mod write_lease;
 
@@ -29,14 +30,12 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    extensions::ExtensionsCoordinator,
     model::{ReconciledTurn, ThreadEvent, ThreadSnapshot},
     storage::{HistoryPagePolicy, NewUsageRecordInput, SearchPolicy, UsageRollupOutcome},
     turn::live::StreamingConfig,
     usage::{
         PricingSyncStatus, RuntimeQuotaUpdatedEvent, RuntimeStatusSnapshot, ThreadUsageSummary,
-        UsageCoordinator, UsageDashboardQuery, UsageDashboardSnapshot, UsagePolicy,
-        UsageResetResult,
+        UsageDashboardQuery, UsageDashboardSnapshot, UsagePolicy, UsageResetResult,
     },
 };
 
@@ -93,16 +92,6 @@ pub struct ThreadSubscription {
 }
 
 impl AgentRuntime {
-    /// Returns the sibling `UsageCoordinator` owning usage dashboards, pricing, status, and quotas.
-    pub fn usage(&self) -> &Arc<UsageCoordinator> {
-        &self.inner.usage
-    }
-
-    /// Returns the sibling `ExtensionsCoordinator` owning rules/skills discovery, trust, and MCP routing.
-    pub fn extensions(&self) -> &Arc<ExtensionsCoordinator> {
-        &self.inner.extensions
-    }
-
     /// Subscribes to throttled live provider quota-window updates emitted when passive or refreshed quotas change.
     pub fn subscribe_quota_updates(&self) -> broadcast::Receiver<RuntimeQuotaUpdatedEvent> {
         self.inner.usage.subscribe_quota_updates()

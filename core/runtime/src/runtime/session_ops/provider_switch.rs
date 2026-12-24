@@ -120,17 +120,10 @@ fn resolve_source_continuation_identity(runtime: &AgentRuntime, record: &Thread)
 
 impl State {
     /// Returns whether `thread_id` currently has any active/queued turn, active/queued compaction,
-    /// or unresolved interactive request that blocks fork or provider-switch mutations.
+    /// queued post-compaction turn, active subagent, or unresolved interactive request that blocks
+    /// fork or provider-switch mutations.
     pub(in crate::runtime) fn has_blocking_thread_work(&self, thread_id: Uuid) -> bool {
-        let has_pending_interaction = self
-            .connections
-            .get(&thread_id)
-            .is_some_and(|conn| !conn.requests.is_empty());
-        self.has_active_or_queued_turn(thread_id)
-            || self.compactions.is_any_active(thread_id)
-            || self.compactions.has_queued(thread_id)
-            || self.has_active_subagents(thread_id)
-            || has_pending_interaction
+        self.thread_work_status(thread_id).has_any_blocking_work()
     }
 }
 

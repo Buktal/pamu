@@ -41,7 +41,6 @@ pub(in crate::runtime) struct PreparedTurnDispatch {
     pub record: Thread,
     pub input: TurnInput,
     pub launch: PreDispatchLaunch,
-    pub advance_compaction_on_abort: bool,
     pub pre_armed_guard: Option<PreDispatchTurnGuard>,
 }
 
@@ -53,7 +52,6 @@ pub(in crate::runtime) struct PreDispatchTurnGuard {
     turn_id: Uuid,
     checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
     captured_before: bool,
-    advance_compaction_on_abort: bool,
     armed: bool,
 }
 
@@ -64,15 +62,16 @@ impl PreDispatchTurnGuard {
         thread_id: Uuid,
         turn_id: Uuid,
         checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
-        advance_compaction_on_abort: bool,
     ) -> Self {
+        if let Some(inner) = weak_inner.upgrade() {
+            let _ = inner.resolve_tokio_handle();
+        }
         Self {
             weak_inner,
             thread_id,
             turn_id,
             checkpoint_hook,
             captured_before: false,
-            advance_compaction_on_abort,
             armed: true,
         }
     }
@@ -88,8 +87,41 @@ impl PreDispatchTurnGuard {
     }
 }
 
+/// Clears `pre_dispatch_turns`, settles unattached starting turns as interrupted, releases any
+/// held write lease, and advances waiting compaction or post-compaction queues.
+fn cleanup_aborted_pre_dispatch_state(
+    state: &mut crate::runtime::state::State,
+    thread_id: Uuid,
+    turn_id: Uuid,
+) {
+    if state
+        .pre_dispatch_turns
+        .get(&thread_id)
+        .is_some_and(|entry| entry.turn_id == turn_id)
+    {
+        state.pre_dispatch_turns.remove(&thread_id);
+    }
+    let still_unattached = state.live_turns.get(&thread_id).is_some_and(|live| {
+        live.turn_id() == turn_id
+            && matches!(live.status(), TurnStatus::Starting | TurnStatus::Stopping)
+    });
+    if still_unattached {
+        state.finish(
+            thread_id,
+            turn_id,
+            TurnStatus::Interrupted,
+            Some("Turn dispatch aborted".into()),
+            None,
+        );
+    } else if state.write_leases.holds_lease(thread_id) {
+        state.release_write_lease_and_promote(thread_id, Some(turn_id));
+    }
+    state.advance_compaction_or_post_queue(thread_id);
+}
+
 impl Drop for PreDispatchTurnGuard {
-    /// Spawns asynchronous cleanup that runs `abort_before` BEFORE releasing any held write lease.
+    /// Runs `abort_before` asynchronously BEFORE releasing any held write lease when a Tokio
+    /// handle is available, falling back to synchronous cleanup outside Tokio.
     fn drop(&mut self) {
         if !self.armed {
             return;
@@ -101,55 +133,28 @@ impl Drop for PreDispatchTurnGuard {
         let turn_id = self.turn_id;
         let checkpoint_hook = self.checkpoint_hook.take();
         let captured_before = self.captured_before;
-        let advance_compaction = self.advance_compaction_on_abort;
-        let handle = tokio::runtime::Handle::try_current()
-            .ok()
-            .or_else(|| inner.tokio_handle.get().cloned());
-        if let Some(handle) = handle {
-            let tracker = inner.task_tracker.clone();
-            tracker.spawn_on(
+        if captured_before
+            && let Some(hook) = checkpoint_hook
+            && let Some(handle) = inner.resolve_tokio_handle()
+        {
+            let inner_for_task = Arc::clone(&inner);
+            inner.task_tracker.spawn_on(
                 async move {
-                    if captured_before && let Some(hook) = checkpoint_hook {
-                        hook.abort_before(thread_id, turn_id).await;
-                    }
+                    hook.abort_before(thread_id, turn_id).await;
                     let persist = {
-                        let mut state = inner.state.lock().await;
-                        if state
-                            .pre_dispatch_turns
-                            .get(&thread_id)
-                            .is_some_and(|entry| entry.turn_id == turn_id)
-                        {
-                            state.pre_dispatch_turns.remove(&thread_id);
-                        }
-                        let still_unattached =
-                            state.live_turns.get(&thread_id).is_some_and(|live| {
-                                live.turn_id() == turn_id
-                                    && matches!(
-                                        live.status(),
-                                        TurnStatus::Starting | TurnStatus::Stopping
-                                    )
-                            });
-                        if still_unattached {
-                            state.finish(
-                                thread_id,
-                                turn_id,
-                                TurnStatus::Interrupted,
-                                Some("Turn dispatch aborted".into()),
-                                None,
-                            );
-                        } else if state.write_leases.holds_lease(thread_id) {
-                            state.release_write_lease_and_promote(thread_id, Some(turn_id));
-                        }
-                        if advance_compaction {
-                            state.advance_compaction_or_post_queue(thread_id);
-                        }
+                        let mut state = inner_for_task.state.lock().await;
+                        cleanup_aborted_pre_dispatch_state(&mut state, thread_id, turn_id);
                         state.take_persist_batch()
                     };
-                    let _ = persist.finish(&inner).await;
+                    let _ = persist.finish(&inner_for_task).await;
                 },
                 &handle,
             );
+            return;
         }
+        inner.run_drop_state_cleanup(move |state| {
+            cleanup_aborted_pre_dispatch_state(state, thread_id, turn_id);
+        });
     }
 }
 
@@ -177,6 +182,27 @@ fn resolve_launch_and_provider(
             Ok((runtime_launch, provider))
         }
     }
+}
+
+/// Acquires `WorktreeRemovalGate` for local managed-worktree threads before off-lock pre-dispatch
+/// or promoted compaction execution so removal can never race under the task.
+pub(in crate::runtime) fn enter_local_worktree_guard(
+    inner: &RuntimeInner,
+    record: &Thread,
+    launch: &ResolvedProviderLaunch,
+) -> Result<Option<crate::worktrees::RemovalOperationGuard>, crate::RuntimeError> {
+    let Some(provider) = inner.providers.get(launch.spec.provider.as_str()) else {
+        return Ok(None);
+    };
+    if provider.workspace_binding(&launch.spec) == pamu_provider_api::WorkspaceBinding::Local
+        && let Some(wt_path) = record.worktree_path.as_deref()
+    {
+        return inner
+            .worktree_removal_gate
+            .enter_operation(wt_path)
+            .map(Some);
+    }
+    Ok(None)
 }
 
 /// Resolves session external MCP servers and workspace trust policy strictly outside `Mutex<State>`.
@@ -215,7 +241,6 @@ async fn abort_and_settle_pre_dispatch(
     captured_before: bool,
     checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
     settle_as: Option<(TurnStatus, Option<String>)>,
-    advance_compaction_on_abort: bool,
 ) {
     if captured_before && let Some(hook) = checkpoint_hook {
         hook.abort_before(thread_id, turn_id).await;
@@ -242,9 +267,7 @@ async fn abort_and_settle_pre_dispatch(
         } else if state.write_leases.holds_lease(thread_id) {
             state.release_write_lease_and_promote(thread_id, Some(turn_id));
         }
-        if advance_compaction_on_abort {
-            state.advance_compaction_or_post_queue(thread_id);
-        }
+        state.advance_compaction_or_post_queue(thread_id);
         state.take_persist_batch()
     };
     let _ = persist.finish(inner).await;
@@ -310,6 +333,48 @@ async fn capture_before_if_eligible(
 ///
 /// Precondition: the caller has already transitioned `(thread_id, turn_id)` to `TurnStatus::Starting`
 /// and registered `State::pre_dispatch_turns[thread_id] = PreDispatchState { turn_id, .. }`.
+type ResolvedProviderPair = (ResolvedProviderLaunch, Arc<dyn ProviderAdapter>);
+
+/// Outcome of resolving a turn's provider launch paired with an optional local worktree guard.
+struct GuardedLaunchResolution {
+    removal_guard: Option<crate::worktrees::RemovalOperationGuard>,
+    resolved: Result<ResolvedProviderPair, String>,
+}
+
+/// Resolves provider launch and acquires `WorktreeRemovalGate` when launch resolution was deferred.
+fn resolve_launch_with_worktree_guard(
+    inner: &RuntimeInner,
+    record: &Thread,
+    launch: PreDispatchLaunch,
+) -> GuardedLaunchResolution {
+    let launch_was_deferred = matches!(launch, PreDispatchLaunch::ResolveDeferred);
+    let resolved = resolve_launch_and_provider(inner, record, launch);
+    if !launch_was_deferred {
+        return GuardedLaunchResolution {
+            removal_guard: None,
+            resolved,
+        };
+    }
+    match resolved {
+        Ok((runtime_launch, provider)) => {
+            match enter_local_worktree_guard(inner, record, &runtime_launch) {
+                Ok(guard) => GuardedLaunchResolution {
+                    removal_guard: guard,
+                    resolved: Ok((runtime_launch, provider)),
+                },
+                Err(err) => GuardedLaunchResolution {
+                    removal_guard: None,
+                    resolved: Err(err.to_string()),
+                },
+            }
+        }
+        Err(err) => GuardedLaunchResolution {
+            removal_guard: None,
+            resolved: Err(err),
+        },
+    }
+}
+
 pub(in crate::runtime) async fn dispatch_prepared_turn(
     inner: Arc<RuntimeInner>,
     request: PreparedTurnDispatch,
@@ -320,7 +385,6 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
         record,
         input,
         launch,
-        advance_compaction_on_abort,
         pre_armed_guard,
     } = request;
     let checkpoint_hook = inner.checkpoint_hook();
@@ -330,11 +394,13 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
             thread_id,
             turn_id,
             checkpoint_hook.clone(),
-            advance_compaction_on_abort,
         )
     });
 
-    let resolved = resolve_launch_and_provider(&inner, &record, launch);
+    let GuardedLaunchResolution {
+        removal_guard: _removal_guard,
+        resolved,
+    } = resolve_launch_with_worktree_guard(&inner, &record, launch);
     let captured_before = capture_before_if_eligible(
         checkpoint_hook.as_ref(),
         &mut guard,
@@ -407,7 +473,6 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
                 captured_before,
                 checkpoint_hook,
                 settle_as,
-                advance_compaction_on_abort,
             )
             .await;
         }

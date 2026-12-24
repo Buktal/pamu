@@ -151,6 +151,19 @@ impl CompactionRegistry {
             .is_some_and(|entry| entry.turn_id == turn_id && entry.timed_out)
     }
 
+    /// Pushes a popped post-compaction turn back to the front of `thread_id`'s FIFO queue so a
+    /// racing active execution can never drop it.
+    pub(in crate::runtime) fn push_front_post_compaction_turn(
+        &mut self,
+        thread_id: Uuid,
+        turn: QueuedPostCompactionTurn,
+    ) {
+        self.post_compaction_turns
+            .entry(thread_id)
+            .or_default()
+            .push_front(turn);
+    }
+
     /// Pops the next FIFO normal turn waiting behind a completed compaction on `thread_id`.
     pub(in crate::runtime) fn pop_post_compaction_turn(
         &mut self,

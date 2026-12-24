@@ -21,7 +21,6 @@ use crate::{
     RuntimeError,
     checkpoints::{CheckpointStatus, TurnCheckpointSummary},
     runtime::{
-        AgentRuntime,
         dispatch::DeferredReceiveAction,
         state::{ActiveTurn, RuntimeInner},
     },
@@ -587,53 +586,4 @@ pub(in crate::runtime) async fn stop_watchdog_after(
     let _ = persist.finish(&inner).await;
     settle_drained_connection_subagents(&inner, thread_id, drained_subagents, now_epoch_millis())
         .await;
-}
-
-impl AgentRuntime {
-    /// Reclaims idle provider connections older than `max_idle`, preserving any connection with
-    /// an active turn, pending interaction, or active native subagent, and returns the count.
-    #[doc(hidden)]
-    pub async fn reclaim_idle_connections(&self, max_idle: Duration) -> usize {
-        let now = std::time::Instant::now();
-        let stale = {
-            let mut state = self.inner.state.lock().await;
-            let candidate_ids: Vec<Uuid> = state
-                .connections
-                .iter()
-                .filter(|(thread_id, conn)| {
-                    conn.turn.is_none()
-                        && conn.requests.is_empty()
-                        && now.saturating_duration_since(conn.last_activity_at) >= max_idle
-                        && !state.has_active_subagents(**thread_id)
-                })
-                .map(|(&thread_id, _)| thread_id)
-                .collect();
-            let mut removed = Vec::with_capacity(candidate_ids.len());
-            for thread_id in candidate_ids {
-                let drained = state.drain_connection_subagents(thread_id);
-                if let Some(conn) = state.connections.remove(&thread_id) {
-                    removed.push((thread_id, conn.commands, conn.closed, drained));
-                }
-            }
-            state.subscriptions.retain(|_, tx| tx.receiver_count() > 0);
-            let s = &mut *state;
-            s.thread_seqs.retain(|id, _| {
-                s.connections.contains_key(id)
-                    || s.live_turns.contains_key(id)
-                    || s.pre_dispatch_turns.contains_key(id)
-                    || s.committing_turns.contains_key(id)
-                    || s.subscriptions.contains_key(id)
-            });
-            removed
-        };
-        let count = stale.len();
-        let now_ms = now_epoch_millis();
-        for (thread_id, commands, closed, drained) in stale {
-            settle_drained_connection_subagents(&self.inner, thread_id, drained, now_ms).await;
-            self.inner
-                .task_tracker
-                .spawn(teardown_provider_connection(None, commands, closed));
-        }
-        count
-    }
 }

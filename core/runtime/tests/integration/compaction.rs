@@ -288,6 +288,10 @@ async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
         .await
         .unwrap_err();
     assert_eq!(empty_err.code(), CommandFailureCode::CompactionEmptyThread);
+    assert!(
+        runtime.snapshot(thread_id).await.unwrap().turns.is_empty(),
+        "empty-thread rejection must not persist an unstarted compaction turn"
+    );
 
     // 2. Run one standard turn so the thread has history and initial context usage (42_000).
     let turn1 = Uuid::new_v4();

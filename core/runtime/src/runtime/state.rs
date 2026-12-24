@@ -40,7 +40,8 @@ use crate::{
 use super::{
     RuntimeOptions,
     catalog::ProviderCatalogCache,
-    compaction::{CompactionRegistry, ConnectionExecution},
+    compaction::CompactionRegistry,
+    connection::ConnectionExecution,
     hooks::{CheckpointLifecycleHook, SiblingBindings},
     resolver::{ProbePreemptionCoordinator, RuntimeInstanceResolver},
     session_ops::PendingHandoff,
@@ -169,6 +170,11 @@ impl PersistBatch {
         self.committed_turns.push((thread_id, turn_id));
     }
 
+    /// Returns whether this batch has neither queued writes nor committed turn overlays.
+    pub(in crate::runtime) fn is_empty(&self) -> bool {
+        self.writes.is_empty() && self.committed_turns.is_empty()
+    }
+
     /// Returns whether this batch tracks terminal turn commit overlays that must be cleared on completion.
     pub(in crate::runtime) fn has_committed_turns(&self) -> bool {
         !self.committed_turns.is_empty()
@@ -177,6 +183,10 @@ impl PersistBatch {
     /// Spawns a tracked background drainer for non-terminal FIFO writes so the connection
     /// forwarding loop never stalls on SQLite I/O while still logging any write errors.
     pub(in crate::runtime) fn detach_with_logging(self, inner: &RuntimeInner) {
+        debug_assert!(
+            self.committed_turns.is_empty(),
+            "detach_with_logging cannot clear committing_turns overlays"
+        );
         if self.writes.is_empty() {
             return;
         }
@@ -193,6 +203,13 @@ impl PersistBatch {
     /// Extracts the last enqueued write handle when a caller tracks a single status transition directly.
     pub(in crate::runtime) fn into_single_write(mut self) -> Option<PendingStoreWrite<()>> {
         self.writes.pop()
+    }
+
+    /// Clears staged terminal turn commit overlays synchronously when dropped outside a Tokio runtime.
+    pub(in crate::runtime) fn clear_overlays_sync(self, state: &mut State) {
+        for (thread_id, turn_id) in self.committed_turns {
+            state.clear_committing_turn(thread_id, turn_id);
+        }
     }
 
     /// Awaits all enqueued SQLite writes off-lock in submission order and clears staged commit overlays.
@@ -307,7 +324,7 @@ pub(super) struct Connection {
     pub generation: Uuid,
     pub commands: mpsc::Sender<ProviderCommand>,
     pub closed: watch::Receiver<()>,
-    pub task_abort: AbortHandle,
+    pub task_abort: Option<AbortHandle>,
     pub turn: Option<ActiveTurn>,
     // Preserves FIFO arrival order so snapshots and live deltas present the same queue head.
     pub requests: Vec<InteractionRequest>,
@@ -660,23 +677,6 @@ impl State {
         }
     }
 
-    /// Returns whether `thread_id` has an actively running, staging, pre-dispatch, or promoting turn/compaction (excluding queued-only waits).
-    pub(super) fn has_active_turn(&self, thread_id: Uuid) -> bool {
-        self.connections
-            .get(&thread_id)
-            .is_some_and(|connection| connection.turn.is_some())
-            || self.live_turns.contains_key(&thread_id)
-            || self.pre_dispatch_turns.contains_key(&thread_id)
-            || self.starting_send_turns.contains(&thread_id)
-            || self.compactions.is_promoting(thread_id)
-            || self.compactions.starting.contains(&thread_id)
-    }
-
-    /// Returns whether `thread_id` already has an executing, staging, pre-dispatch, promoting, or queued turn.
-    pub(super) fn has_active_or_queued_turn(&self, thread_id: Uuid) -> bool {
-        self.has_active_turn(thread_id) || self.write_leases.has_queued_turn(thread_id)
-    }
-
     /// Sends a `Starting` turn to its thread's provider connection, spawning or restarting the
     /// connection using pre-resolved `workspace_trust` (zero blocking I/O under `Mutex<State>`).
     /// Returns `false` if dispatching failed immediately and the turn was settled as `Failed`.
@@ -717,20 +717,22 @@ impl State {
             status: TurnStatus::Starting,
         });
         let commands = connection.commands.clone();
-        if commands
-            .try_send(ProviderCommand::Start { turn_id, input })
-            .is_err()
-        {
-            self.finish(
-                thread_id,
-                turn_id,
-                TurnStatus::Failed,
-                Some("Provider 连接已断开".into()),
-                None,
-            );
-            return false;
+        match commands.try_send(ProviderCommand::Start { turn_id, input }) {
+            Ok(()) => true,
+            Err(err) => {
+                if matches!(err, tokio::sync::mpsc::error::TrySendError::Closed(_)) {
+                    self.connections.remove(&thread_id);
+                }
+                self.finish(
+                    thread_id,
+                    turn_id,
+                    TurnStatus::Failed,
+                    Some("Provider 连接已断开".into()),
+                    None,
+                );
+                false
+            }
         }
-        true
     }
 
     /// Closes one pending interaction request, broadcasts `InteractionClosed`, and enqueues persistence.
@@ -763,7 +765,7 @@ impl State {
                 .and_then(|connection| connection.turn)
                 .map(|turn| turn.id)
                 .or_else(|| self.live_turns.get(&thread_id).map(|live| live.turn_id()));
-            let next_status = if self.has_active_or_queued_turn(thread_id) {
+            let next_status = if self.has_continuing_activity(thread_id) {
                 crate::host_contracts::ThreadActivityStatus::Running
             } else {
                 crate::host_contracts::ThreadActivityStatus::Idle

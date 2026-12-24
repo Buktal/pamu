@@ -47,7 +47,7 @@ pub(crate) struct CachedInstanceProbe {
 
 /// Self-contained coordinator managing usage dashboards, dynamic pricing sync, passive runtime
 /// readiness/failure tracking, and throttled per-instance quota window persistence.
-pub struct UsageCoordinator {
+pub(crate) struct UsageCoordinator {
     store: StoreHandle,
     usage_policy: UsagePolicy,
     pricing_service: Arc<PricingCatalogService>,

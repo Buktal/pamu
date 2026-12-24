@@ -111,25 +111,23 @@ impl State {
     /// Synchronously reserves `compactions.promoting` and spawns the next queued compaction or
     /// post-compaction normal turn when `thread_id` is idle.
     pub(in crate::runtime) fn advance_compaction_or_post_queue(&mut self, thread_id: Uuid) {
+        let status = self.thread_work_status(thread_id);
         if self.shutting_down
             || self.deleting_threads.contains(&thread_id)
-            || self.compactions.is_promoting(thread_id)
-            || self.has_active_or_queued_turn(thread_id)
-            || self.compactions.is_any_active(thread_id)
+            || status.has_active_work()
+            || status.write_lease_queued
         {
             return;
         }
-        let handle = tokio::runtime::Handle::try_current().ok().or_else(|| {
-            self.weak_inner
-                .upgrade()
-                .and_then(|inner| inner.tokio_handle.get().cloned())
-        });
-        let Some(handle) = handle else {
+        let Some(inner) = self.weak_inner.upgrade() else {
             return;
         };
+        if inner.resolve_tokio_handle().is_none() {
+            return;
+        }
         if let Some(queued_comp) = self.compactions.queued.remove(&thread_id) {
             self.compactions.promoting.insert(thread_id);
-            handle.spawn(finish_promoted_compaction_dispatch(
+            let _ = inner.spawn_tracked(finish_promoted_compaction_dispatch(
                 self.weak_inner.clone(),
                 thread_id,
                 queued_comp,
@@ -138,7 +136,7 @@ impl State {
         }
         if let Some(next_turn) = self.compactions.pop_post_compaction_turn(thread_id) {
             self.compactions.promoting.insert(thread_id);
-            handle.spawn(finish_promoted_post_compaction_turn_dispatch(
+            let _ = inner.spawn_tracked(finish_promoted_post_compaction_turn_dispatch(
                 self.weak_inner.clone(),
                 thread_id,
                 next_turn,

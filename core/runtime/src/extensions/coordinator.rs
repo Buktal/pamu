@@ -40,7 +40,7 @@ pub const MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES: usize = 32;
 
 /// Self-contained coordinator owning the extensions discovery LRU cache, `ExternalMcpResolver`,
 /// `ExternalMcpProber`, and direct `StoreHandle` access without routing through `AgentRuntime`.
-pub struct ExtensionsCoordinator {
+pub(crate) struct ExtensionsCoordinator {
     pub(super) store: StoreHandle,
     pub(super) external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
     pub(super) external_mcp_prober: Arc<ExternalMcpProber>,

@@ -36,6 +36,9 @@ struct DeletingThreadsGuard {
 impl DeletingThreadsGuard {
     /// Arms cleanup for `thread_ids` until `disarm()` is called when deletion resumes under lock.
     fn new(weak_inner: Weak<RuntimeInner>, thread_ids: Vec<Uuid>) -> Self {
+        if let Some(inner) = weak_inner.upgrade() {
+            let _ = inner.resolve_tokio_handle();
+        }
         Self {
             weak_inner,
             thread_ids,
@@ -45,6 +48,16 @@ impl DeletingThreadsGuard {
     /// Disarms the guard once the caller has re-acquired the runtime state mutex.
     fn disarm(&mut self) {
         self.thread_ids.clear();
+    }
+}
+
+/// Removes `ids` from `deleting_threads` and releases any write leases held by them.
+fn cleanup_deleting_threads(state: &mut super::state::State, ids: &[Uuid]) {
+    for &id in ids {
+        state.deleting_threads.remove(&id);
+        if state.write_leases.holds_lease(id) {
+            state.release_write_lease_and_promote(id, None);
+        }
     }
 }
 
@@ -58,25 +71,7 @@ impl Drop for DeletingThreadsGuard {
             return;
         };
         let ids = std::mem::take(&mut self.thread_ids);
-        let cleanup = move |state: &mut super::state::State| {
-            for id in ids {
-                state.deleting_threads.remove(&id);
-                if state.write_leases.holds_lease(id) {
-                    state.release_write_lease_and_promote(id, None);
-                }
-            }
-        };
-        if let Ok(mut state) = inner.state.try_lock() {
-            cleanup(&mut state);
-        } else if let Some(handle) = tokio::runtime::Handle::try_current()
-            .ok()
-            .or_else(|| inner.tokio_handle.get().cloned())
-        {
-            handle.spawn(async move {
-                let mut state = inner.state.lock().await;
-                cleanup(&mut state);
-            });
-        }
+        inner.run_drop_state_cleanup(move |state| cleanup_deleting_threads(state, &ids));
     }
 }
 
@@ -375,21 +370,7 @@ impl AgentRuntime {
         let (idle_connection, drained_subagents) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
-            let has_live_work = state
-                .connections
-                .get(&thread_id)
-                .is_some_and(|conn| conn.turn.is_some() || !conn.requests.is_empty())
-                || state.live_turns.contains_key(&thread_id)
-                || state.pre_dispatch_turns.contains_key(&thread_id)
-                || state.starting_send_turns.contains(&thread_id)
-                || state.write_leases.has_queued_turn(thread_id)
-                || state.compactions.is_any_active(thread_id)
-                || state.compactions.has_queued(thread_id)
-                || state.compactions.is_starting(thread_id)
-                || state.compactions.has_post_compaction_turns(thread_id)
-                || state.compactions.is_promoting(thread_id)
-                || state.has_active_subagents(thread_id);
-            if has_live_work {
+            if state.thread_work_status(thread_id).has_any_blocking_work() {
                 return Err(RuntimeError::Core(
                     crate::error::RuntimeCoreError::ActiveTurnCannotArchive,
                 ));
@@ -516,7 +497,8 @@ impl AgentRuntime {
             {
                 native_session_count += 1;
             }
-            if state.has_active_or_queued_turn(thread_id) {
+            let status = state.thread_work_status(thread_id);
+            if status.has_active_or_queued_turn() || status.active_subagents {
                 active_turn_count += 1;
             }
             if let Some(conn) = state.connections.get(&thread_id) {
@@ -654,7 +636,8 @@ impl AgentRuntime {
             .await?;
         let state = self.inner.state.lock().await;
         state.ensure_thread_visible(thread_id)?;
-        let has_active_turn = state.has_active_or_queued_turn(thread_id);
+        let status = state.thread_work_status(thread_id);
+        let has_active_turn = status.has_active_or_queued_turn() || status.active_subagents;
         let pending_interaction_count = state
             .connections
             .get(&thread_id)

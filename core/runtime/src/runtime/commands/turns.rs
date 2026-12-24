@@ -3,9 +3,7 @@
 
 use std::sync::Arc;
 
-use pamu_provider_api::{
-    InteractionReply, ProviderCommand, TurnInput, TurnStatus, WorkspaceBinding,
-};
+use pamu_provider_api::{InteractionReply, ProviderCommand, TurnInput, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
@@ -22,16 +20,17 @@ use crate::runtime::{
     AgentRuntime,
     commands::pre_dispatch::{
         PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
+        enter_local_worktree_guard,
     },
     compaction::QueuedPostCompactionTurn,
     connection::{stop_watchdog, stop_watchdog_after},
+    work_status::ThreadSlotGuard,
 };
 
 use super::turn_staging::{
-    SendTurnStoreSnapshot, StartingSendTurnGuard, TurnPlacement, build_standard_turn,
-    check_snapshot_idempotency, commit_claimed_off_lock, load_send_turn_snapshot,
-    rollback_claimed_off_lock, stage_turn_placement, validate_turn_can_stage,
-    validate_turn_execution_inputs_off_lock,
+    SendTurnStoreSnapshot, TurnPlacement, build_standard_turn, check_snapshot_idempotency,
+    commit_claimed_off_lock, load_send_turn_snapshot, rollback_claimed_off_lock,
+    stage_turn_placement, validate_turn_can_stage, validate_turn_execution_inputs_off_lock,
 };
 
 impl AgentRuntime {
@@ -200,7 +199,7 @@ impl AgentRuntime {
         fresh_snapshot: &SendTurnStoreSnapshot,
         input: &TurnInput,
         claimed_batch: crate::attachments::ClaimedBatch,
-        starting_guard: &mut StartingSendTurnGuard,
+        starting_guard: &mut ThreadSlotGuard,
     ) -> Result<Option<PreDispatchTurnGuard>, RuntimeError> {
         let now_ms = now_epoch_millis();
         let insert_write = {
@@ -233,6 +232,7 @@ impl AgentRuntime {
             {
                 let mut state = self.inner.state.lock().await;
                 state.starting_send_turns.remove(&thread_id);
+                state.advance_compaction_or_post_queue(thread_id);
                 starting_guard.clear_turn_persisted();
                 starting_guard.disarm();
             }
@@ -253,6 +253,7 @@ impl AgentRuntime {
         ) {
             Ok(staged) => staged,
             Err(error) => {
+                state.advance_compaction_or_post_queue(thread_id);
                 drop(state);
                 starting_guard.clear_turn_persisted();
                 starting_guard.disarm();
@@ -283,7 +284,6 @@ impl AgentRuntime {
                 thread_id,
                 turn_id,
                 self.inner.checkpoint_hook(),
-                false,
             )
         });
         drop(state);
@@ -319,24 +319,12 @@ impl AgentRuntime {
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
         let binding = provider.workspace_binding(&runtime_launch.spec);
-        let _removal_guard = if binding == WorkspaceBinding::Local
-            && let Some(wt_path) = record.worktree_path.as_deref()
-        {
-            Some(self.worktree_removal_gate().enter_operation(wt_path)?)
-        } else {
-            None
-        };
+        let _removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
 
         let effective_caps = {
             let mut state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(thread_id)?;
-            let queue_behind_compaction =
-                state.compactions.is_dedicated_compaction_active(thread_id)
-                    && !state.write_leases.has_queued_turn(thread_id);
-            if (state.has_active_or_queued_turn(thread_id) && !queue_behind_compaction)
-                || state.compactions.is_starting(thread_id)
-                || !state.starting_send_turns.insert(thread_id)
-            {
+            validate_turn_can_stage(&state, thread_id)?;
+            if !state.starting_send_turns.insert(thread_id) {
                 return Err(RuntimeError::Core(
                     crate::error::RuntimeCoreError::TurnInProgress,
                 ));
@@ -345,7 +333,8 @@ impl AgentRuntime {
             state.cache_thread_meta(&record);
             self.effective_thread_capabilities(&state, thread_id, &runtime_launch, &*provider)
         };
-        let mut starting_guard = StartingSendTurnGuard::new(Arc::downgrade(&self.inner), thread_id);
+        let mut starting_guard =
+            ThreadSlotGuard::starting_send(Arc::downgrade(&self.inner), thread_id);
 
         validate_turn_execution_inputs_off_lock(binding, &record, input.references.clone()).await?;
         let Some((claimed_batch, fresh_snapshot)) = self
@@ -383,7 +372,6 @@ impl AgentRuntime {
                         runtime_launch: Box::new(runtime_launch),
                         provider,
                     },
-                    advance_compaction_on_abort: false,
                     pre_armed_guard: Some(guard),
                 },
             )

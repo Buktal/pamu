@@ -8,7 +8,6 @@ use std::{
     path::Path,
 };
 
-use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
 
 use crate::{
@@ -28,7 +27,6 @@ pub(crate) struct ExecutionRootThreadBlockers {
 /// Raw in-memory activity snapshot captured under `State` lock before off-lock SQLite lookup.
 struct RawExecutionRootActivity {
     conn_entries: Vec<(Uuid, bool, usize)>,
-    live_only_ids: Vec<Uuid>,
     queued_ids: Vec<Uuid>,
     has_overlapping_agent_holder: bool,
     has_overlapping_external_lease: bool,
@@ -66,16 +64,6 @@ fn build_execution_root_blockers(
             out.pending_interactions.push(label.clone());
         }
     }
-    for thread_id in raw.live_only_ids {
-        if active_ids.contains(&thread_id) {
-            continue;
-        }
-        let Some(thread) = threads.get(&thread_id).filter(|t| matches_root(t)) else {
-            continue;
-        };
-        active_ids.insert(thread_id);
-        out.active_turns.push(thread_blocker_label(thread));
-    }
     for thread_id in raw.queued_ids {
         if let Some(thread) = threads.get(&thread_id).filter(|t| matches_root(t)) {
             out.queued_turns.push(thread_blocker_label(thread));
@@ -102,38 +90,24 @@ impl AgentRuntime {
         let raw = {
             let state = self.inner.state.lock().await;
             let mut conn_entries = Vec::new();
-            let mut active_conn_ids = HashSet::new();
-            for (&thread_id, conn) in &state.connections {
+            let mut queued_ids = Vec::new();
+            for thread_id in state.occupied_thread_ids() {
                 if exclude_thread_id == Some(thread_id) {
                     continue;
                 }
-                let has_turn = conn.turn.is_some();
-                if has_turn {
-                    active_conn_ids.insert(thread_id);
+                let status = state.thread_work_status(thread_id);
+                let request_count = state
+                    .connections
+                    .get(&thread_id)
+                    .map_or(0, |conn| conn.requests.len());
+                let is_active = status.has_active_work() || status.active_subagents;
+                if is_active || request_count > 0 {
+                    conn_entries.push((thread_id, is_active, request_count));
                 }
-                if has_turn || !conn.requests.is_empty() {
-                    conn_entries.push((thread_id, has_turn, conn.requests.len()));
+                if status.has_queued_work() {
+                    queued_ids.push(thread_id);
                 }
             }
-            let live_only_ids: Vec<Uuid> = state
-                .live_turns
-                .iter()
-                .filter(|&(&thread_id, live)| {
-                    exclude_thread_id != Some(thread_id)
-                        && !active_conn_ids.contains(&thread_id)
-                        && !live.status().is_terminal()
-                        && live.status() != TurnStatus::Queued
-                })
-                .map(|(&thread_id, _)| thread_id)
-                .collect();
-            let queued_ids: Vec<Uuid> = state
-                .write_leases
-                .all_queued()
-                .into_iter()
-                .chain(state.compactions.all_queued_post_compaction_turns())
-                .map(|(thread_id, _)| thread_id)
-                .filter(|&thread_id| exclude_thread_id != Some(thread_id))
-                .collect();
             let has_overlapping_agent_holder = exclude_thread_id.is_none()
                 && state.write_leases.has_overlapping_agent_holder(&wanted_key);
             let has_overlapping_external_lease = state
@@ -141,7 +115,6 @@ impl AgentRuntime {
                 .has_overlapping_external_lease(&wanted_key);
             RawExecutionRootActivity {
                 conn_entries,
-                live_only_ids,
                 queued_ids,
                 has_overlapping_agent_holder,
                 has_overlapping_external_lease,
@@ -152,7 +125,6 @@ impl AgentRuntime {
             .conn_entries
             .iter()
             .map(|&(id, _, _)| id)
-            .chain(raw.live_only_ids.iter().copied())
             .chain(raw.queued_ids.iter().copied())
             .collect::<HashSet<_>>()
             .into_iter()
@@ -308,13 +280,9 @@ impl AgentRuntime {
             let state = self.inner.state.lock().await;
             state
                 .connections
-                .iter()
-                .filter(|(thread_id, conn)| {
-                    conn.turn.is_none()
-                        && conn.requests.is_empty()
-                        && !state.has_active_subagents(**thread_id)
-                })
-                .map(|(&thread_id, _)| thread_id)
+                .keys()
+                .copied()
+                .filter(|&thread_id| state.is_connection_idle(thread_id))
                 .collect()
         };
         if idle_candidates.is_empty() {
@@ -345,12 +313,7 @@ impl AgentRuntime {
             let mut detached = Vec::with_capacity(matching_ids.len());
             let mut drained = Vec::new();
             for id in matching_ids {
-                let still_idle = state.connections.get(&id).is_some_and(|conn| {
-                    conn.turn.is_none()
-                        && conn.requests.is_empty()
-                        && !state.has_active_subagents(id)
-                });
-                if !still_idle {
+                if !state.connections.contains_key(&id) || !state.is_connection_idle(id) {
                     continue;
                 }
                 let subagents = state.drain_connection_subagents(id);

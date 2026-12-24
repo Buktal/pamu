@@ -3,14 +3,18 @@
 
 use std::sync::{Arc, Weak};
 
-use pamu_provider_api::{ProviderAdapter, ResolvedProviderLaunch, TurnStatus};
+use pamu_provider_api::{ProviderAdapter, ResolvedProviderLaunch, TurnInput, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
     model::{Thread, ThreadChange, Turn},
     runtime::{
-        commands::pre_dispatch::{PreDispatchLaunch, PreparedTurnDispatch, dispatch_prepared_turn},
+        commands::pre_dispatch::{
+            PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
+            enter_local_worktree_guard,
+        },
         state::{PreDispatchState, RuntimeInner, State, TurnStatusUpdate},
+        work_status::ThreadSlotGuard,
         write_lease::{LeaseAcquisition, lease_key_for_thread},
     },
     support::now_epoch_millis,
@@ -18,54 +22,6 @@ use crate::{
 };
 
 use super::{CompactionDispatchContext, QueuedCompaction, QueuedPostCompactionTurn};
-
-/// RAII guard clearing `compactions.promoting` and driving queued follow-up promotion if a
-/// background compaction or post-compaction promotion task exits early or is cancelled.
-struct PromotionSlotGuard {
-    weak_inner: Weak<RuntimeInner>,
-    thread_id: Uuid,
-    armed: bool,
-}
-
-impl PromotionSlotGuard {
-    /// Creates an armed promotion slot guard for `thread_id`.
-    fn new(weak_inner: Weak<RuntimeInner>, thread_id: Uuid) -> Self {
-        Self {
-            weak_inner,
-            thread_id,
-            armed: true,
-        }
-    }
-
-    /// Disarms the guard once the owning task has already updated `promoting` under the state lock.
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for PromotionSlotGuard {
-    /// Clears any residual `promoting` reservation and advances queued compaction/post-compaction work.
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let Some(inner) = self.weak_inner.upgrade() else {
-            return;
-        };
-        let thread_id = self.thread_id;
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let tracker = inner.task_tracker.clone();
-            tracker.spawn_on(
-                async move {
-                    let mut state = inner.state.lock().await;
-                    state.compactions.promoting.remove(&thread_id);
-                    state.advance_compaction_or_post_queue(thread_id);
-                },
-                &handle,
-            );
-        }
-    }
-}
 
 /// Resolves an unarchived, non-deleting thread record for background promotion tasks.
 async fn load_promotable_thread(inner: &RuntimeInner, thread_id: Uuid) -> Option<Thread> {
@@ -94,16 +50,23 @@ pub(super) async fn finish_promoted_compaction_dispatch(
     thread_id: Uuid,
     queued: QueuedCompaction,
 ) {
-    let mut promotion_guard = PromotionSlotGuard::new(weak_inner.clone(), thread_id);
+    let mut promotion_guard = ThreadSlotGuard::compaction_promotion(weak_inner.clone(), thread_id);
     let Some(inner) = weak_inner.upgrade() else {
         promotion_guard.disarm();
         return;
     };
     let _ = inner.ensure_thread_seq(thread_id).await;
     let record = load_promotable_thread(&inner, thread_id).await;
-    let resolved = record
+    let raw_resolved = record
         .as_ref()
         .map(|rec| inner.instance_resolver.resolve_for_turn(rec));
+    let (_removal_guard, resolved) = match (&record, raw_resolved) {
+        (Some(rec), Some(Ok(launch))) => match enter_local_worktree_guard(&inner, rec, &launch) {
+            Ok(guard) => (guard, Some(Ok(launch))),
+            Err(err) => (None, Some(Err(err))),
+        },
+        (_, other) => (None, other),
+    };
     let (prepared_mcps, workspace_trust) = match (&record, &resolved) {
         (Some(rec), Some(Ok(_))) => {
             let mut mcps = inner.extensions.prepare_session_mcp_servers(rec).await;
@@ -313,7 +276,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
     thread_id: Uuid,
     next: QueuedPostCompactionTurn,
 ) {
-    let mut promotion_guard = PromotionSlotGuard::new(weak_inner.clone(), thread_id);
+    let mut promotion_guard = ThreadSlotGuard::compaction_promotion(weak_inner.clone(), thread_id);
     let Some(inner) = weak_inner.upgrade() else {
         promotion_guard.disarm();
         return;
@@ -351,8 +314,16 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
         .flatten()
         .filter(|turn| turn.status == TurnStatus::Queued);
     let resolved = inner.instance_resolver.resolve_for_turn(&record);
+    let (_removal_guard, resolved) = match resolved {
+        Ok(launch) => match enter_local_worktree_guard(&inner, &record, &launch) {
+            Ok(guard) => (guard, Ok(launch)),
+            Err(err) => (None, Err(err)),
+        },
+        Err(err) => (None, Err(err)),
+    };
 
-    let (ready_launch, persist) = {
+    let next_turn_id = next.turn_id;
+    let (ready_launch, pre_dispatch_guard, persist) = {
         let mut state = inner.state.lock().await;
         state.compactions.promoting.remove(&thread_id);
         promotion_guard.disarm();
@@ -360,29 +331,40 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
             &mut state,
             &inner,
             thread_id,
-            &next,
+            next,
             &record,
             persisted_turn,
             resolved,
         );
-        (ready, state.take_persist_batch())
+        // Arm `PreDispatchTurnGuard` before dropping `state` so cancellation during
+        // `persist.finish` still settles `Starting` and releases any acquired write lease.
+        let guard = ready.is_some().then(|| {
+            PreDispatchTurnGuard::new(
+                Arc::downgrade(&inner),
+                thread_id,
+                next_turn_id,
+                inner.checkpoint_hook(),
+            )
+        });
+        (ready, guard, state.take_persist_batch())
     };
     let _ = persist.finish(&inner).await;
 
-    if let Some((runtime_launch, provider)) = ready_launch {
+    if let (Some((runtime_launch, provider, input)), Some(guard)) =
+        (ready_launch, pre_dispatch_guard)
+    {
         dispatch_prepared_turn(
             inner,
             PreparedTurnDispatch {
                 thread_id,
-                turn_id: next.turn_id,
+                turn_id: next_turn_id,
                 record,
-                input: next.input,
+                input,
                 launch: PreDispatchLaunch::Resolved {
                     runtime_launch: Box::new(runtime_launch),
                     provider,
                 },
-                advance_compaction_on_abort: true,
-                pre_armed_guard: None,
+                pre_armed_guard: Some(guard),
             },
         )
         .await;
@@ -391,15 +373,15 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
 
 /// Validates thread liveness, acquires any required write lease, and registers `pre_dispatch_turns`
 /// for a promoted post-compaction normal turn under `Mutex<State>`.
-fn stage_promoted_post_compaction_turn(
+pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
     state: &mut State,
     inner: &RuntimeInner,
     thread_id: Uuid,
-    next: &QueuedPostCompactionTurn,
+    next: QueuedPostCompactionTurn,
     record: &Thread,
     persisted_turn: Option<Turn>,
     resolved: Result<ResolvedProviderLaunch, crate::RuntimeError>,
-) -> Option<(ResolvedProviderLaunch, Arc<dyn ProviderAdapter>)> {
+) -> Option<(ResolvedProviderLaunch, Arc<dyn ProviderAdapter>, TurnInput)> {
     if state.deleting_threads.contains(&thread_id) {
         return None;
     }
@@ -417,12 +399,12 @@ fn stage_promoted_post_compaction_turn(
         );
         return None;
     }
-    if state
-        .connections
-        .get(&thread_id)
-        .is_some_and(|conn| conn.turn.is_some())
-        || state.live_turns.contains_key(&thread_id)
-    {
+    let status = state.thread_work_status(thread_id);
+    if status.has_active_work() || status.write_lease_queued {
+        // Re-queue at the front so a racing active execution never drops or orphans this turn.
+        state
+            .compactions
+            .push_front_post_compaction_turn(thread_id, next);
         return None;
     }
     let Some(persisted_turn) = persisted_turn else {
@@ -492,5 +474,5 @@ fn stage_promoted_post_compaction_turn(
             interrupt_requested: false,
         },
     );
-    Some((runtime_launch, provider))
+    Some((runtime_launch, provider, next.input))
 }
