@@ -2562,4 +2562,92 @@ mod service_tests {
             list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).await;
         assert!(!remaining_refs.contains(&before_ref_name(thread_id, turn_ids[0])));
     }
+
+    /// Verifies `CheckpointService::consecutive_timeouts` enforces its LRU cap
+    /// (`MAX_CONSECUTIVE_TIMEOUT_ROOTS`) and clears keys on workspace cleanup and worktree teardown.
+    #[tokio::test]
+    async fn consecutive_timeouts_lru_bounds_entries_and_clears_on_workspace_or_worktree_cleanup() {
+        use crate::checkpoints::service::{
+            BASELINE_TIMEOUT_BACKOFF_THRESHOLD, MAX_CONSECUTIVE_TIMEOUT_ROOTS,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+        let services = open_test_services(
+            &db_path,
+            ScriptedCheckpointProvider::new(),
+            CheckpointPolicy::default(),
+        );
+
+        // Fill exactly to the LRU cap, then overflow by 1 to verify oldest root eviction.
+        for idx in 0..MAX_CONSECUTIVE_TIMEOUT_ROOTS {
+            let key = format!("/roots/ws-{idx}");
+            for _ in 0..BASELINE_TIMEOUT_BACKOFF_THRESHOLD {
+                services.checkpoints.record_timeout_increment(&key);
+            }
+        }
+        assert_eq!(
+            services
+                .checkpoints
+                .inner
+                .consecutive_timeouts
+                .lock()
+                .unwrap()
+                .len(),
+            MAX_CONSECUTIVE_TIMEOUT_ROOTS
+        );
+        assert!(services.checkpoints.is_in_timeout_backoff("/roots/ws-0"));
+
+        for _ in 0..BASELINE_TIMEOUT_BACKOFF_THRESHOLD {
+            services
+                .checkpoints
+                .record_timeout_increment("/roots/ws-overflow");
+        }
+        assert_eq!(
+            services
+                .checkpoints
+                .inner
+                .consecutive_timeouts
+                .lock()
+                .unwrap()
+                .len(),
+            MAX_CONSECUTIVE_TIMEOUT_ROOTS
+        );
+        assert!(
+            !services.checkpoints.is_in_timeout_backoff("/roots/ws-0"),
+            "oldest root must be evicted past MAX_CONSECUTIVE_TIMEOUT_ROOTS"
+        );
+        assert!(
+            services
+                .checkpoints
+                .is_in_timeout_backoff("/roots/ws-overflow")
+        );
+
+        // Workspace cleanup removes normalized root key even when no checkpoint refs exist.
+        let ws_path = dir.path().join("removed-workspace");
+        let ws_key = crate::workspace::normalize_identity_key(&ws_path.to_string_lossy());
+        for _ in 0..BASELINE_TIMEOUT_BACKOFF_THRESHOLD {
+            services.checkpoints.record_timeout_increment(&ws_key);
+        }
+        assert!(services.checkpoints.is_in_timeout_backoff(&ws_key));
+        services
+            .checkpoints
+            .handle_cleanup_workspace(ws_path, Vec::new())
+            .await;
+        assert!(
+            !services.checkpoints.is_in_timeout_backoff(&ws_key),
+            "workspace cleanup must clear timeout backoff entry even with zero stored refs"
+        );
+
+        // Worktree teardown clears timeout backoff entry for the removed execution root key.
+        let wt_key = crate::workspace::normalize_identity_key("/roots/managed-wt/bucket/repo");
+        for _ in 0..BASELINE_TIMEOUT_BACKOFF_THRESHOLD {
+            services.checkpoints.record_timeout_increment(&wt_key);
+        }
+        assert!(services.checkpoints.is_in_timeout_backoff(&wt_key));
+        services
+            .checkpoints
+            .clear_timeout_backoff_for_root_key(&wt_key);
+        assert!(!services.checkpoints.is_in_timeout_backoff(&wt_key));
+    }
 }

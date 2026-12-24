@@ -9,14 +9,12 @@ use std::{
     process::{Command, Output},
 };
 
-use crate::cli::GenerateReleaseNotesCliArgs;
-
 /// Runs a short-lived CLI tool inside `repo_dir` without pulling tokio/reqwest into `xtask`.
 #[expect(
     clippy::disallowed_methods,
-    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+    reason = "xtask invokes short-lived git and git-cliff CLIs synchronously without a tokio runtime"
 )]
-fn run_command<S: AsRef<OsStr>>(
+pub(crate) fn run_command<S: AsRef<OsStr>>(
     program: &str,
     args: &[S],
     repo_dir: &Path,
@@ -29,7 +27,7 @@ fn run_command<S: AsRef<OsStr>>(
 }
 
 /// Runs a Git command inside `repo_dir` and returns trimmed UTF-8 stdout.
-fn run_git(repo_dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run_git(repo_dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = run_command("git", args, repo_dir)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -72,6 +70,21 @@ fn resolve_previous_tag(repo_dir: &Path) -> Result<String, String> {
     Ok(String::new())
 }
 
+/// Escapes regex metacharacters so tag strings match literally inside `git-cliff --tag-pattern`.
+fn escape_regex_literal(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(
+            ch,
+            '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '|' | '[' | ']' | '{' | '}' | '^' | '$'
+        ) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Generates Markdown release notes for `tag` in `repo_dir`, optionally writing to `output_path`.
 pub fn generate_release_notes(
     repo_dir: &Path,
@@ -95,14 +108,18 @@ pub fn generate_release_notes(
 
     let tag_pattern = if tag_exists {
         if prev_tag.is_empty() {
-            format!("^{}$", regex::escape(tag))
+            format!("^{}$", escape_regex_literal(tag))
         } else {
-            format!("^({}|{})$", regex::escape(&prev_tag), regex::escape(tag))
+            format!(
+                "^({}|{})$",
+                escape_regex_literal(&prev_tag),
+                escape_regex_literal(tag)
+            )
         }
     } else if prev_tag.is_empty() {
         "^$".to_string()
     } else {
-        format!("^{}$", regex::escape(&prev_tag))
+        format!("^{}$", escape_regex_literal(&prev_tag))
     };
 
     let mut cliff_args = vec![
@@ -142,18 +159,4 @@ pub fn generate_release_notes(
             .map_err(|err| format!("Failed to write {}: {err}", dest.display()))?;
     }
     Ok(markdown)
-}
-
-/// Runs the `generate-release-notes` CLI subcommand.
-pub fn run_generate_release_notes(flags: &GenerateReleaseNotesCliArgs) -> Result<(), String> {
-    let markdown = generate_release_notes(
-        &flags.repo,
-        &flags.tag,
-        &flags.config,
-        flags.output.as_deref(),
-    )?;
-    if flags.output.is_none() {
-        print!("{markdown}");
-    }
-    Ok(())
 }

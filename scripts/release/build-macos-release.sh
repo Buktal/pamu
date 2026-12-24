@@ -13,14 +13,12 @@ version="${RELEASE_VERSION:?RELEASE_VERSION is required}"
 test -s apps/desktop/dist/index.html
 test -s apps/desktop/.stage/providers/claude-bridge.mjs
 
-raw_mac_sign="${PAMU_ENABLE_MAC_SIGN:-}"
-trimmed_mac_sign="${raw_mac_sign#"${raw_mac_sign%%[![:space:]]*}"}"
-trimmed_mac_sign="${trimmed_mac_sign%"${trimmed_mac_sign##*[![:space:]]}"}"
-case "$trimmed_mac_sign" in
+mac_sign_enabled="${PAMU_ENABLE_MAC_SIGN:-0}"
+case "$mac_sign_enabled" in
   ""|"0") mac_sign_enabled="0" ;;
   "1") mac_sign_enabled="1" ;;
   *)
-    echo "Invalid PAMU_ENABLE_MAC_SIGN value \"$raw_mac_sign\"; expected unset, empty, 0, or 1." >&2
+    echo "Invalid PAMU_ENABLE_MAC_SIGN value; expected 0 or 1." >&2
     exit 1
     ;;
 esac
@@ -79,11 +77,11 @@ test "${#dmgs[@]}" -eq 1
 test "${#tarballs[@]}" -eq 1
 test -f "${tarballs[0]}.sig"
 
-bash scripts/packaging/doctor-macos-release.sh \
-  --expected-arch "$expected_arch" \
-  --tarball "${tarballs[0]}" \
+bash scripts/release/doctor-macos-release.sh \
+  "$expected_arch" \
   "${apps[0]}" \
-  "${dmgs[0]}"
+  "${dmgs[0]}" \
+  "${tarballs[0]}"
 
 stage_dir="release-bundle/${updater_platform}"
 rm -rf -- "$stage_dir"

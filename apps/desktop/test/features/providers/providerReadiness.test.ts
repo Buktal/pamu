@@ -18,19 +18,22 @@ import {
   resolveInstanceSwitcherLabel,
 } from "@/features/providers/providerDescriptorUi";
 import {
-  buildCapabilityMatrix,
   DEFAULT_PROVIDER_CAPABILITIES,
+  resolveEffectiveCapabilities,
 } from "@/features/providers/status/providerCapabilitiesModel";
 import {
   deriveProviderReadiness,
+  formatProviderVersion,
   hasAnyWorkbenchReadyInstance,
   type InstanceReadinessMap,
   isInitialOnboardingProbing,
   normalizePathInput,
   resolveActiveInstanceId,
+  resolveGuidanceAction,
   shouldShowFirstLaunchOnboarding,
+  stripWindowsVerbatimPrefix,
 } from "@/features/providers/status/providerReadiness";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 const DEFAULT_INSTANCES = Object.values(createDefaultBuiltinInstances());
 
@@ -147,7 +150,7 @@ describe("deriveProviderReadiness and structured diagnostics", () => {
       status: {
         status: "unavailable",
         kind: "other",
-        reason: "Claude SDK 需要 Node.js 24+",
+        reason: "Claude SDK requires Node.js 18.14+",
         diagnostics: [
           {
             code: "claude_node_too_old",
@@ -227,7 +230,7 @@ describe("deriveProviderReadiness and structured diagnostics", () => {
         expected: "cli-unavailable",
       },
       {
-        reason: "Claude SDK 需要 Node.js 24 或更新的版本",
+        reason: "Claude SDK requires Node.js 18.14 or newer",
         kind: "other",
         customPath: "/opt/node/bin/node",
         expected: "cli-unavailable",
@@ -416,65 +419,53 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
   });
 });
 
-describe("honest Capability Matrix derivation", () => {
-  test("reflects verified built-in capabilities accurately (Claude PDF, Pi no hot-switch permission/subagentCancel, Antigravity question without subagents)", () => {
-    const claudeMatrix = buildCapabilityMatrix({ providerKind: "claude" });
-    expect(claudeMatrix.awaitingAcpNegotiation).toBe(false);
-    expect(claudeMatrix.items.find((i) => i.key === "pdfInline")?.state).toBe(
-      "supported",
-    );
-    expect(
-      claudeMatrix.items.find((i) => i.key === "subagentCancel")?.state,
-    ).toBe("supported");
+describe("effective capabilities & status guidance helpers", () => {
+  test("prefers negotiated ACP capabilities over static provider baselines", () => {
+    const baseline = resolveEffectiveCapabilities({ providerKind: "acp" });
+    expect(baseline.isNegotiated).toBe(false);
+    expect(baseline.capabilities.textStreaming).toBe(true);
+    expect(baseline.capabilities.resume).toBe(false);
 
-    const piMatrix = buildCapabilityMatrix({ providerKind: "pi" });
-    expect(
-      piMatrix.items.find((i) => i.key === "hotSwitchPermission")?.state,
-    ).toBe("unsupported");
-    expect(piMatrix.items.find((i) => i.key === "hotSwitchModel")?.state).toBe(
-      "supported",
-    );
-    expect(piMatrix.items.find((i) => i.key === "subagentCancel")?.state).toBe(
-      "unsupported",
-    );
-
-    const agyMatrix = buildCapabilityMatrix({ providerKind: "antigravity" });
-    expect(agyMatrix.items.find((i) => i.key === "question")?.state).toBe(
-      "supported",
-    );
-    expect(agyMatrix.items.find((i) => i.key === "subagents")?.state).toBe(
-      "unsupported",
-    );
-  });
-
-  test("marks un-negotiated generic ACP dynamic capabilities as negotiated-pending and upgrades them once negotiated", () => {
-    const baseline = buildCapabilityMatrix({ providerKind: "acp" });
-    expect(baseline.awaitingAcpNegotiation).toBe(true);
-    expect(baseline.items.find((i) => i.key === "textStreaming")?.state).toBe(
-      "supported",
-    );
-    expect(baseline.items.find((i) => i.key === "resume")?.state).toBe(
-      "negotiated-pending",
-    );
-    expect(baseline.items.find((i) => i.key === "modelCatalog")?.state).toBe(
-      "negotiated-pending",
-    );
-
-    const negotiated = buildCapabilityMatrix({
+    const negotiated = resolveEffectiveCapabilities({
       providerKind: "acp",
       negotiated: {
         ...DEFAULT_PROVIDER_CAPABILITIES.acp,
         resume: true,
         modelCatalog: true,
-        slashCommands: false,
       },
     });
-    expect(negotiated.awaitingAcpNegotiation).toBe(false);
-    expect(negotiated.items.find((i) => i.key === "resume")?.state).toBe(
-      "supported",
+    expect(negotiated.isNegotiated).toBe(true);
+    expect(negotiated.capabilities.resume).toBe(true);
+    expect(negotiated.capabilities.modelCatalog).toBe(true);
+  });
+
+  test("only requests install/upgrade guidance when missing, unsupported, or update is available, and formats version/paths cleanly", () => {
+    expect(stripWindowsVerbatimPrefix("\\\\?\\C:\\Tools\\claude.exe")).toBe(
+      "C:\\Tools\\claude.exe",
     );
-    expect(negotiated.items.find((i) => i.key === "slashCommands")?.state).toBe(
-      "unsupported",
-    );
+    expect(formatProviderVersion("2.1.347 (Claude Code)")).toBe("v2.1.347");
+    expect(formatProviderVersion(null)).toBeNull();
+
+    expect(resolveGuidanceAction(READY, false)).toBeNull();
+    expect(resolveGuidanceAction(READY, true)).toBe("upgrade");
+    expect(resolveGuidanceAction(MISSING, false)).toBe("install");
+    const ocV1 = deriveProviderReadiness({
+      status: {
+        status: "unavailable",
+        kind: "other",
+        reason: "OpenCode 1.x unsupported",
+        diagnostics: [
+          {
+            code: "opencode_v1_unsupported",
+            severity: "error",
+            summary: "Upgrade OpenCode to 2.x",
+          },
+        ],
+      },
+      isFetching: false,
+      configuredPath: null,
+      probeError: null,
+    });
+    expect(resolveGuidanceAction(ocV1, false)).toBe("upgrade");
   });
 });

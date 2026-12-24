@@ -34,7 +34,7 @@ import {
   useLayoutStore,
   useNavigationStore,
 } from "@/state";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetAppStateForTests();
@@ -60,6 +60,7 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   executionRoot: "/repo/pamu-demo",
   isManagedWorktree: false,
   providerInstanceId: "claude",
+  providerSupportsExternalMcp: true,
   rules: [
     {
       id: "workspace:CLAUDE.md",
@@ -222,10 +223,10 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(html).toContain("pamu-demo");
     expect(html).toContain("CLAUDE.md");
     expect(html).toContain("当前生效");
-    expect(html).toContain("仅其他 Provider 识别");
-    expect(html).toContain("覆盖用户全局同名技能");
-    expect(html).toContain("已被工作区同名技能覆盖");
-    expect(html).toContain("发现诊断：1 个错误，1 个警告");
+    expect(html).toContain("仅其他智能体使用");
+    expect(html).toContain("替代同名全局技能");
+    expect(html).toContain("被工作区同名技能替代");
+    expect(html).toContain("1 个错误，1 个警告");
     // Per-skill disable switches are intentionally disallowed.
     expect(html).not.toContain('role="switch"');
 
@@ -406,5 +407,58 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(html).toContain("Codex");
     expect(html).toContain("review");
     expect(html).toContain("Native code review command");
+  });
+
+  test("renders diagnostics flat without a collapsible disclosure and shows a single empty state when empty", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const withDiagHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(RulesAndSkillsSectionBody, {
+          workspaces: SAMPLE_WORKSPACES,
+          selectedWorkspaceId: "ws-1",
+          onSelectWorkspace: () => {},
+          snapshot: SAMPLE_SNAPSHOT,
+          onRefresh: () => {},
+          onOpenFile: () => {},
+        }),
+      ),
+    );
+    expect(withDiagHtml).toContain('data-testid="extensions-filter-tab-all"');
+    expect(withDiagHtml).toContain('data-testid="extensions-filter-tab-rules"');
+    expect(withDiagHtml).toContain(
+      'data-testid="extensions-filter-tab-skills"',
+    );
+    const bannerStart = withDiagHtml.indexOf(
+      'data-testid="extensions-diagnostics-banner"',
+    );
+    expect(bannerStart).toBeGreaterThan(-1);
+    expect(withDiagHtml).toContain("Missing closing frontmatter delimiter");
+    expect(withDiagHtml).toContain("permission denied (EACCES)");
+    expect(withDiagHtml.slice(bannerStart)).not.toContain("aria-expanded=");
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(RulesAndSkillsSectionBody, {
+          workspaces: SAMPLE_WORKSPACES,
+          selectedWorkspaceId: null,
+          onSelectWorkspace: () => {},
+          snapshot: {
+            ...SAMPLE_SNAPSHOT,
+            rules: [],
+            skills: [],
+            diagnostics: [],
+          },
+          onRefresh: () => {},
+          onOpenFile: () => {},
+        }),
+      ),
+    );
+    expect(emptyHtml).toContain('data-testid="extensions-rules-skills-empty"');
+    expect(emptyHtml).not.toContain("rule-row-");
+    expect(emptyHtml).not.toContain("skill-row-");
   });
 });

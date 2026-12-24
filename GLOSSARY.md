@@ -2,6 +2,21 @@
 
 Pamu 是在本地工作区内组织由 Agent 驱动线程的桌面工作台。
 
+## 双层词汇约定（代码架构层 vs 大众界面层）
+
+Pamu 采用双层词汇策略：代码标识符、IPC 契约、数据库、ADR 与技术文档统一使用下方 **Layer A（代码架构层）** 精确术语；面向终端用户的界面文案（`apps/desktop/ui/**/i18n.ts` 与用户指南）统一采用 **Layer B（大众界面层）** 通俗表达，不在界面中暴露底层工程术语。
+
+| Layer A（代码 / 架构 / ADR）      | Layer B（大众界面 zh-CN） | Layer B（大众界面 en-US） |
+| --------------------------------- | ------------------------- | ------------------------- |
+| Thread（线程）                    | 对话                      | Chat                      |
+| Turn（轮次）                      | 回复 / 任务               | Reply / Task              |
+| Provider（运行时）                | 智能体 / 账号配置         | Agent / Account           |
+| Managed Worktree（受管 Worktree） | 工作副本（Worktree）      | Worktree copy             |
+| Execution Root（执行根目录）      | 当前目录                  | Current folder            |
+| Native Session（原生会话）        | 外部对话                  | External chat             |
+| Write Lease（写租约）             | 文件修改排队              | File-edit queue           |
+| Declaration Digest（声明摘要）    | 文件指纹                  | File fingerprint          |
+
 ## 工作区与线程
 
 **工作区（Workspace）**:

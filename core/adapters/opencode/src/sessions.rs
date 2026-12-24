@@ -58,9 +58,9 @@ pub(crate) async fn run_list_native_sessions(
         .await
         .map_err(map_http_error)?;
 
-    let list = unwrap_data_ref(&raw)
-        .as_array()
-        .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 会话列表响应格式无效".into()))?;
+    let list = unwrap_data_ref(&raw).as_array().ok_or_else(|| {
+        NativeSessionOpError::Protocol("Invalid OpenCode session list response format".into())
+    })?;
 
     let mut summaries = Vec::with_capacity(list.len());
     for entry in list {
@@ -103,7 +103,7 @@ pub(crate) async fn run_read_native_session_history(
     let session_id = native_session.trim().to_string();
     if session_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "缺少有效的 OpenCode 原生会话标识".into(),
+            "Missing a valid OpenCode native session ID".into(),
         ));
     }
 
@@ -155,9 +155,9 @@ pub(crate) async fn run_read_native_session_history(
         )
         .await
         .map_err(map_http_error)?;
-    let list = unwrap_data_ref(&payload)
-        .as_array()
-        .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 消息列表响应格式无效".into()))?;
+    let list = unwrap_data_ref(&payload).as_array().ok_or_else(|| {
+        NativeSessionOpError::Protocol("Invalid OpenCode message list response format".into())
+    })?;
 
     let turns = normalize_opencode_messages(list);
     if title.is_none() {
@@ -242,9 +242,7 @@ fn parse_opencode_summary(entry: &Value) -> Option<NativeSessionSummary> {
 
 /// Pairs OpenCode `/api/session/{id}/message` records into ordered `ImportedTurnRecord`s.
 fn normalize_opencode_messages(entries: &[Value]) -> Vec<ImportedTurnRecord> {
-    let mut turns: Vec<ImportedTurnRecord> = Vec::new();
-    let mut current: Option<ImportedTurnRecord> = None;
-
+    let mut acc = sessions::TurnPairAccumulator::default();
     for entry in entries {
         let info = entry.get("info").unwrap_or(entry);
         let role = info.get("role").and_then(Value::as_str).unwrap_or("");
@@ -262,52 +260,12 @@ fn normalize_opencode_messages(entries: &[Value]) -> Vec<ImportedTurnRecord> {
         let (text, tools) = extract_opencode_parts(entry);
 
         if role.eq_ignore_ascii_case("user") {
-            if text.is_empty() {
-                continue;
-            }
-            if let Some(prev) = current.take() {
-                turns.push(prev);
-            }
-            current = Some(ImportedTurnRecord {
-                prompt: text,
-                response: String::new(),
-                tool_summaries: Vec::new(),
-                native_turn_ref: msg_id,
-                started_at: ts,
-                completed_at: ts,
-            });
+            acc.push_user(text, msg_id, ts);
         } else if role.eq_ignore_ascii_case("assistant") {
-            if text.is_empty() && tools.is_empty() {
-                continue;
-            }
-            let turn = current.get_or_insert_with(|| ImportedTurnRecord {
-                prompt: String::new(),
-                response: String::new(),
-                tool_summaries: Vec::new(),
-                native_turn_ref: msg_id.clone(),
-                started_at: ts,
-                completed_at: ts,
-            });
-            if !text.is_empty() {
-                if !turn.response.is_empty() {
-                    turn.response.push_str("\n\n");
-                }
-                turn.response.push_str(&text);
-            }
-            turn.tool_summaries.extend(tools);
-            if msg_id.is_some() {
-                turn.native_turn_ref = msg_id;
-            }
-            if ts.is_some() {
-                turn.completed_at = ts;
-            }
+            acc.push_assistant(text, tools, msg_id, ts, true);
         }
     }
-
-    if let Some(last) = current {
-        turns.push(last);
-    }
-    turns
+    acc.finish()
 }
 
 /// Extracts plain text and compact tool summaries from one OpenCode message object's `parts`.

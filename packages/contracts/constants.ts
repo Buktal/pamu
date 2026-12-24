@@ -367,6 +367,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     subagents: true,
     subagentCancel: true,
     contextUsage: true,
+    externalMcp: true,
     dynamicCapabilities: false,
   },
   codex: {
@@ -392,6 +393,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     subagents: true,
     subagentCancel: true,
     contextUsage: true,
+    externalMcp: true,
     dynamicCapabilities: false,
   },
   antigravity: {
@@ -417,6 +419,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     subagents: false,
     subagentCancel: false,
     contextUsage: false,
+    externalMcp: true,
     dynamicCapabilities: true,
   },
   opencode: {
@@ -442,6 +445,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     subagents: true,
     subagentCancel: true,
     contextUsage: true,
+    externalMcp: true,
     dynamicCapabilities: false,
   },
   pi: {
@@ -467,6 +471,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     subagents: true,
     subagentCancel: false,
     contextUsage: true,
+    externalMcp: false,
     dynamicCapabilities: false,
   },
   acp: {
@@ -492,6 +497,7 @@ export const DEFAULT_PROVIDER_CAPABILITIES: Readonly<
     subagents: false,
     subagentCancel: false,
     contextUsage: false,
+    externalMcp: true,
     dynamicCapabilities: true,
   },
 };

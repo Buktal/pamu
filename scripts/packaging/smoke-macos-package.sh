@@ -4,10 +4,25 @@ set -euo pipefail
 shopt -s nullglob
 
 architecture="$1"
+shift
 xtask_bin=""
-if [[ "${2:-}" == "--xtask-bin" ]]; then
-  xtask_bin="${3:?--xtask-bin requires a path}"
-fi
+fixtures_dir=""
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --xtask-bin)
+      xtask_bin="${2:?--xtask-bin requires a path}"
+      shift 2
+      ;;
+    --fixtures-dir)
+      fixtures_dir="${2:?--fixtures-dir requires a path}"
+      shift 2
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
 workspace="$PWD"
 cd desktop-package
 shasum -a 256 -c SHA256SUMS
@@ -136,8 +151,14 @@ echo "Pamu opened its local database and confirmed UI readiness through Launch S
 stop_application
 
 for fixture in current higher-version corrupt; do
-  run_xtask seed-smoke-db "$database" "$fixture"
-  before_sha="$(shasum -a 256 "$database" | awk '{print $1}')"
+  if [[ -n "$fixtures_dir" ]]; then
+    rm -f -- "$database-wal" "$database-shm"
+    cp "$fixtures_dir/$fixture.sqlite3" "$database"
+    before_sha="$(tr -d '[:space:]' < "$fixtures_dir/$fixture.sqlite3.sha256")"
+  else
+    run_xtask seed-smoke-db "$database" "$fixture" --sha256-out "$work/$fixture.sha256"
+    before_sha="$(tr -d '[:space:]' < "$work/$fixture.sha256")"
+  fi
   expected=ready
   if [[ "$fixture" != current ]]; then expected=storage-failure; fi
   launch_and_wait "$expected"

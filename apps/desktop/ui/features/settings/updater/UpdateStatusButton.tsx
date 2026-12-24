@@ -9,10 +9,10 @@ import { ArrowDownToLine, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@/components/Overlays";
 import {
   formatDownloadProgressSummary,
   resolveTargetUpdateVersion,
@@ -81,8 +81,8 @@ export function UpdateStatusButtonView({
             className={cn(
               "mr-1 h-6 gap-1.5 rounded-full border px-2 font-medium transition-colors",
               isDownloading
-                ? "border-info bg-info-surface text-info-surface-foreground hover:bg-surface-hover"
-                : "border-success bg-success-surface text-success-surface-foreground hover:bg-surface-hover",
+                ? "border-info/30 bg-info-surface text-info-surface-foreground hover:bg-surface-hover"
+                : "border-success/30 bg-success-surface text-success-surface-foreground hover:bg-surface-hover",
               className,
             )}
           />
@@ -95,9 +95,9 @@ export function UpdateStatusButtonView({
         )}
         <span className="tabular-nums">{pillLabel}</span>
       </TooltipTrigger>
-      <TooltipContent side="bottom">
+      <AppTooltipContent side="bottom">
         <span className="text-sm">{tooltipLabel}</span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }

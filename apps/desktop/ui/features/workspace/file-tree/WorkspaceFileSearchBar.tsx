@@ -103,19 +103,6 @@ export function WorkspaceFileSearchBar({
   // Cancels any pending debounced workspace file search on unmount.
   useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
-  // Resets search state whenever the active execution root switches (across workspaces or worktrees).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: executionRoot.rootKey intentionally resets local search state.
-  useEffect(() => {
-    debouncedSearch.cancel();
-    requestIdRef.current += 1;
-    setQuery("");
-    setResults([]);
-    setSearchError(null);
-    setLoading(false);
-    setOpen(false);
-    setActiveIndex(0);
-  }, [debouncedSearch, executionRoot.rootKey]);
-
   // Runs debounced execution-root file search whenever the user edits the query.
   useEffect(() => {
     const trimmed = query.trim();

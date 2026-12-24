@@ -16,10 +16,9 @@ import {
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
+import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { SettingsCard } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Collapsible } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { THREAD_CONTENT_AXIS_CLASS } from "@/lib/utils";
 import type { PendingWorktreeCreationState } from "./worktreeCreationModel";

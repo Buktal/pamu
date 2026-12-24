@@ -1,6 +1,8 @@
 //! Unit tests for platform process supervision, outbound HTTP proxy validation, atomic filesystem
 //! retries, directory resolution, and symlink-safe future-path canonicalization.
 
+#![cfg(feature = "runtime-primitives")]
+
 mod process {
     use std::path::{Path, PathBuf};
 
@@ -16,11 +18,15 @@ mod process {
         )
         .unwrap_err();
         assert_eq!(missing.kind, ProcessProbeErrorKind::ExecutableNotFound);
-        assert!(missing.message.contains("找不到可执行的 claude"));
+        assert!(missing.message.contains("Executable not found for claude"));
 
         let not_on_path = resolve_executable("pamu-no-such-cli-xyz", None, |_| None).unwrap_err();
         assert_eq!(not_on_path.kind, ProcessProbeErrorKind::NotOnPath);
-        assert!(not_on_path.message.contains("在 PATH 中找不到"));
+        assert!(
+            not_on_path
+                .message
+                .contains("Could not find pamu-no-such-cli-xyz on PATH")
+        );
 
         #[cfg(windows)]
         {
@@ -55,7 +61,7 @@ mod process {
         .await
         .unwrap_err();
         assert_eq!(error.kind, ProcessProbeErrorKind::LaunchFailed);
-        assert!(error.message.contains("无法启动"));
+        assert!(error.message.contains("Failed to launch"));
     }
 
     /// Verifies pasted paths strip surrounding whitespace and one matching quote pair.
@@ -260,7 +266,7 @@ mod process {
             .await
             .unwrap_err();
         assert!(
-            err.message.contains("超时"),
+            err.message.contains("timed out"),
             "unexpected err: {}",
             err.message
         );
@@ -313,7 +319,11 @@ setTimeout(() => process.exit(0), 10000);
             read_version_combined_within(hang, "SlowTool", std::time::Duration::from_millis(250))
                 .await
                 .unwrap_err();
-        assert!(err.message.contains("超时"), "unexpected: {}", err.message);
+        assert!(
+            err.message.contains("timed out"),
+            "unexpected: {}",
+            err.message
+        );
         if let Ok(raw) = std::fs::read_to_string(&grand_pid_path)
             && let Ok(grand_pid) = raw.trim().parse::<u32>()
         {

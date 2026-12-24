@@ -42,7 +42,7 @@ pub(crate) async fn run_fork_native_session(
     let source_id = request.source_native_session.trim().to_string();
     if source_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "源线程缺少有效的 ACP 原生会话标识".into(),
+            "Source thread is missing a valid ACP native session ID".into(),
         ));
     }
 
@@ -61,7 +61,7 @@ pub(crate) async fn run_fork_native_session(
     );
 
     client
-        .run_session_op("ACP 原生会话分叉超时", async |cx| {
+        .run_session_op("ACP native session fork timed out", async |cx| {
             let initialize = timeout(HANDSHAKE, async {
                 cx.send_request(build_initialize_request())
                     .block_task()
@@ -93,7 +93,7 @@ pub(crate) async fn run_fork_native_session(
                     let new_id = response.session_id.to_string();
                     if new_id.trim().is_empty() || new_id == source_id {
                         Ok(Err(NativeSessionOpError::Protocol(
-                            "ACP `session/fork` 未返回独立的新会话标识".into(),
+                            "ACP `session/fork` did not return a distinct session ID".into(),
                         )))
                     } else {
                         Ok(Ok(ForkNativeSessionResult {

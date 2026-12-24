@@ -9,6 +9,7 @@ import type {
   SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionMode, TurnInput } from "@pamu/contracts";
+import { z } from "zod";
 import { readBoundedRegularFile } from "./attachments";
 
 // Read-only built-in Claude tools permitted while the thread is in `read_only` mode.
@@ -68,26 +69,41 @@ export interface ClaudeQueryPolicy {
   effort?: ClaudeQueryOptions["effort"];
 }
 
+const disableFlagSchema = z.union([z.literal("disable"), z.literal(true)]);
+const claudeSettingsPermissionsSchema = z.object({
+  disableBypassPermissionsMode: z.unknown().optional(),
+  disableAutoMode: z.unknown().optional(),
+});
+const claudeSettingsBypassSchema = z.object({
+  disableBypassPermissionsMode: z.unknown().optional(),
+  disableAutoMode: z.unknown().optional(),
+  permissions: z.unknown().optional(),
+});
+
+// Returns whether a raw Claude settings flag disables a mode (`"disable"` or `true`).
+function isDisableFlagEnabled(value: unknown): boolean {
+  return disableFlagSchema.safeParse(value).success;
+}
+
 // Checks whether a raw Claude settings JSON object disables bypass or auto modes.
 function extractBypassRestrictions(raw: unknown): ClaudeBypassAvailability {
-  if (!raw || typeof raw !== "object") {
+  const parsed = claudeSettingsBypassSchema.safeParse(raw);
+  if (!parsed.success) {
     return { bypassDisabled: false, autoDisabled: false };
   }
-  const obj = raw as Record<string, unknown>;
-  const permissions =
-    obj.permissions && typeof obj.permissions === "object"
-      ? (obj.permissions as Record<string, unknown>)
-      : undefined;
+  const { data } = parsed;
+  const parsedPermissions = claudeSettingsPermissionsSchema.safeParse(
+    data.permissions,
+  );
+  const permissions = parsedPermissions.success
+    ? parsedPermissions.data
+    : undefined;
   const bypassDisabled =
-    permissions?.disableBypassPermissionsMode === "disable" ||
-    permissions?.disableBypassPermissionsMode === true ||
-    obj.disableBypassPermissionsMode === "disable" ||
-    obj.disableBypassPermissionsMode === true;
+    isDisableFlagEnabled(permissions?.disableBypassPermissionsMode) ||
+    isDisableFlagEnabled(data.disableBypassPermissionsMode);
   const autoDisabled =
-    obj.disableAutoMode === "disable" ||
-    permissions?.disableAutoMode === "disable" ||
-    obj.disableAutoMode === true ||
-    permissions?.disableAutoMode === true;
+    isDisableFlagEnabled(data.disableAutoMode) ||
+    isDisableFlagEnabled(permissions?.disableAutoMode);
   return { bypassDisabled, autoDisabled };
 }
 

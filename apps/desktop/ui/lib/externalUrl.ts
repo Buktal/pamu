@@ -17,13 +17,28 @@ export type ClassifiedExternalUrl =
       raw: string;
     };
 
+// Reports whether a UTF-16 code unit represents an ASCII control character (C0 or DEL).
+function isAsciiControlCode(code: number): boolean {
+  return code <= 0x1f || code === 0x7f;
+}
+
 // Reports whether a string contains any ASCII control character that could smuggle headers or break URL parsing.
 export function hasAsciiControlCharacter(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (isAsciiControlCode(value.charCodeAt(i))) return true;
   }
   return false;
+}
+
+// Strips ASCII control characters from an untrusted URL or query parameter value.
+export function stripAsciiControlCharacters(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!isAsciiControlCode(raw.charCodeAt(i))) {
+      out += raw[i];
+    }
+  }
+  return out;
 }
 
 // Validates untrusted external URL targets against the http:, https:, and mailto: host allowlist.

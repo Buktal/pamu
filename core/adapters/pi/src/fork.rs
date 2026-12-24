@@ -33,13 +33,14 @@ const PI_FORK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
     let custom_dir = launch
         .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| {
-            key.eq_ignore_ascii_case("PI_CODING_AGENT_DIR")
-                || key.eq_ignore_ascii_case("PI_SESSION_DIR")
-        })
-        .map(|(k, v)| format!("{k}={v}"));
+        .env_value_non_empty("PI_SESSION_DIR")
+        .map(|value| format!("PI_SESSION_DIR={value}"))
+        .or_else(|| {
+            launch
+                .runtime
+                .env_value_non_empty("PI_CODING_AGENT_DIR")
+                .map(|value| format!("PI_CODING_AGENT_DIR={value}"))
+        });
     match custom_dir {
         Some(dir) => format!("pi:dir:{dir}"),
         None => "pi:default".to_string(),
@@ -55,13 +56,13 @@ pub(crate) async fn run_fork_native_session(
     let source_raw = request.source_native_session.trim();
     if source_raw.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "源线程缺少有效的 Pi 原生会话文件路径".into(),
+            "Source thread is missing a valid Pi native session file path".into(),
         ));
     }
     let source_path = PathBuf::from(source_raw);
     if !source_path.is_file() {
         return Err(NativeSessionOpError::NotFound(format!(
-            "Pi 源原生会话文件不存在或无法访问：{}",
+            "Pi source native session file does not exist or is inaccessible: {}",
             source_path.display()
         )));
     }
@@ -76,8 +77,9 @@ pub(crate) async fn run_fork_native_session(
     let dst_for_copy = copied_path.clone();
     let extension = tokio::task::spawn_blocking(move || {
         let ext = materialize_extension().map_err(NativeSessionOpError::Io)?;
-        fs::copy(&src_for_copy, &dst_for_copy)
-            .map_err(|error| NativeSessionOpError::Io(format!("复制 Pi 会话文件失败：{error}")))?;
+        fs::copy(&src_for_copy, &dst_for_copy).map_err(|error| {
+            NativeSessionOpError::Io(format!("Failed to copy Pi session file: {error}"))
+        })?;
         Ok::<_, NativeSessionOpError>(ext)
     })
     .await
@@ -109,7 +111,7 @@ pub(crate) async fn run_fork_native_session(
             if canonical_final == canonical_source {
                 let _ = fs::remove_file(&copied_path);
                 return Err(NativeSessionOpError::Protocol(
-                    "Pi 分叉未生成独立的会话文件".into(),
+                    "Pi fork did not create a separate session file".into(),
                 ));
             }
             // If Pi allocated its own distinct session file during `fork`, clean up our staging copy.
@@ -119,7 +121,9 @@ pub(crate) async fn run_fork_native_session(
             let native_session = canonical_final
                 .into_os_string()
                 .into_string()
-                .map_err(|_| NativeSessionOpError::Io("Pi 分叉会话路径无法用 UTF-8 表示".into()))?;
+                .map_err(|_| {
+                    NativeSessionOpError::Io("Forked Pi session path is not valid UTF-8".into())
+                })?;
             Ok(ForkNativeSessionResult {
                 native_session,
                 continuation_identity: Some(continuation_identity(&launch)),
@@ -180,7 +184,7 @@ async fn execute_pi_fork_rpc(
                 &mut channel,
                 json!({ "type": "fork", "entryId": entry_id }),
                 PI_FORK_TIMEOUT,
-                "Pi 会话分叉超时",
+                "Pi session fork timed out",
             )
             .await
             .map_err(classify_pi_rpc_error)?;
@@ -191,7 +195,7 @@ async fn execute_pi_fork_rpc(
                 &mut channel,
                 json!({ "type": "get_state" }),
                 Duration::from_secs(5),
-                "Pi 分叉后查询会话状态超时",
+                "Pi session state lookup after fork timed out",
             )
             .await
                 && let Some(state_file) = extract_session_file(&state, target_workspace)
@@ -202,7 +206,7 @@ async fn execute_pi_fork_rpc(
 
         if !final_path.is_file() {
             return Err(NativeSessionOpError::Protocol(format!(
-                "Pi 分叉结果会话文件不存在：{}",
+                "Forked Pi session file does not exist: {}",
                 final_path.display()
             )));
         }
@@ -214,7 +218,9 @@ async fn execute_pi_fork_rpc(
 
     match result {
         Ok(inner) => inner,
-        Err(_) => Err(NativeSessionOpError::Timeout("Pi 原生会话分叉超时".into())),
+        Err(_) => Err(NativeSessionOpError::Timeout(
+            "Pi native session fork timed out".into(),
+        )),
     }
 }
 
@@ -236,7 +242,7 @@ async fn resolve_pi_entry_id(
         channel,
         json!({ "type": "get_entries" }),
         PI_FORK_TIMEOUT,
-        "Pi 查询会话节点超时",
+        "Pi session entry lookup timed out",
     )
     .await
     .map_err(classify_pi_rpc_error)?;
@@ -252,7 +258,7 @@ async fn resolve_pi_entry_id(
         return resolve_entry_for_turn_ordinal(entries, ordinal)
             .ok_or_else(|| {
                 NativeSessionOpError::NotFound(format!(
-                    "Pi 原生会话中未找到第 {ordinal} 轮对应的节点"
+                    "Entry for turn {ordinal} was not found in Pi native session"
                 ))
             })
             .map(Some);
@@ -350,7 +356,7 @@ fn classify_pi_rpc_error(message: String) -> NativeSessionOpError {
         NativeSessionOpError::NotFound(message)
     } else if lower.contains("unsupported") || lower.contains("unknown command") {
         NativeSessionOpError::Unsupported
-    } else if lower.contains("超时") || lower.contains("timed out") {
+    } else if lower.contains("timeout") || lower.contains("timed out") {
         NativeSessionOpError::Timeout(message)
     } else {
         NativeSessionOpError::Protocol(message)

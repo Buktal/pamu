@@ -537,7 +537,7 @@ fn collect_tauri_command_names(dir: &Path, out: &mut BTreeSet<String>) {
 
 /// Verifies `packages/contracts/bindings.ts` and `packages/contracts/constants.ts` deterministically
 /// without mutating the working tree by default. Set `PAMU_UPDATE_CONTRACTS=1` (via
-/// `bun run build:contracts`) to regenerate both files in place.
+/// `mise run contracts-build`) to regenerate both files in place.
 #[test]
 fn export_contracts() {
     let builder = ipc_builder().dangerously_cast_bigints_to_number();
@@ -573,13 +573,13 @@ fn export_contracts() {
             .expect("read committed packages/contracts/bindings.ts");
         assert!(
             committed_bindings == bindings,
-            "packages/contracts/bindings.ts is out of sync with Rust IPC contracts; run `bun run build:contracts` to regenerate"
+            "packages/contracts/bindings.ts is out of sync with Rust IPC contracts; run `mise run contracts-build` to regenerate"
         );
         let committed_constants = fs::read_to_string(&constants_path)
             .expect("read committed packages/contracts/constants.ts");
         assert!(
             committed_constants == expected_constants,
-            "packages/contracts/constants.ts is out of sync with Rust single-source constants; run `bun run build:contracts` to regenerate"
+            "packages/contracts/constants.ts is out of sync with Rust single-source constants; run `mise run contracts-build` to regenerate"
         );
     }
 

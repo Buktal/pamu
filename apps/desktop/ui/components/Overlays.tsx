@@ -11,6 +11,7 @@ import { ContextMenuContent as UiContextMenuContent } from "@/components/ui/cont
 import {
   DialogContent as UiDialogContent,
   DialogDescription as UiDialogDescription,
+  DialogFooter as UiDialogFooter,
   DialogTitle as UiDialogTitle,
 } from "@/components/ui/dialog";
 import {
@@ -23,8 +24,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { HoverCardContent as UiHoverCardContent } from "@/components/ui/hover-card";
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
-import { TooltipContent as UiTooltipContent } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipProvider,
+  TooltipTrigger,
+  TooltipContent as UiTooltipContent,
+} from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
+
+export { Tooltip, TooltipProvider, TooltipTrigger };
 
 // Registers an active modal scope strictly while mounted inside an open Base UI dialog portal.
 function OverlayModalScope() {
@@ -42,7 +50,7 @@ export function AppDialogContent({
   return (
     <UiDialogContent
       className={cn(
-        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0",
+        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-3.5 [&>[data-slot=dialog-close]]:text-muted-foreground",
         className,
       )}
       {...props}
@@ -74,6 +82,22 @@ export function AppDialogDescription({
   return (
     <UiDialogDescription
       className={cn("text-sm text-muted-foreground", className)}
+      {...props}
+    />
+  );
+}
+
+// Renders a DialogFooter flush against AppDialogContent's `p-5 rounded-2xl` shell with zero inset gap.
+export function AppDialogFooter({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDialogFooter>) {
+  return (
+    <UiDialogFooter
+      className={cn(
+        "-mx-5 -mb-5 rounded-b-2xl border-border-subtle bg-surface px-5 py-3.5",
+        className,
+      )}
       {...props}
     />
   );
@@ -153,7 +177,7 @@ export function AppTooltipContent({
   );
 }
 
-// Renders a DropdownMenuContent styled with DESIGN.md menu shell radius and border tokens.
+// Renders a DropdownMenuContent styled with DESIGN.md menu shell radius, width bounds, and border tokens.
 export function AppDropdownMenuContent({
   className,
   ...props
@@ -161,7 +185,7 @@ export function AppDropdownMenuContent({
   return (
     <UiDropdownMenuContent
       className={cn(
-        "rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground ring-0",
+        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground ring-0",
         className,
       )}
       {...props}
@@ -182,7 +206,7 @@ export function AppDropdownMenuLabel({
   );
 }
 
-// Renders a DropdownMenuItem scaled to DESIGN.md control text and subtle hover fill.
+// Renders a DropdownMenuItem scaled to DESIGN.md single-line control text and subtle hover fill.
 export function AppDropdownMenuItem({
   className,
   ...props
@@ -190,7 +214,7 @@ export function AppDropdownMenuItem({
   return (
     <UiDropdownMenuItem
       className={cn(
-        "min-h-7 rounded-md px-2 py-1 text-base focus:bg-menu-hover focus:text-foreground",
+        "min-h-7 rounded-md px-2 py-1 text-base whitespace-nowrap focus:bg-menu-hover focus:text-foreground",
         className,
       )}
       {...props}
@@ -214,7 +238,7 @@ export function AppDropdownMenuRadioItem({
   );
 }
 
-// Renders a DropdownMenuSubTrigger scaled to DESIGN.md control text and subtle hover fill.
+// Renders a DropdownMenuSubTrigger scaled to DESIGN.md single-line control text and subtle hover fill.
 export function AppDropdownMenuSubTrigger({
   className,
   ...props
@@ -222,7 +246,7 @@ export function AppDropdownMenuSubTrigger({
   return (
     <UiDropdownMenuSubTrigger
       className={cn(
-        "rounded-md text-base focus:bg-menu-hover focus:text-foreground data-open:bg-menu-hover data-open:text-foreground",
+        "rounded-md text-base whitespace-nowrap focus:bg-menu-hover focus:text-foreground data-open:bg-menu-hover data-open:text-foreground",
         className,
       )}
       {...props}
@@ -238,7 +262,7 @@ export function AppDropdownMenuSubContent({
   return (
     <UiDropdownMenuSubContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
+        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
         className,
       )}
       {...props}
@@ -254,7 +278,7 @@ export function AppContextMenuContent({
   return (
     <UiContextMenuContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
+        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
         className,
       )}
       {...props}

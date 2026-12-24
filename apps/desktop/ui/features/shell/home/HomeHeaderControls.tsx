@@ -98,92 +98,94 @@ export function HomeHeaderControls({
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 p-1.5">
       <div className="flex min-w-0 items-center gap-0.5">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="default"
-                className="h-7 max-w-60 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover"
-              />
-            }
-          >
-            {workspaceMissing ? (
-              <AlertTriangle className="size-4 shrink-0 text-warning" />
-            ) : (
-              <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-            )}
-            <span className="truncate">
-              {activeWorkspace
-                ? activeWorkspace.name
-                : t("home.workspacePlaceholder")}
-            </span>
-            <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
-          </DropdownMenuTrigger>
+        {(workspaces.length > 0 || activeWorkspace !== null) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="default"
+                  className="h-7 max-w-60 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover"
+                />
+              }
+            >
+              {workspaceMissing ? (
+                <AlertTriangle className="size-4 shrink-0 text-warning" />
+              ) : (
+                <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              <span className="truncate">
+                {activeWorkspace
+                  ? activeWorkspace.name
+                  : t("home.workspacePlaceholder")}
+              </span>
+              <ChevronDown className="size-3.5 shrink-0 text-subtle-foreground" />
+            </DropdownMenuTrigger>
 
-          <AppDropdownMenuContent
-            align="start"
-            side="top"
-            sideOffset={6}
-            className="w-72 rounded-xl p-1.5"
-          >
-            {workspaces.length > 0 && (
-              <DropdownMenuGroup>
-                <AppDropdownMenuLabel className="px-2.5 py-1 text-subtle-foreground">
-                  {t("home.recentWorkspacesLabel")}
-                </AppDropdownMenuLabel>
+            <AppDropdownMenuContent
+              align="start"
+              side="bottom"
+              sideOffset={6}
+              className="w-72 rounded-xl p-1.5"
+            >
+              {workspaces.length > 0 && (
+                <DropdownMenuGroup>
+                  <AppDropdownMenuLabel className="px-2.5 py-1 text-subtle-foreground">
+                    {t("home.recentWorkspacesLabel")}
+                  </AppDropdownMenuLabel>
 
-                {workspaces.map((ws) => {
-                  const isSelected = activeWorkspace?.id === ws.id;
-                  return (
-                    <AppDropdownMenuItem
-                      key={ws.id}
-                      onClick={() => onSelectWorkspace(ws.id)}
-                      className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        {ws.available ? (
-                          <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
-                        ) : (
-                          <AlertTriangle className="size-3.5 shrink-0 text-warning" />
-                        )}
-                        <div className="flex min-w-0 flex-col">
-                          <span className="truncate font-medium text-foreground">
-                            {ws.name}
-                          </span>
-                          <span className="truncate font-mono text-xs text-muted-foreground">
-                            {ws.available
-                              ? truncatePathMiddle(ws.path, 34)
-                              : t("sidebar.workspaceMissing")}
-                          </span>
+                  {workspaces.map((ws) => {
+                    const isSelected = activeWorkspace?.id === ws.id;
+                    return (
+                      <AppDropdownMenuItem
+                        key={ws.id}
+                        onClick={() => onSelectWorkspace(ws.id)}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          {ws.available ? (
+                            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <AlertTriangle className="size-3.5 shrink-0 text-warning" />
+                          )}
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate font-medium text-foreground">
+                              {ws.name}
+                            </span>
+                            <span className="truncate font-mono text-xs text-muted-foreground">
+                              {ws.available
+                                ? truncatePathMiddle(ws.path, 34)
+                                : t("sidebar.workspaceMissing")}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                      {isSelected && (
-                        <Check className="size-3.5 shrink-0 text-foreground" />
-                      )}
-                    </AppDropdownMenuItem>
-                  );
-                })}
+                        {isSelected && (
+                          <Check className="size-3.5 shrink-0 text-foreground" />
+                        )}
+                      </AppDropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuGroup>
+              )}
+
+              {workspaces.length > 0 && (
+                <DropdownMenuSeparator className="my-1 bg-border-subtle" />
+              )}
+
+              <DropdownMenuGroup>
+                <AppDropdownMenuItem
+                  disabled={!hostActionsAvailable}
+                  onClick={onOpenWorkspacePicker}
+                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-foreground"
+                >
+                  <FolderPlus className="size-3.5 text-muted-foreground" />
+                  <span>{t("home.openWorkspaceMenuAction")}</span>
+                </AppDropdownMenuItem>
               </DropdownMenuGroup>
-            )}
-
-            {workspaces.length > 0 && (
-              <DropdownMenuSeparator className="my-1 bg-border-subtle" />
-            )}
-
-            <DropdownMenuGroup>
-              <AppDropdownMenuItem
-                disabled={!hostActionsAvailable}
-                onClick={onOpenWorkspacePicker}
-                className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-foreground"
-              >
-                <FolderPlus className="size-3.5 text-muted-foreground" />
-                <span>{t("home.openWorkspaceMenuAction")}</span>
-              </AppDropdownMenuItem>
-            </DropdownMenuGroup>
-          </AppDropdownMenuContent>
-        </DropdownMenu>
+            </AppDropdownMenuContent>
+          </DropdownMenu>
+        )}
 
         {workspaceMissing && activeWorkspace ? (
           <Button
@@ -225,19 +227,19 @@ export function HomeHeaderControls({
               <span>{t("home.plainFolderLabel")}</span>
             </span>
           )
-        ) : (
+        ) : workspaces.length === 0 ? (
           <Button
             type="button"
             variant="ghost"
             size="default"
             disabled={!hostActionsAvailable}
             onClick={onOpenWorkspacePicker}
-            className="h-7 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-muted-foreground hover:bg-hover"
+            className="h-7 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover"
           >
-            <FolderPlus className="size-4 text-subtle-foreground" />
+            <FolderPlus className="size-4 text-muted-foreground" />
             <span>{t("sidebar.openWorkspace")}</span>
           </Button>
-        )}
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

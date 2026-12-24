@@ -1,8 +1,7 @@
 /**
- * Renders the Settings -> About & Diagnostics section using grouped panels.
- * Displays a copyable version control, packaging kind, release notes and GitHub feedback entries,
- * auto-check updates switch, manual update check status & retry, Linux `.deb` download guidance,
- * and local log access.
+ * Renders the Settings -> About & Diagnostics section as one flat panel.
+ * Displays a copyable version control, packaging kind, update status & retry, Linux `.deb` guidance,
+ * release notes and feedback entries, the auto-check updates switch, and local log folder access.
  */
 
 import {
@@ -10,6 +9,7 @@ import {
   type DesktopUpdateState,
   type HostInfo,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   ArrowDownToLine,
   Bug,
@@ -238,7 +238,7 @@ function AboutCheckUpdatesButton({
     <Button
       type="button"
       variant="outline"
-      size="sm"
+      size="lg"
       data-testid="about-check-updates-button"
       disabled={viewModel.checkDisabled}
       onClick={onCheckForUpdates}
@@ -336,57 +336,81 @@ function AboutVersionAndUpdateRow({
   );
 }
 
-// Renders Release Notes, GitHub Feedback, and Auto-Check Updates rows inside the About panel.
+// Renders one flat About row: label, one-line summary, and a right-aligned control.
+function AboutRow({
+  label,
+  summary,
+  summaryClassName,
+  children,
+}: {
+  label: string;
+  summary: ReactNode;
+  summaryClassName?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-base font-medium text-foreground">{label}</span>
+        <span
+          className={cn(
+            "truncate text-sm text-muted-foreground",
+            summaryClassName,
+          )}
+        >
+          {summary}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// Renders Release Notes, Feedback, Auto-Check Updates, and log folder rows inside the About panel.
 function AboutLinksAndPreferencesRows({
+  hostInfo,
   autoCheckUpdates,
   onOpenExternalUrl,
   onReportBug,
   onToggleAutoCheckUpdates,
+  onOpenLogDir,
 }: Pick<
   AboutSettingsSectionViewProps,
+  | "hostInfo"
   | "autoCheckUpdates"
   | "onOpenExternalUrl"
   | "onReportBug"
   | "onToggleAutoCheckUpdates"
+  | "onOpenLogDir"
 >) {
   const { t } = useTranslation();
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-base font-medium text-foreground">
-            {t("settings.releaseNotesLabel")}
-          </span>
-          <span className="text-sm text-muted-foreground">
-            {t("settings.releaseNotesSummary")}
-          </span>
-        </div>
+      <AboutRow
+        label={t("settings.releaseNotesLabel")}
+        summary={t("settings.releaseNotesSummary")}
+      >
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="lg"
           onClick={() => onOpenExternalUrl(DEFAULT_RELEASES_PAGE_URL)}
           className="shrink-0"
         >
           <ExternalLink data-icon="inline-start" />
           {t("settings.viewReleasesAction")}
         </Button>
-      </div>
+      </AboutRow>
 
-      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-base font-medium text-foreground">
-            {t("settings.feedbackLabel")}
-          </span>
-          <span className="text-sm text-muted-foreground">
-            {t("settings.feedbackSummary")}
-          </span>
-        </div>
+      <AboutRow
+        label={t("settings.feedbackLabel")}
+        summary={t("settings.feedbackSummary")}
+      >
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="lg"
           data-testid="about-report-bug-button"
           onClick={onReportBug}
           className="shrink-0"
@@ -394,39 +418,47 @@ function AboutLinksAndPreferencesRows({
           <Bug data-icon="inline-start" />
           {t("settings.reportBugAction")}
         </Button>
-      </div>
+      </AboutRow>
 
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-base font-medium text-foreground">
-            {t("settings.autoCheckUpdatesLabel")}
-          </span>
-          <span className="text-sm text-muted-foreground">
-            {t("settings.autoCheckUpdatesHint")}
-          </span>
-        </div>
+      <AboutRow
+        label={t("settings.autoCheckUpdatesLabel")}
+        summary={t("settings.autoCheckUpdatesHint")}
+      >
         <ToggleSwitch
           testId="about-auto-check-updates-switch"
           ariaLabel={t("settings.autoCheckUpdatesLabel")}
           checked={autoCheckUpdates}
           onCheckedChange={onToggleAutoCheckUpdates}
         />
-      </div>
+      </AboutRow>
+
+      <AboutRow
+        label={t("settings.logDirLabel")}
+        summary={
+          <span title={hostInfo.logDir ?? undefined}>
+            {hostInfo.logDir ?? t("settings.logDirUnavailable")}
+          </span>
+        }
+        summaryClassName="font-mono"
+      >
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          disabled={!hostInfo.logDir}
+          onClick={onOpenLogDir}
+          className="shrink-0"
+        >
+          <FolderOpen data-icon="inline-start" />
+          {t("settings.openLogDir")}
+        </Button>
+      </AboutRow>
     </>
   );
 }
 
-// Stateless Settings -> About view organized into grouped panels.
+// Stateless Settings -> About view organized into one flat panel.
 export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
-  const {
-    hostInfo,
-    autoCheckUpdates,
-    diagnosticActionsSlot,
-    onToggleAutoCheckUpdates,
-    onOpenExternalUrl,
-    onReportBug,
-    onOpenLogDir,
-  } = props;
   const { t } = useTranslation();
 
   return (
@@ -434,21 +466,7 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
       <SettingsPageHeader
         title={t("settings.aboutTitle")}
         description={t("settings.aboutDescription")}
-        actions={
-          <>
-            {diagnosticActionsSlot}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!hostInfo.logDir}
-              onClick={onOpenLogDir}
-            >
-              <FolderOpen data-icon="inline-start" />
-              {t("settings.openLogDir")}
-            </Button>
-          </>
-        }
+        actions={props.diagnosticActionsSlot}
       />
 
       <SettingsCard>
@@ -464,25 +482,13 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
         />
 
         <AboutLinksAndPreferencesRows
-          autoCheckUpdates={autoCheckUpdates}
-          onOpenExternalUrl={onOpenExternalUrl}
-          onReportBug={onReportBug}
-          onToggleAutoCheckUpdates={onToggleAutoCheckUpdates}
+          hostInfo={props.hostInfo}
+          autoCheckUpdates={props.autoCheckUpdates}
+          onOpenExternalUrl={props.onOpenExternalUrl}
+          onReportBug={props.onReportBug}
+          onToggleAutoCheckUpdates={props.onToggleAutoCheckUpdates}
+          onOpenLogDir={props.onOpenLogDir}
         />
-      </SettingsCard>
-
-      <SettingsCard>
-        <div className="flex flex-col gap-1 px-4 py-3">
-          <span className="text-base font-medium text-foreground">
-            {t("settings.logDirLabel")}
-          </span>
-          <span
-            title={hostInfo.logDir ?? undefined}
-            className="truncate font-mono text-sm text-muted-foreground"
-          >
-            {hostInfo.logDir ?? t("settings.logDirUnavailable")}
-          </span>
-        </div>
       </SettingsCard>
     </>
   );

@@ -26,7 +26,8 @@ pub use contracts::{
     WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
     WorkspaceExtensionsSnapshot, WorkspaceNativeConfigNotice,
 };
-pub use coordinator::{ExtensionsCoordinator, MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES};
+pub use coordinator::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES;
+pub(crate) use coordinator::{ExtensionProviderPolicy, ExtensionsCoordinator};
 pub use digest::{
     compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };

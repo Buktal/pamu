@@ -47,18 +47,10 @@ pub(crate) fn build_claude_mcp_servers_value(
                 }
                 Value::Object(obj)
             }
-            HydratedExternalMcpTransport::StreamableHttp(remote) => build_claude_remote_entry(
-                "http",
-                &remote.url,
-                &remote.headers,
-                remote.bearer_token.as_deref(),
-            ),
-            HydratedExternalMcpTransport::Sse(remote) => build_claude_remote_entry(
-                "sse",
-                &remote.url,
-                &remote.headers,
-                remote.bearer_token.as_deref(),
-            ),
+            HydratedExternalMcpTransport::StreamableHttp(remote) => {
+                build_claude_remote_entry("http", remote)
+            }
+            HydratedExternalMcpTransport::Sse(remote) => build_claude_remote_entry("sse", remote),
         };
         map.insert(server.name.clone(), entry);
     }
@@ -68,25 +60,16 @@ pub(crate) fn build_claude_mcp_servers_value(
 /// Builds one Claude SDK `http` or `sse` MCP server config object with optional Bearer header.
 fn build_claude_remote_entry(
     kind: &str,
-    url: &str,
-    headers: &[(String, String)],
-    bearer_token: Option<&str>,
+    remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
 ) -> Value {
     let mut obj = Map::new();
     obj.insert("type".into(), json!(kind));
-    obj.insert("url".into(), json!(url));
-    let token = bearer_token.filter(|t| !t.is_empty());
-    let mut header_map: Map<String, Value> = headers
-        .iter()
-        .filter(|(k, _)| !(token.is_some() && k.eq_ignore_ascii_case("authorization")))
-        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+    obj.insert("url".into(), json!(remote.url));
+    let header_map: Map<String, Value> = remote
+        .resolved_http_headers()
+        .into_iter()
+        .map(|(k, v)| (k, Value::String(v)))
         .collect();
-    if let Some(token) = token {
-        header_map.insert(
-            "Authorization".into(),
-            Value::String(format!("Bearer {token}")),
-        );
-    }
     if !header_map.is_empty() {
         obj.insert("headers".into(), Value::Object(header_map));
     }
@@ -155,14 +138,14 @@ pub(crate) fn materialize_restricted_settings_file(
         return Ok(None);
     };
     let serialized = serde_json::to_vec_pretty(&payload)
-        .map_err(|err| format!("无法序列化 Claude 受限安全配置：{err}"))?;
+        .map_err(|err| format!("Failed to serialize Claude restricted settings: {err}"))?;
     let mut file = tempfile::Builder::new()
         .prefix("pamu-claude-restricted-")
         .suffix(".json")
         .tempfile()
-        .map_err(|err| format!("无法创建 Claude 受限安全配置文件：{err}"))?;
+        .map_err(|err| format!("Failed to create Claude restricted settings file: {err}"))?;
     file.write_all(&serialized)
         .and_then(|()| file.flush())
-        .map_err(|err| format!("无法写入 Claude 受限安全配置文件：{err}"))?;
+        .map_err(|err| format!("Failed to write Claude restricted settings file: {err}"))?;
     Ok(Some(ClaudeTrustSettingsGuard { file }))
 }

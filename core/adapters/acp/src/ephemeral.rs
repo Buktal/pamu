@@ -107,7 +107,7 @@ impl<'a> AcpEphemeralClient<'a> {
             Ok(Err(error)) => Err(AcpEphemeralError::Protocol(
                 stderr
                     .format_error(
-                        format!("{protocol_error_prefix}：{error}"),
+                        format!("{protocol_error_prefix}: {error}"),
                         self.secret_values,
                     )
                     .await,

@@ -18,6 +18,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { PROVIDER_UI_CATALOG } from "@/features/providers";
 import { AgentBrandIcon } from "./AgentBrandIcon";
 import {
+  formatMarketplaceVersionSummary,
   type MarketplaceCardPrimaryAction,
   resolveMarketplaceCardAction,
   versionBadgeSpec,
@@ -45,17 +46,7 @@ export function MarketplaceCard({
   const { t } = useTranslation();
   const action = resolveMarketplaceCardAction(entry, configuredInstanceIds);
   const badge = versionBadgeSpec(entry.versionState);
-  const versionDetail =
-    entry.localVersion && entry.latestVersion
-      ? t("marketplace.versionPair", {
-          local: entry.localVersion,
-          latest: entry.latestVersion,
-        })
-      : entry.localVersion
-        ? t("marketplace.versionLocalLabel", { local: entry.localVersion })
-        : entry.latestVersion
-          ? t("marketplace.versionRemoteLabel", { latest: entry.latestVersion })
-          : null;
+  const versionDetail = formatMarketplaceVersionSummary(entry, t);
   const summary =
     entry.origin === "builtin"
       ? t(PROVIDER_UI_CATALOG[entry.providerKind].subtitleKey)
@@ -109,7 +100,7 @@ export function MarketplaceCard({
 
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 items-center gap-1.5">
-            <h3 className="truncate text-base font-medium leading-5 text-foreground">
+            <h3 className="truncate text-base font-medium leading-snug text-foreground">
               {entry.name}
             </h3>
             <span
@@ -133,7 +124,7 @@ export function MarketplaceCard({
             ) : null}
           </div>
 
-          <p className="truncate text-sm leading-5 text-muted-foreground">
+          <p className="line-clamp-2 text-sm leading-normal text-muted-foreground">
             {entry.brokenReason &&
             entry.versionState === "installed_but_broken" ? (
               <span className="text-destructive">{entry.brokenReason}</span>
@@ -144,23 +135,40 @@ export function MarketplaceCard({
         </div>
       </Pressable>
 
-      <Button
-        type="button"
-        variant="secondary"
-        size="default"
-        disabled={busy}
-        data-testid={`marketplace-card-action-${entry.id}`}
-        data-action-kind={action}
-        onClick={() => onPrimaryAction(entry, action)}
-        className="shrink-0 rounded-full px-3"
-      >
-        {busy ? (
-          <Spinner data-icon="inline-start" />
-        ) : (
-          <ActionIcon data-icon="inline-start" />
-        )}
-        <span>{actionLabel}</span>
-      </Button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {entry.versionState === "update_available" &&
+          configuredInstanceIds.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              data-testid={`marketplace-card-upgrade-${entry.id}`}
+              onClick={() => onPrimaryAction(entry, "upgrade")}
+              className="shrink-0"
+            >
+              <ArrowUpCircle data-icon="inline-start" />
+              <span>{t("marketplace.actionUpgrade")}</span>
+            </Button>
+          )}
+        <Button
+          type="button"
+          variant="outline"
+          size="default"
+          disabled={busy}
+          data-testid={`marketplace-card-action-${entry.id}`}
+          data-action-kind={action}
+          onClick={() => onPrimaryAction(entry, action)}
+          className="shrink-0 px-3"
+        >
+          {busy ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <ActionIcon data-icon="inline-start" />
+          )}
+          <span>{actionLabel}</span>
+        </Button>
+      </div>
     </article>
   );
 }

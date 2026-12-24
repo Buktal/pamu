@@ -18,6 +18,10 @@ import { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
+import {
+  prefersReducedMotion,
+  subscribeReducedMotion,
+} from "@/components/motion";
 import { AppContextMenuContent } from "@/components/Overlays";
 import {
   ContextMenu,
@@ -123,7 +127,7 @@ function createXtermInstance(
 } {
   const typography = readTerminalTypography();
   const term = new Terminal({
-    cursorBlink: true,
+    cursorBlink: !prefersReducedMotion(),
     cursorStyle: "bar",
     fontFamily: typography.fontFamily,
     fontSize: typography.fontSize,
@@ -359,6 +363,9 @@ function mountTerminalViewport(
     term.options.theme = nextTheme;
     searchCallbacksRef.current.refreshThemeDecorations();
   });
+  const disposeReducedMotion = subscribeReducedMotion((reduced) => {
+    term.options.cursorBlink = !reduced;
+  });
 
   let resizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver !== "undefined") {
@@ -374,6 +381,7 @@ function mountTerminalViewport(
     controller,
     dispose: () => {
       resizeObserver?.disconnect();
+      disposeReducedMotion();
       disposeThemeObserver();
       selectionDisposable.dispose();
       disposeAddons();

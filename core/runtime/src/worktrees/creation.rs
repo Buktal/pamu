@@ -11,13 +11,15 @@ use std::{
     time::Duration,
 };
 
-use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
+use pamu_platform::process::{
+    DEFAULT_PIPE_DRAIN_TIMEOUT, ManagedChild, command as build_tokio_process_command,
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
     sync::{broadcast, mpsc},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use uuid::Uuid;
 
 use crate::{
@@ -413,21 +415,21 @@ pub(crate) async fn run_cancellable_worktree_add(
         .map_err(|detail| RuntimeError::Git(GitError::CommandFailed(detail)))?;
 
     let (chunk_tx, chunk_rx) = mpsc::channel::<String>(WORKTREE_OUTPUT_CHANNEL_CAPACITY);
-    let stdout_task = child
-        .take_stdout()
-        .map(|pipe| tokio::spawn(drain_pipe_to_channel(pipe, chunk_tx.clone())));
-    let stderr_task = child
-        .take_stderr()
-        .map(|pipe| tokio::spawn(drain_pipe_to_channel(pipe, chunk_tx.clone())));
+    let stdout_task = child.take_stdout().map(|pipe| {
+        AbortOnDropHandle::new(tokio::spawn(drain_pipe_to_channel(pipe, chunk_tx.clone())))
+    });
+    let stderr_task = child.take_stderr().map(|pipe| {
+        AbortOnDropHandle::new(tokio::spawn(drain_pipe_to_channel(pipe, chunk_tx.clone())))
+    });
     drop(chunk_tx);
 
     let registry_for_stream = Arc::clone(spec.registry);
     let operation_id = spec.operation_id;
-    let stream_task = tokio::spawn(coalesce_creation_output_stream(
+    let stream_task = AbortOnDropHandle::new(tokio::spawn(coalesce_creation_output_stream(
         chunk_rx,
         registry_for_stream,
         operation_id,
-    ));
+    )));
 
     let deadline = tokio::time::sleep(spec.timeout);
     tokio::pin!(deadline);
@@ -445,9 +447,9 @@ pub(crate) async fn run_cancellable_worktree_add(
 async fn settle_worktree_add_outcome(
     outcome: WaitOutcome,
     child: &mut ManagedChild,
-    stdout_task: Option<tokio::task::JoinHandle<()>>,
-    stderr_task: Option<tokio::task::JoinHandle<()>>,
-    stream_task: tokio::task::JoinHandle<String>,
+    stdout_task: Option<AbortOnDropHandle<()>>,
+    stderr_task: Option<AbortOnDropHandle<()>>,
+    stream_task: AbortOnDropHandle<String>,
 ) -> Result<(), RuntimeError> {
     let result = match outcome {
         WaitOutcome::Cancelled => {
@@ -559,19 +561,43 @@ async fn coalesce_creation_output_stream(
     collected
 }
 
-/// Waits for stdout/stderr drain tasks and the aggregator task to flush cleanly.
-async fn finish_stream_tasks(
-    stdout_task: Option<tokio::task::JoinHandle<()>>,
-    stderr_task: Option<tokio::task::JoinHandle<()>>,
-    stream_task: tokio::task::JoinHandle<String>,
+/// Waits up to `drain_timeout` for stdout/stderr drain tasks, aborting hung pipe readers before
+/// flushing the output aggregator so inherited hook FDs never stall worktree creation teardown.
+pub(super) async fn finish_stream_tasks_with_timeout(
+    stdout_task: Option<AbortOnDropHandle<()>>,
+    stderr_task: Option<AbortOnDropHandle<()>>,
+    stream_task: AbortOnDropHandle<String>,
+    drain_timeout: Duration,
 ) -> String {
-    if let Some(task) = stdout_task {
-        let _ = task.await;
-    }
-    if let Some(task) = stderr_task {
-        let _ = task.await;
-    }
-    stream_task.await.unwrap_or_default()
+    let _ = tokio::time::timeout(drain_timeout, async {
+        if let Some(task) = stdout_task {
+            let _ = task.await;
+        }
+        if let Some(task) = stderr_task {
+            let _ = task.await;
+        }
+    })
+    .await;
+    tokio::time::timeout(drain_timeout, stream_task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+}
+
+/// Waits for stdout/stderr drain tasks and the aggregator task with the standard pipe drain bound.
+async fn finish_stream_tasks(
+    stdout_task: Option<AbortOnDropHandle<()>>,
+    stderr_task: Option<AbortOnDropHandle<()>>,
+    stream_task: AbortOnDropHandle<String>,
+) -> String {
+    finish_stream_tasks_with_timeout(
+        stdout_task,
+        stderr_task,
+        stream_task,
+        DEFAULT_PIPE_DRAIN_TIMEOUT,
+    )
+    .await
 }
 
 /// Appends `chunk` to `buffer`, retaining at most `max_bytes` from the UTF-8 tail boundary.

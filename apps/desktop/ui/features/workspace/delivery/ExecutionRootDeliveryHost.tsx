@@ -1,6 +1,6 @@
 /**
- * Single shell-level delivery modal host synchronizing all four execution-root delivery stores
- * and mounting branch, switch-assist, commit, push, and pull-request dialogs.
+ * Pure shell-level modal host mounting branch, switch-assist, commit, push, and pull-request
+ * dialogs; reactive store synchronization lives in `shellLifecycleCoordinator`.
  */
 
 import { GitBranchSwitchAssistDialog } from "@/features/workspace/git-workflow/GitBranchSwitchAssistDialog";
@@ -8,12 +8,9 @@ import { GitCommitDialog } from "@/features/workspace/git-workflow/GitCommitDial
 import { GitCreateBranchDialog } from "@/features/workspace/git-workflow/GitCreateBranchDialog";
 import { GitPushDialog } from "@/features/workspace/git-workflow/GitPushDialog";
 import { GitPullRequestDialog } from "@/features/workspace/pull-requests/GitPullRequestDialog";
-import { useExecutionRootDeliverySync } from "./executionRootDelivery";
 
-// Mounts unified execution-root delivery synchronization and all five Git/PR modal dialogs at shell level.
+// Mounts all five Git/PR modal dialogs at shell level.
 export function ExecutionRootDeliveryHost() {
-  useExecutionRootDeliverySync();
-
   return (
     <>
       <GitCreateBranchDialog />

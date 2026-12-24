@@ -134,6 +134,7 @@ const STANDARD_EXECUTABLE_FIELD: ProviderFieldDescriptor = {
   showInAdd: false,
   showInEdit: true,
   labelKey: "provider.pathLabel",
+  hintKey: "provider.pathHint",
   editInputId: "provider-executable-path",
   editTestId: "provider-path-input",
 };

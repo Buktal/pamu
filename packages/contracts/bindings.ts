@@ -54,9 +54,8 @@ export const commands = {
 	shellGetSettings: (options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_settings", undefined, options)),
 	/**
-	 * Persists a settings patch atomically off the async runtime thread, validating and applying any
-	 * outbound proxy update before touching `settings.json`, then updates native window state and
-	 * invalidates provider catalog caches when provider configuration changes.
+	 * Persists a settings patch atomically off the async runtime thread, updates native window state,
+	 * and invalidates provider catalog caches when provider configuration changes.
 	 */
 	shellUpdateSettings: (patch: DesktopSettingsPatch, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_settings", { patch }, options)),
@@ -135,7 +134,7 @@ export const commands = {
 	 */
 	shellAntigravityRefreshModels: (instanceId: string, workspacePath: string, options?: InvokeOptions) =>
 		typedError<ProviderCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_antigravity_refresh_models", { instanceId, workspacePath }, options)),
-	/** Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry). */
+	/** Lists the unified Agent Marketplace catalog (5 built-in native providers + validated ACP Registry). */
 	shellMarketplaceListCatalog: (forceRefresh: boolean | null, options?: InvokeOptions) =>
 		typedError<MarketplaceCatalogSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("shell_marketplace_list_catalog", { forceRefresh }, options)),
 	/** Force-refreshes local discovery and version comparison for one agent. */
@@ -2136,6 +2135,7 @@ export type ProviderCapabilities = {
 	subagents: boolean,
 	subagentCancel: boolean,
 	contextUsage: boolean,
+	externalMcp: boolean,
 	dynamicCapabilities: boolean,
 };
 
@@ -3359,6 +3359,7 @@ export type WorkspaceExtensionsSnapshot = {
 	executionRoot: string | null,
 	isManagedWorktree: boolean,
 	providerInstanceId: string | null,
+	providerSupportsExternalMcp: boolean,
 	rules: ProjectRuleEntry[],
 	rulesTruncated: boolean,
 	skills: SkillEntry[],

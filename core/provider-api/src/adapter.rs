@@ -159,6 +159,32 @@ pub trait ProviderAdapter: Send + Sync {
             ))
         })
     }
+
+    /// Returns whether injecting a per-session Pamu external MCP server overrides a provider-native
+    /// server entry of the same name instead of coexisting alongside it.
+    fn overrides_native_mcp_by_name(&self) -> bool {
+        false
+    }
+
+    /// Returns honest read-only workspace config notice rules when this provider protocol cannot
+    /// programmatically block native workspace configuration files for `spec`.
+    fn native_workspace_config_notice_rules(
+        &self,
+        _spec: &ProviderLaunchSpec,
+    ) -> &'static [NativeWorkspaceConfigNoticeRule] {
+        &[]
+    }
+}
+
+/// Static descriptor for a workspace-local native config file that a provider protocol cannot
+/// programmatically block when a workspace is untrusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeWorkspaceConfigNoticeRule {
+    pub provider: &'static str,
+    pub relative_path: &'static str,
+    pub summary: &'static str,
+    /// Emits the notice even when `relative_path` does not exist locally (e.g. remote servers).
+    pub always_emit: bool,
 }
 
 /// Ownership semantics of a thread workspace path after settings normalization.
@@ -325,6 +351,8 @@ pub struct ProviderCapabilities {
     pub subagent_cancel: bool,
     #[serde(default)]
     pub context_usage: bool,
+    #[serde(default)]
+    pub external_mcp: bool,
     #[serde(default)]
     pub dynamic_capabilities: bool,
 }

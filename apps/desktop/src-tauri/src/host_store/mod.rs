@@ -8,6 +8,7 @@ mod external_mcp_patches;
 pub(crate) mod secret_patches;
 pub mod secrets;
 pub mod settings;
+pub(crate) mod settings_patch;
 
 #[cfg(test)]
 pub(crate) mod tests;

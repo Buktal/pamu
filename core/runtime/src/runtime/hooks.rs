@@ -202,26 +202,9 @@ impl ExternalLeaseReleaser for RuntimeGitWriteLeaseGate {
 
     /// Best-effort synchronous or background release when a guard drops without `.release().await`.
     fn release_on_drop(&self, lease_id: Uuid) {
-        if let Ok(mut state) = self.inner.state.try_lock() {
+        self.inner.run_drop_state_cleanup(move |state| {
             state.release_external_write_lease_and_promote(lease_id);
-            return;
-        }
-        let inner = Arc::clone(&self.inner);
-        if let Some(handle) = tokio::runtime::Handle::try_current()
-            .ok()
-            .or_else(|| self.inner.tokio_handle.get().cloned())
-        {
-            handle.spawn(async move {
-                let mut state = inner.state.lock().await;
-                state.release_external_write_lease_and_promote(lease_id);
-            });
-        } else {
-            // Dropped on a non-Tokio thread while contended with no cached runtime: block synchronously so the lease can never leak.
-            inner
-                .state
-                .blocking_lock()
-                .release_external_write_lease_and_promote(lease_id);
-        }
+        });
     }
 }
 
@@ -611,19 +594,10 @@ impl AgentRuntime {
         let lease_key = lease_key_for_thread(&thread);
         let state = self.inner.state.lock().await;
         state.ensure_thread_visible(thread_id)?;
-        let has_pending_interaction = state
-            .connections
-            .get(&thread_id)
-            .is_some_and(|conn| !conn.requests.is_empty());
-        let has_active_turn =
-            state.has_active_turn(thread_id) || state.compactions.is_any_active(thread_id);
-        let has_queued_turn = state.write_leases.has_queued_turn(thread_id)
-            || state.compactions.queued.contains_key(&thread_id)
-            || state
-                .compactions
-                .post_compaction_turns
-                .get(&thread_id)
-                .is_some_and(|queue| !queue.is_empty());
+        let status = state.thread_work_status(thread_id);
+        let has_pending_interaction = status.pending_interaction;
+        let has_active_turn = status.has_active_work();
+        let has_queued_turn = status.has_queued_work();
         let write_lease_busy = state.write_leases.has_overlapping_agent_holder(&lease_key)
             || state
                 .write_leases
@@ -707,23 +681,19 @@ impl State {
         let Some(hook) = inner.checkpoint_hook() else {
             return;
         };
-        let handle = tokio::runtime::Handle::try_current()
-            .ok()
-            .or_else(|| inner.tokio_handle.get().cloned());
-        if let Some(handle) = handle {
-            handle.spawn(async move {
-                let is_capturing = inner
-                    .store
-                    .read(move |store| store.turn_checkpoint(thread_id, turn_id))
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some_and(|record| record.status == CheckpointStatus::Capturing);
-                if is_capturing {
-                    hook.abort_before(thread_id, turn_id).await;
-                }
-            });
-        }
+        let inner_for_task = Arc::clone(&inner);
+        let _ = inner.spawn_tracked(async move {
+            let is_capturing = inner_for_task
+                .store
+                .read(move |store| store.turn_checkpoint(thread_id, turn_id))
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|record| record.status == CheckpointStatus::Capturing);
+            if is_capturing {
+                hook.abort_before(thread_id, turn_id).await;
+            }
+        });
     }
 
     /// Broadcasts deferred post-turn `TurnCheckpointUpdated` summaries right after terminal `TurnState`

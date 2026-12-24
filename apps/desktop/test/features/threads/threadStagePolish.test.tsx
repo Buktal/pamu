@@ -18,7 +18,7 @@ import {
   hasActiveSelectionInside,
   isRevealExcludedNode,
   splitStreamingRevealUnits,
-} from "@/components/markdown/reveal/useStreamingTextReveal";
+} from "@/components/markdown/useStreamingTextReveal";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ThreadActivityState } from "@/features/threads/submission/threadActivityModel";
 import {
@@ -537,28 +537,34 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
 
     const baseComposerProps = {
       thread: makeThread(),
-      workspacePath: "/repo",
-      providerLabel: "Codex",
+      workspace: { path: "/repo" },
+      provider: { label: "Codex" },
       activity: makeActivity({
         showInteractionDock: true,
         composerMode: "hidden_by_interaction",
         composerEditable: false,
       }),
-      isRestoringArchive: false,
-      exitSettling: false,
-      isSubmitting: false,
-      permissionModeUpdating: false,
-      draft: "",
-      draftTruncated: false,
-      sendError: null,
-      canRestoreArchived: false,
-      onRestoreArchived: () => {},
-      onPermissionModeChange: () => {},
-      onDraftChange: () => {},
-      onDismissDraftTruncated: () => {},
-      onDismissSendError: () => {},
-      onInterrupt: () => {},
-      onSend: () => {},
+      draftState: {
+        draft: "",
+        truncated: false,
+        sendError: null,
+        onChange: () => {},
+        onDismissTruncated: () => {},
+        onDismissSendError: () => {},
+      },
+      execution: {
+        exitSettling: false,
+        isSubmitting: false,
+        permissionModeUpdating: false,
+        onPermissionModeChange: () => {},
+        onInterrupt: () => {},
+        onSend: () => {},
+      },
+      lifecycle: {
+        canRestoreArchived: false,
+        isRestoringArchive: false,
+        onRestoreArchived: () => {},
+      },
       followupQueue,
     };
 

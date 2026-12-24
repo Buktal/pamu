@@ -13,16 +13,7 @@ files:
   - "xtask/src/lib.rs"
 rule:
   any:
-    - kind: inner_attribute_item
-      regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"
-    - kind: macro_invocation
-      all:
-        - has:
-            field: macro
-            regex: "^cfg$"
-        - has:
-            kind: token_tree
-            regex: "\\btest\\b"
+    - matches: rust-cfg-test-non-module
     - all:
         - kind: attribute_item
         - regex: "(?:cfg|cfg_attr)\\s*\\([\\s\\S]*\\btest\\b"

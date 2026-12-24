@@ -15,10 +15,11 @@ import {
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
@@ -73,49 +74,54 @@ export function GitCreateBranchDialogBody({
         </AppDialogDescription>
       </DialogHeader>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4 px-6 pb-6">
-        {writeLeaseBusy && (
-          <StatusAlert
-            tone="warning"
-            icon={<Lock />}
-            description={t("git.errorWriteLeaseBusy")}
-            className="rounded-xl py-2.5"
-          />
-        )}
+      <form onSubmit={handleSubmit} className="flex flex-col">
+        <div className="flex flex-col gap-4 px-6 pb-5">
+          {writeLeaseBusy && (
+            <StatusAlert
+              tone="warning"
+              icon={<Lock />}
+              description={t("git.errorWriteLeaseBusy")}
+              className="rounded-xl py-2.5"
+            />
+          )}
 
-        <FormField>
-          <FormFieldLabel htmlFor="git-create-branch-name" className="text-sm">
-            {t("git.createBranchNameLabel")}
-          </FormFieldLabel>
-          <Input
-            id="git-create-branch-name"
-            data-testid="git-create-branch-input"
-            autoFocus
-            value={branchName}
-            disabled={mutationPending}
-            placeholder={t("git.createBranchNamePlaceholder")}
-            onChange={(event) => onBranchNameChange(event.target.value)}
-            className="h-9 rounded-lg border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-          />
-          <FormFieldDescription className="text-xs">
-            {t("git.createBranchNameHelper")}
-          </FormFieldDescription>
-        </FormField>
+          <FormField>
+            <FormFieldLabel
+              htmlFor="git-create-branch-name"
+              className="text-sm"
+            >
+              {t("git.createBranchNameLabel")}
+            </FormFieldLabel>
+            <Input
+              id="git-create-branch-name"
+              data-testid="git-create-branch-input"
+              autoFocus
+              value={branchName}
+              disabled={mutationPending}
+              placeholder={t("git.createBranchNamePlaceholder")}
+              onChange={(event) => onBranchNameChange(event.target.value)}
+              className="h-8 rounded-lg border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
+            />
+            <FormFieldDescription className="text-xs">
+              {t("git.createBranchNameHelper")}
+            </FormFieldDescription>
+          </FormField>
 
-        {localizedError && (
-          <StatusAlert
-            tone="destructive"
-            data-testid="git-create-branch-error"
-            icon={<AlertCircle />}
-            description={localizedError}
-            className="rounded-xl py-2.5"
-          />
-        )}
+          {localizedError && (
+            <StatusAlert
+              tone="destructive"
+              data-testid="git-create-branch-error"
+              icon={<AlertCircle />}
+              description={localizedError}
+              className="rounded-xl py-2.5"
+            />
+          )}
+        </div>
 
-        <DialogFooter className="mx-0 mb-0 border-0 bg-transparent p-0 pt-2">
+        <AppDialogFooter className="mx-0 mb-0 px-6 py-3.5">
           <Button
             type="button"
-            variant="secondary"
+            variant="outline"
             disabled={mutationPending}
             onClick={onCancel}
           >
@@ -129,7 +135,7 @@ export function GitCreateBranchDialogBody({
             {mutationPending && <Spinner />}
             <span>{t("git.createBranchConfirm")}</span>
           </Button>
-        </DialogFooter>
+        </AppDialogFooter>
       </form>
     </>
   );

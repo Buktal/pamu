@@ -18,8 +18,10 @@ import {
   followupEditAttachmentScope,
   useFollowupQueueStore,
 } from "@/features/threads/submission";
+import { subscribeExecutionRootDeliverySync } from "@/features/workspace/delivery";
 import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane/checkpointWorkbenchSync";
+import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
 import {
   buildExecutionRootKey,
   normalizeWorktreePath,
@@ -77,7 +79,18 @@ export function bootShellLifecycle(): () => void {
       threadProjectionStore.getState().activeMutatingExecutionRoots,
     );
 
+  const initialManageWorktrees =
+    useWorkbenchSyncStore.getState().pendingOpenManageWorktrees;
+  if (initialManageWorktrees) {
+    useWorkbenchSyncStore
+      .getState()
+      .consumePendingOpenManageWorktrees(initialManageWorktrees.seq);
+    void openManagedWorktreesDialog(initialManageWorktrees.workspaceId);
+  }
+
   const disposers: Array<() => void> = [
+    subscribeExecutionRootDeliverySync(),
+
     useUpdaterStore.subscribe((next, prev) => {
       if (
         next.state.currentVersion !== prev.state.currentVersion ||
@@ -92,6 +105,14 @@ export function bootShellLifecycle(): () => void {
       if (req && req !== prev.pendingTerminalCommand) {
         useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
         void dispatchPendingTerminalCommand(req);
+      }
+
+      const openManage = state.pendingOpenManageWorktrees;
+      if (openManage && openManage !== prev.pendingOpenManageWorktrees) {
+        useWorkbenchSyncStore
+          .getState()
+          .consumePendingOpenManageWorktrees(openManage.seq);
+        void openManagedWorktreesDialog(openManage.workspaceId);
       }
 
       const removed = state.lastExecutionRootRemoved;

@@ -97,8 +97,11 @@ afterEach(() => {
   resetUpdaterStoreForTesting();
   useDialogStore.setState(useDialogStore.getInitialState(), true);
   useDraftStore.getState().reset();
-  useWorkbenchSyncStore.getState().reset();
-  useThreadActivityStore.getState().reset();
+  useWorkbenchSyncStore.setState(useWorkbenchSyncStore.getInitialState(), true);
+  useThreadActivityStore.setState(
+    useThreadActivityStore.getInitialState(),
+    true,
+  );
   useComposerAttachmentStore.getState().resetAll();
   useFollowupQueueStore.getState().reset();
   useProviderSwitchStore.getState().reset();

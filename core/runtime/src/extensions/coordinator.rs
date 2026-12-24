@@ -11,7 +11,8 @@ use std::{
 
 use lru::LruCache;
 use pamu_provider_api::{
-    CreateExternalMcpServerInput, ExternalMcpResolver, ExternalMcpServerConfig, SlashCommandInfo,
+    CreateExternalMcpServerInput, ExternalMcpResolver, ExternalMcpServerConfig,
+    NativeWorkspaceConfigNoticeRule, SlashCommandInfo,
 };
 use uuid::Uuid;
 
@@ -38,9 +39,20 @@ use crate::{
 /// Maximum cached `(provider_instance_id, execution_root)` rule/skill discovery snapshots retained.
 pub const MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES: usize = 32;
 
+/// Capability- and adapter-derived policy passed by `AgentRuntime` into `ExtensionsCoordinator`
+/// so extension snapshot projection never branches on provider names.
+#[derive(Clone, Debug)]
+pub(crate) struct ExtensionProviderPolicy {
+    pub(crate) active_provider: Option<String>,
+    pub(crate) provider_supports_external_mcp: bool,
+    pub(crate) active_overrides_native_mcp: bool,
+    pub(crate) native_override_providers: BTreeSet<String>,
+    pub(crate) native_config_notice_rules: Vec<NativeWorkspaceConfigNoticeRule>,
+}
+
 /// Self-contained coordinator owning the extensions discovery LRU cache, `ExternalMcpResolver`,
 /// `ExternalMcpProber`, and direct `StoreHandle` access without routing through `AgentRuntime`.
-pub struct ExtensionsCoordinator {
+pub(crate) struct ExtensionsCoordinator {
     pub(super) store: StoreHandle,
     pub(super) external_mcp_resolver: Arc<dyn ExternalMcpResolver>,
     pub(super) external_mcp_prober: Arc<ExternalMcpProber>,
@@ -52,7 +64,7 @@ pub struct ExtensionsCoordinator {
 async fn discover_workspace_mcp_bundle(
     exec_path: Option<PathBuf>,
     active_provider: Option<&str>,
-    is_remote_opencode: bool,
+    notice_rules: Vec<NativeWorkspaceConfigNoticeRule>,
 ) -> Result<
     (
         DiscoveredWorkspaceMcp,
@@ -68,11 +80,7 @@ async fn discover_workspace_mcp_bundle(
         match exec_path {
             Some(path) => {
                 let discovered = discover_workspace_mcp_declarations(&path);
-                let notices = discover_native_config_notices(
-                    &path,
-                    provider_owned.as_deref(),
-                    is_remote_opencode,
-                );
+                let notices = discover_native_config_notices(&path, &notice_rules);
                 (discovered, notices, native_mcps)
             }
             None => (Default::default(), Vec::new(), native_mcps),
@@ -93,7 +101,8 @@ fn collect_snapshot_mcp_servers(
     trusts: &[WorkspaceExtensionTrustRecord],
     overrides: &[WorkspaceExtensionOverride],
     native_mcps: &[ProviderNativeMcpEntry],
-    active_provider: Option<&str>,
+    active_overrides_native_mcp: bool,
+    native_override_providers: &BTreeSet<String>,
 ) -> (Vec<McpServerState>, usize, String) {
     let mut pamu_fingerprints: HashMap<String, String> = HashMap::new();
     let user_server_names: BTreeSet<String> = user_configs
@@ -129,7 +138,8 @@ fn collect_snapshot_mcp_servers(
         &mut mcp_servers,
         &pamu_fingerprints,
         native_mcps,
-        active_provider,
+        active_overrides_native_mcp,
+        native_override_providers,
     );
     (mcp_servers, untrusted_count, untrusted_digest)
 }
@@ -232,10 +242,10 @@ impl ExtensionsCoordinator {
         &self,
         request: GetWorkspaceExtensionsRequest,
         resolved_root: Option<ResolvedExecutionRoot>,
-        active_provider: Option<&str>,
-        is_remote_opencode: bool,
+        provider_policy: ExtensionProviderPolicy,
         catalog_native_commands: &[SlashCommandInfo],
     ) -> Result<WorkspaceExtensionsSnapshot, RuntimeError> {
+        let active_provider = provider_policy.active_provider.as_deref();
         let (trusts, overrides) = self.load_workspace_policies(resolved_root.as_ref()).await?;
         let user_configs = self.external_mcp_resolver.list_configs();
         let cache_key = (
@@ -265,7 +275,7 @@ impl ExtensionsCoordinator {
         let (workspace_mcp, native_config_notices, native_mcps) = discover_workspace_mcp_bundle(
             resolved_root.as_ref().map(|r| r.execution_path.clone()),
             active_provider,
-            is_remote_opencode,
+            provider_policy.native_config_notice_rules,
         )
         .await?;
 
@@ -279,7 +289,8 @@ impl ExtensionsCoordinator {
             &trusts,
             &overrides,
             &native_mcps,
-            active_provider,
+            provider_policy.active_overrides_native_mcp,
+            &provider_policy.native_override_providers,
         );
         let root_key = resolved_root
             .as_ref()
@@ -305,6 +316,7 @@ impl ExtensionsCoordinator {
                 .as_ref()
                 .is_some_and(|r| r.worktree_path.is_some()),
             provider_instance_id: request.provider_instance_id,
+            provider_supports_external_mcp: provider_policy.provider_supports_external_mcp,
             rules: rules_res.rules,
             rules_truncated: rules_res.truncated,
             skills,

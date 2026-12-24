@@ -225,7 +225,7 @@ pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Inter
         let prompt = extract_question_prompt(fields.raw_input.as_ref())
             .or_else(|| fields.title.clone())
             .or_else(|| fields.name.clone())
-            .unwrap_or_else(|| "请选择".into());
+            .unwrap_or_else(|| "Please select an option".into());
         return Interaction::Question {
             questions: vec![Question {
                 id: "choice".into(),
@@ -243,7 +243,7 @@ pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Inter
         .title
         .clone()
         .or_else(|| fields.name.clone())
-        .unwrap_or_else(|| "ACP 工具调用".into());
+        .unwrap_or_else(|| "ACP tool call".into());
     let detail = fields
         .raw_input
         .as_ref()

@@ -186,6 +186,32 @@ mod shared_base {
         assert_eq!(parse_iso8601_ms("1970-01-01T08:00:00+08:00"), Some(0));
         assert_eq!(parse_iso8601_ms("1970-01-01 00:00:02"), Some(2_000));
         assert_eq!(parse_iso8601_ms("invalid"), None);
+        // Unified quota-reset parser must reject small integers (like HTTP 429 or relative seconds)
+        // while normalizing modern Unix seconds, Unix ms, and ISO-8601 strings.
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(429))),
+            None
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(60))),
+            None
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(0))),
+            None
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(1_740_000_000))),
+            Some(1_740_000_000_000)
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(1_740_000_000_123_i64))),
+            Some(1_740_000_000_123)
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!("2026-04-01T12:00:00Z"))),
+            parse_iso8601_ms("2026-04-01T12:00:00Z")
+        );
     }
 
     /// Verifies canonical reasoning effort normalization and nearest-level clamping.
@@ -225,15 +251,15 @@ mod shared_base {
         std::fs::create_dir_all(&outside).unwrap();
         let canonical_root = dunce::canonicalize(&workspace).unwrap();
 
-        assert!(crate::path::is_path_within_canonical_root(
+        assert!(crate::policy::is_path_within_canonical_root(
             &canonical_root,
             Path::new("nested/file.rs")
         ));
-        assert!(!crate::path::is_path_within_canonical_root(
+        assert!(!crate::policy::is_path_within_canonical_root(
             &canonical_root,
             Path::new("../outside/escape.rs")
         ));
-        assert!(!crate::path::is_path_within_canonical_root(
+        assert!(!crate::policy::is_path_within_canonical_root(
             &canonical_root,
             &outside.join("abs.rs")
         ));
@@ -465,7 +491,7 @@ mod stdio {
             .await
             .unwrap_err();
         assert!(
-            err.contains("4194304") && err.contains("单行输出超过"),
+            err.contains("4194304") && err.contains("output line exceeded"),
             "expected explicit 4 MiB line limit error, got: {err}"
         );
         oversized_proc.close().await;
@@ -519,7 +545,7 @@ mod stdio {
         .await
         .expect("receive_raw must not park waiting for live child stderr")
         .unwrap_err();
-        assert!(err.contains("Provider 事件格式错误"), "got: {err}");
+        assert!(err.contains("Malformed provider event"), "got: {err}");
         proc.close().await;
     }
 }
@@ -678,6 +704,64 @@ mod shared_deep_modules {
             pamu_provider_api::ProviderEvent::SubagentLifecycle { update, .. }
                 if update.status == SubagentStatus::Running
         ));
+    }
+
+    /// Verifies `SubagentRegistry` evicts settled entries immediately on insert without waiting for
+    /// `finish_turn` and enforces `max_total` even when leaked active subagents never terminate.
+    #[test]
+    fn subagent_registry_caps_settled_on_insert_and_bounds_leaked_active_entries() {
+        let mut registry: SubagentRegistry<()> = SubagentRegistry::with_limits(2, 4);
+        let turn_id = Uuid::new_v4();
+        let make = |native_id: &str| SubagentEntry {
+            native_subagent_id: native_id.to_string(),
+            parent_tool_call_id: None,
+            name: native_id.to_string(),
+            role: None,
+            task_title: None,
+            prompt_preview: None,
+            status: SubagentStatus::Running,
+            has_detailed_stream: false,
+            current_step_summary: None,
+            error: None,
+            extra: (),
+        };
+
+        // Settled subagents inside a single turn are evicted at insert time (never waiting for finish_turn).
+        for idx in 1..=5 {
+            let entry = registry.get_or_insert_with(format!("done-{idx}"), make);
+            entry.status = SubagentStatus::Completed;
+            assert!(registry.len() <= 2);
+        }
+        assert_eq!(registry.len(), 2);
+        assert!(!registry.contains("done-1"));
+        assert!(!registry.contains("done-3"));
+        assert!(registry.contains("done-4"));
+        assert!(registry.contains("done-5"));
+
+        // Leaked active subagents missing terminal events hit `max_total` and evict the oldest active entry.
+        let mut leaked: SubagentRegistry<()> = SubagentRegistry::with_limits(2, 4);
+        for idx in 1..=4 {
+            leaked.get_or_insert_with(format!("active-{idx}"), make);
+        }
+        assert_eq!(leaked.len(), 4);
+        let leaked_req = Uuid::new_v4();
+        assert!(
+            leaked
+                .begin_interaction(turn_id, "active-1", leaked_req)
+                .is_some()
+        );
+
+        leaked.get_or_insert_with("active-5".into(), make);
+        assert_eq!(leaked.len(), 4);
+        assert!(
+            !leaked.contains("active-1"),
+            "oldest leaked active subagent must be evicted at max_total"
+        );
+        assert!(leaked.contains("active-5"));
+        assert!(
+            leaked.end_interaction(turn_id, leaked_req).is_none(),
+            "interaction mapping for evicted subagent must be purged"
+        );
     }
 
     /// Verifies `TextTrack` and `TurnDriver::push_text` bound retained prefix memory at

@@ -36,6 +36,11 @@ export interface ExecutionRootScopedEvent {
   executionRootKey?: string | null;
 }
 
+// Strips the Windows extended-length verbatim path prefix (`\\?\`) when present.
+export function stripWindowsVerbatimPrefix(value: string): string {
+  return value.replace(/^\\\\\?\\/, "");
+}
+
 // Normalizes an optional worktree path into a trimmed non-empty string or `null`.
 export function normalizeWorktreePath(
   worktreePath?: string | null,

@@ -22,19 +22,19 @@ import {
   isTurnStatusActive,
   isTurnStatusTerminal,
 } from "@/agent/projection/reducer";
-import { FullAccessConfirmDialog } from "@/features/threads/composer/FullAccessConfirmDialog";
-import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
+import { FullAccessConfirmDialog } from "@/features/threads/composer/permission/FullAccessConfirmDialog";
+import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
 import {
   getNextPermissionMode,
   MUTATING_PERMISSION_SPECS,
   READ_ONLY_PERMISSION_SPEC,
   resolveProviderSeedPermissionMode,
-} from "@/features/threads/composer/permissionModes";
+} from "@/features/threads/composer/permission/permissionModes";
 import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

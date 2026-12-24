@@ -110,7 +110,7 @@ export function ThreadSearchBar({
   return (
     <search
       aria-label={t("thread.searchLabel")}
-      className="flex flex-col rounded-xl border border-border bg-popover text-popover-foreground shadow-composer-soft"
+      className="flex flex-col rounded-xl border border-border bg-popover text-popover-foreground shadow-composer-soft focus-within:border-border-hover focus-within:ring-2 focus-within:ring-ring/50"
     >
       <div className="flex items-center gap-1.5 px-2.5 py-1.5">
         <Search className="size-3.5 shrink-0 text-subtle-foreground" />

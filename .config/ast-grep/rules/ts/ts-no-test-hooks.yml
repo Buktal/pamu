@@ -1,10 +1,11 @@
 id: ts-no-test-hooks
 language: tsx
 severity: error
-message: "Production TS/TSX files must not declare or expose test-only hooks (__test*, *TestOnly*, *ForTesting*, __reset*ForTest)."
+message: "Production TS/TSX/JS files must not declare or expose test-only hooks (__test*, *TestOnly*, *ForTesting*, __reset*ForTest)."
 files:
   - "apps/desktop/ui/**/*.{ts,tsx}"
   - "packages/*/src/**/*.{ts,tsx}"
+  - "core/adapters/pi/src/**/*.js"
   - "scripts/**/*.ts"
 ignores:
   - "apps/desktop/ui/components/ui/**"

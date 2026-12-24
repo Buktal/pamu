@@ -2,11 +2,13 @@
 //! `ProviderEvent`s, performing all tool classification, title/command extraction, command
 //! exit-code inspection, and structured failure mapping in Rust via single-source crates.
 
-use std::collections::HashMap;
+use std::num::NonZeroUsize;
 
+use lru::LruCache;
 use pamu_adapter_support::{
     failure::build_provider_failure_with_hint,
     tools::{compact_title, extract_command_from_input, extract_tool_title, format_json_payload},
+    turn::MAX_TRACKED_TOOL_CALLS,
 };
 use pamu_provider_api::{
     ProviderEvent, SubagentItemDelta, SubagentItemKind, ToolCallStatus, ToolKind, TurnStatus,
@@ -25,10 +27,21 @@ struct TrackedBridgeTool {
     input: Option<String>,
 }
 
-/// Stateful per-session translator converting raw Claude bridge NDJSON frames into `ProviderEvent`s.
-#[derive(Default)]
+/// Stateful per-session translator converting raw Claude bridge NDJSON frames into `ProviderEvent`s
+/// with bounded LRU tool metadata tracking (`MAX_TRACKED_TOOL_CALLS`) and immediate removal on completion.
 pub(crate) struct BridgeEventTranslator {
-    tools: HashMap<String, TrackedBridgeTool>,
+    tools: LruCache<String, TrackedBridgeTool>,
+}
+
+impl Default for BridgeEventTranslator {
+    /// Creates an empty translator bounded at `MAX_TRACKED_TOOL_CALLS`.
+    fn default() -> Self {
+        Self {
+            tools: LruCache::new(
+                NonZeroUsize::new(MAX_TRACKED_TOOL_CALLS).expect("non-zero tool cap"),
+            ),
+        }
+    }
 }
 
 /// Wire payload emitted by the bridge for `toolCallStarted`.
@@ -144,7 +157,7 @@ impl BridgeEventTranslator {
             .flatten();
         let input = raw.raw_input.as_ref().and_then(format_json_payload);
 
-        self.tools.insert(
+        self.tools.put(
             raw.call_id.clone(),
             TrackedBridgeTool {
                 tool_name: raw.raw_tool_name.clone(),
@@ -246,7 +259,7 @@ impl BridgeEventTranslator {
             .map_err(|err| format!("Invalid toolCallCompleted: {err}"))?;
         let kind = self
             .tools
-            .get(&raw.call_id)
+            .pop(&raw.call_id)
             .map(|tracked| tracked.kind)
             .unwrap_or_else(|| classify_tool_kind(&raw.raw_tool_name));
 

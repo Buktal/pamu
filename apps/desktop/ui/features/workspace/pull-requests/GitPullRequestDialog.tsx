@@ -16,10 +16,11 @@ import { Button } from "@/components/Button";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import {
   handoffFromPullRequestToPush,
@@ -148,10 +149,10 @@ function GitPullRequestDialogFooter({
         : t("pullRequests.createAction");
 
   return (
-    <DialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 border-0 bg-transparent p-0 pt-1">
+    <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
       <Button
         type="button"
-        variant="secondary"
+        variant="outline"
         disabled={creating}
         onClick={onClose}
       >
@@ -170,7 +171,7 @@ function GitPullRequestDialogFooter({
           <span>{submitLabel}</span>
         </Button>
       )}
-    </DialogFooter>
+    </AppDialogFooter>
   );
 }
 
@@ -284,23 +285,23 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
         </AppDialogDescription>
       </DialogHeader>
 
-      <div className="flex flex-col gap-3.5 px-6 pb-6">
+      <div className="flex flex-col gap-3.5 px-6 pb-5">
         <GitPullRequestDialogSectionsBody
           dialogProps={props}
           showUnavailable={showUnavailable}
           showCreateForm={showCreateForm}
         />
-
-        <GitPullRequestDialogFooter
-          showCreateForm={showCreateForm}
-          creating={props.creating}
-          draft={props.draft}
-          hasCreateError={Boolean(props.createError)}
-          canSubmit={guard.canSubmit}
-          onClose={props.onClose}
-          onSubmit={props.onSubmit}
-        />
       </div>
+
+      <GitPullRequestDialogFooter
+        showCreateForm={showCreateForm}
+        creating={props.creating}
+        draft={props.draft}
+        hasCreateError={Boolean(props.createError)}
+        canSubmit={guard.canSubmit}
+        onClose={props.onClose}
+        onSubmit={props.onSubmit}
+      />
     </>
   );
 }

@@ -1,7 +1,7 @@
 //! Secret-safe instance patch DTOs, runtime hydration context, validation helpers,
 //! and deterministic non-secret configuration fingerprinting.
 
-use std::{collections::HashSet, fmt, path::PathBuf};
+use std::{fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,7 +12,7 @@ use super::{
     ProviderAccentColor, ProviderConfig, ProviderInstanceConfig, ProviderKind, SECRET_REF_PREFIX,
     default_true,
 };
-use crate::{ProviderLaunchSpec, ResolvedProviderLaunch};
+use crate::{ProviderLaunchSpec, ResolvedProviderLaunch, util::validate_provider_env_entries};
 
 /// One persisted environment variable binding on a provider instance.
 /// Sensitive entries NEVER store plaintext `value`; they carry only an opaque `secret_ref`.
@@ -161,6 +161,35 @@ pub struct ResolvedRuntimeContext {
     pub secret_values: Vec<String>,
     /// Optional ACP Registry launch metadata hydrated by the host for `AcpSourceKind::Registry`.
     pub acp_registry_launch: Option<AcpRegistryLaunchHint>,
+}
+
+/// Returns the last value bound to `name` (ASCII case-insensitive) in an env list, preserving empty strings.
+pub fn lookup_env<'a>(entries: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// Returns the last value bound to `name` (ASCII case-insensitive) if trimmed non-empty;
+/// a trailing empty override returns `None` instead of surfacing an earlier entry.
+pub fn lookup_env_non_empty<'a>(entries: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    lookup_env(entries, name)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+impl ResolvedRuntimeContext {
+    /// Returns the last configured value for `name` (case-insensitive), preserving empty overrides.
+    pub fn env_value(&self, name: &str) -> Option<&str> {
+        lookup_env(&self.environment, name)
+    }
+
+    /// Returns the last configured trimmed non-empty value for `name` (case-insensitive).
+    pub fn env_value_non_empty(&self, name: &str) -> Option<&str> {
+        lookup_env_non_empty(&self.environment, name)
+    }
 }
 
 impl fmt::Debug for ResolvedRuntimeContext {
@@ -325,56 +354,12 @@ pub fn validate_provider_instance_config(
             "Built-in default instance identifier mismatch",
         ));
     }
-    if instance.environment.len() > MAX_ENV_VARS_PER_INSTANCE {
-        return Err(ProviderConfigValidationError::new(
-            "Provider instance environment variable count exceeds limit",
-        ));
-    }
-    let mut env_names = HashSet::new();
-    for entry in &instance.environment {
-        if !is_valid_env_var_name(&entry.name) {
-            return Err(ProviderConfigValidationError::new(format!(
-                "Invalid environment variable name: {}",
-                entry.name
-            )));
-        }
-        if !env_names.insert(entry.name.to_ascii_uppercase()) {
-            return Err(ProviderConfigValidationError::new(format!(
-                "Duplicate environment variable name: {}",
-                entry.name
-            )));
-        }
-        if entry.sensitive {
-            if entry.value.is_some() {
-                return Err(ProviderConfigValidationError::new(
-                    "Sensitive environment variables must not store plaintext values",
-                ));
-            }
-            if let Some(secret_ref) = entry.secret_ref.as_deref()
-                && !is_valid_secret_ref(secret_ref)
-            {
-                return Err(ProviderConfigValidationError::new(
-                    "Invalid secret reference on sensitive environment variable",
-                ));
-            }
-        } else {
-            if entry.secret_ref.is_some() {
-                return Err(ProviderConfigValidationError::new(
-                    "Non-sensitive environment variables must not carry a secret reference",
-                ));
-            }
-            if entry
-                .value
-                .as_deref()
-                .is_some_and(|v| v.contains('\0') || v.len() > 8192)
-            {
-                return Err(ProviderConfigValidationError::new(format!(
-                    "Environment variable value contains NUL byte or exceeds max length: {}",
-                    entry.name
-                )));
-            }
-        }
-    }
+    validate_provider_env_entries(
+        &instance.environment,
+        MAX_ENV_VARS_PER_INSTANCE,
+        "Provider instance",
+    )
+    .map_err(ProviderConfigValidationError::new)?;
     if !is_valid_optional_text(instance.last_model_id.as_deref(), 256) {
         return Err(ProviderConfigValidationError::new(
             "Invalid default model identifier",

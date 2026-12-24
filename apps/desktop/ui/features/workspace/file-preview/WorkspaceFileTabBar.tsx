@@ -46,21 +46,25 @@ export function WorkspaceFileTabBar({
               closeTestId={`file-tab-close-${tab.relativePath}`}
               closeAriaLabel={t("files.closeFileTab", { name })}
               onClose={() => onCloseTab(tab.relativePath)}
+              leading={
+                <WorkspaceFileIcon
+                  name={name}
+                  kind="file"
+                  className="size-3.5 shrink-0"
+                />
+              }
+              trailing={
+                tab.status.kind === "error" ? (
+                  <AlertCircle
+                    aria-label={t("files.previewErrorTitle")}
+                    data-testid="file-tab-error-indicator"
+                    className="size-3 shrink-0 text-destructive"
+                  />
+                ) : undefined
+              }
               className="max-w-48"
             >
-              <WorkspaceFileIcon
-                name={name}
-                kind="file"
-                className="size-3.5 shrink-0"
-              />
-              <span className="truncate">{name}</span>
-              {tab.status.kind === "error" && (
-                <AlertCircle
-                  aria-label={t("files.previewErrorTitle")}
-                  data-testid="file-tab-error-indicator"
-                  className="size-3 shrink-0 text-destructive"
-                />
-              )}
+              {name}
             </ClosableTabItem>
           );
         })}

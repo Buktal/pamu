@@ -11,3 +11,5 @@ invalid:
     export const setClockForTesting = () => {};
   - |
     export interface StateTestOnlyApi { reset(): void }
+  - |
+    export function resetForTesting() {}

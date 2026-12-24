@@ -1,7 +1,7 @@
 /**
- * Multi-instance Provider management workbench for Settings -> Providers.
- * Pairs a grouped left instance rail (5 built-ins + clones, Custom ACP) with the keyed ProviderDetailSection,
- * Add Provider Instance dialog (enforcing the 64-instance cap), and Delete confirmation modal.
+ * Multi-instance agent management workbench (Settings -> Agent Marketplace -> My agents).
+ * Pairs a grouped left instance rail (built-ins + extra accounts, custom ACP agents) with the keyed
+ * ProviderDetailSection, the Add dialog (enforcing the 64-instance cap), and Delete confirmation.
  */
 
 import type {
@@ -13,16 +13,12 @@ import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Spinner } from "@/components/ui/spinner";
 import { type TerminalExecutionRootRef, useNavigationStore } from "@/state";
 import { AddProviderInstanceDialog } from "./dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialog } from "./dialogs/DeleteProviderInstanceDialog";
 import { ProviderDetailSection } from "./ProviderDetailSection";
-import {
-  MAX_PROVIDER_INSTANCES,
-  resolveAccentDotClass,
-} from "./providerDescriptorUi";
+import { resolveAccentDotClass } from "./providerDescriptorUi";
 import { readinessBadgeSpec } from "./status/providerReadiness";
 import {
   type ProviderInstanceState,
@@ -42,7 +38,6 @@ export interface ProviderSetupPanelViewProps {
     acp: readonly ProviderInstanceState[];
   };
   active: ProviderInstanceState | undefined;
-  instanceCount: number;
   atInstanceLimit: boolean;
   hostActionsAvailable: boolean;
   terminalRoot?: TerminalExecutionRootRef | null;
@@ -64,7 +59,6 @@ export interface ProviderSetupPanelViewProps {
 export function ProviderSetupPanelView({
   grouped,
   active,
-  instanceCount,
   atInstanceLimit,
   hostActionsAvailable,
   terminalRoot = null,
@@ -104,9 +98,6 @@ export function ProviderSetupPanelView({
               entry={entry}
               selected={active?.instance.id === entry.instance.id}
               onSelect={() => onSelectInstance(entry.instance.id)}
-              onToggleEnabled={(checked) =>
-                onToggleEnabled(entry.instance.id, checked)
-              }
             />
           ))}
         </div>
@@ -122,17 +113,17 @@ export function ProviderSetupPanelView({
             </span>
           </div>
           {grouped.acp.length === 0 ? (
-            <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-card px-3 py-2.5">
-              <p className="text-xs text-muted-foreground">
+            <div className="flex items-center justify-between gap-2 px-2 py-1">
+              <span className="text-sm text-muted-foreground">
                 {t("provider.groupCustomAcpEmpty")}
-              </p>
+              </span>
               <Button
                 type="button"
-                variant="outline"
+                variant="ghost"
                 size="xs"
+                data-testid="provider-rail-add-acp-button"
                 disabled={atInstanceLimit}
                 onClick={onOpenAddDialog}
-                className="w-fit"
               >
                 <Plus data-icon="inline-start" />
                 {t("provider.addAcpCta")}
@@ -145,20 +136,9 @@ export function ProviderSetupPanelView({
                 entry={entry}
                 selected={active?.instance.id === entry.instance.id}
                 onSelect={() => onSelectInstance(entry.instance.id)}
-                onToggleEnabled={(checked) =>
-                  onToggleEnabled(entry.instance.id, checked)
-                }
               />
             ))
           )}
-        </div>
-
-        {/* Instance counter footer */}
-        <div className="mt-auto flex items-center justify-between border-t border-border-subtle px-2 pt-2.5 text-xs text-subtle-foreground">
-          <span>{t("provider.instanceQuotaLabel")}</span>
-          <span className="font-mono tabular-nums">
-            {instanceCount} / {MAX_PROVIDER_INSTANCES}
-          </span>
         </div>
       </div>
 
@@ -188,12 +168,10 @@ function ProviderInstanceRailRow({
   entry,
   selected,
   onSelect,
-  onToggleEnabled,
 }: {
   entry: ProviderInstanceState;
   selected: boolean;
   onSelect: () => void;
-  onToggleEnabled: (enabled: boolean) => void;
 }) {
   const { t } = useTranslation();
   const badge = readinessBadgeSpec(entry.readiness.kind);
@@ -265,15 +243,6 @@ function ProviderInstanceRailRow({
           </div>
         </div>
       </Pressable>
-
-      <ToggleSwitch
-        checked={entry.instance.enabled}
-        ariaLabel={t("provider.toggleInstanceEnabled", {
-          name: entry.instance.displayName,
-        })}
-        testId={`instance-toggle-${entry.instance.id}`}
-        onCheckedChange={onToggleEnabled}
-      />
     </div>
   );
 }
@@ -328,7 +297,6 @@ export function ProviderSetupPanel({
       <ProviderSetupPanelView
         grouped={grouped}
         active={active}
-        instanceCount={instanceCount}
         atInstanceLimit={atInstanceLimit}
         hostActionsAvailable={hostActionsAvailable}
         terminalRoot={effectiveTerminalRoot}

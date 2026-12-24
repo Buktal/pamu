@@ -19,10 +19,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
 import { Button, Pressable } from "@/components/Button";
-import {
-  formatCountdownMs,
-  resolveRemainingRateLimitMs,
-} from "@/lib/usageFormat";
+import { StatusAlert } from "@/components/StatusAlert";
+import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 
 const RECOVERABLE_FAILURE_CATEGORIES = new Set<FailureCategory>([
   "rate_limit",
@@ -144,33 +142,23 @@ export function TurnFailureRecoveryBanner({
   };
 
   return (
-    <div
+    <StatusAlert
+      tone={isRateLimit ? "warning" : "destructive"}
       data-testid="turn-failure-recovery-banner"
       data-failure-category={failure.category}
-      className={cn(
-        "mx-auto mb-2.5 flex w-full max-w-6xl flex-col gap-2 rounded-2xl border px-4 py-3",
-        isRateLimit
-          ? "border-warning bg-warning-surface text-warning-surface-foreground"
-          : "border-destructive bg-destructive-surface text-destructive-surface-foreground",
-      )}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          {isRateLimit ? (
-            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
-          ) : (
-            <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+      icon={isRateLimit ? <AlertTriangle /> : <AlertCircle />}
+      title={title}
+      description={
+        <div className="flex flex-col gap-0.5 text-xs">
+          <span>{subtitle}</span>
+          {!isRateLimit && (
+            <span className="font-mono tabular-nums">
+              {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
+            </span>
           )}
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-sm font-semibold">{title}</span>
-            <span className="text-xs">{subtitle}</span>
-            {!isRateLimit && (
-              <span className="font-mono text-xs tabular-nums">
-                {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
-              </span>
-            )}
-          </div>
         </div>
+      }
+      action={
         <Pressable
           type="button"
           data-testid="recovery-banner-dismiss"
@@ -180,22 +168,23 @@ export function TurnFailureRecoveryBanner({
         >
           <X className="size-3.5" />
         </Pressable>
-      </div>
-
+      }
+      className="mx-auto mb-2.5 w-full max-w-6xl rounded-2xl px-4 py-3"
+    >
       {probeFeedback && (
         <p
           data-testid="recovery-banner-probe-feedback"
-          className="m-0 rounded-lg bg-panel px-2.5 py-1.5 text-xs text-foreground"
+          className="mt-1.5 mb-0 rounded-lg bg-panel px-2.5 py-1.5 text-xs text-foreground"
         >
           {probeFeedback.message}
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 pl-6">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button
           type="button"
           size="xs"
-          variant="secondary"
+          variant="outline"
           data-testid="recovery-banner-retry"
           disabled={retryDisabled}
           onClick={onRetry}
@@ -212,7 +201,7 @@ export function TurnFailureRecoveryBanner({
             variant="outline"
             data-testid="recovery-banner-switch-provider"
             onClick={onSwitchProvider}
-            className="gap-1.5 border-warning bg-card text-foreground"
+            className="gap-1.5"
           >
             <ArrowLeftRight />
             <span>{t("usage.recoverySwitchProvider")}</span>
@@ -228,7 +217,7 @@ export function TurnFailureRecoveryBanner({
               data-testid="recovery-banner-reprobe"
               disabled={probing}
               onClick={() => void handleReprobe()}
-              className="gap-1.5 border-destructive bg-card text-foreground"
+              className="gap-1.5"
             >
               <RefreshCw className={cn(probing && "animate-spin")} />
               <span>{t("usage.recoveryReprobe")}</span>
@@ -239,7 +228,7 @@ export function TurnFailureRecoveryBanner({
               variant="outline"
               data-testid="recovery-banner-open-marketplace"
               onClick={onOpenMarketplace}
-              className="gap-1.5 border-destructive bg-card text-foreground"
+              className="gap-1.5"
             >
               <Store />
               <span>{t("usage.recoveryOpenMarketplace")}</span>
@@ -247,6 +236,6 @@ export function TurnFailureRecoveryBanner({
           </>
         )}
       </div>
-    </div>
+    </StatusAlert>
   );
 }

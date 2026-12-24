@@ -132,7 +132,11 @@ describe("first-class provider API Key, Base URL & presets", () => {
         />
       </I18nextProvider>,
     );
-    expect(html).toContain("OPENROUTER_API_KEY");
+    expect(html).toContain('data-api-key-env="OPENROUTER_API_KEY"');
+    expect(html).toMatch(
+      /aria-pressed="true"[^>]*data-testid="provider-preset-opencode-openrouter"|data-testid="provider-preset-opencode-openrouter"[^>]*aria-pressed="true"/,
+    );
     expect(html).toContain("provider-firstclass-apikey-masked");
+    expect(html).not.toContain("(OPENROUTER_API_KEY)");
   });
 });

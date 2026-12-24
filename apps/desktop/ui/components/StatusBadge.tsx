@@ -15,13 +15,13 @@ const statusBadgeVariants = cva(
     variants: {
       tone: {
         neutral: "border-border-subtle bg-surface text-muted-foreground",
-        info: "border-info bg-info-surface text-info-surface-foreground",
+        info: "border-info/30 bg-info-surface text-info-surface-foreground",
         success:
-          "border-success bg-success-surface text-success-surface-foreground",
+          "border-success/30 bg-success-surface text-success-surface-foreground",
         warning:
-          "border-warning bg-warning-surface text-warning-surface-foreground",
+          "border-warning/30 bg-warning-surface text-warning-surface-foreground",
         destructive:
-          "border-destructive bg-destructive-surface text-destructive-surface-foreground",
+          "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground",
       },
       shape: {
         rounded: "rounded-md",

@@ -1,0 +1,190 @@
+/**
+ * Single authoritative registry of TanStack React Query cache keys and shared read-only
+ * workspace/thread collection hooks across the desktop renderer.
+ */
+import type {
+  ArchivedThreadSort,
+  ProviderLaunchSpec,
+  Thread,
+  UsageDateRange,
+  Workspace,
+} from "@pamu/contracts";
+import { useQuery } from "@tanstack/react-query";
+import {
+  listArchivedThreads,
+  listThreads,
+  listWorkspaces,
+} from "@/agent/client";
+
+export const WORKSPACES_QUERY_KEY = ["workspaces"] as const;
+export const THREADS_QUERY_KEY = ["threads"] as const;
+export const ARCHIVED_THREADS_QUERY_KEY = ["archived-threads"] as const;
+export const PROVIDER_CATALOG_QUERY_PREFIX = ["provider-catalog"] as const;
+export const PROVIDER_DESCRIPTIONS_QUERY_KEY = [
+  "agent-provider-descriptions",
+] as const;
+export const PROVIDER_CAPABILITIES_QUERY_KEY = [
+  "agent-provider-capabilities",
+] as const;
+export const MARKETPLACE_CATALOG_QUERY_KEY = [
+  "agent-marketplace-catalog",
+] as const;
+export const EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY = [
+  "external-mcp-user-configs",
+] as const;
+export const WORKSPACE_EXTENSIONS_QUERY_PREFIX = [
+  "workspace-extensions",
+] as const;
+const USAGE_QUERY_KEY = ["usage"] as const;
+const USAGE_RUNTIME_STATUS_QUERY_KEY = ["usage", "runtime-status"] as const;
+
+const EMPTY_WORKSPACES: Workspace[] = [];
+const EMPTY_THREADS: Thread[] = [];
+
+// Builds the filtered archived-threads React Query key sharing the `ARCHIVED_THREADS_QUERY_KEY` prefix.
+export function archivedThreadsFilteredQueryKey(params: {
+  workspaceId: string | null;
+  query: string;
+  sort: ArchivedThreadSort;
+}) {
+  return [...ARCHIVED_THREADS_QUERY_KEY, params] as const;
+}
+
+// Computes a deterministic non-secret fingerprint for an optional typed provider configuration block.
+function computeProviderConfigKey(
+  providerConfig: ProviderLaunchSpec["providerConfig"],
+): string {
+  if (!providerConfig) return "";
+  switch (providerConfig.providerKind) {
+    case "claude":
+      return `claude|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.customModels.join(",")}`;
+    case "codex":
+      return `codex|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.shadowHomePath ?? ""}|${providerConfig.customModels.join(",")}`;
+    case "antigravity":
+      return `antigravity|${providerConfig.binaryPath ?? ""}|${providerConfig.authMethod}|${providerConfig.apiKeySecretRef ?? ""}|${providerConfig.gcpProject ?? ""}|${providerConfig.gcpLocation ?? ""}|${providerConfig.customModels.join(",")}`;
+    case "opencode":
+      return `opencode|${providerConfig.binaryPath ?? ""}|${providerConfig.serverUrl ?? ""}|${providerConfig.serverPasswordSecretRef ?? ""}|${providerConfig.customModels.join(",")}`;
+    case "pi":
+      return `pi|${providerConfig.binaryPath ?? ""}|${providerConfig.launchArgs ?? ""}|${providerConfig.customModels.join(",")}`;
+    case "acp":
+      return `acp|${providerConfig.source}|${providerConfig.agentId ?? ""}|${providerConfig.commandPath ?? ""}|${providerConfig.commandArgs.join("\0")}|${providerConfig.authMethodId ?? ""}|${providerConfig.distribution ?? ""}|${providerConfig.customModels.join(",")}`;
+  }
+}
+
+// Builds the deterministic React Query key for one provider instance's model/command catalog and workspace scope.
+export function providerCatalogQueryKey(
+  settings: ProviderLaunchSpec,
+  workspacePath: string | null,
+) {
+  const provider = settings.provider.trim().toLowerCase();
+  const instanceId = settings.instanceId?.trim().toLowerCase() || provider;
+  const exe = settings.executablePath?.trim().toLowerCase() ?? "";
+  const url = settings.serverUrl?.trim().toLowerCase() ?? "";
+  const fingerprint = computeProviderConfigKey(settings.providerConfig);
+  const ws =
+    workspacePath
+      ?.trim()
+      .replace(/[\\/]+$/, "")
+      .toLowerCase() ?? "";
+  return [
+    ...PROVIDER_CATALOG_QUERY_PREFIX,
+    provider,
+    instanceId,
+    exe,
+    url,
+    fingerprint,
+    ws,
+  ] as const;
+}
+
+// Builds the React Query key (or prefix when fingerprint is omitted) for probing one provider instance.
+export function providerProbeQueryKey(
+  instanceId: string,
+  fingerprint?: string,
+) {
+  return fingerprint !== undefined
+    ? (["agent-probe-instance", instanceId, fingerprint] as const)
+    : (["agent-probe-instance", instanceId] as const);
+}
+
+// Builds the deterministic React Query key for a workspace/provider extensions snapshot.
+export function workspaceExtensionsQueryKey(
+  workspaceId: string | null,
+  worktreePath: string | null,
+  providerInstanceId: string | null,
+) {
+  return [
+    ...WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+    workspaceId ?? "user-global",
+    worktreePath ?? "",
+    providerInstanceId ?? "",
+  ] as const;
+}
+
+// Builds the React Query key for usage dashboard aggregation queries, or the root usage prefix when omitted.
+export function usageQueryKey(
+  scope?:
+    | {
+        kind: "dashboard";
+        dateRange: UsageDateRange;
+        workspaceId: string | null;
+      }
+    | { kind: "runtime-status" },
+) {
+  if (!scope) return USAGE_QUERY_KEY;
+  if (scope.kind === "runtime-status") return USAGE_RUNTIME_STATUS_QUERY_KEY;
+  return ["usage", "dashboard", scope.dateRange, scope.workspaceId] as const;
+}
+
+// Drops deleted workspace IDs from a persisted/selected filter so views revert cleanly to all/global scope.
+export function resolveExistingWorkspaceId(
+  selectedWorkspaceId: string | null,
+  workspaces: readonly Pick<Workspace, "id">[],
+): string | null {
+  if (!selectedWorkspaceId) return null;
+  return workspaces.some((ws) => ws.id === selectedWorkspaceId)
+    ? selectedWorkspaceId
+    : null;
+}
+
+// Subscribes to the recent workspaces list via React Query.
+export function useWorkspacesQuery() {
+  const query = useQuery({
+    queryKey: WORKSPACES_QUERY_KEY,
+    queryFn: listWorkspaces,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  return {
+    workspaces: query.data ?? EMPTY_WORKSPACES,
+    isLoading: query.isLoading,
+  };
+}
+
+// Subscribes to active (non-archived) threads across workspaces via React Query.
+export function useThreadsQuery() {
+  const query = useQuery({
+    queryKey: THREADS_QUERY_KEY,
+    queryFn: listThreads,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  return {
+    threads: query.data ?? EMPTY_THREADS,
+    isLoading: query.isLoading,
+  };
+}
+
+// Subscribes to archived read-only threads across workspaces via React Query.
+export function useArchivedThreadsQuery() {
+  const query = useQuery({
+    queryKey: ARCHIVED_THREADS_QUERY_KEY,
+    queryFn: () => listArchivedThreads(),
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  return {
+    archivedThreads: query.data ?? EMPTY_THREADS,
+    isLoading: query.isLoading,
+  };
+}

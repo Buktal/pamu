@@ -130,7 +130,7 @@ export function ThreadHistoryBottomBar({
         </Button>
         <Button
           type="button"
-          variant="secondary"
+          variant="outline"
           size="sm"
           data-testid="jump-to-latest-history-button"
           onClick={onJumpToLatest}

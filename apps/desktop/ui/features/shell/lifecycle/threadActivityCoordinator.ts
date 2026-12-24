@@ -16,6 +16,7 @@ import {
   subscribeThreadActivity,
 } from "@/agent/shell";
 import i18n from "@/i18n";
+import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import {
   type AppToastTone,
@@ -171,26 +172,6 @@ function emitJumpToast(
   });
 }
 
-// Registers an async IPC listener disposer or disposes immediately if torn down before settlement.
-export function attachAsyncSubscription(
-  subscription: Promise<() => void>,
-  isActive: () => boolean,
-  asyncDisposers: Array<() => void>,
-): void {
-  void subscription.then(
-    (dispose) => {
-      if (isActive()) {
-        asyncDisposers.push(dispose);
-      } else {
-        dispose();
-      }
-    },
-    (error) => {
-      console.warn("[pamu] failed to attach host subscription:", error);
-    },
-  );
-}
-
 // Dispatches OS attention when unfocused (falling back to toast if native window stayed focused) or an in-app toast.
 function dispatchTransitionNotice(params: {
   kind: ThreadNotificationKind;
@@ -283,52 +264,51 @@ export function startThreadActivityCoordinator(
 ): () => void {
   let active = true;
   const isActive = () => active;
-  const asyncDisposers: Array<() => void> = [];
   const { getCachedThreads, onBackgroundThreadSettled } = options;
-
-  attachAsyncSubscription(
-    subscribeThreadActivity((event) => {
-      if (!active) return;
-      const viewedThreadId = getViewedThreadId();
-      const focused = isDocumentFocused();
-      const { notify } = useThreadActivityStore
-        .getState()
-        .applyThreadActivityEvent(event, viewedThreadId, focused);
-      if (notify) {
-        dispatchTransitionNotice({
-          kind: notify,
-          threadId: event.threadId,
-          hintWorkspaceId: event.workspaceId ?? null,
-          viewedThreadId,
-          focused,
-          isActive,
-          getCachedThreads,
-        });
-      }
-      if (event.status !== "running") {
-        threadProjectionStore
+  const asyncDisposers: Array<() => void> = [
+    attachAsyncSubscription((isSubActive) =>
+      subscribeThreadActivity((event) => {
+        if (!isSubActive()) return;
+        const viewedThreadId = getViewedThreadId();
+        const focused = isDocumentFocused();
+        const { notify } = useThreadActivityStore
           .getState()
-          .clearActiveMutatingRoot(event.threadId);
-      }
-      if (
-        event.status !== "running" &&
-        (viewedThreadId !== event.threadId || event.status === "idle")
-      ) {
-        onBackgroundThreadSettled?.(event);
-      }
-    }),
-    isActive,
-    asyncDisposers,
-  );
-
-  attachAsyncSubscription(
-    subscribeNotificationClicked((event: NotificationClickedEvent) => {
-      if (!active) return;
-      jumpToThread(event.threadId, event.workspaceId ?? null, getCachedThreads);
-    }),
-    isActive,
-    asyncDisposers,
-  );
+          .applyThreadActivityEvent(event, viewedThreadId, focused);
+        if (notify) {
+          dispatchTransitionNotice({
+            kind: notify,
+            threadId: event.threadId,
+            hintWorkspaceId: event.workspaceId ?? null,
+            viewedThreadId,
+            focused,
+            isActive,
+            getCachedThreads,
+          });
+        }
+        if (event.status !== "running") {
+          threadProjectionStore
+            .getState()
+            .clearActiveMutatingRoot(event.threadId);
+        }
+        if (
+          event.status !== "running" &&
+          (viewedThreadId !== event.threadId || event.status === "idle")
+        ) {
+          onBackgroundThreadSettled?.(event);
+        }
+      }),
+    ),
+    attachAsyncSubscription((isSubActive) =>
+      subscribeNotificationClicked((event: NotificationClickedEvent) => {
+        if (!isSubActive()) return;
+        jumpToThread(
+          event.threadId,
+          event.workspaceId ?? null,
+          getCachedThreads,
+        );
+      }),
+    ),
+  ];
 
   const stopProjectionSync = threadProjectionStore.subscribe((next, prev) =>
     syncProjectionSnapshotTransitions(next, prev, isActive, getCachedThreads),

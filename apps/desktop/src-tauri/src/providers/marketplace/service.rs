@@ -146,45 +146,58 @@ impl MarketplaceManager {
         data_dir: &Path,
         settings: &DesktopSettings,
     ) -> Result<MarketplaceAgentEntry, String> {
-        let trimmed = agent_id.trim();
-        self.coordinator.invalidate(Some(trimmed));
-        if let Ok(provider) = BuiltinProvider::parse(trimmed) {
+        let trimmed = agent_id.trim().to_string();
+        self.coordinator.invalidate(Some(&trimmed));
+        if let Ok(provider) = BuiltinProvider::parse(&trimmed) {
             if provider == BuiltinProvider::Antigravity {
-                let _ = pamu_adapters::antigravity::invalidate_version_cache(data_dir, None);
+                let dir_owned = data_dir.to_path_buf();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = pamu_adapters::antigravity::invalidate_version_cache(&dir_owned, None);
+                })
+                .await;
             }
             return Ok(self
                 .build_builtin_entry(provider, data_dir, settings, true)
                 .await);
         }
-        let cache = AcpRegistryCache::in_data_dir(data_dir);
-        let entry = cache
-            .find_cached_entry(trimmed)
-            .ok_or_else(|| format!("智能体目录中未找到条目：{trimmed}"))?;
+        let entry = Self::find_cached_registry_entry(data_dir, &trimmed).await?;
         Ok(self
             .build_registry_entry(entry, data_dir, settings, true)
             .await)
     }
 
     /// Returns read-only official-channel command guidance for `agent_id` and `action`.
-    pub fn get_command_guidance(
+    pub async fn get_command_guidance(
         &self,
         agent_id: &str,
         action: CliGuidanceAction,
         data_dir: &Path,
     ) -> Result<CliCommandGuidance, String> {
-        let trimmed = agent_id.trim();
-        if let Ok(provider) = BuiltinProvider::parse(trimmed) {
+        let trimmed = agent_id.trim().to_string();
+        if let Ok(provider) = BuiltinProvider::parse(&trimmed) {
             return Ok(build_builtin_guidance(
                 provider,
                 action,
                 TargetPlatform::current(),
             ));
         }
-        let cache = AcpRegistryCache::in_data_dir(data_dir);
-        let entry = cache
-            .find_cached_entry(trimmed)
-            .ok_or_else(|| format!("智能体目录中未找到条目：{trimmed}"))?;
+        let entry = Self::find_cached_registry_entry(data_dir, &trimmed).await?;
         Ok(build_registry_guidance(&entry, action))
+    }
+
+    /// Reads one cached ACP Registry entry off the async runtime thread with consistent error mapping.
+    async fn find_cached_registry_entry(
+        data_dir: &Path,
+        agent_id: &str,
+    ) -> Result<AcpRegistryEntry, String> {
+        let dir_owned = data_dir.to_path_buf();
+        let lookup_id = agent_id.to_string();
+        tokio::task::spawn_blocking(move || {
+            AcpRegistryCache::in_data_dir(&dir_owned).find_cached_entry(&lookup_id)
+        })
+        .await
+        .map_err(|err| format!("读取智能体目录缓存失败：{err}"))?
+        .ok_or_else(|| format!("智能体目录中未找到条目：{agent_id}"))
     }
 
     /// Probes and assembles one built-in first-class provider's `MarketplaceAgentEntry`.

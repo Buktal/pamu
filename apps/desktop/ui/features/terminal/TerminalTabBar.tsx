@@ -22,10 +22,13 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   formatSessionStatusLabel,
   getTerminalStatusTokens,
@@ -141,10 +144,12 @@ function TerminalTabItem({
       closeTestId={`terminal-tab-close-${tab.terminalId}`}
       closeAriaLabel={t("terminal.closeTab", { label: tab.label })}
       onClose={onClose}
+      leading={
+        <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+      }
       className="max-w-44"
     >
-      <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
-      <span className="truncate">{tab.label}</span>
+      {tab.label}
     </ClosableTabItem>
   );
 }

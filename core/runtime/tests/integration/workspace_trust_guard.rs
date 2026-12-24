@@ -22,26 +22,68 @@ use pamu_agent_runtime::{
     model::CreateThread,
 };
 use pamu_provider_api::{
-    PermissionMode, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
-    ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceResolver,
-    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance, SessionContext,
-    TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
+    NativeWorkspaceConfigNoticeRule, PermissionMode, ProviderAccentColor, ProviderAdapter,
+    ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent,
+    ProviderFuture, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ResolvedProviderInstance, SessionContext, TurnInput, TurnStatus, WorkspaceBinding,
+    WorkspaceSessionTrustPolicy,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+const SPY_ACP_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] = &[
+    NativeWorkspaceConfigNoticeRule {
+        provider: "antigravity",
+        relative_path: ".gemini/settings.json",
+        summary: "Workspace contains .gemini/settings.json.",
+        always_emit: false,
+    },
+    NativeWorkspaceConfigNoticeRule {
+        provider: "antigravity",
+        relative_path: ".mcp.json",
+        summary: "Agent may read workspace .mcp.json directly.",
+        always_emit: false,
+    },
+];
+
+const SPY_REMOTE_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] =
+    &[NativeWorkspaceConfigNoticeRule {
+        provider: "opencode",
+        relative_path: "opencode.json",
+        summary: "Remote server controls project config loading.",
+        always_emit: true,
+    }];
 
 /// Spy adapter recording every `WorkspaceSessionTrustPolicy` received in `SessionContext` and
 /// completing each turn immediately.
 struct SpyTrustAdapter {
     id: &'static str,
+    static_external_mcp: bool,
+    probed_external_mcp: Option<bool>,
+    notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
+    remote_notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
     observed_policies: Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>,
 }
 
 impl SpyTrustAdapter {
     fn new(id: &'static str) -> (Arc<Self>, Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>) {
+        Self::with_options(id, true, None, &[], &[])
+    }
+
+    fn with_options(
+        id: &'static str,
+        static_external_mcp: bool,
+        probed_external_mcp: Option<bool>,
+        notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
+        remote_notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
+    ) -> (Arc<Self>, Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>) {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let adapter = Arc::new(Self {
             id,
+            static_external_mcp,
+            probed_external_mcp,
+            notice_rules,
+            remote_notice_rules,
             observed_policies: Arc::clone(&observed),
         });
         (adapter, observed)
@@ -53,12 +95,36 @@ impl ProviderAdapter for SpyTrustAdapter {
         ProviderDescription {
             id: self.id,
             name: self.id,
-            supports_server_url: self.id == "opencode",
+            supports_server_url: !self.remote_notice_rules.is_empty(),
             capabilities: ProviderCapabilities::default().with_overrides(|caps| {
                 caps.text_streaming = true;
                 caps.hot_switch_model = true;
                 caps.hot_switch_permission = true;
+                caps.external_mcp = self.static_external_mcp;
             }),
+        }
+    }
+
+    fn workspace_binding(&self, spec: &ProviderLaunchSpec) -> WorkspaceBinding {
+        if spec
+            .server_url
+            .as_deref()
+            .is_some_and(|url| !url.trim().is_empty())
+        {
+            WorkspaceBinding::Remote
+        } else {
+            WorkspaceBinding::Local
+        }
+    }
+
+    fn native_workspace_config_notice_rules(
+        &self,
+        spec: &ProviderLaunchSpec,
+    ) -> &'static [NativeWorkspaceConfigNoticeRule] {
+        if self.workspace_binding(spec) == WorkspaceBinding::Remote {
+            self.remote_notice_rules
+        } else {
+            self.notice_rules
         }
     }
 
@@ -66,8 +132,22 @@ impl ProviderAdapter for SpyTrustAdapter {
         &self,
         _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<ProviderStatus> {
-        Box::pin(async {
-            ProviderStatus::available("1.0.0", None, ProviderAuthStatus::Unknown { detail: None })
+        let probed_external_mcp = self.probed_external_mcp;
+        let base_caps = self.description().capabilities;
+        Box::pin(async move {
+            let capabilities = probed_external_mcp.map(|ext_mcp| {
+                let mut caps = base_caps;
+                caps.external_mcp = ext_mcp;
+                caps
+            });
+            ProviderStatus::Available {
+                version: "1.0.0".into(),
+                executable_path: None,
+                auth: ProviderAuthStatus::Unknown { detail: None },
+                diagnostics: None,
+                capabilities,
+                auth_methods: None,
+            }
         })
     }
 
@@ -449,13 +529,61 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
     )
     .unwrap();
 
-    let (ag_adapter, observed) = SpyTrustAdapter::new("antigravity");
-    let runtime =
-        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [ag_adapter as Arc<dyn ProviderAdapter>])
-            .instance_resolver(Arc::new(RemoteOpenCodeResolver))
-            .build()
-            .unwrap();
+    let (ag_adapter, observed) =
+        SpyTrustAdapter::with_options("antigravity", true, None, SPY_ACP_NOTICE_RULES, &[]);
+    let (oc_adapter, _) =
+        SpyTrustAdapter::with_options("opencode", true, None, &[], SPY_REMOTE_NOTICE_RULES);
+    let (static_no_mcp_adapter, _) = SpyTrustAdapter::with_options("pi", false, None, &[], &[]);
+    let (dynamic_acp_adapter, _) =
+        SpyTrustAdapter::with_options("acp", true, Some(false), &[], &[]);
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        &db_path,
+        [
+            ag_adapter as Arc<dyn ProviderAdapter>,
+            oc_adapter as Arc<dyn ProviderAdapter>,
+            static_no_mcp_adapter as Arc<dyn ProviderAdapter>,
+            dynamic_acp_adapter as Arc<dyn ProviderAdapter>,
+        ],
+    )
+    .instance_resolver(Arc::new(RemoteOpenCodeResolver))
+    .build()
+    .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
+
+    // Unprobed provider with static `external_mcp = false` reports false immediately.
+    let pi_snap = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(workspace.id),
+            worktree_path: None,
+            provider_instance_id: Some("pi".into()),
+            force_refresh: true,
+        })
+        .await
+        .unwrap();
+    assert!(!pi_snap.provider_supports_external_mcp);
+
+    // Dynamic ACP starts with static baseline `true`, then probe negotiation overrides to `false`.
+    let acp_before_probe = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(workspace.id),
+            worktree_path: None,
+            provider_instance_id: Some("acp".into()),
+            force_refresh: true,
+        })
+        .await
+        .unwrap();
+    assert!(acp_before_probe.provider_supports_external_mcp);
+    runtime.probe_instance("acp").await.unwrap();
+    let acp_after_probe = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(workspace.id),
+            worktree_path: None,
+            provider_instance_id: Some("acp".into()),
+            force_refresh: true,
+        })
+        .await
+        .unwrap();
+    assert!(!acp_after_probe.provider_supports_external_mcp);
 
     let ag_snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {

@@ -8,7 +8,6 @@ import { Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { FormFieldDescription, FormFieldLabel } from "@/components/FormField";
-import { StatusBadge } from "@/components/StatusBadge";
 import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
@@ -77,28 +76,18 @@ export function ProviderEnvVarsEditor({
   };
 
   return (
-    <div
-      data-testid="provider-env-editor"
-      className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-card p-3.5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div data-testid="provider-env-editor" className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex items-center gap-2">
-            <FormFieldLabel>{t("provider.envVarsLabel")}</FormFieldLabel>
-            {rows.length > 0 && (
-              <StatusBadge tone="neutral" className="font-mono tabular-nums">
-                {rows.length}
-              </StatusBadge>
-            )}
-          </div>
-          <FormFieldDescription className="text-xs">
+          <FormFieldLabel>{t("provider.envVarsLabel")}</FormFieldLabel>
+          <FormFieldDescription>
             {t("provider.envVarsHint")}
           </FormFieldDescription>
         </div>
         <Button
           type="button"
           variant="outline"
-          size="xs"
+          size="sm"
           data-testid="env-add-row-button"
           disabled={disabled}
           onClick={addRow}
@@ -108,17 +97,13 @@ export function ProviderEnvVarsEditor({
         </Button>
       </div>
 
-      {rows.length === 0 ? (
-        <p className="text-xs text-subtle-foreground">
-          {t("provider.envEmpty")}
-        </p>
-      ) : (
+      {rows.length > 0 && (
         <div className="flex flex-col gap-2">
           {rows.map((row, index) => (
             <div
               key={row.rowId}
               data-testid={`env-row-${index}`}
-              className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-panel p-2"
+              className="flex flex-wrap items-center gap-2"
             >
               <Input
                 type="text"

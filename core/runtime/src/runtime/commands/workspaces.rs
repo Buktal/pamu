@@ -243,12 +243,7 @@ impl AgentRuntime {
                 .filter(|(_, conn)| {
                     identity_key_for_stored_path(&conn.workspace.to_string_lossy()).1 == old_key
                 })
-                .map(|(&thread_id, conn)| {
-                    let is_idle = conn.turn.is_none()
-                        && conn.requests.is_empty()
-                        && !state.has_active_subagents(thread_id);
-                    (thread_id, is_idle)
-                })
+                .map(|(&thread_id, _)| (thread_id, state.is_connection_idle(thread_id)))
                 .collect();
             let mut removed = Vec::new();
             for (thread_id, is_idle) in matching_ids {

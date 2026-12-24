@@ -13,6 +13,7 @@ import {
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { partition } from "es-toolkit";
+import type { TFunction } from "i18next";
 import { createDefaultProviderConfig } from "@/features/providers";
 import type { TranslationKey } from "@/i18n";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
@@ -99,11 +100,11 @@ export function resolveMarketplaceCardAction(
   if (entry.versionState === "not_installed") {
     return entry.hasCliCommand ? "install" : "website";
   }
-  if (entry.versionState === "update_available") {
-    return "upgrade";
-  }
   if (hasInstance) {
     return "manage";
+  }
+  if (entry.versionState === "update_available") {
+    return "upgrade";
   }
   return "add_to_pamu";
 }
@@ -144,6 +145,26 @@ export function versionBadgeSpec(
         dotClass: "bg-subtle-foreground",
       };
   }
+}
+
+// Formats local vs latest version text shared by discovery cards and the agent detail summary.
+export function formatMarketplaceVersionSummary(
+  entry: Pick<MarketplaceAgentEntry, "localVersion" | "latestVersion">,
+  t: TFunction,
+): string | null {
+  if (entry.localVersion && entry.latestVersion) {
+    return t("marketplace.versionPair", {
+      local: entry.localVersion,
+      latest: entry.latestVersion,
+    });
+  }
+  if (entry.localVersion) {
+    return t("marketplace.versionLocalLabel", { local: entry.localVersion });
+  }
+  if (entry.latestVersion) {
+    return t("marketplace.versionRemoteLabel", { latest: entry.latestVersion });
+  }
+  return null;
 }
 
 // Filters catalog entries by selected pill category and live fuzzy search query (name, id, description, authors).

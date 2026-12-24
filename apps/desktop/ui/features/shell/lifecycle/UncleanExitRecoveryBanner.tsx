@@ -1,25 +1,22 @@
 /**
- * Global top-of-shell recovery banner displayed whenever `startupRecovery.uncleanExit` is present,
- * including idle crashes where `reconciledTurns` is empty. Offers one-click diagnostic bundle export
- * and explicit dismissal without blocking the rest of the workspace.
+ * Global top-of-shell recovery notice displayed whenever `startupRecovery.uncleanExit` is present,
+ * including idle crashes where `reconciledTurns` is empty. Renders one calm line with a diagnostic
+ * bundle export action and explicit dismissal without blocking the rest of the workspace.
  */
 
 import type { UncleanExitInfo } from "@pamu/contracts";
-import { AlertTriangle, FileArchive, X } from "lucide-react";
+import { FileArchive, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { StatusAlert } from "@/components/StatusAlert";
 import { useDialogStore, useLifecycleStore } from "@/state";
 
 export interface UncleanExitRecoveryBannerViewProps {
-  uncleanExit: UncleanExitInfo;
   onExportDiagnostics: () => void;
   onDismiss: () => void;
 }
 
-// Presentational recovery banner rendering the previous run ID, diagnostic export button, and dismiss action.
+// Presentational single-line recovery notice with a diagnostic export action and dismiss control.
 export function UncleanExitRecoveryBannerView({
-  uncleanExit,
   onExportDiagnostics,
   onDismiss,
 }: UncleanExitRecoveryBannerViewProps) {
@@ -28,43 +25,37 @@ export function UncleanExitRecoveryBannerView({
   return (
     <div
       data-testid="unclean-exit-recovery-banner"
-      className="shrink-0 border-b border-border-subtle px-4 py-2"
+      role="status"
+      className="shrink-0 px-4 pt-2"
     >
-      <StatusAlert
-        tone="warning"
-        density="compact"
-        icon={<AlertTriangle aria-hidden="true" />}
-        title={t("uncleanExit.title")}
-        description={t("uncleanExit.description", {
-          runId: uncleanExit.previousRunId,
-        })}
-        action={
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid="unclean-exit-export-diagnostics"
-              onClick={onExportDiagnostics}
-              className="bg-card text-card-foreground"
-            >
-              <FileArchive className="size-3.5" />
-              <span>{t("uncleanExit.exportDiagnostic")}</span>
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              data-testid="unclean-exit-dismiss"
-              aria-label={t("uncleanExit.dismiss")}
-              onClick={onDismiss}
-              className="text-warning-surface-foreground hover:bg-surface-hover"
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
-        }
-      />
+      <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border-subtle bg-surface py-1 pr-1 pl-3 text-sm text-muted-foreground">
+        <Info aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+        <span className="min-w-0 flex-1 truncate">
+          {t("uncleanExit.message")}
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="unclean-exit-export-diagnostics"
+          onClick={onExportDiagnostics}
+        >
+          <FileArchive />
+          <span>{t("uncleanExit.exportDiagnostic")}</span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          data-testid="unclean-exit-dismiss"
+          aria-label={t("uncleanExit.dismiss")}
+          title={t("uncleanExit.dismiss")}
+          onClick={onDismiss}
+          className="text-muted-foreground"
+        >
+          <X />
+        </Button>
+      </div>
     </div>
   );
 }
@@ -97,7 +88,6 @@ export function UncleanExitRecoveryBanner() {
 
   return (
     <UncleanExitRecoveryBannerView
-      uncleanExit={visibleUncleanExit}
       onExportDiagnostics={openUncleanExitDiagnostics}
       onDismiss={dismissUncleanExitBanner}
     />

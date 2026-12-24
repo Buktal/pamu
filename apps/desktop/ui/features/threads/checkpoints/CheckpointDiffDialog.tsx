@@ -19,9 +19,9 @@ import {
   AppDialogDescription,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { extractErrorMessage } from "@/i18n";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import {
@@ -95,41 +95,27 @@ function CheckpointDiffToolbar({
         </StatusBadge>
       )}
       {showLayoutToggle && (
-        <ToggleGroup
-          data-testid="checkpoint-diff-style-toggle"
-          value={[diffStyle]}
-          onValueChange={(next) => {
-            const chosen = next[0];
-            if (chosen === "unified" || chosen === "split") {
-              onDiffStyleChange(chosen);
-            }
-          }}
-          spacing={0}
-          className="rounded-lg border border-border-subtle bg-surface p-0.5"
-        >
-          <ToggleGroupItem
-            value="unified"
-            aria-label={t("checkpoints.diffStyleUnified")}
-            className={cn(
-              "h-6 gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-              diffStyle === "unified" && "bg-selected text-foreground",
-            )}
-          >
-            <Rows2 className="size-3" />
-            <span>{t("checkpoints.diffStyleUnified")}</span>
-          </ToggleGroupItem>
-          <ToggleGroupItem
-            value="split"
-            aria-label={t("checkpoints.diffStyleSplit")}
-            className={cn(
-              "h-6 gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-              diffStyle === "split" && "bg-selected text-foreground",
-            )}
-          >
-            <Columns2 className="size-3" />
-            <span>{t("checkpoints.diffStyleSplit")}</span>
-          </ToggleGroupItem>
-        </ToggleGroup>
+        <SegmentedControl
+          value={diffStyle}
+          onValueChange={onDiffStyleChange}
+          size="xs"
+          testId="checkpoint-diff-style-toggle"
+          ariaLabel={t("checkpoints.diffDialogDescription")}
+          options={[
+            {
+              value: "unified",
+              label: t("checkpoints.diffStyleUnified"),
+              ariaLabel: t("checkpoints.diffStyleUnified"),
+              icon: <Rows2 />,
+            },
+            {
+              value: "split",
+              label: t("checkpoints.diffStyleSplit"),
+              ariaLabel: t("checkpoints.diffStyleSplit"),
+              icon: <Columns2 />,
+            },
+          ]}
+        />
       )}
       {showWrapToggle && (
         <Button

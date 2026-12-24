@@ -25,16 +25,16 @@ import { useTranslation } from "react-i18next";
 import type { TurnItemDetailEntry } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
-import { StatusAlert } from "@/components/StatusAlert";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@/components/Overlays";
+import { StatusAlert } from "@/components/StatusAlert";
 import { useThreadDisclosure } from "@/features/threads/threadViewMemory";
 import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { AnsiOutputBox } from "./AnsiOutputBox";
 import {
   deriveToolDisplaySummary,
@@ -308,12 +308,12 @@ export function ToolCallRow({
               >
                 {t("thread.toolStatusFailed")}
               </TooltipTrigger>
-              <TooltipContent
+              <AppTooltipContent
                 side="top"
                 className="max-w-sm border border-border bg-popover text-xs whitespace-pre-wrap break-words text-popover-foreground"
               >
                 {errorPreview.slice(0, 320)}
-              </TooltipContent>
+              </AppTooltipContent>
             </Tooltip>
             <Pressable
               type="button"
@@ -422,7 +422,7 @@ function ToolCallDetailPanel({
               size="xs"
               variant="outline"
               onClick={onRetryDetail}
-              className="gap-1 border-destructive bg-card text-foreground"
+              className="gap-1"
             >
               <RefreshCw />
               <span>{t("thread.toolDetailRetry")}</span>
@@ -571,7 +571,7 @@ function ToolCallDetailPanel({
               </span>
             )}
           </div>
-          <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg border border-destructive bg-destructive-surface px-2.5 py-2 font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground">
+          <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg border border-destructive/30 bg-destructive-surface px-2.5 py-2 font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground">
             {effectiveError}
           </pre>
         </div>

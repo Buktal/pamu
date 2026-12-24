@@ -1,0 +1,417 @@
+//! Dedicated Google Antigravity `AcpFlavor` implementation: command resolution, version-cached
+//! probing, catalog cache reconciliation, permission mode mapping, and on-demand quota probing.
+
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use pamu_adapter_support::failure::CliProbeError;
+use pamu_platform::process;
+use pamu_provider_api::{
+    NativeWorkspaceConfigNoticeRule, PermissionMode, ProviderCapabilities, ProviderCatalog,
+    ProviderConfig, ProviderError, ProviderFuture, ProviderKind, ProviderStatus,
+    ResolvedProviderLaunch,
+};
+
+use pamu_adapter_acp::{
+    AcpAdapter,
+    flavor::{AcpFlavor, ResolvedAcpCommand},
+};
+
+use crate::{
+    auth, catalog,
+    discovery::locate_agy,
+    env,
+    profile::{
+        self, load_model_catalog_cache, load_runtime_modes, resolve_profile_dir,
+        sweep_stale_run_temp_dirs,
+    },
+    version_cache,
+};
+
+/// Antigravity's one-file PyInstaller binary unpacks on cold start; allow bounded cold-miss budget.
+const ANTIGRAVITY_VERSION_TIMEOUT: Duration = Duration::from_secs(12);
+const ANTIGRAVITY_USAGE_MAX_BYTES: u64 = 256 * 1024;
+
+/// Baseline capabilities declared for the curated Google Antigravity built-in flavor.
+const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities =
+    ProviderKind::Antigravity.baseline_capabilities();
+
+/// Honest read-only workspace config notices for Antigravity ACP sessions.
+const ANTIGRAVITY_NATIVE_CONFIG_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] = &[
+    NativeWorkspaceConfigNoticeRule {
+        provider: "antigravity",
+        relative_path: ".gemini/settings.json",
+        summary: "Workspace contains .gemini/settings.json; Antigravity ACP has no protocol switch to block native workspace config auto-loading.",
+        always_emit: false,
+    },
+    NativeWorkspaceConfigNoticeRule {
+        provider: "antigravity",
+        relative_path: ".mcp.json",
+        summary: "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly without a client disable flag.",
+        always_emit: false,
+    },
+];
+
+/// Dedicated ACP flavor for Google Antigravity (`agy acp`).
+pub struct AntigravityFlavor;
+
+/// Creates the curated Google Antigravity ACP adapter backed by `AntigravityFlavor`.
+pub fn adapter() -> AcpAdapter {
+    AcpAdapter::new(Arc::new(AntigravityFlavor))
+}
+
+impl AcpFlavor for AntigravityFlavor {
+    /// Returns the registered provider identifier for Google Antigravity.
+    fn id(&self) -> &'static str {
+        "antigravity"
+    }
+
+    /// Returns the display name for Google Antigravity.
+    fn name(&self) -> &'static str {
+        "Google Antigravity"
+    }
+
+    /// Returns the static capability baseline advertised before live ACP negotiation.
+    fn baseline_capabilities(&self) -> ProviderCapabilities {
+        ANTIGRAVITY_CAPABILITIES
+    }
+
+    fn native_workspace_config_notice_rules(&self) -> &'static [NativeWorkspaceConfigNoticeRule] {
+        ANTIGRAVITY_NATIVE_CONFIG_NOTICE_RULES
+    }
+
+    /// Resolves the `agy` executable, isolated profile, temp guard, and scrubbed environment.
+    fn resolve_command(
+        &self,
+        launch: &ResolvedProviderLaunch,
+    ) -> Result<ResolvedAcpCommand, CliProbeError> {
+        let executable = locate_agy(&launch.spec)?;
+        if let Some(data_dir) = launch.runtime.data_dir.as_deref() {
+            sweep_stale_run_temp_dirs(data_dir);
+        }
+        let profile_dir = profile::prepare_profile_dir(launch)?;
+        let temp_guard = profile::RunTempGuard::create(
+            launch.runtime.data_dir.as_deref(),
+            launch.effective_instance_id(),
+        )?;
+        let (env_remove, env_set) =
+            env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
+        Ok(ResolvedAcpCommand {
+            executable,
+            args: vec![
+                "acp".into(),
+                "--gemini-dir".into(),
+                profile_dir.to_string_lossy().into_owned(),
+            ],
+            env_set,
+            env_remove,
+            temp_guard: Some(Arc::new(temp_guard)),
+        })
+    }
+
+    /// Probes Antigravity readiness using the fingerprint version cache and local auth inspection.
+    fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+        Box::pin(async move {
+            let spec_for_locate = launch.spec.clone();
+            let executable = match tokio::task::spawn_blocking(move || locate_agy(&spec_for_locate))
+                .await
+                .unwrap_or_else(|err| {
+                    Err(pamu_adapter_support::failure::CliProbeError {
+                        kind: pamu_provider_api::ProviderUnavailableKind::Other,
+                        message: format!("Antigravity locate task failed: {err}"),
+                    })
+                }) {
+                Ok(path) => path,
+                Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
+            };
+            let profile_dir = resolve_profile_dir(&launch);
+            let data_dir = launch.runtime.data_dir.clone();
+
+            // Zero-unpack fast path: hit executable fingerprint cache off the async worker.
+            let cached_version = if let Some(dir) = data_dir.clone() {
+                let exe = executable.clone();
+                tokio::task::spawn_blocking(move || {
+                    version_cache::lookup_cached_version(&dir, &exe)
+                })
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+
+            let version = match cached_version {
+                Some(v) => v,
+                None => match probe_version_cold(&executable, &launch).await {
+                    Ok(v) => {
+                        if let Some(dir) = data_dir.clone() {
+                            let exe = executable.clone();
+                            let ver = v.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _ = version_cache::store_cached_version(&dir, &exe, &ver);
+                            })
+                            .await;
+                        }
+                        v
+                    }
+                    Err(error) => {
+                        return ProviderStatus::unavailable_kind(error.kind, error.message);
+                    }
+                },
+            };
+
+            let launch_for_auth = launch.clone();
+            let profile_for_auth = profile_dir.clone();
+            let auth = tokio::task::spawn_blocking(move || {
+                auth::inspect_auth_status(&launch_for_auth, &profile_for_auth)
+            })
+            .await
+            .unwrap_or(pamu_provider_api::ProviderAuthStatus::Unknown { detail: None });
+            ProviderStatus::available(version, Some(executable), auth)
+        })
+    }
+
+    /// Probes Antigravity's per-model thought-level catalog and disk cache for `workspace`.
+    fn list_catalog(
+        &self,
+        workspace: PathBuf,
+        launch: ResolvedProviderLaunch,
+    ) -> Option<ProviderFuture<Result<ProviderCatalog, ProviderError>>> {
+        Some(Box::pin(async move {
+            catalog::probe_antigravity_catalog(&AntigravityFlavor, workspace, launch).await
+        }))
+    }
+
+    /// Reads the persisted Antigravity model catalog cache without spawning `agy acp`.
+    fn load_cached_catalog(&self, launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
+        let (profile_dir, auth_method) = catalog_cache_target(launch);
+        let mut catalog = load_model_catalog_cache(&profile_dir, auth_method)?;
+        let custom_models: Vec<String> = match &launch.spec.provider_config {
+            Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
+            _ => Vec::new(),
+        };
+        pamu_adapter_support::models::merge_custom_models(&mut catalog.models, &custom_models);
+        (!catalog.models.is_empty() || !catalog.slash_commands.is_empty()).then_some(catalog)
+    }
+
+    /// Persists models or slash commands observed during live sessions into `<profile_dir>/model-catalog-cache.json`
+    /// while preserving existing per-model thought-level metadata (including empty `[]`), keeping
+    /// `custom_models` off disk, and returning the reconciled catalog with `custom_models` merged for live emission.
+    fn reconcile_observed_catalog(
+        &self,
+        launch: &ResolvedProviderLaunch,
+        observed: ProviderCatalog,
+        active_model_id: Option<&str>,
+    ) -> ProviderCatalog {
+        let (profile_dir, auth_method) = catalog_cache_target(launch);
+        let existing = load_model_catalog_cache(&profile_dir, auth_method);
+        let mut reconciled = match profile::merge_observed_catalog_with_cache(
+            existing,
+            &observed,
+            active_model_id,
+        ) {
+            Some(merged) => {
+                let _ = profile::save_model_catalog_cache(&profile_dir, auth_method, &merged);
+                merged
+            }
+            None => observed,
+        };
+        if !reconciled.models.is_empty() {
+            let custom_models: Vec<String> = match &launch.spec.provider_config {
+                Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
+                _ => Vec::new(),
+            };
+            pamu_adapter_support::models::merge_custom_models(
+                &mut reconciled.models,
+                &custom_models,
+            );
+        }
+        reconciled
+    }
+
+    /// Returns previously persisted Antigravity ACP session mode IDs for read-only fallback.
+    fn remembered_session_modes(&self, launch: &ResolvedProviderLaunch) -> Vec<String> {
+        let (profile_dir, auth_method) = catalog_cache_target(launch);
+        load_runtime_modes(&profile_dir, auth_method)
+    }
+
+    /// Persists advertised ACP session mode IDs into the instance's profile directory.
+    fn on_session_modes_observed(&self, launch: &ResolvedProviderLaunch, modes: &[String]) {
+        let (profile_dir, auth_method) = catalog_cache_target(launch);
+        let _ = profile::save_runtime_modes(&profile_dir, auth_method, modes);
+    }
+
+    /// Maps Pamu's permission mode to a safe `agy` ACP session mode while enforcing writes client-side.
+    fn preferred_acp_session_mode(
+        &self,
+        _launch: &ResolvedProviderLaunch,
+        permission_mode: PermissionMode,
+        default_mode: Option<&str>,
+        read_only_mode: Option<&str>,
+    ) -> Option<String> {
+        // `agy` CLI rejects `yolo` and `auto_edit` in `session/set_mode`: keep ACP in `"default"`
+        // for all writable modes and enforce Pamu's 4-tier `PermissionMode` in `policy.rs`.
+        if permission_mode == PermissionMode::ReadOnly {
+            return read_only_mode.or(default_mode).map(str::to_string);
+        }
+        default_mode
+            .map(str::to_string)
+            .or_else(|| Some("default".to_string()))
+    }
+
+    /// Runs `agy usage --json` strictly on explicit manual user refresh (zero background polling).
+    fn refresh_quota_windows(
+        &self,
+        launch: ResolvedProviderLaunch,
+    ) -> Option<ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>>> {
+        Some(Box::pin(async move { probe_usage_windows(&launch).await }))
+    }
+}
+
+/// Bounded timeout for on-demand `agy usage --json` manual quota refresh.
+const ANTIGRAVITY_USAGE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Runs `agy usage --json` on explicit user refresh and parses any reported quota windows.
+async fn probe_usage_windows(
+    launch: &ResolvedProviderLaunch,
+) -> Option<Vec<pamu_provider_api::QuotaWindowSlot>> {
+    let executable = locate_agy(&launch.spec).ok()?;
+    let temp_guard = profile::RunTempGuard::create(
+        launch.runtime.data_dir.as_deref(),
+        &format!("usage-{}", launch.effective_instance_id()),
+    )
+    .ok()?;
+    let profile_dir = resolve_profile_dir(launch);
+    let (env_remove, env_set) = env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
+    let mut command = process::cli_command(&executable).ok()?;
+    command
+        .args(["usage", "--json", "--gemini-dir"])
+        .arg(&profile_dir);
+    for key in &env_remove {
+        command.env_remove(key);
+    }
+    for (key, value) in &env_set {
+        command.env(key, value);
+    }
+    let (stdout_bytes, _, status) = process::read_bounded_output_within(
+        command,
+        "Antigravity CLI",
+        ANTIGRAVITY_USAGE_TIMEOUT,
+        ANTIGRAVITY_USAGE_MAX_BYTES + 1,
+        false,
+    )
+    .await
+    .ok()?;
+    if !status.success() || stdout_bytes.len() as u64 > ANTIGRAVITY_USAGE_MAX_BYTES {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_slice(&stdout_bytes).ok()?;
+    let windows = parse_antigravity_usage_json(&parsed);
+    (!windows.is_empty()).then_some(windows)
+}
+
+/// Parses `agy usage --json` output into normalized `QuotaWindowSlot` entries.
+pub(crate) fn parse_antigravity_usage_json(
+    value: &serde_json::Value,
+) -> Vec<pamu_provider_api::QuotaWindowSlot> {
+    let entries = value
+        .get("windows")
+        .or_else(|| value.get("quotas"))
+        .or_else(|| value.get("models"))
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| value.as_array());
+    let Some(items) = entries else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let label = obj
+            .get("label")
+            .or_else(|| obj.get("model"))
+            .or_else(|| obj.get("name"))
+            .or_else(|| obj.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("Window {}", idx + 1));
+        let window_id = obj
+            .get("windowId")
+            .or_else(|| obj.get("id"))
+            .or_else(|| obj.get("model"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("agy-{}", idx + 1));
+        let used_percent = obj
+            .get("usedPercent")
+            .or_else(|| obj.get("used_percent"))
+            .and_then(serde_json::Value::as_f64)
+            .or_else(|| {
+                obj.get("remainingPercent")
+                    .or_else(|| obj.get("remaining_percent"))
+                    .and_then(serde_json::Value::as_f64)
+                    .map(|rem| 100.0 - rem)
+            })
+            .or_else(|| {
+                obj.get("remainingFraction")
+                    .or_else(|| obj.get("remaining_fraction"))
+                    .and_then(serde_json::Value::as_f64)
+                    .map(|frac| (1.0 - frac) * 100.0)
+            })
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 100.0));
+        let reset_at_ms = pamu_adapter_support::sessions::parse_quota_reset_ms(
+            obj.get("resetAtMs")
+                .or_else(|| obj.get("resetAt"))
+                .or_else(|| obj.get("resetsAt"))
+                .or_else(|| obj.get("resetTime")),
+        );
+        if used_percent.is_none() && reset_at_ms.is_none() {
+            continue;
+        }
+        out.push(pamu_provider_api::QuotaWindowSlot {
+            window_id,
+            label,
+            used_percent,
+            reset_at_ms,
+        });
+    }
+    out
+}
+
+/// Resolves the isolated profile directory and configured auth method governing an Antigravity disk cache.
+fn catalog_cache_target(
+    launch: &ResolvedProviderLaunch,
+) -> (PathBuf, pamu_provider_api::AntigravityAuthMethod) {
+    (
+        resolve_profile_dir(launch),
+        profile::configured_auth_method(&launch.spec),
+    )
+}
+
+/// Spawns `agy --version` on a cold cache miss using a short per-run temp directory cleaned up on exit.
+async fn probe_version_cold(
+    executable: &std::path::Path,
+    launch: &ResolvedProviderLaunch,
+) -> Result<String, CliProbeError> {
+    let temp_guard = profile::RunTempGuard::create(
+        launch.runtime.data_dir.as_deref(),
+        &format!("probe-{}", launch.effective_instance_id()),
+    )?;
+    let profile_dir = resolve_profile_dir(launch);
+    let (env_remove, env_set) = env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
+    let mut command = process::cli_command(executable)?;
+    for key in &env_remove {
+        command.env_remove(key);
+    }
+    for (key, value) in &env_set {
+        command.env(key, value);
+    }
+    process::read_version_within(command, "Google Antigravity", ANTIGRAVITY_VERSION_TIMEOUT)
+        .await
+        .map_err(CliProbeError::from)
+}

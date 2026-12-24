@@ -1027,4 +1027,101 @@ setTimeout(() => process.exit(0), 15000);
         assert_eq!(rendered, "err:中 ok\n\nnext line survives");
         assert!(!ring.was_truncated());
     }
+
+    /// Verifies remote MCP probes send exactly one `Authorization` header (the Bearer token)
+    /// when a custom header specifies a conflicting case-variant `authorization` entry.
+    #[tokio::test]
+    async fn mcp_probe_deduplicates_case_insensitive_authorization_header() {
+        use pamu_provider_api::HydratedExternalMcpRemoteTransport;
+
+        let captured = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
+        let captured_server = std::sync::Arc::clone(&captured);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                if let Ok(n) = sock.read(&mut buf).await
+                    && n > 0
+                {
+                    captured_server
+                        .lock()
+                        .await
+                        .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                }
+                let _ = sock
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let resolver = SseResolver {
+            urls: HashMap::new(),
+        };
+        let remote = HydratedExternalMcpRemoteTransport {
+            url: format!("http://{addr}/mcp"),
+            headers: vec![
+                ("authorization".into(), "Basic stale-cred".into()),
+                ("X-Custom-Key".into(), "custom-val".into()),
+            ],
+            bearer_token: Some("vault-bearer-token".into()),
+        };
+
+        let http_server = ResolvedExternalMcpServer {
+            id: "dedup-http".into(),
+            name: "dedup-http".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp(remote.clone()),
+            secret_values: vec!["vault-bearer-token".into(), "stale-cred".into()],
+        };
+        let _ = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
+            &http_server,
+            None,
+            &resolver,
+            std::time::Duration::from_secs(3),
+        )
+        .await;
+
+        let sse_server = ResolvedExternalMcpServer {
+            id: "dedup-sse".into(),
+            name: "dedup-sse".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Sse(remote),
+            secret_values: vec!["vault-bearer-token".into(), "stale-cred".into()],
+        };
+        let _ = crate::extensions::mcp_probe::probe::probe_server_with_rmcp(
+            &sse_server,
+            None,
+            &resolver,
+            std::time::Duration::from_secs(3),
+        )
+        .await;
+
+        task.abort();
+        let reqs = captured.lock().await;
+        assert_eq!(reqs.len(), 2, "expected one request from each probe path");
+        for raw in reqs.iter() {
+            let auth_lines: Vec<&str> = raw
+                .lines()
+                .filter(|line| line.to_ascii_lowercase().starts_with("authorization:"))
+                .collect();
+            assert_eq!(
+                auth_lines.len(),
+                1,
+                "duplicate or missing Authorization header in request:\n{raw}"
+            );
+            assert!(
+                auth_lines[0]
+                    .to_ascii_lowercase()
+                    .contains("bearer vault-bearer-token"),
+                "expected Bearer token header, got: {}",
+                auth_lines[0]
+            );
+            assert!(
+                raw.to_ascii_lowercase()
+                    .contains("x-custom-key: custom-val"),
+                "non-auth custom header must remain intact:\n{raw}"
+            );
+        }
+    }
 }

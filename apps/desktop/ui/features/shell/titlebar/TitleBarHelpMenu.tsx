@@ -21,6 +21,8 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
   AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import {
   DropdownMenu,
@@ -28,7 +30,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUpdaterStore } from "@/features/settings/updater";
 import {
   PAMU_DISCUSSIONS_IDEAS_URL,

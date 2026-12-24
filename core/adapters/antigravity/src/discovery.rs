@@ -77,7 +77,7 @@ pub fn locate_agy(spec: &ProviderLaunchSpec) -> Result<PathBuf, CliProbeError> {
         })
         .map_err(|_| CliProbeError {
             kind: ProviderUnavailableKind::NotOnPath,
-            message: "在 PATH 及默认安装目录中找不到 agy".into(),
+            message: "Could not find agy on PATH or in default install directories".into(),
         })
 }
 

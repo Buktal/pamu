@@ -27,12 +27,13 @@ import {
   subscribeRuntimeQuotaUpdated,
   syncModelPricing,
 } from "@/agent/usage";
-import { Button, Pressable } from "@/components/Button";
+import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsCard } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -42,6 +43,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { extractErrorMessage } from "@/i18n";
+import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import {
   providerProbeQueryKey,
   resolveExistingWorkspaceId,
@@ -105,29 +107,16 @@ function UsageStatsHeader({
           <h1 className="text-2xl font-semibold tracking-tight text-foreground lg:text-3xl">
             {t("usage.pageTitle")}
           </h1>
-          <div
-            className="flex items-center gap-1.5"
-            role="tablist"
-            aria-label={t("usage.pageTitle")}
-          >
-            {USAGE_TABS.map((tab) => (
-              <Pressable
-                key={tab.value}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === tab.value}
-                onClick={() => onTabChange(tab.value)}
-                className={cn(
-                  "cursor-pointer rounded-full px-3 py-1 text-base font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  activeTab === tab.value
-                    ? "bg-selected text-foreground"
-                    : "text-muted-foreground hover:bg-hover hover:text-foreground",
-                )}
-              >
-                {t(tab.labelKey)}
-              </Pressable>
-            ))}
-          </div>
+          <SegmentedControl<UsageSettingsTab>
+            value={activeTab}
+            onValueChange={onTabChange}
+            ariaLabel={t("usage.pageTitle")}
+            testId="usage-tabs-control"
+            options={USAGE_TABS.map((tab) => ({
+              value: tab.value,
+              label: t(tab.labelKey),
+            }))}
+          />
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -138,10 +127,10 @@ function UsageStatsHeader({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
+                    size="lg"
                     data-testid="usage-workspace-filter"
                     aria-label={t("usage.workspaceFilterLabel")}
-                    className="h-8 rounded-lg border-input-border bg-input px-2.5 text-sm font-normal hover:border-border-hover"
+                    className="font-normal"
                   />
                 }
               >
@@ -194,10 +183,9 @@ function UsageStatsHeader({
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="lg"
             disabled={syncingPricing}
             onClick={onSyncPricing}
-            className="h-8 rounded-lg"
           >
             <RefreshCw
               data-icon="inline-start"
@@ -215,7 +203,7 @@ function UsageStatsHeader({
           <StatusBadge tone="neutral" className="font-normal">
             {pricingStatus.modelCount > 0
               ? t("usage.pricingSyncedModels", {
-                  count: pricingStatus.modelCount,
+                  count: pricingStatus.modelCount.toLocaleString(),
                 })
               : t("usage.pricingUnsynced")}
             {pricingStatus.usingCachedFallback
@@ -281,39 +269,30 @@ export function UsageStatsSection() {
 
   // Applies throttled passive or refreshed quota-window events into the live Runtime Status cache.
   useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | null = null;
-    void subscribeRuntimeQuotaUpdated((event) => {
-      if (!active) return;
-      queryClient.setQueryData<RuntimeStatusSnapshot>(
-        usageQueryKey({ kind: "runtime-status" }),
-        (prev) => {
-          if (!prev) return prev;
-          let matched = false;
-          const instances = prev.instances.map((item) => {
-            if (item.instanceId !== event.instanceId) return item;
-            matched = true;
-            return { ...item, quotaWindows: event.quotaWindows };
-          });
-          return matched ? { ...prev, instances } : prev;
+    return attachAsyncSubscription(
+      (isActive) =>
+        subscribeRuntimeQuotaUpdated((event) => {
+          if (!isActive()) return;
+          queryClient.setQueryData<RuntimeStatusSnapshot>(
+            usageQueryKey({ kind: "runtime-status" }),
+            (prev) => {
+              if (!prev) return prev;
+              let matched = false;
+              const instances = prev.instances.map((item) => {
+                if (item.instanceId !== event.instanceId) return item;
+                matched = true;
+                return { ...item, quotaWindows: event.quotaWindows };
+              });
+              return matched ? { ...prev, instances } : prev;
+            },
+          );
+        }),
+      {
+        onError: () => {
+          // Subscription registration failure degrades cleanly without crashing Usage Stats.
         },
-      );
-    }).then(
-      (fn) => {
-        if (!active) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      },
-      () => {
-        // Subscription registration failure degrades cleanly without crashing Usage Stats.
       },
     );
-    return () => {
-      active = false;
-      unlisten?.();
-    };
   }, [queryClient]);
 
   const invalidateAllUsage = async () => {

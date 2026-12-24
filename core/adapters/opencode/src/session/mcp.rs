@@ -2,9 +2,12 @@
 //! and per-origin serialized remote-server MCP reference counting / isolation notices.
 
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap},
+    num::NonZeroUsize,
     sync::{Arc, Mutex},
 };
+
+use lru::LruCache;
 
 use pamu_adapter_support::session;
 use pamu_provider_api::{
@@ -26,49 +29,52 @@ pub(crate) const MAX_REMOTE_MCP_REGISTRY_ENDPOINTS: usize = 64;
 pub(crate) const MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT: usize =
     MAX_USER_EXTERNAL_MCP_SERVERS + MAX_WORKSPACE_EXTERNAL_MCP_SERVERS;
 
-/// Bounded FIFO registry mapping each remote OpenCode server origin to previously registered MCP names,
+/// Bounded LRU registry mapping each remote OpenCode server origin to previously registered MCP names,
 /// active per-session leases, and per-origin async reconciliation locks.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct RemoteMcpRegistryState {
-    order: VecDeque<String>,
-    pub(crate) entries: HashMap<String, BTreeSet<String>>,
+    pub(crate) entries: LruCache<String, BTreeSet<String>>,
     active_sessions: HashMap<String, HashMap<Uuid, BTreeSet<String>>>,
     origin_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
+impl Default for RemoteMcpRegistryState {
+    /// Creates an empty registry bounded by `MAX_REMOTE_MCP_REGISTRY_ENDPOINTS`.
+    fn default() -> Self {
+        Self {
+            entries: LruCache::new(
+                NonZeroUsize::new(MAX_REMOTE_MCP_REGISTRY_ENDPOINTS)
+                    .expect("non-zero remote MCP registry endpoint cap"),
+            ),
+            active_sessions: HashMap::new(),
+            origin_locks: HashMap::new(),
+        }
+    }
+}
+
 impl RemoteMcpRegistryState {
-    /// Returns cloned previously tracked server names for `origin`, if present.
+    /// Returns cloned previously tracked server names for `origin` without altering LRU order.
     pub(crate) fn tracked_for(&self, origin: &str) -> BTreeSet<String> {
-        self.entries.get(origin).cloned().unwrap_or_default()
+        self.entries.peek(origin).cloned().unwrap_or_default()
     }
 
-    /// Updates or removes tracked MCP names for `origin` under deterministic FIFO & per-origin caps.
+    /// Updates or removes tracked MCP names for `origin` under deterministic LRU & per-origin caps.
     pub(crate) fn update(&mut self, origin: &str, names: BTreeSet<String>) {
         if names.is_empty() {
-            self.entries.remove(origin);
-            self.order.retain(|item| item != origin);
+            self.entries.pop(origin);
             return;
         }
         let bounded: BTreeSet<String> = names
             .into_iter()
             .take(MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT)
             .collect();
-        if !self.entries.contains_key(origin) {
-            while self.entries.len() >= MAX_REMOTE_MCP_REGISTRY_ENDPOINTS {
-                let Some(evicted) = self.order.pop_front() else {
-                    break;
-                };
-                self.entries.remove(&evicted);
-            }
-            self.order.push_back(origin.to_string());
-        }
-        self.entries.insert(origin.to_string(), bounded);
+        self.entries.put(origin.to_string(), bounded);
     }
 
     /// Returns the per-origin async mutex serializing remote MCP HTTP mutations for `origin`.
     fn origin_lock(&mut self, origin: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.origin_locks.retain(|key, lock| {
-            self.entries.contains_key(key)
+            self.entries.contains(key)
                 || self.active_sessions.contains_key(key)
                 || Arc::strong_count(lock) > 1
         });
@@ -228,19 +234,11 @@ pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> 
             config.insert("type".into(), json!("remote"));
             config.insert("url".into(), json!(remote.url));
             config.insert("enabled".into(), json!(true));
-            let token = remote.bearer_token.as_deref().filter(|t| !t.is_empty());
-            let mut header_map: serde_json::Map<String, serde_json::Value> = remote
-                .headers
-                .iter()
-                .filter(|(k, _)| !(token.is_some() && k.eq_ignore_ascii_case("authorization")))
-                .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+            let header_map: serde_json::Map<String, serde_json::Value> = remote
+                .resolved_http_headers()
+                .into_iter()
+                .map(|(k, v)| (k, serde_json::Value::String(v)))
                 .collect();
-            if let Some(token) = token {
-                header_map.insert(
-                    "Authorization".into(),
-                    serde_json::Value::String(format!("Bearer {token}")),
-                );
-            }
             if !header_map.is_empty() {
                 config.insert("headers".into(), serde_json::Value::Object(header_map));
             }

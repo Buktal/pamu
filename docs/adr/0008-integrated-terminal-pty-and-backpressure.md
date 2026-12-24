@@ -1,19 +1,17 @@
-# Rust 托管终端会话、背压重同步与 xterm.js 纯视图边界
+# ADR 0008 · Rust 托管终端会话、背压重同步与 xterm.js 纯视图
 
-状态：已修订
+- **Status**: Revised
+- **Scope**: `core/runtime/src/terminal/`、`apps/desktop/ui/features/terminal/`
+- **Context**: PTY 须脱离 React 挂载期保活，高频输出不阻塞对话流，退出零孤儿进程。
 
-## 背景
+## Decision & Invariants
 
-集成 PTY 终端需跨工作区切回保活、高频输出不阻塞对话流、容量与并发有界、退出码可见、关闭与退出时零孤儿进程，并支持路径直达与分屏搜索协作。
+- **Rust 独占生命周期**：`portable-pty` 状态机（`starting | running | exited(exitCode, exitSignal) | error`）；`cwd` 经工作区路径边界校验，不受 Agent 写租约阻塞。默认 Shell 优先级：`PAMU_TERMINAL_SHELL` > `settings.terminalShell` > 平台探测。
+- **并发与进程树**：每执行根目录最多 **4 个**活跃 PTY（已退出不计），全局 **8 个**（超限拒收不杀旧会话）；单次写入 `<= 64 KiB`。经 `ManagedProcessGuard` 回收（Win `KILL_ON_JOB_CLOSE` JobObject / Unix 独立 PGID），纳入 15s 退出屏障（ADR 0017）。
+- **内存滚动与尾部重连**：纯内存环形缓冲（不落盘），上限 **10,000 行**或 **4 MiB UTF-8** 先到淘汰最旧，经 `vte` 解析裁剪并保 UTF-8 码点边界。PTY 读线程采用高低水位背压；慢消费重连仅重放 **128 KiB** 尾部快照且期间屏蔽 `onData` 回写（防历史设备查询乱码）。
+- **`@xterm/xterm` 纯视图**：配合 `addon-fit`/`addon-web-links`/`addon-search`/`addon-unicode11`，配色与 ANSI 16 收口 `apps/desktop/ui/App.css`。支持搜索（`Mod+F`）、`:line:col` 跳转、选区引用至输入框与分屏；resize 节流去重串行，遵循 IME 让位（`isComposing || keyCode === 229`）。
 
-## 决策
+## Rejected & Trade-offs
 
-- **Rust 侧独占生命周期**：`core/runtime/src/terminal/` 基于 `portable-pty` 管理 PTY 状态机（`starting | running | exited(exitCode, exitSignal) | error`），前端仅作纯视图 `attach`/`detach`，不将生命周期绑定在 React 挂载期。会话按工作区与执行根目录归属，`cwd` 经工作区路径边界校验，不受 Agent 写租约阻塞。默认 Shell 优先级：`PAMU_TERMINAL_SHELL` > `settings.json` 可选 `terminalShell` > 平台自动探测。
-- **并发与进程树上界**：每执行根目录最多 **4 个活跃运行中 PTY**（已退出标签不计配额），全局最多 **8 个**活跃 PTY（超限拒收提示，不自动终止旧终端）；单次写入上限 **64 KiB**。子进程经 `ManagedProcessGuard` 回收（Windows `KILL_ON_JOB_CLOSE` Job Object / Unix 独立进程组），并纳入统一退出屏障（ADR 0017，15 秒总预算）。
-- **有界内存缓冲与轻量尾部重同步**：纯内存环形滚动历史（不落 SQLite 或磁盘，遵守 ADR 0003），上限 **10,000 行**或 **4 MiB UTF-8** 先到即淘汰最旧，经 `vte` 解析裁剪并对齐 UTF-8 码点边界。不设跨三层 IPC 信用 Ack 扣减或 4 MiB 全量重放；PTY 读线程以高/低水位背压控制高频输出，慢消费断线重连仅重放 **128 KiB** 尾部快照且期间屏蔽 `onData` 回写（防历史设备查询序列向提示符写入乱码）。
-- **`@xterm/xterm` 纯视图协作**：采用 `@xterm/xterm` + `addon-fit` / `addon-web-links` / `addon-search` / `addon-unicode11`（按需评估 `addon-webgl`，不自研 WASM 渲染器），配色与 ANSI 16 色收口 `apps/desktop/ui/App.css`。支持终端内搜索（`Ctrl/Cmd+F`）、路径 `:line:col` 点击直达只读预览或外部 IDE、选区一键引用至输入框与分屏；resize 节流去重并串行发送，遵循 IME 让位规则（`isComposing || keyCode === 229`）。
-
-## 权衡
-
-- **收益**：脱离前端生命周期，支持真实 PTY 集成测试与 Worktree 拆除/退出屏障联动；消除高频日志 16 倍重放放大，简化存储与隐私边界。
-- **代价**：须在 Rust 封装层统一吸收 Windows ConPTY 与 Unix PTY 的退出码及中断差异；慢消费重连瞬间仅保留最近 128 KiB 尾部输出；终端输出不跨重启持久化。
+- **Rejected**: 跨三层 IPC 信用 Ack 扣减与 4 MiB 全量重放；自研 WASM 渲染器；终端历史落 SQLite。
+- **Trade-off**: 慢消费重连瞬间仅保留最近 128 KiB 尾部；输出不跨重启持久化；须吸收 ConPTY 与 Unix PTY 差异。

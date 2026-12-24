@@ -32,7 +32,7 @@ pub(crate) async fn run_probe(bridge: &Path, launch: ResolvedProviderLaunch) -> 
             diagnostics.push(ProviderDiagnosticItem {
                 code: "claude_node".into(),
                 severity: ProviderDiagnosticSeverity::Info,
-                summary: format!("Node.js 已就绪 ({version})"),
+                summary: format!("Node.js ready ({version})"),
                 detail: Some(path.to_string_lossy().into_owned()),
             });
             Some(path)
@@ -42,7 +42,9 @@ pub(crate) async fn run_probe(bridge: &Path, launch: ResolvedProviderLaunch) -> 
                 code: "claude_node".into(),
                 severity: ProviderDiagnosticSeverity::Error,
                 summary: error.message.clone(),
-                detail: Some("请安装 Node.js 18.14 或更新版本并确保 `node` 在 PATH 中可用".into()),
+                detail: Some(
+                    "Install Node.js 18.14 or newer and ensure `node` is available on PATH.".into(),
+                ),
             });
             if first_error.is_none() {
                 // Keep missing Node.js classified as `Other` so it never masquerades as missing Claude CLI `NotOnPath`.
@@ -58,7 +60,7 @@ pub(crate) async fn run_probe(bridge: &Path, launch: ResolvedProviderLaunch) -> 
             diagnostics.push(ProviderDiagnosticItem {
                 code: "claude_bridge".into(),
                 severity: ProviderDiagnosticSeverity::Info,
-                summary: "Claude SDK 桥接已就绪".into(),
+                summary: "Claude SDK bridge ready".into(),
                 detail: Some(bridge.to_string_lossy().into_owned()),
             });
         }
@@ -82,7 +84,7 @@ pub(crate) async fn run_probe(bridge: &Path, launch: ResolvedProviderLaunch) -> 
             diagnostics.push(ProviderDiagnosticItem {
                 code: "claude_cli".into(),
                 severity: ProviderDiagnosticSeverity::Info,
-                summary: format!("Claude CLI 已就绪 ({version})"),
+                summary: format!("Claude CLI ready ({version})"),
                 detail: Some(claude_path.to_string_lossy().into_owned()),
             });
             Some((claude_path, version))

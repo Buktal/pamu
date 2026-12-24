@@ -204,11 +204,18 @@ describe("GitPullRequestDialogBody", () => {
         prepareResult: makePrepare({
           ready: false,
           unavailableReason: "gh_permission_denied",
+          message: "HTTP 403 Forbidden",
         }),
       }),
     );
     expect(permHtml).toContain("gh auth refresh -s repo");
     expect(permHtml).toContain('data-testid="pr-recheck-action"');
+    expect(permHtml).toContain(
+      'class="break-words font-mono text-xs text-current"',
+    );
+    expect(permHtml).not.toContain(
+      'class="break-words font-mono text-xs text-muted-foreground"',
+    );
 
     const unsupportedHtml = await renderDialog(
       "zh-CN",
@@ -224,7 +231,64 @@ describe("GitPullRequestDialogBody", () => {
     );
     expect(unsupportedHtml).toContain('data-testid="pr-unsupported-host"');
     expect(unsupportedHtml).toContain('data-testid="pr-open-compare-url"');
+    expect(unsupportedHtml).toContain(
+      i18n.t("pullRequests.unavailableUnsupportedHostDescription"),
+    );
     expect(unsupportedHtml).not.toContain('data-testid="pr-create-submit"');
+
+    const unsupportedNoLinkZhHtml = await renderDialog(
+      "zh-CN",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          unavailableReason: "unsupported_host",
+          forgeKind: "unknown",
+          host: "local-bare",
+          compareUrl: null,
+          message: "Remote URL cannot be mapped to a browser compare page.",
+        }),
+      }),
+    );
+    expect(unsupportedNoLinkZhHtml).toContain(
+      'data-testid="pr-unsupported-host"',
+    );
+    expect(unsupportedNoLinkZhHtml).not.toContain(
+      'data-testid="pr-open-compare-url"',
+    );
+    expect(unsupportedNoLinkZhHtml).toContain(
+      i18n.t("pullRequests.unavailableUnsupportedHostNoLinkDescription"),
+    );
+    expect(unsupportedNoLinkZhHtml).toContain(
+      'class="break-words font-mono text-xs text-muted-foreground"',
+    );
+    expect(unsupportedNoLinkZhHtml).not.toContain(
+      i18n.t("pullRequests.unavailableUnsupportedHostDescription"),
+    );
+
+    const unsupportedNoLinkEnHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          unavailableReason: "unsupported_host",
+          forgeKind: "unknown",
+          host: "local-bare",
+          compareUrl: null,
+        }),
+      }),
+    );
+    expect(unsupportedNoLinkEnHtml).toContain(
+      'data-testid="pr-unsupported-host"',
+    );
+    expect(unsupportedNoLinkEnHtml).not.toContain(
+      'data-testid="pr-open-compare-url"',
+    );
+    expect(unsupportedNoLinkEnHtml).toContain(
+      i18n.t("pullRequests.unavailableUnsupportedHostNoLinkDescription"),
+    );
+    expect(unsupportedNoLinkEnHtml).not.toContain(
+      i18n.t("pullRequests.unavailableUnsupportedHostDescription"),
+    );
   });
 
   test("renders one-click Push branch first when unpushed or ahead, and blocks when head equals base", async () => {

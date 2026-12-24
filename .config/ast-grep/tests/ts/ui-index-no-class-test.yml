@@ -1,0 +1,11 @@
+id: ui-index-no-class
+valid:
+  - |
+    export { Button } from "./Button";
+  - |
+    export function mountShell() {
+      return <div />;
+    }
+invalid:
+  - |
+    export class ShellRegistry {}

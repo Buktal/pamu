@@ -1,10 +1,10 @@
 /**
- * Security and architectural invariants for GitHub Actions workflows and Tauri bundle configs
- * that `actionlint` and `zizmor` do not check natively: release signing cache/Bun isolation,
- * cache-on-failure/cache-bin bans, single-runner dual-arch macOS builds, and bundle targets.
+ * Security and architectural invariants for GitHub Actions workflows that `actionlint` and
+ * `zizmor` do not check natively: release signing cache/Bun isolation, cache-on-failure/cache-bin
+ * bans, digest-pinned GHCR images, workflow_call gating, and Rust/Bun job separation.
  */
 import { describe, expect, test } from "bun:test";
-import { REPO_ROOT, readRepoUtf8 } from "./support";
+import { readRepoUtf8 } from "./support";
 
 interface WorkflowStep {
   uses?: string;
@@ -13,51 +13,30 @@ interface WorkflowStep {
 }
 
 interface WorkflowJob {
-  "runs-on"?: string;
   permissions?: Record<string, string>;
-  container?: { image?: string; options?: string };
   steps?: WorkflowStep[];
+  uses?: string;
+  needs?: string[];
 }
 
 interface ParsedWorkflow {
   on?: {
     push?: unknown;
     workflow_call?: unknown;
-    pull_request?: { types?: string[] };
   };
-  jobs?: Record<string, WorkflowJob & { uses?: string; needs?: string[] }>;
+  jobs?: Record<string, WorkflowJob>;
 }
 
-describe("workflows, packaging config, and supply-chain invariants", () => {
-  test("scripts/ has zero .mjs files and Tauri platform bundle configs match release targets", () => {
-    const mjsFiles = [
-      ...new Bun.Glob("scripts/**/*.mjs").scanSync({ cwd: REPO_ROOT }),
-    ];
-    expect(mjsFiles).toEqual([]);
+const WORKFLOW_FILES = [
+  "ci.yml",
+  "container-images.yml",
+  "desktop-packages.yml",
+  "release.yml",
+] as const;
 
-    const linuxConf = JSON.parse(
-      readRepoUtf8("apps", "desktop", "src-tauri", "tauri.linux.conf.json"),
-    ) as { bundle: { targets: string[] } };
-    expect(linuxConf.bundle.targets).toEqual(["deb", "appimage"]);
-
-    const macosConf = JSON.parse(
-      readRepoUtf8("apps", "desktop", "src-tauri", "tauri.macos.conf.json"),
-    ) as { bundle: { targets: string[] } };
-    expect(macosConf.bundle.targets).toEqual(["app", "dmg"]);
-
-    const prebuiltConf = JSON.parse(
-      readRepoUtf8("apps", "desktop", "src-tauri", "tauri.prebuilt.conf.json"),
-    ) as { build?: { beforeBuildCommand?: string } };
-    expect(prebuiltConf.build?.beforeBuildCommand).toBe("");
-  });
-
+describe("workflows and supply-chain security invariants", () => {
   test("all Swatinem/rust-cache usages disable cache-on-failure and cache-bin", () => {
-    for (const workflowName of [
-      "ci.yml",
-      "container-images.yml",
-      "desktop-packages.yml",
-      "release.yml",
-    ]) {
+    for (const workflowName of WORKFLOW_FILES) {
       const parsed = Bun.YAML.parse(
         readRepoUtf8(".github", "workflows", workflowName),
       ) as ParsedWorkflow;
@@ -72,6 +51,21 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     }
   });
 
+  test("all ghcr.io/buktal/pamu-* workflow image references are pinned by SHA-256 digest", () => {
+    const imageRefPattern = /ghcr\.io\/buktal\/pamu-[a-z0-9-]+:[^\s"'`]+/gi;
+    const pinnedPattern = /@sha256:[0-9a-f]{64}$/;
+    const unpinned: string[] = [];
+    for (const workflowName of WORKFLOW_FILES) {
+      const raw = readRepoUtf8(".github", "workflows", workflowName);
+      for (const match of raw.matchAll(imageRefPattern)) {
+        if (!pinnedPattern.test(match[0])) {
+          unpinned.push(`${workflowName}: ${match[0]}`);
+        }
+      }
+    }
+    expect(unpinned).toEqual([]);
+  });
+
   test("release.yml isolates privileged signing jobs from caches and Bun while emitting provenance", () => {
     const releaseRaw = readRepoUtf8(".github", "workflows", "release.yml");
     expect(releaseRaw).not.toContain("actions/cache@");
@@ -82,21 +76,20 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     expect(jobs.preflight?.permissions?.checks).toBe("read");
     expect(jobs.publish?.permissions?.["id-token"]).toBe("write");
     expect(jobs.publish?.permissions?.attestations).toBe("write");
-    expect(jobs["build-macos"]?.["runs-on"]).toBe("macos-26");
 
-    for (const jobId of [
-      "preflight",
-      "build-windows",
-      "build-macos",
-      "build-ubuntu",
-      "publish",
-    ]) {
-      const job = jobs[jobId];
-      expect(job, `Missing release.yml job ${jobId}`).toBeDefined();
-      expect(
-        job?.steps?.some((step) => step.run?.includes("bun install")),
-      ).toBe(false);
-      for (const step of job?.steps ?? []) {
+    for (const [jobId, job] of Object.entries(jobs)) {
+      if (jobId === "build-frontend-assets") {
+        for (const step of job.steps ?? []) {
+          if (step.uses === "./.github/actions/build-frontend-assets") {
+            expect(step.with?.["use-cache"]).toBe("false");
+          }
+        }
+        continue;
+      }
+      expect(job.steps?.some((step) => step.run?.includes("bun install"))).toBe(
+        false,
+      );
+      for (const step of job.steps ?? []) {
         if (
           step.uses === "./.github/actions/setup-toolchain" &&
           step.with?.["mise-tools"]
@@ -107,7 +100,7 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     }
   });
 
-  test("desktop-packages.yml serializes main packaging after CI via workflow_call and builds both macOS arches on one runner", () => {
+  test("desktop-packages.yml gates main packaging behind CI Gate via workflow_call", () => {
     expect(readRepoUtf8(".github", "zizmor.yml")).not.toContain(
       "cache-poisoning",
     );
@@ -117,7 +110,6 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
     ) as ParsedWorkflow;
     expect(parsed.on?.push).toBeUndefined();
     expect("workflow_call" in (parsed.on ?? {})).toBe(true);
-    expect(parsed.on?.pull_request?.types).toEqual(["labeled"]);
 
     const ciParsed = Bun.YAML.parse(
       readRepoUtf8(".github", "workflows", "ci.yml"),
@@ -127,19 +119,13 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
       "./.github/workflows/desktop-packages.yml",
     );
     expect(mainPackagingJob?.needs).toContain("ci-gate");
-
-    const jobs = parsed.jobs ?? {};
-    expect(jobs["package-macos"]?.["runs-on"]).toBe("macos-26");
-    const macTargets = (jobs["package-macos"]?.steps ?? [])
-      .filter((step) => step.uses === "./.github/actions/package-desktop-app")
-      .map((step) => step.with?.target);
-    expect(macTargets).toEqual(["aarch64-apple-darwin", "x86_64-apple-darwin"]);
   });
 
-  test("ci.yml keeps fast-checks Rust-free and uses single-command nextest on cross-platform checks", () => {
-    const ciRaw = readRepoUtf8(".github", "workflows", "ci.yml");
-    expect(ciRaw).toContain("merge_group:");
-    const jobs = (Bun.YAML.parse(ciRaw) as ParsedWorkflow).jobs ?? {};
+  test("ci.yml keeps fast-checks Rust-free and rust-ci Bun-free", () => {
+    const ciParsed = Bun.YAML.parse(
+      readRepoUtf8(".github", "workflows", "ci.yml"),
+    ) as ParsedWorkflow;
+    const jobs = ciParsed.jobs ?? {};
 
     expect(
       jobs["fast-checks"]?.steps?.some(
@@ -149,11 +135,18 @@ describe("workflows, packaging config, and supply-chain invariants", () => {
       ),
     ).toBe(false);
 
-    const platformTests = jobs["rust-platform-checks"]?.steps?.find((step) =>
-      step.run?.includes("cargo nextest run --locked --workspace --lib"),
-    );
-    expect(platformTests).toBeDefined();
-    expect(platformTests?.run).toContain("RUNNER_TEMP");
-    expect(platformTests?.run).toContain("ipc::tests::export_contracts");
+    const rustCiSteps = jobs["rust-ci"]?.steps ?? [];
+    expect(
+      rustCiSteps.some(
+        (step) =>
+          step.run?.includes("bun install") ||
+          step.uses?.startsWith("actions/cache@"),
+      ),
+    ).toBe(false);
+    for (const step of rustCiSteps) {
+      if (step.uses === "./.github/actions/setup-toolchain") {
+        expect(String(step.with?.["mise-tools"] ?? "")).not.toContain("bun");
+      }
+    }
   });
 });

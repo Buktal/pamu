@@ -437,19 +437,19 @@ describe("ForkNoticeDivider and AssistantMessageRow rendering", () => {
       createElement(ForkNoticeDivider, { item: noticeItem }),
     );
     expect(htmlZh).toContain('data-testid="fork-notice-divider"');
-    expect(htmlZh).toContain("分叉自「Refactor runtime」第 #2 轮");
+    expect(htmlZh).toContain("分叉自「Refactor runtime」第 #2 条回复");
     expect(htmlZh).toContain("未修改工作区文件，需回退请使用检查点");
-    expect(htmlZh).toContain("跳转父线程");
+    expect(htmlZh).toContain("跳转原对话");
 
     const htmlEn = await renderInLocale(
       "en-US",
       createElement(ForkNoticeDivider, { item: noticeItem }),
     );
     expect(htmlEn).toContain(
-      "Forked from &quot;Refactor runtime&quot; at turn #2",
+      "Forked from &quot;Refactor runtime&quot; at reply #2",
     );
     expect(htmlEn).toContain("Workspace files unchanged");
-    expect(htmlEn).toContain("Open parent thread");
+    expect(htmlEn).toContain("Open parent chat");
   });
 
   test("renders turn-tail fork action bar on completed standard turns and suppresses on synthetic or running turns", async () => {

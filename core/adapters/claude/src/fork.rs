@@ -37,7 +37,7 @@ pub(crate) async fn run_fork_native_session(
         command,
         Some(&payload),
         CLAUDE_FORK_TIMEOUT,
-        "Claude 原生会话分叉超时",
+        "Claude native session fork timed out",
         &launch.runtime.secret_values,
     )
     .await?;
@@ -49,15 +49,21 @@ fn parse_claude_fork_value(
     parsed: &Value,
     launch: &ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
-    let result = parsed
-        .get("result")
-        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 会话分叉缺少结果对象".into()))?;
+    let result = parsed.get("result").ok_or_else(|| {
+        NativeSessionOpError::Protocol(
+            "Claude session fork response is missing result object".into(),
+        )
+    })?;
     let native_session = result
         .get("nativeSession")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 会话分叉未返回新会话 ID".into()))?
+        .ok_or_else(|| {
+            NativeSessionOpError::Protocol(
+                "Claude session fork did not return a new session ID".into(),
+            )
+        })?
         .to_string();
     let title = result
         .get("title")

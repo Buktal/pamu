@@ -68,7 +68,7 @@ pub(crate) async fn run_list_catalog(
         Err(CodexRpcError::Handshake(msg)) => Err(ProviderError::Protocol(msg)),
         Err(CodexRpcError::Inner(err)) => Err(err),
         Err(CodexRpcError::TimedOut) => Err(ProviderError::ConnectionFailed(
-            "Codex 模型目录查询超时".into(),
+            "Codex model catalog lookup timed out".into(),
         )),
     }
 }

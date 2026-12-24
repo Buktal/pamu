@@ -45,7 +45,8 @@ pub(crate) fn read_json_file_bounded(path: &Path, max_bytes: u64) -> Option<Valu
 /// Atomically writes pretty-printed JSON to `path` via `pamu_platform::fs_atomic::write_bytes_atomic`.
 pub(crate) fn write_json_file_atomic(path: &Path, value: &Value) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
-    fs_atomic::write_bytes_atomic(path, &bytes).map_err(|err| format!("无法写入缓存文件：{err}"))
+    fs_atomic::write_bytes_atomic(path, &bytes)
+        .map_err(|err| format!("Failed to write cache file: {err}"))
 }
 
 /// Registry of currently active per-run temp directories so concurrent instances never sweep each other.
@@ -77,10 +78,11 @@ impl RunTempGuard {
         let short_run = &Uuid::new_v4().simple().to_string()[..8];
         let path = base.join(short_hash).join(format!("run-{short_run}"));
         fs::create_dir_all(&path)
-            .map_err(|err| format!("无法创建 Antigravity 临时运行目录：{err}"))?;
-        if let Ok(mut active) = ACTIVE_RUN_TEMPS.lock() {
-            active.insert(path.clone());
-        }
+            .map_err(|err| format!("Failed to create Antigravity run temp directory: {err}"))?;
+        ACTIVE_RUN_TEMPS
+            .lock()
+            .expect("antigravity active run temp lock poisoned")
+            .insert(path.clone());
         Ok(Self { path })
     }
 
@@ -92,8 +94,13 @@ impl RunTempGuard {
 
 impl Drop for RunTempGuard {
     fn drop(&mut self) {
-        if let Ok(mut active) = ACTIVE_RUN_TEMPS.lock() {
-            active.remove(&self.path);
+        match ACTIVE_RUN_TEMPS.lock() {
+            Ok(mut active) => {
+                active.remove(&self.path);
+            }
+            // Avoid double-panicking if the process is already unwinding; non-unwinding poison fails fast.
+            Err(_) if std::thread::panicking() => {}
+            Err(_) => panic!("antigravity active run temp lock poisoned"),
         }
         let _ = fs::remove_dir_all(&self.path);
     }
@@ -115,8 +122,8 @@ pub fn sweep_stale_run_temp_dirs(data_dir: &Path) -> usize {
     };
     let active_snapshot: HashSet<PathBuf> = ACTIVE_RUN_TEMPS
         .lock()
-        .map(|guard| guard.clone())
-        .unwrap_or_default();
+        .expect("antigravity active run temp lock poisoned")
+        .clone();
     let mut removed = 0usize;
     for bucket in buckets.flatten() {
         let bucket_path = bucket.path();
@@ -177,7 +184,7 @@ pub fn resolve_profile_dir(launch: &ResolvedProviderLaunch) -> PathBuf {
 pub fn prepare_profile_dir(launch: &ResolvedProviderLaunch) -> Result<PathBuf, String> {
     let profile_dir = resolve_profile_dir(launch);
     fs::create_dir_all(&profile_dir)
-        .map_err(|err| format!("无法创建 Antigravity 实例配置目录：{err}"))?;
+        .map_err(|err| format!("Failed to create Antigravity profile directory: {err}"))?;
 
     if let Some(home) = current_home_dir() {
         let user_skills = home.join(".gemini").join("skills");
@@ -306,9 +313,12 @@ pub fn save_model_catalog_cache(
 
 /// Merges a newly observed session catalog onto any existing disk cache without losing previously
 /// probed per-model `effort_levels`, slash commands, or wiping cached models with an empty list.
+/// When `active_model_id` is known, only that model accepts the live effort snapshot; every other
+/// model keeps its cached `effort_levels` and `default_effort` verbatim (including empty `[]`).
 pub(crate) fn merge_observed_catalog_with_cache(
     existing: Option<ProviderCatalog>,
     observed: &ProviderCatalog,
+    active_model_id: Option<&str>,
 ) -> Option<ProviderCatalog> {
     let models = if observed.models.is_empty() {
         existing
@@ -325,10 +335,12 @@ pub(crate) fn merge_observed_catalog_with_cache(
             .iter()
             .cloned()
             .map(|mut model| {
-                if let Some(prev) = prior_models
-                    .iter()
-                    .find(|candidate| candidate.id.eq_ignore_ascii_case(&model.id))
-                    && !prev.effort_levels.is_empty()
+                let is_active = active_model_id
+                    .is_some_and(|active_id| active_id.eq_ignore_ascii_case(&model.id));
+                if !is_active
+                    && let Some(prev) = prior_models
+                        .iter()
+                        .find(|candidate| candidate.id.eq_ignore_ascii_case(&model.id))
                 {
                     model.effort_levels = prev.effort_levels.clone();
                     model.default_effort = prev.default_effort.clone();

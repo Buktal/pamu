@@ -1,5 +1,5 @@
-//! MainWindow-guarded `shell_marketplace_*` and `shell_acp_*` Tauri IPC commands for the Agent
-//! Marketplace, official-channel CLI command guidance, and ACP standard authentication (ADR 0001).
+//! MainWindow-guarded `shell_marketplace_*` and `shell_acp_*` Tauri IPC command wrappers.
+//! ACP terminal-auth command validation and assembly live in `providers::marketplace::terminal_auth`.
 
 use std::path::PathBuf;
 
@@ -11,12 +11,14 @@ use pamu_agent_runtime::{
         DesktopSettings, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
     },
 };
-use pamu_provider_api::{AcpAuthMethodKind, ProviderKind, ProviderStatus};
 use tauri::{AppHandle, Manager, State};
 
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host::DesktopHost,
+    providers::marketplace::terminal_auth::{
+        build_terminal_auth_command, require_generic_acp_instance,
+    },
 };
 
 /// Resolves the desktop host data directory and current settings snapshot in one shared helper.
@@ -28,8 +30,8 @@ fn resolve_host_context(
         HostCommandError::host_with_message(
             CommandFailureCode::HostCommandFailed,
             stage::PROVIDER,
-            "获取用户数据目录失败",
-            format!("无法解析用户数据目录：{err}"),
+            "Failed to resolve user data directory",
+            format!("Could not resolve user data directory: {err}"),
         )
     })?;
     let settings = host
@@ -39,74 +41,7 @@ fn resolve_host_context(
     Ok((data_dir, settings))
 }
 
-/// Rejects control chars on all platforms and shell-expansion or quote-breakout chars on Windows
-/// before `display_command` is typed into an interactive terminal PTY.
-pub(crate) fn validate_terminal_auth_argv(
-    command: &str,
-    args: &[String],
-    is_windows: bool,
-) -> bool {
-    let is_valid = |s: &str| {
-        !s.chars().any(char::is_control)
-            && (!is_windows
-                || !s.chars().any(|ch| {
-                    matches!(
-                        ch,
-                        '"' | '\'' | '`' | '$' | '%' | '!' | '&' | '|' | '^' | '<' | '>' | ';'
-                    )
-                }))
-    };
-    is_valid(command) && args.iter().all(|arg| is_valid(arg))
-}
-
-/// Formats one shell argument for display using `shlex` on Unix and cmd-safe quoting on Windows.
-fn format_display_arg(arg: &str) -> String {
-    #[cfg(unix)]
-    if let Ok(quoted) = shlex::try_quote(arg) {
-        return quoted.into_owned();
-    }
-    if arg.is_empty()
-        || arg.chars().any(|ch| {
-            ch.is_whitespace()
-                || matches!(
-                    ch,
-                    '"' | '\''
-                        | '&'
-                        | '|'
-                        | '^'
-                        | '<'
-                        | '>'
-                        | ';'
-                        | '$'
-                        | '`'
-                        | '%'
-                        | '!'
-                        | '('
-                        | ')'
-                )
-        })
-    {
-        format!("\"{}\"", arg.replace('"', "\\\""))
-    } else {
-        arg.to_string()
-    }
-}
-
-/// Formats a structured command + literal args into a safe copyable display command line.
-fn format_terminal_auth_display(command: &str, args: &[String]) -> String {
-    let head = format_display_arg(command);
-    if args.is_empty() {
-        return head;
-    }
-    let tail = args
-        .iter()
-        .map(|arg| format_display_arg(arg))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{head} {tail}")
-}
-
-/// Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry).
+/// Lists the unified Agent Marketplace catalog (5 built-in native providers + validated ACP Registry).
 #[tauri::command]
 pub async fn shell_marketplace_list_catalog(
     main: MainWindow,
@@ -135,7 +70,7 @@ pub async fn shell_marketplace_refresh_agent(
             HostCommandError::host_with_message(
                 CommandFailureCode::MarketplaceAgentNotFound,
                 stage::PROVIDER,
-                "刷新智能体状态失败",
+                "Failed to refresh agent status",
                 msg,
             )
         })
@@ -152,11 +87,12 @@ pub async fn shell_marketplace_get_command_guidance(
     let (data_dir, _) = resolve_host_context(main.app_handle(), &host)?;
     host.marketplace
         .get_command_guidance(&agent_id, action, &data_dir)
+        .await
         .map_err(|msg| {
             HostCommandError::host_with_message(
                 CommandFailureCode::MarketplaceAgentNotFound,
                 stage::PROVIDER,
-                "获取官方命令引导失败",
+                "Failed to load official command guidance",
                 msg,
             )
         })
@@ -177,8 +113,8 @@ pub async fn shell_acp_authenticate_instance(
         return Err(HostCommandError::host_with_message(
             CommandFailureCode::AcpAuthMethodUnsupported,
             stage::PROVIDER,
-            "ACP 认证参数无效",
-            "实例 ID 与认证方法 ID 均不能为空",
+            "Invalid ACP authentication parameters",
+            "Instance ID and authentication method ID cannot be empty",
         ));
     }
     let services = host.require_services()?;
@@ -205,22 +141,7 @@ pub async fn shell_acp_prepare_terminal_auth(
     let trimmed_id = instance_id.trim();
     let trimmed_method = method_id.trim();
     let (_, settings) = resolve_host_context(main.app_handle(), &host)?;
-    let instance = settings.provider_instances.get(trimmed_id).ok_or_else(|| {
-        HostCommandError::host_with_message(
-            CommandFailureCode::ProviderInstanceNotFound,
-            stage::PROVIDER,
-            "找不到目标 ACP 实例",
-            format!("找不到 Provider 实例：{trimmed_id}"),
-        )
-    })?;
-    if instance.provider_kind != ProviderKind::Acp {
-        return Err(HostCommandError::host_with_message(
-            CommandFailureCode::AcpAuthMethodUnsupported,
-            stage::PROVIDER,
-            "仅通用 ACP 实例支持此终端认证接口",
-            format!("实例 {trimmed_id} 不是通用 ACP 实例"),
-        ));
-    }
+    let instance = require_generic_acp_instance(&settings, trimmed_id)?;
 
     let services = host.require_services()?;
     let status = services
@@ -229,66 +150,6 @@ pub async fn shell_acp_prepare_terminal_auth(
         .await
         .map_err(HostCommandError::from)?;
 
-    let (exe_path, auth_methods) = match status {
-        ProviderStatus::Available {
-            executable_path,
-            auth_methods,
-            ..
-        } => (executable_path, auth_methods.unwrap_or_default()),
-        ProviderStatus::Unavailable { reason, .. } => {
-            return Err(HostCommandError::host_with_message(
-                CommandFailureCode::ProviderAuthFailed,
-                stage::PROVIDER,
-                "ACP CLI 当前不可用",
-                reason,
-            ));
-        }
-    };
-
-    let matched = auth_methods
-        .iter()
-        .find(|m| m.id == trimmed_method && m.kind == AcpAuthMethodKind::Terminal)
-        .ok_or_else(|| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::AcpAuthMethodUnsupported,
-                stage::PROVIDER,
-                "找不到对应的 ACP 终端认证方式",
-                format!("实例 {trimmed_id} 未声明终端认证方式：{trimmed_method}"),
-            )
-        })?;
-
-    let fallback_exe = exe_path
-        .as_ref()
-        .map(|p| p.to_string_lossy().to_string())
-        .or_else(|| instance.config.binary_or_command_path().map(str::to_string))
-        .unwrap_or_else(|| trimmed_id.to_string());
-
-    let command = matched
-        .terminal_command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or(fallback_exe);
-
-    let args = matched.terminal_args.clone().unwrap_or_default();
-    if !validate_terminal_auth_argv(&command, &args, cfg!(windows)) {
-        return Err(HostCommandError::host_with_message(
-            CommandFailureCode::AcpAuthMethodUnsupported,
-            stage::PROVIDER,
-            "ACP 终端认证命令包含非法字符",
-            format!(
-                "实例 {trimmed_id} 的终端认证方式 {trimmed_method} 包含非法控制字符或危险 Shell 元字符"
-            ),
-        ));
-    }
-    let display_command = format_terminal_auth_display(&command, &args);
-
-    Ok(AcpTerminalAuthCommand {
-        instance_id: trimmed_id.to_string(),
-        method_id: trimmed_method.to_string(),
-        command,
-        args,
-        display_command,
-    })
+    build_terminal_auth_command(instance, trimmed_id, trimmed_method, status)
+        .map_err(HostCommandError::from)
 }

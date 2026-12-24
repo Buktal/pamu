@@ -12,13 +12,13 @@ mod probe;
 mod round_trip;
 mod sessions;
 
-/// Resolves the built Claude SDK bridge entrypoint under `packages/claude-bridge/dist`.
+/// Resolves the staged Claude SDK bridge entrypoint produced by `mise run build:claude`.
 pub(crate) fn claude_bridge_path() -> PathBuf {
     let raw = Path::new(env!("PAMU_WORKSPACE_ROOT"))
-        .join("packages/claude-bridge/dist/claude-bridge.mjs");
+        .join("apps/desktop/.stage/providers/claude-bridge.mjs");
     dunce::canonicalize(&raw).unwrap_or_else(|err| {
         panic!(
-            "built Claude bridge missing at {} (run `bun run build:claude` first): {err}",
+            "built Claude bridge missing at {} (run `mise run build:claude` first): {err}",
             raw.display()
         )
     })

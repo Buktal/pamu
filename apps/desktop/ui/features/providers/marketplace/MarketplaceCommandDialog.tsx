@@ -21,7 +21,11 @@ import { useTranslation } from "react-i18next";
 import { getMarketplaceCommandGuidance } from "@/agent/marketplace";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
+import {
+  AppDialogContent,
+  AppDialogFooter,
+  AppDialogTitle,
+} from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
@@ -30,8 +34,8 @@ import {
   getCliGuidanceTemplateKey,
 } from "@/features/providers/cliGuidanceFormat";
 import { extractErrorMessage } from "@/i18n";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { classifyExternalUrl } from "@/lib/externalUrl";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import {
   appToast,
   type TerminalExecutionRootRef,
@@ -180,8 +184,17 @@ export function MarketplaceCommandDialogBody({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+      <AppDialogFooter className="sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="marketplace-command-close"
+            onClick={onClose}
+          >
+            {t("marketplace.detailActionDialogClose")}
+          </Button>
           {docsUrl && (
             <Button
               type="button"
@@ -198,9 +211,23 @@ export function MarketplaceCommandDialogBody({
               {t("marketplace.detailActionDialogOpenWebsite")}
             </Button>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="marketplace-command-refresh"
+            onClick={onRefresh}
+          >
+            <RefreshCw data-icon="inline-start" />
+            {t("marketplace.detailRefreshAction")}
+          </Button>
           {guidance?.command && terminalRoot && (
             <Button
               type="button"
+              variant="default"
               size="sm"
               data-testid="marketplace-command-run-terminal"
               onClick={() => {
@@ -214,29 +241,7 @@ export function MarketplaceCommandDialogBody({
             </Button>
           )}
         </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="marketplace-command-refresh"
-            onClick={onRefresh}
-          >
-            <RefreshCw data-icon="inline-start" />
-            {t("marketplace.detailRefreshAction")}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="marketplace-command-close"
-            onClick={onClose}
-          >
-            {t("marketplace.detailActionDialogClose")}
-          </Button>
-        </div>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }

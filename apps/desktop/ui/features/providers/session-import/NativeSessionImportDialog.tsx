@@ -18,6 +18,7 @@ import { EmptyState } from "@/components/EmptyState";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import {
@@ -400,9 +401,10 @@ function ImportSelectionFooter({
   const allVisibleSelected =
     visibleSelectableIds.length > 0 &&
     selectedCount === visibleSelectableIds.length;
+  const canImport = !importing && selectedCount > 0;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+    <AppDialogFooter className="shrink-0 sm:justify-between">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span>
           {t("sessionImport.selectedCountSummary", {
@@ -444,8 +446,9 @@ function ImportSelectionFooter({
         </Button>
         <Button
           type="button"
+          variant={canImport ? "default" : "outline"}
           size="sm"
-          disabled={importing || selectedCount === 0}
+          disabled={!canImport}
           data-testid="import-submit-selected-button"
           onClick={onImportSelected}
         >
@@ -467,21 +470,19 @@ function ImportSelectionFooter({
           )}
         </Button>
       </div>
-    </div>
+    </AppDialogFooter>
   );
 }
 
-// Renders the filter toolbar, status banners, scrollable session list, and selection footer.
+// Renders the filter toolbar, status banners, and scrollable candidate list.
 function ImportScanWorkspacePane({
   props,
   visibleCandidates,
   selectedSet,
-  visibleSelectableIds,
 }: {
   props: NativeSessionImportDialogBodyProps;
   visibleCandidates: readonly NativeSessionImportCandidate[];
   selectedSet: ReadonlySet<string>;
-  visibleSelectableIds: readonly string[];
 }) {
   const { t } = useTranslation();
 
@@ -522,7 +523,7 @@ function ImportScanWorkspacePane({
         />
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
+      <div className="pamu-scroll-fade-y flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
         <ImportCandidatesList
           visibleCandidates={visibleCandidates}
           selectedSet={selectedSet}
@@ -540,17 +541,6 @@ function ImportScanWorkspacePane({
           onImportAsCopy={props.onImportAsCopy}
         />
       </div>
-
-      <ImportSelectionFooter
-        selectedCount={props.selectedIds.length}
-        visibleSelectableIds={visibleSelectableIds}
-        importing={props.importing}
-        importingCount={props.importingCount}
-        onSelectAllVisible={props.onSelectAllVisible}
-        onClearSelection={props.onClearSelection}
-        onImportSelected={props.onImportSelected}
-        onClose={props.onClose}
-      />
     </>
   );
 }
@@ -596,32 +586,46 @@ export function NativeSessionImportDialogBody(
     );
   }
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
-      <ProviderInstanceRail
-        instances={props.eligibleInstances}
-        selectedInstanceId={props.selectedInstanceId}
-        disabled={props.importing}
-        onSelectInstance={props.onSelectInstance}
+  if (props.report !== null) {
+    return (
+      <NativeSessionImportReportView
+        report={props.report}
+        onJumpToThread={props.onJumpToThread}
+        onBackToList={props.onBackToList}
+        onClose={props.onClose}
       />
+    );
+  }
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-        {props.report !== null ? (
-          <NativeSessionImportReportView
-            report={props.report}
-            onJumpToThread={props.onJumpToThread}
-            onBackToList={props.onBackToList}
-            onClose={props.onClose}
-          />
-        ) : (
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+        <ProviderInstanceRail
+          instances={props.eligibleInstances}
+          selectedInstanceId={props.selectedInstanceId}
+          disabled={props.importing}
+          onSelectInstance={props.onSelectInstance}
+        />
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           <ImportScanWorkspacePane
             props={props}
             visibleCandidates={visibleCandidates}
             selectedSet={selectedSet}
-            visibleSelectableIds={visibleSelectableIds}
           />
-        )}
+        </div>
       </div>
+
+      <ImportSelectionFooter
+        selectedCount={props.selectedIds.length}
+        visibleSelectableIds={visibleSelectableIds}
+        importing={props.importing}
+        importingCount={props.importingCount}
+        onSelectAllVisible={props.onSelectAllVisible}
+        onClearSelection={props.onClearSelection}
+        onImportSelected={props.onImportSelected}
+        onClose={props.onClose}
+      />
     </div>
   );
 }

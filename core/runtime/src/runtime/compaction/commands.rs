@@ -1,9 +1,9 @@
 //! Public compaction command entry points (`compact_thread`, `cancel_thread_compaction`),
 //! off-lock precondition validation, and compaction turn persistence helpers.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
-use pamu_provider_api::{CompactionTrigger, TurnStatus, WorkspaceBinding};
+use pamu_provider_api::{CompactionTrigger, TurnStatus};
 use uuid::Uuid;
 
 use crate::{
@@ -12,8 +12,8 @@ use crate::{
     host_contracts::ThreadActivityStatus,
     model::{Thread, ThreadChange, Turn, TurnItem},
     runtime::{
-        AgentRuntime,
-        state::{RuntimeInner, State},
+        AgentRuntime, commands::pre_dispatch::enter_local_worktree_guard, state::State,
+        work_status::ThreadSlotGuard,
     },
     session_ops::{CompactThreadRequest, CompactThreadResult, CompactionStatus, TurnKind},
     storage::TurnFlushBatch,
@@ -22,81 +22,6 @@ use crate::{
 };
 
 use super::{CompactionDispatchContext, QueuedCompaction};
-
-/// Cancellation-safe RAII guard releasing `compactions.starting` and deleting any persisted
-/// unstarted compaction turn row if `compact_thread` returns early or is dropped mid-await.
-struct StartingCompactionGuard {
-    weak_inner: Weak<RuntimeInner>,
-    thread_id: Uuid,
-    persisted_turn_id: Option<Uuid>,
-    armed: bool,
-}
-
-impl StartingCompactionGuard {
-    /// Arms the startup reservation guard for `thread_id`.
-    fn new(weak_inner: Weak<RuntimeInner>, thread_id: Uuid) -> Self {
-        Self {
-            weak_inner,
-            thread_id,
-            persisted_turn_id: None,
-            armed: true,
-        }
-    }
-
-    /// Tracks a durably inserted unstarted compaction turn for rollback on cancellation.
-    fn mark_turn_persisted(&mut self, turn_id: Uuid) {
-        self.persisted_turn_id = Some(turn_id);
-    }
-
-    /// Clears the tracked persisted turn once rolled back or published into live state.
-    fn clear_turn_persisted(&mut self) {
-        self.persisted_turn_id = None;
-    }
-
-    /// Disarms the guard once `compactions.starting` has been explicitly cleared.
-    fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for StartingCompactionGuard {
-    /// Releases `compactions.starting` and schedules deletion of any unstarted compaction row.
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let Some(inner) = self.weak_inner.upgrade() else {
-            return;
-        };
-        let thread_id = self.thread_id;
-        if let Some(turn_id) = self.persisted_turn_id.take() {
-            inner.store.enqueue_write_detached(
-                "rollback cancelled unstarted compaction turn",
-                move |store| store.delete_unstarted_turn(thread_id, turn_id),
-            );
-        }
-        if let Ok(mut state) = inner.state.try_lock() {
-            state.compactions.starting.remove(&thread_id);
-        } else if let Some(handle) = tokio::runtime::Handle::try_current()
-            .ok()
-            .or_else(|| inner.tokio_handle.get().cloned())
-        {
-            let tracker = inner.task_tracker.clone();
-            tracker.spawn_on(
-                async move {
-                    inner
-                        .state
-                        .lock()
-                        .await
-                        .compactions
-                        .starting
-                        .remove(&thread_id);
-                },
-                &handle,
-            );
-        }
-    }
-}
 
 /// Builds the initial structured `TurnItem::Compaction` divider item for a compaction turn.
 fn build_compaction_item(
@@ -305,14 +230,18 @@ fn start_compaction_turn_now(
     state
         .live_turns
         .insert(thread_id, LiveTurnState::new(&turn));
-    state.dispatch_compaction_to_provider(turn_id, ctx);
+    let dispatched = state.dispatch_compaction_to_provider(turn_id, ctx);
     for notice in notices {
         state.receive_provider_notice(thread_id, Some(turn_id), notice);
     }
     CompactThreadResult {
         thread_id,
         turn_id: Some(turn_id),
-        status: CompactionStatus::Running,
+        status: if dispatched {
+            CompactionStatus::Running
+        } else {
+            CompactionStatus::Failed
+        },
         queued: false,
     }
 }
@@ -336,10 +265,10 @@ fn validate_compact_gates_excluding_starting(
     Ok(())
 }
 
-/// Validates thread mutability and absence of active, starting, or queued compactions.
+/// Validates thread mutability and absence of active, starting, promoting, or queued compactions.
 fn validate_compact_state_gates(state: &State, thread_id: Uuid) -> Result<(), RuntimeError> {
     validate_compact_gates_excluding_starting(state, thread_id)?;
-    if state.compactions.is_starting(thread_id) {
+    if state.compactions.is_starting(thread_id) || state.compactions.is_promoting(thread_id) {
         return Err(RuntimeError::SessionOps(
             SessionOpsError::CompactionInProgress,
         ));
@@ -430,7 +359,7 @@ impl AgentRuntime {
         fresh: &CompactStoreSnapshot,
         runtime_launch: &pamu_provider_api::ResolvedProviderLaunch,
         provider: &dyn pamu_provider_api::ProviderAdapter,
-        starting_guard: &mut StartingCompactionGuard,
+        starting_guard: &mut ThreadSlotGuard,
     ) -> Result<(Uuid, i64, Option<String>), RuntimeError> {
         let thread_id = request.thread_id;
         let (turn_id, now_ms, custom_instructions, write) = {
@@ -446,7 +375,9 @@ impl AgentRuntime {
                     SessionOpsError::CompactionUnsupported,
                 ));
             }
-            let has_busy_turn = state.has_active_or_queued_turn(thread_id);
+            let has_busy_turn = state
+                .thread_work_status(thread_id)
+                .has_busy_turn_excluding_compaction_starting();
             validate_compact_thread_eligibility(&state, thread_id, fresh, has_busy_turn)?;
             let custom_instructions = normalize_custom_instructions(
                 request.custom_instructions.clone(),
@@ -509,7 +440,7 @@ impl AgentRuntime {
     async fn finalize_compaction_turn(
         &self,
         input: CompactionFinalization,
-        starting_guard: &mut StartingCompactionGuard,
+        starting_guard: &mut ThreadSlotGuard,
     ) -> Result<CompactThreadResult, RuntimeError> {
         let CompactionFinalization {
             thread_id,
@@ -527,13 +458,16 @@ impl AgentRuntime {
         state.compactions.starting.remove(&thread_id);
         let gate_result =
             validate_compact_gates_excluding_starting(&state, thread_id).and_then(|()| {
-                let has_busy_turn = state.has_active_or_queued_turn(thread_id);
+                let has_busy_turn = state
+                    .thread_work_status(thread_id)
+                    .has_busy_turn_excluding_compaction_starting();
                 validate_compact_thread_eligibility(&state, thread_id, &fresh, has_busy_turn)
                     .map(|()| has_busy_turn)
             });
         let has_busy_turn = match gate_result {
             Ok(busy) => busy,
             Err(error) => {
+                state.advance_compaction_or_post_queue(thread_id);
                 drop(state);
                 starting_guard.clear_turn_persisted();
                 starting_guard.disarm();
@@ -578,9 +512,14 @@ impl AgentRuntime {
         };
         let persist = state.take_persist_batch();
         drop(state);
-        // The compaction turn and initial item are already durably committed off-lock, so detach
-        // trailing seq/status sync writes instead of returning Err after live dispatch.
-        persist.detach_with_logging(&self.inner);
+        if persist.has_committed_turns() {
+            // Immediate dispatch failure staged terminal commit overlays that must be awaited to clear.
+            let _ = persist.finish(&self.inner).await;
+        } else {
+            // The compaction turn and initial item are already durably committed off-lock, so detach
+            // trailing seq/status sync writes instead of returning Err after live dispatch.
+            persist.detach_with_logging(&self.inner);
+        }
         Ok(result)
     }
 
@@ -596,19 +535,12 @@ impl AgentRuntime {
             state.compactions.starting.insert(thread_id);
         }
         let mut starting_guard =
-            StartingCompactionGuard::new(Arc::downgrade(&self.inner), thread_id);
+            ThreadSlotGuard::starting_compaction(Arc::downgrade(&self.inner), thread_id);
         let initial = self.load_compact_snapshot(thread_id).await?;
         let record = initial.record;
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
-        let binding = provider.workspace_binding(&runtime_launch.spec);
-        let _removal_guard = if binding == WorkspaceBinding::Local
-            && let Some(wt_path) = record.worktree_path.as_deref()
-        {
-            Some(self.worktree_removal_gate().enter_operation(wt_path)?)
-        } else {
-            None
-        };
+        let _removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
         let mut prepared_mcps = self.prepare_session_mcp_servers(&record).await;
         let servers = std::mem::take(&mut prepared_mcps.servers);
         let fingerprint = std::mem::take(&mut prepared_mcps.fingerprint);

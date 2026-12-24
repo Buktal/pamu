@@ -13,14 +13,17 @@ use pamu_provider_api::TurnAttachmentSource;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{RuntimeError, support::now_epoch_millis};
+use crate::{
+    RuntimeError,
+    support::{now_epoch_millis, sanitize_file_name},
+};
 
 use super::{
     AttachmentManager, MAX_INLINE_THUMBNAIL_BYTES, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, META_SUFFIX,
     StageAttachmentInput, StagedAttachment,
     encoding::{
         decode_base64, detect_mime_type, encode_base64, is_native_inline_image,
-        is_safe_attachment_id, sanitize_file_name,
+        is_safe_attachment_id,
     },
     remove_if_exists,
 };

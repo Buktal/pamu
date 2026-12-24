@@ -51,7 +51,6 @@ pub use error::{
     RuntimeCoreError, RuntimeError, SessionOpsError, StorageError, TerminalError,
     WorkspaceFileError, WorktreeError,
 };
-pub use extensions::ExtensionsCoordinator;
 pub use git::{
     GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBinaryPolicy, GitPushBounds, GitService,
 };
@@ -113,7 +112,6 @@ pub use terminal::{
     strip_outer_quotes,
 };
 pub use turn::{StreamingConfig, truncate_utf8_head_str as truncate_utf8_head};
-pub use usage::UsageCoordinator;
 pub use workspace::roots as workspace_roots;
 pub use workspace::{
     ExecutionRoot, MAX_PREVIOUS_WORKTREE_DIRS, ManagedWorktreeRootsProvider,

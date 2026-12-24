@@ -4,7 +4,7 @@
 //! Strictly read-only: NEVER writes, patches, or deletes any user-owned provider config file.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt,
     path::Path,
 };
@@ -71,13 +71,13 @@ impl fmt::Debug for ProviderNativeMcpEntry {
 /// Discovers read-only native MCP configurations from user-global provider config files.
 pub fn discover_provider_native_mcps(
     home_dir: Option<&Path>,
-    active_driver: Option<&str>,
+    active_provider: Option<&str>,
 ) -> Vec<ProviderNativeMcpEntry> {
     let Some(home) = home_dir else {
         return Vec::new();
     };
     let mut entries = Vec::new();
-    let want = |driver: &str| active_driver.is_none_or(|d| d.is_empty() || d == driver);
+    let want = |provider: &str| active_provider.is_none_or(|p| p.is_empty() || p == provider);
 
     if want("claude") {
         scan_json_mcp_map(
@@ -183,28 +183,22 @@ pub fn fingerprint_workspace_mcp(decl: &WorkspaceMcpDeclaration) -> String {
     compute_declaration_digest(payload.to_string().as_bytes())
 }
 
-/// Returns whether `active_driver` natively overrides a provider-native MCP server entry of the
-/// same name when Pamu injects its per-session server definition.
-pub(super) fn driver_overrides_native_by_name(active_driver: Option<&str>) -> bool {
-    matches!(active_driver, Some("codex" | "opencode"))
-}
-
 /// Applies honest conflict classification across User Pamu, Workspace `.mcp.json`, and
-/// Provider Native MCP server projections:
+/// Provider Native MCP server projections driven solely by adapter capability declarations:
 /// 1. User Pamu > Workspace `.mcp.json` (workspace duplicate -> `ShadowedByUser`).
 /// 2. Pamu vs Provider Native with identical fingerprint -> `DedupedIdentical`.
 /// 3. Pamu vs Provider Native with same name and differing config:
-///    - On providers supporting per-name override (`codex`, `opencode`): Pamu `OverridingNative`,
+///    - When `active_overrides_native_by_name` is `true`: Pamu `OverridingNative`,
 ///      native `ShadowedByPamu` (`enabled = false`).
-///    - On all other providers: both sides are honestly marked `CoexistsWithNative` (`enabled = true`)
-///      instead of pretending cross-provider native suppression occurred.
+///    - Otherwise: both sides are honestly marked `CoexistsWithNative` (`enabled = true`).
 pub fn reconcile_conflict_states(
     states: &mut Vec<McpServerState>,
     pamu_fingerprints: &HashMap<String, String>,
     native_entries: &[ProviderNativeMcpEntry],
-    active_driver: Option<&str>,
+    active_overrides_native_by_name: bool,
+    native_override_providers: &BTreeSet<String>,
 ) {
-    let supports_override = driver_overrides_native_by_name(active_driver);
+    let supports_override = active_overrides_native_by_name;
     let mut native_by_name: HashMap<String, &ProviderNativeMcpEntry> = HashMap::new();
     for native in native_entries {
         native_by_name
@@ -276,7 +270,10 @@ pub fn reconcile_conflict_states(
             tool_count: None,
             tools: Vec::new(),
             last_diagnostic: None,
-            native_import_preview: Some(build_native_import_preview(native)),
+            native_import_preview: Some(build_native_import_preview(
+                native,
+                native_override_providers.contains(native.provider.as_str()),
+            )),
         });
     }
 }

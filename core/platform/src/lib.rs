@@ -1,14 +1,21 @@
 //! Cross-platform OS and host primitives shared by the runtime, provider adapters, and desktop
-//! shell with zero upward workspace dependencies: supervised subprocess trees (`process`),
-//! desktop host FFI (`host`), shared outbound HTTP/proxy client pooling (`http`), atomic
-//! filesystem I/O and transient lock retry (`fs_atomic`), and canonical/directory path resolution
-//! (`paths`).
+//! shell with zero upward workspace dependencies: startup diagnostic stage constants
+//! (`diagnostics`), supervised subprocess trees (`process`), desktop host FFI (`host`), shared
+//! outbound HTTP/proxy client pooling (`http`), atomic filesystem I/O and transient lock retry
+//! (`fs_atomic`), and canonical/directory path resolution (`paths`).
 
+pub mod diagnostics;
+#[cfg(feature = "runtime-primitives")]
 pub mod fs_atomic;
+#[cfg(feature = "runtime-primitives")]
 pub mod host;
+#[cfg(feature = "runtime-primitives")]
 pub mod http;
+#[cfg(feature = "runtime-primitives")]
 pub mod paths;
+#[cfg(feature = "runtime-primitives")]
 pub mod process;
+#[cfg(feature = "runtime-primitives")]
 mod process_tree;
 
 #[cfg(test)]

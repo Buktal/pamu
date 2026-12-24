@@ -32,13 +32,14 @@ pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
     }
     let custom_dir = launch
         .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| {
-            key.eq_ignore_ascii_case("OPENCODE_CONFIG_DIR")
-                || key.eq_ignore_ascii_case("XDG_DATA_HOME")
-        })
-        .map(|(k, v)| format!("{k}={v}"));
+        .env_value_non_empty("OPENCODE_CONFIG_DIR")
+        .map(|value| format!("OPENCODE_CONFIG_DIR={value}"))
+        .or_else(|| {
+            launch
+                .runtime
+                .env_value_non_empty("XDG_DATA_HOME")
+                .map(|value| format!("XDG_DATA_HOME={value}"))
+        });
     match custom_dir {
         Some(dir) => format!("opencode:local:{dir}"),
         None => "opencode:local:default".to_string(),
@@ -55,7 +56,7 @@ pub(crate) async fn run_fork_native_session(
     let source_id = request.source_native_session.trim().to_string();
     if source_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "源线程缺少有效的 OpenCode 原生会话标识".into(),
+            "Source thread is missing a valid OpenCode native session ID".into(),
         ));
     }
 
@@ -90,12 +91,14 @@ pub(crate) async fn run_fork_native_session(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
-            NativeSessionOpError::Protocol("OpenCode `/fork` 未返回有效的新会话标识".into())
+            NativeSessionOpError::Protocol(
+                "OpenCode `/fork` did not return a valid new session ID".into(),
+            )
         })?
         .to_string();
     if fork_id == source_id {
         return Err(NativeSessionOpError::Protocol(
-            "OpenCode `/fork` 返回了与源会话相同的标识".into(),
+            "OpenCode `/fork` returned the same session ID as the source".into(),
         ));
     }
 
@@ -125,7 +128,7 @@ pub(crate) async fn run_fork_native_session(
                 )
                 .await;
             return Err(NativeSessionOpError::Protocol(format!(
-                "OpenCode 跨目录移动分叉会话失败，已回滚删除远端分叉会话：{}",
+                "Failed to move forked OpenCode session across directories (rolled back remote fork): {}",
                 move_err.message
             )));
         }
@@ -164,7 +167,7 @@ async fn resolve_cutoff_message_id(
     }
     if explicit.is_none() && request.up_to_turn_ordinal == Some(0) {
         return Err(NativeSessionOpError::NotFound(
-            "OpenCode 分叉轮次序号必须大于等于 1".into(),
+            "OpenCode fork turn ordinal must be at least 1".into(),
         ));
     }
 
@@ -180,9 +183,9 @@ async fn resolve_cutoff_message_id(
         )
         .await
         .map_err(map_http_error)?;
-    let list = unwrap_data_ref(&payload)
-        .as_array()
-        .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 消息列表响应格式无效".into()))?;
+    let list = unwrap_data_ref(&payload).as_array().ok_or_else(|| {
+        NativeSessionOpError::Protocol("Invalid OpenCode message list response format".into())
+    })?;
 
     let mut entries: Vec<(String, bool)> = Vec::new();
     for entry in list {
@@ -202,7 +205,7 @@ async fn resolve_cutoff_message_id(
     if let Some(explicit_id) = explicit {
         let Some(pos) = entries.iter().position(|(id, _)| id == explicit_id) else {
             return Err(NativeSessionOpError::NotFound(format!(
-                "OpenCode 原生会话中未找到消息边界 {explicit_id}"
+                "Message boundary {explicit_id} was not found in OpenCode native session"
             )));
         };
         if entries[pos].1 {
@@ -221,7 +224,7 @@ async fn resolve_cutoff_message_id(
         .collect();
     if user_message_ids.len() < ordinal_usize {
         return Err(NativeSessionOpError::NotFound(format!(
-            "OpenCode 原生会话中未找到第 {ordinal_usize} 轮对应的消息边界"
+            "Message boundary for turn {ordinal_usize} was not found in OpenCode native session"
         )));
     }
     // Turn `ordinal` is the last turn: omit `messageID` to fork the entire session through its tail.
@@ -244,7 +247,7 @@ pub(crate) fn map_http_error(error: HttpError) -> NativeSessionOpError {
         Some(405 | 501) => NativeSessionOpError::Unsupported,
         _ => {
             let lower = error.message.to_ascii_lowercase();
-            if lower.contains("超时") || lower.contains("timed out") {
+            if lower.contains("timeout") || lower.contains("timed out") {
                 NativeSessionOpError::Timeout(error.message)
             } else {
                 NativeSessionOpError::Protocol(error.message)

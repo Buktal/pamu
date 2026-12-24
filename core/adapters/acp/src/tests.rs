@@ -50,7 +50,7 @@ mod flavor {
     };
     use pamu_provider_api::{ProviderUnavailableKind, SlashCommandInfo, SlashCommandSource};
 
-    use crate::flavor::*;
+    use crate::flavor::{local::probe_via_initialize, *};
 
     /// Verifies `negotiate_initialize_capabilities` honestly gates `fork_session` and `list_native_sessions`
     /// on ACP `initialize` capabilities and requires `resume`/`load_session` before enabling session listing.
@@ -249,7 +249,7 @@ mod policy {
     /// while still permitting plain non-existent new files strictly inside the workspace.
     #[test]
     fn auto_edit_blocks_dangling_symlink_escape_outside_workspace() {
-        use pamu_adapter_support::path::is_path_within_canonical_root;
+        use pamu_adapter_support::policy::is_path_within_canonical_root;
         let outer = tempfile::tempdir().unwrap();
         let workspace = outer.path().join("workspace");
         let outside = outer.path().join("outside");
@@ -402,6 +402,46 @@ mod policy {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn acp_negotiates_external_mcp_capability_honestly() {
+        use crate::flavor::{GENERIC_ACP_BASELINE_CAPABILITIES, negotiate_initialize_capabilities};
+        use agent_client_protocol::v1::schema::{AgentCapabilities, McpCapabilities};
+
+        // Default ACP v1 agent supports stdio MCP.
+        let default_caps = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default(),
+        );
+        assert!(default_caps.external_mcp);
+
+        // Explicit `_meta.externalMcp = false` disables external MCP when http/sse are false.
+        let mut opt_out_meta = serde_json::Map::new();
+        opt_out_meta.insert("externalMcp".into(), serde_json::Value::Bool(false));
+        let opted_out = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default().meta(opt_out_meta),
+        );
+        assert!(!opted_out.external_mcp);
+
+        // Explicit `mcpCapabilities._meta.stdio = false` also disables external MCP when http/sse are false.
+        let mut mcp_meta = serde_json::Map::new();
+        mcp_meta.insert("stdio".into(), serde_json::Value::Bool(false));
+        let no_stdio = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default()
+                .mcp_capabilities(McpCapabilities::default().meta(mcp_meta.clone())),
+        );
+        assert!(!no_stdio.external_mcp);
+
+        // Advertising HTTP or SSE transport still enables external MCP even if stdio meta is false.
+        let http_enabled = negotiate_initialize_capabilities(
+            GENERIC_ACP_BASELINE_CAPABILITIES,
+            &AgentCapabilities::default()
+                .mcp_capabilities(McpCapabilities::default().http(true).meta(mcp_meta)),
+        );
+        assert!(http_enabled.external_mcp);
     }
 
     #[test]
@@ -676,15 +716,115 @@ mod transport {
         ));
     }
 
-    /// Verifies `should_drop_unknown_session_update` keeps known ACP v1 variants and drops unknown extensions.
+    /// Verifies `decode_session_notification` accepts `token_usage` and known variants, ignores
+    /// unknown vendor extensions, and passes non-notification dispatches through unchanged.
     #[test]
-    fn should_drop_unknown_session_update_filters_only_unknown_variants() {
-        let known = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}"#;
-        let unknown = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"vendor_custom_metric","value":42}}}"#;
-        let non_update = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
-        assert!(!should_drop_unknown_session_update(known));
-        assert!(should_drop_unknown_session_update(unknown));
-        assert!(!should_drop_unknown_session_update(non_update));
+    fn decode_session_notification_handles_token_usage_unknown_and_requests() {
+        use agent_client_protocol::{UntypedMessage, v1::schema::SessionUpdate};
+
+        let parse = |method: &str, params: serde_json::Value| {
+            let msg = UntypedMessage::new(method, params).expect("untyped message");
+            let dispatch = agent_client_protocol::v1::Dispatch::Notification(msg);
+            crate::session::runner::decode_session_notification(dispatch)
+        };
+
+        let text = parse(
+            "session/update",
+            serde_json::json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "hi" }
+                }
+            }),
+        );
+        assert!(matches!(
+            text,
+            Ok(Some(SessionUpdate::AgentMessageChunk(_)))
+        ));
+
+        let usage = parse(
+            "session/update",
+            serde_json::json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "token_usage",
+                    "usage": { "totalTokens": 1300, "inputTokens": 1000, "outputTokens": 300 },
+                    "model": "gemini-2.5-pro"
+                }
+            }),
+        );
+        assert!(matches!(usage, Ok(Some(SessionUpdate::TokenUsage(_)))));
+
+        let unknown = parse(
+            "session/update",
+            serde_json::json!({
+                "sessionId": "s1",
+                "update": { "sessionUpdate": "vendor_custom_metric", "value": 42 }
+            }),
+        );
+        assert!(matches!(unknown, Ok(None)));
+
+        let other_notif = parse(
+            "session/other_event",
+            serde_json::json!({ "sessionId": "s1" }),
+        );
+        assert!(matches!(
+            other_notif,
+            Err(ref boxed) if matches!(boxed.as_ref(), agent_client_protocol::Dispatch::Notification(_))
+        ));
+    }
+
+    /// Verifies `GenericLocalFlavor::reconcile_observed_catalog` preserves configured `custom_models`.
+    #[test]
+    fn generic_flavor_reconcile_observed_catalog_preserves_custom_models() {
+        use pamu_provider_api::{
+            AcpInstanceConfig, ModelInfo, ProviderCatalog, ProviderConfig, ProviderLaunchSpec,
+            ResolvedProviderLaunch,
+        };
+
+        use crate::flavor::{AcpFlavor, GenericLocalFlavor};
+
+        let launch = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "acp".into(),
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
+                custom_models: vec!["custom-acp-model".into()],
+                ..AcpInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        });
+        let observed = ProviderCatalog {
+            models: vec![ModelInfo {
+                id: "upstream-model".into(),
+                display_name: "Upstream Model".into(),
+                description: None,
+                supports_vision: true,
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            }],
+            slash_commands: Vec::new(),
+        };
+        let reconciled = GenericLocalFlavor.reconcile_observed_catalog(
+            &launch,
+            observed,
+            Some("upstream-model"),
+        );
+        let ids: Vec<&str> = reconciled.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["upstream-model", "custom-acp-model"]);
+
+        // Empty peer observations must still retain configured `custom_models`.
+        let empty_reconciled = GenericLocalFlavor.reconcile_observed_catalog(
+            &launch,
+            ProviderCatalog::default(),
+            None,
+        );
+        let empty_ids: Vec<&str> = empty_reconciled
+            .models
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(empty_ids, vec!["custom-acp-model"]);
     }
 }
 
@@ -1054,5 +1194,106 @@ mod elicitation {
             "Unknown schema",
         );
         assert!(parse_elicitation_form(&req_unknown).is_none());
+    }
+}
+
+mod replay_history_budget {
+    use agent_client_protocol::v1::schema::{
+        ContentBlock, ContentChunk, SessionUpdate, TextContent, ToolCall, ToolCallId,
+    };
+
+    use crate::sessions::ReplayHistoryCollector;
+
+    fn push_turn(collector: &mut ReplayHistoryCollector, prompt: &str, response: &str) {
+        collector.push_update(SessionUpdate::UserMessageChunk(ContentChunk::new(
+            ContentBlock::Text(TextContent::new(prompt)),
+        )));
+        collector.push_update(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            ContentBlock::Text(TextContent::new(response)),
+        )));
+    }
+
+    /// Verifies `ReplayHistoryCollector` stays untruncated at exact limit and enforces turn-count,
+    /// per-field byte, tool-count, and cumulative byte limits with accurate `omitted_turns`.
+    #[test]
+    fn enforces_turn_field_tool_and_total_byte_budgets() {
+        let mut at_limit = ReplayHistoryCollector::with_limits(3, 64, 512);
+        for idx in 1..=3 {
+            push_turn(&mut at_limit, &format!("p{idx}"), &format!("r{idx}"));
+        }
+        let ok = at_limit.finish();
+        assert!(!ok.truncated);
+        assert_eq!(ok.omitted_turns, 0);
+        assert_eq!(ok.turns.len(), 3);
+
+        // Over turn cap: keeps newest 3 turns and reports exact omitted count + initial title.
+        let mut over_turns = ReplayHistoryCollector::with_limits(3, 64, 4096);
+        for idx in 1..=5 {
+            push_turn(
+                &mut over_turns,
+                &format!("prompt-{idx}"),
+                &format!("reply-{idx}"),
+            );
+        }
+        let trimmed = over_turns.finish();
+        assert!(trimmed.truncated);
+        assert_eq!(trimmed.omitted_turns, 2);
+        assert_eq!(trimmed.title.as_deref(), Some("prompt-1"));
+        let prompts: Vec<&str> = trimmed.turns.iter().map(|t| t.prompt.as_str()).collect();
+        assert_eq!(prompts, vec!["prompt-3", "prompt-4", "prompt-5"]);
+
+        // Over cumulative byte cap + per-field byte cap + per-turn tool summary cap.
+        let mut over_bytes = ReplayHistoryCollector::with_limits(10, 40, 100);
+        for idx in 1..=4 {
+            push_turn(
+                &mut over_bytes,
+                &"u".repeat(30),
+                &format!("a-{idx}-{}", "x".repeat(60)),
+            );
+        }
+        for idx in 0..70 {
+            over_bytes.push_update(SessionUpdate::ToolCall(ToolCall::new(
+                ToolCallId::new(format!("tc-{idx}")),
+                format!("tool-{idx}"),
+            )));
+        }
+        let bounded = over_bytes.finish();
+        assert!(bounded.truncated);
+        assert!(bounded.omitted_turns >= 2);
+        assert!(bounded.turns.len() <= 2);
+        for turn in &bounded.turns {
+            assert!(turn.prompt.len() <= 40);
+            assert!(turn.response.len() <= 40);
+            assert!(turn.tool_summaries.len() <= 64);
+        }
+    }
+
+    /// Verifies `PendingInteractionMap` enforces `MAX_PENDING_ACP_INTERACTIONS` and frees capacity
+    /// on removal or turn drain so pending ACP responders cannot grow unbounded.
+    #[test]
+    fn pending_interaction_map_enforces_hard_cap_and_releases_on_remove() {
+        use crate::session::interactions::{MAX_PENDING_ACP_INTERACTIONS, PendingInteractionMap};
+        use uuid::Uuid;
+
+        let mut map: PendingInteractionMap<usize> = PendingInteractionMap::new();
+        let mut ids = Vec::new();
+        for i in 0..MAX_PENDING_ACP_INTERACTIONS {
+            let id = Uuid::new_v4();
+            assert!(map.try_insert(id, i).is_ok());
+            ids.push(id);
+        }
+        let overflow_id = Uuid::new_v4();
+        assert_eq!(
+            map.try_insert(overflow_id, 999),
+            Err(999),
+            "inserts past MAX_PENDING_ACP_INTERACTIONS must return Err so callers cancel them"
+        );
+        assert_eq!(map.remove(&ids[0]), Some(0));
+        assert!(
+            map.try_insert(overflow_id, 999).is_ok(),
+            "freeing one slot must allow a new interaction"
+        );
+        assert_eq!(map.drain().count(), MAX_PENDING_ACP_INTERACTIONS);
+        assert!(map.try_insert(Uuid::new_v4(), 1).is_ok());
     }
 }

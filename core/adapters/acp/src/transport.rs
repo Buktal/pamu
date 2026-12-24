@@ -1,5 +1,5 @@
 //! Framed stdio NDJSON transport bridging `tokio::process` child streams to the ACP protocol client
-//! with bounded 4 MiB line limits and bounded async backpressure channels.
+//! with bounded 4 MiB line limits, bounded async backpressure channels, and subprocess supervision.
 
 use std::{
     io,
@@ -9,94 +9,111 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll},
+    time::Duration,
 };
 
 use agent_client_protocol::{Client, ConnectTo, Lines};
 use futures_util::{Sink, stream};
-use pamu_adapter_support::stdio::{BoundedLineError, BoundedLineReader, MAX_NDJSON_LINE_BYTES};
-use serde::Deserialize;
+use pamu_adapter_support::stdio::{
+    BoundedLineError, BoundedLineReader, MAX_NDJSON_LINE_BYTES, StderrCapture,
+};
+use pamu_platform::process;
+use pamu_provider_api::{ProviderCommand, ProviderEvent, SessionContext};
 use tokio::{
     io::AsyncWriteExt,
     process::{ChildStdin, ChildStdout},
     sync::mpsc,
+    time::timeout,
 };
 use tokio_util::sync::PollSender;
+
+use crate::{flavor::AcpFlavor, session};
 
 /// Bounded capacity for inbound and outbound ACP stdio message channels before applying backpressure.
 pub const ACP_TRANSPORT_CHANNEL_CAPACITY: usize = 128;
 
-/// Known ACP v1 `SessionUpdate` discriminator values supported by `agent_client_protocol::v1::schema::SessionUpdate`.
-const KNOWN_SESSION_UPDATE_VARIANTS: &[&str] = &[
-    "user_message_chunk",
-    "agent_message_chunk",
-    "agent_thought_chunk",
-    "tool_call",
-    "tool_call_update",
-    "plan",
-    "plan_update",
-    "plan_removed",
-    "available_commands_update",
-    "current_mode_update",
-    "config_option_update",
-    "session_info_update",
-    "usage_update",
-    "notice",
-    "compaction_update",
-    "compaction_summary_chunk",
-    "subagent_update",
-    "session_message",
-    "session_message_chunk",
-];
-
-/// Zero-copy JSON probe extracting only the JSON-RPC method and `params.update.sessionUpdate` tag.
-#[derive(Deserialize)]
-struct SessionUpdateProbe<'a> {
-    #[serde(borrow)]
-    method: Option<&'a str>,
-    #[serde(borrow)]
-    params: Option<SessionUpdateParamsProbe<'a>>,
-}
-
-/// Nested `params` projection for [`SessionUpdateProbe`].
-#[derive(Deserialize)]
-struct SessionUpdateParamsProbe<'a> {
-    #[serde(borrow)]
-    update: Option<SessionUpdateTagProbe<'a>>,
-}
-
-/// Nested `params.update` projection extracting the `sessionUpdate` variant tag without cloning.
-#[derive(Deserialize)]
-struct SessionUpdateTagProbe<'a> {
-    #[serde(rename = "sessionUpdate", borrow)]
-    session_update: Option<&'a str>,
-}
-
-/// Checks whether an incoming JSON-RPC line is a `session/update` notification whose `sessionUpdate`
-/// discriminator is an unknown vendor/future extension not recognized by ACP v1 `SessionUpdate`.
-/// Silently dropping such lines prevents extension notifications from aborting active turns without
-/// deserializing the full payload twice.
-pub(crate) fn should_drop_unknown_session_update(line: &str) -> bool {
-    if !line.contains("\"session/update\"") {
-        return false;
+/// Supervises the ACP subprocess lifetime alongside the protocol loop and emits `Disconnected` on exit.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
+)]
+pub(crate) async fn run(
+    mut child: process::ManagedChild,
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+    stderr: StderrCapture,
+    flavor: Arc<dyn AcpFlavor>,
+    context: SessionContext,
+    input: mpsc::Receiver<ProviderCommand>,
+    events: mpsc::Sender<ProviderEvent>,
+    temp_guard: Option<Arc<dyn std::any::Any + Send + Sync>>,
+) {
+    // Flag subprocess exit immediately: the session side uses it to reject new turns and
+    // defer failure to the disconnect path, avoiding prompts sent to a dead session and
+    // disconnects misreported as protocol errors.
+    let dead = Arc::new(AtomicBool::new(false));
+    let secret_values = context.launch.runtime.secret_values.clone();
+    let peer = bridge_with_eof_flag(stdin, stdout, Some(dead.clone()));
+    let session_dead = dead.clone();
+    let mut protocol = Box::pin(Client.v1().name("Pamu").connect_with(peer, async |cx| {
+        session::conversation(cx, flavor, context, input, events.clone(), session_dead).await
+    }));
+    enum RunEvent {
+        Protocol(Result<(), agent_client_protocol::Error>),
+        Exited(std::io::Result<std::process::ExitStatus>),
     }
-    let Ok(probe) = serde_json::from_str::<SessionUpdateProbe<'_>>(line) else {
-        return false;
+    let event = {
+        let mut exited = Box::pin(async {
+            let status = child.wait().await;
+            dead.store(true, Ordering::Release);
+            status
+        });
+        // The protocol connection does not terminate on subprocess exit (the outbound side stays
+        // open), so it races the process exit; after death, keep a short window for the session
+        // side to wind down and for messages already in flight through the pipe (such as
+        // approval requests) to still arrive.
+        tokio::select! {
+            outcome = &mut protocol => RunEvent::Protocol(outcome),
+            status = &mut exited => {
+                let _ = timeout(Duration::from_secs(1), &mut protocol).await;
+                RunEvent::Exited(status)
+            }
+        }
     };
-    if probe.method != Some("session/update") {
-        return false;
-    }
-    let Some(update) = probe.params.and_then(|params| params.update) else {
-        return false;
+    let (base_reason, include_stderr) = match event {
+        RunEvent::Exited(status) => match status {
+            Ok(status) => (format!("ACP process exited: {status}"), true),
+            Err(error) => (format!("ACP process status unknown: {error}"), true),
+        },
+        RunEvent::Protocol(outcome) => {
+            let pipe_eof = dead.load(Ordering::Acquire);
+            match timeout(Duration::from_secs(4), child.wait()).await {
+                Ok(status) if pipe_eof => match status {
+                    Ok(status) => (format!("ACP process exited: {status}"), true),
+                    Err(error) => (format!("ACP process status unknown: {error}"), true),
+                },
+                Ok(_) => match outcome {
+                    Ok(()) => ("ACP session closed".to_string(), false),
+                    Err(error) => (format!("ACP connection lost: {error}"), true),
+                },
+                Err(_) => {
+                    let _ = child.kill_tree().await;
+                    match outcome {
+                        Ok(()) => ("ACP session closed".to_string(), false),
+                        Err(error) => (format!("ACP connection lost: {error}"), true),
+                    }
+                }
+            }
+        }
     };
-    let Some(variant) = update.session_update else {
-        log::debug!("ignoring ACP session/update notification missing sessionUpdate discriminator");
-        return true;
+    let reason = if include_stderr {
+        stderr.format_error(base_reason, &secret_values).await
+    } else {
+        base_reason
     };
-    if !KNOWN_SESSION_UPDATE_VARIANTS.contains(&variant) {
-        log::debug!("ignoring unknown ACP session/update extension variant: {variant}");
-        return true;
-    }
-    false
+    drop(temp_guard);
+
+    let _ = events.send(ProviderEvent::Disconnected { reason }).await;
 }
 
 /// Bridges `stdin`/`stdout` into the ACP line transport without EOF tracking.
@@ -118,9 +135,6 @@ pub(crate) fn bridge_with_eof_flag(
         let clean_eof = loop {
             match reader.next_line().await {
                 Ok(Some(line)) => {
-                    if should_drop_unknown_session_update(&line) {
-                        continue;
-                    }
                     if incoming_tx.send(Ok(line)).await.is_err() {
                         break false;
                     }
@@ -130,7 +144,7 @@ pub(crate) fn bridge_with_eof_flag(
                     log::warn!("ACP stdout single-line exceeded {limit_bytes} bytes");
                     let err = io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("ACP 输出单行超过 {limit_bytes} 字节上限"),
+                        format!("ACP output line exceeded {limit_bytes}-byte limit"),
                     );
                     let _ = incoming_tx.send(Err(err)).await;
                     break false;

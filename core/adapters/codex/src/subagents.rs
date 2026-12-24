@@ -347,7 +347,7 @@ fn resolve_collab_child_state(
             .and_then(|s| s["error"].as_str().or_else(|| s["message"].as_str()))
             .or(item_error)
             .map(ToOwned::to_owned)
-            .or_else(|| Some("子 Agent 执行失败".into()))
+            .or_else(|| Some("Subagent execution failed".into()))
     } else {
         None
     };
@@ -406,7 +406,7 @@ fn apply_child_turn_completed(entry: &mut TrackedSubagent, params: &Value) {
             let msg = params["turn"]["error"]["message"]
                 .as_str()
                 .or_else(|| params["turn"]["error"].as_str())
-                .unwrap_or("子 Agent 执行失败");
+                .unwrap_or("Subagent execution failed");
             entry.error = Some(msg.to_string());
         }
     }

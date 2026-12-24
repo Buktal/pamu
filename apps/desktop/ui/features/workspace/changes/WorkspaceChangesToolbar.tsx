@@ -26,15 +26,16 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
   AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   DropdownMenu,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { hasMatchingBranchUpstream } from "@/features/workspace/git";
 import { PullRequestStatusPopover } from "@/features/workspace/pull-requests";
 
@@ -218,39 +219,34 @@ function ChangesSourceToggle({
   const { t } = useTranslation();
 
   return (
-    <ToggleGroup
-      value={[activeSource]}
-      onValueChange={onSourceChange}
-      spacing={0}
-      className="rounded-lg border border-border-subtle bg-surface p-0.5"
-    >
-      <ToggleGroupItem
-        value="unstaged"
-        data-testid="git-source-unstaged"
-        className={cn(
-          "h-6 gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-          activeSource === "unstaged" && "bg-selected text-foreground",
-        )}
-      >
-        <span>{t("git.sourceUnstaged")}</span>
-        <span className="font-mono text-xs tabular-nums text-subtle-foreground">
-          {unstagedCount}
-        </span>
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="staged"
-        data-testid="git-source-staged"
-        className={cn(
-          "h-6 gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-          activeSource === "staged" && "bg-selected text-foreground",
-        )}
-      >
-        <span>{t("git.sourceStaged")}</span>
-        <span className="font-mono text-xs tabular-nums text-subtle-foreground">
-          {stagedCount}
-        </span>
-      </ToggleGroupItem>
-    </ToggleGroup>
+    <SegmentedControl
+      value={activeSource}
+      onValueChange={(next) => onSourceChange([next])}
+      size="xs"
+      ariaLabel={t("git.sourceUnstaged")}
+      options={[
+        {
+          value: "unstaged",
+          label: t("git.sourceUnstaged"),
+          testId: "git-source-unstaged",
+          badge: (
+            <span className="font-mono text-xs tabular-nums text-subtle-foreground">
+              {unstagedCount}
+            </span>
+          ),
+        },
+        {
+          value: "staged",
+          label: t("git.sourceStaged"),
+          testId: "git-source-staged",
+          badge: (
+            <span className="font-mono text-xs tabular-nums text-subtle-foreground">
+              {stagedCount}
+            </span>
+          ),
+        },
+      ]}
+    />
   );
 }
 

@@ -288,7 +288,10 @@ fn extract_timing_from_json(value: &Value, depth: usize) -> (Option<i64>, Option
                     | "next"
             )
         {
-            reset_at_ms = parse_epoch_ms_value(val);
+            reset_at_ms = crate::sessions::parse_epoch_value_ms(
+                val,
+                crate::sessions::EpochParseMode::ModernRfc3339,
+            );
         }
         if retry_after_ms.is_none()
             && matches!(
@@ -313,30 +316,6 @@ fn extract_timing_from_json(value: &Value, depth: usize) -> (Option<i64>, Option
         }
     }
     (reset_at_ms, retry_after_ms)
-}
-
-/// Parses an epoch millisecond/second JSON number or RFC 3339 UTC timestamp string into epoch ms.
-fn parse_epoch_ms_value(val: &Value) -> Option<i64> {
-    if let Some(n) = val.as_i64() {
-        if n >= 1_000_000_000_000 {
-            return Some(n);
-        }
-        if n >= 1_000_000_000 {
-            return n.checked_mul(1_000);
-        }
-        return None;
-    }
-    if let Some(f) = val.as_f64().filter(|f| f.is_finite() && *f > 0.0) {
-        let n = f as i64;
-        if n >= 1_000_000_000_000 {
-            return Some(n);
-        }
-        if n >= 1_000_000_000 {
-            return n.checked_mul(1_000);
-        }
-        return None;
-    }
-    val.as_str().and_then(parse_rfc3339_utc_ms)
 }
 
 /// Parses a JSON number/string representing seconds into milliseconds.
@@ -403,13 +382,7 @@ fn extract_iso_timestamp_from_text(text: &str) -> Option<i64> {
     None
 }
 
-/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into epoch ms via `jiff`.
-pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
-    raw.trim()
-        .parse::<jiff::Timestamp>()
-        .ok()
-        .map(jiff::Timestamp::as_millisecond)
-}
+pub use crate::sessions::parse_rfc3339_utc_ms;
 
 /// Converts a `jiff::civil::DateTime` into Unix epoch milliseconds in UTC (`explicit_utc`) or host local timezone.
 fn civil_to_epoch_ms_dt(dt: jiff::civil::DateTime, explicit_utc: bool) -> Option<i64> {
@@ -614,11 +587,10 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
         || contains_status_code(&lower, "403")
         || lower.contains("unauthorized")
         || lower.contains("unauthenticated")
+        || lower.contains("not logged in")
         || lower.contains("invalid api key")
         || lower.contains("invalid_api_key")
         || lower.contains("authentication")
-        || trimmed.contains("未登录")
-        || trimmed.contains("认证失败")
     {
         return (FailureCategory::Auth, false);
     }
@@ -628,8 +600,6 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
         || lower.contains("too many requests")
         || lower.contains("quota")
         || lower.contains("overloaded")
-        || trimmed.contains("限流")
-        || trimmed.contains("配额")
     {
         return (FailureCategory::RateLimit, true);
     }
@@ -642,17 +612,17 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
         || lower.contains("tls")
         || lower.contains("econnreset")
         || lower.contains("enotfound")
-        || trimmed.contains("网络")
-        || trimmed.contains("超时")
     {
         return (FailureCategory::Network, true);
     }
     if lower.contains("exited")
         || lower.contains("spawn")
         || lower.contains("broken pipe")
-        || trimmed.contains("进程已退出")
-        || trimmed.contains("连接已断开")
-        || trimmed.contains("连接已关闭")
+        || lower.contains("connection closed")
+        || lower.contains("connection lost")
+        || lower.contains("connection interrupted")
+        || lower.contains("session closed")
+        || lower.contains("disconnected")
     {
         return (FailureCategory::Process, true);
     }

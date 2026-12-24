@@ -3,11 +3,6 @@
  */
 
 export {
-  buildCurrentBugReportUrl,
-  openBugReport,
-} from "./bugReport";
-export { normalizePathInput } from "./desktopSettingsModel";
-export {
   isBlockingModalOpen,
   useDialogStore,
   useModalScope,
@@ -18,13 +13,13 @@ export {
   MAX_THREAD_DRAFTS,
   truncateDraftToUtf8ByteLimit,
   utf8ByteLength,
-} from "./draftBounds";
+} from "./draft/draftBounds";
 export {
   DRAFT_PERSIST_DEBOUNCE_MS,
   MAX_PENDING_COMPOSER_INSERTS,
   type ThreadDraftError,
   useDraftStore,
-} from "./draftStore";
+} from "./draft/draftStore";
 export {
   buildSubagentTabId,
   clampSidebarWidth,
@@ -68,17 +63,26 @@ export {
   PROVIDER_DESCRIPTIONS_QUERY_KEY,
   providerCatalogQueryKey,
   providerProbeQueryKey,
+  resolveExistingWorkspaceId,
   THREADS_QUERY_KEY,
   usageQueryKey,
+  useArchivedThreadsQuery,
+  useThreadsQuery,
+  useWorkspacesQuery,
   WORKSPACE_EXTENSIONS_QUERY_PREFIX,
   WORKSPACES_QUERY_KEY,
   workspaceExtensionsQueryKey,
-} from "./queryKeys";
+} from "./queries";
+export {
+  buildCurrentBugReportUrl,
+  openBugReport,
+} from "./settings/bugReport";
+export { normalizePathInput } from "./settings/desktopSettingsModel";
 export {
   INITIAL_HOST_INFO,
   subscribeSettingsThemeSync,
   useSettingsStore,
-} from "./settingsStore";
+} from "./settings/settingsStore";
 export {
   MAX_UNREAD_THREADS,
   resolveThreadLiveStatus,
@@ -104,9 +108,3 @@ export {
   type TerminalExecutionRootRef,
   useWorkbenchSyncStore,
 } from "./workbenchSyncStore";
-export {
-  resolveExistingWorkspaceId,
-  useArchivedThreadsQuery,
-  useThreadsQuery,
-  useWorkspacesQuery,
-} from "./workspaceQueries";

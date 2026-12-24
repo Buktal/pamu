@@ -11,6 +11,7 @@ use pamu_platform::{
     fs_atomic::read_bounded_regular_file,
     paths::{is_symlink_or_reparse_point, is_within_canonical_root},
 };
+use pamu_provider_api::NativeWorkspaceConfigNoticeRule;
 
 use crate::extensions::{WorkspaceNativeConfigNotice, compute_declaration_digest};
 
@@ -181,55 +182,20 @@ fn read_bounded_file_digest(path: &Path, max_bytes: u64) -> Option<String> {
     Some(compute_declaration_digest(&buf))
 }
 
-/// Discovers honest read-only notices for native workspace configs when a provider protocol cannot
-/// programmatically block them (remote OpenCode, Antigravity, or generic ACP).
+/// Evaluates adapter-declared native workspace config notice rules against `execution_root`.
 pub fn discover_native_config_notices(
     execution_root: &Path,
-    active_driver: Option<&str>,
-    is_remote_opencode: bool,
+    rules: &[NativeWorkspaceConfigNoticeRule],
 ) -> Vec<WorkspaceNativeConfigNotice> {
     let mut notices = Vec::new();
-    let driver = active_driver.unwrap_or_default();
-
-    if is_remote_opencode {
-        notices.push(WorkspaceNativeConfigNotice {
-            provider: "opencode".into(),
-            relative_path: "opencode.json".into(),
-            summary: "Remote OpenCode server controls project config loading; Pamu cannot enforce local OPENCODE_DISABLE_PROJECT_CONFIG on remote instances.".into(),
-        });
-    }
-
-    let check_acp_files = driver.is_empty() || matches!(driver, "antigravity" | "acp");
-    if check_acp_files {
-        let candidates: &[(&str, &str, &str)] = &[
-            (
-                "antigravity",
-                ".gemini/settings.json",
-                "Workspace contains .gemini/settings.json; Antigravity ACP has no protocol switch to block native workspace config auto-loading.",
-            ),
-            (
-                if driver == "antigravity" {
-                    "antigravity"
-                } else {
-                    "acp"
-                },
-                ".mcp.json",
-                "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly without a client disable flag.",
-            ),
-        ];
-        for (provider, rel, summary) in candidates {
-            if driver == "acp" && *provider == "antigravity" {
-                continue;
-            }
-            if execution_root.join(rel).is_file() {
-                notices.push(WorkspaceNativeConfigNotice {
-                    provider: (*provider).to_string(),
-                    relative_path: (*rel).to_string(),
-                    summary: (*summary).to_string(),
-                });
-            }
+    for rule in rules {
+        if rule.always_emit || execution_root.join(rule.relative_path).is_file() {
+            notices.push(WorkspaceNativeConfigNotice {
+                provider: rule.provider.to_string(),
+                relative_path: rule.relative_path.to_string(),
+                summary: rule.summary.to_string(),
+            });
         }
     }
-
     notices
 }

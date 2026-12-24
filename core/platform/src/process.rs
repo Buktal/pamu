@@ -194,7 +194,7 @@ pub fn resolve_executable_with_fallbacks(
     if let Some(path) = sanitize_configured_path(configured) {
         return entry_point(&path).ok_or_else(|| ProcessProbeError {
             kind: ProcessProbeErrorKind::ExecutableNotFound,
-            message: format!("找不到可执行的 {}：{}", name, path.display()),
+            message: format!("Executable not found for {name}: {}", path.display()),
         });
     }
 
@@ -214,7 +214,7 @@ pub fn resolve_executable_with_fallbacks(
     }
     Err(ProcessProbeError {
         kind: ProcessProbeErrorKind::NotOnPath,
-        message: format!("在 PATH 中找不到 {name}"),
+        message: format!("Could not find {name} on PATH"),
     })
 }
 
@@ -518,17 +518,17 @@ async fn read_bounded_output_labeled(
     let mut child = ManagedChild::spawn_classified(command).map_err(|err| match err {
         ManagedSpawnError::Io(error) => ProcessProbeError {
             kind: ProcessProbeErrorKind::LaunchFailed,
-            message: format!("无法启动 {name}：{error}"),
+            message: format!("Failed to launch {name}: {error}"),
         },
         ManagedSpawnError::CapReached(msg) => ProcessProbeError::other(msg),
     })?;
 
     let mut stdout_pipe = child
         .take_stdout()
-        .ok_or_else(|| ProcessProbeError::other(format!("{name} 缺少 stdout")))?;
+        .ok_or_else(|| ProcessProbeError::other(format!("{name} is missing stdout")))?;
     let mut stderr_pipe = child
         .take_stderr()
-        .ok_or_else(|| ProcessProbeError::other(format!("{name} 缺少 stderr")))?;
+        .ok_or_else(|| ProcessProbeError::other(format!("{name} is missing stderr")))?;
     let stderr_limit = if capture_stderr { max_bytes } else { 0 };
 
     let wait_outcome = timeout(deadline, async {
@@ -545,7 +545,7 @@ async fn read_bounded_output_labeled(
         Ok(Err(error)) => {
             let _ = child.kill_tree().await;
             Err(ProcessProbeError::other(format!(
-                "{name} {failure_label}：{error}"
+                "{name} {failure_label}: {error}"
             )))
         }
         Err(_) => {
@@ -570,8 +570,8 @@ pub async fn read_bounded_output_within(
         deadline,
         max_bytes,
         capture_stderr,
-        "执行失败",
-        "执行超时",
+        "execution failed",
+        "execution timed out",
     )
     .await
 }
@@ -591,13 +591,13 @@ async fn run_bounded_version_probe(
         deadline,
         MAX_VERSION_STREAM_BYTES,
         capture_stderr,
-        "版本探测失败",
-        "版本探测超时",
+        "version check failed",
+        "version check timed out",
     )
     .await?;
     if !status.success() {
         return Err(ProcessProbeError::other(format!(
-            "{name} 版本探测失败（{status}）"
+            "{name} version check failed ({status})"
         )));
     }
     Ok((stdout_bytes, stderr_bytes))
@@ -617,7 +617,7 @@ pub async fn read_version_within(
         .lines()
         .find(|line| !line.trim().is_empty())
         .map(|line| line.trim().into())
-        .ok_or_else(|| ProcessProbeError::other(format!("{name} 未返回版本")))
+        .ok_or_else(|| ProcessProbeError::other(format!("{name} did not return a version")))
 }
 
 /// Runs `--version` under `ManagedChild` tree ownership, returning combined stdout/stderr capped at 64 KiB each.

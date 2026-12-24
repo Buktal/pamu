@@ -1,12 +1,11 @@
 /**
- * First-class API Key, Base URL, and one-click endpoint preset section inside `ProviderConfigForm`.
+ * Flat API key, endpoint URL, and one-click service preset fields inside `ProviderConfigForm`.
  * Synchronizes directly with the instance's encrypted `environment` draft rows so API keys
  * remain exclusively in the host's restricted Instance Secret Store.
  */
 
 import type { ProviderKind } from "@pamu/contracts";
 import { cn } from "cn";
-import { KeyRound } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -73,23 +72,12 @@ export function ProviderApiCredentialsPanel({
   return (
     <div
       data-testid="provider-api-credentials-panel"
-      className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-3"
+      data-api-key-env={activeApiKeyEnv}
+      className="flex flex-col gap-4"
     >
-      <div className="flex flex-col gap-0.5">
-        <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-          <KeyRound className="size-3.5 text-muted-foreground" />
-          <span>{t("provider.apiCredentialsTitle")}</span>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {t("provider.apiCredentialsDescription")}
-        </p>
-      </div>
-
       {binding.presets.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-muted-foreground">
-            {t("provider.apiPresetsLabel")}
-          </span>
+        <FormField>
+          <FormFieldLabel>{t("provider.apiPresetsLabel")}</FormFieldLabel>
           <div className="flex flex-wrap gap-1.5">
             {binding.presets.map((preset) => {
               const isMatched =
@@ -103,6 +91,7 @@ export function ProviderApiCredentialsPanel({
                   variant="outline"
                   size="xs"
                   disabled={disabled}
+                  aria-pressed={isMatched}
                   data-testid={`provider-preset-${preset.id}`}
                   onClick={() => handleSelectPreset(preset)}
                   className={cn(
@@ -115,12 +104,12 @@ export function ProviderApiCredentialsPanel({
               );
             })}
           </div>
-        </div>
+        </FormField>
       )}
 
       <SecretField
         id={`provider-firstclass-apikey-${providerKind}`}
-        label={`${t("provider.apiKeyFieldLabel")} (${activeApiKeyEnv})`}
+        label={t("provider.apiKeyFieldLabel")}
         draft={currentApiKeyDraft}
         disabled={disabled}
         placeholder={t("provider.secretEnterNewPlaceholder")}
@@ -135,7 +124,7 @@ export function ProviderApiCredentialsPanel({
 
       <FormField>
         <FormFieldLabel htmlFor={`provider-firstclass-baseurl-${providerKind}`}>
-          {`${t("provider.baseUrlFieldLabel")} (${activeBaseUrlEnv})`}
+          {t("provider.baseUrlFieldLabel")}
         </FormFieldLabel>
         <Input
           id={`provider-firstclass-baseurl-${providerKind}`}
@@ -151,7 +140,7 @@ export function ProviderApiCredentialsPanel({
           placeholder={binding.baseUrlPlaceholder}
           className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
         />
-        <FormFieldDescription className="text-xs">
+        <FormFieldDescription>
           {t("provider.baseUrlFieldHint")}
         </FormFieldDescription>
       </FormField>

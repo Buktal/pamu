@@ -1,0 +1,293 @@
+//! Tauri IPC handlers for consistent database snapshot export, cold restore, and local-history reset.
+
+use std::path::{Path, PathBuf};
+
+use pamu_agent_runtime::{
+    CommandFailureCode, CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest,
+    DatabaseRestoreResult, StorageError,
+    diagnostics::{self, stage},
+    format_utc_compact_timestamp, prepare_database_restore,
+};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+use tokio::sync::{OwnedMutexGuard, oneshot};
+
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
+    host::DesktopHost,
+    host_store::data_reset::{reset_credentials_vault, reset_local_data},
+    lifecycle::{exit, startup::DATABASE_FILE_NAME},
+};
+
+use super::dialogs::{file_path_to_string, pick_save_file_path};
+
+/// Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`.
+#[tauri::command]
+pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<DataExportResult> {
+    let app = main.app_handle();
+    let _action = claim_data_action(app)?;
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let suggested_name = format!(
+        "pamu-backup-{}.sqlite3",
+        format_utc_compact_timestamp(now_secs)
+    );
+    let target_path = pick_save_file_path(
+        &main,
+        &suggested_name,
+        "SQLite Database",
+        &["sqlite3", "db"],
+        stage::STORAGE,
+        "无法读取数据库快照保存路径",
+    )
+    .await?;
+
+    let Some(target_path) = target_path else {
+        return Ok(DataExportResult {
+            saved: false,
+            file_path: None,
+            bytes_written: 0,
+        });
+    };
+
+    let runtime = app
+        .state::<DesktopHost>()
+        .require_services()?
+        .runtime
+        .clone();
+    let bytes_written = runtime
+        .export_database_snapshot(&target_path)
+        .await
+        .map_err(HostCommandError::from)?;
+
+    diagnostics::info(stage::STORAGE, "已导出 SQLite 一致性快照");
+    Ok(DataExportResult {
+        saved: true,
+        file_path: Some(target_path.to_string_lossy().into_owned()),
+        bytes_written,
+    })
+}
+
+/// Opens a native single-file picker filtered for SQLite snapshot files (`.sqlite3` / `.db`).
+#[tauri::command]
+pub async fn shell_pick_database_snapshot(main: MainWindow) -> HostResult<Option<String>> {
+    let (tx, rx) = oneshot::channel();
+    main.app_handle()
+        .dialog()
+        .file()
+        .set_parent(main.webview_window())
+        .add_filter("SQLite Database", &["sqlite3", "db"])
+        .add_filter("All Files", &["*"])
+        .pick_file(move |selection| {
+            let _ = tx.send(selection);
+        });
+    let selection = rx.await.map_err(|_| {
+        HostCommandError::host(
+            CommandFailureCode::DialogFailed,
+            stage::STORAGE,
+            "无法读取快照文件选择结果",
+        )
+    })?;
+    Ok(selection.and_then(file_path_to_string))
+}
+
+/// Prepares one frozen snapshot, runs the exit barrier, cold-replaces the database, and restarts.
+#[tauri::command]
+pub async fn shell_restore_database_snapshot(
+    main: MainWindow,
+    request: DatabaseRestoreRequest,
+) -> HostResult<DatabaseRestoreResult> {
+    let app = main.app_handle();
+    let _action = claim_data_action(app)?;
+    let data_dir = resolve_data_dir(app)?;
+    let source_path = PathBuf::from(request.snapshot_path);
+    let prepare_db = data_dir.join(DATABASE_FILE_NAME);
+    let prepared =
+        tokio::task::spawn_blocking(move || prepare_database_restore(&prepare_db, &source_path))
+            .await
+            .map_err(|_| {
+                HostCommandError::host(
+                    CommandFailureCode::InvalidBackup,
+                    stage::STORAGE,
+                    "快照准备任务异常中止",
+                )
+            })?
+            .map_err(map_storage_error)?;
+
+    settle_and_release_live_runtime(app, &data_dir).await?;
+
+    let outcome = tokio::task::spawn_blocking(move || prepared.commit())
+        .await
+        .map_err(|_| {
+            report_cold_data_failure(
+                app,
+                &data_dir,
+                HostCommandError::host(
+                    CommandFailureCode::IoError,
+                    stage::STORAGE,
+                    "数据库冷替换任务异常中止",
+                ),
+            )
+        })?
+        .map_err(|err| report_cold_data_failure(app, &data_dir, map_storage_error(err)))?;
+
+    diagnostics::info(stage::STORAGE, "已完成数据库快照冷替换，正在重启 Pamu");
+    exit::schedule_host_transition(app, false);
+    Ok(DatabaseRestoreResult {
+        restored: true,
+        pre_restore_backup: outcome.pre_restore_backup.map(|path| {
+            path.file_name()
+                .expect("a safety snapshot has a filename")
+                .to_string_lossy()
+                .into_owned()
+        }),
+        quarantined_original: outcome
+            .quarantined_original
+            .map(|p| p.to_string_lossy().into_owned()),
+        restarting: true,
+    })
+}
+
+/// Runs the exit barrier, releases SQLite handles, clears owned history, and restarts the host.
+#[tauri::command]
+pub async fn shell_reset_local_data(main: MainWindow) -> HostResult<()> {
+    let app = main.app_handle();
+    let _action = claim_data_action(app)?;
+    let data_dir = resolve_data_dir(app)?;
+    settle_and_release_live_runtime(app, &data_dir).await?;
+
+    let owned_dir = data_dir.clone();
+    tokio::task::spawn_blocking(move || reset_local_data(&owned_dir))
+        .await
+        .map_err(|_| {
+            report_cold_data_failure(
+                app,
+                &data_dir,
+                HostCommandError::host(
+                    CommandFailureCode::IoError,
+                    stage::STORAGE,
+                    "本地数据重置任务异常中止",
+                ),
+            )
+        })?
+        .map_err(|error| {
+            report_cold_data_failure(app, &data_dir, map_storage_error(StorageError::Io(error)))
+        })?;
+
+    diagnostics::info(stage::STORAGE, "已重置本地历史数据，正在重启 Pamu");
+    exit::schedule_host_transition(app, false);
+    Ok(())
+}
+
+/// Removes `secrets.enc`, clears stale keyring entries, and strips dangling `sec_*` refs in `settings.json`
+/// so users can recover cleanly from a missing master key or corrupt credential vault without losing history.
+#[tauri::command]
+pub async fn shell_reset_credentials_vault(
+    main: MainWindow,
+) -> HostResult<CredentialsVaultResetResult> {
+    let app = main.app_handle();
+    let _action = claim_data_action(app)?;
+    let (settings, secrets, runtime) = {
+        let host = app.state::<DesktopHost>();
+        let services = host.require_services()?;
+        (
+            services.settings.clone(),
+            services.secrets.clone(),
+            services.runtime.clone(),
+        )
+    };
+
+    let outcome = tokio::task::spawn_blocking(move || reset_credentials_vault(&settings, &secrets))
+        .await
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::IoError,
+                stage::STORAGE,
+                "本地凭据库重置任务异常中止",
+            )
+        })?
+        .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))?;
+
+    runtime.invalidate_provider_catalog(None).await;
+    for server_id in &outcome.affected_external_mcp_ids {
+        runtime.notify_user_external_mcp_changed(server_id).await;
+    }
+    diagnostics::info(stage::STORAGE, "已重置本地凭据库并清理悬空凭据引用");
+    Ok(outcome.result)
+}
+
+/// Admits one export, restore, or reset action before opening any native dialog.
+fn claim_data_action(app: &AppHandle) -> HostResult<OwnedMutexGuard<()>> {
+    app.state::<DesktopHost>()
+        .exit
+        .try_begin_data_action()
+        .ok_or_else(|| {
+            HostCommandError::host(
+                CommandFailureCode::DataActionInProgress,
+                stage::STORAGE,
+                "正在退出或执行导出、恢复、重置，请稍后重试",
+            )
+        })
+}
+
+/// Resolves Pamu's OS user data directory.
+fn resolve_data_dir(app: &AppHandle) -> HostResult<PathBuf> {
+    app.path().app_data_dir().map_err(|_| {
+        HostCommandError::host(
+            CommandFailureCode::IoError,
+            stage::STORAGE,
+            "无法确定 Pamu 用户数据目录",
+        )
+    })
+}
+
+/// Settles live runtime resources through the Exit Barrier and releases SQLite OS file handles.
+async fn settle_and_release_live_runtime(app: &AppHandle, data_dir: &Path) -> HostResult<()> {
+    let runtime = {
+        let host = app.state::<DesktopHost>();
+        let runtime = host.require_services()?.runtime.clone();
+        if !host.exit.begin_shutdown() {
+            return Err(HostCommandError::host(
+                CommandFailureCode::HostCommandFailed,
+                stage::EXIT,
+                "退出或恢复流程正在进行中，请稍候",
+            ));
+        }
+        runtime
+    };
+    exit::settle_host_resources_bounded(app, exit::EXIT_TOTAL_BUDGET).await;
+    runtime.release_storage_handles().await.map_err(|_| {
+        report_cold_data_failure(
+            app,
+            data_dir,
+            HostCommandError::host(
+                CommandFailureCode::IoError,
+                stage::STORAGE,
+                "无法释放数据库文件句柄",
+            ),
+        )
+    })
+}
+
+/// Presents the existing failure incident natively once the live runtime has stopped.
+fn report_cold_data_failure(
+    app: &AppHandle,
+    data_dir: &Path,
+    error: HostCommandError,
+) -> HostCommandError {
+    crate::lifecycle::show_cold_data_failure(
+        app,
+        data_dir,
+        error.envelope().code,
+        &error.envelope().message,
+        error.error_id(),
+    );
+    error
+}
+
+/// Maps a `StorageError` to a structured `HostCommandError` preserving granular failure codes.
+fn map_storage_error(error: StorageError) -> HostCommandError {
+    HostCommandError::host(error.code(), stage::STORAGE, error.summary())
+}

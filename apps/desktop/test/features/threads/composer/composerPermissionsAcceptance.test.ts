@@ -30,7 +30,7 @@ import { ComposerActionMenuBody } from "@/features/threads/composer/ComposerActi
 import {
   MUTATING_PERMISSION_SPECS,
   READ_ONLY_PERMISSION_SPEC,
-} from "@/features/threads/composer/permissionModes";
+} from "@/features/threads/composer/permission/permissionModes";
 import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import {
   fitComposerToolbar,

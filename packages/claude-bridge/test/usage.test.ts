@@ -4,14 +4,14 @@ import {
   handleAssistantMessage,
   handleStreamEvent,
   handleUserMessage,
-} from "@/structured";
+} from "@/turn/structured";
 import {
   type ClaudeModelUsageSnapshot,
   createTurn,
   extractClaudeQuotaWindows,
   extractClaudeRateLimitTiming,
   extractClaudeTurnUsage,
-} from "@/turns";
+} from "@/turn/turns";
 
 describe("Claude bridge usage normalization & rate-limit extraction", () => {
   test("diffs cumulative modelUsage across turns without double counting and ignores unpriced zero cost", () => {

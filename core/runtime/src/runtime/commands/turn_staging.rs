@@ -1,7 +1,5 @@
 //! Off-lock turn snapshot loading, input/reference validation, attachment commit/rollback,
-//! cancellation-safe startup slot guards, and write-lease / post-compaction queue staging.
-
-use std::sync::Weak;
+//! and write-lease / post-compaction queue staging.
 
 use pamu_provider_api::{TurnInput, TurnStatus, WorkspaceBinding, WorkspaceReference};
 use uuid::Uuid;
@@ -20,81 +18,6 @@ use crate::{
         validate_workspace_references as validate_workspace_references_sync,
     },
 };
-
-/// Cancellation-safe RAII guard ensuring `State::starting_send_turns` is cleared and any
-/// persisted unstarted turn row is deleted if `send_turn` returns early or is dropped mid-await.
-pub(super) struct StartingSendTurnGuard {
-    weak_inner: Weak<RuntimeInner>,
-    thread_id: Uuid,
-    persisted_turn_id: Option<Uuid>,
-    armed: bool,
-}
-
-impl StartingSendTurnGuard {
-    /// Arms the guard for `thread_id`.
-    pub(super) fn new(weak_inner: Weak<RuntimeInner>, thread_id: Uuid) -> Self {
-        Self {
-            weak_inner,
-            thread_id,
-            persisted_turn_id: None,
-            armed: true,
-        }
-    }
-
-    /// Records that `turn_id` has been enqueued for SQLite insertion before live publication.
-    pub(super) fn mark_turn_persisted(&mut self, turn_id: Uuid) {
-        self.persisted_turn_id = Some(turn_id);
-    }
-
-    /// Clears the tracked persisted turn once rolled back or published into live runtime state.
-    pub(super) fn clear_turn_persisted(&mut self) {
-        self.persisted_turn_id = None;
-    }
-
-    /// Disarms the guard once `thread_id` has been explicitly removed from `starting_send_turns`.
-    pub(super) fn disarm(&mut self) {
-        self.armed = false;
-    }
-}
-
-impl Drop for StartingSendTurnGuard {
-    /// Clears `thread_id` from `starting_send_turns` and rolls back any unstarted turn on drop.
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let Some(inner) = self.weak_inner.upgrade() else {
-            return;
-        };
-        let thread_id = self.thread_id;
-        if let Some(turn_id) = self.persisted_turn_id.take() {
-            inner
-                .store
-                .enqueue_write_detached("rollback cancelled unstarted turn", move |store| {
-                    store.delete_unstarted_turn(thread_id, turn_id)
-                });
-        }
-        if let Ok(mut state) = inner.state.try_lock() {
-            state.starting_send_turns.remove(&thread_id);
-        } else if let Some(handle) = tokio::runtime::Handle::try_current()
-            .ok()
-            .or_else(|| inner.tokio_handle.get().cloned())
-        {
-            let tracker = inner.task_tracker.clone();
-            tracker.spawn_on(
-                async move {
-                    inner
-                        .state
-                        .lock()
-                        .await
-                        .starting_send_turns
-                        .remove(&thread_id);
-                },
-                &handle,
-            );
-        }
-    }
-}
 
 /// Snapshot read off-lock before validating and persisting a `send_turn` submission.
 pub(super) struct SendTurnStoreSnapshot {
@@ -202,18 +125,6 @@ pub(super) async fn commit_claimed_off_lock(inner: &RuntimeInner, batch: Claimed
         .await;
 }
 
-/// Checks whether `thread_id` has active or queued work other than the current `send_turn` reservation.
-fn has_other_active_or_queued_turn(state: &State, thread_id: Uuid) -> bool {
-    state
-        .connections
-        .get(&thread_id)
-        .is_some_and(|connection| connection.turn.is_some())
-        || state.live_turns.contains_key(&thread_id)
-        || state.pre_dispatch_turns.contains_key(&thread_id)
-        || state.write_leases.has_queued_turn(thread_id)
-        || state.compactions.is_promoting(thread_id)
-}
-
 /// Placement chosen under `State` lock right before live publication.
 pub(super) enum TurnPlacement {
     PostCompaction,
@@ -224,14 +135,15 @@ pub(super) enum TurnPlacement {
 /// without mutating `write_leases` or `compactions` before off-lock SQLite persistence succeeds.
 pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<(), RuntimeError> {
     state.ensure_thread_mutable(thread_id)?;
-    if state.compactions.is_starting(thread_id) {
+    let status = state.thread_work_status(thread_id);
+    if status.compaction_starting {
         return Err(RuntimeError::Core(
             crate::error::RuntimeCoreError::TurnInProgress,
         ));
     }
-    let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id)
-        && !state.write_leases.has_queued_turn(thread_id);
-    if has_other_active_or_queued_turn(state, thread_id) && !queue_behind_compaction {
+    let queue_behind_compaction =
+        state.compactions.is_dedicated_compaction_active(thread_id) && !status.write_lease_queued;
+    if status.has_other_work_excluding_send_starting() && !queue_behind_compaction {
         return Err(RuntimeError::Core(
             crate::error::RuntimeCoreError::TurnInProgress,
         ));

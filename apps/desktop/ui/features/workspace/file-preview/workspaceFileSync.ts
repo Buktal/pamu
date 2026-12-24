@@ -43,11 +43,17 @@ interface FileSyncState {
     refreshPreviews: boolean;
     nonce: number;
   } | null;
+  reset: () => void;
 }
 
-export const workspaceFileSyncStore = createStore<FileSyncState>(() => ({
+export const workspaceFileSyncStore = createStore<FileSyncState>((set) => ({
   tree: null,
   refresh: null,
+  // Clears tree/refresh signals and resets native watch deduplication state.
+  reset: () => {
+    nativeWatches.reset();
+    set({ tree: null, refresh: null });
+  },
 }));
 
 // Binds the single mounted tree's directory state and releases only that binding on unmount.
@@ -100,6 +106,7 @@ const CLEAR_WATCHES: WatchTarget = {
 class DirectoryWatchBinding {
   private readonly watchMutex = new Mutex();
   private owner = 0;
+  private resetEpoch = 0;
   private pending: WatchTarget | null = null;
   private lastKey: string | null = null;
 
@@ -119,6 +126,14 @@ class DirectoryWatchBinding {
     };
   }
 
+  // Invalidates active watch ownership and clears coalesced/deduplicated watch state.
+  reset(): void {
+    this.owner += 1;
+    this.resetEpoch += 1;
+    this.pending = null;
+    this.lastKey = null;
+  }
+
   // Coalesces pending watch targets into one latest registration.
   private publish(target: WatchTarget): void {
     this.pending = target;
@@ -135,10 +150,12 @@ class DirectoryWatchBinding {
         this.pending = null;
         const key = JSON.stringify(target);
         if (key === this.lastKey) continue;
+        const epoch = this.resetEpoch;
         try {
           await watchWorkspaceDirectories(target);
-          this.lastKey = key;
+          if (epoch === this.resetEpoch) this.lastKey = key;
         } catch (error) {
+          if (epoch !== this.resetEpoch) continue;
           this.lastKey = null;
           const message = extractErrorMessage(error);
           if (message) appToast.error(message);

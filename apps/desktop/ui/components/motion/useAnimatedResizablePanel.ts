@@ -6,7 +6,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
-import { prefersReducedMotion } from "./SmoothCollapsible";
+import { prefersReducedMotion } from "./reducedMotion";
 
 export interface AnimatedResizablePanelOptions {
   open: boolean;
@@ -22,12 +22,52 @@ const TRANSITION_CLASSES = [
   "motion-reduce:transition-none",
 ];
 
-// Attaches temporary flex-grow transition classes and removes them once the CSS transition settles.
-function startPanelFlexTransition(element: HTMLElement, onSettled: () => void) {
+export interface PanelTransitionNode {
+  classList: Pick<DOMTokenList, "add" | "remove">;
+  style: Pick<CSSStyleDeclaration, "removeProperty">;
+  getAnimations?: () => Animation[];
+}
+
+export interface PanelTransitionElement extends PanelTransitionNode {
+  parentElement: {
+    querySelectorAll: (selector: string) => ArrayLike<unknown>;
+  } | null;
+}
+
+// Narrows queried sibling nodes to elements exposing classList and style handles.
+function isPanelTransitionNode(node: unknown): node is PanelTransitionNode {
+  return (
+    typeof node === "object" &&
+    node !== null &&
+    "classList" in node &&
+    "style" in node
+  );
+}
+
+// Collects every direct sibling `[data-panel]` element in the same ResizablePanelGroup.
+function collectSiblingTransitionNodes(
+  element: PanelTransitionElement,
+): PanelTransitionNode[] {
+  const parent = element.parentElement;
+  if (!parent) return [element];
+  const siblings = Array.from(
+    parent.querySelectorAll(":scope > [data-panel]"),
+  ).filter(isPanelTransitionNode);
+  return siblings.includes(element) ? siblings : [element, ...siblings];
+}
+
+// Attaches temporary flex-grow transition classes to all sibling panels and cleans them up on settle.
+export function startPanelFlexTransition(
+  element: PanelTransitionElement,
+  onSettled: () => void,
+) {
   let active = true;
   let frame = 0;
   let fallbackTimer: number | null = null;
-  element.classList.add(...TRANSITION_CLASSES);
+  const animatedPanels = collectSiblingTransitionNodes(element);
+  for (const panelNode of animatedPanels) {
+    panelNode.classList.add(...TRANSITION_CLASSES);
+  }
   const dispose = () => {
     if (!active) return;
     active = false;
@@ -36,7 +76,9 @@ function startPanelFlexTransition(element: HTMLElement, onSettled: () => void) {
       window.clearTimeout(fallbackTimer);
       fallbackTimer = null;
     }
-    element.classList.remove(...TRANSITION_CLASSES);
+    for (const panelNode of animatedPanels) {
+      panelNode.classList.remove(...TRANSITION_CLASSES);
+    }
     element.style.removeProperty("--pamu-pane-locked-width");
     element.style.removeProperty("--pamu-pane-locked-height");
     onSettled();
@@ -45,9 +87,9 @@ function startPanelFlexTransition(element: HTMLElement, onSettled: () => void) {
     dispose,
     settle() {
       frame = window.requestAnimationFrame(() => {
-        const transitions =
-          typeof element.getAnimations === "function"
-            ? element
+        const transitions = animatedPanels.flatMap((panelNode) =>
+          typeof panelNode.getAnimations === "function"
+            ? panelNode
                 .getAnimations()
                 .filter(
                   (animation) =>
@@ -55,7 +97,8 @@ function startPanelFlexTransition(element: HTMLElement, onSettled: () => void) {
                     animation instanceof CSSTransition &&
                     animation.transitionProperty === "flex-grow",
                 )
-            : [];
+            : [],
+        );
         if (transitions.length === 0) {
           fallbackTimer = window.setTimeout(dispose, 220);
           return;

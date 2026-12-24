@@ -6,7 +6,7 @@
 )]
 
 mod node_version {
-    use crate::is_supported_node_version;
+    use crate::runner::is_supported_node_version;
 
     /// Verifies the Claude SDK Node.js floor accepts >= 18.14.0 and rejects older releases.
     #[test]
@@ -661,7 +661,7 @@ mod sessions {
             "oversized stdout took {elapsed:?}, expected < 2s"
         );
         assert!(
-            matches!(err, NativeSessionOpError::Protocol(ref msg) if msg.contains("字节上限")),
+            matches!(err, NativeSessionOpError::Protocol(ref msg) if msg.contains("-byte limit")),
             "expected Protocol size-limit error, got {err:?}"
         );
 
@@ -696,5 +696,163 @@ mod sessions {
             }
             other => panic!("expected Protocol error, got {other:?}"),
         }
+    }
+
+    /// Verifies `run_bridge_json_command_with_timeout` times out and terminates the child tree
+    /// when a stalled subprocess never drains stdin past the OS pipe buffer.
+    #[tokio::test]
+    async fn bridge_rpc_times_out_when_child_never_reads_stdin() {
+        use std::time::{Duration, Instant};
+
+        use pamu_provider_api::NativeSessionOpError;
+
+        let node = pamu_platform::process::resolve_executable(
+            "node",
+            None,
+            pamu_platform::process::native_entry,
+        )
+        .expect("node executable must be available for bridge_rpc stdin timeout test");
+
+        let mut stalled_cmd = pamu_platform::process::command(&node);
+        stalled_cmd.args(["-e", "setTimeout(() => {}, 15000);"]);
+        // Payload larger than typical 64 KiB OS pipe buffer so `stdin.write_all` blocks without a reader.
+        let large_payload = serde_json::json!({ "blob": "a".repeat(256 * 1024) });
+        let started = Instant::now();
+        let err = crate::sessions::run_bridge_json_command_with_timeout(
+            stalled_cmd,
+            Some(&large_payload),
+            Duration::from_millis(150),
+            "claude bridge stdin timed out",
+            &[],
+        )
+        .await
+        .expect_err("stalled stdin write must time out");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "stalled stdin write took {:?}, expected bounded timeout",
+            started.elapsed()
+        );
+        assert!(
+            matches!(err, NativeSessionOpError::Timeout(ref msg) if msg.contains("claude bridge stdin timed out")),
+            "expected Timeout error, got {err:?}"
+        );
+    }
+
+    /// Verifies local Claude JSONL fallback enforces the 64 KiB per-response cap and the ADR 0014
+    /// 200-turn / 4 MiB read-side budget with accurate `truncated` and `omitted_turns`.
+    #[test]
+    fn local_jsonl_history_fallback_enforces_response_and_turn_budgets() {
+        use std::io::Write;
+
+        use pamu_adapter_support::sessions::{
+            DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_TURNS,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sess-bounded.jsonl");
+        let mut out = std::fs::File::create(&file).unwrap();
+        for idx in 1..=(DEFAULT_IMPORT_MAX_TURNS + 4) {
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "type": "user",
+                    "uuid": format!("u-{idx}"),
+                    "cwd": dir.path().to_string_lossy(),
+                    "message": { "role": "user", "content": format!("prompt-{idx}") }
+                })
+            )
+            .unwrap();
+            let reply = if idx == DEFAULT_IMPORT_MAX_TURNS + 4 {
+                "r".repeat(DEFAULT_IMPORT_FIELD_MAX_BYTES + 2048)
+            } else {
+                format!("reply-{idx}")
+            };
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "type": "assistant",
+                    "uuid": format!("a-{idx}"),
+                    "message": { "role": "assistant", "content": reply }
+                })
+            )
+            .unwrap();
+        }
+        drop(out);
+
+        let history =
+            crate::sessions::local_scan::parse_local_claude_jsonl_history(&file, "sess-bounded")
+                .expect("local fallback parse must succeed");
+        assert!(history.truncated);
+        assert_eq!(history.omitted_turns, 4);
+        assert_eq!(history.turns.len(), DEFAULT_IMPORT_MAX_TURNS);
+        assert_eq!(history.title.as_deref(), Some("prompt-1"));
+        assert_eq!(history.turns.first().unwrap().prompt, "prompt-5");
+        assert_eq!(
+            history.turns.last().unwrap().response.len(),
+            DEFAULT_IMPORT_FIELD_MAX_BYTES
+        );
+    }
+
+    /// Verifies `BridgeEventTranslator` removes completed tools immediately and enforces the
+    /// `MAX_TRACKED_TOOL_CALLS` LRU ceiling across long-running turns.
+    #[test]
+    fn bridge_event_translator_removes_completed_tools_and_caps_active_map() {
+        use pamu_adapter_support::turn::MAX_TRACKED_TOOL_CALLS;
+
+        let mut translator = crate::bridge_events::BridgeEventTranslator::default();
+        let turn_id = uuid::Uuid::new_v4();
+        let start_frame = |id: &str| {
+            serde_json::json!({
+                "type": "toolCallStarted",
+                "turnId": turn_id,
+                "callId": id,
+                "rawToolName": "Bash",
+                "rawInput": { "command": "echo ok" }
+            })
+        };
+
+        assert!(
+            translator
+                .translate(start_frame("c-done"))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            translator
+                .translate(serde_json::json!({
+                    "type": "toolCallCompleted",
+                    "turnId": turn_id,
+                    "callId": "c-done",
+                    "rawToolName": "Bash",
+                    "isError": false,
+                    "resultText": "ok"
+                }))
+                .unwrap()
+                .is_some()
+        );
+        // After completion removal, a late summary-only update without tracked entry still stays bounded.
+        for idx in 0..(MAX_TRACKED_TOOL_CALLS + 16) {
+            assert!(
+                translator
+                    .translate(start_frame(&format!("c-{idx}")))
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        // Evicted earliest entry no longer carries tracked metadata; newest remains intact.
+        let late_update = translator
+            .translate(serde_json::json!({
+                "type": "toolCallUpdated",
+                "turnId": turn_id,
+                "callId": "c-0",
+                "rawInput": { "command": "echo ok" }
+            }))
+            .unwrap();
+        assert!(
+            late_update.is_none(),
+            "evicted call without rawToolName must emit no spurious update"
+        );
     }
 }

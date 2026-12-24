@@ -14,6 +14,7 @@ import { FormField, FormFieldLabel } from "@/components/FormField";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -94,6 +95,14 @@ export function WorkspaceDefaultsDialogBody({
         : null,
     [effectiveModelInstance],
   );
+  const initialDraft = useMemo(
+    () => createWorkspaceDefaultsDraft(workspace),
+    [workspace],
+  );
+  const isDirty =
+    draft.defaultInstanceId !== initialDraft.defaultInstanceId ||
+    draft.defaultModelId !== initialDraft.defaultModelId ||
+    draft.defaultPermissionMode !== initialDraft.defaultPermissionMode;
   const hasAnyOverride =
     draft.defaultInstanceId !== null ||
     draft.defaultModelId !== null ||
@@ -104,7 +113,7 @@ export function WorkspaceDefaultsDialogBody({
       data-testid="workspace-defaults-dialog-body"
       className="flex flex-col gap-4"
     >
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1 pr-9">
         <AppDialogTitle>{t("sidebar.workspaceDefaultsTitle")}</AppDialogTitle>
         <AppDialogDescription>
           {t("sidebar.workspaceDefaultsDescription", { name: workspace.name })}
@@ -122,10 +131,10 @@ export function WorkspaceDefaultsDialogBody({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   disabled={saving}
                   data-testid="workspace-defaults-instance-trigger"
-                  className="flex-1 justify-between font-normal"
+                  className="flex-1 justify-between border-input-border bg-input px-2.5 font-normal"
                 />
               }
             >
@@ -189,7 +198,7 @@ export function WorkspaceDefaultsDialogBody({
         <FormFieldLabel>
           {t("sidebar.workspaceDefaultsModelLabel")}
         </FormFieldLabel>
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5">
+        <div className="flex min-h-8 items-center justify-between gap-2 rounded-lg border border-input-border bg-input px-2.5 py-0.5">
           {providerLaunchSpec && effectiveModelInstance ? (
             <ModelPickerPopover
               providerSettings={providerLaunchSpec}
@@ -228,7 +237,7 @@ export function WorkspaceDefaultsDialogBody({
         <FormFieldLabel>
           {t("sidebar.workspaceDefaultsPermissionLabel")}
         </FormFieldLabel>
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5">
+        <div className="flex min-h-8 items-center justify-between gap-2 rounded-lg border border-input-border bg-input px-2.5 py-0.5">
           <PermissionModeSelector
             value={draft.defaultPermissionMode}
             placeholderLabel={t("sidebar.workspaceDefaultsFollowGlobal")}
@@ -256,7 +265,7 @@ export function WorkspaceDefaultsDialogBody({
         </div>
       </FormField>
 
-      <div className="flex items-center justify-between gap-2 pt-2">
+      <AppDialogFooter className="mt-1 sm:justify-between">
         <Button
           type="button"
           variant="ghost"
@@ -280,15 +289,16 @@ export function WorkspaceDefaultsDialogBody({
           </Button>
           <Button
             type="button"
+            variant={isDirty ? "default" : "outline"}
             size="sm"
-            disabled={saving}
+            disabled={saving || !isDirty}
             data-testid="workspace-defaults-save"
             onClick={onSave}
           >
             {t("sidebar.workspaceDefaultsSave")}
           </Button>
         </div>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }

@@ -23,13 +23,13 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   countUniqueChangedFiles,
   filterAndSortLocalBranches,
@@ -265,11 +265,11 @@ export function GitBranchListPanel({
                 </span>
               }
             />
-            <TooltipContent side="top">
+            <AppTooltipContent side="top">
               <span className="text-sm">
                 {t("git.writeLeaseBlockedTooltip")}
               </span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         ) : (
           <Button

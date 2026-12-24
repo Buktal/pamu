@@ -19,12 +19,12 @@ pub mod util;
 mod tests;
 
 pub use adapter::{
-    AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderCatalogSnapshot, ProviderDescription,
-    ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError, ProviderFuture,
-    ProviderLaunchSpec, ProviderSession, ProviderStatus, ProviderUnavailableKind,
-    ResolvedProviderLaunch, SessionContext, SlashCommandInfo, SlashCommandSource, WorkspaceBinding,
-    WorkspaceSessionTrustPolicy,
+    AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, NativeWorkspaceConfigNoticeRule,
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog,
+    ProviderCatalogSnapshot, ProviderDescription, ProviderDiagnosticItem,
+    ProviderDiagnosticSeverity, ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext,
+    SlashCommandInfo, SlashCommandSource, WorkspaceBinding, WorkspaceSessionTrustPolicy,
 };
 pub use external_mcp::{
     CreateExternalMcpServerInput, DefaultExternalMcpResolver, EXTERNAL_MCP_PING_TIMEOUT_MS,
@@ -55,7 +55,7 @@ pub use instances::{
     ProviderInstanceResolver, ProviderKind, ResolvedProviderInstance, ResolvedRuntimeContext,
     SECRET_REF_PREFIX, SecretFieldPatch, UpdateProviderInstanceInput, compute_config_fingerprint,
     default_builtin_instances, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-    validate_provider_instance_config,
+    lookup_env, lookup_env_non_empty, validate_provider_instance_config,
 };
 pub use interactions::{
     Interaction, InteractionOption, InteractionReply, InteractionRequest, Question, QuestionAnswer,
@@ -65,7 +65,8 @@ pub use protocol::{ProviderCommand, ProviderEvent, ProviderNotice};
 pub use session_ops::{
     CompactionTrigger, ContextUsage, ExternalSessionLockStatus, ForkNativeSessionRequest,
     ForkNativeSessionResult, ImportedToolSummary, ImportedTurnRecord,
-    NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
+    NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_IMPORT_MAX_BYTES,
+    NATIVE_SESSION_IMPORT_MAX_TURNS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
     NATIVE_SESSION_SCAN_MAX_TOTAL, NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
     NativeSessionSummary, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate,

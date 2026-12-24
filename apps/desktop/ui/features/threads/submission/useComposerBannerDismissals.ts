@@ -9,7 +9,7 @@ import {
   type ComposerCompactionState,
   deriveContextCompactionReminder,
 } from "@/features/threads/composer";
-import { CONTEXT_COMPACTION_REMINDER_THRESHOLD } from "@/features/threads/composer/ContextUsageButton";
+import { CONTEXT_COMPACTION_REMINDER_THRESHOLD } from "@/features/threads/composer/context/ContextUsageButton";
 import { upsertLruRecord } from "@/lib/utils";
 
 /** Maximum dismissed failure turn IDs retained per mounted thread dock before evicting oldest entries. */

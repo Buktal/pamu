@@ -209,7 +209,7 @@ export function ModelPickerInstanceList({
               aria-selected={isCurrent}
               data-testid={`provider-switch-option-${option.instanceId}`}
               onClick={() => switcher.onSelectInstance(option)}
-              className="relative flex min-h-8 w-full items-center justify-between gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none"
+              className="relative flex min-h-8 w-full items-center justify-between gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <div className="flex min-w-0 items-center gap-2">
                 <span
@@ -332,7 +332,6 @@ export function ModelPickerErrorBanner({
           data-testid="model-picker-retry"
           disabled={busy}
           onClick={onRetry}
-          className="border-warning bg-card text-foreground"
         >
           {t("composer.modelPickerRetry")}
         </Button>

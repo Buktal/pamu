@@ -37,7 +37,7 @@ import {
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

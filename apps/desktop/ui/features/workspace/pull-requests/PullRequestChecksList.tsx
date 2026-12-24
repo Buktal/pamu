@@ -18,13 +18,13 @@ import {
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   groupPullRequestChecks,
   resolveCheckStatusMeta,
@@ -86,9 +86,9 @@ function PullRequestCheckRow({
               </span>
             }
           />
-          <TooltipContent side="top">
+          <AppTooltipContent side="top">
             <span className="text-sm">{tooltipText}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
         {check.isRequired && (
           <StatusBadge tone="neutral" className="shrink-0">
@@ -106,7 +106,7 @@ function PullRequestCheckRow({
             type="button"
             data-testid={`pr-check-details-${check.name}`}
             onClick={() => onOpenExternalUrl(check.detailsUrl as string)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-xs font-medium text-primary-surface-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>{t("pullRequests.checksDetailsAction")}</span>
             <ExternalLink className="size-3" />

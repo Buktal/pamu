@@ -22,6 +22,7 @@ export interface TaskConfirmationBodyProps
   busyLabel?: string;
   confirmIcon?: ReactNode;
   confirmVariant?: ComponentProps<typeof Button>["variant"];
+  confirmDisabled?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -52,7 +53,7 @@ function content(props: TaskConfirmationBodyProps): ConfirmDialogBodyProps {
         <Button
           type="button"
           variant={props.confirmVariant ?? "destructive"}
-          disabled={props.busy}
+          disabled={props.busy || Boolean(props.confirmDisabled)}
           onClick={props.onConfirm}
           data-testid="confirm-task-action-button"
         >

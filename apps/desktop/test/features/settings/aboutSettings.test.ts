@@ -38,7 +38,7 @@ import {
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 // Builds a baseline DesktopUpdateState for deterministic AboutSettingsSection tests.
 function makeUpdateState(

@@ -2,9 +2,9 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
-use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
+use clap::{Args, Parser, Subcommand, ValueEnum, error::ErrorKind};
 
-use crate::{collect_package, release_notes, release_signing, update_manifest, verify_sig};
+use crate::{collect_package, release_signing, smoke_log, update_manifest};
 
 const DEFAULT_TAURI_CONFIG_PATH: &str = "apps/desktop/src-tauri/tauri.conf.json";
 const DEFAULT_CLIFF_CONFIG_PATH: &str = ".config/cliff.toml";
@@ -58,43 +58,79 @@ pub struct Cli {
 /// Supported `cargo xtask` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Verify a release artifact against a prehashed minisign Ed25519 signature.
-    VerifySig(VerifySigCliArgs),
     /// Validate release signing flags, credentials, updater pubkey, and version alignment.
     CheckReleaseSigning(CheckReleaseSigningCliArgs),
-    /// Collect native installers for a target and emit `SHA256SUMS` and `build.json`.
+    /// Resolve release metadata, validate version alignment and signing credentials, and emit CI outputs.
+    PreflightRelease(PreflightReleaseCliArgs),
+    /// Collect native installers for a target and emit `SHA256SUMS` (and `build.json` outside `--release-stage`).
     CollectDesktopPackage(CollectDesktopPackageCliArgs),
-    /// Build and verify a deterministic Tauri v2 `latest.json` updater manifest.
-    BuildUpdateManifest(BuildUpdateManifestCliArgs),
-    /// Generate Markdown release notes for a tag via `git-cliff`.
-    GenerateReleaseNotes(GenerateReleaseNotesCliArgs),
+    /// Verify platform checksums/signatures in one pass, emit release notes, `latest.json`, and combined `SHA256SUMS`.
+    PrepareRelease(PrepareReleaseCliArgs),
     /// Generate a startup smoke SQLite fixture via `pamu-agent-runtime` public APIs.
     SeedSmokeDb(SeedSmokeDbCliArgs),
     /// Poll a startup `pamu.log` JSONL file and/or verify SQLite fixture immutability.
     VerifySmokeLog(VerifySmokeLogCliArgs),
 }
 
-/// CLI flags for `cargo xtask verify-sig`.
+/// CLI flags for `cargo xtask preflight-release`.
 #[derive(Debug, Args)]
-#[command(group(
-    ArgGroup::new("pubkey_source")
-        .required(true)
-        .multiple(false)
-        .args(["pubkey", "tauri_config"])
-))]
-pub struct VerifySigCliArgs {
-    /// Base64 or plaintext minisign public key string.
+pub struct PreflightReleaseCliArgs {
+    /// Triggering GitHub event name (`push` or `workflow_dispatch`).
+    #[arg(long = "event-name", value_name = "EVENT")]
+    pub event_name: String,
+    /// Tag input provided via `workflow_dispatch`.
+    #[arg(long = "input-tag", value_name = "TAG")]
+    pub input_tag: Option<String>,
+    /// Draft boolean string provided via `workflow_dispatch`.
+    #[arg(long = "input-draft", value_name = "BOOL")]
+    pub input_draft: Option<String>,
+    /// Git tag ref name provided on tag pushes.
+    #[arg(long = "ref-name", value_name = "TAG")]
+    pub ref_name: Option<String>,
+    /// Git repository root.
+    #[arg(long, default_value = ".", value_name = "PATH")]
+    pub repo: PathBuf,
+    /// Path to `tauri.conf.json`.
+    #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
+    pub tauri_config: PathBuf,
+    /// Optional `GITHUB_OUTPUT` file path to append normalized outputs to.
+    #[arg(long = "github-output", value_name = "PATH")]
+    pub github_output: Option<PathBuf>,
+}
+
+/// CLI flags for `cargo xtask prepare-release`.
+#[derive(Debug, Args)]
+pub struct PrepareReleaseCliArgs {
+    /// Target release tag (for example `v0.1.0`).
+    #[arg(long, value_name = "TAG")]
+    pub tag: String,
+    /// Optional ISO-8601 UTC publication timestamp (defaults to current UTC time).
+    #[arg(long = "pub-date", value_name = "RFC3339")]
+    pub pub_date: Option<String>,
+    /// HTTPS base URL hosting uploaded release assets.
+    #[arg(long = "base-url", value_name = "URL")]
+    pub base_url: String,
+    /// Directory containing per-platform subdirectories of artifacts, `.sig`, and `SHA256SUMS`.
+    #[arg(long = "artifacts-dir", value_name = "PATH")]
+    pub artifacts_dir: PathBuf,
+    /// Destination directory for deduplicated release assets, `latest.json`, and combined `SHA256SUMS`.
+    #[arg(long = "output-dir", value_name = "PATH")]
+    pub output_dir: PathBuf,
+    /// Destination path for generated Markdown release notes.
+    #[arg(long = "notes-output", value_name = "PATH")]
+    pub notes_output: PathBuf,
+    /// Git repository root passed to `git-cliff`.
+    #[arg(long, default_value = ".", value_name = "PATH")]
+    pub repo: PathBuf,
+    /// Path to `cliff.toml`.
+    #[arg(long = "cliff-config", default_value = DEFAULT_CLIFF_CONFIG_PATH, value_name = "PATH")]
+    pub cliff_config: PathBuf,
+    /// Optional minisign public key overriding `tauri.conf.json`.
     #[arg(long, value_name = "BASE64")]
     pub pubkey: Option<String>,
-    /// Path to a Tauri config JSON containing `plugins.updater.pubkey`.
-    #[arg(long = "tauri-config", value_name = "PATH")]
-    pub tauri_config: Option<PathBuf>,
-    /// Path to the release artifact file to verify.
-    #[arg(long, value_name = "PATH")]
-    pub artifact: PathBuf,
-    /// Path to the minisign `.sig` signature file.
-    #[arg(long, value_name = "PATH")]
-    pub sig: PathBuf,
+    /// Path to `tauri.conf.json` supplying `plugins.updater.pubkey`.
+    #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
+    pub tauri_config: PathBuf,
 }
 
 /// CLI flags for `cargo xtask check-release-signing`.
@@ -132,55 +168,9 @@ pub struct CollectDesktopPackageCliArgs {
     /// Destination directory for copied installers, `SHA256SUMS`, and `build.json`.
     #[arg(long, default_value = "desktop-package", value_name = "PATH")]
     pub destination: PathBuf,
-}
-
-/// CLI flags for `cargo xtask build-update-manifest`.
-#[derive(Debug, Args)]
-pub struct BuildUpdateManifestCliArgs {
-    /// Release SemVer string without leading `v`.
-    #[arg(long, value_name = "SEMVER")]
-    pub version: String,
-    /// Inline release notes string (used when `--notes-file` is omitted).
-    #[arg(long, default_value = "", value_name = "TEXT")]
-    pub notes: String,
-    /// Path to Markdown release notes file.
-    #[arg(long = "notes-file", value_name = "PATH")]
-    pub notes_file: Option<PathBuf>,
-    /// ISO-8601 UTC publication timestamp (defaults to current UTC time).
-    #[arg(long = "pub-date", value_name = "RFC3339")]
-    pub pub_date: Option<String>,
-    /// HTTPS base URL hosting uploaded release assets.
-    #[arg(long = "base-url", value_name = "URL")]
-    pub base_url: String,
-    /// Directory containing per-platform subdirectories of artifacts and `.sig` files.
-    #[arg(long = "artifacts-dir", value_name = "PATH")]
-    pub artifacts_dir: PathBuf,
-    /// Destination path for `latest.json`.
-    #[arg(long, value_name = "PATH")]
-    pub output: PathBuf,
-    /// Optional minisign public key overriding `tauri.conf.json`.
-    #[arg(long, value_name = "BASE64")]
-    pub pubkey: Option<String>,
-    /// Path to `tauri.conf.json` supplying `plugins.updater.pubkey`.
-    #[arg(long = "tauri-config", default_value = DEFAULT_TAURI_CONFIG_PATH, value_name = "PATH")]
-    pub tauri_config: PathBuf,
-}
-
-/// CLI flags for `cargo xtask generate-release-notes`.
-#[derive(Debug, Args)]
-pub struct GenerateReleaseNotesCliArgs {
-    /// Target release tag (for example `v0.1.0`).
-    #[arg(long, value_name = "TAG")]
-    pub tag: String,
-    /// Optional output file path (prints to stdout when omitted).
-    #[arg(long, value_name = "PATH")]
-    pub output: Option<PathBuf>,
-    /// Git repository root passed to `git-cliff`.
-    #[arg(long, default_value = ".", value_name = "PATH")]
-    pub repo: PathBuf,
-    /// Path to `cliff.toml`.
-    #[arg(long, default_value = DEFAULT_CLIFF_CONFIG_PATH, value_name = "PATH")]
-    pub config: PathBuf,
+    /// Release staging mode: require updater `.sig` files (for formats that emit one, such as AppImage) and omit `build.json`.
+    #[arg(long = "release-stage", default_value_t = false)]
+    pub release_stage: bool,
 }
 
 /// CLI arguments for `cargo xtask seed-smoke-db`.
@@ -192,6 +182,9 @@ pub struct SeedSmokeDbCliArgs {
     /// Fixture variant to generate.
     #[arg(value_enum, default_value_t = SmokeDbKind::Current)]
     pub kind: SmokeDbKind,
+    /// Optional path where the fixture's lowercase hex SHA-256 digest is written.
+    #[arg(long = "sha256-out", value_name = "PATH")]
+    pub sha256_out: Option<PathBuf>,
 }
 
 /// CLI arguments for `cargo xtask verify-smoke-log`.
@@ -235,45 +228,38 @@ where
         Err(err) => return Err(err.to_string()),
     };
     match cli.command {
-        Command::VerifySig(flags) => {
-            let public_key = if let Some(raw) = flags.pubkey.as_deref() {
-                verify_sig::parse_public_key(raw)?
-            } else if let Some(config_path) = flags.tauri_config.as_deref() {
-                verify_sig::load_pubkey_from_tauri_config(config_path)?
-            } else {
-                return Err("Missing required --pubkey or --tauri-config flag".to_string());
-            };
-            verify_sig::verify_artifact_signature(&public_key, &flags.artifact, &flags.sig)
-        }
         Command::CheckReleaseSigning(flags) => release_signing::run_check_release_signing(&flags),
+        Command::PreflightRelease(flags) => release_signing::run_preflight_release(&flags),
         Command::CollectDesktopPackage(flags) => {
             collect_package::run_collect_desktop_package(&flags)
         }
-        Command::BuildUpdateManifest(flags) => update_manifest::run_build_update_manifest(&flags),
-        Command::GenerateReleaseNotes(flags) => release_notes::run_generate_release_notes(&flags),
+        Command::PrepareRelease(flags) => update_manifest::run_prepare_release(&flags),
         Command::SeedSmokeDb(flags) => run_seed_smoke_db(flags),
-        Command::VerifySmokeLog(flags) => run_verify_smoke_log(&flags),
+        Command::VerifySmokeLog(flags) => smoke_log::run_verify_smoke_log(&flags),
     }
-}
-
-/// Dispatches `verify-smoke-log` when compiled with the default `seed-smoke-db` feature.
-#[cfg(feature = "seed-smoke-db")]
-fn run_verify_smoke_log(flags: &VerifySmokeLogCliArgs) -> Result<(), String> {
-    crate::smoke_log::run_verify_smoke_log(flags)
-}
-
-/// Reports a clear build-feature hint when `verify-smoke-log` is invoked without `seed-smoke-db`.
-#[cfg(not(feature = "seed-smoke-db"))]
-fn run_verify_smoke_log(_flags: &VerifySmokeLogCliArgs) -> Result<(), String> {
-    Err("verify-smoke-log requires building xtask with default feature `seed-smoke-db`".to_string())
 }
 
 /// Dispatches `seed-smoke-db` when compiled with the default `seed-smoke-db` feature.
 #[cfg(feature = "seed-smoke-db")]
 fn run_seed_smoke_db(flags: SeedSmokeDbCliArgs) -> Result<(), String> {
     crate::seed_smoke_db::seed_smoke_db(&flags.output_path, flags.kind)?;
+    let sha256 = collect_package::compute_file_sha256(&flags.output_path)?;
+    if let Some(sha_out) = flags.sha256_out.as_deref() {
+        if let Some(parent) = sha_out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("Failed to create directory {}: {err}", parent.display()))?;
+        }
+        std::fs::write(sha_out, format!("{sha256}\n")).map_err(|err| {
+            format!(
+                "Failed to write fixture digest {}: {err}",
+                sha_out.display()
+            )
+        })?;
+    }
     println!(
-        "Seeded Pamu smoke database at {}",
+        "Seeded Pamu smoke database at {} (sha256={sha256})",
         flags.output_path.display()
     );
     Ok(())

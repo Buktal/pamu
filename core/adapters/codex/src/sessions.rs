@@ -122,7 +122,7 @@ pub(crate) async fn run_list_native_sessions(
     )
     .await;
 
-    outcome.map_err(|err| map_session_rpc_error(err, "Codex 原生会话列表扫描超时"))
+    outcome.map_err(|err| map_session_rpc_error(err, "Codex native session list scan timed out"))
 }
 
 /// Reads bounded read-only conversation history for one Codex native thread via `thread/read`.
@@ -134,7 +134,7 @@ pub(crate) async fn run_read_native_session_history(
     let thread_id = native_session.trim().to_string();
     if thread_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "缺少有效的 Codex 原生会话标识".into(),
+            "Missing a valid Codex native session ID".into(),
         ));
     }
 
@@ -196,7 +196,7 @@ pub(crate) async fn run_read_native_session_history(
     )
     .await;
 
-    outcome.map_err(|err| map_session_rpc_error(err, "Codex 原生会话历史读取超时"))
+    outcome.map_err(|err| map_session_rpc_error(err, "Codex native session history read timed out"))
 }
 
 /// Reports whether a Codex `thread/list` record is a subagent or ephemeral/temporary thread.

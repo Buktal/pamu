@@ -4,14 +4,6 @@
  */
 
 export {
-  consumePendingStartInWorktree,
-  dispatchOpenManageWorktrees,
-  dispatchStartThreadInWorktree,
-  OPEN_MANAGE_WORKTREES_EVENT,
-  START_THREAD_IN_WORKTREE_EVENT,
-  subscribeStartThreadInWorktree,
-} from "@/features/workspace/worktreeShared";
-export {
   HomeWorktreePicker,
   HomeWorktreeToggle,
 } from "./HomeWorktreeControls";

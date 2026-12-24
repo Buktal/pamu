@@ -23,24 +23,21 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { revealWorkspacePath } from "@/agent/shell";
 import { Button, Pressable } from "@/components/Button";
-import { AppPopoverContent } from "@/components/Overlays";
-import { Badge } from "@/components/ui/badge";
-import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
+  AppPopoverContent,
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
-  dispatchOpenManageWorktrees,
-  formatWorktreeLabel,
-} from "@/features/workspace/worktreeShared";
+} from "@/components/Overlays";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { appToast } from "@/state";
+import { appToast, useWorkbenchSyncStore } from "@/state";
 
 // Renders the structured hover-card body shown when hovering a Worktree indicator in the sidebar.
 export function WorktreeHoverCardBody({ thread }: { thread: Thread }) {
@@ -116,9 +113,9 @@ export function SidebarWorktreeIndicator({
       >
         <GitBranch className="size-3" />
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8}>
+      <AppTooltipContent side="right" sideOffset={8}>
         <WorktreeHoverCardBody thread={thread} />
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }
@@ -238,13 +235,10 @@ export function WorktreeInfoPopoverBody(props: WorktreeInfoPopoverBodyProps) {
         </div>
 
         {!props.available && (
-          <Badge
-            variant="secondary"
-            className="shrink-0 gap-1 border border-warning bg-warning-surface text-xs text-warning-surface-foreground"
-          >
+          <StatusBadge tone="warning" className="shrink-0 gap-1">
             <AlertTriangle className="size-3" />
             <span>{t("worktreeFlow.popoverMissingBadge")}</span>
-          </Badge>
+          </StatusBadge>
         )}
       </div>
 
@@ -329,7 +323,8 @@ function TitleBarWorkspaceTrigger({
                   aria-label={t("worktreeFlow.titlebarWorkspaceAria")}
                   className={cn(
                     "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 text-xs font-normal text-muted-foreground transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    !available && "border-warning text-warning",
+                    !available &&
+                      "border-warning/30 bg-warning-surface text-warning-surface-foreground",
                   )}
                 />
               }
@@ -353,9 +348,9 @@ function TitleBarWorkspaceTrigger({
           </span>
         }
       />
-      <TooltipContent side="bottom">
+      <AppTooltipContent side="bottom">
         <span className="font-mono text-xs">{tooltipText}</span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }
@@ -396,7 +391,7 @@ export function TitleBarWorkspaceBadge({
     if (onOpenManageWorktrees) {
       onOpenManageWorktrees(workspaceId);
     } else {
-      dispatchOpenManageWorktrees(workspaceId);
+      useWorkbenchSyncStore.getState().requestOpenManageWorktrees(workspaceId);
     }
   };
 

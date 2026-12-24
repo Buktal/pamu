@@ -27,9 +27,12 @@ import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
 } from "@/components/markdown";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   type CheckpointRestoreContext,
   TurnCheckpointCard,
@@ -49,7 +52,7 @@ import {
   type TimelineSearchMatch,
   userPromptTargetId,
 } from "@/features/threads/timeline/timelineModel";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   CompactionDivider,
   resolveTurnCompactionItem,
@@ -393,7 +396,7 @@ export function UserMessageRow({
                     : t("thread.expandUserMessage")
                 }
                 onClick={() => setExpanded((value) => !value)}
-                className="inline-flex h-7 cursor-pointer items-center justify-center rounded-full border border-border bg-background px-2.5 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:border-border-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-7 cursor-pointer items-center justify-center rounded-full border border-border bg-background px-2.5 text-muted-foreground shadow-sm transition-colors hover:border-border-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {effectiveExpanded ? (
                   <ChevronUp className="size-4" />

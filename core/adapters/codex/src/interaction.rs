@@ -24,10 +24,10 @@ pub(super) fn decode(
 ) -> Option<(Interaction, PendingRequest)> {
     let (interaction, kind) = match method {
         "item/commandExecution/requestApproval" => {
-            approval("命令", params["command"].as_str(), params)?
+            approval("Command", params["command"].as_str(), params)?
         }
         "item/fileChange/requestApproval" => {
-            approval("文件修改", params["grantRoot"].as_str(), params)?
+            approval("File change", params["grantRoot"].as_str(), params)?
         }
         "item/tool/requestUserInput" => question(params)?,
         _ => return None,
@@ -48,10 +48,10 @@ fn approval(
         .iter()
         .filter_map(|id| {
             let label = match *id {
-                "accept" => "允许一次",
-                "acceptForSession" => "本会话允许",
-                "decline" => "拒绝",
-                "cancel" => "取消",
+                "accept" => "Allow once",
+                "acceptForSession" => "Allow for session",
+                "decline" => "Decline",
+                "cancel" => "Cancel",
                 _ => return None,
             };
             Some(session::option(id, label, None))

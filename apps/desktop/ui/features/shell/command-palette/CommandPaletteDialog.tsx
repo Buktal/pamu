@@ -10,7 +10,7 @@ import type {
   Workspace,
   WorkspaceFileEntry,
 } from "@pamu/contracts";
-import { AlertTriangle, CornerDownLeft, Info, Search, X } from "lucide-react";
+import { AlertTriangle, Check, Info, Search, X } from "lucide-react";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -89,6 +89,11 @@ function ThreadSearchScopeBar({
           ]}
         />
 
+        <div
+          aria-hidden="true"
+          className="h-4 w-px shrink-0 bg-border-subtle"
+        />
+
         <Button
           type="button"
           variant={includeArchived ? "secondary" : "ghost"}
@@ -98,11 +103,12 @@ function ThreadSearchScopeBar({
           onClick={onToggleIncludeArchived}
           className={
             includeArchived
-              ? "border border-border text-foreground"
-              : "text-muted-foreground hover:text-foreground"
+              ? "gap-1 border border-border text-foreground"
+              : "gap-1 text-muted-foreground hover:text-foreground"
           }
         >
-          {t("threadSearch.includeArchived")}
+          {includeArchived && <Check className="size-3 shrink-0" />}
+          <span>{t("threadSearch.includeArchived")}</span>
         </Button>
       </div>
 
@@ -360,7 +366,7 @@ export function CommandPaletteDialog() {
           role="listbox"
           aria-label={t("threadSearch.title")}
           data-testid="thread-search-results"
-          className="max-h-[min(440px,calc(100dvh-240px))] min-h-36 overflow-y-auto px-2 py-2"
+          className="max-h-[min(440px,calc(100dvh-240px))] min-h-36 overflow-y-auto px-2 py-2 [scrollbar-gutter:stable]"
         >
           <ThreadSearchResultsBody
             listboxId={listboxId}
@@ -383,10 +389,7 @@ export function CommandPaletteDialog() {
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface px-3 py-2 text-sm text-subtle-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <CornerDownLeft className="size-3" />
-            <span>{t("threadSearch.keyboardHint")}</span>
-          </span>
+          <span>{t("threadSearch.keyboardHint")}</span>
         </div>
       </AppDialogContent>
     </Dialog>

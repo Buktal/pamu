@@ -30,12 +30,8 @@ import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebar
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import {
   createManagedWorktreesDialogStore,
-  dispatchOpenManageWorktrees,
-  dispatchStartThreadInWorktree,
   ManagedWorktreesDialogBody,
-  OPEN_MANAGE_WORKTREES_EVENT,
   RemoveWorktreeConfirmDialogBody,
-  START_THREAD_IN_WORKTREE_EVENT,
 } from "@/features/workspace/worktree-manage";
 import i18n from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
@@ -901,39 +897,29 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
     expect(nonGitHtml).not.toContain('data-testid="workspace-more-actions"');
   });
 
-  test("dispatches typed cross-feature custom events with expected detail payloads", () => {
-    const receivedOpen: Array<{ workspaceId: string }> = [];
-    const receivedStart: Array<{ workspaceId: string; worktreePath: string }> =
-      [];
+  test("queues and consumes cross-feature worktree handoffs via useWorkbenchSyncStore", () => {
+    const sync = useWorkbenchSyncStore.getState();
+    sync.requestOpenManageWorktrees("ws-42");
+    const pendingOpen =
+      useWorkbenchSyncStore.getState().pendingOpenManageWorktrees;
+    expect(pendingOpen?.workspaceId).toBe("ws-42");
+    if (!pendingOpen) {
+      throw new Error("Expected pendingOpenManageWorktrees to be queued");
+    }
+    sync.consumePendingOpenManageWorktrees(pendingOpen.seq - 1);
+    expect(
+      useWorkbenchSyncStore.getState().pendingOpenManageWorktrees?.seq,
+    ).toBe(pendingOpen.seq);
+    sync.consumePendingOpenManageWorktrees(pendingOpen.seq);
+    expect(
+      useWorkbenchSyncStore.getState().pendingOpenManageWorktrees,
+    ).toBeNull();
 
-    const target = new EventTarget();
-    const onOpen = (event: Event) => {
-      receivedOpen.push((event as CustomEvent<{ workspaceId: string }>).detail);
-    };
-    const onStart = (event: Event) => {
-      receivedStart.push(
-        (
-          event as CustomEvent<{
-            workspaceId: string;
-            worktreePath: string;
-          }>
-        ).detail,
-      );
-    };
-
-    target.addEventListener(OPEN_MANAGE_WORKTREES_EVENT, onOpen);
-    target.addEventListener(START_THREAD_IN_WORKTREE_EVENT, onStart);
-
-    dispatchOpenManageWorktrees("ws-42", target);
-    dispatchStartThreadInWorktree("ws-42", "/wt/a1b2c3d4/pamu", target);
-
-    expect(OPEN_MANAGE_WORKTREES_EVENT).toBe("pamu:open-manage-worktrees");
-    expect(START_THREAD_IN_WORKTREE_EVENT).toBe(
-      "pamu:start-thread-in-worktree",
+    sync.requestStartThreadInWorktree("ws-42", "/wt/a1b2c3d4/pamu");
+    expect(sync.consumePendingStartInWorktree("ws-other")).toBeNull();
+    expect(sync.consumePendingStartInWorktree("ws-42")).toBe(
+      "/wt/a1b2c3d4/pamu",
     );
-    expect(receivedOpen).toEqual([{ workspaceId: "ws-42" }]);
-    expect(receivedStart).toEqual([
-      { workspaceId: "ws-42", worktreePath: "/wt/a1b2c3d4/pamu" },
-    ]);
+    expect(sync.consumePendingStartInWorktree("ws-42")).toBeNull();
   });
 });

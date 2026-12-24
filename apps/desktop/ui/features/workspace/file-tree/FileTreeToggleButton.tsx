@@ -6,10 +6,10 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@/components/Overlays";
 
 export interface FileTreeToggleButtonProps {
   collapsed: boolean;
@@ -44,9 +44,9 @@ export function FileTreeToggleButton({
       >
         {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
       </TooltipTrigger>
-      <TooltipContent side="bottom">
+      <AppTooltipContent side="bottom">
         <span className="text-sm">{label}</span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }

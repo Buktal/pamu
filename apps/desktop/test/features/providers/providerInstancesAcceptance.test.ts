@@ -39,14 +39,12 @@ import {
   MAX_PROVIDER_INSTANCES,
   PROVIDER_UI_CATALOG,
 } from "@/features/providers/providerDescriptorUi";
-import { ProviderAuthSection } from "@/features/providers/status/ProviderAuthSection";
-import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCapabilityMatrix";
-import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
+import { ProviderStatusLine } from "@/features/providers/status/ProviderStatusLine";
 import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { useSettingsStore } from "@/state";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 // Installs a per-test ShellTransport createProviderInstance stub enforcing the 64-instance ceiling and secret redaction.
 function installScopedCreateInstanceTransport(): void {
@@ -200,20 +198,9 @@ describe("Provider Matrix — 5 Built-in Drivers + Generic ACP & Honest Capabili
       "acp",
     ];
     for (const providerKind of drivers) {
-      const html = renderToStaticMarkup(
-        createElement(ProviderCapabilityMatrix, {
-          providerKind,
-          capabilities: DEFAULT_PROVIDER_CAPABILITIES[providerKind],
-          isNegotiated: false,
-        }),
-      );
-      expect(html).toContain('data-testid="provider-capability-matrix"');
-      if (providerKind === "acp") {
-        expect(html).toContain("capability-matrix-acp-badge");
-        expect(html).toContain('data-capability-state="negotiated-pending"');
-      } else {
-        expect(html).not.toContain("capability-matrix-acp-badge");
-      }
+      expect(
+        Object.keys(DEFAULT_PROVIDER_CAPABILITIES[providerKind]),
+      ).toHaveLength(24);
     }
   });
 });
@@ -305,12 +292,11 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
     };
 
     const html = renderToStaticMarkup(
-      createElement(ProviderStatusInstallSection, {
+      createElement(ProviderStatusLine, {
         active: activeState,
         hostActionsAvailable: true,
-        supportsGuidance: true,
         guidance,
-        loadingGuidance: false,
+        latestVersion: null,
         terminalRoot: {
           workspaceId: "ws-1",
           worktreePath: null,
@@ -394,35 +380,8 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
       expect(serializedStore).not.toContain(secret);
     }
 
-    // 2. Rendered Auth + Config forms for both instances must show masked badges and ZERO plaintext.
+    // 2. Rendered flat Config forms for both instances must show masked badges and ZERO plaintext.
     const agyDraft = createInstanceFormDraft(agyInst);
-    const agyAuthHtml = renderToStaticMarkup(
-      createElement(ProviderAuthSection, {
-        active: buildInstanceState(agyInst),
-        authMethod: "gemini-api-key",
-        apiKey: agyDraft.apiKey,
-        gcpProject: "",
-        gcpLocation: "",
-        onAuthMethodChange: () => {},
-        onApiKeyChange: () => {},
-        onGcpProjectChange: () => {},
-        onGcpLocationChange: () => {},
-        antigravityAuth: {
-          phase: "idle",
-          isLoginInProgress: false,
-          authUrl: null,
-          hint: null,
-          error: null,
-          isLoggingOut: false,
-          isRefreshingModels: false,
-          refreshedModelCount: null,
-          startLogin: () => {},
-          cancelLogin: () => {},
-          logout: () => {},
-          refreshModels: () => {},
-        },
-      }),
-    );
     const agyFormHtml = renderToStaticMarkup(
       createElement(ProviderConfigForm, {
         active: buildInstanceState(agyInst),
@@ -450,8 +409,8 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
       }),
     );
 
-    const combinedDom = `${agyAuthHtml}\n${agyFormHtml}\n${ocFormHtml}`;
-    expect(agyAuthHtml).toContain("agy-apikey-masked-badge");
+    const combinedDom = `${agyFormHtml}\n${ocFormHtml}`;
+    expect(agyFormHtml).toContain("agy-apikey-masked-badge");
     expect(agyFormHtml).toContain("env-masked-badge-0");
     expect(ocFormHtml).toContain("opencode-password-masked-badge");
     for (const secret of [apiSecret, pwSecret, envSecret]) {

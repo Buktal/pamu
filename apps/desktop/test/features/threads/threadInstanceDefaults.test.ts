@@ -26,7 +26,7 @@ import {
   applySettingsPatch,
   createDefaultBuiltinInstances,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 function makeThread(overrides: Partial<Thread>): Thread {
   return {
@@ -243,25 +243,30 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
     const preConnectHtml = renderToStaticMarkup(
       createElement(ThreadComposerArea, {
         thread: acpThread,
-        workspacePath: "/repo",
-        providerLabel: "Custom ACP",
-        providerCapabilities: fallbackCaps,
+        workspace: { path: "/repo" },
+        provider: { label: "Custom ACP", capabilities: fallbackCaps },
         activity: idleActivity,
-        isRestoringArchive: false,
-        exitSettling: false,
-        isSubmitting: false,
-        permissionModeUpdating: false,
-        draft: "",
-        draftTruncated: false,
-        sendError: null,
-        canRestoreArchived: false,
-        onRestoreArchived: () => {},
-        onPermissionModeChange: () => {},
-        onDraftChange: () => {},
-        onDismissDraftTruncated: () => {},
-        onDismissSendError: () => {},
-        onInterrupt: () => {},
-        onSend: () => {},
+        draftState: {
+          draft: "",
+          truncated: false,
+          sendError: null,
+          onChange: () => {},
+          onDismissTruncated: () => {},
+          onDismissSendError: () => {},
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          onPermissionModeChange: () => {},
+          onInterrupt: () => {},
+          onSend: () => {},
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: () => {},
+        },
       }),
     );
     expect(preConnectHtml).toMatch(
@@ -289,25 +294,30 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
     const negotiatedHtml = renderToStaticMarkup(
       createElement(ThreadComposerArea, {
         thread: acpThread,
-        workspacePath: "/repo",
-        providerLabel: "Custom ACP",
-        providerCapabilities: negotiatedCaps,
+        workspace: { path: "/repo" },
+        provider: { label: "Custom ACP", capabilities: negotiatedCaps },
         activity: idleActivity,
-        isRestoringArchive: false,
-        exitSettling: false,
-        isSubmitting: false,
-        permissionModeUpdating: false,
-        draft: "",
-        draftTruncated: false,
-        sendError: null,
-        canRestoreArchived: false,
-        onRestoreArchived: () => {},
-        onPermissionModeChange: () => {},
-        onDraftChange: () => {},
-        onDismissDraftTruncated: () => {},
-        onDismissSendError: () => {},
-        onInterrupt: () => {},
-        onSend: () => {},
+        draftState: {
+          draft: "",
+          truncated: false,
+          sendError: null,
+          onChange: () => {},
+          onDismissTruncated: () => {},
+          onDismissSendError: () => {},
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          onPermissionModeChange: () => {},
+          onInterrupt: () => {},
+          onSend: () => {},
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: () => {},
+        },
       }),
     );
     expect(negotiatedHtml).toContain('data-testid="model-picker-trigger"');

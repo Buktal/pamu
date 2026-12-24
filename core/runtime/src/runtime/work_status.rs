@@ -1,0 +1,324 @@
+//! Single-source thread occupancy truth table (`ThreadWorkStatus`), tracked Tokio handle
+//! resolution on `RuntimeInner`, and unified RAII slot cleanup guard (`ThreadSlotGuard`) for
+//! `starting_send_turns`, `compactions.starting`, and `compactions.promoting`.
+
+use std::{collections::HashSet, future::Future, sync::Weak};
+
+use pamu_provider_api::TurnStatus;
+use uuid::Uuid;
+
+use super::state::{RuntimeInner, State};
+
+impl RuntimeInner {
+    /// Returns a live Tokio runtime handle, lazily seeding `self.tokio_handle` on first async use
+    /// so subsequent non-Tokio drops retain a fallback handle.
+    pub(in crate::runtime) fn resolve_tokio_handle(&self) -> Option<tokio::runtime::Handle> {
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let _ = self.tokio_handle.set(handle.clone());
+            return Some(handle);
+        }
+        self.tokio_handle.get().cloned()
+    }
+
+    /// Spawns `future` onto `self.task_tracker` using the current or cached Tokio handle.
+    pub(in crate::runtime) fn spawn_tracked<F>(
+        &self,
+        future: F,
+    ) -> Option<tokio::task::JoinHandle<()>>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let handle = self.resolve_tokio_handle()?;
+        Some(self.task_tracker.spawn_on(future, &handle))
+    }
+
+    /// Spawns `future` onto `self.task_tracker` and returns its `AbortHandle` when a Tokio handle is available.
+    pub(in crate::runtime) fn spawn_tracked_abortable<F>(
+        &self,
+        future: F,
+    ) -> Option<tokio::task::AbortHandle>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.spawn_tracked(future)
+            .map(|handle| handle.abort_handle())
+    }
+
+    /// Runs drop-path state cleanup and drains any resulting `PersistBatch` via tracked Tokio task
+    /// or synchronous `clear_overlays_sync` when no Tokio runtime handle exists.
+    pub(in crate::runtime) fn run_drop_state_cleanup<F>(self: &std::sync::Arc<Self>, cleanup: F)
+    where
+        F: FnOnce(&mut State) + Send + 'static,
+    {
+        if let Ok(mut state) = self.state.try_lock() {
+            cleanup(&mut state);
+            let persist = state.take_persist_batch();
+            if persist.is_empty() {
+                return;
+            }
+            if let Some(handle) = self.resolve_tokio_handle() {
+                drop(state);
+                let inner_for_task = std::sync::Arc::clone(self);
+                self.task_tracker.spawn_on(
+                    async move {
+                        let _ = persist.finish(&inner_for_task).await;
+                    },
+                    &handle,
+                );
+            } else {
+                // No Tokio handle exists to await `persist.finish`, so clear commit overlays before dropping `state`.
+                persist.clear_overlays_sync(&mut state);
+            }
+        } else if let Some(handle) = self.resolve_tokio_handle() {
+            let inner_for_task = std::sync::Arc::clone(self);
+            self.task_tracker.spawn_on(
+                async move {
+                    let persist = {
+                        let mut state = inner_for_task.state.lock().await;
+                        cleanup(&mut state);
+                        state.take_persist_batch()
+                    };
+                    let _ = persist.finish(&inner_for_task).await;
+                },
+                &handle,
+            );
+        } else if tokio::runtime::Handle::try_current().is_err() {
+            let mut state = self.state.blocking_lock();
+            cleanup(&mut state);
+            let persist = state.take_persist_batch();
+            persist.clear_overlays_sync(&mut state);
+        }
+    }
+}
+
+/// Complete per-thread occupancy snapshot derived from all live runtime maps and queues.
+/// Multiple fields may be `true` simultaneously (for example, an active dedicated compaction
+/// alongside a queued post-compaction turn and a `starting_send` submission).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::runtime) struct ThreadWorkStatus {
+    pub connection_turn: bool,
+    pub live_active_turn: bool,
+    pub pre_dispatch: bool,
+    pub starting_send: bool,
+    pub write_lease_queued: bool,
+    pub compaction_active: bool,
+    pub compaction_starting: bool,
+    pub compaction_queued: bool,
+    pub compaction_promoting: bool,
+    pub post_compaction_queued: bool,
+    pub pending_interaction: bool,
+    pub active_subagents: bool,
+}
+
+impl ThreadWorkStatus {
+    /// Returns whether the thread currently has an active, starting, pre-dispatch, or promoting execution.
+    pub(in crate::runtime) fn has_active_work(self) -> bool {
+        self.connection_turn
+            || self.live_active_turn
+            || self.pre_dispatch
+            || self.starting_send
+            || self.compaction_active
+            || self.compaction_starting
+            || self.compaction_promoting
+    }
+
+    /// Returns whether the thread has any queued write-lease, compaction, or post-compaction work.
+    pub(in crate::runtime) fn has_queued_work(self) -> bool {
+        self.write_lease_queued || self.compaction_queued || self.post_compaction_queued
+    }
+
+    /// Returns whether the thread has any active or queued turn or compaction work.
+    pub(in crate::runtime) fn has_active_or_queued_turn(self) -> bool {
+        self.has_active_work() || self.has_queued_work()
+    }
+
+    /// Returns whether a turn/promotion/queue blocks immediate compaction start, excluding the
+    /// caller's own `compactions.starting` reservation.
+    pub(in crate::runtime) fn has_busy_turn_excluding_compaction_starting(self) -> bool {
+        self.connection_turn
+            || self.live_active_turn
+            || self.pre_dispatch
+            || self.starting_send
+            || self.write_lease_queued
+            || self.compaction_promoting
+            || self.post_compaction_queued
+    }
+
+    /// Returns whether any work other than the caller's own `starting_send_turns` reservation exists.
+    pub(in crate::runtime) fn has_other_work_excluding_send_starting(self) -> bool {
+        self.connection_turn
+            || self.live_active_turn
+            || self.pre_dispatch
+            || self.write_lease_queued
+            || self.compaction_active
+            || self.compaction_starting
+            || self.compaction_queued
+            || self.compaction_promoting
+            || self.post_compaction_queued
+    }
+
+    /// Returns whether any active work, queued work, open interaction, or active subagent blocks
+    /// archive, fork, provider-switch, or idle-connection teardown.
+    pub(in crate::runtime) fn has_any_blocking_work(self) -> bool {
+        self.has_active_or_queued_turn() || self.pending_interaction || self.active_subagents
+    }
+}
+
+impl State {
+    /// Computes the canonical `ThreadWorkStatus` truth table for `thread_id` without I/O.
+    pub(in crate::runtime) fn thread_work_status(&self, thread_id: Uuid) -> ThreadWorkStatus {
+        let conn = self.connections.get(&thread_id);
+        let live_active_turn = self.live_turns.get(&thread_id).is_some_and(|live| {
+            !live.status().is_terminal() && live.status() != TurnStatus::Queued
+        });
+        ThreadWorkStatus {
+            connection_turn: conn.is_some_and(|c| c.turn.is_some()),
+            live_active_turn,
+            pre_dispatch: self.pre_dispatch_turns.contains_key(&thread_id),
+            starting_send: self.starting_send_turns.contains(&thread_id),
+            write_lease_queued: self.write_leases.has_queued_turn(thread_id),
+            compaction_active: self.compactions.is_any_active(thread_id),
+            compaction_starting: self.compactions.is_starting(thread_id),
+            compaction_queued: self.compactions.has_queued(thread_id),
+            compaction_promoting: self.compactions.is_promoting(thread_id),
+            post_compaction_queued: self.compactions.has_post_compaction_turns(thread_id),
+            pending_interaction: conn.is_some_and(|c| !c.requests.is_empty()),
+            active_subagents: self.has_active_subagents(thread_id),
+        }
+    }
+
+    /// Returns the union of thread IDs present in any occupancy map, set, or queue.
+    pub(in crate::runtime) fn occupied_thread_ids(&self) -> HashSet<Uuid> {
+        let mut ids: HashSet<Uuid> = HashSet::new();
+        ids.extend(self.connections.keys().copied());
+        ids.extend(self.live_turns.keys().copied());
+        ids.extend(self.pre_dispatch_turns.keys().copied());
+        ids.extend(self.starting_send_turns.iter().copied());
+        for (thread_id, _) in self.write_leases.all_queued() {
+            ids.insert(thread_id);
+        }
+        ids.extend(self.compactions.active.keys().copied());
+        ids.extend(self.compactions.queued.keys().copied());
+        ids.extend(self.compactions.starting.iter().copied());
+        ids.extend(self.compactions.promoting.iter().copied());
+        ids.extend(self.compactions.post_compaction_turns.keys().copied());
+        ids
+    }
+
+    /// Returns whether `thread_id`'s live provider connection has zero blocking work and may be torn down.
+    pub(in crate::runtime) fn is_connection_idle(&self, thread_id: Uuid) -> bool {
+        !self.thread_work_status(thread_id).has_any_blocking_work()
+    }
+}
+
+/// Identifies which per-thread reservation slot a `ThreadSlotGuard` owns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ThreadSlotKind {
+    StartingSend,
+    StartingCompaction,
+    CompactionPromotion,
+}
+
+/// Removes `thread_id` from the reserved slot and immediately advances any waiting compaction or
+/// post-compaction queue so cancelled reservations can never strand follow-up work.
+fn clear_slot_and_advance(state: &mut State, kind: ThreadSlotKind, thread_id: Uuid) {
+    match kind {
+        ThreadSlotKind::StartingSend => {
+            state.starting_send_turns.remove(&thread_id);
+        }
+        ThreadSlotKind::StartingCompaction => {
+            state.compactions.starting.remove(&thread_id);
+        }
+        ThreadSlotKind::CompactionPromotion => {
+            state.compactions.promoting.remove(&thread_id);
+        }
+    }
+    state.advance_compaction_or_post_queue(thread_id);
+}
+
+/// Cancellation-safe RAII guard releasing a single thread reservation slot (`starting_send_turns`,
+/// `compactions.starting`, or `compactions.promoting`), rolling back any tracked unstarted SQLite
+/// turn row, and advancing queued compaction/post-compaction continuations on early exit or drop.
+pub(in crate::runtime) struct ThreadSlotGuard {
+    weak_inner: Weak<RuntimeInner>,
+    thread_id: Uuid,
+    kind: ThreadSlotKind,
+    persisted_turn_id: Option<Uuid>,
+    armed: bool,
+}
+
+impl ThreadSlotGuard {
+    /// Arms a `starting_send_turns` reservation guard for `thread_id`.
+    pub(in crate::runtime) fn starting_send(
+        weak_inner: Weak<RuntimeInner>,
+        thread_id: Uuid,
+    ) -> Self {
+        Self::new(weak_inner, thread_id, ThreadSlotKind::StartingSend)
+    }
+
+    /// Arms a `compactions.starting` reservation guard for `thread_id`.
+    pub(in crate::runtime) fn starting_compaction(
+        weak_inner: Weak<RuntimeInner>,
+        thread_id: Uuid,
+    ) -> Self {
+        Self::new(weak_inner, thread_id, ThreadSlotKind::StartingCompaction)
+    }
+
+    /// Arms a `compactions.promoting` reservation guard for `thread_id`.
+    pub(in crate::runtime) fn compaction_promotion(
+        weak_inner: Weak<RuntimeInner>,
+        thread_id: Uuid,
+    ) -> Self {
+        Self::new(weak_inner, thread_id, ThreadSlotKind::CompactionPromotion)
+    }
+
+    fn new(weak_inner: Weak<RuntimeInner>, thread_id: Uuid, kind: ThreadSlotKind) -> Self {
+        if let Some(inner) = weak_inner.upgrade() {
+            let _ = inner.resolve_tokio_handle();
+        }
+        Self {
+            weak_inner,
+            thread_id,
+            kind,
+            persisted_turn_id: None,
+            armed: true,
+        }
+    }
+
+    /// Records a durably inserted unstarted turn row for detached rollback on drop.
+    pub(in crate::runtime) fn mark_turn_persisted(&mut self, turn_id: Uuid) {
+        self.persisted_turn_id = Some(turn_id);
+    }
+
+    /// Clears the tracked persisted turn once rolled back or published into live state.
+    pub(in crate::runtime) fn clear_turn_persisted(&mut self) {
+        self.persisted_turn_id = None;
+    }
+
+    /// Disarms the guard after the owning task explicitly clears its reservation under `State` lock.
+    pub(in crate::runtime) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ThreadSlotGuard {
+    /// Releases the slot via `try_lock` fast path or tracked Tokio fallback without blocking.
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Some(inner) = self.weak_inner.upgrade() else {
+            return;
+        };
+        let thread_id = self.thread_id;
+        let kind = self.kind;
+        if let Some(turn_id) = self.persisted_turn_id.take() {
+            inner
+                .store
+                .enqueue_write_detached("rollback cancelled unstarted turn", move |store| {
+                    store.delete_unstarted_turn(thread_id, turn_id)
+                });
+        }
+        inner.run_drop_state_cleanup(move |state| clear_slot_and_advance(state, kind, thread_id));
+    }
+}

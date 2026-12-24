@@ -7,28 +7,11 @@ use std::{fs::File, io::Read, path::Path};
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use minisign_verify::{Error as MinisignError, PublicKey, Signature};
-use serde::Deserialize;
+
+use crate::tauri_config::TauriConfig;
 
 /// Chunk size used when streaming artifact bytes through the BLAKE2b prehash verifier.
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
-
-/// Strongly typed projection of `tauri.conf.json` for extracting `plugins.updater.pubkey`.
-#[derive(Deserialize)]
-struct TauriUpdaterConfigFile {
-    plugins: TauriPluginsConfig,
-}
-
-/// Strongly typed `plugins` section inside `tauri.conf.json`.
-#[derive(Deserialize)]
-struct TauriPluginsConfig {
-    updater: TauriUpdaterPluginConfig,
-}
-
-/// Strongly typed `plugins.updater` section inside `tauri.conf.json`.
-#[derive(Deserialize)]
-struct TauriUpdaterPluginConfig {
-    pubkey: String,
-}
 
 /// Strictly parses a Tauri v2 base64-wrapped minisign Ed25519 public key box from `tauri.conf.json`.
 pub fn parse_tauri_base64_pubkey(raw_pubkey: &str) -> Result<PublicKey, String> {
@@ -70,19 +53,8 @@ pub fn parse_public_key(raw: &str) -> Result<PublicKey, String> {
 
 /// Loads `plugins.updater.pubkey` from a Tauri configuration JSON file via typed deserialization.
 pub fn load_pubkey_from_tauri_config(config_path: &Path) -> Result<PublicKey, String> {
-    let content = std::fs::read_to_string(config_path).map_err(|err| {
-        format!(
-            "Failed to read Tauri config at {}: {err}",
-            config_path.display()
-        )
-    })?;
-    let config: TauriUpdaterConfigFile = serde_json::from_str(&content).map_err(|err| {
-        format!(
-            "Failed to parse plugins.updater.pubkey from Tauri config {}: {err}",
-            config_path.display()
-        )
-    })?;
-    parse_tauri_base64_pubkey(&config.plugins.updater.pubkey)
+    let config = TauriConfig::load(config_path)?;
+    parse_tauri_base64_pubkey(config.updater_pubkey())
 }
 
 /// Parses a minisign `.sig` payload from Tauri's base64-wrapped box or plaintext 4-line box.

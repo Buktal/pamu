@@ -8,12 +8,14 @@ import { ShieldAlert } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { CONFIRM_DEFAULT_FOCUS_ATTR } from "@/components/ConfirmDialog";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { useWorkspaceTrustStore } from "./workspaceTrustStore";
 
 export interface WorkspaceTrustDialogBodyProps {
@@ -55,7 +57,7 @@ export function WorkspaceTrustDialogBody({
   return (
     <>
       <DialogHeader>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 pr-9">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warning-surface text-warning-surface-foreground">
             <ShieldAlert className="size-4" aria-hidden="true" />
           </span>
@@ -83,14 +85,13 @@ export function WorkspaceTrustDialogBody({
         </p>
       </div>
 
-      <DialogFooter>
+      <AppDialogFooter>
         <Button
           ref={cancelButtonRef}
           type="button"
           variant="outline"
-          autoFocus
           data-testid="workspace-trust-cancel"
-          data-default-focus="true"
+          {...{ [CONFIRM_DEFAULT_FOCUS_ATTR]: "true" }}
           data-workspace-trust-action="cancel"
           onClick={onCancel}
         >
@@ -105,7 +106,7 @@ export function WorkspaceTrustDialogBody({
         >
           {t("extensions.workspaceTrust.confirm")}
         </Button>
-      </DialogFooter>
+      </AppDialogFooter>
     </>
   );
 }

@@ -5,7 +5,6 @@
 
 export { DeleteProviderInstanceDialog } from "./dialogs/DeleteProviderInstanceDialog";
 export { OnboardingView } from "./OnboardingView";
-export { ProviderDetailSection } from "./ProviderDetailSection";
 export { ProviderSetupPanel } from "./ProviderSetupPanel";
 export {
   buildInstanceProviderSettings,
@@ -23,7 +22,6 @@ export {
   type ProviderInstanceState,
   readinessBadgeSpec,
   runAgentAuthFlow,
-  runTerminalAuthHandoff,
   shouldShowAcpAuthPanel,
   shouldShowFirstLaunchOnboarding,
   useProviderInstances,

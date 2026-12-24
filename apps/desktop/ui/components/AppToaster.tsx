@@ -62,11 +62,11 @@ function AppToastList() {
               toast={toast}
               data-testid={isError ? "app-toast-error" : "status-notice-banner"}
               className={cn(
-                "pamu-toast-root pointer-events-auto flex items-start justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 shadow-lg backdrop-blur-xl",
+                "pamu-toast-root pointer-events-auto flex items-start justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 shadow-lg backdrop-blur-md",
                 isError &&
-                  "border-destructive bg-destructive-surface text-destructive-surface-foreground",
+                  "border-destructive/35 bg-destructive-surface text-destructive-surface-foreground",
                 isSuccess &&
-                  "border-success bg-success-surface text-success-surface-foreground",
+                  "border-success/35 bg-success-surface text-success-surface-foreground",
                 !isError &&
                   !isSuccess &&
                   "border-border bg-toast text-popover-foreground",
@@ -74,9 +74,9 @@ function AppToastList() {
             >
               <Toast.Content className="flex min-w-0 flex-1 items-start gap-2.5">
                 {isError ? (
-                  <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
+                  <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive-surface-foreground" />
                 ) : isSuccess ? (
-                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success-surface-foreground" />
                 ) : (
                   <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 )}

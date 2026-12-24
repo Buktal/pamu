@@ -57,29 +57,18 @@ struct ThreadExitLabel {
 }
 
 impl AgentRuntime {
-    /// Returns the number of currently active turns and queued write-lease turns without touching SQLite.
+    /// Returns the number of currently active turns/compactions and queued items without touching SQLite.
     pub async fn active_turn_count(&self) -> usize {
         let state = self.inner.state.lock().await;
-        let running_conn = state
-            .connections
-            .values()
-            .filter(|connection| connection.turn.is_some())
-            .count();
-        let running_unattached = state
-            .live_turns
-            .iter()
-            .filter(|&(thread_id, live)| {
-                !live.status().is_terminal()
-                    && live.status() != TurnStatus::Queued
-                    && !state
-                        .connections
-                        .get(thread_id)
-                        .is_some_and(|conn| conn.turn.is_some())
-            })
+        let active = state
+            .occupied_thread_ids()
+            .into_iter()
+            .filter(|&id| state.thread_work_status(id).has_active_work())
             .count();
         let queued = state.write_leases.all_queued().len()
+            + state.compactions.queued.len()
             + state.compactions.all_queued_post_compaction_turns().len();
-        running_conn + running_unattached + queued
+        active + queued
     }
 
     /// Collects raw active/queued turn and pending interaction identifiers strictly in-memory under `State`.
@@ -350,7 +339,7 @@ impl AgentRuntime {
         connections: Vec<(
             tokio::sync::mpsc::Sender<ProviderCommand>,
             tokio::sync::watch::Receiver<()>,
-            tokio::task::AbortHandle,
+            Option<tokio::task::AbortHandle>,
         )>,
         deadline: Duration,
     ) -> bool {
@@ -377,7 +366,9 @@ impl AgentRuntime {
             for (waiter, task_abort) in handles {
                 if !waiter.is_finished() {
                     waiter.abort();
-                    task_abort.abort();
+                    if let Some(abort) = task_abort {
+                        abort.abort();
+                    }
                 }
             }
         }

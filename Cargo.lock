@@ -3527,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "pamu"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "chacha20poly1305",
@@ -3584,7 +3584,6 @@ dependencies = [
  "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
@@ -3616,6 +3615,7 @@ name = "pamu-adapter-claude"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "lru",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
@@ -3634,6 +3634,7 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "log",
+ "lru",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
@@ -3675,6 +3676,7 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "log",
+ "lru",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
@@ -3695,6 +3697,7 @@ dependencies = [
  "futures-util",
  "jiff 1.1.1",
  "log",
+ "lru",
  "pamu-platform",
  "pamu-provider-api",
  "serde",
@@ -6973,8 +6976,8 @@ dependencies = [
  "jiff 1.1.1",
  "minisign-verify",
  "pamu-agent-runtime",
+ "pamu-platform",
  "pamu-provider-api",
- "regex",
  "rusqlite",
  "semver",
  "serde",

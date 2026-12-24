@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppDialogFooter } from "@/components/Overlays";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import {
   isTranslationKey,
@@ -189,7 +190,7 @@ export function NativeSessionImportReportView({
       <div className="grid grid-cols-3 gap-2.5">
         <div
           data-testid="import-report-count-imported"
-          className="flex items-center justify-between rounded-xl border border-success bg-success-surface px-3.5 py-2.5 text-success-surface-foreground"
+          className="flex items-center justify-between rounded-xl border border-success/30 bg-success-surface px-3.5 py-2.5 text-success-surface-foreground"
         >
           <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <CheckCircle2 className="size-4 shrink-0" />
@@ -215,7 +216,7 @@ export function NativeSessionImportReportView({
 
         <div
           data-testid="import-report-count-failed"
-          className="flex items-center justify-between rounded-xl border border-destructive bg-destructive-surface px-3.5 py-2.5 text-destructive-surface-foreground"
+          className="flex items-center justify-between rounded-xl border border-destructive/30 bg-destructive-surface px-3.5 py-2.5 text-destructive-surface-foreground"
         >
           <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <AlertCircle className="size-4 shrink-0" />
@@ -237,7 +238,7 @@ export function NativeSessionImportReportView({
         ))}
       </div>
 
-      <div className="flex items-center justify-between border-t border-border-subtle pt-3">
+      <AppDialogFooter className="shrink-0 sm:justify-between">
         <Button
           type="button"
           variant="outline"
@@ -251,13 +252,14 @@ export function NativeSessionImportReportView({
 
         <Button
           type="button"
+          variant="outline"
           size="sm"
           data-testid="import-report-close"
           onClick={onClose}
         >
           {t("sessionImport.closeAction")}
         </Button>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }

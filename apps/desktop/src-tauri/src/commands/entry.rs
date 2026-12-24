@@ -13,7 +13,11 @@ use tauri::{
 };
 use uuid::Uuid;
 
-use crate::{host_store::settings::SettingsError, lifecycle::MAIN_WINDOW};
+use crate::{
+    host_store::{settings::SettingsError, settings_patch::SettingsPatchError},
+    lifecycle::MAIN_WINDOW,
+    providers::marketplace::terminal_auth::TerminalAuthPrepError,
+};
 
 /// Controlled English fallback message when a non-main WebView invokes a host command.
 pub(crate) const MAIN_WINDOW_REQUIRED_MESSAGE: &str =
@@ -145,6 +149,101 @@ impl From<SettingsError> for HostCommandError {
     fn from(error: SettingsError) -> Self {
         Self::host(error.code(), stage::STORAGE, error.summary())
     }
+}
+
+impl From<SettingsPatchError> for HostCommandError {
+    /// Converts a typed settings-patch domain error into a structured `HostCommandError`.
+    fn from(error: SettingsPatchError) -> Self {
+        match error {
+            SettingsPatchError::Settings(err) => Self::from(err),
+            SettingsPatchError::ProviderInstanceNotFound(instance_id) => Self::host_with_message(
+                CommandFailureCode::ProviderInstanceNotFound,
+                stage::PROVIDER,
+                "更新 Provider 设置失败",
+                format!("找不到 Provider 实例：{instance_id}"),
+            ),
+            SettingsPatchError::ProxyApplyFailed => Self::host(
+                CommandFailureCode::InvalidSettings,
+                stage::HOST,
+                "应用全局出站代理配置失败",
+            ),
+        }
+    }
+}
+
+impl From<TerminalAuthPrepError> for HostCommandError {
+    /// Converts an ACP terminal-auth preparation failure into a structured `HostCommandError`.
+    fn from(error: TerminalAuthPrepError) -> Self {
+        match error {
+            TerminalAuthPrepError::InstanceNotFound(id) => Self::host_with_message(
+                CommandFailureCode::ProviderInstanceNotFound,
+                stage::PROVIDER,
+                "Target ACP instance not found",
+                format!("Provider instance not found: {id}"),
+            ),
+            TerminalAuthPrepError::NotAcpInstance(id) => Self::host_with_message(
+                CommandFailureCode::AcpAuthMethodUnsupported,
+                stage::PROVIDER,
+                "Terminal authentication is only supported for generic ACP instances",
+                format!("Instance {id} is not a generic ACP instance"),
+            ),
+            TerminalAuthPrepError::CliUnavailable(reason) => Self::host_with_message(
+                CommandFailureCode::ProviderAuthFailed,
+                stage::PROVIDER,
+                "ACP CLI is currently unavailable",
+                reason,
+            ),
+            TerminalAuthPrepError::MethodNotFound {
+                instance_id,
+                method_id,
+            } => Self::host_with_message(
+                CommandFailureCode::AcpAuthMethodUnsupported,
+                stage::PROVIDER,
+                "ACP terminal authentication method not found",
+                format!(
+                    "Instance {instance_id} does not declare terminal auth method: {method_id}"
+                ),
+            ),
+            TerminalAuthPrepError::InvalidCommandChars {
+                instance_id,
+                method_id,
+            } => Self::host_with_message(
+                CommandFailureCode::AcpAuthMethodUnsupported,
+                stage::PROVIDER,
+                "ACP terminal authentication command contains invalid characters",
+                format!(
+                    "Terminal auth method {method_id} on instance {instance_id} contains invalid control or shell metacharacters"
+                ),
+            ),
+        }
+    }
+}
+
+/// Runs a blocking closure on Tokio's blocking pool with unified join-error -> `HostCommandError` mapping.
+pub(crate) async fn run_blocking_command<T, F>(
+    code: CommandFailureCode,
+    log_stage: &'static str,
+    join_summary: &'static str,
+    task: F,
+) -> HostResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> HostResult<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|_| HostCommandError::host(code, log_stage, join_summary))?
+}
+
+/// Awaits one native OS file/folder dialog callback oneshot with unified `DialogFailed` error mapping.
+pub(crate) async fn await_dialog_selection<T>(
+    rx: tokio::sync::oneshot::Receiver<T>,
+    log_stage: &'static str,
+    error_summary: &'static str,
+) -> HostResult<T> {
+    rx.await.map_err(|_| {
+        HostCommandError::host(CommandFailureCode::DialogFailed, log_stage, error_summary)
+    })
 }
 
 impl From<DiagnosticBundleError> for HostCommandError {

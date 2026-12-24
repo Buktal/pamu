@@ -28,7 +28,7 @@ inputs:
     default: ""
 outputs:
   xtask-bin:
-    description: Path to the built xtask binary (with smoke-db seeding enabled) reused by downstream smoke steps.
+    description: Path to the built xtask binary reused by downstream smoke steps.
     value: ${{ steps.collect.outputs.xtask_bin }}
 runs:
   using: composite
@@ -81,7 +81,7 @@ runs:
           xtask_bin="$PREBUILT_XTASK_BIN"
           test -x "$xtask_bin"
         else
-          cargo build --locked --package xtask
+          cargo build --locked --package xtask --no-default-features
           xtask_bin="${PWD}/target/debug/xtask${ext}"
         fi
         "$xtask_bin" collect-desktop-package "$RUST_TARGET" "$BUNDLE_FORMATS"

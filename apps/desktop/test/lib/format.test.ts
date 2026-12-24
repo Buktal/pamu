@@ -3,11 +3,11 @@
  * `formatByteSize`, `utf8ByteLength`, `extractPathBasename`, and `isModKeyPressed`.
  */
 import { describe, expect, test } from "bun:test";
+import { createCopyFeedbackController } from "@/lib/clipboard";
 import { extractPathBasename } from "@/lib/executionRoot";
 import { formatByteSize, formatRelativeTime } from "@/lib/format";
 import { fuzzyFilter, fuzzyFilterWithHighlights } from "@/lib/fuzzyFilter";
 import { isModKeyPressed } from "@/lib/shortcuts";
-import { createCopyFeedbackController } from "@/lib/useCopyFeedback";
 import { utf8ByteLength } from "@/lib/utils";
 
 describe("formatByteSize", () => {

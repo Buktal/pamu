@@ -38,7 +38,7 @@ async fn read_bounded_body(
         .map_err(|err| match err {
             BoundedHttpError::TooLarge { max_bytes, .. } => HttpError {
                 status: Some(status),
-                message: format!("OpenCode 响应体超过 {max_bytes} 字节上限"),
+                message: format!("OpenCode response body exceeded {max_bytes}-byte limit"),
             },
             BoundedHttpError::Stream(stream_err) => HttpError {
                 status: None,
@@ -85,20 +85,20 @@ impl ProbeError {
     /// Builds a deterministic OpenCode 1.x upgrade error with a structured diagnostic item.
     pub(crate) fn legacy_v1(detected_version: &str, is_remote: bool) -> Self {
         let target = if is_remote {
-            "远端 OpenCode 服务"
+            "remote OpenCode server"
         } else {
-            "本机 OpenCode CLI"
+            "local OpenCode CLI"
         };
         let message = format!(
-            "检测到 {target} 为不受支持的 OpenCode 1.x（{detected_version}），请升级至 OpenCode 2.x（可在终端运行 `opencode upgrade` 或通过官方渠道更新）"
+            "Detected unsupported OpenCode 1.x ({detected_version}) on {target}; upgrade to OpenCode 2.x (run `opencode upgrade` or update via the official installer)"
         );
         let detail = if is_remote {
             format!(
-                "远端服务版本 {detected_version} 属于 1.x 协议代际，Pamu 仅支持 OpenCode 2.x 原生 HTTP/SSE 协议。"
+                "Remote server version {detected_version} uses the 1.x protocol; Pamu requires OpenCode 2.x native HTTP/SSE."
             )
         } else {
             format!(
-                "当前可执行文件版本 {detected_version} 属于 1.x 协议代际，Pamu 仅支持 OpenCode 2.x。"
+                "Executable version {detected_version} uses the 1.x protocol; Pamu requires OpenCode 2.x."
             )
         };
         Self {
@@ -256,7 +256,7 @@ impl Endpoint {
         if status == StatusCode::UNAUTHORIZED {
             return Err(HttpError {
                 status: Some(401),
-                message: "OpenCode 服务拒绝了认证密码，请检查服务密码配置".into(),
+                message: "OpenCode server rejected the authentication password; check the server password setting".into(),
             });
         }
         if !status.is_success() {
@@ -266,8 +266,8 @@ impl Endpoint {
             let body_text = String::from_utf8_lossy(&body_bytes);
             let detail = extract_error_body_message(&body_text, &self.secret_values);
             let message = match detail {
-                Some(text) => format!("OpenCode 返回 HTTP {}：{text}", status.as_u16()),
-                None => format!("OpenCode 返回 HTTP {}", status.as_u16()),
+                Some(text) => format!("OpenCode returned HTTP {}: {text}", status.as_u16()),
+                None => format!("OpenCode returned HTTP {}", status.as_u16()),
             };
             return Err(HttpError {
                 status: Some(status.as_u16()),
@@ -283,7 +283,7 @@ impl Endpoint {
         }
         serde_json::from_slice(&bytes).map_err(|_| HttpError {
             status: Some(status.as_u16()),
-            message: "OpenCode 返回了无法解析的 JSON 响应".into(),
+            message: "OpenCode returned an unparseable JSON response".into(),
         })
     }
 
@@ -300,7 +300,7 @@ impl Endpoint {
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
             return Err(ProbeError::message(
-                "OpenCode 服务拒绝了认证密码，请检查服务密码配置",
+                "OpenCode server rejected the authentication password; check the server password setting",
             ));
         }
 
@@ -314,7 +314,7 @@ impl Endpoint {
             }
         } else if status.is_server_error() {
             return Err(ProbeError::message(format!(
-                "OpenCode 服务返回 HTTP {}",
+                "OpenCode server returned HTTP {}",
                 status.as_u16()
             )));
         }
@@ -327,12 +327,12 @@ impl Endpoint {
 
         if !status.is_success() {
             return Err(ProbeError::message(format!(
-                "OpenCode 服务返回 HTTP {}",
+                "OpenCode server returned HTTP {}",
                 status.as_u16()
             )));
         }
         Err(ProbeError::message(
-            "目标服务不是受支持的 OpenCode 2.x 服务",
+            "Target server is not a supported OpenCode 2.x server",
         ))
     }
 
@@ -386,15 +386,15 @@ impl Endpoint {
                 .send(),
         )
         .await
-        .map_err(|_| "OpenCode 事件订阅超时".to_string())?
+        .map_err(|_| "OpenCode event stream subscription timed out".to_string())?
         .map_err(|error| describe_transport_error(&error))?;
 
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
-            return Err("OpenCode 服务拒绝了认证密码，请检查服务密码配置".into());
+            return Err("OpenCode server rejected the authentication password; check the server password setting".into());
         }
         if !status.is_success() {
-            return Err(format!("OpenCode 返回 HTTP {}", status.as_u16()));
+            return Err(format!("OpenCode returned HTTP {}", status.as_u16()));
         }
         if !response
             .headers()
@@ -402,7 +402,7 @@ impl Endpoint {
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| value.to_ascii_lowercase().starts_with("text/event-stream"))
         {
-            return Err("OpenCode 未返回事件流".into());
+            return Err("OpenCode did not return an event stream".into());
         }
         Ok(Sse::new(response, self.secret_values.clone()))
     }
@@ -479,7 +479,7 @@ pub(crate) fn parse_remote_provider_auth(payload: &Value) -> ProviderAuthStatus 
 
 /// Validates and normalizes an external OpenCode server URL (credential-, query-, and fragment-free HTTP/HTTPS).
 pub(crate) fn parse_server_url(raw: &str) -> Result<Url, String> {
-    let url = Url::parse(raw.trim()).map_err(|_| "服务地址格式无效".to_string())?;
+    let url = Url::parse(raw.trim()).map_err(|_| "Invalid server URL format".to_string())?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -487,7 +487,10 @@ pub(crate) fn parse_server_url(raw: &str) -> Result<Url, String> {
         || url.fragment().is_some()
         || url.host_str().is_none()
     {
-        return Err("服务地址仅支持不含凭据与参数的 HTTP/HTTPS 地址".into());
+        return Err(
+            "Server URL must be an HTTP/HTTPS URL without credentials, query parameters, or fragments"
+                .into(),
+        );
     }
     Ok(url)
 }
@@ -525,7 +528,7 @@ pub(crate) fn validate_v2_semver(version: &str, is_remote: bool) -> Result<Strin
         Some((major, _, _)) if major >= 2 => Ok(trimmed.to_string()),
         Some(_) => Err(ProbeError::legacy_v1(trimmed, is_remote)),
         None => Err(ProbeError::message(format!(
-            "无法识别 OpenCode 版本：{trimmed}"
+            "Unrecognized OpenCode version: {trimmed}"
         ))),
     }
 }
@@ -617,10 +620,10 @@ pub(crate) fn extract_error_body_message(body: &str, secret_values: &[String]) -
 /// Produces a URL- and credential-free transport failure message from a `reqwest::Error`.
 pub(crate) fn describe_transport_error(error: &reqwest::Error) -> String {
     if error.is_timeout() {
-        return "连接 OpenCode 服务超时".into();
+        return "Timed out connecting to OpenCode server".into();
     }
     if error.is_connect() {
-        return "无法连接到 OpenCode 服务".into();
+        return "Could not connect to OpenCode server".into();
     }
-    "OpenCode 网络请求失败".into()
+    "OpenCode network request failed".into()
 }

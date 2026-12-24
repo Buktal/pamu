@@ -61,7 +61,7 @@ export function MissingWorktreeBanner({
               data-testid="rebuild-worktree-button"
               disabled={rebuilding}
               onClick={onRebuild}
-              className="gap-1.5 border-warning bg-card text-foreground"
+              className="gap-1.5"
             >
               {rebuilding ? <Spinner /> : <RotateCcw />}
               <span>

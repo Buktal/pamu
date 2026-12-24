@@ -42,12 +42,14 @@ pub(super) enum DeferredReceiveAction {
         thread_id: Uuid,
         turn_id: Uuid,
         update: SubagentLifecycleUpdate,
+        known_secrets: Vec<String>,
         now_ms: i64,
     },
     UpsertDetachedSubagentDelta {
         thread_id: Uuid,
         turn_id: Uuid,
         delta: SubagentItemDelta,
+        known_secrets: Vec<String>,
         now_ms: i64,
     },
 }
@@ -201,6 +203,13 @@ impl State {
         self.enqueue_persist_live_turn(thread_id);
     }
 
+    /// Returns active secret values attached to `thread_id`'s live provider connection.
+    pub(in crate::runtime) fn active_secret_values(&self, thread_id: Uuid) -> &[String] {
+        self.connections
+            .get(&thread_id)
+            .map_or(&[], |conn| conn.active_secret_values.as_slice())
+    }
+
     /// Sanitizes, records, logs, and broadcasts one non-fatal `ProviderNotice` emitted by an adapter or runtime guard.
     pub(in crate::runtime) fn receive_provider_notice(
         &mut self,
@@ -208,12 +217,7 @@ impl State {
         turn_id: Option<Uuid>,
         notice: ProviderNotice,
     ) {
-        let known_secrets = self
-            .connections
-            .get(&thread_id)
-            .map(|conn| conn.active_secret_values.as_slice())
-            .unwrap_or(&[]);
-        let sanitized = sanitize_provider_notice(notice, known_secrets);
+        let sanitized = sanitize_provider_notice(notice, self.active_secret_values(thread_id));
         log::warn!(
             "Provider emitted diagnostic notice on thread {thread_id} (turn={turn_id:?}): {sanitized:?}"
         );
@@ -519,12 +523,15 @@ impl State {
                 exit_code,
                 error,
             } if turn_id == turn.id => {
-                let completed = self.live_turns.get_mut(&thread_id).and_then(|live| {
+                let secrets = self
+                    .connections
+                    .get(&thread_id)
+                    .map_or(&[][..], |conn| conn.active_secret_values.as_slice());
+                if let Some(item) = self.live_turns.get_mut(&thread_id).and_then(|live| {
                     live.complete_tool_call(
-                        &call_id, status, output, result, exit_code, error, now_ms,
+                        &call_id, status, output, result, exit_code, error, secrets, now_ms,
                     )
-                });
-                if let Some(item) = completed {
+                }) {
                     self.upsert_turn_item_and_persist(thread_id, turn_id, item);
                 }
             }
@@ -632,17 +639,12 @@ impl State {
         let error_id = (status == TurnStatus::Failed).then(|| {
             diagnostics::failure(diagnostics::stage::PROVIDER, DEFAULT_TURN_FAILURE_SUMMARY)
         })?;
-        let known_secrets: Vec<String> = self
-            .connections
-            .get(&thread_id)
-            .map(|conn| conn.active_secret_values.clone())
-            .unwrap_or_default();
         let detail = build_failure_detail_with_secrets(
             provider_failure,
             error.as_deref(),
             DEFAULT_TURN_FAILURE_SUMMARY,
             error_id,
-            &known_secrets,
+            self.active_secret_values(thread_id),
         );
         *error = Some(diagnostics::numbered_message(&detail.summary, error_id));
         Some(detail)

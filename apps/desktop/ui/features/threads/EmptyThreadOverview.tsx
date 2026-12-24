@@ -1,15 +1,15 @@
 /**
- * Displays persisted workspace, provider, CLI path, and native session bindings when a thread has no turns yet.
+ * Calm welcome state shown when a thread has no turns yet: a short heading plus one pill naming the
+ * execution root and the bound provider.
  */
 
 import type { Thread } from "@pamu/contracts";
-import { cn } from "cn";
-import { FolderGit2, FolderOpen, Link2, Terminal } from "lucide-react";
-import type { ReactNode } from "react";
+import { FolderGit2, FolderOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
+  truncatePathMiddle,
 } from "@/lib/executionRoot";
 
 interface EmptyThreadOverviewProps {
@@ -17,7 +17,7 @@ interface EmptyThreadOverviewProps {
   providerLabel: string;
 }
 
-// Renders the calm binding summary card shown inside newly created threads before the first turn.
+// Renders a centered welcome with the execution root and provider for a newly created thread.
 export function EmptyThreadOverview({
   thread,
   providerLabel,
@@ -25,11 +25,13 @@ export function EmptyThreadOverview({
   const { t } = useTranslation();
   const hasWorktree = normalizeWorktreePath(thread.worktreePath) !== null;
   const executionPath = resolveThreadExecutionPath(thread);
+  const FolderIcon = hasWorktree ? FolderGit2 : FolderOpen;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
-      <div className="flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-border bg-panel p-5">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-foreground">
+      <div className="flex w-full max-w-xl min-w-0 flex-col items-center gap-4">
+        <div className="flex flex-col items-center gap-1.5 text-center">
+          <h2 className="text-xl font-semibold text-foreground">
             {t("thread.bindingHeading")}
           </h2>
           <p className="text-sm text-muted-foreground">
@@ -37,70 +39,25 @@ export function EmptyThreadOverview({
           </p>
         </div>
 
-        <div className="grid gap-3 rounded-xl border border-border-subtle bg-card p-4 text-sm">
-          <BindingRow
-            icon={
-              hasWorktree ? (
-                <FolderGit2 className="size-3.5 text-muted-foreground" />
-              ) : (
-                <FolderOpen className="size-3.5 text-muted-foreground" />
-              )
-            }
-            label={
-              hasWorktree
-                ? t("worktreeFlow.popoverPathLabel")
-                : t("thread.workspaceLabel")
-            }
-            value={executionPath}
-            mono
-          />
-          <BindingRow
-            icon={<Terminal className="size-3.5 text-muted-foreground" />}
-            label={t("thread.providerLabel")}
-            value={providerLabel}
-          />
-          <BindingRow
-            icon={<Terminal className="size-3.5 text-muted-foreground" />}
-            label={t("thread.executableLabel")}
-            value={thread.provider.executablePath ?? t("thread.executableAuto")}
-            mono={thread.provider.executablePath !== null}
-          />
-          <BindingRow
-            icon={<Link2 className="size-3.5 text-muted-foreground" />}
-            label={t("thread.nativeSessionLabel")}
-            value={thread.nativeSession ?? t("thread.nativeSessionPending")}
-            mono={thread.nativeSession !== null}
-          />
+        <div
+          data-testid="empty-thread-binding-pill"
+          className="flex max-w-full min-w-0 items-center gap-2 rounded-full border border-border-subtle bg-surface px-3.5 py-1.5 text-sm"
+        >
+          <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <span
+            title={executionPath}
+            className="min-w-0 max-w-full truncate text-foreground"
+          >
+            {truncatePathMiddle(executionPath, 44)}
+          </span>
+          <span aria-hidden="true" className="text-border">
+            ·
+          </span>
+          <span className="shrink-0 font-medium text-muted-foreground">
+            {providerLabel}
+          </span>
         </div>
       </div>
-    </div>
-  );
-}
-
-interface BindingRowProps {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  mono?: boolean;
-}
-
-// Displays a single key-value row in the empty thread binding summary card.
-function BindingRow({ icon, label, value, mono }: BindingRowProps) {
-  return (
-    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <span className="inline-flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground">
-        {icon}
-        <span>{label}</span>
-      </span>
-      <span
-        title={value}
-        className={cn(
-          "truncate text-sm text-card-foreground",
-          mono ? "font-mono" : "font-medium",
-        )}
-      >
-        {value}
-      </span>
     </div>
   );
 }

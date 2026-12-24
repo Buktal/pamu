@@ -6,10 +6,10 @@ import { cn } from "cn";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/Button";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@/components/Overlays";
 
 interface MarkdownCopyIconButtonProps {
   copied: boolean;
@@ -46,7 +46,7 @@ export function MarkdownCopyIconButton({
           <Copy className="size-3.5" />
         )}
       </TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
+      <AppTooltipContent side="top">{label}</AppTooltipContent>
     </Tooltip>
   );
 }

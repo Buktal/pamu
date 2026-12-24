@@ -20,12 +20,12 @@ import {
   CollapsibleTrigger,
   SmoothCollapsibleContent,
 } from "@/components/motion";
-import { StatusBadge } from "@/components/StatusBadge";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@/components/Overlays";
+import { StatusBadge } from "@/components/StatusBadge";
 import { CheckpointDiffDialog } from "./CheckpointDiffDialog";
 import {
   type CheckpointRestoreContext,
@@ -118,11 +118,11 @@ function CheckpointFileRowActions({
               <span className="inline-flex shrink-0">{reviewButton}</span>
             }
           />
-          <TooltipContent side="top">
+          <AppTooltipContent side="top">
             <span className="text-sm">
               {t("checkpoints.reviewPrunedTooltip")}
             </span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       ) : (
         reviewButton
@@ -241,9 +241,9 @@ function CheckpointRestoreAction({
         }
       />
       {tooltipText && (
-        <TooltipContent side="top">
+        <AppTooltipContent side="top">
           <span className="text-sm">{tooltipText}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       )}
     </Tooltip>
   );

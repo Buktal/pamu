@@ -8,14 +8,14 @@ import { ChevronDown, GitBranch } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import { AppPopoverContent } from "@/components/Overlays";
+import {
+  AppPopoverContent,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   countUniqueChangedFiles,
   isGitWorkflowAvailable,
@@ -123,9 +123,9 @@ export function GitBranchSwitcher({
               </span>
             }
           />
-          <TooltipContent side="bottom">
+          <AppTooltipContent side="bottom">
             <span className="text-sm">{t("git.writeLeaseBlockedTooltip")}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       ) : (
         <PopoverTrigger render={triggerButton}>

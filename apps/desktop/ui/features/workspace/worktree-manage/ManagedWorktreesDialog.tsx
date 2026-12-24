@@ -1,8 +1,8 @@
 /**
  * Shell-level Managed Worktrees dialog.
- * Opens from the sidebar workspace overflow menu or the `"pamu:open-manage-worktrees"` custom event,
+ * Opens from the sidebar workspace overflow menu or `useWorkbenchSyncStore.pendingOpenManageWorktrees`,
  * reconciles live managed worktree state from the host, and coordinates thread navigation,
- * `"pamu:start-thread-in-worktree"` handoff, stale-record pruning, and safe removal confirmation.
+ * `useWorkbenchSyncStore.requestStartThreadInWorktree` handoff, stale-record pruning, and safe removal confirmation.
  */
 
 import type {
@@ -11,7 +11,6 @@ import type {
   ManagedWorktreeThreadRef,
 } from "@pamu/contracts";
 import { AlertTriangle, FolderGit2, RefreshCw } from "lucide-react";
-import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
@@ -32,7 +31,6 @@ import {
 import { RemoveWorktreeConfirmDialog } from "./RemoveWorktreeConfirmDialog";
 import { useManagedWorktreesNavigationHandlers } from "./useManagedWorktreesNavigation";
 import { WorktreeManageRow } from "./WorktreeManageRow";
-import { subscribeOpenManageWorktrees } from "./worktreeManageModel";
 
 export interface ManagedWorktreesDialogBodyProps {
   workspaceName: string;
@@ -202,12 +200,6 @@ export function ManagedWorktreesDialog() {
       dialog.workspaceId,
       dialog.closeDialog,
     );
-
-  useEffect(() => {
-    return subscribeOpenManageWorktrees((targetWorkspaceId) => {
-      void dialog.openDialog(targetWorkspaceId);
-    });
-  }, [dialog.openDialog]);
 
   const workspace =
     workspaces.find((item) => item.id === dialog.workspaceId) ?? null;

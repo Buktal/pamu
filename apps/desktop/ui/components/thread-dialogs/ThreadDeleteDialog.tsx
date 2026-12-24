@@ -18,9 +18,9 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { AppCheckbox } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
@@ -178,7 +178,7 @@ function ExclusiveWorktreeNotices({
               ? "delete-thread-worktree-force-warning"
               : "delete-thread-worktree-dirty-warning"
           }
-          className="flex flex-col gap-1 rounded-lg border border-warning bg-background px-2.5 py-2 text-xs text-foreground"
+          className="flex flex-col gap-1 rounded-lg border border-warning/30 bg-background px-2.5 py-2 text-xs text-foreground"
         >
           {dirty?.isDirty && (
             <p>
@@ -254,12 +254,12 @@ function ExclusiveWorktreeDeleteSection({
       className={cn(
         "flex flex-col gap-2.5 rounded-xl border px-3 py-2.5",
         warnTone
-          ? "border-warning bg-warning-surface text-warning-surface-foreground"
+          ? "border-warning/30 bg-warning-surface text-warning-surface-foreground"
           : "border-border-subtle bg-card text-card-foreground",
       )}
     >
       <div className="flex items-start gap-2.5">
-        <Checkbox
+        <AppCheckbox
           id={checkboxId}
           data-testid="delete-thread-worktree-checkbox"
           checked={!state.disabled && checked}

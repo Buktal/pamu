@@ -9,10 +9,9 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 
-use crate::cli::CollectDesktopPackageCliArgs;
+use crate::{cli::CollectDesktopPackageCliArgs, tauri_config::TauriConfig};
 
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 const SUPPORTED_FORMATS: [&str; 4] = ["appimage", "deb", "dmg", "nsis"];
@@ -57,6 +56,11 @@ impl BundleFormat {
             Self::Nsis => ".exe",
         }
     }
+
+    /// Returns true when `--release-stage` requires an updater `.sig` sidecar beside this format.
+    pub fn requires_release_sig(self) -> bool {
+        matches!(self, Self::AppImage)
+    }
 }
 
 /// Metadata recorded for a single collected installer artifact.
@@ -91,6 +95,23 @@ pub struct CollectPackageOptions<'a> {
     pub cargo_target_dir: &'a Path,
     pub tauri_config_path: &'a Path,
     pub destination: &'a Path,
+    pub release_stage: bool,
+}
+
+/// Clears and recreates `dir`, refusing unsafe root or empty-name paths.
+pub(crate) fn reset_dir(dir: &Path) -> Result<(), String> {
+    if dir.file_name().is_none() {
+        return Err(format!(
+            "Refusing to clear unsafe directory path {}",
+            dir.display()
+        ));
+    }
+    if dir.exists() {
+        fs::remove_dir_all(dir)
+            .map_err(|err| format!("Failed to clear stale directory {}: {err}", dir.display()))?;
+    }
+    fs::create_dir_all(dir)
+        .map_err(|err| format!("Failed to create directory {}: {err}", dir.display()))
 }
 
 /// Computes the lowercase hex SHA-256 digest for `file_path` via fixed-buffer streaming.
@@ -135,15 +156,6 @@ pub fn parse_bundle_formats(raw_formats: &str) -> Result<Vec<BundleFormat>, Stri
         parsed.push(format);
     }
     Ok(parsed)
-}
-
-/// Reads a required string field from a parsed `tauri.conf.json` object.
-fn required_json_string(config: &JsonValue, key: &str) -> Result<String, String> {
-    config
-        .get(key)
-        .and_then(JsonValue::as_str)
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| format!("Missing string field \"{key}\" in tauri.conf.json"))
 }
 
 /// Locates and hashes the single installer matching `format` inside `cargo_target_dir`.
@@ -198,25 +210,14 @@ fn collect_format_artifact(
     ))
 }
 
-/// Collects installers matching `opts`, copies them to `opts.destination`, and writes `SHA256SUMS` and `build.json`.
+/// Collects installers matching `opts`, copies them to `opts.destination`, and writes `SHA256SUMS` (plus `build.json` outside `--release-stage`).
 pub fn collect_desktop_package(
     opts: &CollectPackageOptions<'_>,
 ) -> Result<PackageMetadata, String> {
     if opts.target.is_empty() || opts.formats.is_empty() || opts.revision.is_empty() {
         return Err("Expected a Rust target, bundle format(s), and GITHUB_SHA".to_string());
     }
-    let config_raw = fs::read_to_string(opts.tauri_config_path).map_err(|err| {
-        format!(
-            "Failed to read Tauri config {}: {err}",
-            opts.tauri_config_path.display()
-        )
-    })?;
-    let config: JsonValue = serde_json::from_str(&config_raw).map_err(|err| {
-        format!(
-            "Failed to parse Tauri config {}: {err}",
-            opts.tauri_config_path.display()
-        )
-    })?;
+    let config = TauriConfig::load(opts.tauri_config_path)?;
 
     let mut collected = Vec::with_capacity(opts.formats.len());
     for &format in opts.formats {
@@ -227,26 +228,7 @@ pub fn collect_desktop_package(
         )?);
     }
 
-    if opts.destination.file_name().is_none() {
-        return Err(format!(
-            "Refusing to clear unsafe destination path {}",
-            opts.destination.display()
-        ));
-    }
-    if opts.destination.exists() {
-        fs::remove_dir_all(opts.destination).map_err(|err| {
-            format!(
-                "Failed to clear stale destination {}: {err}",
-                opts.destination.display()
-            )
-        })?;
-    }
-    fs::create_dir_all(opts.destination).map_err(|err| {
-        format!(
-            "Failed to create destination {}: {err}",
-            opts.destination.display()
-        )
-    })?;
+    reset_dir(opts.destination)?;
     for (item, source) in &collected {
         let dest = opts.destination.join(&item.artifact);
         fs::copy(source, &dest).map_err(|err| {
@@ -256,6 +238,25 @@ pub fn collect_desktop_package(
                 dest.display()
             )
         })?;
+        if opts.release_stage
+            && BundleFormat::parse(&item.format).is_some_and(BundleFormat::requires_release_sig)
+        {
+            let sig_source = PathBuf::from(format!("{}.sig", source.display()));
+            if !sig_source.is_file() {
+                return Err(format!(
+                    "Missing Ed25519 signature file for release artifact: {}",
+                    sig_source.display()
+                ));
+            }
+            let sig_dest = opts.destination.join(format!("{}.sig", item.artifact));
+            fs::copy(&sig_source, &sig_dest).map_err(|err| {
+                format!(
+                    "Failed to copy {} to {}: {err}",
+                    sig_source.display(),
+                    sig_dest.display()
+                )
+            })?;
+        }
     }
 
     let checksum_lines = collected
@@ -272,9 +273,9 @@ pub fn collect_desktop_package(
     let artifacts: Vec<CollectedArtifact> = collected.into_iter().map(|(item, _)| item).collect();
     let primary = &artifacts[0];
     let metadata = PackageMetadata {
-        product: required_json_string(&config, "productName")?,
-        identifier: required_json_string(&config, "identifier")?,
-        version: required_json_string(&config, "version")?,
+        product: config.required_product_name()?.to_string(),
+        identifier: config.required_identifier()?.to_string(),
+        version: config.required_version()?.to_string(),
         revision: opts.revision.to_string(),
         target: opts.target.to_string(),
         artifact: primary.artifact.clone(),
@@ -282,10 +283,12 @@ pub fn collect_desktop_package(
         sha256: primary.sha256.clone(),
         artifacts,
     };
-    let json = serde_json::to_string_pretty(&metadata)
-        .map_err(|err| format!("Failed to serialize build.json: {err}"))?;
-    fs::write(opts.destination.join("build.json"), format!("{json}\n"))
-        .map_err(|err| format!("Failed to write build.json: {err}"))?;
+    if !opts.release_stage {
+        let json = serde_json::to_string_pretty(&metadata)
+            .map_err(|err| format!("Failed to serialize build.json: {err}"))?;
+        fs::write(opts.destination.join("build.json"), format!("{json}\n"))
+            .map_err(|err| format!("Failed to write build.json: {err}"))?;
+    }
     Ok(metadata)
 }
 
@@ -314,6 +317,7 @@ pub fn run_collect_desktop_package(flags: &CollectDesktopPackageCliArgs) -> Resu
         cargo_target_dir: &cargo_target_dir,
         tauri_config_path: &flags.tauri_config,
         destination: &flags.destination,
+        release_stage: flags.release_stage,
     })?;
     Ok(())
 }

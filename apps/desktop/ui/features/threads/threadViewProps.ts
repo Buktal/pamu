@@ -27,7 +27,7 @@ export interface ComposerExtensionsRenderParams {
   workspaceId: string | null;
   worktreePath: string | null;
   providerInstanceId: string;
-  providerDriver: string;
+  externalMcpSupported: boolean;
   disabled: boolean;
 }
 
@@ -134,60 +134,7 @@ export function buildThreadActionsParams(params: {
   };
 }
 
-// Builds callback handlers for `ThreadComposerAreaProps` without bloating the main prop assembler.
-function buildThreadComposerCallbacks(
-  params: BuildThreadComposerPropsInput,
-): Pick<
-  ThreadComposerAreaProps,
-  | "onRestoreArchived"
-  | "onRebuildWorktree"
-  | "onOpenProviderSettings"
-  | "onPermissionModeChange"
-  | "onExecutionSettingsChange"
-  | "onDraftChange"
-  | "onDismissDraftTruncated"
-  | "onDismissDraftError"
-  | "onFlushDraft"
-  | "onDismissSendError"
-  | "onInterrupt"
-  | "onSend"
-  | "onCompact"
-  | "onCancelCompaction"
-  | "onRetryTurn"
-  | "onOpenFullUsageStats"
-> {
-  const { actions, providerSwitch, session } = params;
-  return {
-    onRestoreArchived: () => void actions.handleRestoreArchived(),
-    onRebuildWorktree: () => void params.onRebuildWorktree(),
-    onOpenProviderSettings: () =>
-      params.onOpenProviderSettings(providerSwitch.effectiveInstanceId),
-    onPermissionModeChange: (mode) =>
-      void actions.handleChangePermissionMode(mode),
-    onExecutionSettingsChange: (next) => {
-      if (!providerSwitch.handleExecutionSettingsOverride(next)) {
-        void actions.handleChangeExecutionSettings(next);
-      }
-    },
-    onDraftChange: (change) =>
-      session.applyDraftChange(change, actions.submitGuard.onDraftChanged),
-    onDismissDraftTruncated: session.dismissDraftTruncated,
-    onDismissDraftError: session.dismissDraftError,
-    onFlushDraft: session.flushDraft,
-    onDismissSendError: session.dismissSendError,
-    onInterrupt: () => void actions.handleInterrupt(),
-    onSend: () =>
-      void providerSwitch.runWithCommittedSwitch(actions.handleSend),
-    onCompact: () => void actions.handleCompact(),
-    onCancelCompaction: () => void actions.handleCancelCompaction(),
-    onRetryTurn: (turnId, prompt) =>
-      void actions.handleRetryTurn(turnId, prompt),
-    onOpenFullUsageStats: () =>
-      useNavigationStore.getState().openUsageSettings("app-usage"),
-  };
-}
-
-// Assembles `ThreadComposerAreaProps` from resolved thread projection, session, switch, and action bindings.
+// Assembles grouped `ThreadComposerAreaProps` slices from resolved thread projection, session, switch, and action bindings.
 export function buildThreadComposerProps(
   params: BuildThreadComposerPropsInput,
 ): ThreadComposerAreaProps {
@@ -195,44 +142,82 @@ export function buildThreadComposerProps(
   const { projectedThread, turns, pendingRequests } = summary;
   return {
     thread: projectedThread,
-    workspacePath: summary.resolvedExecutionPath,
-    workspaceId: summary.threadWorkspaceId,
-    worktreePath: summary.threadWorktreePath,
-    providerLabel: providerSwitch.effectiveProviderLabel,
-    providerCapabilities: params.resolvedCapabilities,
-    providerSwitch,
-    sourceProviderLabel: summary.providerLabel,
+    workspace: {
+      path: summary.resolvedExecutionPath,
+      id: summary.threadWorkspaceId,
+      worktreePath: summary.threadWorktreePath,
+      missing: summary.workspaceMissing,
+    },
+    provider: {
+      label: providerSwitch.effectiveProviderLabel,
+      sourceLabel: summary.providerLabel,
+      capabilities: params.resolvedCapabilities,
+      switchBinding: providerSwitch,
+      onOpenSettings: () =>
+        params.onOpenProviderSettings(providerSwitch.effectiveInstanceId),
+    },
     activity: actions.activity,
-    isRestoringArchive: actions.isRestoringArchive,
-    isRebuildingWorktree: params.isRebuildingWorktree,
-    canRebuildWorktree: summary.canRebuildWorktree,
-    exitSettling: params.exitSettling,
-    isSubmitting:
-      actions.isSubmitting || Boolean(providerSwitch.draft?.committing),
-    permissionModeUpdating: actions.isUpdatingPermissionMode,
-    executionSettingsUpdating: actions.isUpdatingExecutionSettings,
-    draft: session.editingQueuedSession
-      ? session.editingQueuedSession.draftText
-      : session.draft,
-    richDraft: session.editingQueuedSession
-      ? session.editingQueuedSession.draftRichDraft
-      : session.richDraft,
-    draftTruncated: session.draftTruncated,
-    draftError: session.draftError,
-    sendError: session.sendError,
-    attachments: session.attachments,
-    canRestoreArchived: params.canRestoreArchived,
-    composerEditorRef: params.composerEditorRef,
-    hasCompletedTurns: summary.hasCompletedTurns,
-    compactionState: summary.compactionState,
-    compactionBusy: actions.isCompacting || actions.isCancellingCompaction,
-    latestTurn: turns[turns.length - 1] ?? null,
-    promptHistory: params.promptHistory,
+    draftState: {
+      draft: session.editingQueuedSession
+        ? session.editingQueuedSession.draftText
+        : session.draft,
+      richDraft: session.editingQueuedSession
+        ? session.editingQueuedSession.draftRichDraft
+        : session.richDraft,
+      truncated: session.draftTruncated,
+      error: session.draftError,
+      sendError: session.sendError,
+      attachments: session.attachments,
+      editorRef: params.composerEditorRef,
+      promptHistory: params.promptHistory,
+      onChange: (change) =>
+        session.applyDraftChange(change, actions.submitGuard.onDraftChanged),
+      onFlush: session.flushDraft,
+      onDismissTruncated: session.dismissDraftTruncated,
+      onDismissError: session.dismissDraftError,
+      onDismissSendError: session.dismissSendError,
+    },
+    execution: {
+      exitSettling: params.exitSettling,
+      isSubmitting:
+        actions.isSubmitting || Boolean(providerSwitch.draft?.committing),
+      permissionModeUpdating: actions.isUpdatingPermissionMode,
+      executionSettingsUpdating: actions.isUpdatingExecutionSettings,
+      hasCompletedTurns: summary.hasCompletedTurns,
+      latestTurn: turns[turns.length - 1] ?? null,
+      hasPendingInteraction: pendingRequests.length > 0,
+      hasPendingRecovery: params.hasPendingRecovery,
+      isConfirmingRecovery: actions.isConfirmingRecovery,
+      onPermissionModeChange: (mode) =>
+        void actions.handleChangePermissionMode(mode),
+      onExecutionSettingsChange: (next) => {
+        if (!providerSwitch.handleExecutionSettingsOverride(next)) {
+          void actions.handleChangeExecutionSettings(next);
+        }
+      },
+      onInterrupt: () => void actions.handleInterrupt(),
+      onSend: () =>
+        void providerSwitch.runWithCommittedSwitch(actions.handleSend),
+      onRetryTurn: (turnId, prompt) =>
+        void actions.handleRetryTurn(turnId, prompt),
+    },
+    lifecycle: {
+      canRestoreArchived: params.canRestoreArchived,
+      isRestoringArchive: actions.isRestoringArchive,
+      onRestoreArchived: () => void actions.handleRestoreArchived(),
+      canRebuildWorktree: summary.canRebuildWorktree,
+      isRebuildingWorktree: params.isRebuildingWorktree,
+      onRebuildWorktree: () => void params.onRebuildWorktree(),
+    },
+    compaction: {
+      state: summary.compactionState,
+      busy: actions.isCompacting || actions.isCancellingCompaction,
+      onCompact: () => void actions.handleCompact(),
+      onCancel: () => void actions.handleCancelCompaction(),
+      onOpenFullUsageStats: () =>
+        useNavigationStore.getState().openUsageSettings("app-usage"),
+    },
     followupQueue: params.followupQueue,
-    hasPendingInteraction: pendingRequests.length > 0,
-    workspaceMissing: summary.workspaceMissing,
-    hasPendingRecovery: params.hasPendingRecovery,
-    isConfirmingRecovery: actions.isConfirmingRecovery,
     extensionsControl: params.renderComposerExtensions?.({
       workspaceId: summary.threadWorkspaceId,
       worktreePath: summary.threadWorktreePath,
@@ -240,9 +225,8 @@ export function buildThreadComposerProps(
         ? providerSwitch.effectiveInstanceId
         : (projectedThread.provider.instanceId ??
           projectedThread.provider.provider),
-      providerDriver: providerSwitch.effectiveProviderSettings.provider,
+      externalMcpSupported: params.resolvedCapabilities.externalMcp,
       disabled: actions.activity.composerPlusDisabled,
     }),
-    ...buildThreadComposerCallbacks(params),
   };
 }

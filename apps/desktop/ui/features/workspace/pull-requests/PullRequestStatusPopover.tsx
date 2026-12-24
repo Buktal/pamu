@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
+import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
@@ -250,24 +251,15 @@ export function PullRequestStatusPopoverBody({
       />
 
       {pullRequest.mergeability === "conflicting" && (
-        <div
-          role="alert"
+        <StatusAlert
+          tone="warning"
+          density="compact"
           data-testid="pr-merge-conflict-alert"
-          className="flex items-start gap-2 rounded-lg border border-warning bg-warning-surface px-2.5 py-2 text-warning-surface-foreground"
-        >
-          <AlertTriangle
-            aria-hidden="true"
-            className="mt-0.5 size-3.5 shrink-0 text-warning"
-          />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-xs font-medium text-current">
-              {t("pullRequests.mergeConflictTitle")}
-            </span>
-            <span className="text-xs text-current">
-              {t("pullRequests.mergeConflictDescription")}
-            </span>
-          </div>
-        </div>
+          icon={<AlertTriangle />}
+          title={t("pullRequests.mergeConflictTitle")}
+          description={t("pullRequests.mergeConflictDescription")}
+          className="py-2"
+        />
       )}
 
       <Separator className="bg-border-subtle" />

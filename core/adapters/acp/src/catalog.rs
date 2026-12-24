@@ -2,17 +2,21 @@
 //! Reads models and thought levels from ACP v1 `SessionConfigOption` lists, translates
 //! `AvailableCommandsUpdate` notifications, and provides bounded on-demand catalog probing.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use agent_client_protocol::v1::{
     self,
     schema::{
         AuthMethodId, AuthenticateRequest, AvailableCommandInput, AvailableCommandsUpdate,
         SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-        SessionConfigSelectOption, SessionConfigSelectOptions, SessionNotification, SessionUpdate,
+        SessionConfigOptionValue, SessionConfigSelectOption, SessionConfigSelectOptions,
+        SessionModeState, SessionUpdate, SetSessionConfigOptionRequest,
     },
 };
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use pamu_adapter_support::models::merge_custom_models;
 use pamu_provider_api::{
@@ -32,9 +36,33 @@ const ACP_CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 /// Quiet window after `session/new` to collect immediate `available_commands_update` pushes.
 const ACP_CATALOG_SETTLE_WINDOW: Duration = Duration::from_millis(250);
 
+/// Per-model `session/set_config_option` RPC timeout while discovering model-specific thought levels.
+const PER_MODEL_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Maximum number of models switched individually to bound probe duration.
+const MAX_PROBED_MODELS: usize = 32;
+
+/// Reserve kept inside `total_timeout` so partial effort probes return before hard cutoff.
+const EFFORT_PROBE_DEADLINE_RESERVE: Duration = Duration::from_secs(3);
+
+/// Options controlling one disposable ACP catalog probe session.
+#[derive(Clone, Copy, Debug)]
+pub struct AcpCatalogProbeOptions {
+    pub total_timeout: Duration,
+    pub probe_per_model_efforts: bool,
+    pub error_label: &'static str,
+}
+
+/// Discovered ACP catalog (before `custom_models` merging) paired with advertised session mode IDs.
+#[derive(Clone, Debug, Default)]
+pub struct AcpCatalogProbeResult {
+    pub catalog: ProviderCatalog,
+    pub observed_modes: Vec<String>,
+}
+
 /// Parsed model and reasoning-effort configuration descriptors extracted from ACP `SessionConfigOption`s.
 #[derive(Clone, Debug, Default)]
-pub struct AcpConfigCatalog {
+pub(crate) struct AcpConfigCatalog {
     pub models: Vec<ModelInfo>,
     pub model_config_id: Option<SessionConfigId>,
     pub current_model_id: Option<String>,
@@ -74,7 +102,7 @@ fn is_thought_config_option(option: &SessionConfigOption) -> bool {
 }
 
 /// Extracts available models, effort levels, and config option IDs from ACP `SessionConfigOption`s.
-pub fn extract_catalog_from_config_options(
+pub(crate) fn extract_catalog_from_config_options(
     options: Option<&[SessionConfigOption]>,
     supports_vision: bool,
 ) -> AcpConfigCatalog {
@@ -157,7 +185,7 @@ pub fn extract_catalog_from_config_options(
 }
 
 /// Translates an ACP `AvailableCommandsUpdate` notification into Pamu native `SlashCommandInfo` items.
-pub fn extract_slash_commands(update: &AvailableCommandsUpdate) -> Vec<SlashCommandInfo> {
+pub(crate) fn extract_slash_commands(update: &AvailableCommandsUpdate) -> Vec<SlashCommandInfo> {
     update
         .available_commands
         .iter()
@@ -226,7 +254,7 @@ pub(crate) fn acp_custom_models(spec: &ProviderLaunchSpec) -> &[String] {
 }
 
 /// Collects immediate `available_commands_update` and `config_option_update` pushes within `settle_window`.
-pub async fn collect_settle_updates(
+pub(crate) async fn collect_settle_updates(
     active: &mut v1::ActiveSession<'_, agent_client_protocol::Agent>,
     supports_vision: bool,
     parsed: &mut AcpConfigCatalog,
@@ -243,91 +271,163 @@ pub async fn collect_settle_updates(
             break;
         };
         if let v1::SessionMessage::Message(dispatch) = message {
-            let _ = agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
-                .if_notification(async |notification: SessionNotification| {
-                    match notification.update {
-                        SessionUpdate::AvailableCommandsUpdate(upd) => {
-                            slash_commands = extract_slash_commands(&upd);
-                        }
-                        SessionUpdate::ConfigOptionUpdate(upd) => {
-                            let updated = extract_catalog_from_config_options(
-                                Some(&upd.config_options),
-                                supports_vision,
-                            );
-                            if !updated.models.is_empty() {
-                                *parsed = updated;
-                            }
-                        }
-                        _ => {}
+            match crate::session::decode_session_update_only(dispatch) {
+                Some(SessionUpdate::AvailableCommandsUpdate(upd)) => {
+                    slash_commands = extract_slash_commands(&upd);
+                }
+                Some(SessionUpdate::ConfigOptionUpdate(upd)) => {
+                    let updated = extract_catalog_from_config_options(
+                        Some(&upd.config_options),
+                        supports_vision,
+                    );
+                    if !updated.models.is_empty() {
+                        *parsed = updated;
                     }
-                    Ok(())
-                })
-                .await
-                .otherwise_ignore();
+                }
+                _ => {}
+            }
         }
     }
     slash_commands
 }
 
-/// Probes an ACP agent on demand by opening one temporary session, reading its `config_options`
-/// and any immediate `available_commands_update`, then cleanly terminating the subprocess.
-pub(crate) async fn run_list_catalog(
-    flavor: &dyn AcpFlavor,
-    workspace: PathBuf,
-    launch: ResolvedProviderLaunch,
-) -> Result<ProviderCatalog, ProviderError> {
-    let resolved = flavor.resolve_command(&launch)?;
-    let client = AcpEphemeralClient::new(
-        &resolved,
-        Some(&workspace),
-        ACP_CATALOG_PROBE_TIMEOUT,
-        &launch.runtime.secret_values,
-    );
+/// Extracts advertised ACP session mode IDs from a `session/new` response.
+fn collect_observed_modes(modes: Option<&SessionModeState>) -> Vec<String> {
+    modes
+        .map(|state| {
+            state
+                .available_modes
+                .iter()
+                .map(|mode| mode.id.to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
-    client
-        .run(
-            "ACP 模型目录查询失败",
-            "ACP 模型目录查询超时",
-            async |cx| {
-                let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(build_initialize_request())
-                        .block_task()
-                        .await
-                })
-                .await
-                .map_err(|_| agent_client_protocol::Error::internal_error())??;
-                let supports_vision = initialize.agent_capabilities.prompt_capabilities.image;
-                authenticate_if_configured(&cx, &launch.spec).await?;
-
-                let setup = timeout(HANDSHAKE, async {
-                    cx.build_session(&workspace)
-                        .block_task()
-                        .start_session()
-                        .await
-                })
-                .await
-                .map_err(|_| agent_client_protocol::Error::internal_error())??;
-
-                let mut parsed = extract_catalog_from_config_options(
-                    setup.response.config_options.as_deref(),
+/// Switches through each advertised model (up to `MAX_PROBED_MODELS`) within `deadline` to capture
+/// model-specific `thought_level` options, returning partial results rather than discarding the catalog.
+async fn probe_per_model_efforts(
+    cx: &v1::ConnectionTo<agent_client_protocol::Agent>,
+    session_id: agent_client_protocol::v1::schema::SessionId,
+    parsed: AcpConfigCatalog,
+    supports_vision: bool,
+    deadline: Instant,
+) -> Vec<ModelInfo> {
+    let Some(model_config_id) = parsed.model_config_id else {
+        return parsed.models;
+    };
+    let initial_model_id = parsed.current_model_id;
+    let mut refined_models = Vec::with_capacity(parsed.models.len());
+    for (idx, mut model) in parsed.models.into_iter().enumerate() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if idx < MAX_PROBED_MODELS
+            && !remaining.is_zero()
+            && initial_model_id.as_deref() != Some(model.id.as_str())
+        {
+            let req = SetSessionConfigOptionRequest::new(
+                session_id.clone(),
+                model_config_id.clone(),
+                SessionConfigOptionValue::value_id(model.id.clone()),
+            );
+            let step_budget = PER_MODEL_PROBE_TIMEOUT.min(remaining);
+            if let Ok(Ok(resp)) = timeout(step_budget, cx.send_request(req).block_task()).await {
+                let switched = extract_catalog_from_config_options(
+                    Some(&resp.config_options),
                     supports_vision,
                 );
-                let mut active = setup.session;
-                let slash_commands = collect_settle_updates(
-                    &mut active,
-                    supports_vision,
-                    &mut parsed,
-                    ACP_CATALOG_SETTLE_WINDOW,
-                )
-                .await;
+                if let Some(found) = switched
+                    .models
+                    .into_iter()
+                    .find(|candidate| candidate.id == model.id)
+                {
+                    model.effort_levels = found.effort_levels;
+                    model.default_effort = found.default_effort;
+                }
+            }
+        }
+        refined_models.push(model);
+    }
+    refined_models
+}
 
-                merge_custom_models(&mut parsed.models, acp_custom_models(&launch.spec));
-                Ok(ProviderCatalog {
-                    models: parsed.models,
+/// Runs one disposable ACP catalog probe session, returning raw discovered models, slash commands,
+/// and advertised session mode IDs before any flavor-specific caching or custom-model merging.
+pub async fn probe_acp_catalog(
+    flavor: &dyn AcpFlavor,
+    workspace: &Path,
+    launch: &ResolvedProviderLaunch,
+    options: AcpCatalogProbeOptions,
+) -> Result<AcpCatalogProbeResult, ProviderError> {
+    let resolved = flavor.resolve_command(launch)?;
+    let effort_deadline = Instant::now()
+        + options
+            .total_timeout
+            .saturating_sub(EFFORT_PROBE_DEADLINE_RESERVE);
+    let client = AcpEphemeralClient::new(
+        &resolved,
+        Some(workspace),
+        options.total_timeout,
+        &launch.runtime.secret_values,
+    );
+    let fail_label = format!("{} model catalog lookup failed", options.error_label);
+    let timeout_label = format!("{} model catalog lookup timed out", options.error_label);
+
+    client
+        .run(&fail_label, &timeout_label, async |cx| {
+            let initialize = timeout(HANDSHAKE, async {
+                cx.send_request(build_initialize_request())
+                    .block_task()
+                    .await
+            })
+            .await
+            .map_err(|_| agent_client_protocol::Error::internal_error())??;
+            let supports_vision = initialize.agent_capabilities.prompt_capabilities.image;
+            authenticate_if_configured(&cx, &launch.spec).await?;
+
+            let setup = timeout(HANDSHAKE, async {
+                cx.build_session(workspace)
+                    .block_task()
+                    .start_session()
+                    .await
+            })
+            .await
+            .map_err(|_| agent_client_protocol::Error::internal_error())??;
+            let observed_modes = collect_observed_modes(setup.response.modes.as_ref());
+
+            let mut parsed = extract_catalog_from_config_options(
+                setup.response.config_options.as_deref(),
+                supports_vision,
+            );
+            let mut active = setup.session;
+            let slash_commands = collect_settle_updates(
+                &mut active,
+                supports_vision,
+                &mut parsed,
+                ACP_CATALOG_SETTLE_WINDOW,
+            )
+            .await;
+
+            let models = if options.probe_per_model_efforts {
+                probe_per_model_efforts(
+                    &cx,
+                    active.session_id().clone(),
+                    parsed,
+                    supports_vision,
+                    effort_deadline,
+                )
+                .await
+            } else {
+                parsed.models
+            };
+
+            Ok(AcpCatalogProbeResult {
+                catalog: ProviderCatalog {
+                    models,
                     slash_commands,
-                })
-            },
-        )
+                },
+                observed_modes,
+            })
+        })
         .await
         .map_err(|err| match err {
             AcpEphemeralError::Spawn(msg) | AcpEphemeralError::TimedOut(msg) => {
@@ -335,4 +435,25 @@ pub(crate) async fn run_list_catalog(
             }
             AcpEphemeralError::Protocol(msg) => ProviderError::Protocol(msg),
         })
+}
+
+/// Probes a generic ACP agent on demand and merges user-configured `custom_models`.
+pub(crate) async fn run_list_catalog(
+    flavor: &dyn AcpFlavor,
+    workspace: PathBuf,
+    launch: ResolvedProviderLaunch,
+) -> Result<ProviderCatalog, ProviderError> {
+    let mut probed = probe_acp_catalog(
+        flavor,
+        &workspace,
+        &launch,
+        AcpCatalogProbeOptions {
+            total_timeout: ACP_CATALOG_PROBE_TIMEOUT,
+            probe_per_model_efforts: false,
+            error_label: "ACP",
+        },
+    )
+    .await?;
+    merge_custom_models(&mut probed.catalog.models, acp_custom_models(&launch.spec));
+    Ok(probed.catalog)
 }

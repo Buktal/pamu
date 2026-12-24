@@ -326,7 +326,7 @@ describe("TurnCheckpointCard", () => {
       {
         context: { activeTurnStatus: "running" as const },
         reason: "turn_active",
-        expectedSnippet: "正在执行的轮次",
+        expectedSnippet: "正在执行的任务",
       },
       {
         context: { activeTurnStatus: "queued" as const },
@@ -341,12 +341,12 @@ describe("TurnCheckpointCard", () => {
       {
         context: { writeLeaseBusy: true },
         reason: "write_lease_busy",
-        expectedSnippet: "写入轮次占用",
+        expectedSnippet: "文件修改任务占用",
       },
       {
         context: { worktreeMissing: true },
         reason: "worktree_unavailable",
-        expectedSnippet: "Worktree 缺失",
+        expectedSnippet: "工作副本（Worktree）缺失",
       },
     ];
 
@@ -472,7 +472,7 @@ describe("TurnCheckpointCard", () => {
     expect(headChangedHtml).toContain(
       'data-testid="turn-checkpoint-head-changed"',
     );
-    expect(headChangedHtml).toContain("Git HEAD changed during this turn");
+    expect(headChangedHtml).toContain("Git HEAD changed during this reply");
     expect(readyRowHtml).toContain('data-disabled-reason="write_lease_busy"');
   });
 

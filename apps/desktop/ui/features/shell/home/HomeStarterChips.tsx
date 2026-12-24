@@ -3,14 +3,13 @@
  * with staggered 260ms waterfall entrance (`65ms` step) and 70% -> 100% content hover contrast.
  */
 import { cn } from "cn";
-import { Bug, Layers, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Bug, FileText, Layers, Sparkles } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 
 export interface HomeStarterChipsProps {
   onSelectPrompt: (prompt: string) => void;
-  onOpenSettings: () => void;
   className?: string;
 }
 
@@ -32,10 +31,9 @@ function waterfallDelayStyle(index: number): CSSProperties {
   } as CSSProperties;
 }
 
-// Renders quick-fill prompt starter chips and the Settings shortcut pill for HomeView.
+// Renders quick-fill prompt starter chips for HomeView.
 export function HomeStarterChips({
   onSelectPrompt,
-  onOpenSettings,
   className,
 }: HomeStarterChipsProps) {
   const { t } = useTranslation();
@@ -100,14 +98,14 @@ export function HomeStarterChips({
           variant="outline"
           size="lg"
           style={waterfallDelayStyle(3)}
-          onClick={onOpenSettings}
+          onClick={() => onSelectPrompt(t("home.pillSummarizePrompt"))}
           className={STARTER_CHIP_CLASS}
         >
           <span className={STARTER_CHIP_ICON_CLASS}>
-            <SlidersHorizontal className="size-4" />
+            <FileText className="size-4" />
           </span>
           <span className={STARTER_CHIP_LABEL_CLASS}>
-            {t("home.pillSettings")}
+            {t("home.pillSummarize")}
           </span>
         </Button>
       </div>

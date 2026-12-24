@@ -8,23 +8,11 @@ import type {
   WorktreeDirtySummary,
 } from "@pamu/contracts";
 import {
-  dispatchOpenManageWorktrees,
-  dispatchStartThreadInWorktree,
   formatWorktreeLabelParts,
-  OPEN_MANAGE_WORKTREES_EVENT,
-  START_THREAD_IN_WORKTREE_EVENT,
-  subscribeOpenManageWorktrees,
   worktreeBlockerTranslationKey,
 } from "@/features/workspace/worktreeShared";
 
-export {
-  dispatchOpenManageWorktrees,
-  dispatchStartThreadInWorktree,
-  OPEN_MANAGE_WORKTREES_EVENT,
-  START_THREAD_IN_WORKTREE_EVENT,
-  subscribeOpenManageWorktrees,
-  worktreeBlockerTranslationKey,
-};
+export { worktreeBlockerTranslationKey };
 
 export interface ForceConfirmationInput {
   health: ManagedWorktreeInfo["health"];

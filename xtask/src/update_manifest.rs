@@ -1,23 +1,24 @@
-//! Builds and validates a deterministic Tauri v2 static updater manifest (`latest.json`)
-//! across all four desktop release targets, performing in-process Ed25519 cryptographic
-//! verification via `minisign-verify` and failing closed on any anomaly.
+//! Single-pass release preparation and deterministic Tauri v2 updater manifest (`latest.json`)
+//! builder across all four desktop targets, performing in-process Ed25519 verification via
+//! `minisign-verify` and failing closed on any checksum, signature, duplicate, or missing-file anomaly.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::Path,
-    sync::OnceLock,
 };
 
 use jiff::Timestamp;
 use minisign_verify::PublicKey;
-use regex::Regex;
 use serde::Serialize;
 use url::Url;
 
 use crate::{
-    cli::BuildUpdateManifestCliArgs, collect_package::compute_file_sha256,
-    release_signing::is_valid_semver, verify_sig,
+    cli::PrepareReleaseCliArgs,
+    collect_package::{compute_file_sha256, reset_dir},
+    release_notes,
+    release_signing::parse_release_tag,
+    verify_sig,
 };
 
 /// Deterministic sorted list of required Tauri v2 updater platform keys.
@@ -44,32 +45,14 @@ pub struct UpdateManifest {
     pub platforms: BTreeMap<String, PlatformEntry>,
 }
 
-/// Checksum summary row emitted alongside `latest.json`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ManifestChecksum {
-    pub platform: String,
-    pub artifact: String,
-    pub bytes: u64,
-    pub sha256: String,
-}
-
-/// Complete manifest build result.
-#[derive(Clone, Debug)]
-pub struct UpdateManifestResult {
-    pub manifest: UpdateManifest,
-    pub json: String,
-    pub checksums: Vec<ManifestChecksum>,
-}
-
-/// Options accepted by [`build_update_manifest`].
-#[derive(Clone, Debug)]
-pub struct BuildManifestOptions<'a> {
-    pub version: &'a str,
-    pub notes: &'a str,
-    pub pub_date: &'a str,
-    pub base_url: &'a str,
-    pub artifacts_dir: &'a Path,
-    pub public_key: &'a PublicKey,
+/// Mutable state shared while staging verified release assets into a single output directory.
+struct ReleaseStaging<'a> {
+    output_dir: &'a Path,
+    normalized_base_url: &'a str,
+    public_key: &'a PublicKey,
+    seen_assets: HashMap<String, String>,
+    combined_digests: BTreeMap<String, String>,
+    platforms: BTreeMap<String, PlatformEntry>,
 }
 
 /// Returns the updater artifact filename suffix required for `platform`.
@@ -82,14 +65,33 @@ fn platform_suffix(platform: &str) -> Option<&'static str> {
     }
 }
 
-/// Validates an ISO-8601 UTC timestamp string (`YYYY-MM-DDTHH:MM:SS(.sss)?Z`).
+/// Validates an ISO-8601 UTC timestamp string (`YYYY-MM-DDTHH:MM:SS(.sss)?Z`) without regex.
 pub fn is_valid_iso8601_utc(pub_date: &str) -> bool {
-    static ISO8601_UTC_RE: OnceLock<Regex> = OnceLock::new();
-    let re = ISO8601_UTC_RE.get_or_init(|| {
-        Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$")
-            .expect("compile ISO-8601 UTC regex")
-    });
-    re.is_match(pub_date) && pub_date.parse::<Timestamp>().is_ok()
+    let Some(body) = pub_date.strip_suffix('Z') else {
+        return false;
+    };
+    let date_time = match body.split_once('.') {
+        Some((dt, f)) => {
+            if f.is_empty() || f.len() > 3 || !f.bytes().all(|b| b.is_ascii_digit()) {
+                return false;
+            }
+            dt
+        }
+        None => body,
+    };
+    let bytes = date_time.as_bytes();
+    if bytes.len() != 19 {
+        return false;
+    }
+    let seps_ok = bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'T'
+        && bytes[13] == b':'
+        && bytes[16] == b':';
+    let digits_ok = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
+        .iter()
+        .all(|&idx| bytes[idx].is_ascii_digit());
+    seps_ok && digits_ok && pub_date.parse::<Timestamp>().is_ok()
 }
 
 /// Validates and normalizes an HTTPS download base URL with no credentials, query, or fragment.
@@ -159,62 +161,23 @@ fn build_download_url(normalized_base_url: &str, artifact_name: &str) -> Result<
     Ok(url.to_string())
 }
 
-/// Validates a single platform directory and verifies its Ed25519 signature and checksum.
-fn collect_platform_entry(
+/// Verifies a platform updater artifact's signature box and constructs its manifest entry.
+fn verify_and_build_platform_entry(
     platform: &str,
-    platform_dir: &Path,
+    artifact_dir: &Path,
+    artifact_name: &str,
     normalized_base_url: &str,
     public_key: &PublicKey,
-) -> Result<(ManifestChecksum, PlatformEntry), String> {
-    let suffix = platform_suffix(platform)
-        .ok_or_else(|| format!("Unsupported updater platform \"{platform}\""))?;
-    let entries = fs::read_dir(platform_dir).map_err(|_| {
+) -> Result<PlatformEntry, String> {
+    let artifact_path = artifact_dir.join(artifact_name);
+    let sig_name = format!("{artifact_name}.sig");
+    let sig_path = artifact_dir.join(&sig_name);
+    let raw_sig = fs::read_to_string(&sig_path).map_err(|err| {
         format!(
-            "Missing artifact directory for required platform \"{platform}\": {}",
-            platform_dir.display()
+            "Missing signature file \"{sig_name}\" for platform \"{platform}\" in {}: {err}",
+            artifact_dir.display()
         )
     })?;
-    let mut file_names = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|err| format!("Failed to read directory entry: {err}"))?;
-        if entry.path().is_file()
-            && let Some(name) = entry.file_name().to_str()
-        {
-            file_names.push(name.to_string());
-        }
-    }
-    let matching: Vec<&String> = file_names
-        .iter()
-        .filter(|name| name.ends_with(suffix))
-        .collect();
-    if matching.len() != 1 {
-        return Err(format!(
-            "Expected exactly one {suffix} updater artifact for \"{platform}\" in {}, found {}",
-            platform_dir.display(),
-            matching.len()
-        ));
-    }
-    let artifact_name = matching[0].clone();
-    let artifact_path = platform_dir.join(&artifact_name);
-    let bytes = fs::metadata(&artifact_path)
-        .map_err(|err| format!("Failed to stat {}: {err}", artifact_path.display()))?
-        .len();
-    if bytes == 0 {
-        return Err(format!(
-            "Updater artifact is empty for \"{platform}\": {}",
-            artifact_path.display()
-        ));
-    }
-    let sig_name = format!("{artifact_name}.sig");
-    if !file_names.contains(&sig_name) {
-        return Err(format!(
-            "Missing signature file \"{sig_name}\" for platform \"{platform}\" in {}",
-            platform_dir.display()
-        ));
-    }
-    let sig_path = platform_dir.join(&sig_name);
-    let raw_sig = fs::read_to_string(&sig_path)
-        .map_err(|err| format!("Failed to read {}: {err}", sig_path.display()))?;
     if raw_sig.trim_start().starts_with("untrusted comment:") {
         return Err(format!(
             "Invalid minisign signature for \"{platform}\": plaintext minisign .sig is not accepted in Tauri updater manifests; expected base64-wrapped Tauri signature"
@@ -223,142 +186,204 @@ fn collect_platform_entry(
     verify_sig::verify_artifact_signature(public_key, &artifact_path, &sig_path)
         .map_err(|err| format!("Invalid minisign signature: {err}"))?;
     let normalized_sig: String = raw_sig.chars().filter(|ch| !ch.is_whitespace()).collect();
-    let sha256 = compute_file_sha256(&artifact_path)?;
-    if file_names.iter().any(|name| name == "SHA256SUMS") {
-        let sums_raw = fs::read_to_string(platform_dir.join("SHA256SUMS"))
-            .map_err(|err| format!("Failed to read SHA256SUMS for \"{platform}\": {err}"))?;
-        let sums = parse_sha256_sums(&sums_raw)?;
-        let recorded = sums.get(&artifact_name).ok_or_else(|| {
-            format!("Missing SHA256SUMS entry for \"{artifact_name}\" ({platform})")
-        })?;
-        if recorded != &sha256 {
-            return Err(format!(
-                "SHA-256 mismatch for \"{artifact_name}\" ({platform}): expected {recorded}, computed {sha256}"
-            ));
-        }
-    }
-    let url = build_download_url(normalized_base_url, &artifact_name)?;
-    Ok((
-        ManifestChecksum {
-            platform: platform.to_string(),
-            artifact: artifact_name,
-            bytes,
-            sha256,
-        },
-        PlatformEntry {
-            signature: normalized_sig,
-            url,
-        },
-    ))
-}
-
-/// Aggregates all four desktop platforms into a deterministic Tauri v2 update manifest.
-pub fn build_update_manifest(
-    opts: &BuildManifestOptions<'_>,
-) -> Result<UpdateManifestResult, String> {
-    if !is_valid_semver(opts.version) {
-        return Err(format!(
-            "Invalid SemVer version \"{}\". Expected a SemVer string without leading \"v\".",
-            opts.version
-        ));
-    }
-    if !is_valid_iso8601_utc(opts.pub_date) {
-        return Err(format!(
-            "Invalid ISO-8601 UTC pub_date \"{}\". Expected format YYYY-MM-DDTHH:mm:ssZ.",
-            opts.pub_date
-        ));
-    }
-    let normalized_base_url = validate_https_base_url(opts.base_url)?;
-
-    let mut platforms = BTreeMap::new();
-    let mut checksums = Vec::with_capacity(REQUIRED_PLATFORMS.len());
-    let mut seen_assets: HashMap<String, &str> = HashMap::new();
-    for platform in REQUIRED_PLATFORMS {
-        let (checksum, entry) = collect_platform_entry(
-            platform,
-            &opts.artifacts_dir.join(platform),
-            &normalized_base_url,
-            opts.public_key,
-        )?;
-        if let Some(previous) = seen_assets.insert(checksum.artifact.clone(), platform) {
-            return Err(format!(
-                "Duplicate release asset filename \"{}\" shared by \"{previous}\" and \"{platform}\"",
-                checksum.artifact
-            ));
-        }
-        platforms.insert(platform.to_string(), entry);
-        checksums.push(checksum);
-    }
-    checksums.sort_by(|left, right| left.artifact.cmp(&right.artifact));
-    let manifest = UpdateManifest {
-        version: opts.version.to_string(),
-        notes: opts.notes.to_string(),
-        pub_date: opts.pub_date.to_string(),
-        platforms,
-    };
-    let json = serde_json::to_string_pretty(&manifest)
-        .map_err(|err| format!("Failed to serialize latest.json: {err}"))?;
-    Ok(UpdateManifestResult {
-        manifest,
-        json: format!("{json}\n"),
-        checksums,
+    let url = build_download_url(normalized_base_url, artifact_name)?;
+    Ok(PlatformEntry {
+        signature: normalized_sig,
+        url,
     })
 }
 
-/// Writes UTF-8 content to `path`, creating missing parent directories first.
-fn write_file_creating_parents(path: &Path, content: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
+/// Validates and copies one platform's files into `staging.output_dir`, hashing each file once.
+fn prepare_platform_assets(
+    staging: &mut ReleaseStaging<'_>,
+    platform: &str,
+    platform_dir: &Path,
+) -> Result<(), String> {
+    let suffix = platform_suffix(platform)
+        .ok_or_else(|| format!("Unsupported updater platform \"{platform}\""))?;
+    let sums_raw = fs::read_to_string(platform_dir.join("SHA256SUMS"))
+        .map_err(|err| format!("Missing SHA256SUMS for \"{platform}\": {err}"))?;
+    let sums = parse_sha256_sums(&sums_raw)?;
+    let mut file_names = Vec::new();
+    for entry in fs::read_dir(platform_dir)
+        .map_err(|err| format!("Missing artifact directory for \"{platform}\": {err}"))?
     {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("Failed to create {}: {err}", parent.display()))?;
+        let entry = entry.map_err(|err| format!("Failed to read directory entry: {err}"))?;
+        if entry.path().is_file()
+            && let Some(name) = entry.file_name().to_str()
+        {
+            file_names.push(name.to_string());
+        }
     }
-    fs::write(path, content).map_err(|err| format!("Failed to write {}: {err}", path.display()))
+    file_names.sort();
+    let mut verified_files = HashSet::new();
+    let mut updater_artifact: Option<String> = None;
+    for name in &file_names {
+        if name == "SHA256SUMS" {
+            continue;
+        }
+        if let Some(prev) = staging
+            .seen_assets
+            .insert(name.clone(), platform.to_string())
+        {
+            return Err(format!(
+                "Duplicate release asset filename \"{name}\" shared by \"{prev}\" and \"{platform}\""
+            ));
+        }
+        let src = platform_dir.join(name);
+        let is_sig = name.ends_with(".sig");
+        if !is_sig || sums.contains_key(name) {
+            let digest = compute_file_sha256(&src)?;
+            let recorded = sums
+                .get(name)
+                .ok_or_else(|| format!("Missing SHA256SUMS entry for \"{name}\" ({platform})"))?;
+            if recorded != &digest {
+                return Err(format!(
+                    "SHA-256 mismatch for \"{name}\" ({platform}): expected {recorded}, computed {digest}"
+                ));
+            }
+            verified_files.insert(name.as_str());
+            staging.combined_digests.insert(name.clone(), digest);
+            if !is_sig && name.ends_with(suffix) && updater_artifact.replace(name.clone()).is_some()
+            {
+                return Err(format!(
+                    "Expected exactly one {suffix} updater artifact for \"{platform}\""
+                ));
+            }
+        }
+        let dst = staging.output_dir.join(name);
+        fs::copy(&src, &dst).map_err(|err| {
+            format!(
+                "Failed to copy {} to {}: {err}",
+                src.display(),
+                dst.display()
+            )
+        })?;
+    }
+    for expected in sums.keys() {
+        if !verified_files.contains(expected.as_str()) {
+            return Err(format!(
+                "Missing file \"{expected}\" listed in SHA256SUMS for \"{platform}\""
+            ));
+        }
+    }
+    let artifact_name = updater_artifact.ok_or_else(|| {
+        format!("Expected exactly one {suffix} updater artifact for \"{platform}\"")
+    })?;
+    let artifact_path = staging.output_dir.join(&artifact_name);
+    if fs::metadata(&artifact_path)
+        .map_err(|err| format!("Failed to stat {}: {err}", artifact_path.display()))?
+        .len()
+        == 0
+    {
+        return Err(format!(
+            "Updater artifact is empty for \"{platform}\": {}",
+            artifact_path.display()
+        ));
+    }
+    let entry = verify_and_build_platform_entry(
+        platform,
+        staging.output_dir,
+        &artifact_name,
+        staging.normalized_base_url,
+        staging.public_key,
+    )?;
+    staging.platforms.insert(platform.to_string(), entry);
+    Ok(())
 }
 
-/// Builds and writes `latest.json` atomically after cryptographic verification.
-pub fn write_update_manifest(
-    opts: &BuildManifestOptions<'_>,
-    output_path: &Path,
-) -> Result<UpdateManifestResult, String> {
-    let result = build_update_manifest(opts)?;
-    write_file_creating_parents(output_path, &result.json)?;
-    Ok(result)
+/// Writes `latest.json` and the combined `SHA256SUMS` file covering all staged assets.
+fn write_release_manifest_and_sums(
+    staging: &mut ReleaseStaging<'_>,
+    version: &str,
+    notes: String,
+    pub_date: String,
+) -> Result<(), String> {
+    let manifest = UpdateManifest {
+        version: version.to_string(),
+        notes,
+        pub_date,
+        platforms: std::mem::take(&mut staging.platforms),
+    };
+    let manifest_json = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&manifest)
+            .map_err(|err| format!("Failed to serialize latest.json: {err}"))?
+    );
+    let manifest_path = staging.output_dir.join("latest.json");
+    fs::write(&manifest_path, &manifest_json)
+        .map_err(|err| format!("Failed to write {}: {err}", manifest_path.display()))?;
+    staging.combined_digests.insert(
+        "latest.json".to_string(),
+        compute_file_sha256(&manifest_path)?,
+    );
+    let unhashed_sigs: Vec<String> = staging
+        .seen_assets
+        .keys()
+        .filter(|name| name.ends_with(".sig") && !staging.combined_digests.contains_key(*name))
+        .cloned()
+        .collect();
+    for name in unhashed_sigs {
+        let digest = compute_file_sha256(&staging.output_dir.join(&name))?;
+        staging.combined_digests.insert(name, digest);
+    }
+    let checksum_text = staging
+        .combined_digests
+        .iter()
+        .map(|(name, digest)| format!("{digest}  {name}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(
+        staging.output_dir.join("SHA256SUMS"),
+        format!("{checksum_text}\n"),
+    )
+    .map_err(|err| format!("Failed to write combined SHA256SUMS: {err}"))
 }
 
-/// Runs the `build-update-manifest` CLI subcommand.
-pub fn run_build_update_manifest(flags: &BuildUpdateManifestCliArgs) -> Result<(), String> {
+/// Runs single-pass release preparation: verifies per-platform checksums & Ed25519 signatures,
+/// copies deduplicated assets, generates release notes + `latest.json`, and writes combined `SHA256SUMS`.
+pub fn run_prepare_release(flags: &PrepareReleaseCliArgs) -> Result<(), String> {
+    let version = parse_release_tag(&flags.tag)?.to_string();
+    let pub_date = flags
+        .pub_date
+        .clone()
+        .unwrap_or_else(|| Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
+    if !is_valid_iso8601_utc(&pub_date) {
+        return Err(format!(
+            "Invalid ISO-8601 UTC pub_date \"{pub_date}\". Expected format YYYY-MM-DDTHH:mm:ssZ."
+        ));
+    }
+    let normalized_base_url = validate_https_base_url(&flags.base_url)?;
     let public_key = if let Some(raw) = flags.pubkey.as_deref() {
         verify_sig::parse_public_key(raw)?
     } else {
         verify_sig::load_pubkey_from_tauri_config(&flags.tauri_config)?
     };
-    let notes = if let Some(notes_file) = flags.notes_file.as_deref() {
-        fs::read_to_string(notes_file)
-            .map_err(|err| format!("Failed to read notes file {}: {err}", notes_file.display()))?
-    } else {
-        flags.notes.clone()
-    };
-    let pub_date = flags
-        .pub_date
-        .clone()
-        .unwrap_or_else(|| Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string());
-    let result = write_update_manifest(
-        &BuildManifestOptions {
-            version: &flags.version,
-            notes: &notes,
-            pub_date: &pub_date,
-            base_url: &flags.base_url,
-            artifacts_dir: &flags.artifacts_dir,
-            public_key: &public_key,
-        },
-        &flags.output,
+    let notes = release_notes::generate_release_notes(
+        &flags.repo,
+        &flags.tag,
+        &flags.cliff_config,
+        Some(&flags.notes_output),
     )?;
+    reset_dir(&flags.output_dir)?;
+
+    let mut staging = ReleaseStaging {
+        output_dir: &flags.output_dir,
+        normalized_base_url: &normalized_base_url,
+        public_key: &public_key,
+        seen_assets: HashMap::new(),
+        combined_digests: BTreeMap::new(),
+        platforms: BTreeMap::new(),
+    };
+    for platform in REQUIRED_PLATFORMS {
+        prepare_platform_assets(&mut staging, platform, &flags.artifacts_dir.join(platform))?;
+    }
+    write_release_manifest_and_sums(&mut staging, &version, notes, pub_date)?;
     println!(
-        "Generated {} for v{} covering {}.",
-        flags.output.display(),
-        result.manifest.version,
-        REQUIRED_PLATFORMS.join(", "),
+        "Prepared release v{} in {} ({} checksummed assets).",
+        version,
+        flags.output_dir.display(),
+        staging.combined_digests.len()
     );
     Ok(())
 }

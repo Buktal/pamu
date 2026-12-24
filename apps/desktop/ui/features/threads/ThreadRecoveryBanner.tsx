@@ -10,13 +10,11 @@ import {
   History,
   Play,
   RefreshCw,
-  X,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
@@ -41,53 +39,28 @@ export function ThreadRecoveryBanner({
 
   return (
     <div className="shrink-0 px-6 pb-3">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-2.5 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <History className="mt-0.5 size-4 shrink-0 text-warning" />
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-semibold text-warning-surface-foreground">
-                  {t("recovery.bannerTitle")}
-                </span>
-                <StatusBadge
-                  tone="neutral"
-                  className="bg-card font-normal text-card-foreground"
-                >
-                  {recovery.hasNativeSession
-                    ? t("recovery.nativeSessionReady")
-                    : t("recovery.nativeSessionPending")}
-                </StatusBadge>
-              </div>
-              <p className="text-sm text-warning-surface-foreground">
-                {recovery.wasNeverStarted
-                  ? t("recovery.neverStartedDescription")
-                  : t("recovery.interruptedDescription")}
-              </p>
-            </div>
+      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <History className="mt-0.5 size-4 shrink-0 text-warning" />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-sm font-medium text-foreground">
+              {t("recovery.bannerTitle")}
+            </span>
+            <p className="text-sm text-muted-foreground">
+              {recovery.wasNeverStarted
+                ? t("recovery.neverStartedDescription")
+                : t("recovery.interruptedDescription")}
+            </p>
           </div>
+        </div>
 
+        <div className="flex shrink-0 items-center gap-2">
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
-            aria-label={t("recovery.dismissAction")}
-            disabled={isConfirming}
-            onClick={onDismiss}
-            className="shrink-0 text-warning-surface-foreground hover:bg-surface-hover"
-          >
-            <X />
-          </Button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
             size="sm"
             disabled={isConfirming}
             onClick={onDismiss}
-            className="bg-card text-card-foreground"
           >
             {t("recovery.laterAction")}
           </Button>
@@ -199,7 +172,6 @@ export function ThreadTopStatusAlerts({
                   variant="outline"
                   data-testid="deleted-instance-banner-switch-cta"
                   onClick={onStartRepairSwitch}
-                  className="border-warning bg-card text-foreground"
                 >
                   {t("providerSwitch.switchInstanceRepairCta")}
                 </Button>
@@ -226,7 +198,7 @@ export function ThreadTopStatusAlerts({
                 size="sm"
                 variant="outline"
                 onClick={() => onRelocateWorkspace(workspace.id)}
-                className="gap-1.5 border-warning bg-card text-foreground"
+                className="gap-1.5"
               >
                 <RefreshCw />
                 <span>{t("thread.relocateAction")}</span>
@@ -252,7 +224,7 @@ export function ThreadTopStatusAlerts({
                 size="sm"
                 variant="outline"
                 onClick={onRetryStream}
-                className="gap-1.5 border-destructive bg-card text-foreground"
+                className="gap-1.5"
               >
                 <RefreshCw />
                 <span>{t("thread.streamRetryAction")}</span>

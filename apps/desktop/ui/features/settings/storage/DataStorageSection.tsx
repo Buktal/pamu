@@ -1,10 +1,11 @@
 /** Presents snapshot export, confirmed restore, credential vault reset, and owned local-history reset. */
 import { Download, KeyRound, RotateCcw, Upload } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { AppCheckbox } from "@/components/FormField";
 import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { TaskConfirmationDialog } from "@/components/task-confirmation";
@@ -56,72 +57,111 @@ function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
   return <StatusAlert tone="success" role="status" title={title} />;
 }
 
-// Renders the four native data & credential vault actions with their page-owned admission state.
+// Renders a destructive-tinted confirmation checkbox box shared by reset confirmation modals.
+function DestructiveAckBox({
+  id,
+  testId,
+  checked,
+  disabled,
+  label,
+  onCheckedChange,
+}: {
+  id: string;
+  testId: string;
+  checked: boolean;
+  disabled: boolean;
+  label: string;
+  onCheckedChange: (checked: boolean) => void;
+}) {
+  return (
+    <label
+      htmlFor={id}
+      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2.5 text-sm text-destructive-surface-foreground select-none"
+    >
+      <AppCheckbox
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        data-testid={testId}
+        onCheckedChange={(value) => onCheckedChange(Boolean(value))}
+        className="mt-0.5"
+      />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+// Renders safe backup/restore actions separately from destructive credential/history resets.
 function DataStorageActions({ state }: { state: DataStorageState }) {
   const { t } = useTranslation();
   return (
-    <SettingsCard>
-      <DataActionRow
-        title={t("dataStorage.exportTitle")}
-        description={t("dataStorage.exportDescription")}
-      >
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={state.busy}
-          data-testid="export-database-snapshot-button"
-          onClick={() => void state.exportSnapshot()}
+    <div className="flex flex-col gap-4">
+      <SettingsCard>
+        <DataActionRow
+          title={t("dataStorage.exportTitle")}
+          description={t("dataStorage.exportDescription")}
         >
-          <Download data-icon="inline-start" />
-          {t("dataStorage.exportAction")}
-        </Button>
-      </DataActionRow>
-      <DataActionRow
-        title={t("dataStorage.restoreTitle")}
-        description={t("dataStorage.restoreDescription")}
-      >
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={state.busy}
-          data-testid="restore-database-snapshot-button"
-          onClick={() => void state.prepareRestore()}
+          <Button
+            size="lg"
+            variant="outline"
+            disabled={state.busy}
+            data-testid="export-database-snapshot-button"
+            onClick={() => void state.exportSnapshot()}
+          >
+            <Download data-icon="inline-start" />
+            {t("dataStorage.exportAction")}
+          </Button>
+        </DataActionRow>
+        <DataActionRow
+          title={t("dataStorage.restoreTitle")}
+          description={t("dataStorage.restoreDescription")}
         >
-          <Upload data-icon="inline-start" />
-          {t("dataStorage.restoreAction")}
-        </Button>
-      </DataActionRow>
-      <DataActionRow
-        title={t("dataStorage.resetCredentialsTitle")}
-        description={t("dataStorage.resetCredentialsDescription")}
-      >
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={state.busy}
-          data-testid="reset-credentials-vault-button"
-          onClick={() => state.prepareResetCredentials()}
+          <Button
+            size="lg"
+            variant="outline"
+            disabled={state.busy}
+            data-testid="restore-database-snapshot-button"
+            onClick={() => void state.prepareRestore()}
+          >
+            <Upload data-icon="inline-start" />
+            {t("dataStorage.restoreAction")}
+          </Button>
+        </DataActionRow>
+      </SettingsCard>
+
+      <SettingsCard className="border-destructive/30">
+        <DataActionRow
+          title={t("dataStorage.resetCredentialsTitle")}
+          description={t("dataStorage.resetCredentialsDescription")}
         >
-          <KeyRound data-icon="inline-start" />
-          {t("dataStorage.resetCredentialsAction")}
-        </Button>
-      </DataActionRow>
-      <DataActionRow
-        title={t("dataStorage.resetTitle")}
-        description={t("dataStorage.resetDescription")}
-      >
-        <Button
-          size="sm"
-          variant="destructive"
-          disabled={state.busy}
-          data-testid="reset-local-data-button"
-          onClick={() => void state.prepareReset()}
+          <Button
+            size="lg"
+            variant="destructive-outline"
+            disabled={state.busy}
+            data-testid="reset-credentials-vault-button"
+            onClick={() => state.prepareResetCredentials()}
+          >
+            <KeyRound data-icon="inline-start" />
+            {t("dataStorage.resetCredentialsAction")}
+          </Button>
+        </DataActionRow>
+        <DataActionRow
+          title={t("dataStorage.resetTitle")}
+          description={t("dataStorage.resetDescription")}
         >
-          <RotateCcw data-icon="inline-start" />
-          {t("dataStorage.resetAction")}
-        </Button>
-      </DataActionRow>
-    </SettingsCard>
+          <Button
+            size="lg"
+            variant="destructive-outline"
+            disabled={state.busy}
+            data-testid="reset-local-data-button"
+            onClick={() => void state.prepareReset()}
+          >
+            <RotateCcw data-icon="inline-start" />
+            {t("dataStorage.resetAction")}
+          </Button>
+        </DataActionRow>
+      </SettingsCard>
+    </div>
   );
 }
 
@@ -134,6 +174,13 @@ export function DataStorageSection() {
     }),
   );
   const state = useStore(store);
+  const [ackChecked, setAckChecked] = useState(false);
+  const pendingKind = state.pending?.kind ?? null;
+  useEffect(() => {
+    if (pendingKind !== null) {
+      setAckChecked(false);
+    }
+  }, [pendingKind]);
   const shutdownPending =
     state.pending?.kind === "restore" || state.pending?.kind === "reset"
       ? state.pending
@@ -170,6 +217,7 @@ export function DataStorageSection() {
             : "dataStorage.confirmRestoreAction",
         )}
         confirmVariant={resetting ? "destructive" : "default"}
+        confirmDisabled={resetting && !ackChecked}
         tone={resetting ? "destructive" : "warning"}
         title={t(
           resetting ? "dataStorage.confirmReset" : "dataStorage.confirmRestore",
@@ -185,6 +233,16 @@ export function DataStorageSection() {
           <p className="break-all font-mono text-xs text-muted-foreground">
             {shutdownPending.snapshotPath}
           </p>
+        )}
+        {resetting && (
+          <DestructiveAckBox
+            id="ack-reset-local-data"
+            testId="ack-reset-local-data-checkbox"
+            checked={ackChecked}
+            disabled={state.busy}
+            label={t("dataStorage.ackResetLocalData")}
+            onCheckedChange={setAckChecked}
+          />
         )}
       </TaskConfirmationDialog>
 
@@ -213,7 +271,7 @@ export function DataStorageSection() {
             <Button
               size="sm"
               variant="destructive"
-              disabled={state.busy}
+              disabled={state.busy || !ackChecked}
               data-testid="confirm-reset-credentials-vault-button"
               onClick={() => void state.confirm()}
             >
@@ -225,6 +283,14 @@ export function DataStorageSection() {
         {errorText && (
           <StatusAlert tone="destructive" role="alert" title={errorText} />
         )}
+        <DestructiveAckBox
+          id="ack-reset-credentials"
+          testId="ack-reset-credentials-checkbox"
+          checked={ackChecked}
+          disabled={state.busy}
+          label={t("dataStorage.ackResetCredentials")}
+          onCheckedChange={setAckChecked}
+        />
       </ConfirmDialog>
     </div>
   );

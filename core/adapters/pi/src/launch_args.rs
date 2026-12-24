@@ -175,16 +175,8 @@ pub(crate) fn apply_instance_environment(command: &mut Command, launch: &Resolve
 
 /// Resolves Pi's agent configuration directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`).
 pub(crate) fn resolve_pi_agent_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
-    if let Some((_, raw)) = launch
-        .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PI_CODING_AGENT_DIR"))
-    {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
+    if let Some(agent_dir) = launch.runtime.env_value_non_empty("PI_CODING_AGENT_DIR") {
+        return Some(PathBuf::from(agent_dir));
     }
     if let Some(raw) = std::env::var_os("PI_CODING_AGENT_DIR")
         && !raw.is_empty()

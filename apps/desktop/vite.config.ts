@@ -1,8 +1,16 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, normalizePath, type Plugin } from "vite";
+import { z } from "zod";
+import {
+  extractSafeMaterialIconFileName,
+  MATERIAL_ICON_BASE_PATH,
+  MATERIAL_ICON_PUBLIC_DIR,
+} from "./ui/components/file-icon/materialIconAssetPath.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -16,6 +24,74 @@ const SHIKI_SUBSET_PATH = normalizePath(
   ),
 );
 const PIERRE_DIFFS_ENTRY = fileURLToPath(import.meta.resolve("@pierre/diffs"));
+const MATERIAL_ICONS_MANIFEST_PATH = fileURLToPath(
+  import.meta.resolve("material-icon-theme/dist/material-icons.json"),
+);
+const MATERIAL_ICONS_DIR = join(
+  dirname(dirname(MATERIAL_ICONS_MANIFEST_PATH)),
+  "icons",
+);
+const materialIconsManifestSchema = z.object({
+  iconDefinitions: z
+    .record(z.string(), z.object({ iconPath: z.string().optional() }))
+    .optional(),
+});
+
+// Loads the allowlisted SVG basenames referenced by the `material-icon-theme` manifest.
+function loadMaterialIconSvgSet(): ReadonlySet<string> {
+  const rawManifest: unknown = JSON.parse(
+    readFileSync(MATERIAL_ICONS_MANIFEST_PATH, "utf8"),
+  );
+  const manifest = materialIconsManifestSchema.parse(rawManifest);
+  const files = new Set<string>();
+  for (const def of Object.values(manifest.iconDefinitions ?? {})) {
+    const fileName = extractSafeMaterialIconFileName(def.iconPath);
+    if (fileName) {
+      files.add(fileName);
+    }
+  }
+  return files;
+}
+
+// Serves allowlisted `material-icon-theme` SVGs at `/material-icons/*` in dev and emits them into `dist/`.
+function materialFileIconsAssetsPlugin(): Plugin {
+  const validSvgFiles = loadMaterialIconSvgSet();
+  return {
+    name: "pamu-material-file-icons-assets",
+    configureServer(server) {
+      server.middlewares.use(MATERIAL_ICON_BASE_PATH, (req, res, next) => {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          next();
+          return;
+        }
+        const rawUrl = (req.url ?? "").split("?", 1)[0] ?? "";
+        const fileName = rawUrl.replace(/^\/+/, "");
+        if (
+          !fileName ||
+          fileName.includes("/") ||
+          !validSvgFiles.has(fileName)
+        ) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        const svg = readFileSync(join(MATERIAL_ICONS_DIR, fileName));
+        res.setHeader("Content-Type", "image/svg+xml; charset=utf-8");
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.end(svg);
+      });
+    },
+    generateBundle() {
+      for (const svgFile of validSvgFiles) {
+        this.emitFile({
+          type: "asset",
+          fileName: `${MATERIAL_ICON_PUBLIC_DIR}/${svgFile}`,
+          source: readFileSync(join(MATERIAL_ICONS_DIR, svgFile)),
+        });
+      }
+    },
+  };
+}
 
 // Restricts `@pierre/diffs` and Shiki language/theme catalogs to Pamu's curated subset.
 function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
@@ -79,7 +155,12 @@ function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss(), curateCodeHighlighterAssetsPlugin(false)],
+  plugins: [
+    react(),
+    tailwindcss(),
+    curateCodeHighlighterAssetsPlugin(false),
+    materialFileIconsAssetsPlugin(),
+  ],
 
   // Resolve `@/*` from `apps/desktop/tsconfig.json` and `@pamu/contracts` via workspace exports.
   resolve: {

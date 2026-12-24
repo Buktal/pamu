@@ -32,9 +32,9 @@ pub struct ExecutableFingerprint {
 /// Computes `(canonical_path, file_size, mtime_nanos)` for `exe_path`.
 pub fn compute_fingerprint(exe_path: &Path) -> Result<ExecutableFingerprint, String> {
     let canonical = dunce::canonicalize(exe_path)
-        .map_err(|err| format!("无法解析 Antigravity 可执行文件路径：{err}"))?;
+        .map_err(|err| format!("Failed to resolve Antigravity executable path: {err}"))?;
     let meta = fs::metadata(&canonical)
-        .map_err(|err| format!("无法读取 Antigravity 可执行文件元数据：{err}"))?;
+        .map_err(|err| format!("Failed to read Antigravity executable metadata: {err}"))?;
     let mtime_nanos = meta
         .modified()
         .ok()

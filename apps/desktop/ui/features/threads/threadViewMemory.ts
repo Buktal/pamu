@@ -123,6 +123,12 @@ export class ThreadViewMemory {
     this.notify(threadId);
   }
 
+  // Clears all cached scroll positions, disclosure keys, and active listeners across threads.
+  clear(): void {
+    this.entries.clear();
+    this.listeners.clear();
+  }
+
   // Subscribes to disclosure state changes for a single thread and returns an unsubscribe cleanup function.
   subscribe(threadId: string, listener: () => void): () => void {
     let threadListeners = this.listeners.get(threadId);

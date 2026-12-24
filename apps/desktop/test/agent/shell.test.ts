@@ -9,11 +9,12 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { CommandFailure } from "@/agent/errors";
 import { openExternalUrl } from "@/agent/shell";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();
@@ -30,7 +31,15 @@ describe("shell entry URL validation", () => {
       },
     });
 
-    await expect(openExternalUrl("javascript:alert(1)")).rejects.toThrow(
+    let caught: unknown = null;
+    try {
+      await openExternalUrl("javascript:alert(1)");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CommandFailure);
+    expect((caught as CommandFailure).code).toBe("invalid_external_url");
+    expect((caught as CommandFailure).message).toBe(
       "Unsupported external URL protocol",
     );
     expect(forwarded).toEqual([]);

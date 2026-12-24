@@ -7,9 +7,9 @@
 
 import type { HostPlatform } from "@pamu/contracts";
 import { cn } from "cn";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/Overlays";
 import {
   clampSidebarWidth,
   MIN_SIDEBAR_WIDTH,
@@ -36,9 +36,18 @@ export function ResizableSidebarFrame({
   const sidebarWidth = useLayoutStore((state) => state.sidebarWidth);
   const setSidebarWidth = useLayoutStore((state) => state.setSidebarWidth);
   const stepSidebarWidth = useLayoutStore((state) => state.stepSidebarWidth);
+  const setSidebarResizing = useLayoutStore(
+    (state) => state.setSidebarResizing,
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
+  const prevResizableRef = useRef(resizable);
   const [dragging, setDragging] = useState(false);
+
+  const viewSwapping = prevResizableRef.current !== resizable;
+  useEffect(() => {
+    prevResizableRef.current = resizable;
+  }, [resizable]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLHRElement>) => {
     if (!resizable || !open) return;
@@ -47,6 +56,7 @@ export function ResizableSidebarFrame({
     const startWidth = containerRef.current?.offsetWidth ?? sidebarWidth;
     let latestWidth = startWidth;
     setDragging(true);
+    setSidebarResizing(true);
 
     const onMove = (moveEvent: PointerEvent) => {
       latestWidth = clampSidebarWidth(
@@ -66,6 +76,7 @@ export function ResizableSidebarFrame({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       setDragging(false);
+      setSidebarResizing(false);
       setSidebarWidth(latestWidth, window.innerWidth);
     };
     window.addEventListener("pointermove", onMove);
@@ -92,11 +103,7 @@ export function ResizableSidebarFrame({
     }
   };
 
-  const effectiveWidth = resizable
-    ? open
-      ? `${sidebarWidth}px`
-      : "0px"
-    : undefined;
+  const effectiveWidth = open ? `${sidebarWidth}px` : "0px";
   const maxNow =
     typeof window !== "undefined"
       ? resolveMaxSidebarWidth(window.innerWidth)
@@ -110,15 +117,13 @@ export function ResizableSidebarFrame({
         data-platform={platform}
         data-open={open ? "true" : "false"}
         data-resizing={dragging ? "true" : "false"}
-        style={
-          effectiveWidth !== undefined ? { width: effectiveWidth } : undefined
-        }
+        style={{ width: effectiveWidth }}
         className={cn(
           "relative flex h-full shrink-0 overflow-hidden",
           !dragging &&
+            !viewSwapping &&
             "transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none",
           open ? "opacity-100" : "pointer-events-none opacity-0",
-          !resizable && (open ? "w-[68px] lg:w-[268px]" : "w-0"),
         )}
       >
         <div
@@ -126,17 +131,13 @@ export function ResizableSidebarFrame({
           aria-hidden={!open}
           inert={!open || undefined}
           className="flex h-full min-w-0 flex-1 overflow-hidden"
-          style={
-            resizable
-              ? { minWidth: `${sidebarWidth}px`, width: `${sidebarWidth}px` }
-              : undefined
-          }
+          style={{ minWidth: `${sidebarWidth}px`, width: `${sidebarWidth}px` }}
         >
           {children}
         </div>
       </div>
 
-      {resizable && open && (
+      {resizable && open ? (
         <hr
           tabIndex={0}
           aria-orientation="vertical"
@@ -154,7 +155,13 @@ export function ResizableSidebarFrame({
             dragging && "after:opacity-100",
           )}
         />
-      )}
+      ) : !resizable && open ? (
+        <div
+          aria-hidden="true"
+          data-testid="sidebar-static-spacer"
+          className="h-full w-1 shrink-0"
+        />
+      ) : null}
     </TooltipProvider>
   );
 }

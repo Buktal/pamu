@@ -87,6 +87,7 @@ function subscribeSharedWorkerPool(onStoreChange: () => void): () => void {
   if (!entry) return () => {};
   onStoreChange();
   return () => {
+    if (sharedWorkerPool !== entry) return;
     entry.consumers -= 1;
     if (entry.consumers > 0) return;
     entry.idleTimer = setTimeout(() => {
@@ -103,6 +104,19 @@ function subscribeSharedWorkerPool(onStoreChange: () => void): () => void {
 // Reads the currently active shared `WorkerPoolManager` for `useSyncExternalStore`.
 function getSharedWorkerPoolSnapshot(): WorkerPoolManager | undefined {
   return sharedWorkerPool?.pool;
+}
+
+// Terminates the shared diff worker pool immediately and clears theme/timer bindings.
+export function disposeDiffWorkerPool(): void {
+  const entry = sharedWorkerPool;
+  if (!entry) return;
+  if (entry.idleTimer !== undefined) {
+    clearTimeout(entry.idleTimer);
+    entry.idleTimer = undefined;
+  }
+  entry.unsubscribeTheme();
+  entry.pool.terminate();
+  sharedWorkerPool = undefined;
 }
 
 // Subscribes the calling component to the ref-counted shared `@pierre/diffs` worker pool.

@@ -19,7 +19,9 @@ use crate::{
 };
 
 use super::{
-    commands::pre_dispatch::{PreDispatchLaunch, PreparedTurnDispatch, dispatch_prepared_turn},
+    commands::pre_dispatch::{
+        PreDispatchLaunch, PreDispatchTurnGuard, PreparedTurnDispatch, dispatch_prepared_turn,
+    },
     state::{PreDispatchState, RuntimeInner, State, TurnStatusUpdate},
 };
 
@@ -358,14 +360,23 @@ async fn promote_queued_write_turn(
     weak_inner: Weak<RuntimeInner>,
     next: QueuedWriteTurn,
     starting_write: Option<PendingStoreWrite<()>>,
+    mut guard: PreDispatchTurnGuard,
 ) {
     let Some(inner) = weak_inner.upgrade() else {
+        guard.disarm();
         return;
     };
     if let Some(write) = starting_write
         && let Err(error) = write.await
     {
-        fail_promoted_write_turn(&inner, next.thread_id, next.turn_id, error.to_string()).await;
+        fail_promoted_write_turn(
+            &inner,
+            next.thread_id,
+            next.turn_id,
+            error.to_string(),
+            &mut guard,
+        )
+        .await;
         return;
     }
     let thread_id = next.thread_id;
@@ -377,12 +388,20 @@ async fn promote_queued_write_turn(
                 next.thread_id,
                 next.turn_id,
                 "归档线程无法执行排队轮次".into(),
+                &mut guard,
             )
             .await;
             return;
         }
         Err(error) => {
-            fail_promoted_write_turn(&inner, next.thread_id, next.turn_id, error.to_string()).await;
+            fail_promoted_write_turn(
+                &inner,
+                next.thread_id,
+                next.turn_id,
+                error.to_string(),
+                &mut guard,
+            )
+            .await;
             return;
         }
     };
@@ -394,23 +413,24 @@ async fn promote_queued_write_turn(
             record,
             input: next.input,
             launch: PreDispatchLaunch::ResolveDeferred,
-            advance_compaction_on_abort: false,
-            pre_armed_guard: None,
+            pre_armed_guard: Some(guard),
         },
     )
     .await;
 }
 
 /// Settles a promoted write-lease turn that failed pre-dispatch validation into `TurnStatus::Failed`,
-/// clearing its pre-dispatch barrier and releasing the write lease so subsequent waiters can proceed.
+/// clearing its pre-dispatch barrier, releasing the write lease, and advancing compaction queues.
 async fn fail_promoted_write_turn(
     inner: &RuntimeInner,
     thread_id: Uuid,
     turn_id: Uuid,
     reason: String,
+    guard: &mut PreDispatchTurnGuard,
 ) {
     let persist = {
         let mut state = inner.state.lock().await;
+        guard.disarm();
         if state
             .pre_dispatch_turns
             .get(&thread_id)
@@ -426,6 +446,9 @@ async fn fail_promoted_write_turn(
             state.finish(thread_id, turn_id, TurnStatus::Failed, Some(reason), None);
         } else if state.write_leases.holds_lease(thread_id) {
             state.release_write_lease_and_promote(thread_id, Some(turn_id));
+            state.advance_compaction_or_post_queue(thread_id);
+        } else {
+            state.advance_compaction_or_post_queue(thread_id);
         }
         state.take_persist_batch()
     };
@@ -551,11 +574,7 @@ impl State {
                 );
                 continue;
             }
-            let Some(handle) = tokio::runtime::Handle::try_current().ok().or_else(|| {
-                self.weak_inner
-                    .upgrade()
-                    .and_then(|inner| inner.tokio_handle.get().cloned())
-            }) else {
+            let Some(inner) = self.weak_inner.upgrade() else {
                 self.settle_unspawnable_promotion(
                     next.thread_id,
                     next.turn_id,
@@ -567,6 +586,18 @@ impl State {
                 );
                 continue;
             };
+            if inner.resolve_tokio_handle().is_none() {
+                self.settle_unspawnable_promotion(
+                    next.thread_id,
+                    next.turn_id,
+                    "运行时调度器不可用，无法启动排队轮次".into(),
+                );
+                pending.extend(
+                    self.write_leases
+                        .release_holder(next.thread_id, Some(next.turn_id)),
+                );
+                continue;
+            }
             let starting_write = self.begin_promoted_starting_status(next.thread_id, next.turn_id);
             self.pre_dispatch_turns.insert(
                 next.thread_id,
@@ -575,10 +606,17 @@ impl State {
                     interrupt_requested: false,
                 },
             );
-            handle.spawn(promote_queued_write_turn(
+            let guard = PreDispatchTurnGuard::new(
+                self.weak_inner.clone(),
+                next.thread_id,
+                next.turn_id,
+                inner.checkpoint_hook(),
+            );
+            let _ = inner.spawn_tracked(promote_queued_write_turn(
                 self.weak_inner.clone(),
                 next,
                 starting_write,
+                guard,
             ));
         }
     }

@@ -18,10 +18,13 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   type GitDiffViewStyle,
   getGitChangeBadgeMeta,
@@ -127,42 +130,28 @@ export function GitDiffViewerHeader({
 
       <div className="flex shrink-0 items-center gap-1">
         {showDiffLayoutControls && (
-          <ToggleGroup
-            value={[diffStyle]}
-            onValueChange={(next) => {
-              const chosen = next[0];
-              if (chosen === "unified" || chosen === "split") {
-                onDiffStyleChange(chosen);
-              }
-            }}
-            spacing={0}
-            className="rounded-md border border-border-subtle bg-surface p-0.5"
-          >
-            <ToggleGroupItem
-              value="unified"
-              data-testid="git-diff-style-unified"
-              aria-label={t("git.diffStyleUnified")}
-              className={cn(
-                "h-6 gap-1 rounded-sm px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-                diffStyle === "unified" && "bg-selected text-foreground",
-              )}
-            >
-              <Rows3 className="size-3" />
-              <span>{t("git.diffStyleUnified")}</span>
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="split"
-              data-testid="git-diff-style-split"
-              aria-label={t("git.diffStyleSplit")}
-              className={cn(
-                "h-6 gap-1 rounded-sm px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-                diffStyle === "split" && "bg-selected text-foreground",
-              )}
-            >
-              <Columns2 className="size-3" />
-              <span>{t("git.diffStyleSplit")}</span>
-            </ToggleGroupItem>
-          </ToggleGroup>
+          <SegmentedControl
+            value={diffStyle}
+            onValueChange={onDiffStyleChange}
+            size="xs"
+            ariaLabel={t("git.diffStyleUnified")}
+            options={[
+              {
+                value: "unified",
+                label: t("git.diffStyleUnified"),
+                ariaLabel: t("git.diffStyleUnified"),
+                icon: <Rows3 />,
+                testId: "git-diff-style-unified",
+              },
+              {
+                value: "split",
+                label: t("git.diffStyleSplit"),
+                ariaLabel: t("git.diffStyleSplit"),
+                icon: <Columns2 />,
+                testId: "git-diff-style-split",
+              },
+            ]}
+          />
         )}
 
         {showWrapControl && (

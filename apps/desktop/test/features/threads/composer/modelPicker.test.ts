@@ -38,11 +38,11 @@ import {
 } from "@/features/threads/composer-catalog/modelCatalogUtils";
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import i18n from "@/i18n";
-import { clearAppQueryClient } from "@/lib/queryClient";
+import { appQueryClient } from "@/lib/queryClient";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 const SAMPLE_MODELS: readonly ModelInfo[] = [
   {
@@ -76,7 +76,7 @@ const SAMPLE_MODELS: readonly ModelInfo[] = [
 
 afterEach(() => {
   resetTestTransports();
-  clearAppQueryClient();
+  appQueryClient.clear();
 });
 
 describe("modelCatalogUtils filtering, effort resolution, cycling, and seed inheritance", () => {

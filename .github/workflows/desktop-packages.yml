@@ -2,6 +2,12 @@ name: Desktop packages
 
 on:
   workflow_call:
+    inputs:
+      frontend-artifact-name:
+        description: Optional prebuilt frontend/bridge artifact uploaded by an upstream CI job.
+        required: false
+        type: string
+        default: ""
   pull_request:
     # Opt-in on PRs via the `run-packaging` label so regular PR pushes never contend with CI
     # for GitHub's macOS ARM64 runner pool.
@@ -18,12 +24,13 @@ env:
   CARGO_INCREMENTAL: "0"
 
 concurrency:
-  group: desktop-packages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: desktop-packages-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-packaging' && '-label-noop' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.label.name == 'run-packaging' }}
 
 jobs:
   preflight:
-    name: Check whether packaging run is needed
+    name: Check nightly schedule freshness
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -32,66 +39,105 @@ jobs:
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
     steps:
-      - name: Evaluate packaging run trigger and schedule freshness
+      - name: Check whether HEAD already has all four platform package artifacts
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          PR_LABEL: ${{ github.event.label.name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
         run: |
-          if [[ "$EVENT_NAME" == "pull_request" && "$PR_LABEL" != "run-packaging" ]]; then
-            echo "Skipping PR packaging run for non-packaging label '$PR_LABEL' (apply 'run-packaging' to trigger)."
+          all_present=true
+          for artifact in \
+            "pamu-windows-x64-${COMMIT_SHA}" \
+            "pamu-macos-arm64-${COMMIT_SHA}" \
+            "pamu-macos-x64-${COMMIT_SHA}" \
+            "pamu-ubuntu-x64-${COMMIT_SHA}"; do
+            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${artifact}" --jq '.total_count // 0')"
+            if [[ "$count" -eq 0 ]]; then
+              all_present=false
+              break
+            fi
+          done
+          if [[ "$all_present" == "true" ]]; then
+            echo "HEAD (${COMMIT_SHA}) already has all four platform package artifacts; skipping nightly build."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          if [[ "$EVENT_NAME" == "schedule" ]]; then
-            all_present=true
-            for artifact in \
-              "pamu-windows-x64-${{ github.sha }}" \
-              "pamu-macos-arm64-${{ github.sha }}" \
-              "pamu-macos-x64-${{ github.sha }}" \
-              "pamu-ubuntu-x64-${{ github.sha }}"; do
-              count="$(gh api "repos/${{ github.repository }}/actions/artifacts?name=${artifact}" --jq '.total_count // 0')"
-              if [[ "$count" -eq 0 ]]; then
-                all_present=false
-                break
-              fi
-            done
-            if [[ "$all_present" == "true" ]]; then
-              echo "HEAD (${{ github.sha }}) already has all four platform package artifacts; skipping nightly build."
-              echo "should_run=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
           fi
           echo "should_run=true" >> "$GITHUB_OUTPUT"
 
   build-frontend-assets:
     name: Build shared frontend & Claude bridge assets
-    needs: preflight
-    if: needs.preflight.outputs.should_run == 'true'
+    needs: [preflight]
+    if: ${{ !cancelled() && inputs.frontend-artifact-name == '' && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Restore Bun package cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-v1-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v1-${{ runner.os }}-
       - name: Build and upload shared frontend & Claude bridge assets
         uses: ./.github/actions/build-frontend-assets
         with:
           artifact-name: frontend-assets-${{ github.sha }}
           use-cache: "true"
+          mise-tools: "bun node ast-grep gitleaks actionlint shellcheck zizmor"
+
+  seed-smoke-fixtures:
+    name: Seed shared SQLite smoke fixtures
+    needs: [preflight]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.label.name == 'run-packaging') && (github.event_name != 'schedule' || needs.preflight.outputs.should_run == 'true') && needs.preflight.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
+      options: --init
+      env:
+        MISE_DATA_DIR: /home/runner/.local/share/mise
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          rust: "true"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ci-rust-v5
+          save-if: "false"
+          cache-bin: false
+          cache-on-failure: false
+      - name: Build xtask and seed SQLite startup fixtures once
+        run: |
+          set -euo pipefail
+          cargo build --locked --package xtask
+          mkdir -p startup-fixtures
+          install -m 0755 target/debug/xtask startup-fixtures/xtask
+          for fixture in current higher-version corrupt; do
+            target/debug/xtask seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture" \
+              --sha256-out "startup-fixtures/$fixture.sqlite3.sha256"
+          done
+      - name: Upload shared startup smoke fixtures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: pamu-smoke-fixtures-${{ github.sha }}
+          path: startup-fixtures/
+          if-no-files-found: error
+          compression-level: 0
 
   package-windows:
     name: Package windows-x64
-    needs: [preflight, build-frontend-assets]
-    if: needs.preflight.outputs.should_run == 'true'
+    needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
     runs-on: windows-2025
     timeout-minutes: 35
     steps:
@@ -101,6 +147,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           mise-tools: "tauri-cli"
+          mise-cache: "false"
           rust: "true"
           rust-targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -108,11 +155,17 @@ jobs:
           key: package-x86_64-pc-windows-msvc-v3
           cache-bin: false
           cache-on-failure: false
+      - name: Download shared startup smoke fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 3
+        with:
+          name: pamu-smoke-fixtures-${{ github.sha }}
+          path: startup-fixtures
       - name: Build and collect Windows desktop package
         id: pkg
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: frontend-assets-${{ github.sha }}
+          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
           target: x86_64-pc-windows-msvc
           formats: nsis
       - name: Install and start on Windows
@@ -122,7 +175,7 @@ jobs:
           XTASK_BIN: ${{ steps.pkg.outputs.xtask-bin }}
         run: |
           $build = Get-Content -LiteralPath desktop-package/build.json -Raw | ConvertFrom-Json
-          & scripts/packaging/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact) -XtaskBin $env:XTASK_BIN
+          & scripts/packaging/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact) -XtaskBin $env:XTASK_BIN -FixturesDir startup-fixtures
       - name: Upload Windows package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
@@ -134,8 +187,8 @@ jobs:
 
   package-macos:
     name: Package macos (arm64 + x64)
-    needs: [preflight, build-frontend-assets]
-    if: needs.preflight.outputs.should_run == 'true'
+    needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -147,6 +200,7 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           mise-tools: "tauri-cli"
+          mise-cache: "false"
           rust: "true"
           rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -154,18 +208,24 @@ jobs:
           key: package-macos-dual-v4
           cache-bin: false
           cache-on-failure: false
+      - name: Download shared startup smoke fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 3
+        with:
+          name: pamu-smoke-fixtures-${{ github.sha }}
+          path: startup-fixtures
       - name: Build and collect macOS arm64 desktop package
         id: pkg-arm64
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: frontend-assets-${{ github.sha }}
+          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
           target: aarch64-apple-darwin
           formats: dmg
       - name: Smoke test installed macOS arm64 app
         timeout-minutes: 10
         env:
           XTASK_BIN: ${{ steps.pkg-arm64.outputs.xtask-bin }}
-        run: bash scripts/packaging/smoke-macos-package.sh arm64 --xtask-bin "$XTASK_BIN"
+        run: bash scripts/packaging/smoke-macos-package.sh arm64 --xtask-bin "$XTASK_BIN" --fixtures-dir "${PWD}/startup-fixtures"
       - name: Upload macOS arm64 package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
@@ -178,7 +238,7 @@ jobs:
         id: pkg-x64
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: frontend-assets-${{ github.sha }}
+          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
           download-assets: "false"
           target: x86_64-apple-darwin
           formats: dmg
@@ -187,7 +247,7 @@ jobs:
         timeout-minutes: 10
         env:
           XTASK_BIN: ${{ steps.pkg-arm64.outputs.xtask-bin }}
-        run: bash scripts/packaging/smoke-macos-package.sh x86_64 --xtask-bin "$XTASK_BIN"
+        run: bash scripts/packaging/smoke-macos-package.sh x86_64 --xtask-bin "$XTASK_BIN" --fixtures-dir "${PWD}/startup-fixtures"
       - name: Upload macOS x64 package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
@@ -199,8 +259,8 @@ jobs:
 
   package-ubuntu:
     name: Package ubuntu-x64
-    needs: [preflight, build-frontend-assets]
-    if: needs.preflight.outputs.should_run == 'true'
+    needs: [preflight, build-frontend-assets, seed-smoke-fixtures]
+    if: ${{ !cancelled() && needs.seed-smoke-fixtures.result == 'success' && needs.build-frontend-assets.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -224,30 +284,29 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
         with:
           mise-tools: "tauri-cli"
+          mise-cache: "false"
           rust: "true"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: package-x86_64-unknown-linux-gnu-v3
           cache-bin: false
           cache-on-failure: false
+      - name: Download shared startup smoke fixtures
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 3
+        with:
+          name: pamu-smoke-fixtures-${{ github.sha }}
+          path: startup-fixtures
+      - name: Mark shared xtask binary executable
+        run: chmod +x startup-fixtures/xtask
       - name: Build and collect Ubuntu desktop packages
-        id: pkg
         uses: ./.github/actions/package-desktop-app
         with:
-          artifact-name: frontend-assets-${{ github.sha }}
+          artifact-name: ${{ inputs.frontend-artifact-name || format('frontend-assets-{0}', github.sha) }}
           target: x86_64-unknown-linux-gnu
           formats: deb,appimage
           check-appimage-exec: "true"
-      - name: Seed Ubuntu startup smoke fixtures
-        timeout-minutes: 5
-        env:
-          XTASK_BIN: ${{ steps.pkg.outputs.xtask-bin }}
-        run: |
-          mkdir -p startup-fixtures
-          install -m 0755 "$XTASK_BIN" startup-fixtures/xtask
-          for fixture in current higher-version corrupt; do
-            "$XTASK_BIN" seed-smoke-db "startup-fixtures/$fixture.sqlite3" "$fixture"
-          done
+          xtask-bin: startup-fixtures/xtask
       - name: Upload Ubuntu package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
@@ -256,32 +315,16 @@ jobs:
           path: desktop-package/
           if-no-files-found: error
           compression-level: 0
-      - name: Upload Ubuntu startup smoke fixtures
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        timeout-minutes: 5
-        with:
-          name: pamu-ubuntu-smoke-fixtures-${{ github.sha }}
-          path: startup-fixtures/
-          if-no-files-found: error
-          compression-level: 0
 
   smoke-ubuntu:
-    name: Smoke Ubuntu ${{ matrix.ubuntu }}
-    needs: [preflight, package-ubuntu]
-    if: needs.preflight.outputs.should_run == 'true'
+    name: Smoke Ubuntu (24.04 + 26.04)
+    needs: [preflight, package-ubuntu, seed-smoke-fixtures]
+    if: ${{ !cancelled() && needs.package-ubuntu.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - ubuntu: "24.04"
-            image: ghcr.io/buktal/pamu-smoke:ubuntu-24.04@sha256:323a1a9d3d1823cdf6ce6fd7f7fc291d13053af94a57280f8095706075056c50
-          - ubuntu: "26.04"
-            image: ghcr.io/buktal/pamu-smoke:ubuntu-26.04@sha256:f78bd05fcdd94abd1cb7e04ed3e3af881c90002a8fcbb7ccc82f63abf51a66bc
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -297,17 +340,32 @@ jobs:
         with:
           name: pamu-ubuntu-x64-${{ github.sha }}
           path: desktop-package
-      - name: Download Ubuntu startup smoke fixtures
+      - name: Download shared startup smoke fixtures
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 5
         with:
-          name: pamu-ubuntu-smoke-fixtures-${{ github.sha }}
+          name: pamu-smoke-fixtures-${{ github.sha }}
           path: startup-fixtures
-      - name: Run Ubuntu ${{ matrix.ubuntu }} package smoke test
-        timeout-minutes: 10
+      - name: Run Ubuntu 24.04 and 26.04 package smoke tests
+        timeout-minutes: 15
+        env:
+          SMOKE_IMAGE_24_04: ghcr.io/buktal/pamu-smoke:ubuntu-24.04@sha256:323a1a9d3d1823cdf6ce6fd7f7fc291d13053af94a57280f8095706075056c50
+          SMOKE_IMAGE_26_04: ghcr.io/buktal/pamu-smoke:ubuntu-26.04@sha256:f78bd05fcdd94abd1cb7e04ed3e3af881c90002a8fcbb7ccc82f63abf51a66bc
         run: |
+          set -euo pipefail
           chmod +x "${PWD}/startup-fixtures/xtask"
-          bash scripts/packaging/run-ubuntu-smoke-container.sh \
-            "${{ matrix.image }}" \
-            "${PWD}/desktop-package" \
-            "${PWD}/startup-fixtures"
+          app_identifier="$(jq -er '.identifier' desktop-package/build.json)"
+          test -n "$app_identifier"
+          for smoke_image in "$SMOKE_IMAGE_24_04" "$SMOKE_IMAGE_26_04"; do
+            if [[ "$smoke_image" != *"@sha256:"* ]]; then
+              echo "Smoke image must be pinned by digest (@sha256:...): $smoke_image" >&2
+              exit 1
+            fi
+            docker pull "$smoke_image"
+            docker run --rm \
+              -e "APP_IDENTIFIER=$app_identifier" \
+              --mount "type=bind,src=${PWD}/desktop-package,dst=/package,readonly" \
+              --mount "type=bind,src=${PWD}/scripts/packaging/smoke-ubuntu-package.sh,dst=/smoke.sh,readonly" \
+              --mount "type=bind,src=${PWD}/startup-fixtures,dst=/fixtures,readonly" \
+              "$smoke_image" bash /smoke.sh
+          done

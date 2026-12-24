@@ -31,9 +31,9 @@ export const terminalLocale = defineLocaleBundle({
       exitedBannerGeneric: "终端进程已退出。历史输出已保留。",
       reconnectingBanner: "终端输出速率较高，正在重新拉取最新快照同步视图…",
       executionRootLimitNotice:
-        "当前执行根目录最多同时运行 {{limit}} 个活跃终端会话，请先停止或关闭不再使用的终端。",
+        "当前目录最多同时运行 {{limit}} 个活跃终端，请先停止或关闭不再使用的终端。",
       globalLimitNotice:
-        "全局最多同时运行 {{limit}} 个活跃终端会话，请先停止或关闭其他执行根目录中的终端。",
+        "最多同时运行 {{limit}} 个活跃终端，请先停止或关闭其他目录中的终端。",
       writeTooLargeNotice:
         "单次终端输入不能超过 {{limitKiB}} KiB，请分段粘贴或通过脚本文件执行。",
       actionFailedNotice: "终端操作失败：{{message}}",
@@ -62,7 +62,7 @@ export const terminalLocale = defineLocaleBundle({
       quoteSelectionAction: "引用至输入框",
       quotedToComposerNotice: "已将终端选区引用至输入框",
       quoteTruncatedNotice: "终端选区较长，已截断并引用至输入框",
-      quoteNoActiveComposer: "当前没有可编辑的输入框，请先切回线程页面",
+      quoteNoActiveComposer: "当前没有可编辑的输入框，请先切回对话页面",
       splitHorizontal: "向右分屏",
       splitVertical: "向下分屏",
       unsplit: "恢复单屏",
@@ -100,9 +100,9 @@ export const terminalLocale = defineLocaleBundle({
       reconnectingBanner:
         "High-volume terminal output detected; resynchronizing from the latest snapshot…",
       executionRootLimitNotice:
-        "Reached the per-execution-root limit of {{limit}} active terminal sessions. Stop or close an unused terminal first.",
+        "Reached the current folder limit of {{limit}} active terminals. Stop or close an unused terminal first.",
       globalLimitNotice:
-        "Reached the global limit of {{limit}} active terminal sessions. Stop or close a terminal in another execution root first.",
+        "Reached the global limit of {{limit}} active terminals. Stop or close a terminal in another folder first.",
       writeTooLargeNotice:
         "Single terminal input cannot exceed {{limitKiB}} KiB. Paste in smaller chunks or run from a script file.",
       actionFailedNotice: "Terminal action failed: {{message}}",
@@ -133,7 +133,7 @@ export const terminalLocale = defineLocaleBundle({
       quoteTruncatedNotice:
         "Terminal selection was truncated and quoted into composer",
       quoteNoActiveComposer:
-        "No editable composer is currently active. Return to a thread first.",
+        "No editable composer is currently active. Return to a chat first.",
       splitHorizontal: "Split right",
       splitVertical: "Split down",
       unsplit: "Single pane",

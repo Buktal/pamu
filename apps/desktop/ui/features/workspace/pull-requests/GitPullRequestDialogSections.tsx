@@ -9,6 +9,7 @@ import type {
   PreparePullRequestResult,
   PullRequestSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -23,12 +24,11 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppTextarea, FormFieldLabel } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   resolveChecksStateMeta,
   resolvePullRequestStateMeta,
@@ -143,6 +143,7 @@ export function GitPullRequestUnavailableSection({
   const guidance = resolveUnavailableGuidance(
     prepare.unavailableReason,
     prepare.host,
+    prepare.compareUrl,
   );
   const isUnsupportedHost = prepare.unavailableReason === "unsupported_host";
 
@@ -164,7 +165,14 @@ export function GitPullRequestUnavailableSection({
           <div className="flex flex-col gap-1">
             <span>{t(guidance.descriptionKey)}</span>
             {prepare.message && (
-              <span className="font-mono text-xs opacity-90">
+              <span
+                className={cn(
+                  "break-words font-mono text-xs",
+                  guidance.tone === "neutral"
+                    ? "text-muted-foreground"
+                    : "text-current",
+                )}
+              >
                 {prepare.message}
               </span>
             )}
@@ -232,7 +240,6 @@ function PullRequestPushFirstButton({
       disabled={disabled}
       data-testid={testId}
       onClick={onClick}
-      className="border-warning bg-card text-foreground"
     >
       <CloudUpload />
       <span>{t("pullRequests.pushBranchFirstAction")}</span>
@@ -351,20 +358,20 @@ function GitPullRequestBranchRangeFields({
   return (
     <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-border-subtle bg-panel p-3 sm:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-1">
-        <Label className="text-xs text-muted-foreground">
+        <FormFieldLabel className="text-xs text-muted-foreground">
           {t("pullRequests.headBranchLabel")}
-        </Label>
+        </FormFieldLabel>
         <div className="flex h-8 items-center rounded-lg border border-border-subtle bg-card px-2.5 font-mono text-sm text-card-foreground">
           <span className="truncate">{headBranch ?? "—"}</span>
         </div>
       </div>
       <div className="flex min-w-0 flex-col gap-1">
-        <Label
+        <FormFieldLabel
           htmlFor="pr-base-branch-input"
           className="text-xs text-muted-foreground"
         >
           {t("pullRequests.baseBranchLabel")}
-        </Label>
+        </FormFieldLabel>
         <Input
           id="pr-base-branch-input"
           data-testid="pr-base-branch-input"
@@ -459,9 +466,12 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
       />
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="pr-title-input" className="text-sm font-medium">
+        <FormFieldLabel
+          htmlFor="pr-title-input"
+          className="text-sm font-medium"
+        >
           {t("pullRequests.titleLabel")}
-        </Label>
+        </FormFieldLabel>
         <Input
           id="pr-title-input"
           data-testid="pr-title-input"
@@ -474,10 +484,10 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="pr-body-input" className="text-sm font-medium">
+        <FormFieldLabel htmlFor="pr-body-input" className="text-sm font-medium">
           {t("pullRequests.bodyLabel")}
-        </Label>
-        <Textarea
+        </FormFieldLabel>
+        <AppTextarea
           id="pr-body-input"
           data-testid="pr-body-input"
           value={props.body}
@@ -490,12 +500,12 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
 
       <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <Label
+          <FormFieldLabel
             htmlFor="pr-draft-switch"
             className="cursor-pointer text-sm font-medium text-foreground"
           >
             {t("pullRequests.draftLabel")}
-          </Label>
+          </FormFieldLabel>
           <span className="text-xs text-muted-foreground">
             {t("pullRequests.draftDescription")}
           </span>

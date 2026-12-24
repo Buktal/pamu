@@ -50,6 +50,11 @@ export function invalidateEditAndResendValidation(threadId: string): void {
   validationSeqByThread.delete(threadId);
 }
 
+// Clears all pending Edit & Resend reference-validation sequence counters.
+export function clearEditAndResendValidation(): void {
+  validationSeqByThread.clear();
+}
+
 // Reports whether the thread composer holds an active follow-up edit, unsent text, references, or staged attachments.
 export function hasUnsentComposerDraft(
   threadId: string,

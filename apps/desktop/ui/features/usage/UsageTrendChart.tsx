@@ -24,7 +24,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart";
-import { formatCompactTokens, formatUsageUsd } from "@/lib/usageFormat";
+import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
 
 export interface UsageTrendChartProps {
   points: readonly UsageDailyPoint[];

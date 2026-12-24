@@ -546,7 +546,7 @@ export function createGitWorkflowStore(
   });
 }
 
-/** Singleton Git workflow store shared across TitleBar, Composer Changes Pill, Changes Pane, and ExecutionRootDeliveryHost. */
+/** Singleton Git workflow store shared across TitleBar, Composer Changes Pill, Changes Pane, ExecutionRootDeliveryHost, and shellLifecycleCoordinator. */
 export const gitWorkflowStore = createGitWorkflowStore();
 
 // React selector hook bound to the shared singleton `gitWorkflowStore`.

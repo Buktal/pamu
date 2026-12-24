@@ -22,6 +22,7 @@ import {
 } from "@/features/terminal/terminalStore";
 import { THREADS_QUERY_KEY } from "@/features/workspace";
 import { applyLanguagePreference } from "@/i18n";
+import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
@@ -35,10 +36,7 @@ import {
   useSettingsStore,
 } from "@/state";
 import { bootShellLifecycle } from "./shellLifecycleCoordinator";
-import {
-  attachAsyncSubscription,
-  startThreadActivityCoordinator,
-} from "./threadActivityCoordinator";
+import { startThreadActivityCoordinator } from "./threadActivityCoordinator";
 
 export interface RegisterGlobalShellShortcutsParams {
   registry?: ShortcutRegistry;
@@ -117,65 +115,32 @@ export function registerGlobalShellShortcuts(
 
 // Subscribes to native desktop menu actions (`open-settings`, `open-about`, `toggle-sidebar`).
 export function subscribeHostMenuActions(): () => void {
-  let active = true;
-  let unlisten: (() => void) | null = null;
-  void subscribeMenuActions((action) => {
-    if (!active) return;
-    if (action === "open-settings") {
-      useNavigationStore.getState().setActiveView("settings");
-    } else if (action === "open-about") {
-      useDialogStore.getState().setAboutOpen(true);
-    } else if (action === "toggle-sidebar") {
-      useLayoutStore.getState().toggleSidebar();
-    }
-  }).then(
-    (dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
+  return attachAsyncSubscription((isActive) =>
+    subscribeMenuActions((action) => {
+      if (!isActive()) return;
+      if (action === "open-settings") {
+        useNavigationStore.getState().setActiveView("settings");
+      } else if (action === "open-about") {
+        useDialogStore.getState().setAboutOpen(true);
+      } else if (action === "toggle-sidebar") {
+        useLayoutStore.getState().toggleSidebar();
       }
-    },
-    (error) => {
-      console.warn("[pamu] failed to attach menu action subscription:", error);
-    },
+    }),
   );
-  return () => {
-    active = false;
-    unlisten?.();
-  };
 }
 
 // Registers the single global provider-auth change listener that invalidates per-instance probe caches.
 export function subscribeProviderAuthInvalidation(
   queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
 ): () => void {
-  let active = true;
-  let unlisten: (() => void) | null = null;
-  void subscribeProviderAuthChanged((event) => {
-    if (!active) return;
-    void queryClient.invalidateQueries({
-      queryKey: providerProbeQueryKey(event.instanceId),
-    });
-  }).then(
-    (dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
-      }
-    },
-    (error) => {
-      console.warn(
-        "[pamu] failed to attach provider auth invalidation subscription:",
-        error,
-      );
-    },
+  return attachAsyncSubscription((isActive) =>
+    subscribeProviderAuthChanged((event) => {
+      if (!isActive()) return;
+      void queryClient.invalidateQueries({
+        queryKey: providerProbeQueryKey(event.instanceId),
+      });
+    }),
   );
-  return () => {
-    active = false;
-    unlisten?.();
-  };
 }
 
 // Synchronizes i18next locale and document lang with `useSettingsStore.settings.language` and returns a disposer.
@@ -217,19 +182,10 @@ export function useShellRuntime(params: {
     void useLifecycleStore.getState().loadStartupRecovery();
     void useUpdaterStore.getState().hydrate();
 
-    let active = true;
-    const asyncDisposers: Array<() => void> = [];
-    const isActive = () => active;
-    attachAsyncSubscription(
-      useUpdaterStore.getState().subscribe(),
-      isActive,
-      asyncDisposers,
-    );
-    attachAsyncSubscription(
-      useLifecycleStore.getState().subscribe(),
-      isActive,
-      asyncDisposers,
-    );
+    const asyncDisposers: Array<() => void> = [
+      attachAsyncSubscription(() => useUpdaterStore.getState().subscribe()),
+      attachAsyncSubscription(() => useLifecycleStore.getState().subscribe()),
+    ];
 
     const stopShellLifecycle = bootShellLifecycle();
     const stopThemeSync = subscribeSettingsThemeSync();
@@ -262,7 +218,6 @@ export function useShellRuntime(params: {
     }));
 
     return () => {
-      active = false;
       for (const dispose of asyncDisposers) dispose();
       stopShellLifecycle();
       stopThemeSync();

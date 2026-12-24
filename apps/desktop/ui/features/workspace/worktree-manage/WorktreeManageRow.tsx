@@ -24,6 +24,9 @@ import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -32,12 +35,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
+import { truncatePathMiddle } from "@/lib/executionRoot";
 import type { WorktreeRowError } from "./managedWorktreesDialogStore";
 import {
   formatManagedWorktreeLabel,
@@ -235,7 +234,7 @@ function WorktreeRowMetadata({
         title={displayPath}
         className="block truncate font-mono text-xs text-subtle-foreground"
       >
-        {displayPath}
+        {truncatePathMiddle(displayPath, 54)}
       </span>
 
       {dirty?.isDirty && (
@@ -318,9 +317,9 @@ function WorktreeRowIconButton({
       >
         {icon}
       </TooltipTrigger>
-      <TooltipContent side="bottom">
+      <AppTooltipContent side="bottom">
         <span className="text-xs">{label}</span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }
@@ -377,11 +376,11 @@ function WorktreeRowActions({
             <Plus data-icon="inline-start" />
             <span>{t("worktreeManage.newThreadInWorktree")}</span>
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <AppTooltipContent side="bottom">
             <span className="text-xs">
               {t("worktreeManage.newThreadInWorktreeTooltip")}
             </span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
       )}
 

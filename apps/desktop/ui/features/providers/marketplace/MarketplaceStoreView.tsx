@@ -16,7 +16,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -70,6 +70,7 @@ export interface MarketplaceStoreViewProps {
   activeFilter: MarketplaceFilterKey;
   searchQuery: string;
   statusBanner: MarketplaceStoreBanner | null;
+  viewSwitcher?: ReactNode;
   onFilterChange: (filter: MarketplaceFilterKey) => void;
   onSearchChange: (query: string) => void;
   onCheckUpdates: () => void;
@@ -112,6 +113,7 @@ export function MarketplaceStoreView({
   activeFilter,
   searchQuery,
   statusBanner,
+  viewSwitcher,
   onFilterChange,
   onSearchChange,
   onCheckUpdates,
@@ -150,6 +152,7 @@ export function MarketplaceStoreView({
       data-testid="marketplace-store-view"
       className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
+      {viewSwitcher}
       {/* Marketplace header */}
       <SettingsPageHeader
         title={t("marketplace.title")}
@@ -158,7 +161,7 @@ export function MarketplaceStoreView({
           <>
             <Button
               type="button"
-              variant="secondary"
+              variant="outline"
               size="lg"
               disabled={isCheckingUpdates || isLoading}
               data-testid="marketplace-check-updates-button"
@@ -176,16 +179,18 @@ export function MarketplaceStoreView({
               </span>
             </Button>
 
-            <Button
-              type="button"
-              variant="default"
-              size="lg"
-              data-testid="marketplace-open-manage-button"
-              onClick={onOpenManage}
-            >
-              <SlidersHorizontal data-icon="inline-start" />
-              <span>{t("marketplace.viewManage")}</span>
-            </Button>
+            {!viewSwitcher && (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                data-testid="marketplace-open-manage-button"
+                onClick={onOpenManage}
+              >
+                <SlidersHorizontal data-icon="inline-start" />
+                <span>{t("marketplace.viewManage")}</span>
+              </Button>
+            )}
           </>
         }
       />
@@ -293,7 +298,7 @@ export function MarketplaceStoreView({
           </TabsList>
         </Tabs>
 
-        <AppInputGroup className="h-9 w-full max-w-xs rounded-xl border-input-border bg-input hover:border-border-hover">
+        <AppInputGroup className="h-8 w-full max-w-xs rounded-lg border-input-border bg-input hover:border-border-hover">
           <InputGroupAddon align="inline-start">
             <Search className="size-4 text-subtle-foreground" />
           </InputGroupAddon>

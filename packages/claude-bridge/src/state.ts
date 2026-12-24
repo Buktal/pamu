@@ -7,12 +7,12 @@ import type {
   SubagentItemKind,
   ToolCallStatus,
 } from "@pamu/contracts";
+import { ClaudeCompactionTracker } from "@/turn/compaction";
+import { PlanTracker } from "@/turn/plan";
+import type { Turn } from "@/turn/turns";
 import type { ClaudePdfSessionBudget } from "./attachments";
-import { ClaudeCompactionTracker } from "./compaction";
-import { PlanTracker } from "./plan";
 import type { QueryRun } from "./query";
 import { ClaudeSubagentTracker } from "./subagents";
-import type { Turn } from "./turns";
 
 /** Raw failure fields forwarded verbatim to the Rust Claude adapter for single-source classification. */
 export type BridgeRawFailure = {

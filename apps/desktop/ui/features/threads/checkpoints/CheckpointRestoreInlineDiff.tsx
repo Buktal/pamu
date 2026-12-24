@@ -8,9 +8,8 @@ import type {
   CheckpointDiffResult,
   CheckpointRestorePreviewFile,
 } from "@pamu/contracts";
-import { cn } from "cn";
 import { useTranslation } from "react-i18next";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import { splitCheckpointPath } from "./checkpointModel";
 
@@ -35,37 +34,23 @@ function InlineDiffModeToolbar({
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-panel px-3 py-2">
-      <ToggleGroup
-        data-testid="checkpoint-restore-inline-diff-mode"
-        value={[mode]}
-        onValueChange={(next) => {
-          const chosen = next[0];
-          if (chosen === "restore_preview" || chosen === "turn") {
-            onModeChange(chosen);
-          }
-        }}
-        spacing={0}
-        className="rounded-lg border border-border-subtle bg-surface p-0.5"
-      >
-        <ToggleGroupItem
-          value="restore_preview"
-          className={cn(
-            "h-6 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-            mode === "restore_preview" && "bg-selected text-foreground",
-          )}
-        >
-          {t("checkpoints.restoreDiffModeImpact")}
-        </ToggleGroupItem>
-        <ToggleGroupItem
-          value="turn"
-          className={cn(
-            "h-6 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
-            mode === "turn" && "bg-selected text-foreground",
-          )}
-        >
-          {t("checkpoints.restoreDiffModeTurn")}
-        </ToggleGroupItem>
-      </ToggleGroup>
+      <SegmentedControl
+        value={mode}
+        onValueChange={onModeChange}
+        size="xs"
+        testId="checkpoint-restore-inline-diff-mode"
+        ariaLabel={t("checkpoints.restoreDiffModeImpact")}
+        options={[
+          {
+            value: "restore_preview",
+            label: t("checkpoints.restoreDiffModeImpact"),
+          },
+          {
+            value: "turn",
+            label: t("checkpoints.restoreDiffModeTurn"),
+          },
+        ]}
+      />
     </div>
   );
 }

@@ -1,9 +1,9 @@
-# Triage 标签
+# Triage 标签路由表
 
-| 状态角色          | GitHub 标签       | 含义                        |
-| ----------------- | ----------------- | --------------------------- |
-| `needs-triage`    | `needs-triage`    | 待维护者评估                |
-| `needs-info`      | `needs-info`      | 等待报告人补充信息          |
-| `ready-for-agent` | `ready-for-agent` | 规格明确，可交给 Agent 处理 |
-| `ready-for-human` | `ready-for-human` | 需要人工处理                |
-| `wontfix`         | `wontfix`         | 不予处理                    |
+| Label             | 语义                 | Agent 动作约束                          |
+| ----------------- | -------------------- | --------------------------------------- |
+| `needs-triage`    | 待维护者评估         | 仅只读分析与补充事实；禁止自行实施      |
+| `needs-info`      | 等待报告人补充信息   | 暂停实施；可整理缺失复现条件清单        |
+| `ready-for-agent` | 规格明确、可执行     | 允许领取并实施（先检 `blockedBy` 为空） |
+| `ready-for-human` | 须人工决策或实机操作 | 停机交由维护者处理；禁止绕过            |
+| `wontfix`         | 不予处理             | 跳过；禁止 reopen 或发起关联实现        |

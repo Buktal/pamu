@@ -30,7 +30,7 @@ use common::{next_change, wait_turn_terminal};
 use pamu_agent_runtime::{
     INTERRUPTED_BY_RESTART_REASON, RuntimeError,
     export::ThreadExportFormat,
-    model::{CreateThread, ThreadChange},
+    model::{CreateThread, ThreadChange, TurnItem},
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
@@ -39,7 +39,8 @@ use pamu_provider_api::{
     ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderConfig, ProviderDescription,
     ProviderEvent, ProviderFuture, ProviderInstanceConfig, ProviderInstanceResolver, ProviderKind,
     ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
-    ResolvedRuntimeContext, SECRET_REF_PREFIX, SessionContext, TurnStatus,
+    ResolvedRuntimeContext, SECRET_REF_PREFIX, SessionContext, SubagentItemDelta, SubagentItemKind,
+    SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus, ToolKind, TurnStatus,
     compute_config_fingerprint, default_builtin_instances,
 };
 use rusqlite::Connection;
@@ -288,6 +289,132 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                                 "upstream error api={api} pw={pw} env={env_tok}"
                                             )),
                                             failure: None,
+                                        })
+                                        .await;
+                                }
+                                "echo-tool-and-subagent-secrets" => {
+                                    let env_tok = runtime_ctx
+                                        .environment
+                                        .iter()
+                                        .find(|(k, _)| k == "CUSTOM_SECRET_ENV")
+                                        .map(|(_, v)| v.clone())
+                                        .unwrap_or_default();
+                                    let _ = tx
+                                        .send(ProviderEvent::ToolCallStarted {
+                                            turn_id,
+                                            call_id: "call-sec".into(),
+                                            kind: ToolKind::Command,
+                                            tool_name: "bash".into(),
+                                            title: "run".into(),
+                                            command: None,
+                                            input: None,
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::ToolCallCompleted {
+                                            turn_id,
+                                            call_id: "call-sec".into(),
+                                            status: ToolCallStatus::Failed,
+                                            output: None,
+                                            result: None,
+                                            exit_code: Some(1),
+                                            error: Some(format!(
+                                                "tool command rejected custom {env_tok} credential"
+                                            )),
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::SubagentLifecycle {
+                                            turn_id,
+                                            update: SubagentLifecycleUpdate {
+                                                native_subagent_id: "sa-live".into(),
+                                                parent_tool_call_id: None,
+                                                name: "Worker".into(),
+                                                role: None,
+                                                task_title: None,
+                                                prompt_preview: None,
+                                                status: SubagentStatus::Failed,
+                                                can_cancel: false,
+                                                has_detailed_stream: true,
+                                                current_step_summary: None,
+                                                error: Some(format!(
+                                                    "live lifecycle leaked {env_tok} value"
+                                                )),
+                                            },
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::SubagentItemDelta {
+                                            turn_id,
+                                            delta: SubagentItemDelta {
+                                                native_subagent_id: "sa-live".into(),
+                                                item_id: "fail-live".into(),
+                                                kind: SubagentItemKind::Failure,
+                                                title: None,
+                                                tool_name: None,
+                                                tool_kind: None,
+                                                status: Some(ToolCallStatus::Failed),
+                                                text_delta: Some(format!(
+                                                    "live failure text {env_tok} value"
+                                                )),
+                                                input_preview: None,
+                                                output_delta: None,
+                                                error: Some(format!(
+                                                    "live delta error {env_tok} value"
+                                                )),
+                                                completed: true,
+                                            },
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Completed,
+                                            error: None,
+                                            failure: None,
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::SubagentLifecycle {
+                                            turn_id,
+                                            update: SubagentLifecycleUpdate {
+                                                native_subagent_id: "sa-detached".into(),
+                                                parent_tool_call_id: None,
+                                                name: "Detached".into(),
+                                                role: None,
+                                                task_title: None,
+                                                prompt_preview: None,
+                                                status: SubagentStatus::Failed,
+                                                can_cancel: false,
+                                                has_detailed_stream: true,
+                                                current_step_summary: None,
+                                                error: Some(format!(
+                                                    "detached lifecycle {env_tok} value"
+                                                )),
+                                            },
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::SubagentItemDelta {
+                                            turn_id,
+                                            delta: SubagentItemDelta {
+                                                native_subagent_id: "sa-detached".into(),
+                                                item_id: "fail-detached".into(),
+                                                kind: SubagentItemKind::Failure,
+                                                title: None,
+                                                tool_name: None,
+                                                tool_kind: None,
+                                                status: Some(ToolCallStatus::Failed),
+                                                text_delta: Some(format!(
+                                                    "detached failure {env_tok} value"
+                                                )),
+                                                input_preview: None,
+                                                output_delta: None,
+                                                error: Some(format!(
+                                                    "detached delta error {env_tok} value"
+                                                )),
+                                                completed: true,
+                                            },
                                         })
                                         .await;
                                 }
@@ -828,4 +955,107 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     };
     assert_eq!(agy_cfg.provider_kind, ProviderKind::Antigravity);
     assert_eq!(claude_cfg.provider_kind, ProviderKind::Claude);
+}
+
+#[tokio::test]
+async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+
+    let custom_secret = "CustomUnprefixedSecretValue987654";
+    let resolver = Arc::new(InstanceFixtureResolver::new(dir.path().to_path_buf()));
+    for (_, builtin) in default_builtin_instances() {
+        resolver.upsert(builtin, InstanceSecrets::default());
+    }
+    resolver.upsert(
+        ProviderInstanceConfig {
+            id: "opencode-custom-sec".into(),
+            provider_kind: ProviderKind::OpenCode,
+            display_name: "OpenCode Custom Secret".into(),
+            accent_color: Some(ProviderAccentColor::Violet),
+            enabled: true,
+            builtin_default: false,
+            environment: Vec::new(),
+            config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
+            last_permission_mode: None,
+            last_model_id: None,
+            last_reasoning_effort: None,
+        },
+        InstanceSecrets {
+            api_key: None,
+            server_password: None,
+            env_secret: Some(custom_secret.into()),
+        },
+    );
+
+    let (oc_adapter, _rx) = ProviderFixtureAdapter::new("opencode");
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [oc_adapter as Arc<dyn ProviderAdapter>])
+            .instance_resolver(resolver)
+            .build()
+            .unwrap();
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: workspace.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderLaunchSpec::new("opencode"),
+            instance_id: Some("opencode-custom-sec".into()),
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    runtime
+        .send(thread.id, turn_id, "echo-tool-and-subagent-secrets".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(&runtime, thread.id, turn_id).await,
+        TurnStatus::Completed
+    );
+
+    // Wait for detached post-turn subagent delta persistence to land in the snapshot.
+    let mut saw_detached = false;
+    for _ in 0..50 {
+        let snap = runtime.snapshot(thread.id).await.unwrap();
+        if snap.turns[0].items.iter().any(|item| {
+            matches!(
+                item,
+                TurnItem::SubagentSummary { native_subagent_id, trace_items, .. }
+                    if native_subagent_id == "sa-detached" && !trace_items.is_empty()
+            )
+        }) {
+            saw_detached = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        saw_detached,
+        "detached subagent trace item must be persisted"
+    );
+
+    let snap = runtime.snapshot(thread.id).await.unwrap();
+    let snap_json = serde_json::to_string(&snap).unwrap();
+    assert!(
+        !snap_json.contains(custom_secret),
+        "snapshot leaked custom active secret: {snap_json}"
+    );
+    assert!(snap_json.contains("[REDACTED]"));
+
+    runtime.shutdown().await;
+    drop(runtime);
+
+    assert!(
+        !db_files_contain_bytes(&db_path, custom_secret),
+        "plaintext custom secret found inside SQLite files!"
+    );
 }

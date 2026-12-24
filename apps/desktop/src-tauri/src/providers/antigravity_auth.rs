@@ -111,31 +111,61 @@ pub(super) fn map_antigravity_resolve_error(error: InstanceResolveError) -> Host
     )
 }
 
+/// Resolves `instance_id` as an Antigravity launch off the Tokio async worker thread.
+async fn resolve_antigravity_launch_async<R: ProviderInstanceResolver + 'static>(
+    resolver: Arc<R>,
+    instance_id: String,
+) -> HostResult<ResolvedProviderLaunch> {
+    tokio::task::spawn_blocking(move || resolve_antigravity_launch(resolver.as_ref(), &instance_id))
+        .await
+        .map_err(|err| {
+            HostCommandError::host_with_message(
+                CommandFailureCode::ProviderAuthFailed,
+                stage::PROVIDER,
+                "Antigravity 实例解析失败",
+                err.to_string(),
+            )
+        })?
+        .map_err(map_antigravity_resolve_error)
+}
+
 impl AntigravityAuthManager {
     /// Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS
     /// browser, and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
-    pub(crate) fn start_login(
+    pub(crate) async fn start_login(
         &self,
         app: AppHandle,
         host: &DesktopHost,
         instance_id: String,
     ) -> HostResult<AntigravityLoginStartResult> {
         let services = host.require_services()?;
-        let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
-            .map_err(map_antigravity_resolve_error)?;
+        let launch =
+            resolve_antigravity_launch_async(Arc::clone(&services.resolver), instance_id.clone())
+                .await?;
 
         self.abort_post_login_refresh(&instance_id);
-        let mut rx = self
-            .controller
-            .start_login(launch.clone(), AntigravityLoginTimeouts::default())
-            .map_err(|msg| {
-                HostCommandError::host_with_message(
-                    CommandFailureCode::ProviderAuthFailed,
-                    stage::PROVIDER,
-                    "启动 Antigravity 登录失败",
-                    msg,
-                )
-            })?;
+        let controller = self.controller.clone();
+        let launch_for_login = launch.clone();
+        let mut rx = tokio::task::spawn_blocking(move || {
+            controller.start_login(launch_for_login, AntigravityLoginTimeouts::default())
+        })
+        .await
+        .map_err(|err| {
+            HostCommandError::host_with_message(
+                CommandFailureCode::ProviderAuthFailed,
+                stage::PROVIDER,
+                "启动 Antigravity 登录失败",
+                err.to_string(),
+            )
+        })?
+        .map_err(|msg| {
+            HostCommandError::host_with_message(
+                CommandFailureCode::ProviderAuthFailed,
+                stage::PROVIDER,
+                "启动 Antigravity 登录失败",
+                msg,
+            )
+        })?;
 
         let target_instance_id = instance_id.clone();
         let refresh_manager = self.clone();
@@ -270,16 +300,28 @@ impl AntigravityAuthManager {
     ) -> HostResult<ProviderAuthStatus> {
         self.abort_post_login_refresh(&instance_id);
         let services = host.require_services()?;
-        let launch = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
-            .map_err(map_antigravity_resolve_error)?;
-        let status = self.controller.logout(&launch).map_err(|msg| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::ProviderAuthFailed,
-                stage::PROVIDER,
-                "退出 Antigravity 登录失败",
-                msg,
-            )
-        })?;
+        let launch =
+            resolve_antigravity_launch_async(Arc::clone(&services.resolver), instance_id.clone())
+                .await?;
+        let controller = self.controller.clone();
+        let status = tokio::task::spawn_blocking(move || controller.logout(&launch))
+            .await
+            .map_err(|err| {
+                HostCommandError::host_with_message(
+                    CommandFailureCode::ProviderAuthFailed,
+                    stage::PROVIDER,
+                    "退出 Antigravity 登录失败",
+                    err.to_string(),
+                )
+            })?
+            .map_err(|msg| {
+                HostCommandError::host_with_message(
+                    CommandFailureCode::ProviderAuthFailed,
+                    stage::PROVIDER,
+                    "退出 Antigravity 登录失败",
+                    msg,
+                )
+            })?;
         services
             .runtime
             .invalidate_provider_catalog(Some(&instance_id))
@@ -295,8 +337,9 @@ impl AntigravityAuthManager {
         workspace_path: PathBuf,
     ) -> HostResult<ProviderCatalogSnapshot> {
         let services = host.require_services()?;
-        let _ = resolve_antigravity_launch(services.resolver.as_ref(), &instance_id)
-            .map_err(map_antigravity_resolve_error)?;
+        let _ =
+            resolve_antigravity_launch_async(Arc::clone(&services.resolver), instance_id.clone())
+                .await?;
         services
             .runtime
             .list_instance_catalog(&instance_id, workspace_path, true)

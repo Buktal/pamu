@@ -139,17 +139,24 @@ fn export_snapshot_rejects_nonexistent_dotdot_symlink_into_data_dir() {
     );
 }
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use pamu_provider_api::{
     ExecutionPlan, InteractionRequest, PermissionMode, PlanStep, PlanStepStatus,
     ProviderLaunchSpec, ToolCallStatus, ToolKind, TurnStatus,
 };
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension, params};
+use uuid::Uuid;
+
+use crate::RuntimeError;
 
 use super::{
-    drafts::store::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
-    search_types::ThreadSearchHit,
+    drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
+    schema::read_schema_version,
+    search::query::ThreadSearchHit,
     workspaces::MAX_WORKSPACES,
     *,
 };
@@ -1018,7 +1025,7 @@ fn sample_search_hit(
 /// Verifies search query trimming, empty inputs, and strict `SEARCH_MAX_QUERY_CHARS` Unicode truncation.
 #[test]
 fn search_query_normalizes_and_caps_on_char_boundaries() {
-    use super::search_query::normalize_search_query;
+    use super::search::query::normalize_search_query;
 
     assert_eq!(normalize_search_query(""), "");
     assert_eq!(normalize_search_query("   \t\n  "), "");
@@ -1039,7 +1046,7 @@ fn search_query_normalizes_and_caps_on_char_boundaries() {
 /// Verifies FTS5 literal quoting escapes embedded quotes/operators and handles mixed/CJK token lengths.
 #[test]
 fn search_query_quotes_and_builds_safe_fts5_match_expressions() {
-    use super::search_query::{build_fts5_match_expr, quote_fts5_literal};
+    use super::search::query::{build_fts5_match_expr, quote_fts5_literal};
 
     assert_eq!(quote_fts5_literal("plain"), "\"plain\"");
     assert_eq!(
@@ -1066,7 +1073,7 @@ fn search_query_quotes_and_builds_safe_fts5_match_expressions() {
 /// Verifies whitespace collapsing and Unicode case-insensitive offset mapping (including multi-char case folding).
 #[test]
 fn search_query_finds_case_insensitive_offsets_for_ascii_cjk_and_unicode_folding() {
-    use super::search_query::{collapse_whitespace, find_case_insensitive_offset};
+    use super::search::query::{collapse_whitespace, find_case_insensitive_offset};
 
     assert_eq!(collapse_whitespace("  a\t\nb   c \r\n "), "a b c");
     assert_eq!(collapse_whitespace(" \t\r\n "), "");
@@ -1092,7 +1099,7 @@ fn search_query_finds_case_insensitive_offsets_for_ascii_cjk_and_unicode_folding
 /// Verifies snippet matching, multi-token non-adjacent fallback, word-boundary nudging, and CJK UTF-8 bounds.
 #[test]
 fn search_query_builds_bounded_snippets_for_exact_multitoken_and_cjk_matches() {
-    use super::search_query::match_and_build_snippet;
+    use super::search::query::match_and_build_snippet;
 
     // Edge cases: zero budget, empty text, empty query, non-matching text.
     assert_eq!(
@@ -1171,7 +1178,7 @@ fn search_query_builds_bounded_snippets_for_exact_multitoken_and_cjk_matches() {
 /// Verifies turn-hit deduplication prefers user prompts over assistant prose and sorts titles ahead of turns.
 #[test]
 fn search_query_deduplicates_turn_hits_and_orders_titles_before_turns() {
-    use super::search_query::{finalize_hits, record_turn_hit};
+    use super::search::query::{finalize_hits, record_turn_hit};
 
     let t1 = Uuid::new_v4();
     let t2 = Uuid::new_v4();
@@ -2670,7 +2677,7 @@ fn enforces_storage_index_plan_and_input_boundaries() {
     assert_eq!(store.reclaim_freed_pages(512, 0).unwrap(), 0);
 
     // NUL bytes in search queries are stripped before FTS5 execution.
-    assert_eq!(search_query::normalize_search_query("abc\0def"), "abcdef");
+    assert_eq!(search::query::normalize_search_query("abc\0def"), "abcdef");
     let _ = store
         .search_threads_with_policy(
             &ThreadSearchQuery {

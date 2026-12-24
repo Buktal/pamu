@@ -77,8 +77,9 @@ export function ThreadBottomDock({
 }: ThreadBottomDockProps) {
   const { t } = useTranslation();
   const prefersReducedMotion = useReducedMotion();
-  const { activity, exitSettling, followupQueue, composerEditorRef } =
-    composerProps;
+  const { activity, followupQueue } = composerProps;
+  const exitSettling = composerProps.execution.exitSettling;
+  const composerEditorRef = composerProps.draftState.editorRef;
   const showingInteraction = activity.composerMode === "hidden_by_interaction";
   const wasShowingInteractionRef = useRef(showingInteraction);
   const pendingFocusRestoreRef = useRef(false);
@@ -184,7 +185,7 @@ export function ThreadBottomDock({
           turn={activeTurn}
           cancelling={activity.isStopping}
           disabled={exitSettling}
-          onCancel={composerProps.onInterrupt}
+          onCancel={composerProps.execution.onInterrupt}
         />
       )}
 
@@ -295,15 +296,17 @@ export function ThreadBottomDock({
             >
               <ThreadComposerArea
                 {...composerProps}
-                showFollowupsInline={false}
-                dismissedFailureTurnIds={dismissedFailureTurnIds}
-                onDismissFailureTurnId={(turnId) =>
-                  setDismissedFailureTurnIds((prev) =>
-                    appendDismissedFailureTurnId(prev, turnId),
-                  )
-                }
-                dismissedReminderThreadId={dismissedReminderThreadId}
-                onDismissedReminderThreadIdChange={setDismissedReminderThreadId}
+                dock={{
+                  showFollowupsInline: false,
+                  dismissedFailureTurnIds,
+                  onDismissFailureTurnId: (turnId) =>
+                    setDismissedFailureTurnIds((prev) =>
+                      appendDismissedFailureTurnId(prev, turnId),
+                    ),
+                  dismissedReminderThreadId,
+                  onDismissedReminderThreadIdChange:
+                    setDismissedReminderThreadId,
+                }}
               />
             </motion.div>
           )}

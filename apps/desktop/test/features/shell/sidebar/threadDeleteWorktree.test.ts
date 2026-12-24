@@ -282,7 +282,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     expect(blockedHtml).toContain(
       'data-testid="delete-thread-worktree-blockers"',
     );
-    expect(blockedHtml).toContain("2 active terminal session(s)");
+    expect(blockedHtml).toContain("2 active terminal(s)");
     expect(blockedHtml).not.toContain("unsaved editor file(s)");
     expect(blockedHtml).toContain("disabled");
   });

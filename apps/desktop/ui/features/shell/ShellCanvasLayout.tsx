@@ -57,6 +57,19 @@ import {
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
 
+const RESIZABLE_HANDLE_BASE_CLASS =
+  "group relative bg-transparent outline-none hover:bg-transparent focus-visible:ring-0 after:pointer-events-none after:absolute after:rounded-full after:bg-border-hover after:opacity-0 after:transition-opacity after:content-[''] hover:after:opacity-100 data-[separator=active]:after:bg-ring data-[separator=active]:after:opacity-100 focus-visible:after:bg-ring focus-visible:after:opacity-100";
+
+// Registers window pointerup/pointercancel listeners to clear pane resize-drag state and returns cleanup.
+function subscribePointerDragRelease(onRelease: () => void): () => void {
+  window.addEventListener("pointerup", onRelease);
+  window.addEventListener("pointercancel", onRelease);
+  return () => {
+    window.removeEventListener("pointerup", onRelease);
+    window.removeEventListener("pointercancel", onRelease);
+  };
+}
+
 export interface ShellWorkspaceBodyProps {
   activeView: ShellView;
   initialProbing: boolean;
@@ -120,6 +133,9 @@ export function ShellWorkspaceBody({
   );
   const [isDraggingTerminalResize, setIsDraggingTerminalResize] =
     useState(false);
+  const horizontalResizing = useLayoutStore(
+    (state) => state.sidebarResizing || state.sidePaneResizing,
+  );
 
   // Clears any Settings/Onboarding command target override as soon as the user returns to the Home workspace stage.
   useEffect(() => {
@@ -135,13 +151,9 @@ export function ShellWorkspaceBody({
   // Releases drag-resizing throttle state as soon as the pointer releases anywhere on the window.
   useEffect(() => {
     if (!isDraggingTerminalResize) return;
-    const handlePointerUp = () => setIsDraggingTerminalResize(false);
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerUp);
-    return () => {
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", handlePointerUp);
-    };
+    return subscribePointerDragRelease(() =>
+      setIsDraggingTerminalResize(false),
+    );
   }, [isDraggingTerminalResize]);
 
   const showBottomTerminal =
@@ -245,7 +257,10 @@ export function ShellWorkspaceBody({
         <ResizableHandle
           aria-label={t("terminal.resizeHandleLabel")}
           onPointerDown={() => setIsDraggingTerminalResize(true)}
-          className="group relative h-1 w-full bg-transparent outline-none hover:bg-transparent focus-visible:ring-0 after:pointer-events-none after:absolute after:inset-x-3 after:top-1/2 after:h-0.5 after:-translate-y-1/2 after:rounded-full after:bg-border-hover after:opacity-0 after:transition-opacity after:content-[''] hover:after:opacity-100 data-[separator=active]:after:bg-ring data-[separator=active]:after:opacity-100 focus-visible:after:opacity-100"
+          className={cn(
+            RESIZABLE_HANDLE_BASE_CLASS,
+            "h-1 w-full after:inset-x-3 after:top-1/2 after:h-0.5 after:-translate-y-1/2",
+          )}
         />
       )}
 
@@ -274,6 +289,7 @@ export function ShellWorkspaceBody({
               executionRoot={drawerExecutionRoot}
               isResizing={
                 isDraggingTerminalResize ||
+                horizontalResizing ||
                 !showBottomTerminal ||
                 terminalAnimated.isAnimating
               }
@@ -303,18 +319,17 @@ export function ShellHorizontalCanvas({
   const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
   const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
   const setSidePaneOpen = useLayoutStore((state) => state.setSidePaneOpen);
+  const setSidePaneResizing = useLayoutStore(
+    (state) => state.setSidePaneResizing,
+  );
   const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
     useState(false);
 
   useEffect(() => {
     if (!isDraggingSidePaneResize) return;
-    const handlePointerUp = () => setIsDraggingSidePaneResize(false);
-    window.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("pointercancel", handlePointerUp);
-    return () => {
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("pointercancel", handlePointerUp);
-    };
+    return subscribePointerDragRelease(() =>
+      setIsDraggingSidePaneResize(false),
+    );
   }, [isDraggingSidePaneResize]);
 
   const sidePaneAnimated = useAnimatedResizablePanel({
@@ -323,6 +338,13 @@ export function ShellHorizontalCanvas({
     orientation: "horizontal",
     animate: !isDraggingSidePaneResize,
   });
+
+  const sidePaneResizingActive =
+    isDraggingSidePaneResize || sidePaneAnimated.isAnimating;
+  useEffect(() => {
+    setSidePaneResizing(sidePaneResizingActive);
+    return () => setSidePaneResizing(false);
+  }, [setSidePaneResizing, sidePaneResizingActive]);
 
   // Unmounts side-pane watchers/workers only after the animated close transition has settled.
   const sidePaneMounted = showRightSidePane || sidePaneAnimated.isAnimating;
@@ -358,7 +380,10 @@ export function ShellHorizontalCanvas({
         <ResizableHandle
           aria-label={t("sidePane.resizeHandleLabel")}
           onPointerDown={() => setIsDraggingSidePaneResize(true)}
-          className="group relative h-full w-1 bg-transparent outline-none hover:bg-transparent focus-visible:ring-0 after:pointer-events-none after:absolute after:inset-y-3 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border-hover after:opacity-0 after:transition-opacity after:content-[''] hover:after:opacity-100 data-[separator=active]:after:bg-ring data-[separator=active]:after:opacity-100 focus-visible:after:opacity-100"
+          className={cn(
+            RESIZABLE_HANDLE_BASE_CLASS,
+            "h-full w-1 after:inset-y-3 after:left-1/2 after:w-0.5 after:-translate-x-1/2",
+          )}
         />
       )}
 
@@ -373,19 +398,20 @@ export function ShellHorizontalCanvas({
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth}
         maxSize="65%"
         className={cn(
-          "flex min-h-0 min-w-0 overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none",
-          showRightSidePane ? "opacity-100" : "pointer-events-none opacity-0",
+          "flex min-h-0 min-w-0 overflow-hidden",
+          !showRightSidePane && "pointer-events-none",
         )}
       >
         {sidePaneMounted && (
           <div
             aria-hidden={!showRightSidePane}
             inert={!showRightSidePane || undefined}
-            className="flex h-full min-h-0 w-[var(--pamu-pane-locked-width,100%)] shrink-0"
+            className="flex h-full min-h-0 w-full min-w-0 flex-1"
           >
             <DiffWorkerPoolProvider>
               <WorkspaceSidePane
                 executionRoot={activeExecutionRoot}
+                showCloseButton={showRightSidePane}
                 showWindowControls={showRightSidePane}
                 filesSlot={
                   <WorkspaceFilesPane

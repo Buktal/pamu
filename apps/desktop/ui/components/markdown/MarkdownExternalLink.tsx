@@ -10,11 +10,11 @@ import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Pressable } from "@/components/Button";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+} from "@/components/Overlays";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { appToast } from "@/state";
 import { classifyExternalUrl } from "./markdownSafety";
 
@@ -83,7 +83,7 @@ export function MarkdownExternalLink({
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
         </TooltipTrigger>
-        <TooltipContent side="top">{copyLabel}</TooltipContent>
+        <AppTooltipContent side="top">{copyLabel}</AppTooltipContent>
       </Tooltip>
     </span>
   );

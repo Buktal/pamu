@@ -25,7 +25,7 @@ pub use patch::{
     ProviderInstanceDescriptor, ProviderInstanceResolver, ResolvedProviderInstance,
     ResolvedRuntimeContext, SecretFieldPatch, UpdateProviderInstanceInput,
     compute_config_fingerprint, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-    validate_provider_instance_config,
+    lookup_env, lookup_env_non_empty, validate_provider_instance_config,
 };
 
 /// Upper bound on total persisted provider instances across built-in and generic ACP drivers.
@@ -182,6 +182,7 @@ const CLAUDE_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities 
     subagents: true,
     subagent_cancel: true,
     context_usage: true,
+    external_mcp: true,
     dynamic_capabilities: false,
 };
 
@@ -208,6 +209,7 @@ const CODEX_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
     subagents: true,
     subagent_cancel: true,
     context_usage: true,
+    external_mcp: true,
     dynamic_capabilities: false,
 };
 
@@ -234,6 +236,7 @@ const ANTIGRAVITY_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabili
     subagents: false,
     subagent_cancel: false,
     context_usage: false,
+    external_mcp: true,
     dynamic_capabilities: true,
 };
 
@@ -260,6 +263,7 @@ const OPENCODE_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilitie
     subagents: true,
     subagent_cancel: true,
     context_usage: true,
+    external_mcp: true,
     dynamic_capabilities: false,
 };
 
@@ -286,6 +290,7 @@ const PI_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
     subagents: true,
     subagent_cancel: false,
     context_usage: true,
+    external_mcp: false,
     dynamic_capabilities: false,
 };
 
@@ -312,6 +317,7 @@ const ACP_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
     subagents: false,
     subagent_cancel: false,
     context_usage: false,
+    external_mcp: true,
     dynamic_capabilities: true,
 };
 

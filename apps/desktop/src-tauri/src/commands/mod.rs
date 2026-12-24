@@ -1,25 +1,19 @@
 //! Unified desktop host IPC command module facade.
 //! Re-exports the main-window extractor, structured error boundary, and domain IPC command modules.
 
-pub mod checkpoints;
-pub mod data_recovery;
-pub mod diagnostics_bundle;
-pub mod dialogs;
 pub(crate) mod entry;
 pub mod extensions;
-pub mod git;
-pub mod lifecycle;
+pub mod host;
 pub mod providers;
-pub mod pull_requests;
 pub mod runtime;
 pub mod shell;
 pub mod terminal;
-pub mod updater;
-pub mod workspace_files;
-pub mod worktrees;
+pub mod workspace;
 
 #[cfg(test)]
 mod tests;
 
 pub(crate) use entry::HostResult;
 pub use entry::{HostCommandError, MainWindow};
+pub use host::{data_recovery, diagnostics_bundle, dialogs, lifecycle, updater};
+pub use workspace::{checkpoints, git, pull_requests, workspace_files, worktrees};

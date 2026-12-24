@@ -16,8 +16,7 @@ test "${#appimages[@]}" -eq 1
 # Verify checksums for every collected Ubuntu package (.deb and .AppImage).
 sha256sum -c /package/SHA256SUMS
 
-app_identifier="$(sed -n 's/.*"identifier"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' /package/build.json | head -n 1)"
-test -n "${app_identifier:?Missing application identifier in /package/build.json}"
+app_identifier="${APP_IDENTIFIER:?Missing APP_IDENTIFIER}"
 
 # Verify the AppImage payload is a non-empty ELF binary without requiring FUSE inside Docker
 # (POSIX execute bits are checked pre-upload before Actions zip artifact transfer).
@@ -37,7 +36,6 @@ trap 'rm -f -- "$package"; rmdir -- "$staging"' EXIT
 chmod 0755 "$staging"
 install -m 0644 "${packages[0]}" "$package"
 cd "$staging"
-awk -v f="$deb_basename" 'substr($0, 67) == f' /package/SHA256SUMS | sha256sum -c -
 
 export DEBIAN_FRONTEND=noninteractive
 if command -v xvfb-run >/dev/null && command -v dbus-run-session >/dev/null &&
@@ -120,7 +118,7 @@ for fixture in current higher-version corrupt; do
   useradd --create-home --shell /bin/bash "$account"
   install -d -o "$account" -g "$account" -m 0700 "$data_dir"
   install -o "$account" -g "$account" -m 0600 "/fixtures/$fixture.sqlite3" "$database"
-  before_sha="$(sha256sum "$database" | awk '{print $1}')"
+  before_sha="$(tr -d '[:space:]' < "/fixtures/$fixture.sqlite3.sha256")"
   expected=ready
   if [[ "$fixture" != current ]]; then expected=storage-failure; fi
   # shellcheck disable=SC2016

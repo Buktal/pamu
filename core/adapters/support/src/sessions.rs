@@ -5,17 +5,20 @@
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
 
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NATIVE_SESSION_FILE_TIMEOUT_MS,
+    NATIVE_SESSION_IMPORT_MAX_BYTES, NATIVE_SESSION_IMPORT_MAX_TURNS,
     NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES, NATIVE_SESSION_SCAN_MAX_TOTAL,
     NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS, NativeSessionListPage,
     NativeSessionSummary,
 };
 use serde_json::Value;
+use tokio::time::{Instant, timeout};
 
 /// Single-source default per-file line budget for local JSONL metadata pre-reads.
 pub const DEFAULT_META_MAX_LINES: usize = NATIVE_SESSION_META_MAX_LINES;
@@ -36,6 +39,18 @@ pub const DEFAULT_FILE_SCAN_TIMEOUT: Duration =
 /// Single-source total wall-clock budget for local directory session scans (30 seconds).
 pub const DEFAULT_TOTAL_SCAN_TIMEOUT: Duration =
     Duration::from_millis(NATIVE_SESSION_SCAN_TIMEOUT_MS);
+
+/// Single-source read-side history turn budget (200 turns, ADR 0014).
+pub const DEFAULT_IMPORT_MAX_TURNS: usize = NATIVE_SESSION_IMPORT_MAX_TURNS;
+
+/// Single-source read-side history cumulative UTF-8 byte budget (4 MiB, ADR 0014).
+pub const DEFAULT_IMPORT_MAX_BYTES: usize = NATIVE_SESSION_IMPORT_MAX_BYTES;
+
+/// Default per-field UTF-8 byte cap retained when accumulating imported prompt/response text (64 KiB).
+pub const DEFAULT_IMPORT_FIELD_MAX_BYTES: usize = 64 * 1024;
+
+/// Maximum compact tool summaries retained per imported turn during read-side collection.
+pub const MAX_IMPORTED_TOOLS_PER_TURN: usize = 64;
 
 /// Safety ceiling on bytes read from a single local JSONL history file (32 MiB) so runaway logs
 /// cannot exhaust memory before runtime 200-turn / 4 MiB truncation runs.
@@ -66,9 +81,21 @@ pub fn open_bounded_jsonl_tail(path: &Path) -> io::Result<(BufReader<File>, bool
 pub struct TurnPairAccumulator {
     turns: Vec<ImportedTurnRecord>,
     current: Option<ImportedTurnRecord>,
+    max_response_bytes: Option<usize>,
+    response_truncated: bool,
 }
 
 impl TurnPairAccumulator {
+    /// Creates an accumulator that caps each turn's concatenated assistant response to `max_bytes`.
+    pub fn with_max_response_bytes(max_bytes: usize) -> Self {
+        Self {
+            turns: Vec::new(),
+            current: None,
+            max_response_bytes: Some(max_bytes),
+            response_truncated: false,
+        }
+    }
+
     /// Starts a new turn from a non-empty user prompt, flushing any previously open turn.
     pub fn push_user(&mut self, prompt: String, native_turn_ref: Option<String>, ts: Option<i64>) {
         if prompt.is_empty() {
@@ -112,6 +139,13 @@ impl TurnPairAccumulator {
                 turn.response.push_str("\n\n");
             }
             turn.response.push_str(&text);
+            if let Some(limit) = self.max_response_bytes
+                && turn.response.len() > limit
+            {
+                let cut = turn.response.floor_char_boundary(limit);
+                turn.response.truncate(cut);
+                self.response_truncated = true;
+            }
         }
         turn.tool_summaries.extend(tools);
         if update_ref && native_turn_ref.is_some() {
@@ -123,12 +157,88 @@ impl TurnPairAccumulator {
     }
 
     /// Finalizes and returns all accumulated turns in chronological order.
-    pub fn finish(mut self) -> Vec<ImportedTurnRecord> {
+    pub fn finish(self) -> Vec<ImportedTurnRecord> {
+        self.finish_with_truncated().0
+    }
+
+    /// Finalizes and returns `(turns, truncated)` reflecting whether any response hit `max_response_bytes`.
+    pub fn finish_with_truncated(mut self) -> (Vec<ImportedTurnRecord>, bool) {
         if let Some(last) = self.current.take() {
             self.turns.push(last);
         }
-        self.turns
+        (self.turns, self.response_truncated)
     }
+}
+
+/// Computes the cumulative UTF-8 byte footprint of one `ImportedTurnRecord`.
+pub fn imported_turn_utf8_bytes(turn: &ImportedTurnRecord) -> usize {
+    let tool_bytes: usize = turn
+        .tool_summaries
+        .iter()
+        .map(|tool| {
+            tool.tool_name.len() + tool.title.len() + tool.summary.as_deref().map_or(0, str::len)
+        })
+        .sum();
+    turn.prompt.len() + turn.response.len() + tool_bytes
+}
+
+/// Clamps a single oversized imported turn in place so its UTF-8 text fits within `max_bytes`.
+pub fn clamp_imported_turn_to_bytes(
+    mut turn: ImportedTurnRecord,
+    max_bytes: usize,
+) -> ImportedTurnRecord {
+    turn.tool_summaries.clear();
+    let prompt_cut = turn
+        .prompt
+        .floor_char_boundary((max_bytes / 2).min(turn.prompt.len()));
+    turn.prompt.truncate(prompt_cut);
+    let remaining = max_bytes.saturating_sub(turn.prompt.len());
+    let response_cut = turn
+        .response
+        .floor_char_boundary(remaining.min(turn.response.len()));
+    turn.response.truncate(response_cut);
+    turn
+}
+
+/// Retains the most recent `max_turns` and at most `max_bytes` UTF-8 bytes of imported turns,
+/// dropping earliest turns first and returning `(kept_chronological, truncated, omitted_turns)`.
+pub fn apply_history_import_budget(
+    turns: Vec<ImportedTurnRecord>,
+    max_turns: usize,
+    max_bytes: usize,
+) -> (Vec<ImportedTurnRecord>, bool, u32) {
+    if turns.is_empty() {
+        return (Vec::new(), false, 0);
+    }
+    let total = turns.len();
+    if max_turns == 0 || max_bytes == 0 {
+        return (Vec::new(), true, u32::try_from(total).unwrap_or(u32::MAX));
+    }
+
+    let mut kept_rev: Vec<ImportedTurnRecord> = Vec::with_capacity(total.min(max_turns));
+    let mut used_bytes = 0usize;
+    let mut truncated = false;
+
+    for turn in turns.into_iter().rev() {
+        if kept_rev.len() >= max_turns {
+            truncated = true;
+            break;
+        }
+        let cost = imported_turn_utf8_bytes(&turn);
+        if used_bytes.saturating_add(cost) > max_bytes {
+            if kept_rev.is_empty() {
+                kept_rev.push(clamp_imported_turn_to_bytes(turn, max_bytes));
+            }
+            truncated = true;
+            break;
+        }
+        used_bytes = used_bytes.saturating_add(cost);
+        kept_rev.push(turn);
+    }
+
+    let omitted = u32::try_from(total.saturating_sub(kept_rev.len())).unwrap_or(u32::MAX);
+    kept_rev.reverse();
+    (kept_rev, truncated, omitted)
 }
 
 /// Reads at most `max_lines` lines and at most `max_bytes` UTF-8 bytes from the start of `path`.
@@ -189,31 +299,87 @@ pub fn file_mtime_ms(path: &Path) -> Option<i64> {
     i64::try_from(duration.as_millis()).ok()
 }
 
-/// Parses either a numeric Unix timestamp (seconds or milliseconds) or an ISO-8601 / RFC 3339
-/// timestamp string into Unix epoch milliseconds.
-pub fn parse_timestamp_ms(value: &Value) -> Option<i64> {
-    if let Some(number) = value.as_i64() {
-        return Some(normalize_epoch_number(number));
+/// Minimum plausible Unix timestamp in seconds (`2001-09-09T01:46:40Z`), rejecting small integers
+/// like HTTP status codes or relative retry delays when parsing reset timestamps.
+pub const MIN_UNIX_EPOCH_SECONDS: i64 = 1_000_000_000;
+
+/// Minimum plausible Unix timestamp in milliseconds (`2001-09-09T01:46:40Z`).
+pub const MIN_UNIX_EPOCH_MILLIS: i64 = 1_000_000_000_000;
+
+/// Normalizes a numeric Unix timestamp (seconds or milliseconds) into epoch milliseconds.
+/// Controls numeric epoch bounds and string timezone strictness when parsing JSON timestamps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpochParseMode {
+    /// Accepts any Unix epoch integer/float and timezone-less civil ISO-8601 strings as UTC.
+    PermissiveIso,
+    /// Rejects integers below [`MIN_UNIX_EPOCH_SECONDS`] and accepts ISO-8601 or civil UTC strings.
+    ModernIso,
+    /// Rejects integers below [`MIN_UNIX_EPOCH_SECONDS`] and requires explicit RFC 3339 timezone offsets.
+    ModernRfc3339,
+}
+
+impl EpochParseMode {
+    /// Returns whether numeric inputs below [`MIN_UNIX_EPOCH_SECONDS`] are rejected.
+    fn requires_modern_epoch(self) -> bool {
+        matches!(self, Self::ModernIso | Self::ModernRfc3339)
     }
-    if let Some(number) = value.as_u64().and_then(|n| i64::try_from(n).ok()) {
-        return Some(normalize_epoch_number(number));
+}
+
+/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into epoch ms via `jiff`.
+pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
+    raw.trim()
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
+}
+
+/// Normalizes a raw Unix integer timestamp (seconds or ms) into epoch milliseconds.
+fn normalize_unix_epoch_ms(raw: i64, mode: EpochParseMode) -> Option<i64> {
+    if mode.requires_modern_epoch() {
+        if raw >= MIN_UNIX_EPOCH_MILLIS {
+            return Some(raw);
+        }
+        if raw >= MIN_UNIX_EPOCH_SECONDS {
+            return raw.checked_mul(1_000);
+        }
+        return None;
     }
-    if let Some(float) = value.as_f64()
+    if raw > 0 && raw < 10_000_000_000 {
+        Some(raw.saturating_mul(1_000))
+    } else {
+        Some(raw)
+    }
+}
+
+/// Parses a JSON numeric epoch (seconds or ms) or RFC 3339 / ISO-8601 string into epoch milliseconds.
+pub fn parse_epoch_value_ms(val: &Value, mode: EpochParseMode) -> Option<i64> {
+    if let Some(number) = val.as_i64() {
+        return normalize_unix_epoch_ms(number, mode);
+    }
+    if let Some(number) = val.as_u64().and_then(|n| i64::try_from(n).ok()) {
+        return normalize_unix_epoch_ms(number, mode);
+    }
+    if let Some(float) = val.as_f64()
         && float.is_finite()
         && float >= 0.0
     {
-        return Some(normalize_epoch_number(float as i64));
+        let rounded = if mode.requires_modern_epoch() {
+            float.round() as i64
+        } else {
+            float as i64
+        };
+        return normalize_unix_epoch_ms(rounded, mode);
     }
-    value.as_str().and_then(parse_iso8601_ms)
+    val.as_str().and_then(|raw| match mode {
+        EpochParseMode::ModernRfc3339 => parse_rfc3339_utc_ms(raw),
+        EpochParseMode::PermissiveIso | EpochParseMode::ModernIso => parse_iso8601_ms(raw),
+    })
 }
 
-/// Normalizes Unix seconds vs milliseconds into epoch milliseconds.
-fn normalize_epoch_number(raw: i64) -> i64 {
-    if raw > 0 && raw < 10_000_000_000 {
-        raw.saturating_mul(1000)
-    } else {
-        raw
-    }
+/// Parses either a numeric Unix timestamp (seconds or milliseconds) or an ISO-8601 / RFC 3339
+/// timestamp string into Unix epoch milliseconds.
+pub fn parse_timestamp_ms(value: &Value) -> Option<i64> {
+    parse_epoch_value_ms(value, EpochParseMode::PermissiveIso)
 }
 
 /// Parses an ISO-8601 / RFC 3339 timestamp string (`YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`) into epoch ms via `jiff`.
@@ -228,16 +394,55 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<i64> {
     Some(ts.as_millisecond())
 }
 
-/// Normalizes a provider quota reset value (Unix seconds/ms integer or float, or ISO-8601 string) into epoch ms.
+/// Normalizes a provider quota reset value (Unix seconds/ms integer or float, or ISO-8601 string)
+/// into epoch ms, rejecting small integers below [`MIN_UNIX_EPOCH_SECONDS`].
 pub fn parse_quota_reset_ms(value: Option<&Value>) -> Option<i64> {
-    let val = value?;
-    if let Some(raw) = val.as_i64() {
-        return (raw > 0).then(|| normalize_epoch_number(raw));
+    parse_epoch_value_ms(value?, EpochParseMode::ModernIso)
+}
+
+/// Scans `files` off the async runtime thread via `tokio::task::spawn_blocking`, enforcing both
+/// `per_file_timeout` and `total_timeout` budgets and returning `(parsed_items, truncated)`.
+pub async fn scan_files_with_budgets<T, F>(
+    files: Vec<PathBuf>,
+    per_file_timeout: Duration,
+    total_timeout: Duration,
+    read_one: F,
+) -> (Vec<T>, bool)
+where
+    T: Send + 'static,
+    F: Fn(&Path) -> Option<T> + Send + Sync + 'static,
+{
+    let reader = Arc::new(read_one);
+    let deadline = Instant::now() + total_timeout;
+    let mut results = Vec::new();
+    let mut truncated = false;
+
+    for file_path in files {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            truncated = true;
+            break;
+        }
+        let step_budget = remaining.min(per_file_timeout);
+        let reader_clone = Arc::clone(&reader);
+        let read_result = timeout(
+            step_budget,
+            tokio::task::spawn_blocking(move || reader_clone(&file_path)),
+        )
+        .await;
+        match read_result {
+            Ok(Ok(Some(item))) => results.push(item),
+            Ok(Ok(None)) | Ok(Err(_)) => {}
+            Err(_) => {
+                truncated = true;
+                if Instant::now() >= deadline {
+                    break;
+                }
+            }
+        }
     }
-    if let Some(raw) = val.as_f64().filter(|v| v.is_finite() && *v > 0.0) {
-        return Some(normalize_epoch_number(raw.round() as i64));
-    }
-    val.as_str().and_then(parse_iso8601_ms)
+
+    (results, truncated)
 }
 
 /// Normalizes a filesystem path string for cross-platform equality comparison.

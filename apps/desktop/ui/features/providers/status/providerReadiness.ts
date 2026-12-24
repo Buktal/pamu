@@ -5,6 +5,7 @@
 
 import type {
   AcpAuthMethodInfo,
+  CliGuidanceAction,
   ProviderAuthStatus,
   ProviderCapabilities,
   ProviderDiagnosticItem,
@@ -13,9 +14,10 @@ import type {
   ProviderUnavailableKind,
 } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
+import { stripWindowsVerbatimPrefix } from "@/lib/executionRoot";
 import { normalizePathInput } from "@/state";
 
-export { normalizePathInput };
+export { normalizePathInput, stripWindowsVerbatimPrefix };
 
 export type ProviderReadinessKind =
   | "checking"
@@ -203,6 +205,30 @@ export function readinessBadgeSpec(
         pillClass: "bg-surface text-muted-foreground",
       };
   }
+}
+
+// Extracts a clean `v1.2.3` label from a raw CLI version string such as `2.1.347 (Claude Code)`.
+export function formatProviderVersion(raw: string | null): string | null {
+  if (!raw) return null;
+  const match = raw.match(/\d+(?:\.\d+)+[\w.+-]*/);
+  return match ? `v${match[0]}` : raw.trim() || null;
+}
+
+// Resolves the single official-channel CLI command (if any) that fixes the current readiness state.
+export function resolveGuidanceAction(
+  readiness: ProviderReadiness,
+  updateAvailable: boolean,
+): CliGuidanceAction | null {
+  if (readiness.kind === "cli-missing") return "install";
+  if (
+    readiness.diagnostics.some(
+      (item) => item.code === "opencode_v1_unsupported",
+    )
+  ) {
+    return "upgrade";
+  }
+  if (readiness.cliAvailable && updateAvailable) return "upgrade";
+  return null;
 }
 
 // Returns whether at least one enabled provider instance is launchable enough to enter the workbench.

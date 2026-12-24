@@ -4,6 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use pamu_adapter_support::sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE};
@@ -14,6 +15,9 @@ use pamu_provider_api::{
 
 use super::{bridge_rpc, local_scan};
 
+/// Maximum wall-clock budget for fallback local Claude JSONL session history parsing.
+const CLAUDE_HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Lists discoverable Claude Code native sessions combining fast bounded local pre-reading
 /// (16 lines / 64 KiB, excluding `subagents`/`worktrees`/`isSidechain`) with SDK `listSessions`.
 pub(crate) async fn run_list_native_sessions(
@@ -22,10 +26,13 @@ pub(crate) async fn run_list_native_sessions(
     launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionListPage, NativeSessionOpError> {
     let config_dir = local_scan::resolve_claude_config_dir(&launch);
-    let locks = config_dir
-        .as_deref()
-        .map(local_scan::scan_active_external_locks)
-        .unwrap_or_default();
+    let locks = if let Some(dir) = config_dir.clone() {
+        tokio::task::spawn_blocking(move || local_scan::scan_active_external_locks(&dir))
+            .await
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
 
     let (local_summaries, excluded_ids, local_truncated) = if let Some(dir) = config_dir.as_deref()
     {
@@ -121,14 +128,21 @@ pub(crate) async fn run_read_native_session_history(
     let trimmed = native_session.trim().to_string();
     if trimmed.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "缺少有效的 Claude 原生会话标识".into(),
+            "Missing a valid Claude native session ID".into(),
         ));
     }
 
-    let local_file = local_scan::resolve_local_session_file(&trimmed, &launch);
-    let local_permission = local_file
-        .as_deref()
-        .and_then(local_scan::detect_local_permission_mode);
+    let trimmed_for_scan = trimmed.clone();
+    let launch_for_scan = launch.clone();
+    let (local_file, local_permission) = tokio::task::spawn_blocking(move || {
+        let file = local_scan::resolve_local_session_file(&trimmed_for_scan, &launch_for_scan);
+        let perm = file
+            .as_deref()
+            .and_then(local_scan::detect_local_permission_mode);
+        (file, perm)
+    })
+    .await
+    .unwrap_or((None, None));
 
     if let Ok(mut history) =
         bridge_rpc::query_bridge_read_history(bridge, &trimmed, workspace.as_deref(), &launch).await
@@ -142,8 +156,24 @@ pub(crate) async fn run_read_native_session_history(
 
     let Some(path) = local_file else {
         return Err(NativeSessionOpError::NotFound(format!(
-            "未找到 Claude 原生会话：{trimmed}"
+            "Claude native session not found: {trimmed}"
         )));
     };
-    local_scan::parse_local_claude_jsonl_history(&path, &trimmed)
+    let trimmed_for_parse = trimmed.clone();
+    match tokio::time::timeout(
+        CLAUDE_HISTORY_READ_TIMEOUT,
+        tokio::task::spawn_blocking(move || {
+            local_scan::parse_local_claude_jsonl_history(&path, &trimmed_for_parse)
+        }),
+    )
+    .await
+    {
+        Ok(Ok(res)) => res,
+        Ok(Err(err)) => Err(NativeSessionOpError::Io(format!(
+            "Claude local history scan task failed: {err}"
+        ))),
+        Err(_) => Err(NativeSessionOpError::Timeout(
+            "Timed out reading local Claude native session history".into(),
+        )),
+    }
 }

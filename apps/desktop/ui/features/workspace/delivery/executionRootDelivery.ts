@@ -5,11 +5,7 @@
  */
 
 import type { PullRequestSnapshot } from "@pamu/contracts";
-import { useEffect } from "react";
-import {
-  useWorkspaceGitStore,
-  workspaceGitStore,
-} from "@/features/workspace/git/workspaceGitStore";
+import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import {
   type GitPushFailureState,
@@ -201,77 +197,100 @@ export async function retryCommitPushAndRefreshPullRequest(): Promise<boolean> {
   return ok;
 }
 
-// Keeps `gitWorkflowStore` and `pullRequestStore` synchronized with `workspaceGitStore`, active thread, and window focus.
-export function useExecutionRootDeliverySync(): void {
-  const workspaceId = useWorkspaceGitStore((state) => state.workspaceId);
-  const worktreePath = useWorkspaceGitStore((state) => state.worktreePath);
-  const rootKey = useWorkspaceGitStore((state) => state.rootKey);
-  const revision = useWorkspaceGitStore((state) => state.revision);
-  const statusSummary = useWorkspaceGitStore(
-    (state) => state.status?.summary ?? null,
-  );
-  const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+// Reads delivery-relevant fields from `workspaceGitStore` for equality-checked sync subscriptions.
+function readDeliveryGitFields() {
+  const gitState = workspaceGitStore.getState();
+  const summary = gitState.status?.summary ?? null;
+  return {
+    workspaceId: gitState.workspaceId,
+    worktreePath: gitState.worktreePath,
+    rootKey: gitState.rootKey,
+    revision: gitState.revision,
+    currentBranch: summary?.currentBranch ?? null,
+    gitAvailable: Boolean(summary?.available),
+    hasRemotes: (summary?.remotes.length ?? 0) > 0,
+    detachedHead: Boolean(summary?.detachedHead),
+  };
+}
 
-  const currentBranch = statusSummary?.currentBranch ?? null;
-  const gitAvailable = Boolean(statusSummary?.available);
-  const hasRemotes = (statusSummary?.remotes.length ?? 0) > 0;
-  const detachedHead = Boolean(statusSummary?.detachedHead);
+// Subscribes `gitWorkflowStore` and `pullRequestStore` synchronously to `workspaceGitStore`,
+// active thread changes, and window focus/visibility refreshes; returns an idempotent disposer.
+export function subscribeExecutionRootDeliverySync(): () => void {
+  let lastGit = readDeliveryGitFields();
+  let lastThreadId = useNavigationStore.getState().activeThreadId;
 
-  useEffect(() => {
+  const syncFromCurrent = (refreshPullRequest: boolean) => {
+    const nextGit = readDeliveryGitFields();
+    const nextThreadId = useNavigationStore.getState().activeThreadId;
+    lastGit = nextGit;
+    lastThreadId = nextThreadId;
     applyDeliveryGitSnapshot({
-      workspaceId,
-      worktreePath,
-      rootKey,
-      revision,
-      currentBranch,
-      gitAvailable,
-      hasRemotes,
-      detachedHead,
-      threadId: activeThreadId,
-      refreshPullRequest: true,
+      ...nextGit,
+      threadId: nextThreadId,
+      refreshPullRequest,
     });
-  }, [
-    activeThreadId,
-    currentBranch,
-    detachedHead,
-    gitAvailable,
-    hasRemotes,
-    revision,
-    rootKey,
-    workspaceId,
-    worktreePath,
-  ]);
+  };
 
-  useEffect(() => {
-    if (activeThreadId) {
-      void pullRequestStore.getState().loadThreadPullRequests(activeThreadId);
+  syncFromCurrent(true);
+  if (lastThreadId) {
+    void pullRequestStore.getState().loadThreadPullRequests(lastThreadId);
+  }
+
+  const stopGit = workspaceGitStore.subscribe(() => {
+    const next = readDeliveryGitFields();
+    if (
+      next.workspaceId === lastGit.workspaceId &&
+      next.worktreePath === lastGit.worktreePath &&
+      next.rootKey === lastGit.rootKey &&
+      next.revision === lastGit.revision &&
+      next.currentBranch === lastGit.currentBranch &&
+      next.gitAvailable === lastGit.gitAvailable &&
+      next.hasRemotes === lastGit.hasRemotes &&
+      next.detachedHead === lastGit.detachedHead
+    ) {
+      return;
     }
-  }, [activeThreadId]);
+    syncFromCurrent(true);
+  });
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
+  const stopNav = useNavigationStore.subscribe((next) => {
+    const nextThreadId = next.activeThreadId;
+    if (nextThreadId === lastThreadId) return;
+    syncFromCurrent(true);
+    if (nextThreadId) {
+      void pullRequestStore.getState().loadThreadPullRequests(nextThreadId);
+    }
+  });
 
-    const onFocusOrVisible = () => {
-      if (
-        typeof document !== "undefined" &&
-        document.visibilityState === "hidden"
-      ) {
-        return;
-      }
-      void pullRequestStore
-        .getState()
-        .refreshBranchStatus({ forceRefresh: false });
-    };
-
+  const onFocusOrVisible = () => {
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState === "hidden"
+    ) {
+      return;
+    }
+    void pullRequestStore
+      .getState()
+      .refreshBranchStatus({ forceRefresh: false });
+  };
+  if (typeof window !== "undefined") {
     window.addEventListener("focus", onFocusOrVisible);
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onFocusOrVisible);
-    }
-    return () => {
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+  }
+
+  let disposed = false;
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    stopGit();
+    stopNav();
+    if (typeof window !== "undefined") {
       window.removeEventListener("focus", onFocusOrVisible);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onFocusOrVisible);
-      }
-    };
-  }, []);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    }
+  };
 }

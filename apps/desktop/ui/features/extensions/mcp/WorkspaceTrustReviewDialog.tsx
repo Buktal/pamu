@@ -20,8 +20,11 @@ import { Button } from "@/components/Button";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { StatusAlert } from "@/components/StatusAlert";
+import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog } from "@/components/ui/dialog";
 
 export interface WorkspaceTrustReviewDialogBodyProps {
@@ -85,39 +88,43 @@ export function WorkspaceTrustReviewDialogBody({
       </div>
 
       {isManagedWorktree && (
-        <div
+        <StatusAlert
+          tone="info"
+          density="compact"
           data-testid="review-worktree-shared-banner"
-          className="flex items-start gap-2 rounded-xl border border-border-subtle bg-info-surface px-3.5 py-2.5 text-xs text-info-surface-foreground"
-        >
-          <GitBranch className="mt-0.5 size-3.5 shrink-0" />
-          <span>{t("extensions.mcp.worktreeSharedTrustBanner")}</span>
-        </div>
+          icon={<GitBranch />}
+          title={t("extensions.mcp.worktreeSharedTrustBanner")}
+          className="rounded-xl px-3.5 py-2.5"
+        />
       )}
 
       {nativeConfigNotices.length > 0 && (
-        <div
+        <StatusAlert
+          tone="warning"
+          density="compact"
           data-testid="review-native-config-notices"
-          className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-warning-surface px-3.5 py-2.5 text-xs text-warning-surface-foreground"
-        >
-          <div className="flex items-center gap-1.5 font-medium">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            <span>{t("extensions.mcp.nativeConfigNoticeTitle")}</span>
-          </div>
-          <p>{t("extensions.mcp.nativeConfigNoticeSubtitle")}</p>
-          <ul className="flex flex-col gap-1 pl-4">
-            {nativeConfigNotices.map((notice) => (
-              <li
-                key={`${notice.provider}-${notice.relativePath}`}
-                className="list-disc"
-              >
-                <span className="font-mono font-medium">
-                  {notice.relativePath}
-                </span>{" "}
-                ({notice.provider}): {notice.summary}
-              </li>
-            ))}
-          </ul>
-        </div>
+          icon={<AlertTriangle />}
+          title={t("extensions.mcp.nativeConfigNoticeTitle")}
+          description={
+            <div className="flex flex-col gap-1">
+              <p>{t("extensions.mcp.nativeConfigNoticeSubtitle")}</p>
+              <ul className="flex flex-col gap-1 pl-4">
+                {nativeConfigNotices.map((notice) => (
+                  <li
+                    key={`${notice.provider}-${notice.relativePath}`}
+                    className="list-disc"
+                  >
+                    <span className="font-mono font-medium">
+                      {notice.relativePath}
+                    </span>{" "}
+                    ({notice.provider}): {notice.summary}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          }
+          className="rounded-xl px-3.5 py-2.5"
+        />
       )}
 
       <div className="flex max-h-80 flex-col gap-3 overflow-y-auto pr-0.5">
@@ -139,18 +146,18 @@ export function WorkspaceTrustReviewDialogBody({
                     {t(`extensions.mcp.transportLabel.${server.transportKind}`)}
                   </span>
                   {isStale && (
-                    <span
+                    <StatusBadge
+                      tone="warning"
                       data-testid={`trust-review-stale-${server.id}`}
-                      className="rounded-md bg-warning-surface px-2 py-0.5 text-xs font-medium text-warning-surface-foreground"
                     >
                       {t("extensions.mcp.staleDigestBadge")}
-                    </span>
+                    </StatusBadge>
                   )}
                   {isTrusted && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground">
+                    <StatusBadge tone="success" className="gap-1">
                       <ShieldCheck className="size-3" />
                       {t("extensions.mcp.statusLabel.connected")}
-                    </span>
+                    </StatusBadge>
                   )}
                 </div>
 
@@ -158,6 +165,7 @@ export function WorkspaceTrustReviewDialogBody({
                   {!isTrusted && server.declarationDigest && (
                     <Button
                       type="button"
+                      variant="outline"
                       size="xs"
                       disabled={submitting}
                       data-testid={`trust-approve-${server.id}`}
@@ -224,12 +232,12 @@ export function WorkspaceTrustReviewDialogBody({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+      <AppDialogFooter className="flex-wrap items-center gap-2 sm:justify-between">
         <div>
           {trustedCount > 0 && (
             <Button
               type="button"
-              variant="destructive"
+              variant="destructive-outline"
               size="sm"
               disabled={submitting}
               data-testid="trust-review-revoke-all"
@@ -252,6 +260,7 @@ export function WorkspaceTrustReviewDialogBody({
           {approvable.length > 0 && (
             <Button
               type="button"
+              variant="default"
               size="sm"
               disabled={submitting}
               data-testid="trust-review-approve-all"
@@ -263,7 +272,7 @@ export function WorkspaceTrustReviewDialogBody({
             </Button>
           )}
         </div>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }

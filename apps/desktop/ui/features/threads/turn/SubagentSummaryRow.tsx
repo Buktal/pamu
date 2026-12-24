@@ -115,7 +115,7 @@ export function SubagentStatusAvatar({
     <span
       data-status={status}
       className={cn(
-        "relative inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-primary-foreground",
+        "relative inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-background",
         accent.bg,
         className,
       )}

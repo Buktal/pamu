@@ -15,9 +15,9 @@ import { AlertTriangle, ChevronRight } from "lucide-react";
 import type * as React from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { AppCheckbox } from "@/components/FormField";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Checkbox } from "@/components/ui/checkbox";
 import { CheckpointRestoreInlineDiff } from "./CheckpointRestoreInlineDiff";
 import { splitCheckpointPath } from "./checkpointModel";
 import { buildInlineDiffCacheKey } from "./checkpointRestoreDialogStore";
@@ -220,7 +220,7 @@ export function RestorePreviewFileRow({
         )}
       >
         <div className="pt-0.5">
-          <Checkbox
+          <AppCheckbox
             data-testid={`checkpoint-restore-checkbox-${file.path}`}
             checked={unavailable ? false : checked}
             disabled={unavailable || submitting}

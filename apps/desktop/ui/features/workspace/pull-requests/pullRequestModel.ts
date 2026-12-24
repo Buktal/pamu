@@ -264,6 +264,7 @@ export function groupPullRequestChecks(
 export function resolveUnavailableGuidance(
   reason: PullRequestUnavailableReason,
   host?: string | null,
+  compareUrl?: string | null,
 ): PullRequestUnavailableGuidance {
   const normalizedHost = host?.trim() || null;
   const isCustomHost =
@@ -301,15 +302,19 @@ export function resolveUnavailableGuidance(
         showCompareLink: false,
         tone: "destructive",
       };
-    case "unsupported_host":
+    case "unsupported_host": {
+      const hasCompareUrl = Boolean(compareUrl?.trim());
       return {
         titleKey: "pullRequests.unavailableUnsupportedHostTitle",
-        descriptionKey: "pullRequests.unavailableUnsupportedHostDescription",
+        descriptionKey: hasCompareUrl
+          ? "pullRequests.unavailableUnsupportedHostDescription"
+          : "pullRequests.unavailableUnsupportedHostNoLinkDescription",
         commandHint: null,
         canRecheck: false,
-        showCompareLink: true,
+        showCompareLink: hasCompareUrl,
         tone: "neutral",
       };
+    }
     case "no_remote":
       return {
         titleKey: "pullRequests.unavailableNoRemoteTitle",

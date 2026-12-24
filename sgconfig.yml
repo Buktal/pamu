@@ -3,8 +3,11 @@
 # arrow functions in `.ts` as `<T,>() => ...` if a parser ambiguity ever arises).
 ruleDirs:
   - .config/ast-grep/rules
+utilDirs:
+  - .config/ast-grep/utils
 testConfigs:
   - testDir: .config/ast-grep/tests
 languageGlobs:
   tsx:
     - "*.ts"
+    - "*.js"

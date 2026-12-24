@@ -1,7 +1,8 @@
 /**
- * First-launch Provider onboarding stage inside the floating rounded canvas.
- * Scans all 5 built-in providers (Claude Code, Codex, Antigravity, OpenCode, Pi),
- * supports one-click in-app installation or Settings configuration, and unlocks the workbench once any is ready.
+ * First-launch agent onboarding stage inside the floating rounded canvas.
+ * Lists the 5 built-in agents with live status, shows the selected agent's one-line status and sign-in
+ * state with the single relevant fix (install command or login command), and unlocks the workbench
+ * once any agent is ready.
  */
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -11,8 +12,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { registerWorkspace } from "@/agent/client";
 import { pickWorkspaceDirectory } from "@/agent/shell";
-import { BrandWatermark } from "@/components/BrandMark";
 import { Button, Pressable } from "@/components/Button";
+import { BrandWatermark } from "@/components/shell-chrome";
 import { Spinner } from "@/components/ui/spinner";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import {
@@ -22,8 +23,12 @@ import {
   WORKSPACES_QUERY_KEY,
 } from "@/state";
 import { resolveAccentDotClass } from "./providerDescriptorUi";
-import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
-import { readinessBadgeSpec } from "./status/providerReadiness";
+import { ProviderLoginLine } from "./status/ProviderLoginLine";
+import { ProviderStatusLine } from "./status/ProviderStatusLine";
+import {
+  CHECKING_READINESS,
+  readinessBadgeSpec,
+} from "./status/providerReadiness";
 import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
 import {
   useProviderInstances,
@@ -62,7 +67,7 @@ export function OnboardingView() {
 
   const guidance = useProviderCliGuidance({
     providerKind: selectedEntry?.instance.providerKind ?? "claude",
-    installed: selectedEntry?.readiness.cliAvailable ?? false,
+    readiness: selectedEntry?.readiness ?? CHECKING_READINESS,
   });
 
   // Prompts for a workspace folder when onboarding has none yet so CLI commands can still run in-app.
@@ -165,30 +170,36 @@ export function OnboardingView() {
           })}
         </div>
 
-        {/* Selected provider status, diagnostics, and official-channel CLI command guidance */}
+        {/* Selected agent status and sign-in summary with the one relevant fix action */}
         {selectedEntry && (
           <div className="flex flex-col gap-3">
-            <ProviderStatusInstallSection
-              active={selectedEntry}
-              hostActionsAvailable={hostActionsAvailable}
-              supportsGuidance={guidance.supportsGuidance}
-              guidance={guidance.guidance}
-              loadingGuidance={guidance.loading}
-              terminalRoot={terminalRoot}
-              onResolveTerminalRoot={
-                hostActionsAvailable ? handleResolveTerminalRoot : undefined
-              }
-              onRecheck={() => void recheckInstance(selectedEntry.instance.id)}
-              onOpenDocs={() =>
-                void openDocs(selectedEntry.instance.providerKind)
-              }
-            />
+            <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border bg-card">
+              <ProviderStatusLine
+                active={selectedEntry}
+                hostActionsAvailable={hostActionsAvailable}
+                guidance={guidance.guidance}
+                latestVersion={guidance.latestVersion}
+                terminalRoot={terminalRoot}
+                onResolveTerminalRoot={
+                  hostActionsAvailable ? handleResolveTerminalRoot : undefined
+                }
+                onRecheck={() =>
+                  void recheckInstance(selectedEntry.instance.id)
+                }
+                onOpenDocs={() =>
+                  void openDocs(selectedEntry.instance.providerKind)
+                }
+              />
+              {selectedEntry.readiness.cliAvailable && (
+                <ProviderLoginLine active={selectedEntry} />
+              )}
+            </div>
 
             <div className="flex flex-wrap justify-end gap-2">
               <Button
                 type="button"
-                variant="outline"
-                size="xs"
+                variant="ghost"
+                size="sm"
                 data-testid="onboarding-open-proxy-settings-button"
                 onClick={() => {
                   const nav = useNavigationStore.getState();
@@ -202,8 +213,8 @@ export function OnboardingView() {
 
               <Button
                 type="button"
-                variant="outline"
-                size="xs"
+                variant="ghost"
+                size="sm"
                 data-testid="onboarding-open-settings-button"
                 onClick={() => openProviderSettings(selectedEntry.instance.id)}
               >

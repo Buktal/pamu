@@ -411,7 +411,7 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
 
     use crate::{
         local_server::{LocalServer, build_server_key, prune_expired_servers},
-        session::SseReconnectPolicy,
+        session::reconnect::SseReconnectPolicy,
         sse::decode_sse_data,
     };
 
@@ -449,7 +449,10 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
         Duration::from_millis(2_000)
     );
     let err = policy.on_idle_eof(Duration::from_millis(100)).unwrap_err();
-    assert!(err.contains("断路"), "expected circuit breaker msg: {err}");
+    assert!(
+        err.contains("circuit breaker"),
+        "expected circuit breaker msg: {err}"
+    );
 
     // Healthy long connection resets consecutive short EOF streak back to initial delay.
     assert_eq!(
@@ -472,7 +475,8 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
     assert!(!malformed.redacted_preview.contains("custom-secret-val"));
     assert!(malformed.redacted_preview.contains("[REDACTED]"));
 
-    // 4. RemoteMcpRegistryState enforces exact cap (64 origins), FIFO overflow eviction (65th), and 128/origin cap.
+    // 4. RemoteMcpRegistryState enforces exact cap (64 origins), LRU overflow eviction (65th),
+    // recency promotion on update, and 128/origin cap.
     let mut registry = crate::session::mcp::RemoteMcpRegistryState::default();
     for idx in 0..crate::session::mcp::MAX_REMOTE_MCP_REGISTRY_ENDPOINTS {
         let origin = format!("https://remote-{idx}.example.com");
@@ -510,6 +514,26 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
             .tracked_for("https://remote-overflow.example.com")
             .len(),
         crate::session::mcp::MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT
+    );
+
+    // Updating remote-1 promotes it so the next overflow evicts remote-2 instead.
+    registry.update(
+        "https://remote-1.example.com",
+        std::collections::BTreeSet::from(["srv-refreshed".to_string()]),
+    );
+    registry.update(
+        "https://remote-overflow-2.example.com",
+        std::collections::BTreeSet::from(["srv".to_string()]),
+    );
+    assert!(
+        registry
+            .tracked_for("https://remote-1.example.com")
+            .contains("srv-refreshed")
+    );
+    assert!(
+        registry
+            .tracked_for("https://remote-2.example.com")
+            .is_empty()
     );
 }
 

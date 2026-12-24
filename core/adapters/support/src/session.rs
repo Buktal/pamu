@@ -42,7 +42,7 @@ pub async fn emit(
     events
         .send(event)
         .await
-        .map_err(|_| format!("Pamu 已关闭 {provider} 会话"))
+        .map_err(|_| format!("Pamu closed the {provider} session"))
 }
 
 /// Constructs an `InteractionOption` from string slices.

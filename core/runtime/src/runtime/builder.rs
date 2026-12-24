@@ -175,12 +175,16 @@ impl RuntimeBuilder {
         // Perform a non-fatal startup sweep of expired `.part` (>1h) and unclaimed staged (>24h) files.
         let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
 
+        let shutdown_token = CancellationToken::new();
+        let task_tracker = TaskTracker::new();
         let usage = UsageCoordinator::new(
             store.clone(),
             &self.database_path,
             self.options.runtime.usage,
             self.pricing_catalog_service,
             self.pricing_resolver,
+            shutdown_token.clone(),
+            task_tracker.clone(),
         );
         let mcp_resolver: Arc<dyn ExternalMcpResolver> = self
             .external_mcp_resolver
@@ -218,8 +222,8 @@ impl RuntimeBuilder {
             store: store.clone(),
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
-            shutdown_token: CancellationToken::new(),
-            task_tracker: TaskTracker::new(),
+            shutdown_token,
+            task_tracker,
             state: build_initial_runtime_state(weak_inner.clone()),
         });
         spawn_periodic_maintenance_task(&inner);
@@ -255,7 +259,10 @@ fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mut
         starting_send_turns: HashSet::new(),
         write_leases: WriteLeaseRegistry::default(),
         compactions: CompactionRegistry::default(),
-        pending_handoffs: HashMap::new(),
+        pending_handoffs: lru::LruCache::new(
+            NonZeroUsize::new(super::state::MAX_PENDING_HANDOFFS)
+                .expect("pending handoffs cache cap must be non-zero"),
+        ),
         in_flight_handoffs: HashMap::new(),
         confirmed_handoff_ids: lru::LruCache::new(
             NonZeroUsize::new(128).expect("confirmed handoff cache cap must be non-zero"),

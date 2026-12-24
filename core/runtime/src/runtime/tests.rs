@@ -2214,7 +2214,7 @@ mod connection_notices {
             generation: Uuid::new_v4(),
             commands,
             closed,
-            task_abort,
+            task_abort: Some(task_abort),
             turn: None,
             requests: Vec::new(),
             provider_launch: ResolvedProviderLaunch::new("claude"),
@@ -4449,7 +4449,6 @@ mod runtime_lifecycle_and_guard_hardening {
                 thread.id,
                 turn_id,
                 None,
-                false,
             )
         };
 
@@ -4464,5 +4463,922 @@ mod runtime_lifecycle_and_guard_hardening {
         assert!(!state.write_leases.holds_lease(thread.id));
         assert!(!state.pre_dispatch_turns.contains_key(&thread.id));
         assert!(!state.live_turns.contains_key(&thread.id));
+    }
+
+    /// Verifies `ThreadWorkStatus` classifies write-lease-queued turns in `live_turns` as queued,
+    /// excludes `compactions.starting` for compaction admission, and catches `post_compaction_turns`.
+    #[tokio::test]
+    async fn thread_work_status_classifies_queued_live_turns_and_blocks_post_compaction() {
+        use crate::runtime::compaction::QueuedPostCompactionTurn;
+        use crate::runtime::write_lease::{LeaseAcquisition, lease_key_for_thread};
+        use crate::turn::live::LiveTurnState;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("work-status.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread_a = runtime
+            .create_thread(CreateThread {
+                workspace: workspace.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::AutoEdit),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        let thread_b = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::AutoEdit),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        let lease_key = lease_key_for_thread(&thread_a);
+        let holder_turn = Uuid::new_v4();
+        let queued_turn = Uuid::new_v4();
+        {
+            let mut state = runtime.inner.state.lock().await;
+            assert!(matches!(
+                state.write_leases.acquire_or_enqueue(
+                    lease_key.clone(),
+                    thread_a.id,
+                    holder_turn,
+                    TurnInput {
+                        prompt: "holder".into(),
+                        permission_mode: PermissionMode::AutoEdit,
+                        ..TurnInput::default()
+                    },
+                ),
+                LeaseAcquisition::Acquired
+            ));
+            assert!(matches!(
+                state.write_leases.acquire_or_enqueue(
+                    lease_key,
+                    thread_b.id,
+                    queued_turn,
+                    TurnInput {
+                        prompt: "queued".into(),
+                        permission_mode: PermissionMode::AutoEdit,
+                        ..TurnInput::default()
+                    },
+                ),
+                LeaseAcquisition::Queued { .. }
+            ));
+            state.live_turns.insert(
+                thread_b.id,
+                LiveTurnState::new(&crate::model::Turn {
+                    id: queued_turn,
+                    kind: crate::session_ops::TurnKind::Standard,
+                    ordinal: 1,
+                    instance_id: Some(thread_b.instance_id.clone()),
+                    provider: Some(thread_b.provider.provider.clone()),
+                    model_id: None,
+                    prompt: "queued".into(),
+                    response: String::new(),
+                    status: pamu_provider_api::TurnStatus::Queued,
+                    permission_mode: PermissionMode::AutoEdit,
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    queue: None,
+                    error: None,
+                    items: Vec::new(),
+                    failure: None,
+                    checkpoint: None,
+                    started_at: 1,
+                    completed_at: None,
+                }),
+            );
+            let status = state.thread_work_status(thread_b.id);
+            assert!(!status.has_active_work());
+            assert!(status.has_queued_work());
+            assert!(!state.has_blocking_thread_work(thread_a.id));
+
+            // Self-excluding compaction admission check must report false when only `compactions.starting` is set.
+            state.compactions.starting.insert(thread_a.id);
+            assert!(
+                !state
+                    .thread_work_status(thread_a.id)
+                    .has_busy_turn_excluding_compaction_starting()
+            );
+            state.compactions.starting.remove(&thread_a.id);
+
+            // Queued post-compaction turns must block fork/provider-switch mutations.
+            state
+                .compactions
+                .post_compaction_turns
+                .entry(thread_a.id)
+                .or_default()
+                .push_back(QueuedPostCompactionTurn {
+                    turn_id: Uuid::new_v4(),
+                    input: TurnInput {
+                        prompt: "after compact".into(),
+                        permission_mode: PermissionMode::Ask,
+                        ..TurnInput::default()
+                    },
+                });
+            assert!(state.has_blocking_thread_work(thread_a.id));
+        }
+
+        let guards = runtime
+            .inspect_thread_checkpoint_guards(thread_b.id)
+            .await
+            .unwrap();
+        assert!(!guards.has_active_turn);
+        assert!(guards.has_queued_turn);
+    }
+
+    /// Verifies `worktree_ops` activity scan sees `promoting`, `queued`, `starting`, and
+    /// `starting_send_turns`, and `reclaim_idle_connections` preserves their `thread_seqs`.
+    #[tokio::test]
+    async fn occupied_thread_scan_and_seq_retention_cover_all_transient_slots() {
+        use crate::runtime::compaction::QueuedCompaction;
+        use crate::runtime::work_status::ThreadSlotGuard;
+        use pamu_provider_api::CompactionTrigger;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("transient-slots.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let make_thread = || {
+            let ws = workspace.clone();
+            let rt = runtime.clone();
+            async move {
+                rt.create_thread(CreateThread {
+                    workspace: ws,
+                    worktree_path: None,
+                    worktree_branch: None,
+                    worktree_strategy: None,
+                    provider: ProviderLaunchSpec::new("relocate-fixture"),
+                    instance_id: None,
+                    permission_mode: Some(PermissionMode::Ask),
+                    model_id: None,
+                    reasoning_effort: None,
+                })
+                .await
+                .unwrap()
+            }
+        };
+        let t_promoting = make_thread().await;
+        let t_queued = make_thread().await;
+        let t_starting = make_thread().await;
+        let t_send = make_thread().await;
+
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.promoting.insert(t_promoting.id);
+            state.compactions.queued.insert(
+                t_queued.id,
+                QueuedCompaction {
+                    turn_id: Uuid::new_v4(),
+                    trigger: CompactionTrigger::Manual,
+                    custom_instructions: None,
+                    item_id: "c1".into(),
+                    created_at: 1,
+                    tokens_before: None,
+                },
+            );
+            state.compactions.starting.insert(t_starting.id);
+            state.starting_send_turns.insert(t_send.id);
+            for (tid, seq) in [
+                (t_promoting.id, 11),
+                (t_queued.id, 12),
+                (t_starting.id, 13),
+                (t_send.id, 14),
+            ] {
+                state.thread_seqs.insert(tid, seq);
+            }
+        }
+
+        let root_key = workspace.to_string_lossy().into_owned();
+        let blockers = runtime
+            .blocking_thread_activity_for_execution_root(&root_key, None)
+            .await;
+        assert_eq!(blockers.active_turns.len(), 3);
+        assert_eq!(blockers.queued_turns.len(), 1);
+
+        let _ = runtime.reclaim_idle_connections(Duration::ZERO).await;
+        {
+            let state = runtime.inner.state.lock().await;
+            assert_eq!(state.thread_seqs.get(&t_promoting.id), Some(&11));
+            assert_eq!(state.thread_seqs.get(&t_queued.id), Some(&12));
+            assert_eq!(state.thread_seqs.get(&t_starting.id), Some(&13));
+            assert_eq!(state.thread_seqs.get(&t_send.id), Some(&14));
+        }
+
+        // Dropping `ThreadSlotGuard::compaction_promotion` on a non-Tokio thread clears `promoting`
+        // via the handle eagerly seeded by `ThreadSlotGuard::new` (no manual seeding).
+        let guard = ThreadSlotGuard::compaction_promotion(
+            std::sync::Arc::downgrade(&runtime.inner),
+            t_promoting.id,
+        );
+        let held_state = runtime.inner.state.lock().await;
+        let join = std::thread::spawn(move || {
+            drop(guard);
+        });
+        join.join().unwrap();
+        drop(held_state);
+
+        runtime.inner.shutdown_token.cancel();
+        runtime.inner.task_tracker.close();
+        tokio::time::timeout(Duration::from_secs(5), runtime.inner.task_tracker.wait())
+            .await
+            .expect("slot guard fallback task should finish");
+        let state = runtime.inner.state.lock().await;
+        assert!(!state.compactions.promoting.contains(&t_promoting.id));
+    }
+
+    /// Verifies dropping `StartingSend` slot guard advances stranded `post_compaction_turns`.
+    #[tokio::test]
+    async fn starting_send_slot_guard_drop_advances_stranded_post_compaction_queue() {
+        use crate::runtime::compaction::QueuedPostCompactionTurn;
+        use crate::runtime::work_status::ThreadSlotGuard;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("stranded-post-compact.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.starting_send_turns.insert(thread.id);
+            state
+                .compactions
+                .post_compaction_turns
+                .entry(thread.id)
+                .or_default()
+                .push_back(QueuedPostCompactionTurn {
+                    turn_id: Uuid::new_v4(),
+                    input: TurnInput {
+                        prompt: "stranded".into(),
+                        permission_mode: PermissionMode::Ask,
+                        ..TurnInput::default()
+                    },
+                });
+        }
+        let guard =
+            ThreadSlotGuard::starting_send(std::sync::Arc::downgrade(&runtime.inner), thread.id);
+        drop(guard);
+
+        runtime.inner.shutdown_token.cancel();
+        runtime.inner.task_tracker.close();
+        tokio::time::timeout(Duration::from_secs(5), runtime.inner.task_tracker.wait())
+            .await
+            .expect("promotion task spawned by slot guard should settle");
+        let state = runtime.inner.state.lock().await;
+        assert!(!state.starting_send_turns.contains(&thread.id));
+        assert!(
+            !state.compactions.has_post_compaction_turns(thread.id),
+            "stranded post_compaction_turns entry must be dequeued when starting_send releases"
+        );
+    }
+
+    /// Verifies `compact_thread` is rejected while `compactions.promoting` is active and that
+    /// `stage_promoted_post_compaction_turn` re-queues a popped turn instead of dropping it.
+    #[tokio::test]
+    async fn compact_thread_rejects_while_promoting_and_racing_post_compaction_requeues() {
+        use crate::runtime::compaction::QueuedPostCompactionTurn;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("promoting-gate.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.promoting.insert(thread.id);
+        }
+        let err = runtime
+            .compact_thread(crate::session_ops::CompactThreadRequest {
+                thread_id: thread.id,
+                trigger: pamu_provider_api::CompactionTrigger::Manual,
+                custom_instructions: None,
+            })
+            .await
+            .expect_err("compact_thread must fail while compactions.promoting is set");
+        assert!(matches!(
+            err,
+            RuntimeError::SessionOps(crate::SessionOpsError::CompactionInProgress)
+        ));
+
+        // Simulate a popped post-compaction turn encountering a racing `compactions.starting` slot.
+        let queued_turn_id = Uuid::new_v4();
+        let queued = QueuedPostCompactionTurn {
+            turn_id: queued_turn_id,
+            input: TurnInput {
+                prompt: "keep-me".into(),
+                permission_mode: PermissionMode::Ask,
+                ..TurnInput::default()
+            },
+        };
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.promoting.remove(&thread.id);
+            state.compactions.starting.insert(thread.id);
+            let res = crate::runtime::compaction::promotion::stage_promoted_post_compaction_turn(
+                &mut state,
+                &runtime.inner,
+                thread.id,
+                queued,
+                &thread,
+                None,
+                Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::TurnInProgress,
+                )),
+            );
+            assert!(res.is_none());
+            let queue = state
+                .compactions
+                .post_compaction_turns
+                .get(&thread.id)
+                .expect("racing turn must be pushed back to post_compaction_turns");
+            assert_eq!(queue.front().map(|t| t.turn_id), Some(queued_turn_id));
+        }
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `send_turn`'s explicit `stage_turn_placement` error path advances waiting
+    /// `post_compaction_turns` when compaction finishes while `send_turn` awaits `insert_write`.
+    #[tokio::test]
+    async fn send_turn_error_during_starting_send_advances_post_compaction_queue() {
+        use crate::runtime::compaction::{ActiveCompaction, QueuedPostCompactionTurn};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("send-turn-advance.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.active.insert(
+                thread.id,
+                ActiveCompaction {
+                    turn_id: Uuid::new_v4(),
+                    trigger: pamu_provider_api::CompactionTrigger::Manual,
+                    is_dedicated_turn: true,
+                    saw_usage_update: false,
+                    timed_out: false,
+                    timeout_handle: None,
+                },
+            );
+            state
+                .compactions
+                .post_compaction_turns
+                .entry(thread.id)
+                .or_default()
+                .push_back(QueuedPostCompactionTurn {
+                    turn_id: Uuid::new_v4(),
+                    input: TurnInput {
+                        prompt: "after-stage-error".into(),
+                        permission_mode: PermissionMode::Ask,
+                        ..TurnInput::default()
+                    },
+                });
+        }
+
+        // Hold an exclusive SQLite writer lock so `send_turn` pauses deterministically inside
+        // `insert_write.await` while owning `starting_send_turns`.
+        let lock_conn = rusqlite::Connection::open(&db_path).unwrap();
+        lock_conn.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let rt_for_send = runtime.clone();
+        let tid = thread.id;
+        let send_task = tokio::spawn(async move {
+            rt_for_send
+                .send_turn(
+                    tid,
+                    Uuid::new_v4(),
+                    TurnInput {
+                        prompt: "racing-send".into(),
+                        permission_mode: PermissionMode::Ask,
+                        ..TurnInput::default()
+                    },
+                )
+                .await
+        });
+
+        // Wait until `send_turn` actually acquires `starting_send_turns`.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if runtime
+                .inner
+                .state
+                .lock()
+                .await
+                .starting_send_turns
+                .contains(&tid)
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "send_turn never acquired starting_send_turns"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        // Finish compaction while `send_turn` is paused holding `starting_send_turns`;
+        // `advance_compaction_or_post_queue` must defer promoting `post_compaction_turns`.
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.compactions.active.remove(&tid);
+            state.advance_compaction_or_post_queue(tid);
+            assert!(state.compactions.has_post_compaction_turns(tid));
+        }
+
+        // Release SQLite lock: `insert_write` succeeds, `stage_turn_placement` rejects with
+        // `TurnInProgress` (since compaction ended while `post_compaction_queued` is true),
+        // and the explicit error path must advance `post_compaction_turns`.
+        lock_conn.execute_batch("ROLLBACK;").unwrap();
+        drop(lock_conn);
+
+        let err = send_task
+            .await
+            .unwrap()
+            .expect_err("send_turn must fail stage_turn_placement after compaction ended");
+        assert!(matches!(
+            err,
+            RuntimeError::Core(crate::error::RuntimeCoreError::TurnInProgress)
+        ));
+
+        runtime.inner.shutdown_token.cancel();
+        runtime.inner.task_tracker.close();
+        tokio::time::timeout(Duration::from_secs(5), runtime.inner.task_tracker.wait())
+            .await
+            .expect("promotion task triggered by send_turn error path should finish");
+        let state = runtime.inner.state.lock().await;
+        assert!(!state.starting_send_turns.contains(&tid));
+        assert!(
+            !state.compactions.has_post_compaction_turns(tid),
+            "post_compaction_turns must advance on explicit send_turn error path"
+        );
+    }
+
+    /// Verifies `active_turn_count` counts `starting_send_turns` and `compactions.{starting,promoting,queued}`.
+    #[tokio::test]
+    async fn active_turn_count_covers_all_transient_occupancy_slots() {
+        use crate::runtime::compaction::QueuedCompaction;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("active-turn-count.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let mk_thread = || CreateThread {
+            workspace: workspace.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderLaunchSpec::new("relocate-fixture"),
+            instance_id: None,
+            permission_mode: Some(PermissionMode::Ask),
+            model_id: None,
+            reasoning_effort: None,
+        };
+        let t_send = runtime.create_thread(mk_thread()).await.unwrap();
+        let t_comp_start = runtime.create_thread(mk_thread()).await.unwrap();
+        let t_comp_prom = runtime.create_thread(mk_thread()).await.unwrap();
+        let t_comp_queue = runtime.create_thread(mk_thread()).await.unwrap();
+
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.starting_send_turns.insert(t_send.id);
+            state.compactions.starting.insert(t_comp_start.id);
+            state.compactions.promoting.insert(t_comp_prom.id);
+            state.compactions.queued.insert(
+                t_comp_queue.id,
+                QueuedCompaction {
+                    turn_id: Uuid::new_v4(),
+                    trigger: pamu_provider_api::CompactionTrigger::Manual,
+                    custom_instructions: None,
+                    item_id: "c-q".into(),
+                    created_at: 0,
+                    tokens_before: None,
+                },
+            );
+        }
+        assert_eq!(runtime.active_turn_count().await, 4);
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `PreDispatchTurnGuard::drop` cleans up `pre_dispatch_turns`, write leases, and
+    /// `committing_turns` overlays synchronously when no Tokio runtime exists.
+    #[test]
+    fn pre_dispatch_guard_drops_cleanly_without_tokio_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("predispatch-sync-drop.sqlite3");
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let thread = rt
+            .block_on(runtime.create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            }))
+            .expect("create thread");
+        drop(rt);
+        let turn_id = Uuid::new_v4();
+        let now_ms = crate::support::now_epoch_millis();
+        let turn = crate::model::Turn {
+            id: turn_id,
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: None,
+            provider: Some("relocate-fixture".into()),
+            model_id: None,
+            prompt: "abort-sync".into(),
+            response: String::new(),
+            status: TurnStatus::Starting,
+            permission_mode: PermissionMode::AutoEdit,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: now_ms,
+            completed_at: None,
+        };
+        let key = crate::runtime::write_lease::lease_key_for_thread(&thread);
+        {
+            let mut state = runtime.inner.state.blocking_lock();
+            state
+                .live_turns
+                .insert(thread.id, crate::turn::live::LiveTurnState::new(&turn));
+            state.pre_dispatch_turns.insert(
+                thread.id,
+                crate::runtime::state::PreDispatchState {
+                    turn_id,
+                    interrupt_requested: false,
+                },
+            );
+            let _ = state.write_leases.acquire_or_enqueue(
+                key,
+                thread.id,
+                turn_id,
+                TurnInput {
+                    prompt: "abort-sync".into(),
+                    permission_mode: PermissionMode::AutoEdit,
+                    ..TurnInput::default()
+                },
+            );
+        }
+        let guard = crate::runtime::commands::pre_dispatch::PreDispatchTurnGuard::new(
+            Arc::downgrade(&runtime.inner),
+            thread.id,
+            turn_id,
+            None,
+        );
+        drop(guard);
+        let state = runtime.inner.state.blocking_lock();
+        assert!(!state.pre_dispatch_turns.contains_key(&thread.id));
+        assert!(!state.write_leases.holds_lease(thread.id));
+        assert!(
+            !state.committing_turns.contains_key(&thread.id),
+            "non-Tokio drop must clear committing_turns overlays synchronously"
+        );
+    }
+
+    /// Verifies deferred dispatch (`ResolveDeferred`) acquires `WorktreeRemovalGate` and aborts
+    /// cleanly when the worktree is locked for removal.
+    #[tokio::test]
+    async fn deferred_dispatch_aborts_when_worktree_removal_gate_is_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("deferred-wt-gate.sqlite3");
+        let workspace = dir.path().join("ws");
+        let worktree = dir.path().join("wt");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&worktree).unwrap();
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+        let mut thread = runtime
+            .create_thread(CreateThread {
+                workspace,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderLaunchSpec::new("relocate-fixture"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        thread.worktree_path = Some(worktree.clone());
+
+        let turn_id = Uuid::new_v4();
+        let now_ms = crate::support::now_epoch_millis();
+        let turn = crate::model::Turn {
+            id: turn_id,
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: None,
+            provider: Some("relocate-fixture".into()),
+            model_id: None,
+            prompt: "deferred".into(),
+            response: String::new(),
+            status: TurnStatus::Starting,
+            permission_mode: PermissionMode::Ask,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: now_ms,
+            completed_at: None,
+        };
+        let tid = thread.id;
+        let turn_for_insert = turn.clone();
+        runtime
+            .inner
+            .store
+            .write(move |store| store.insert_turn(tid, &turn_for_insert, 0, now_ms))
+            .await
+            .unwrap();
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state
+                .live_turns
+                .insert(thread.id, crate::turn::live::LiveTurnState::new(&turn));
+            state.pre_dispatch_turns.insert(
+                thread.id,
+                crate::runtime::state::PreDispatchState {
+                    turn_id,
+                    interrupt_requested: false,
+                },
+            );
+        }
+
+        let _removal_lock = runtime
+            .worktree_removal_gate()
+            .try_acquire(&worktree)
+            .expect("acquire exclusive removal gate");
+        crate::runtime::commands::pre_dispatch::dispatch_prepared_turn(
+            Arc::clone(&runtime.inner),
+            crate::runtime::commands::pre_dispatch::PreparedTurnDispatch {
+                thread_id: thread.id,
+                turn_id,
+                record: thread.clone(),
+                input: TurnInput {
+                    prompt: "deferred".into(),
+                    permission_mode: PermissionMode::Ask,
+                    ..TurnInput::default()
+                },
+                launch: crate::runtime::commands::pre_dispatch::PreDispatchLaunch::ResolveDeferred,
+                pre_armed_guard: None,
+            },
+        )
+        .await;
+
+        let settled = runtime
+            .inner
+            .store
+            .read(move |store| store.turn(tid, turn_id))
+            .await
+            .unwrap()
+            .expect("turn row");
+        assert_eq!(settled.status, TurnStatus::Failed);
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `BackgroundProbeTicket` removes idle coordinator slots symmetrically on drop,
+    /// preventing unbounded slot retention across background-only probes and foreground preemptions.
+    #[tokio::test]
+    async fn background_probe_ticket_cleans_idle_slots_on_drop() {
+        use std::sync::Arc;
+
+        use crate::runtime::resolver::ProbePreemptionCoordinator;
+
+        let coordinator = Arc::new(ProbePreemptionCoordinator::default());
+
+        // Single background-only probe removes its slot upon drop.
+        {
+            let _ticket = coordinator
+                .try_begin_background_probe("inst-bg-only")
+                .expect("background probe must be admitted");
+            assert_eq!(coordinator.slots.lock().unwrap().len(), 1);
+        }
+        assert!(
+            coordinator.slots.lock().unwrap().is_empty(),
+            "background-only probe drop must remove idle slot"
+        );
+
+        // Concurrent sibling background probes retain the slot until the last ticket drops.
+        let ticket_a = coordinator
+            .try_begin_background_probe("inst-shared")
+            .expect("first ticket");
+        let ticket_b = coordinator
+            .try_begin_background_probe("inst-shared")
+            .expect("second ticket");
+        drop(ticket_a);
+        assert_eq!(coordinator.slots.lock().unwrap().len(), 1);
+        drop(ticket_b);
+        assert!(coordinator.slots.lock().unwrap().is_empty());
+
+        // Foreground preemption cancels background ticket, and dropping both clears the slot cleanly.
+        let mut bg = coordinator
+            .try_begin_background_probe("inst-preempt")
+            .expect("background ticket");
+        let fg = coordinator.begin_foreground("inst-preempt");
+        assert!(
+            coordinator
+                .try_begin_background_probe("inst-preempt")
+                .is_none(),
+            "new background probes must be suppressed while foreground guard is active"
+        );
+        bg.preempted().await;
+        drop(fg);
+        assert_eq!(coordinator.slots.lock().unwrap().len(), 1);
+        drop(bg);
+        assert!(coordinator.slots.lock().unwrap().is_empty());
+    }
+
+    /// Verifies `State::pending_handoffs` enforces `MAX_PENDING_HANDOFFS` LRU eviction while
+    /// preserving transparent SQLite fallback when a previously evicted handoff is dispatched.
+    #[tokio::test]
+    async fn pending_handoffs_lru_bounds_entries_and_falls_back_to_db_record() {
+        use crate::{
+            runtime::{session_ops::PendingHandoff, state::MAX_PENDING_HANDOFFS},
+            session_ops::ContextHandoffStrategy,
+        };
+        use pamu_provider_api::{PermissionMode, TurnInput};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+
+        let make_handoff = |idx: usize| PendingHandoff {
+            handoff_id: Uuid::new_v4(),
+            from_instance_id: "inst-a".into(),
+            from_provider: "codex".into(),
+            to_instance_id: "inst-b".into(),
+            to_provider: "claude".into(),
+            strategy: ContextHandoffStrategy::FullSummary,
+            carried_turn_count: 1,
+            omitted_turn_count: 0,
+            carried_text: format!("carried-summary-{idx}"),
+            created_at: 1000 + idx as i64,
+        };
+
+        let evicted_thread = Uuid::new_v4();
+        let evicted_record = make_handoff(0);
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state
+                .pending_handoffs
+                .put(evicted_thread, evicted_record.clone());
+            for idx in 1..MAX_PENDING_HANDOFFS {
+                state
+                    .pending_handoffs
+                    .put(Uuid::new_v4(), make_handoff(idx));
+            }
+            assert_eq!(state.pending_handoffs.len(), MAX_PENDING_HANDOFFS);
+            assert!(state.pending_handoffs.contains(&evicted_thread));
+
+            // Inserting one more evicts the oldest in-memory entry without exceeding the cap.
+            let latest_thread = Uuid::new_v4();
+            state
+                .pending_handoffs
+                .put(latest_thread, make_handoff(MAX_PENDING_HANDOFFS));
+            assert_eq!(state.pending_handoffs.len(), MAX_PENDING_HANDOFFS);
+            assert!(!state.pending_handoffs.contains(&evicted_thread));
+            assert!(state.pending_handoffs.contains(&latest_thread));
+
+            // Dispatching the evicted thread transparently hydrates from `db_pending_handoff`.
+            let mut input = TurnInput {
+                prompt: "next user question".into(),
+                permission_mode: PermissionMode::Ask,
+                ..TurnInput::default()
+            };
+            let turn_id = Uuid::new_v4();
+            state.consume_pending_handoff_for_dispatch(
+                evicted_thread,
+                turn_id,
+                &mut input,
+                Some(evicted_record),
+            );
+            assert!(input.prompt.contains("carried-summary-0"));
+            assert!(state.in_flight_handoffs.contains_key(&evicted_thread));
+        }
+
+        runtime.shutdown().await;
     }
 }

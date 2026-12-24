@@ -23,7 +23,7 @@ use super::{
     creation::{allocate_bucket_dir, append_capped_utf8_tail},
     git_ops::{
         PorcelainWorktree, parse_porcelain_v1_z_dirty, parse_worktree_list_porcelain_z,
-        resolve_branch_name_against_existing,
+        resolve_branch_name_against_existing, sanitize_repo_dir_name,
     },
     removal::{
         remove_entry_no_follow, remove_worktree_directory_git_last,
@@ -33,6 +33,21 @@ use super::{
     types::WorktreeDirtySummary,
 };
 use crate::{RuntimeError, error::WorktreeError};
+
+/// Verifies `sanitize_repo_dir_name` blocks Windows reserved device names and NTFS characters.
+#[test]
+fn sanitize_repo_dir_name_blocks_windows_reserved_and_ntfs_chars() {
+    assert_eq!(sanitize_repo_dir_name(std::path::Path::new("CON")), "repo");
+    assert_eq!(sanitize_repo_dir_name(std::path::Path::new("NUL")), "repo");
+    assert_eq!(
+        sanitize_repo_dir_name(std::path::Path::new(".CON.txt")),
+        "repo"
+    );
+    assert_eq!(
+        sanitize_repo_dir_name(std::path::Path::new("repo*?:name")),
+        "reponame"
+    );
+}
 
 /// Verifies `git worktree list --porcelain -z` parsing preserves HEAD, branch, detached,
 /// locked + reason (`pamu-create-*`), and prunable + reason entries across NUL boundaries.
@@ -616,4 +631,47 @@ async fn shared_git_cli_external_write_lease_gate_and_pre_removal_watcher_stop()
     assert!(!Path::new(&wt_path).exists());
 
     services.runtime.shutdown().await;
+}
+
+/// Verifies `finish_stream_tasks_with_timeout` aborts hung stdout/stderr readers within the drain
+/// timeout and still preserves partial output captured before the hang.
+#[tokio::test]
+async fn finish_stream_tasks_aborts_hung_pipe_readers_within_drain_timeout() {
+    use std::time::{Duration, Instant};
+    use tokio::sync::mpsc;
+    use tokio_util::task::AbortOnDropHandle;
+
+    let (tx, mut rx) = mpsc::channel::<String>(4);
+    let tx_hung = tx.clone();
+    let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
+        let _ = tx_hung.send("partial worktree output\n".to_string()).await;
+        std::future::pending::<()>().await;
+    }));
+    drop(tx);
+
+    let stream_task = AbortOnDropHandle::new(tokio::spawn(async move {
+        let mut out = String::new();
+        while let Some(chunk) = rx.recv().await {
+            out.push_str(&chunk);
+        }
+        out
+    }));
+
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let started = Instant::now();
+    let collected = crate::worktrees::creation::finish_stream_tasks_with_timeout(
+        Some(stdout_task),
+        None,
+        stream_task,
+        Duration::from_millis(80),
+    )
+    .await;
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "hung worktree pipe reader must abort within bounded drain timeout"
+    );
+    assert!(
+        collected.contains("partial worktree output"),
+        "expected captured prefix before hang, got: {collected:?}"
+    );
 }

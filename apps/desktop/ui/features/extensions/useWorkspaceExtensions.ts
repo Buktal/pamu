@@ -6,9 +6,10 @@ import type {
   ProviderInstanceConfig,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import { getWorkspaceExtensions } from "@/agent/extensions";
+import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   resolveExistingWorkspaceId,
   useNavigationStore,
@@ -24,6 +25,7 @@ export const EMPTY_EXTENSIONS_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   executionRoot: null,
   isManagedWorktree: false,
   providerInstanceId: null,
+  providerSupportsExternalMcp: true,
   rules: [],
   rulesTruncated: false,
   skills: [],
@@ -68,25 +70,28 @@ export function useWorkspaceExtensions({
   providerInstanceId = null,
   enabled = true,
 }: UseWorkspaceExtensionsParams) {
-  const queryClient = useQueryClient();
+  const queryClient = useSafeQueryClient();
   const queryKey = workspaceExtensionsQueryKey(
     workspaceId,
     worktreePath,
     providerInstanceId,
   );
 
-  const query = useQuery({
-    queryKey,
-    enabled,
-    staleTime: 15_000,
-    queryFn: () =>
-      getWorkspaceExtensions({
-        workspaceId,
-        worktreePath,
-        providerInstanceId,
-        forceRefresh: false,
-      }),
-  });
+  const query = useQuery(
+    {
+      queryKey,
+      enabled,
+      staleTime: 15_000,
+      queryFn: () =>
+        getWorkspaceExtensions({
+          workspaceId,
+          worktreePath,
+          providerInstanceId,
+          forceRefresh: false,
+        }),
+    },
+    queryClient,
+  );
 
   const refresh = useCallback(async () => {
     const fresh = await getWorkspaceExtensions({

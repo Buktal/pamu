@@ -15,10 +15,10 @@ import { Check, ChevronDown, FolderGit2, GitBranch, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import { AppCheckbox, FormFieldLabel } from "@/components/FormField";
 import { AppPopoverContent } from "@/components/Overlays";
-import { Checkbox } from "@/components/ui/checkbox";
+import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
@@ -61,7 +61,7 @@ export function HomeWorktreeToggle({
         className,
       )}
     >
-      <Checkbox
+      <AppCheckbox
         id="home-worktree-toggle-checkbox"
         data-testid="home-worktree-toggle"
         checked={checked}
@@ -200,24 +200,29 @@ export function HomeWorktreePickerPanel({
       />
 
       {!loading && loadError && (
-        <div
+        <StatusAlert
+          tone="destructive"
+          density="compact"
           data-testid="worktree-options-load-error"
-          className="mx-2 mt-2 flex items-start justify-between gap-2 rounded-lg border border-destructive bg-destructive-surface px-2.5 py-2 text-xs text-destructive-surface-foreground"
-        >
-          <span className="min-w-0 whitespace-pre-wrap break-words">
-            {loadError}
-          </span>
-          {onRetryLoad && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={onRetryLoad}
-            >
-              {t("worktreeFlow.retryLoadOptions")}
-            </Button>
-          )}
-        </div>
+          description={
+            <span className="min-w-0 whitespace-pre-wrap break-words">
+              {loadError}
+            </span>
+          }
+          action={
+            onRetryLoad ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={onRetryLoad}
+              >
+                {t("worktreeFlow.retryLoadOptions")}
+              </Button>
+            ) : undefined
+          }
+          className="mx-2 mt-2"
+        />
       )}
 
       {loading ? (
@@ -292,12 +297,12 @@ function CustomBranchInputFooter({
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-1.5 border-t border-border-subtle px-3 py-2.5">
-      <Label
+      <FormFieldLabel
         htmlFor="worktree-custom-branch-input"
         className="text-xs font-medium text-muted-foreground"
       >
         {t("worktreeFlow.customBranchLabel")}
-      </Label>
+      </FormFieldLabel>
       <Input
         id="worktree-custom-branch-input"
         data-testid="worktree-custom-branch-input"

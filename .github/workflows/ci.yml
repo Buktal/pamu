@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
 
 permissions:
@@ -11,259 +12,123 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: "0"
+  MISE_AUTO_INSTALL: "false"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'run-macos' && '-label-noop' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'run-macos') }}
 
 jobs:
   changes:
     name: Detect changed paths
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'run-macos'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      pull-requests: read
     timeout-minutes: 5
     outputs:
       automation: ${{ steps.plan.outputs.automation }}
+      docs: ${{ steps.plan.outputs.docs }}
       docs_only: ${{ steps.plan.outputs.docs_only }}
       repo_static: ${{ steps.plan.outputs.repo_static }}
       frontend: ${{ steps.plan.outputs.frontend }}
       desktop_build: ${{ steps.plan.outputs.desktop_build }}
-      rust_lint: ${{ steps.plan.outputs.rust_lint }}
-      rust_test: ${{ steps.plan.outputs.rust_test }}
+      rust_ci: ${{ steps.plan.outputs.rust_ci }}
       contracts_only: ${{ steps.plan.outputs.contracts_only }}
       rust_platform: ${{ steps.plan.outputs.rust_platform }}
+      platform_matrix: ${{ steps.plan.outputs.platform_matrix }}
       packaging: ${{ steps.plan.outputs.packaging }}
     steps:
-      - name: Checkout main commit for packaging path filter
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Classify main push packaging paths
-        id: main_packaging
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+      - uses: ./.github/actions/setup-toolchain
         with:
-          filters: |
-            packaging:
-              - ".cargo/config.toml"
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "core/**/Cargo.toml"
-              - "package.json"
-              - "bun.lock"
-              - "apps/desktop/package.json"
-              - "apps/desktop/tsconfig*.json"
-              - "apps/desktop/vite.config.ts"
-              - "packages/tsconfig/**"
-              - "packages/claude-bridge/**"
-              - ".config/mise.toml"
-              - ".config/mise.lock"
-              - "rust-toolchain.toml"
-              - "apps/desktop/src-tauri/Cargo.toml"
-              - "apps/desktop/src-tauri/build.rs"
-              - "apps/desktop/src-tauri/tauri*.conf.json"
-              - "apps/desktop/src-tauri/capabilities/**"
-              - "apps/desktop/src-tauri/icons/**"
-              - "apps/desktop/src-tauri/windows/**"
-              - "docker/smoke.Dockerfile"
-              - "scripts/build-claude-bridge.ts"
-              - "scripts/packaging/**"
-              - "xtask/**"
-              - ".github/actions/build-frontend-assets/**"
-              - ".github/actions/package-desktop-app/**"
-              - ".github/actions/setup-toolchain/**"
-              - ".github/workflows/desktop-packages.yml"
-      - name: Classify pull request file paths
-        id: filter
-        if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        with:
-          filters: |
-            automation:
-              - ".github/**"
-              - "scripts/**/*.sh"
-              - "scripts/**/*.ps1"
-              - ".config/mise.toml"
-              - ".config/mise.lock"
-            docs:
-              - "docs/**/*.md"
-              - "*.md"
-              - ".config/cliff.toml"
-            repo_static:
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "core/**"
-              - "apps/desktop/src-tauri/**"
-              - "xtask/**"
-              - "sgconfig.yml"
-              - ".gitleaks.toml"
-              - ".config/ast-grep/**"
-            frontend:
-              - "apps/desktop/ui/**"
-              - "apps/desktop/test/**"
-              - "apps/desktop/public/**"
-              - "apps/desktop/index.html"
-              - "apps/desktop/bunfig.toml"
-              - "apps/desktop/components.json"
-              - "apps/desktop/package.json"
-              - "apps/desktop/tsconfig*.json"
-              - "apps/desktop/vite.config.ts"
-              - "packages/**"
-              - "scripts/**"
-              - "core/adapters/pi/src/extension.js"
-              - "package.json"
-              - "bun.lock"
-              - "biome.json"
-              - "tsconfig*.json"
-              - "knip.json"
-              - "sgconfig.yml"
-              - ".gitleaks.toml"
-              - ".config/**"
-              - ".github/**"
-            desktop_build:
-              - "apps/desktop/ui/**"
-              - "apps/desktop/public/**"
-              - "apps/desktop/index.html"
-              - "apps/desktop/package.json"
-              - "apps/desktop/tsconfig*.json"
-              - "apps/desktop/vite.config.ts"
-              - "packages/contracts/**"
-              - "packages/claude-bridge/**"
-              - "packages/tsconfig/**"
-              - "scripts/build-claude-bridge.ts"
-              - "package.json"
-              - "bun.lock"
-              - ".config/mise.toml"
-              - ".config/mise.lock"
-            rust_lint:
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "rust-toolchain.toml"
-              - ".cargo/**"
-              - "clippy.toml"
-              - ".config/deny.toml"
-              - ".config/mise.toml"
-              - ".config/mise.lock"
-              - "core/**"
-              - "apps/desktop/src-tauri/**"
-              - "xtask/**"
-              - "docker/ci.Dockerfile"
-            rust_test:
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "rust-toolchain.toml"
-              - ".cargo/**"
-              - ".config/nextest.toml"
-              - ".config/cliff.toml"
-              - ".config/mise.toml"
-              - ".config/mise.lock"
-              - "core/**"
-              - "apps/desktop/src-tauri/**"
-              - "xtask/**"
-              - "packages/claude-bridge/src/**"
-              - "packages/claude-bridge/package.json"
-              - "docker/ci.Dockerfile"
-            contracts:
-              - "packages/contracts/**"
-            rust_platform:
-              - "Cargo.toml"
-              - "Cargo.lock"
-              - "rust-toolchain.toml"
-              - ".cargo/**"
-              - "clippy.toml"
-              - ".config/nextest.toml"
-              - ".config/mise.toml"
-              - ".config/mise.lock"
-              - "core/platform/**"
-              - "core/provider-api/**"
-              - "core/adapters/support/**"
-              - "core/adapters/acp/**"
-              - "core/adapters/antigravity/**"
-              - "core/adapters/opencode/**"
-              - "core/adapters/pi/**"
-              - "core/runtime/src/terminal/**"
-              - "core/runtime/src/workspace/**"
-              - "core/runtime/src/workspace_files/**"
-              - "core/runtime/src/worktrees/**"
-              - "core/runtime/src/checkpoints/**"
-              - "core/runtime/src/git/**"
-              - "core/runtime/src/pull_requests/**"
-              - "core/runtime/src/storage/**"
-              - "core/runtime/src/support/**"
-              - "apps/desktop/src-tauri/**"
-              - "xtask/**"
-      - name: Finalize CI execution flags
+          mise-only: "true"
+      - name: Resolve diff base commit
+        id: base
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MG_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          base_sha=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if git rev-parse --verify -q HEAD^1 >/dev/null; then
+              base_sha="$(git rev-parse HEAD^1)"
+            elif [[ -n "$PR_BASE_SHA" ]]; then
+              git fetch --no-tags --depth=1 origin "$PR_BASE_SHA" || true
+              base_sha="$PR_BASE_SHA"
+            fi
+          elif [[ "$EVENT_NAME" == "push" && -n "$PUSH_BEFORE_SHA" && "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            git cat-file -e "${PUSH_BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=50 origin "$HEAD_SHA" || true
+            base_sha="$PUSH_BEFORE_SHA"
+          elif [[ "$EVENT_NAME" == "merge_group" && -n "$MG_BASE_SHA" ]]; then
+            git cat-file -e "${MG_BASE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags --depth=50 origin "$HEAD_SHA" || true
+            base_sha="$MG_BASE_SHA"
+          fi
+          if [[ -z "$base_sha" ]] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            echo "base_sha=" >> "$GITHUB_OUTPUT"
+          else
+            echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Route CI jobs via native mise --affected
         id: plan
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          F_MAIN_PACKAGING: ${{ steps.main_packaging.outputs.packaging || 'false' }}
-          F_AUTOMATION: ${{ steps.filter.outputs.automation || 'false' }}
-          F_DOCS: ${{ steps.filter.outputs.docs || 'false' }}
-          F_REPO_STATIC: ${{ steps.filter.outputs.repo_static || 'false' }}
-          F_FRONTEND: ${{ steps.filter.outputs.frontend || 'false' }}
-          F_DESKTOP_BUILD: ${{ steps.filter.outputs.desktop_build || 'false' }}
-          F_RUST_LINT: ${{ steps.filter.outputs.rust_lint || 'false' }}
-          F_RUST_TEST: ${{ steps.filter.outputs.rust_test || 'false' }}
-          F_CONTRACTS: ${{ steps.filter.outputs.contracts || 'false' }}
-          F_RUST_PLATFORM: ${{ steps.filter.outputs.rust_platform || 'false' }}
+          GITHUB_REF_NAME: ${{ github.ref }}
+          BASE_SHA: ${{ steps.base.outputs.base_sha }}
+          PR_HAS_RUN_MACOS: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-macos') }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" != "pull_request" ]]; then
-            {
-              echo "automation=true"
-              echo "docs_only=false"
-              echo "repo_static=true"
-              echo "frontend=true"
-              echo "desktop_build=true"
-              echo "rust_lint=true"
-              echo "rust_test=true"
-              echo "contracts_only=false"
-              echo "rust_platform=true"
-              echo "packaging=$F_MAIN_PACKAGING"
-            } >> "$GITHUB_OUTPUT"
+          if [[ -z "$BASE_SHA" ]]; then
+            echo "Base commit unavailable; falling back to full CI matrix."
+            packaging="false"; [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_NAME" == "refs/heads/main" ]] && packaging="true"
+            matrix='[{"platform":"windows-x64","runner":"windows-2025"}]'
+            [[ "$EVENT_NAME" != "pull_request" || "$PR_HAS_RUN_MACOS" == "true" ]] && matrix='[{"platform":"windows-x64","runner":"windows-2025"},{"platform":"macos-arm64","runner":"macos-26"}]'
+            printf 'automation=true\ndocs=true\ndocs_only=false\nrepo_static=false\nfrontend=true\ndesktop_build=true\nrust_ci=true\ncontracts_only=false\nrust_platform=true\nplatform_matrix=%s\npackaging=%s\n' "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-
-          automation="$F_AUTOMATION"
-          repo_static="$F_REPO_STATIC"
-          frontend="$F_FRONTEND"
-          desktop_build="$F_DESKTOP_BUILD"
-          rust_lint="$F_RUST_LINT"
-          rust_test="$F_RUST_TEST"
-          rust_platform="$F_RUST_PLATFORM"
-          contracts_only="false"
-          if [[ "$rust_test" != "true" && "$F_CONTRACTS" == "true" ]]; then
-            contracts_only="true"
+          affected="$(mise run --affected --affected-json --affected-committed --affected-base "$BASE_SHA" --affected-head HEAD --tag affected --tag ci-route | jq -r '.tasks[].name')"
+          echo "Affected tasks ($BASE_SHA..HEAD):"
+          echo "${affected:-<none>}"
+          has_any() { grep -Eq "^($1)$" <<< "$affected"; }
+          automation="false"; desktop_build="false"; frontend="false"; rust_ci="false"; contracts_only="false"; rust_windows="false"; rust_macos="false"; packaging="false"
+          has_any 'actionlint|zizmor|shellcheck|pwsh-lint' && automation="true"
+          has_any 'build:desktop' && desktop_build="true"
+          has_any 'biome-cycles|knip|js-audit|typecheck|test:desktop|test:claude-bridge|test:scripts|build:desktop' && frontend="true"
+          has_any 'rust-all|cargo-deny' && rust_ci="true"
+          [[ "$rust_ci" != "true" ]] && has_any 'contracts-check' && contracts_only="true"
+          has_any 'ci:rust-platform' && rust_windows="true"
+          if [[ "$EVENT_NAME" != "pull_request" ]] && has_any 'ci:rust-platform'; then
+            rust_macos="true"
+          elif [[ "$PR_HAS_RUN_MACOS" == "true" ]] && { has_any 'ci:rust-platform' || [[ "$rust_ci" == "true" ]]; }; then
+            rust_macos="true"
           fi
+          [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_NAME" == "refs/heads/main" ]] && has_any 'ci:packaging' && packaging="true"
+          rust_platform="false"; [[ "$rust_windows" == "true" || "$rust_macos" == "true" ]] && rust_platform="true"
+          matrix="$(jq -cn --argjson win "$rust_windows" --argjson mac "$rust_macos" '(if $win then [{"platform":"windows-x64","runner":"windows-2025"}] else [] end) + (if $mac then [{"platform":"macos-arm64","runner":"macos-26"}] else [] end)')"
+          docs="false"
+          has_any 'docs-links|test:docs' && docs="true"
           docs_only="false"
-          if [[ "$F_DOCS" == "true" && "$automation" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_lint" != "true" && "$rust_test" != "true" && "$contracts_only" != "true" ]]; then
-            docs_only="true"
-          elif [[ "$automation" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_lint" != "true" && "$rust_test" != "true" && "$contracts_only" != "true" ]]; then
-            # Fail-safe: a non-matching PR diff must never skip every check.
-            frontend="true"
-          fi
-          {
-            echo "automation=$automation"
-            echo "docs_only=$docs_only"
-            echo "repo_static=$repo_static"
-            echo "frontend=$frontend"
-            echo "desktop_build=$desktop_build"
-            echo "rust_lint=$rust_lint"
-            echo "rust_test=$rust_test"
-            echo "contracts_only=$contracts_only"
-            echo "rust_platform=$rust_platform"
-            echo "packaging=false"
-          } >> "$GITHUB_OUTPUT"
+          [[ "$docs" == "true" && "$automation" != "true" && "$frontend" != "true" && "$rust_ci" != "true" && "$contracts_only" != "true" ]] && ! has_any 'ast-grep|ast-grep-test' && docs_only="true"
+          repo_static="false"
+          has_any 'ast-grep|ast-grep-test|secrets-scan|repo-invariants' && [[ "$frontend" != "true" && "$docs_only" != "true" ]] && repo_static="true"
+          # Fail-safe: a non-matching diff must never skip every verification job.
+          [[ "$automation" != "true" && "$docs" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_ci" != "true" && "$contracts_only" != "true" ]] && repo_static="true"
+          printf 'automation=%s\ndocs=%s\ndocs_only=%s\nrepo_static=%s\nfrontend=%s\ndesktop_build=%s\nrust_ci=%s\ncontracts_only=%s\nrust_platform=%s\nplatform_matrix=%s\npackaging=%s\n' \
+            "$automation" "$docs" "$docs_only" "$repo_static" "$frontend" "$desktop_build" "$rust_ci" "$contracts_only" "$rust_platform" "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
 
   fast-checks:
     name: Fast Checks (Static, Docs, Automation & Frontend)
     needs: changes
-    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.contracts_only == 'true' || needs.changes.outputs.packaging == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -275,7 +140,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
-          mise-tools: ${{ needs.changes.outputs.automation == 'true' && 'bun node ast-grep gitleaks actionlint shellcheck zizmor' || 'bun node ast-grep gitleaks' }}
+          mise-tools: "bun node ast-grep gitleaks actionlint shellcheck zizmor"
       - name: Install SHA-256-verified PSScriptAnalyzer module
         if: needs.changes.outputs.automation == 'true'
         uses: ./.github/actions/install-psscriptanalyzer
@@ -284,7 +149,7 @@ jobs:
         timeout-minutes: 3
         run: mise run automation-lint
       - name: Restore Bun package cache
-        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true'
+        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -292,15 +157,23 @@ jobs:
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
-        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true'
+        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
         run: bun install --frozen-lockfile
-      - name: Run docs-only fast checks
-        if: needs.changes.outputs.docs_only == 'true'
-        run: mise run check:docs
+      - name: Run docs checks
+        if: needs.changes.outputs.docs_only == 'true' || (needs.changes.outputs.docs == 'true' && needs.changes.outputs.frontend != 'true')
+        env:
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+        run: |
+          if [[ "$DOCS_ONLY" == "true" ]]; then
+            mise run check:docs
+          else
+            mise run docs-links
+            mise run test:docs
+          fi
       - name: Run cross-language static checks for non-frontend changes
-        if: needs.changes.outputs.repo_static == 'true' && needs.changes.outputs.frontend != 'true'
+        if: needs.changes.outputs.repo_static == 'true' && needs.changes.outputs.frontend != 'true' && needs.changes.outputs.docs_only != 'true'
         run: mise run check:repo-static
-      - name: Restore TypeScript, depcruise, and knip caches
+      - name: Restore TypeScript and knip caches
         if: needs.changes.outputs.frontend == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -319,14 +192,43 @@ jobs:
       - name: Run frontend static checks, typecheck, and test suites (with 100% IPC coverage)
         if: needs.changes.outputs.frontend == 'true'
         run: mise run check:frontend
-      - name: Build desktop Vite bundle when desktop inputs changed
-        if: needs.changes.outputs.desktop_build == 'true'
-        run: mise run build:desktop
+      - name: Build desktop Vite bundle and Claude bridge
+        if: needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.packaging == 'true'
+        run: |
+          mise run build:desktop
+          test -s apps/desktop/dist/index.html
+          test -s apps/desktop/.stage/providers/claude-bridge.mjs
+      - name: Build Claude bridge for Rust CI tests
+        if: needs.changes.outputs.rust_ci == 'true' && needs.changes.outputs.desktop_build != 'true' && needs.changes.outputs.packaging != 'true'
+        run: |
+          mise run build:claude
+          test -s apps/desktop/.stage/providers/claude-bridge.mjs
+      - name: Upload Claude bridge artifact for Rust CI
+        if: needs.changes.outputs.rust_ci == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 3
+        with:
+          name: claude-bridge-${{ github.sha }}
+          path: apps/desktop/.stage/providers/claude-bridge.mjs
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload shared frontend assets for main packaging
+        if: needs.changes.outputs.packaging == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 3
+        with:
+          name: frontend-assets-${{ github.sha }}
+          path: |
+            apps/desktop/dist/
+            apps/desktop/.stage/providers/claude-bridge.mjs
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
 
-  rust-lint:
-    name: Rust Format & Clippy
-    needs: changes
-    if: needs.changes.outputs.rust_lint == 'true'
+  rust-ci:
+    name: Rust CI (Lint, Audit, Prod Check & Tests)
+    needs: [changes, fast-checks]
+    if: needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.contracts_only == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -342,79 +244,41 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
-          mise-tools: "node cargo-deny github:Boshen/cargo-shear"
+          mise-tools: ${{ needs.changes.outputs.rust_ci == 'true' && 'node cargo-nextest cargo-deny github:Boshen/cargo-shear git-cliff' || '' }}
           rust: "true"
-          rust-components: "rustfmt,clippy"
+          rust-components: ${{ needs.changes.outputs.rust_ci == 'true' && 'rustfmt,clippy' || '' }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-rust-lint-v4
+          key: ci-rust-v5
           cache-bin: false
           cache-on-failure: false
-      - name: Run Rust formatting, dependency audit, production check, and Clippy
+      - name: Download prebuilt Claude bridge artifact
+        if: needs.changes.outputs.rust_ci == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 3
+        with:
+          name: claude-bridge-${{ github.sha }}
+          path: apps/desktop/.stage/providers
+      - name: Run Rust formatting, dependency audit, prod check, Clippy, and tests
+        if: needs.changes.outputs.rust_ci == 'true'
         run: |
           set -euo pipefail
+          test -s apps/desktop/.stage/providers/claude-bridge.mjs
           mise run rust-fmt
           mise run rust-deps
           mise run rust-check-prod
           mise run rust-clippy
-
-  rust-test:
-    name: Rust Workspace Tests & Contracts
-    needs: changes
-    if: needs.changes.outputs.rust_test == 'true' || needs.changes.outputs.contracts_only == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: read
-    defaults:
-      run:
-        shell: bash
-    container:
-      image: ghcr.io/buktal/pamu-ci:latest@sha256:1f0271c0f9088957c3589f49e3266b0ef1f1d91425e31df1c4c8b54a2590ba56
-      options: --init
-      env:
-        MISE_DATA_DIR: /home/runner/.local/share/mise
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          mise-tools: ${{ needs.changes.outputs.rust_test == 'true' && 'bun node cargo-nextest git-cliff' || 'node' }}
-          rust: "true"
-      - name: Restore Bun package cache
-        if: needs.changes.outputs.rust_test == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-v1-container-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-v1-container-${{ runner.os }}-
-      - name: Install JavaScript dependencies
-        if: needs.changes.outputs.rust_test == 'true'
-        run: bun install --frozen-lockfile
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ci-rust-test-v4
-          cache-bin: false
-          cache-on-failure: false
-      - name: Run full Rust workspace tests via cargo-nextest (includes contracts verification)
-        if: needs.changes.outputs.rust_test == 'true'
-        run: mise run rust-test
+          cargo nextest run --locked --workspace -P ci --no-fail-fast
       - name: Verify committed TypeScript contracts match Rust exports
-        if: needs.changes.outputs.rust_test != 'true' && needs.changes.outputs.contracts_only == 'true'
-        run: mise run contracts-check
+        if: needs.changes.outputs.rust_ci != 'true' && needs.changes.outputs.contracts_only == 'true'
+        run: cargo test --locked -p pamu --lib export_contracts
 
   rust-platform-checks:
     name: Cross-Platform Checks (${{ matrix.platform }})
@@ -425,32 +289,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: windows-x64
-            runner: windows-2025
-          - platform: macos-arm64
-            runner: macos-26
+        include: ${{ fromJSON(needs.changes.outputs.platform_matrix) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
         with:
-          mise-tools: "node cargo-nextest"
+          mise-tools: "node cargo-nextest git-cliff"
           rust: "true"
           rust-components: "clippy"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: ci-platform-${{ matrix.platform }}-v5
+          key: ci-platform-${{ matrix.platform }}-v6
           cache-bin: false
           cache-on-failure: false
-      - name: Prepare Tauri resource stubs for Clippy
+      - name: Run scoped production check and Clippy (all targets)
         shell: bash
         run: |
-          mkdir -p apps/desktop/.stage/providers apps/desktop/dist
-          : > apps/desktop/.stage/providers/claude-bridge.mjs
-      - name: Check Rust lints (all targets, workspace lints)
-        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+          set -euo pipefail
+          mise run rust-check-prod
+          mise run rust-clippy
       - name: Run targeted OS-boundary unit tests
         shell: bash
         run: |
@@ -460,18 +319,16 @@ jobs:
             export TEMP="$win_temp"
             export TMP="$win_temp"
           fi
-          cargo nextest run --locked --workspace --lib --no-fail-fast \
-            -E '(package(pamu) & not test(=ipc::tests::export_contracts)) | (package(pamu-agent-runtime) & test(/(^|::)(terminal|workspace|workspace_files|worktrees|checkpoints|git|pull_requests|storage|support)::/)) | package(pamu-platform) | package(pamu-provider-api) | package(pamu-adapter-support) | package(pamu-adapter-acp) | package(pamu-adapter-antigravity) | package(pamu-adapter-opencode) | package(pamu-adapter-pi)'
+          mise run ci:rust-platform
 
   ci-gate:
     name: CI Gate
     needs:
       - changes
       - fast-checks
-      - rust-lint
-      - rust-test
+      - rust-ci
       - rust-platform-checks
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'run-macos')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -479,7 +336,7 @@ jobs:
         uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: fast-checks,rust-lint,rust-test,rust-platform-checks
+          allowed-skips: fast-checks,rust-ci,rust-platform-checks
 
   desktop-packages:
     name: Desktop packages
@@ -492,3 +349,5 @@ jobs:
       actions: read
       packages: read
     uses: ./.github/workflows/desktop-packages.yml
+    with:
+      frontend-artifact-name: frontend-assets-${{ github.sha }}

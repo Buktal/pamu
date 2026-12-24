@@ -39,13 +39,7 @@ use crate::{
 /// Checks whether a Vertex AI Application Default Credentials file is configured and present.
 /// An explicit instance `GOOGLE_APPLICATION_CREDENTIALS` entry disables falling back to host ADC paths.
 fn has_agent_platform_adc_credentials(launch: &ResolvedProviderLaunch) -> bool {
-    if let Some((_, raw_path)) = launch
-        .runtime
-        .environment
-        .iter()
-        .rev()
-        .find(|(key, _)| key == "GOOGLE_APPLICATION_CREDENTIALS")
-    {
+    if let Some(raw_path) = launch.runtime.env_value("GOOGLE_APPLICATION_CREDENTIALS") {
         let trimmed = raw_path.trim();
         return !trimmed.is_empty() && Path::new(trimmed).is_file();
     }
@@ -129,7 +123,7 @@ pub fn inspect_auth_status(
                 account: None,
             },
             None => ProviderAuthStatus::Unauthenticated {
-                detail: Some("请配置 Gemini API Key".into()),
+                detail: Some("Configure a Gemini API key".into()),
             },
         },
         AntigravityAuthMethod::AgentPlatform => {
@@ -146,19 +140,22 @@ pub fn inspect_auth_status(
                     }
                 } else {
                     ProviderAuthStatus::Unknown {
-                        detail: Some("已配置 GCP 项目与区域，请确认本地 ADC 凭据可用".into()),
+                        detail: Some(
+                            "GCP project and location configured; verify local ADC credentials"
+                                .into(),
+                        ),
                     }
                 }
             } else {
                 ProviderAuthStatus::Unauthenticated {
-                    detail: Some("请配置 API Key 或 GCP 项目与区域".into()),
+                    detail: Some("Configure an API key or GCP project and location".into()),
                 }
             }
         }
         AntigravityAuthMethod::OauthBusiness => {
             let (Some(project), Some(_location)) = (gcp_project, gcp_location) else {
                 return ProviderAuthStatus::Unauthenticated {
-                    detail: Some("请配置 GCP 项目与区域".into()),
+                    detail: Some("Configure a GCP project and location".into()),
                 };
             };
             match read_profile_oauth_account(profile_dir) {
@@ -167,7 +164,7 @@ pub fn inspect_auth_status(
                     account: email.or_else(|| Some(project.to_string())),
                 },
                 None => ProviderAuthStatus::Unauthenticated {
-                    detail: Some("请先完成企业 Google 账号登录".into()),
+                    detail: Some("Sign in with your Google enterprise account".into()),
                 },
             }
         }
@@ -177,7 +174,7 @@ pub fn inspect_auth_status(
                 account: email,
             },
             None if launch.runtime.data_dir.is_some() => ProviderAuthStatus::Unauthenticated {
-                detail: Some("请先登录 Google 账号".into()),
+                detail: Some("Sign in with your Google account".into()),
             },
             None => ProviderAuthStatus::Unknown { detail: None },
         },
@@ -282,11 +279,17 @@ impl AntigravityAuthController {
                         && cfg.gcp_location.as_deref().is_some_and(|s| !s.trim().is_empty())
                 );
                 if !has_gcp {
-                    return Err("企业 Google OAuth 登录前请先填写 GCP 项目与区域".into());
+                    return Err(
+                        "Enter a GCP project and location before starting enterprise Google OAuth login"
+                            .into(),
+                    );
                 }
             }
             AntigravityAuthMethod::GeminiApiKey | AntigravityAuthMethod::AgentPlatform => {
-                return Err("当前认证方式不需要 OAuth 登录，请直接配置 API Key 或 GCP 参数".into());
+                return Err(
+                    "Current auth method does not use OAuth login; configure an API key or GCP fields instead"
+                        .into(),
+                );
             }
         }
 
@@ -322,7 +325,9 @@ impl AntigravityAuthController {
         {
             let mut active = self.in_flight.lock().expect("lock poisoned");
             if active.contains_key(&instance_id) {
-                return Err("该 Antigravity 实例已有正在进行的登录流程".into());
+                return Err(
+                    "An Antigravity login flow is already in progress for this instance".into(),
+                );
             }
             active.insert(instance_id.clone(), cancel_tx);
         }
@@ -330,9 +335,10 @@ impl AntigravityAuthController {
         let child = match ManagedChild::spawn(command) {
             Ok(child) => child,
             Err(error) => {
-                if let Ok(mut active) = self.in_flight.lock() {
-                    active.remove(&instance_id);
-                }
+                self.in_flight
+                    .lock()
+                    .expect("lock poisoned")
+                    .remove(&instance_id);
                 return Err(error);
             }
         };
@@ -351,9 +357,10 @@ impl AntigravityAuthController {
                 tx,
             )
             .await;
-            if let Ok(mut active) = in_flight.lock() {
-                active.remove(&instance_id);
-            }
+            in_flight
+                .lock()
+                .expect("lock poisoned")
+                .remove(&instance_id);
         });
         Ok(rx)
     }
@@ -473,7 +480,7 @@ async fn finalize_login_outcome(
             let _ = events
                 .send(AntigravityAuthEvent::Failed {
                     instance_id,
-                    reason: "Antigravity 登录超时，请重试".into(),
+                    reason: "Antigravity login timed out; please try again".into(),
                 })
                 .await;
         }
@@ -485,8 +492,8 @@ async fn finalize_login_outcome(
         }
         LoginProcessOutcome::Exited(Ok(status)) => {
             let detail = last_error_line
-                .map(|msg| format!("Antigravity 登录失败（{status}）：{msg}"))
-                .unwrap_or_else(|| format!("Antigravity 登录失败（{status}）"));
+                .map(|msg| format!("Antigravity login failed ({status}): {msg}"))
+                .unwrap_or_else(|| format!("Antigravity login failed ({status})"));
             let _ = events
                 .send(AntigravityAuthEvent::Failed {
                     instance_id,
@@ -498,7 +505,7 @@ async fn finalize_login_outcome(
             let _ = events
                 .send(AntigravityAuthEvent::Failed {
                     instance_id,
-                    reason: format!("无法等待 Antigravity 登录进程：{err}"),
+                    reason: format!("Failed waiting for Antigravity login process: {err}"),
                 })
                 .await;
         }
@@ -550,7 +557,7 @@ pub(crate) async fn run_login_task(
                 let _ = events.send(AntigravityAuthEvent::Hint {
                     instance_id: instance_id.clone(),
                     code: "connectivity".into(),
-                    message: "等待 Google 登录响应较久，请确认网络可访问 Google 账号服务".into(),
+                    message: "Waiting longer than expected for Google sign-in; check your network connection to Google services".into(),
                 }).await;
             }
             _ = async {
@@ -564,7 +571,7 @@ pub(crate) async fn run_login_task(
                     let _ = events.send(AntigravityAuthEvent::Hint {
                         instance_id: instance_id.clone(),
                         code: "startup".into(),
-                        message: "Antigravity 正在初始化登录环境，请稍候…".into(),
+                        message: "Preparing Antigravity sign-in environment…".into(),
                     }).await;
                 }
             }

@@ -754,12 +754,14 @@ impl CheckpointService {
             .await;
     }
 
-    /// Batch-deletes any hidden Git refs owned by a removed workspace.
+    /// Clears timeout backoff entries and batch-deletes any hidden Git refs owned by a removed workspace.
     pub(super) async fn handle_cleanup_workspace(
         &self,
         workspace_path: PathBuf,
         collected_refs: Vec<StoredCheckpointRef>,
     ) {
+        let workspace_key = normalize_identity_key(&workspace_path.to_string_lossy());
+        self.clear_timeout_backoff_for_root_key(&workspace_key);
         if collected_refs.is_empty() {
             return;
         }

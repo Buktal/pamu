@@ -15,7 +15,7 @@ import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetTestTransports();

@@ -19,8 +19,8 @@ import {
   ContextUsageButton,
   ContextUsagePopoverBody,
   deriveContextUsageRingModel,
-} from "@/features/threads/composer/ContextUsageButton";
-import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
+} from "@/features/threads/composer/context/ContextUsageButton";
+import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
 import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import { ReasoningEffortSlider } from "@/features/threads/composer-catalog/ReasoningEffortSlider";
 import i18n from "@/i18n";
@@ -66,7 +66,7 @@ describe("Home adaptive greeting, waterfall chips, and unified composer popovers
   test("HomeStarterChips renders staggered 65ms waterfall delays and 70%->100% hover contrast", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <HomeStarterChips onSelectPrompt={() => {}} onOpenSettings={() => {}} />
+        <HomeStarterChips onSelectPrompt={() => {}} />
       </I18nextProvider>,
     );
     expect(html).toContain("pamu-starter-waterfall");

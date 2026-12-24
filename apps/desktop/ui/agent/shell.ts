@@ -23,6 +23,7 @@ import {
   unwrapHostPromise,
   unwrapVoidCommand,
 } from "./bridge";
+import { CommandFailure } from "./errors";
 import {
   bindCommand,
   type UnfocusedAttentionNotification,
@@ -116,7 +117,12 @@ const invokeOpenExternalUrl = bindCommand("openExternalUrl", (url) =>
 export function openExternalUrl(url: string): Promise<void> {
   const classified = classifyExternalUrl(url);
   if (classified.kind !== "allowed") {
-    return Promise.reject(new Error("Unsupported external URL protocol"));
+    return Promise.reject(
+      new CommandFailure({
+        code: "invalid_external_url",
+        message: "Unsupported external URL protocol",
+      }),
+    );
   }
   return invokeOpenExternalUrl(classified.url);
 }

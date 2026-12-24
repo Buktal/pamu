@@ -181,6 +181,23 @@ export const PROVIDER_API_CREDENTIAL_BINDINGS: Readonly<
   },
 };
 
+// Returns all environment variable names managed by the dedicated API credentials panel for a provider.
+export function getManagedApiCredentialEnvKeys(
+  providerKind: ProviderKind,
+): ReadonlySet<string> {
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
+  if (!binding) return new Set();
+  const keys = new Set<string>([
+    binding.defaultApiKeyEnvName,
+    binding.defaultBaseUrlEnvName,
+  ]);
+  for (const preset of binding.presets) {
+    keys.add(preset.apiKeyEnvName);
+    keys.add(preset.baseUrlEnvName);
+  }
+  return keys;
+}
+
 // Reads a non-sensitive environment variable's current string value from form rows.
 export function readPlainEnvVar(
   rows: readonly EnvVarDraftRow[],

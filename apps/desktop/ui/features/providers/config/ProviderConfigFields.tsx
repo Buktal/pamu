@@ -162,9 +162,7 @@ export function ProviderConfigFields({
                 {t(field.labelKey)}
               </FormFieldLabel>
               {field.hintKey && (
-                <FormFieldDescription className="text-xs">
-                  {t(field.hintKey)}
-                </FormFieldDescription>
+                <FormFieldDescription>{t(field.hintKey)}</FormFieldDescription>
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <Input
@@ -187,7 +185,7 @@ export function ProviderConfigFields({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
+                    size="lg"
                     disabled={saving}
                     onClick={() => void handleBrowseFolder(directoryField)}
                     className="shrink-0"
@@ -230,9 +228,7 @@ export function ProviderConfigFields({
             {isUrlError && field.errorKey ? (
               <FormFieldError>{t(field.errorKey)}</FormFieldError>
             ) : field.hintKey ? (
-              <FormFieldDescription className="text-xs">
-                {t(field.hintKey)}
-              </FormFieldDescription>
+              <FormFieldDescription>{t(field.hintKey)}</FormFieldDescription>
             ) : null}
           </FormField>
         );

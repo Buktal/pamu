@@ -16,6 +16,8 @@ import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   AppContextMenuContent,
   AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import {
   ContextMenu,
@@ -23,7 +25,6 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   buildStagedChangeRows,
   buildUnstagedChangeRows,

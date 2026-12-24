@@ -4,12 +4,14 @@
 use std::{
     collections::HashMap,
     future::Future,
+    num::NonZeroUsize,
     path::PathBuf,
     pin::Pin,
     sync::{Arc, Mutex as StdMutex, Weak},
     time::Duration,
 };
 
+use lru::LruCache;
 use pamu_provider_api::TurnStatus;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -35,6 +37,9 @@ use super::types::{
 
 /// Number of consecutive pre-turn baseline timeouts on one execution root before temporary backoff triggers.
 pub(super) const BASELINE_TIMEOUT_BACKOFF_THRESHOLD: u32 = 2;
+
+/// Upper bound on distinct execution roots tracked in `consecutive_timeouts` LRU cache.
+pub(super) const MAX_CONSECUTIVE_TIMEOUT_ROOTS: usize = 128;
 
 /// Maximum bounded wait for an in-flight checkpoint restore to finish during runtime shutdown.
 const SHUTDOWN_RESTORE_DRAIN_BUDGET: Duration = Duration::from_secs(4);
@@ -184,7 +189,7 @@ pub(crate) struct CheckpointServiceInner {
     pub(super) write_lease_gate: Arc<dyn GitWriteLeaseGate>,
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
     pub(super) active_restores: Arc<ActiveRestoreRegistry>,
-    pub(super) consecutive_timeouts: StdMutex<HashMap<String, u32>>,
+    pub(super) consecutive_timeouts: StdMutex<LruCache<String, u32>>,
 }
 
 /// Host-independent sibling service owning automatic workspace checkpoint capture,
@@ -309,7 +314,7 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
             .consecutive_timeouts
             .lock()
             .expect("lock poisoned")
-            .get(&key)
+            .peek(&key)
             .copied()
             .unwrap_or(0)
             >= BASELINE_TIMEOUT_BACKOFF_THRESHOLD
@@ -343,7 +348,10 @@ impl CheckpointService {
                 write_lease_gate,
                 removal_gate,
                 active_restores: Arc::new(ActiveRestoreRegistry::default()),
-                consecutive_timeouts: StdMutex::new(HashMap::new()),
+                consecutive_timeouts: StdMutex::new(LruCache::new(
+                    NonZeroUsize::new(MAX_CONSECUTIVE_TIMEOUT_ROOTS)
+                        .expect("non-zero consecutive timeout root cap"),
+                )),
             }),
         }
     }
@@ -380,27 +388,44 @@ impl CheckpointService {
         }
     }
 
+    /// Removes any consecutive-timeout backoff entries matching or nested under normalized `root_key`.
+    pub(crate) fn clear_timeout_backoff_for_root_key(&self, root_key: &str) {
+        let mut map = self
+            .inner
+            .consecutive_timeouts
+            .lock()
+            .expect("lock poisoned");
+        let matching: Vec<String> = map
+            .iter()
+            .filter(|(existing, _)| roots_overlap(existing, root_key))
+            .map(|(existing, _)| existing.clone())
+            .collect();
+        for key in matching {
+            map.pop(&key);
+        }
+    }
+
     /// Returns whether `root_key` has hit the consecutive baseline timeout backoff threshold.
     pub(super) fn is_in_timeout_backoff(&self, root_key: &str) -> bool {
         self.inner
             .consecutive_timeouts
             .lock()
             .expect("lock poisoned")
-            .get(root_key)
+            .peek(root_key)
             .copied()
             .unwrap_or(0)
             >= BASELINE_TIMEOUT_BACKOFF_THRESHOLD
     }
 
-    /// Increments the consecutive baseline timeout count for `root_key`.
+    /// Increments the consecutive baseline timeout count for `root_key` under the bounded LRU cap.
     pub(super) fn record_timeout_increment(&self, root_key: &str) {
         let mut map = self
             .inner
             .consecutive_timeouts
             .lock()
             .expect("lock poisoned");
-        let counter = map.entry(root_key.to_string()).or_insert(0);
-        *counter = counter.saturating_add(1);
+        let next = map.peek(root_key).copied().unwrap_or(0).saturating_add(1);
+        map.put(root_key.to_string(), next);
     }
 
     /// Resets the consecutive baseline timeout backoff counter for `root_key`.
@@ -409,7 +434,7 @@ impl CheckpointService {
             .consecutive_timeouts
             .lock()
             .expect("lock poisoned")
-            .remove(root_key);
+            .pop(root_key);
     }
 
     /// Runs a blocking Git/filesystem closure on Tokio's blocking thread pool with unified error mapping.

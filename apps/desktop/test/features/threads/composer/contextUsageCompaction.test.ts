@@ -500,7 +500,8 @@ describe("dynamic /compact slash command gating and parsing", () => {
       'data-testid="context-compaction-reminder-dismiss"',
     );
     expect(zhHtml).toContain("85%");
-    expect(zhHtml).toContain("线程");
+    expect(zhHtml).toContain("对话");
+    expect(zhHtml).not.toContain("线程");
     expect(zhHtml).not.toContain("会话");
 
     const enHtml = await renderInLocale(
@@ -572,30 +573,40 @@ describe("dynamic /compact slash command gating and parsing", () => {
       "zh-CN",
       createElement(ThreadComposerArea, {
         thread: highUsageThread,
-        workspacePath: "/repo/app",
-        providerLabel: "Claude",
-        providerCapabilities: {
-          ...DEFAULT_PROVIDER_CAPABILITIES.claude,
-          compact: true,
+        workspace: { path: "/repo/app" },
+        provider: {
+          label: "Claude",
+          capabilities: {
+            ...DEFAULT_PROVIDER_CAPABILITIES.claude,
+            compact: true,
+          },
         },
         activity: idleActivity,
-        isRestoringArchive: false,
-        exitSettling: false,
-        isSubmitting: false,
-        permissionModeUpdating: false,
-        draft: "",
-        draftTruncated: false,
-        sendError: null,
-        canRestoreArchived: false,
-        hasCompletedTurns: true,
-        onRestoreArchived: () => {},
-        onPermissionModeChange: () => {},
-        onDraftChange: () => {},
-        onDismissDraftTruncated: () => {},
-        onDismissSendError: () => {},
-        onInterrupt: () => {},
-        onSend: () => {},
-        onCompact: () => {},
+        draftState: {
+          draft: "",
+          truncated: false,
+          sendError: null,
+          onChange: () => {},
+          onDismissTruncated: () => {},
+          onDismissSendError: () => {},
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          hasCompletedTurns: true,
+          onPermissionModeChange: () => {},
+          onInterrupt: () => {},
+          onSend: () => {},
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: () => {},
+        },
+        compaction: {
+          onCompact: () => {},
+        },
       }),
     );
     expect(composerHtml).toContain('data-testid="context-compaction-reminder"');

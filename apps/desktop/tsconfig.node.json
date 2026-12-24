@@ -5,5 +5,8 @@
     "declarationDir": "${configDir}/.cache/tsc-node/dts",
     "tsBuildInfoFile": "${configDir}/.cache/tsc-node/tsconfig.tsbuildinfo"
   },
-  "include": ["vite.config.ts"]
+  "include": [
+    "vite.config.ts",
+    "ui/components/file-icon/materialIconAssetPath.ts"
+  ]
 }

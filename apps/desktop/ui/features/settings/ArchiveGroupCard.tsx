@@ -15,13 +15,16 @@ import {
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
+import {
+  Collapsible,
+  CollapsibleTrigger,
+  SmoothCollapsibleContent,
+} from "@/components/motion";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -244,7 +247,7 @@ export function ArchiveGroupCard({
                       type="button"
                       data-testid="archive-row-restore"
                       size="sm"
-                      variant="secondary"
+                      variant="outline"
                       disabled={busy}
                       onClick={() => void onRestoreThread(thread)}
                     >

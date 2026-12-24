@@ -1,0 +1,12 @@
+id: ui-index-no-class
+language: tsx
+severity: error
+message: "UI index.ts(x) facades are assembly/export-only; class declarations belong in sibling modules (enums are enforced by Biome)."
+files:
+  - "apps/desktop/ui/**/index.{ts,tsx}"
+ignores:
+  - "apps/desktop/ui/components/ui/**"
+rule:
+  any:
+    - kind: class_declaration
+    - kind: abstract_class_declaration

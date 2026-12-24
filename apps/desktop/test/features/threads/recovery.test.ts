@@ -104,7 +104,6 @@ describe("findPendingThreadRecovery", () => {
     });
     expect(model).not.toBeNull();
     expect(model?.wasNeverStarted).toBe(false);
-    expect(model?.hasNativeSession).toBe(true);
     expect(model?.resumePrompt).toBe(RESTART_CONTINUATION_PROMPT);
   });
 
@@ -165,7 +164,6 @@ describe("findPendingThreadRecovery", () => {
       dismissedTurnIds: {},
     });
     expect(model?.wasNeverStarted).toBe(true);
-    expect(model?.hasNativeSession).toBe(false);
     expect(model?.resumePrompt).toBe("Original user task");
   });
 
@@ -194,7 +192,6 @@ describe("findPendingThreadRecovery", () => {
       dismissedTurnIds: {},
     });
     expect(model?.wasNeverStarted).toBe(true);
-    expect(model?.hasNativeSession).toBe(true);
     expect(model?.resumePrompt).toBe("Second turn never accepted");
     expect(interruptedReasonKey(INTERRUPTED_BY_RESTART_REASON)).toBe(
       "recovery.interruptedByRestartNotice",

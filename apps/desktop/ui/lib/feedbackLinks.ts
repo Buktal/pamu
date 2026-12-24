@@ -4,6 +4,7 @@
  * of non-sensitive query parameters (`template`, `title`, `area`, `version`, `environment`, `error_id`).
  */
 import type { DesktopUpdatePackagingKind, HostPlatform } from "@pamu/contracts";
+import { stripAsciiControlCharacters } from "./externalUrl";
 
 /** Canonical Early Preview installation and troubleshooting guide URL. */
 export const PAMU_INSTALL_GUIDE_URL =
@@ -60,18 +61,6 @@ const PACKAGING_LABELS: Partial<Record<DesktopUpdatePackagingKind, string>> = {
   deb: "DEB",
   dev: "Dev",
 };
-
-// Strips ASCII control characters from a candidate query string value.
-function stripAsciiControlCharacters(raw: string): string {
-  let out = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code > 0x1f && code !== 0x7f) {
-      out += raw[i];
-    }
-  }
-  return out;
-}
 
 // Normalizes a Pamu version string by trimming, stripping a leading `v`, and capping length.
 function sanitizeVersion(raw: string | null | undefined): string | null {

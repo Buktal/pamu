@@ -9,8 +9,8 @@ pub mod release_notes;
 pub mod release_signing;
 #[cfg(feature = "seed-smoke-db")]
 pub mod seed_smoke_db;
-#[cfg(feature = "seed-smoke-db")]
 pub mod smoke_log;
+pub mod tauri_config;
 pub mod update_manifest;
 pub mod verify_sig;
 

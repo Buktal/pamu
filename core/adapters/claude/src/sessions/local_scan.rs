@@ -11,10 +11,10 @@ use std::{
 };
 
 use serde_json::Value;
-use tokio::time::{Instant, timeout};
 
 use pamu_adapter_support::sessions::{
-    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
+    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES,
+    DEFAULT_IMPORT_MAX_TURNS, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
     DEFAULT_TOTAL_SCAN_TIMEOUT, MAX_LOCAL_HISTORY_LINES, TurnPairAccumulator,
 };
 use pamu_platform::{fs_atomic::read_bounded_regular_file, paths::user_home_dir, process};
@@ -27,27 +27,7 @@ use crate::env;
 
 /// Resolves the effective Claude configuration directory (`CLAUDE_CONFIG_DIR` or `~/.claude`).
 pub(super) fn resolve_claude_config_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
-    if let Some(configured) = env::configured_home_path(launch) {
-        return Some(configured);
-    }
-    if let Some((_, raw)) = launch
-        .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR"))
-    {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
-    }
-    if let Some(raw) = std::env::var_os("CLAUDE_CONFIG_DIR")
-        && !raw.is_empty()
-    {
-        return Some(PathBuf::from(raw));
-    }
-    let home = user_home_dir()?;
-    Some(home.join(".claude"))
+    env::effective_config_dir(launch).or_else(|| Some(user_home_dir()?.join(".claude")))
 }
 
 const MAX_LOCK_FILE_BYTES: u64 = 64 * 1024;
@@ -162,40 +142,21 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
 ) -> (Vec<NativeSessionSummary>, HashSet<String>, bool) {
     let mut results = Vec::new();
     let mut excluded_ids = HashSet::new();
-    let mut truncated = false;
     let projects_dir = config_dir.join("projects");
     let Ok(project_entries) = fs::read_dir(&projects_dir) else {
         return (results, excluded_ids, false);
     };
 
     let jsonl_files = collect_local_claude_jsonl_files(project_entries);
-    let deadline = Instant::now() + total_timeout;
+    let (scanned, truncated) = sessions::scan_files_with_budgets(
+        jsonl_files,
+        per_file_timeout,
+        total_timeout,
+        pre_read_claude_jsonl_meta,
+    )
+    .await;
 
-    for file_path in jsonl_files {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            truncated = true;
-            break;
-        }
-        let step_budget = remaining.min(per_file_timeout);
-        let path_for_task = file_path.clone();
-        let read_result = timeout(
-            step_budget,
-            tokio::task::spawn_blocking(move || pre_read_claude_jsonl_meta(&path_for_task)),
-        )
-        .await;
-        let meta = match read_result {
-            Ok(Ok(Some(meta))) => meta,
-            Ok(Ok(None)) => continue,
-            Ok(Err(_)) => continue,
-            Err(_) => {
-                truncated = true;
-                if Instant::now() >= deadline {
-                    break;
-                }
-                continue;
-            }
-        };
+    for meta in scanned {
         if meta.is_sidechain {
             excluded_ids.insert(meta.session_id);
             continue;
@@ -529,20 +490,22 @@ fn apply_claude_history_record(
     }
 }
 
-/// Parses one local Claude `.jsonl` transcript (bounded to the trailing 32 MiB / 50k lines)
+/// Parses one local Claude `.jsonl` transcript (bounded to the trailing 32 MiB / 50k lines,
+/// 64 KiB per assistant response, and ADR 0014 200-turn / 4 MiB read-side budget)
 /// into read-only `NativeSessionHistory`.
-pub(super) fn parse_local_claude_jsonl_history(
+pub(crate) fn parse_local_claude_jsonl_history(
     path: &Path,
     native_session: &str,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let header_permission = detect_local_permission_mode(path);
-    let (reader, mut truncated) = sessions::open_bounded_jsonl_tail(path)
-        .map_err(|err| NativeSessionOpError::Io(format!("读取 Claude 会话文件失败：{err}")))?;
+    let (reader, mut truncated) = sessions::open_bounded_jsonl_tail(path).map_err(|err| {
+        NativeSessionOpError::Io(format!("Failed to read Claude session file: {err}"))
+    })?;
 
     let mut title: Option<String> = None;
     let mut workspace_path: Option<String> = None;
     let mut source_permission_mode: Option<PermissionMode> = header_permission;
-    let mut acc = TurnPairAccumulator::default();
+    let mut acc = TurnPairAccumulator::with_max_response_bytes(DEFAULT_IMPORT_FIELD_MAX_BYTES);
 
     for (line_count, line_res) in reader.lines().enumerate() {
         let Ok(line) = line_res else {
@@ -567,20 +530,25 @@ pub(super) fn parse_local_claude_jsonl_history(
         }
     }
 
-    let turns = acc.finish();
+    let (all_turns, response_truncated) = acc.finish_with_truncated();
     if title.is_none() {
-        title = turns
+        title = all_turns
             .first()
             .and_then(|turn| sessions::compact_preview(&turn.prompt, 96));
     }
+    let (turns, budget_truncated, omitted_turns) = sessions::apply_history_import_budget(
+        all_turns,
+        DEFAULT_IMPORT_MAX_TURNS,
+        DEFAULT_IMPORT_MAX_BYTES,
+    );
 
     Ok(NativeSessionHistory {
         native_session: native_session.to_string(),
         title,
         workspace_path: workspace_path.map(PathBuf::from),
         turns,
-        truncated,
-        omitted_turns: 0,
+        truncated: truncated || response_truncated || budget_truncated,
+        omitted_turns,
         source_permission_mode,
     })
 }

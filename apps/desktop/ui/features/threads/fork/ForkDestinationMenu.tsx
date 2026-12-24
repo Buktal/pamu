@@ -13,6 +13,9 @@ import { Pressable } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import {
   DropdownMenu,
@@ -20,11 +23,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import type { ForkAvailability } from "./forkModel";
 
 export interface ForkDestinationMenuProps {
@@ -100,9 +98,9 @@ export function ForkDestinationMenu({
             </span>
           }
         />
-        <TooltipContent side="top">
+        <AppTooltipContent side="top">
           <span className="text-sm">{tooltipText}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       </Tooltip>
     );
   }
@@ -127,9 +125,9 @@ export function ForkDestinationMenu({
             </DropdownMenuTrigger>
           }
         />
-        <TooltipContent side="top">
+        <AppTooltipContent side="top">
           <span className="text-sm">{tooltipText}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       </Tooltip>
 
       <AppDropdownMenuContent

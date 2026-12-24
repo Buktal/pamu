@@ -77,15 +77,14 @@ impl LegacySseTransport {
     /// strict same-origin matching, and spawns a background reader forwarding inbound JSON-RPC messages.
     pub(super) async fn connect(
         client: reqwest::Client,
-        sse_url: &str,
-        headers: &[(String, String)],
-        bearer_token: Option<&str>,
+        remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
         budget: Duration,
         ctx: ErrCtx<'_>,
     ) -> Result<Self, McpFailureDiagnostic> {
+        let sse_url = remote.url.as_str();
         let started = Instant::now();
         let (resp, custom_headers, cleaned_bearer) =
-            open_legacy_sse_response(&client, sse_url, headers, bearer_token, budget, ctx).await?;
+            open_legacy_sse_response(&client, remote, budget, ctx).await?;
 
         let mut stream = SseStream::from_bytes_stream(resp.bytes_stream());
         let endpoint_raw =
@@ -146,13 +145,12 @@ impl LegacySseTransport {
 /// Opens and validates the initial `GET` SSE response before streaming handshake events.
 async fn open_legacy_sse_response(
     client: &reqwest::Client,
-    sse_url: &str,
-    headers: &[(String, String)],
-    bearer_token: Option<&str>,
+    remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
     budget: Duration,
     ctx: ErrCtx<'_>,
 ) -> Result<(reqwest::Response, HeaderMap, Option<String>), McpFailureDiagnostic> {
-    let rmcp_headers = build_rmcp_custom_headers(headers, ctx)?;
+    let sse_url = remote.url.as_str();
+    let rmcp_headers = build_rmcp_custom_headers(remote.effective_custom_headers(), ctx)?;
     let mut custom_headers = HeaderMap::with_capacity(rmcp_headers.len());
     for (name, val) in rmcp_headers {
         if let Ok(req_name) = reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes())
@@ -161,10 +159,7 @@ async fn open_legacy_sse_response(
             custom_headers.insert(req_name, req_val);
         }
     }
-    let cleaned_bearer = bearer_token
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(str::to_string);
+    let cleaned_bearer = remote.effective_bearer_token().map(str::to_string);
 
     let mut req = client
         .get(sse_url)

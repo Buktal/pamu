@@ -6,8 +6,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { useWorkspacePathActions } from "@/features/workspace/pane/useWorkspacePathActions";
+import { useCopyFeedback } from "@/lib/clipboard";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import {
   classifyWorkspaceFilePreview,
   splitBreadcrumbSegments,

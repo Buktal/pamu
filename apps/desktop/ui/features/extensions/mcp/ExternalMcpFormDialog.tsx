@@ -14,15 +14,21 @@ import { Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
+import {
+  AppCheckbox,
+  AppTextarea,
+  FormFieldLabel,
+} from "@/components/FormField";
+import {
+  AppDialogContent,
+  AppDialogFooter,
+  AppDialogTitle,
+} from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   buildCreateExternalMcpInput,
   buildExternalMcpFormKey,
@@ -144,7 +150,7 @@ function KeyValueRowsEditor({
             )}
 
             <div className="inline-flex items-center gap-1.5">
-              <Checkbox
+              <AppCheckbox
                 id={`sensitive-${row.rowId}`}
                 checked={row.sensitive}
                 onCheckedChange={(checked) =>
@@ -155,12 +161,12 @@ function KeyValueRowsEditor({
                   })
                 }
               />
-              <Label
+              <FormFieldLabel
                 htmlFor={`sensitive-${row.rowId}`}
                 className="cursor-pointer text-xs font-normal text-muted-foreground"
               >
                 {t("extensions.mcp.form.sensitiveToggle")}
-              </Label>
+              </FormFieldLabel>
             </div>
 
             <Button
@@ -192,6 +198,172 @@ function KeyValueRowsEditor({
   );
 }
 
+// Renders stdio transport inputs (command, args, cwd, and environment variables).
+function StdioTransportFields({
+  draft,
+  onPatch,
+}: {
+  draft: ExternalMcpFormDraft;
+  onPatch: (patch: Partial<ExternalMcpFormDraft>) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <label
+          htmlFor="mcp-form-command"
+          className="text-sm font-medium text-foreground"
+        >
+          {t("extensions.mcp.form.commandLabel")}
+        </label>
+        <Input
+          id="mcp-form-command"
+          data-testid="mcp-form-command"
+          value={draft.command}
+          placeholder={t("extensions.mcp.form.commandPlaceholder")}
+          className="font-mono text-xs"
+          onChange={(event) => onPatch({ command: event.target.value })}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label
+          htmlFor="mcp-form-args"
+          className="text-sm font-medium text-foreground"
+        >
+          {t("extensions.mcp.form.argsLabel")}
+        </label>
+        <AppTextarea
+          id="mcp-form-args"
+          rows={3}
+          value={draft.argsText}
+          placeholder={t("extensions.mcp.form.argsPlaceholder")}
+          className="font-mono text-xs"
+          onChange={(event) => onPatch({ argsText: event.target.value })}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <label
+          htmlFor="mcp-form-cwd"
+          className="text-sm font-medium text-foreground"
+        >
+          {t("extensions.mcp.form.cwdLabel")}
+        </label>
+        <Input
+          id="mcp-form-cwd"
+          value={draft.cwd}
+          placeholder={t("extensions.mcp.form.cwdPlaceholder")}
+          className="font-mono text-xs"
+          onChange={(event) => onPatch({ cwd: event.target.value })}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium text-foreground">
+          {t("extensions.mcp.form.envLabel")}
+        </span>
+        <KeyValueRowsEditor
+          rows={draft.envRows}
+          keyPlaceholder={t("extensions.mcp.form.envKeyPlaceholder")}
+          valuePlaceholder={t("extensions.mcp.form.envValuePlaceholder")}
+          addLabel={t("extensions.mcp.form.addEnv")}
+          testIdPrefix="mcp-env"
+          onChange={(envRows) => onPatch({ envRows })}
+        />
+      </div>
+    </>
+  );
+}
+
+// Renders remote HTTP/SSE transport inputs (URL, auth mode, bearer token, and custom headers).
+function RemoteTransportFields({
+  draft,
+  onPatch,
+}: {
+  draft: ExternalMcpFormDraft;
+  onPatch: (patch: Partial<ExternalMcpFormDraft>) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <label
+          htmlFor="mcp-form-url"
+          className="text-sm font-medium text-foreground"
+        >
+          {t("extensions.mcp.form.urlLabel")}
+        </label>
+        <Input
+          id="mcp-form-url"
+          data-testid="mcp-form-url"
+          value={draft.url}
+          placeholder={t("extensions.mcp.form.urlPlaceholder")}
+          className="font-mono text-xs"
+          onChange={(event) => onPatch({ url: event.target.value })}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium text-foreground">
+          {t("extensions.mcp.form.authLabel")}
+        </span>
+        <SegmentedControl<ExternalMcpFormDraft["authKind"]>
+          value={draft.authKind}
+          ariaLabel={t("extensions.mcp.form.authLabel")}
+          fullWidth
+          onValueChange={(authKind) => onPatch({ authKind })}
+          options={[
+            { value: "none", label: t("extensions.mcp.form.authNone") },
+            { value: "bearer", label: t("extensions.mcp.form.authBearer") },
+            {
+              value: "custom_headers",
+              label: t("extensions.mcp.form.authCustomHeaders"),
+            },
+          ]}
+        />
+      </div>
+
+      {draft.authKind === "bearer" && (
+        <SecretField
+          label={t("extensions.mcp.form.bearerTokenLabel")}
+          draft={{
+            hasStoredSecret: draft.hasStoredBearerToken,
+            mode: draft.bearerAction,
+            inputValue: draft.bearerToken,
+          }}
+          placeholder={t("extensions.mcp.form.bearerPlaceholderNew")}
+          maskedBadgeTestId="mcp-bearer-stored-placeholder"
+          inputTestId="mcp-form-bearer-token"
+          onChange={(next) =>
+            onPatch({
+              hasStoredBearerToken: next.hasStoredSecret,
+              bearerAction: next.mode,
+              bearerToken: next.inputValue,
+            })
+          }
+        />
+      )}
+
+      <div className="flex flex-col gap-1.5">
+        <span className="text-sm font-medium text-foreground">
+          {t("extensions.mcp.form.headersLabel")}
+        </span>
+        <KeyValueRowsEditor
+          rows={draft.headerRows}
+          keyPlaceholder={t("extensions.mcp.form.headerKeyPlaceholder")}
+          valuePlaceholder={t("extensions.mcp.form.headerValuePlaceholder")}
+          addLabel={t("extensions.mcp.form.addHeader")}
+          testIdPrefix="mcp-header"
+          onChange={(headerRows) => onPatch({ headerRows })}
+        />
+      </div>
+    </>
+  );
+}
+
 // Pure presentational form body exported for deterministic unit testing and modal rendering.
 export function ExternalMcpFormDialogBody({
   mode,
@@ -205,6 +377,17 @@ export function ExternalMcpFormDialogBody({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<ExternalMcpFormDraft>(initialDraft);
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  const isDirty = useMemo(
+    () => JSON.stringify(draft) !== JSON.stringify(initialDraft),
+    [draft, initialDraft],
+  );
+  const isValid = validateExternalMcpDraft(draft) === null;
+  const canSubmit = isValid && (mode !== "edit" || isDirty);
+
+  const patchDraft = (patch: Partial<ExternalMcpFormDraft>) => {
+    setDraft((prev) => ({ ...prev, ...patch }));
+  };
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -246,22 +429,7 @@ export function ExternalMcpFormDialogBody({
             data-testid="mcp-form-name"
             value={draft.name}
             placeholder={t("extensions.mcp.form.namePlaceholder")}
-            onChange={(event) =>
-              setDraft((prev) => ({ ...prev, name: event.target.value }))
-            }
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2">
-          <span className="text-sm text-foreground">
-            {t("extensions.mcp.form.enabledLabel")}
-          </span>
-          <ToggleSwitch
-            checked={draft.enabled}
-            ariaLabel={t("extensions.mcp.form.enabledLabel")}
-            onCheckedChange={(enabled) =>
-              setDraft((prev) => ({ ...prev, enabled }))
-            }
+            onChange={(event) => patchDraft({ name: event.target.value })}
           />
         </div>
 
@@ -273,9 +441,7 @@ export function ExternalMcpFormDialogBody({
             value={draft.transportKind}
             ariaLabel={t("extensions.mcp.form.transportLabel")}
             fullWidth
-            onValueChange={(transportKind) =>
-              setDraft((prev) => ({ ...prev, transportKind }))
-            }
+            onValueChange={(transportKind) => patchDraft({ transportKind })}
             options={[
               {
                 value: "stdio",
@@ -294,168 +460,9 @@ export function ExternalMcpFormDialogBody({
         </div>
 
         {draft.transportKind === "stdio" ? (
-          <>
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="mcp-form-command"
-                className="text-sm font-medium text-foreground"
-              >
-                {t("extensions.mcp.form.commandLabel")}
-              </label>
-              <Input
-                id="mcp-form-command"
-                data-testid="mcp-form-command"
-                value={draft.command}
-                placeholder={t("extensions.mcp.form.commandPlaceholder")}
-                className="font-mono text-xs"
-                onChange={(event) =>
-                  setDraft((prev) => ({ ...prev, command: event.target.value }))
-                }
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="mcp-form-args"
-                className="text-sm font-medium text-foreground"
-              >
-                {t("extensions.mcp.form.argsLabel")}
-              </label>
-              <Textarea
-                id="mcp-form-args"
-                rows={3}
-                value={draft.argsText}
-                placeholder={t("extensions.mcp.form.argsPlaceholder")}
-                className="font-mono text-xs"
-                onChange={(event) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    argsText: event.target.value,
-                  }))
-                }
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="mcp-form-cwd"
-                className="text-sm font-medium text-foreground"
-              >
-                {t("extensions.mcp.form.cwdLabel")}
-              </label>
-              <Input
-                id="mcp-form-cwd"
-                value={draft.cwd}
-                placeholder={t("extensions.mcp.form.cwdPlaceholder")}
-                className="font-mono text-xs"
-                onChange={(event) =>
-                  setDraft((prev) => ({ ...prev, cwd: event.target.value }))
-                }
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium text-foreground">
-                {t("extensions.mcp.form.envLabel")}
-              </span>
-              <KeyValueRowsEditor
-                rows={draft.envRows}
-                keyPlaceholder={t("extensions.mcp.form.envKeyPlaceholder")}
-                valuePlaceholder={t("extensions.mcp.form.envValuePlaceholder")}
-                addLabel={t("extensions.mcp.form.addEnv")}
-                testIdPrefix="mcp-env"
-                onChange={(envRows) =>
-                  setDraft((prev) => ({ ...prev, envRows }))
-                }
-              />
-            </div>
-          </>
+          <StdioTransportFields draft={draft} onPatch={patchDraft} />
         ) : (
-          <>
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="mcp-form-url"
-                className="text-sm font-medium text-foreground"
-              >
-                {t("extensions.mcp.form.urlLabel")}
-              </label>
-              <Input
-                id="mcp-form-url"
-                data-testid="mcp-form-url"
-                value={draft.url}
-                placeholder={t("extensions.mcp.form.urlPlaceholder")}
-                className="font-mono text-xs"
-                onChange={(event) =>
-                  setDraft((prev) => ({ ...prev, url: event.target.value }))
-                }
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium text-foreground">
-                {t("extensions.mcp.form.authLabel")}
-              </span>
-              <SegmentedControl<ExternalMcpFormDraft["authKind"]>
-                value={draft.authKind}
-                ariaLabel={t("extensions.mcp.form.authLabel")}
-                fullWidth
-                onValueChange={(authKind) =>
-                  setDraft((prev) => ({ ...prev, authKind }))
-                }
-                options={[
-                  { value: "none", label: t("extensions.mcp.form.authNone") },
-                  {
-                    value: "bearer",
-                    label: t("extensions.mcp.form.authBearer"),
-                  },
-                  {
-                    value: "custom_headers",
-                    label: t("extensions.mcp.form.authCustomHeaders"),
-                  },
-                ]}
-              />
-            </div>
-
-            {draft.authKind === "bearer" && (
-              <SecretField
-                label={t("extensions.mcp.form.bearerTokenLabel")}
-                draft={{
-                  hasStoredSecret: draft.hasStoredBearerToken,
-                  mode: draft.bearerAction,
-                  inputValue: draft.bearerToken,
-                }}
-                placeholder={t("extensions.mcp.form.bearerPlaceholderNew")}
-                maskedBadgeTestId="mcp-bearer-stored-placeholder"
-                inputTestId="mcp-form-bearer-token"
-                onChange={(next) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    hasStoredBearerToken: next.hasStoredSecret,
-                    bearerAction: next.mode,
-                    bearerToken: next.inputValue,
-                  }))
-                }
-              />
-            )}
-
-            <div className="flex flex-col gap-1.5">
-              <span className="text-sm font-medium text-foreground">
-                {t("extensions.mcp.form.headersLabel")}
-              </span>
-              <KeyValueRowsEditor
-                rows={draft.headerRows}
-                keyPlaceholder={t("extensions.mcp.form.headerKeyPlaceholder")}
-                valuePlaceholder={t(
-                  "extensions.mcp.form.headerValuePlaceholder",
-                )}
-                addLabel={t("extensions.mcp.form.addHeader")}
-                testIdPrefix="mcp-header"
-                onChange={(headerRows) =>
-                  setDraft((prev) => ({ ...prev, headerRows }))
-                }
-              />
-            </div>
-          </>
+          <RemoteTransportFields draft={draft} onPatch={patchDraft} />
         )}
       </div>
 
@@ -468,21 +475,35 @@ export function ExternalMcpFormDialogBody({
         </p>
       )}
 
-      <div className="flex items-center justify-end gap-2 border-t border-border-subtle pt-3">
-        <Button type="button" variant="outline" size="sm" onClick={onCancel}>
-          {t("extensions.mcp.form.cancel")}
-        </Button>
-        <Button
-          type="submit"
-          size="sm"
-          disabled={submitting}
-          data-testid="mcp-form-submit"
-        >
-          {mode === "edit"
-            ? t("extensions.mcp.form.save")
-            : t("extensions.mcp.form.create")}
-        </Button>
-      </div>
+      <AppDialogFooter className="items-center gap-2 sm:justify-between">
+        <div className="inline-flex items-center gap-2">
+          <ToggleSwitch
+            checked={draft.enabled}
+            ariaLabel={t("extensions.mcp.form.enabledLabel")}
+            onCheckedChange={(enabled) => patchDraft({ enabled })}
+          />
+          <span className="text-sm text-muted-foreground">
+            {t("extensions.mcp.form.enabledLabel")}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={onCancel}>
+            {t("extensions.mcp.form.cancel")}
+          </Button>
+          <Button
+            type="submit"
+            variant={canSubmit ? "default" : "outline"}
+            size="sm"
+            disabled={submitting || !canSubmit}
+            data-testid="mcp-form-submit"
+          >
+            {mode === "edit"
+              ? t("extensions.mcp.form.save")
+              : t("extensions.mcp.form.create")}
+          </Button>
+        </div>
+      </AppDialogFooter>
     </form>
   );
 }

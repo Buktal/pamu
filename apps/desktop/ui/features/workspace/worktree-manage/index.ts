@@ -1,6 +1,6 @@
 /**
  * Narrow public facade for the Managed Worktrees management dialog, safe removal confirmation,
- * dialog store, pure display/safety helpers, and cross-feature window custom events.
+ * dialog store, and pure display/safety helpers.
  */
 export {
   ManagedWorktreesDialog,
@@ -12,10 +12,3 @@ export {
   useManagedWorktreesDialogStore,
 } from "./managedWorktreesDialogStore";
 export { RemoveWorktreeConfirmDialogBody } from "./RemoveWorktreeConfirmDialog";
-export {
-  dispatchOpenManageWorktrees,
-  dispatchStartThreadInWorktree,
-  OPEN_MANAGE_WORKTREES_EVENT,
-  START_THREAD_IN_WORKTREE_EVENT,
-  subscribeOpenManageWorktrees,
-} from "./worktreeManageModel";

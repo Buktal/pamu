@@ -329,7 +329,7 @@ mod version_cache {
         let negotiated = negotiate_initialize_capabilities(baseline, &AgentCapabilities::default());
         assert!(negotiated.question);
 
-        let parsed = crate::parse_antigravity_usage_json(&serde_json::json!({
+        let parsed = crate::flavor::parse_antigravity_usage_json(&serde_json::json!({
             "models": [
                 {
                     "id": "gemini-2.5-pro",
@@ -362,12 +362,9 @@ mod catalog_cache {
         profile::{load_model_catalog_cache, resolve_profile_dir, save_model_catalog_cache},
     };
 
-    /// Verifies disk catalog hydration, non-empty protection, auth-method isolation,
-    /// `on_catalog_observed` effort preservation, and lightweight `probe` isolation.
-    #[test]
-    fn hydrates_disk_catalog_cache_preserves_effort_and_ignores_empty_updates() {
-        let dir = tempfile::tempdir().unwrap();
-        let settings = ResolvedProviderLaunch {
+    /// Builds deterministic Antigravity test launch settings backed by `data_dir`.
+    fn make_agy_cache_test_settings(data_dir: &std::path::Path) -> ResolvedProviderLaunch {
+        ResolvedProviderLaunch {
             spec: ProviderLaunchSpec {
                 provider: "antigravity".into(),
                 instance_id: Some("agy-cache-test".into()),
@@ -379,10 +376,18 @@ mod catalog_cache {
                 ..ProviderLaunchSpec::default()
             },
             runtime: ResolvedRuntimeContext {
-                data_dir: Some(dir.path().to_path_buf()),
+                data_dir: Some(data_dir.to_path_buf()),
                 ..ResolvedRuntimeContext::default()
             },
-        };
+        }
+    }
+
+    /// Verifies disk catalog hydration, non-empty protection, auth-method isolation,
+    /// and `reconcile_observed_catalog` effort preservation without persisting `custom_models`.
+    #[test]
+    fn hydrates_disk_catalog_cache_preserves_effort_and_ignores_empty_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = make_agy_cache_test_settings(dir.path());
         let profile_dir = resolve_profile_dir(&settings);
         fs::create_dir_all(&profile_dir).unwrap();
 
@@ -420,11 +425,7 @@ mod catalog_cache {
             .expect("disk cache should hydrate offline without spawning agy");
         let model_ids: Vec<&str> = hydrated.models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(model_ids, vec!["gemini-2.5-pro", "custom-agy-model"]);
-        assert_eq!(
-            hydrated.models[0].effort_levels,
-            vec!["low", "high"],
-            "effort levels must survive disk cache round-trip"
-        );
+        assert_eq!(hydrated.models[0].effort_levels, vec!["low", "high"]);
         assert_eq!(hydrated.models[0].default_effort.as_deref(), Some("high"));
         assert_eq!(hydrated.slash_commands.len(), 1);
 
@@ -437,35 +438,137 @@ mod catalog_cache {
             }));
         assert!(flavor.load_cached_catalog(&business_settings).is_none());
 
-        // Live session observation (even with uniform session effort levels) preserves prior
-        // per-model probed efforts, avoids baking custom_models into disk, and ignores empty observations.
-        flavor.on_catalog_observed(&settings, &ProviderCatalog::default());
-        assert!(
-            load_model_catalog_cache(&profile_dir, AntigravityAuthMethod::OauthPersonal).is_some()
-        );
-        flavor.on_catalog_observed(
+        let empty_reconciled =
+            flavor.reconcile_observed_catalog(&settings, ProviderCatalog::default(), None);
+        assert_eq!(empty_reconciled.models.len(), 2);
+        let live_reconciled = flavor.reconcile_observed_catalog(
             &settings,
-            &ProviderCatalog {
-                models: vec![ModelInfo {
-                    id: "gemini-2.5-pro".into(),
-                    display_name: "Gemini 2.5 Pro Updated".into(),
-                    description: None,
-                    supports_vision: true,
-                    effort_levels: vec!["medium".into()],
-                    default_effort: Some("medium".into()),
-                    context_window: None,
-                }],
+            ProviderCatalog {
+                models: vec![
+                    ModelInfo {
+                        id: "gemini-2.5-pro".into(),
+                        display_name: "Gemini 2.5 Pro Updated".into(),
+                        description: None,
+                        supports_vision: true,
+                        effort_levels: vec!["medium".into()],
+                        default_effort: Some("medium".into()),
+                        context_window: None,
+                    },
+                    ModelInfo {
+                        id: "gemini-2.0-flash-lite".into(),
+                        display_name: "Flash Lite".into(),
+                        description: None,
+                        supports_vision: true,
+                        effort_levels: vec!["medium".into()],
+                        default_effort: Some("medium".into()),
+                        context_window: None,
+                    },
+                ],
                 slash_commands: Vec::new(),
             },
+            None,
+        );
+        let live_ids: Vec<&str> = live_reconciled
+            .models
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(
+            live_ids,
+            vec![
+                "gemini-2.5-pro",
+                "gemini-2.0-flash-lite",
+                "custom-agy-model"
+            ]
         );
         let updated =
             load_model_catalog_cache(&profile_dir, AntigravityAuthMethod::OauthPersonal).unwrap();
         let disk_ids: Vec<&str> = updated.models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(disk_ids, vec!["gemini-2.5-pro"]);
+        assert_eq!(disk_ids, vec!["gemini-2.5-pro", "gemini-2.0-flash-lite"]);
         assert_eq!(updated.models[0].display_name, "Gemini 2.5 Pro Updated");
         assert_eq!(updated.models[0].effort_levels, vec!["low", "high"]);
         assert_eq!(updated.models[0].default_effort.as_deref(), Some("high"));
         assert_eq!(updated.slash_commands.len(), 1);
+    }
+
+    /// Verifies `reconcile_observed_catalog` preserves both cached no-thinking (`[]`) and thinking
+    /// effort lists for non-active models when switching active session models.
+    #[test]
+    fn reconcile_observed_catalog_preserves_efforts_across_active_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = make_agy_cache_test_settings(dir.path());
+        let profile_dir = resolve_profile_dir(&settings);
+        fs::create_dir_all(&profile_dir).unwrap();
+
+        let seeded = ProviderCatalog {
+            models: vec![
+                ModelInfo {
+                    id: "gemini-2.5-pro".into(),
+                    display_name: "Gemini 2.5 Pro".into(),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: vec!["low".into(), "high".into()],
+                    default_effort: Some("high".into()),
+                    context_window: None,
+                },
+                ModelInfo {
+                    id: "gemini-2.0-flash-lite".into(),
+                    display_name: "Flash Lite".into(),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: Vec::new(),
+                    default_effort: None,
+                    context_window: None,
+                },
+            ],
+            slash_commands: Vec::new(),
+        };
+        save_model_catalog_cache(&profile_dir, AntigravityAuthMethod::OauthPersonal, &seeded)
+            .unwrap();
+
+        let flavor = AntigravityFlavor;
+        let thinking_active = flavor.reconcile_observed_catalog(
+            &settings,
+            ProviderCatalog {
+                models: seeded
+                    .models
+                    .iter()
+                    .map(|m| ModelInfo {
+                        effort_levels: vec!["low".into(), "high".into()],
+                        default_effort: Some("high".into()),
+                        ..m.clone()
+                    })
+                    .collect(),
+                slash_commands: Vec::new(),
+            },
+            Some("gemini-2.5-pro"),
+        );
+        assert!(
+            thinking_active.models[1].effort_levels.is_empty(),
+            "active thinking model must not overwrite cached no-thinking model"
+        );
+
+        let no_thinking_active = flavor.reconcile_observed_catalog(
+            &settings,
+            ProviderCatalog {
+                models: seeded
+                    .models
+                    .iter()
+                    .map(|m| ModelInfo {
+                        effort_levels: Vec::new(),
+                        default_effort: None,
+                        ..m.clone()
+                    })
+                    .collect(),
+                slash_commands: Vec::new(),
+            },
+            Some("gemini-2.0-flash-lite"),
+        );
+        assert_eq!(
+            no_thinking_active.models[0].effort_levels,
+            vec!["low", "high"]
+        );
+        assert!(no_thinking_active.models[1].effort_levels.is_empty());
     }
 
     /// Verifies `run_login_task` drains `last_error_line` after a short-lived failing child exits,

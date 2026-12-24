@@ -22,11 +22,11 @@ import {
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { AcpCommandArgsEditor } from "@/features/providers/config/AcpCommandArgsEditor";
@@ -123,6 +123,10 @@ export function AddProviderInstanceDialogBody({
 }: AddProviderInstanceDialogBodyProps) {
   const { t } = useTranslation();
   const atLimit = existingInstanceCount >= MAX_PROVIDER_INSTANCES;
+  const canSubmit =
+    !atLimit &&
+    !submitting &&
+    validateAddInstanceDraft(draft, existingInstanceCount) === null;
   const providerAddFields = getProviderAddFields(draft.providerKind);
 
   return (
@@ -166,13 +170,16 @@ export function AddProviderInstanceDialogBody({
                     : "border-border-subtle bg-panel text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                 )}
               >
-                <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      PROVIDER_ACCENT_DOT_CLASS[meta.defaultAccentColor],
+                    )}
+                  />
                   <span className="truncate text-sm font-medium text-foreground">
                     {t(meta.shortNameKey)}
                   </span>
-                  <StatusBadge tone="neutral" className="shrink-0">
-                    {t(meta.protocolTagKey)}
-                  </StatusBadge>
                 </div>
               </Pressable>
             );
@@ -314,10 +321,10 @@ export function AddProviderInstanceDialogBody({
         </FormFieldError>
       )}
 
-      <DialogFooter className="mt-2 bg-surface">
+      <AppDialogFooter>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
           disabled={submitting}
           onClick={onClose}
@@ -326,15 +333,16 @@ export function AddProviderInstanceDialogBody({
         </Button>
         <Button
           type="button"
+          variant={canSubmit ? "default" : "outline"}
           size="sm"
           data-testid="add-instance-submit-button"
-          disabled={atLimit || submitting}
+          disabled={!canSubmit}
           onClick={onSubmit}
         >
           {submitting && <Spinner data-icon="inline-start" />}
           {t("provider.addInstanceSubmit")}
         </Button>
-      </DialogFooter>
+      </AppDialogFooter>
     </div>
   );
 }

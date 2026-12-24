@@ -74,6 +74,7 @@ describe("user skill disable toggle & external editor open", () => {
       executionRoot: "/repo",
       isManagedWorktree: false,
       providerInstanceId: "claude",
+      providerSupportsExternalMcp: true,
       rules: [],
       rulesTruncated: false,
       skills: [USER_SKILL, WORKSPACE_SKILL],

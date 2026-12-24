@@ -16,7 +16,6 @@ import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
-import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import {
   PanelLeftCollapsedIcon,
@@ -24,11 +23,14 @@ import {
   PanelRightCollapsedIcon,
   PanelRightExpandedIcon,
 } from "@/components/icons";
-import { AppTooltipContent } from "@/components/Overlays";
-import { Badge } from "@/components/ui/badge";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { StatusBadge } from "@/components/StatusBadge";
+import { BrandBadge, WindowControls } from "@/components/shell-chrome";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
-import { WindowControls } from "@/components/WindowControls";
 import { UpdateStatusButton } from "@/features/settings/updater";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { TitleBarWorkspaceBadge } from "@/features/workspace/worktree-creation";
@@ -140,10 +142,13 @@ export function TitleBar({
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
   const toggleSidePane = useLayoutStore((state) => state.toggleSidePane);
+  const activeView = useNavigationStore((state) => state.activeView);
   const startNewThread = useNavigationStore((state) => state.startNewThread);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
 
   const isMac = platform === "macos";
+  const isWindows = platform === "windows";
+  const showCollapsedBrandControls = !sidebarOpen && activeView !== "settings";
   const hostActionsAvailable = isDesktopHost();
   const threadHasWorktree =
     normalizeWorktreePath(threadChrome?.worktreePath) !== null;
@@ -164,17 +169,21 @@ export function TitleBar({
     <header
       className={cn(
         "flex h-12 shrink-0 items-center justify-between gap-2 border-b px-2 select-none",
+        // Aligns collapsed brand button horizontally with ShellSidebarHeader (`px-3` = 12px):
+        // Windows outer inset is 6px (`p-1.5`) + 6px (`pl-1.5`) = 12px; Linux is 4px (`p-1`) + 8px (`px-2`) = 12px.
+        showCollapsedBrandControls && isWindows && "pl-1.5",
         threadChrome ? "border-border/50" : "border-transparent",
       )}
     >
       <div
         className={cn(
           "flex min-w-0 items-center gap-2",
-          !sidebarOpen && isMac && "pl-18",
+          // Aligns collapsed macOS toggle button with ShellSidebarHeader (`pl-20` = 80px): 4px (`p-1`) + 8px (`px-2`) + 68px (`pl-17`).
+          showCollapsedBrandControls && isMac && "pl-17",
         )}
       >
         <AnimatePresence initial={false} mode="popLayout">
-          {!sidebarOpen && (
+          {showCollapsedBrandControls && (
             <motion.div
               key="collapsed-brand-controls"
               initial={{ opacity: 0 }}
@@ -224,12 +233,9 @@ export function TitleBar({
               {threadChrome.title}
             </h1>
             {threadChrome.isArchived && (
-              <Badge
-                variant="secondary"
-                className="h-5 shrink-0 rounded-md px-1.5 text-xs font-normal text-muted-foreground"
-              >
+              <StatusBadge tone="neutral" className="h-5 shrink-0 font-normal">
                 {t("archive.archivedBadge")}
-              </Badge>
+              </StatusBadge>
             )}
             {threadChrome.isRecovering && (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-info-surface-foreground">

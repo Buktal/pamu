@@ -4,7 +4,7 @@
 use std::{collections::VecDeque, fs, future::Future, time::Duration};
 
 use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments,
+    attachments::{prepare_prompt_attachments, prepare_prompt_attachments_async},
     session::{
         CorrelationAction, DEFAULT_COMMAND_CHANNEL_CAPACITY, DEFAULT_EVENT_CHANNEL_CAPACITY,
         JsonFrameTransport, NdjsonChannel, emit, session_channels,
@@ -548,6 +548,31 @@ fn prepares_inline_images_within_caps_and_marks_fallbacks() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Verifies `prepare_prompt_attachments_async` offloads raster reads cleanly and fast-paths empty lists.
+#[tokio::test]
+async fn prepares_prompt_attachments_async_off_worker() {
+    let empty = prepare_prompt_attachments_async("plain".into(), Vec::new(), true, 10, 10).await;
+    assert_eq!(empty.prompt_text, "plain");
+    assert!(empty.inline_images.is_empty());
+
+    let dir = std::env::temp_dir().join(format!("pamu-att-async-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let img = dir.join("shot.png");
+    fs::write(&img, b"hello").unwrap();
+    let attachments = vec![attachment_meta(
+        "1",
+        "shot.png",
+        "image/png",
+        5,
+        &img.to_string_lossy(),
+    )];
+    let prepared =
+        prepare_prompt_attachments_async("inspect".into(), attachments, true, 10, 10).await;
+    assert_eq!(prepared.inline_images.len(), 1);
+    assert_eq!(prepared.inline_images[0].base64, encode_base64(b"hello"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn rate_limit_timing_extracts_json_and_text_resets_and_retry_after() {
     use pamu_adapter_support::failure::{
@@ -638,4 +663,142 @@ fn auth_json_and_failure_status_code_boundaries_ignore_empty_and_substrings() {
 
     let real_403 = build_provider_failure(None, None, "Error [403] forbidden", None);
     assert_eq!(real_403.category, FailureCategory::Auth);
+}
+
+/// Verifies `ToolCallTrack::complete` immediately releases the 64 KiB `emitted_output_prefix`
+/// allocation and enforces LRU caps on `calls` and `completed`.
+#[test]
+fn tool_call_track_enforces_memory_bounds_and_releases_completed_prefix() {
+    use pamu_adapter_support::turn::{MAX_COMPLETED_TOOL_CALLS, MAX_TRACKED_TOOL_CALLS};
+
+    let mut driver = TurnDriver::<()>::new(Uuid::new_v4());
+    assert!(
+        driver
+            .start_tool(sample_start("big-call", "cat log"))
+            .is_some()
+    );
+    let payload = "x".repeat(MAX_TOOL_OUTPUT_TRACK_BYTES);
+    assert!(
+        driver
+            .push_tool_output_snapshot("big-call", &payload)
+            .is_some()
+    );
+    assert_eq!(
+        driver
+            .tracked_tool("big-call")
+            .unwrap()
+            .emitted_output_prefix()
+            .len(),
+        MAX_TOOL_OUTPUT_TRACK_BYTES
+    );
+    assert!(
+        driver
+            .complete_tool(ToolCallCompletion {
+                call_id: "big-call".into(),
+                status: ToolCallStatus::Completed,
+                output: None,
+                result: None,
+                exit_code: Some(0),
+                error: None,
+            })
+            .is_some()
+    );
+    let settled = driver.tracked_tool("big-call").unwrap();
+    assert!(settled.is_completed());
+    assert!(settled.emitted_output_prefix().is_empty());
+    assert!(driver.push_tool_output_delta("big-call", "late").is_none());
+
+    let mut tool_driver = TurnDriver::<()>::new(Uuid::new_v4());
+    for idx in 0..MAX_TRACKED_TOOL_CALLS {
+        let id = format!("call-{idx}");
+        assert!(tool_driver.start_tool(sample_start(&id, "echo")).is_some());
+    }
+    assert_eq!(tool_driver.tools().tracked_len(), MAX_TRACKED_TOOL_CALLS);
+    assert!(
+        tool_driver
+            .start_tool(sample_start("call-overflow", "echo"))
+            .is_some()
+    );
+    assert_eq!(tool_driver.tools().tracked_len(), MAX_TRACKED_TOOL_CALLS);
+    assert!(tool_driver.tracked_tool("call-0").is_none());
+    assert!(tool_driver.tracked_tool("call-overflow").is_some());
+
+    for idx in 0..=MAX_COMPLETED_TOOL_CALLS {
+        let id = format!("done-{idx}");
+        assert!(
+            tool_driver
+                .complete_tool(ToolCallCompletion {
+                    call_id: id,
+                    status: ToolCallStatus::Completed,
+                    output: None,
+                    result: None,
+                    exit_code: Some(0),
+                    error: None,
+                })
+                .is_some()
+        );
+    }
+    assert_eq!(
+        tool_driver.tools().completed_len(),
+        MAX_COMPLETED_TOOL_CALLS
+    );
+}
+
+/// Verifies `TurnDriver` enforces LRU caps on text blocks, reasoning items, and pending requests.
+#[test]
+fn turn_driver_enforces_lru_bounds_on_blocks_reasoning_and_requests() {
+    use pamu_adapter_support::turn::{
+        MAX_PENDING_INTERACTION_REQUESTS, MAX_TRACKED_REASONING_ITEMS, MAX_TRACKED_TEXT_BLOCKS,
+    };
+
+    let mut driver = TurnDriver::<u32>::new(Uuid::new_v4());
+    for idx in 0..MAX_TRACKED_TEXT_BLOCKS {
+        assert!(driver.push_text(&format!("blk-{idx}"), "a", true).is_some());
+    }
+    assert_eq!(driver.tracked_text_block_count(), MAX_TRACKED_TEXT_BLOCKS);
+    assert!(driver.push_text("blk-overflow", "b", true).is_some());
+    assert_eq!(driver.tracked_text_block_count(), MAX_TRACKED_TEXT_BLOCKS);
+
+    for idx in 0..MAX_TRACKED_REASONING_ITEMS {
+        assert!(
+            driver
+                .push_reasoning(&format!("rsn-{idx}"), "think", true)
+                .is_some()
+        );
+    }
+    assert_eq!(
+        driver.tracked_reasoning_count(),
+        MAX_TRACKED_REASONING_ITEMS
+    );
+    assert!(
+        driver
+            .push_reasoning("rsn-overflow", "think", true)
+            .is_some()
+    );
+    assert_eq!(
+        driver.tracked_reasoning_count(),
+        MAX_TRACKED_REASONING_ITEMS
+    );
+    assert!(driver.complete_reasoning("rsn-0").is_none());
+
+    let mut first_req = None;
+    for idx in 0..MAX_PENDING_INTERACTION_REQUESTS {
+        let id = Uuid::new_v4();
+        if first_req.is_none() {
+            first_req = Some(id);
+        }
+        driver.open_request(id, idx as u32);
+    }
+    assert_eq!(
+        driver.pending_request_count(),
+        MAX_PENDING_INTERACTION_REQUESTS
+    );
+    let overflow_req = Uuid::new_v4();
+    driver.open_request(overflow_req, 999);
+    assert_eq!(
+        driver.pending_request_count(),
+        MAX_PENDING_INTERACTION_REQUESTS
+    );
+    assert!(driver.take_request(first_req.unwrap()).is_none());
+    assert_eq!(driver.take_request(overflow_req), Some(999));
 }

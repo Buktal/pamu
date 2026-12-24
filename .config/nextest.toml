@@ -1,19 +1,20 @@
 # Workspace cargo-nextest configuration.
-# Bounds simultaneous fixture runtimes and heavy Git subprocess groups to prevent
-# OS I/O starvation while retaining deterministic timeout and failure reporting.
+# Bounds simultaneous fixture runtimes and heavy Git subprocess groups separately for local
+# multi-core development (`default`: 8) and CI runners (`ci`: 4) while preserving identical timeouts.
 
 [test-groups]
-heavy-git-io = { max-threads = 4 }
+heavy-git-io-local = { max-threads = 8 }
+heavy-git-io-ci = { max-threads = 4 }
 
 [profile.default]
 test-threads = "num-cpus"
 fail-fast = false
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-# The capacity acceptance runs eight Git workers and shares the heavy-git-io group budget.
+# The capacity acceptance runs eight Git workers and shares the profile's heavy-git-io group budget.
 [[profile.default.overrides]]
 filter = "package(pamu-agent-runtime) & binary(integration) & test(=git_delivery_acceptance::pr_cache_128_129_lru_eviction_and_failure_backoff)"
-test-group = "heavy-git-io"
+test-group = "heavy-git-io-local"
 threads-required = 2
 
 [[profile.default.overrides]]
@@ -45,4 +46,60 @@ filter = """
   | (package(pamu-agent-runtime) & binary(watchdog_reclamation))
   | package(pamu-adapter-acp)
 """
-test-group = "heavy-git-io"
+test-group = "heavy-git-io-local"
+
+[profile.ci]
+test-threads = "num-cpus"
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.ci.overrides]]
+filter = "package(pamu-agent-runtime) & binary(integration) & test(=git_delivery_acceptance::pr_cache_128_129_lru_eviction_and_failure_backoff)"
+test-group = "heavy-git-io-ci"
+threads-required = 2
+
+[[profile.ci.overrides]]
+filter = """
+  (package(pamu-agent-runtime) & binary(integration) & (
+      test(/^checkpoint_boundary_acceptance::/)
+    | test(/^extensions_foundation::/)
+    | test(/^git::/)
+    | test(/^git_delivery_acceptance::/)
+    | test(/^managed_worktrees::/)
+    | test(/^rules_and_skills_discovery::/)
+    | test(/^worktree_boundary_acceptance::/)
+    | test(/^execution_root_isolation::/)
+    | test(/^workspace_extensions_acceptance::/)
+    | test(/^workspace_git_acceptance::/)
+    | test(/^workspace_trust_guard::/)
+    | test(/^thread_fork::/)
+    | test(/^session_ops_acceptance::/)
+    | test(/^soak_and_regression::/)
+    | test(/^terminal_lifecycle_acceptance::/)
+    | test(/^terminal_pty_acceptance::/)
+  ))
+  | (package(pamu-agent-runtime) & kind(lib) & (
+      test(/^pull_requests::tests::/)
+    | test(/^git::tests::/)
+    | test(/^checkpoints::tests::/)
+    | test(/^worktrees::tests::/)
+  ))
+  | (package(pamu-agent-runtime) & binary(watchdog_reclamation))
+  | package(pamu-adapter-acp)
+"""
+test-group = "heavy-git-io-ci"
+
+[profile.ci-platform]
+inherits = "ci"
+default-filter = """
+    (package(pamu) & not test(=ipc::tests::export_contracts))
+  | (package(pamu-agent-runtime) & test(/(^|::)(terminal|workspace|workspace_files|worktrees|checkpoints|git|pull_requests|storage|support)::/))
+  | package(pamu-platform)
+  | package(pamu-provider-api)
+  | package(pamu-adapter-support)
+  | package(pamu-adapter-acp)
+  | package(pamu-adapter-antigravity)
+  | package(pamu-adapter-opencode)
+  | package(pamu-adapter-pi)
+  | package(xtask)
+"""

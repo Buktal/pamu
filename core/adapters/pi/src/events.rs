@@ -5,9 +5,12 @@
 use serde_json::{Value, json};
 
 use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments,
+    attachments::prepare_prompt_attachments_async,
     failure::build_provider_failure,
-    tools::{compact_title, extract_command_from_input, format_json_payload},
+    tools::{
+        compact_title, extract_command_from_input, extract_tool_title_with_command,
+        format_json_payload,
+    },
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
@@ -19,14 +22,15 @@ use crate::{PI_MAX_INLINE_IMAGE_BYTES, PI_MAX_INLINE_TOTAL_BYTES};
 
 /// Builds a Pi `prompt` RPC frame with inline raster images (within byte budgets) and appended
 /// local path notes that keep leading `/command` tokens intact.
-pub(crate) fn build_prompt_payload(prompt_id: &str, input: &TurnInput) -> Value {
-    let prepared = prepare_prompt_attachments(
-        &input.prompt,
-        &input.attachments,
+pub(crate) async fn build_prompt_payload(prompt_id: &str, input: &TurnInput) -> Value {
+    let prepared = prepare_prompt_attachments_async(
+        input.prompt.clone(),
+        input.attachments.clone(),
         true,
         PI_MAX_INLINE_IMAGE_BYTES,
         PI_MAX_INLINE_TOTAL_BYTES,
-    );
+    )
+    .await;
     let images: Vec<Value> = prepared
         .inline_images
         .into_iter()
@@ -75,7 +79,7 @@ pub(crate) fn parse_started_tool(event: &Value) -> Option<ToolCallStart> {
     } else {
         None
     };
-    let title = derive_tool_title(&tool_name, kind, args, command.as_deref());
+    let title = extract_tool_title_with_command(&tool_name, kind, command.as_deref(), Some(args));
     let input = format_json_payload(args);
     Some(ToolCallStart {
         call_id,
@@ -158,9 +162,9 @@ pub(crate) fn parse_completed_tool(
         if !text.trim().is_empty() {
             Some(text.trim().to_string())
         } else if let Some(code) = exit_code {
-            Some(format!("命令退出码 {code}"))
+            Some(format!("Command exited with code {code}"))
         } else {
-            Some("工具执行失败".into())
+            Some("Tool execution failed".into())
         }
     } else {
         None
@@ -252,33 +256,6 @@ pub(crate) fn extract_content_text(content: &Value) -> String {
         }
     }
     out
-}
-
-/// Derives a concise display title for a Pi tool call from its arguments and kind.
-fn derive_tool_title(
-    tool_name: &str,
-    kind: ToolKind,
-    args: &Value,
-    command: Option<&str>,
-) -> String {
-    if let Some(cmd) = command {
-        let compacted = compact_title(cmd);
-        if !compacted.is_empty() {
-            return compacted;
-        }
-    }
-    if matches!(kind, ToolKind::FileRead | ToolKind::FileChange)
-        && let Some(path) = args
-            .get("path")
-            .or_else(|| args.get("file_path"))
-            .or_else(|| args.get("filePath"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    {
-        return compact_title(path);
-    }
-    compact_title(tool_name)
 }
 
 /// Returns whether a Pi tool invocation represents a lightweight native `subagent` card.

@@ -71,9 +71,8 @@ impl super::state::State {
 
     /// Returns whether `thread_id` has an active, queued write-lease, queued compaction, or post-compaction continuation turn.
     pub(in crate::runtime) fn has_continuing_activity(&self, thread_id: Uuid) -> bool {
-        self.has_active_or_queued_turn(thread_id)
-            || self.compactions.has_queued(thread_id)
-            || self.compactions.has_post_compaction_turns(thread_id)
+        self.thread_work_status(thread_id)
+            .has_active_or_queued_turn()
     }
 
     /// Emits a non-sensitive thread activity envelope onto the runtime-wide broadcast channel

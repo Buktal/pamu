@@ -19,6 +19,7 @@ use pamu_provider_api::{
     ProviderStatus, ProviderUnavailableKind, TurnStatus, TurnUsageReport,
 };
 use tokio::sync::broadcast;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
 use crate::{
@@ -47,7 +48,7 @@ pub(crate) struct CachedInstanceProbe {
 
 /// Self-contained coordinator managing usage dashboards, dynamic pricing sync, passive runtime
 /// readiness/failure tracking, and throttled per-instance quota window persistence.
-pub struct UsageCoordinator {
+pub(crate) struct UsageCoordinator {
     store: StoreHandle,
     usage_policy: UsagePolicy,
     pricing_service: Arc<PricingCatalogService>,
@@ -58,6 +59,8 @@ pub struct UsageCoordinator {
     instance_probes: StdRwLock<LruCache<String, CachedInstanceProbe>>,
     instance_failures: StdRwLock<LruCache<String, RuntimeInstanceFailureSummary>>,
     quota_tracker: Arc<QuotaWindowTracker>,
+    shutdown_token: CancellationToken,
+    task_tracker: TaskTracker,
 }
 
 /// Returns the non-zero LRU capacity bounding per-instance telemetry maps.
@@ -73,6 +76,8 @@ impl UsageCoordinator {
         usage_policy: UsagePolicy,
         custom_pricing_service: Option<Arc<PricingCatalogService>>,
         custom_pricing_resolver: Option<Arc<dyn PricingResolver>>,
+        shutdown_token: CancellationToken,
+        task_tracker: TaskTracker,
     ) -> Arc<Self> {
         let data_dir = database_path
             .parent()
@@ -86,7 +91,12 @@ impl UsageCoordinator {
                 Some(resolver) => (resolver, false),
                 None => (pricing_service.clone(), true),
             };
-        let quota_tracker = QuotaWindowTracker::new(database_path, data_dir);
+        let quota_tracker = QuotaWindowTracker::new(
+            database_path,
+            data_dir,
+            shutdown_token.clone(),
+            task_tracker.clone(),
+        );
         let pricing_resolver_init = Arc::clone(&pricing_resolver);
         let _ = store.run_startup_init_sync(move |writer| {
             let _ = writer.rollup_and_prune_usage(
@@ -108,6 +118,8 @@ impl UsageCoordinator {
             instance_probes: StdRwLock::new(LruCache::new(provider_instance_lru_cap())),
             instance_failures: StdRwLock::new(LruCache::new(provider_instance_lru_cap())),
             quota_tracker,
+            shutdown_token,
+            task_tracker,
         })
     }
 
@@ -320,19 +332,32 @@ impl UsageCoordinator {
         Ok(())
     }
 
-    /// Spawns a single cooldown- and TTL-gated background pricing sync when auto-refresh is enabled.
-    fn maybe_spawn_query_pricing_refresh(self: &Arc<Self>, now_ms: i64) {
-        if !self.pricing_auto_refresh || !self.pricing_service.should_refresh_for_query(now_ms) {
-            return;
-        }
+    /// Spawns one tracked background pricing sync that cancels cleanly on runtime shutdown.
+    fn spawn_background_pricing_sync(self: &Arc<Self>) {
         let service = Arc::clone(&self.pricing_service);
         let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
-            let status = service.sync(false).await;
+        let shutdown = self.shutdown_token.clone();
+        self.task_tracker.spawn(async move {
+            let status = tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return,
+                status = service.sync(false) => status,
+            };
             if let Some(coordinator) = weak.upgrade() {
                 *coordinator.pricing_status.write().expect("lock poisoned") = status;
             }
         });
+    }
+
+    /// Spawns a single cooldown- and TTL-gated background pricing sync tracked by the runtime exit barrier.
+    fn maybe_spawn_query_pricing_refresh(self: &Arc<Self>, now_ms: i64) {
+        if self.shutdown_token.is_cancelled()
+            || !self.pricing_auto_refresh
+            || !self.pricing_service.should_refresh_for_query(now_ms)
+        {
+            return;
+        }
+        self.spawn_background_pricing_sync();
     }
 
     /// Triggers off-thread raw-row bound enforcement and unpriced-model pricing refresh after live usage insert.
@@ -343,36 +368,51 @@ impl UsageCoordinator {
         now_ms: i64,
     ) {
         if inserted
+            && !self.shutdown_token.is_cancelled()
             && self
                 .usage_rollup_in_flight
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
         {
-            let coordinator = Arc::clone(self);
-            tokio::spawn(async move {
-                struct RollupFlightGuard(Arc<UsageCoordinator>);
+            let weak = Arc::downgrade(self);
+            let shutdown = self.shutdown_token.clone();
+            self.task_tracker.spawn(async move {
+                struct RollupFlightGuard(std::sync::Weak<UsageCoordinator>);
                 impl Drop for RollupFlightGuard {
                     fn drop(&mut self) {
-                        self.0
-                            .usage_rollup_in_flight
-                            .store(false, Ordering::Release);
+                        if let Some(coordinator) = self.0.upgrade() {
+                            coordinator
+                                .usage_rollup_in_flight
+                                .store(false, Ordering::Release);
+                        }
                     }
                 }
-                let guard = RollupFlightGuard(coordinator);
-                let raw_max_rows = guard.0.usage_policy.raw_max_rows;
-                if let Ok((raw_count, _)) =
-                    guard.0.store.read(|store| store.usage_table_counts()).await
+                let _guard = RollupFlightGuard(weak.clone());
+                let Some(coordinator) = weak.upgrade() else {
+                    return;
+                };
+                if shutdown.is_cancelled() {
+                    return;
+                }
+                let raw_max_rows = coordinator.usage_policy.raw_max_rows;
+                let counts = tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => return,
+                    res = coordinator.store.read(|store| store.usage_table_counts()) => res,
+                };
+                if let Ok((raw_count, _)) = counts
                     && (raw_count as usize) > raw_max_rows
+                    && !shutdown.is_cancelled()
                 {
-                    let pricing = Arc::clone(&guard.0.pricing_resolver);
-                    let policy = guard.0.usage_policy;
-                    let _ = guard
-                        .0
-                        .store
-                        .write(move |store| {
+                    let pricing = Arc::clone(&coordinator.pricing_resolver);
+                    let policy = coordinator.usage_policy;
+                    let _ = tokio::select! {
+                        biased;
+                        _ = shutdown.cancelled() => return,
+                        res = coordinator.store.write(move |store| {
                             store.rollup_and_prune_usage(now_ms, policy, pricing.as_ref())
-                        })
-                        .await;
+                        }) => res,
+                    };
                 }
             });
         }
@@ -381,7 +421,10 @@ impl UsageCoordinator {
 
     /// Triggers at most one cooldown-gated background pricing refresh for an unpriced live turn.
     fn trigger_unpriced_live_refresh(self: &Arc<Self>, record: &NewUsageRecordInput, now_ms: i64) {
-        if record.reported_cost_nanodollars.is_some() || !self.pricing_auto_refresh {
+        if self.shutdown_token.is_cancelled()
+            || record.reported_cost_nanodollars.is_some()
+            || !self.pricing_auto_refresh
+        {
             return;
         }
         let Some(model_id) = record.model_id.as_deref() else {
@@ -394,14 +437,7 @@ impl UsageCoordinator {
         ) {
             return;
         }
-        let service = Arc::clone(&self.pricing_service);
-        let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
-            let status = service.sync(false).await;
-            if let Some(coordinator) = weak.upgrade() {
-                *coordinator.pricing_status.write().expect("lock poisoned") = status;
-            }
-        });
+        self.spawn_background_pricing_sync();
     }
 
     /// Records a bounded probe status snapshot for `instance_key`.

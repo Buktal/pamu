@@ -28,11 +28,8 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
-import {
-  formatCountdownMs,
-  resolveRemainingRateLimitMs,
-} from "@/lib/usageFormat";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
+import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { openBugReport } from "@/state";
 import { formatFailureDiagnosticsText } from "./turnFailureModel";
 
@@ -63,7 +60,7 @@ function CopyDiagnosticsButton({
   return (
     <Button
       type="button"
-      variant="secondary"
+      variant="outline"
       size="xs"
       data-testid={testId}
       onClick={onClick}
@@ -106,7 +103,7 @@ function TurnFailureActions({
       {hasDetails && (
         <Button
           type="button"
-          variant="secondary"
+          variant="outline"
           size="xs"
           data-testid="turn-failure-details-button"
           onClick={onOpenDetails}
@@ -125,7 +122,7 @@ function TurnFailureActions({
 
       <Button
         type="button"
-        variant="secondary"
+        variant="outline"
         size="xs"
         data-testid="turn-failure-report-issue-button"
         onClick={onReportIssue}
@@ -138,7 +135,7 @@ function TurnFailureActions({
       {canRetry && (
         <Button
           type="button"
-          variant="secondary"
+          variant="outline"
           size="xs"
           data-testid="turn-failure-retry-button"
           disabled={retryDisabled}

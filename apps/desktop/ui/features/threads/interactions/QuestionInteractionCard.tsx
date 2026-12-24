@@ -21,12 +21,12 @@ import { Button, Pressable } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
+  AppTextarea,
   InputGroupAddon,
 } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   areAllQuestionsAnswered,
@@ -49,7 +49,7 @@ const stepPillVariants = cva(
       state: {
         active: "border-foreground bg-selected font-medium text-foreground",
         answered:
-          "border-success bg-success-surface text-success-surface-foreground",
+          "border-success/30 bg-success-surface text-success-surface-foreground",
         idle: "border-border-subtle bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
       },
     },
@@ -223,7 +223,7 @@ function QuestionCustomTextInput({
           </InputGroupAddon>
         </AppInputGroup>
       ) : (
-        <Textarea
+        <AppTextarea
           rows={2}
           value={customText}
           disabled={submitting}
@@ -232,7 +232,7 @@ function QuestionCustomTextInput({
           placeholder={t("thread.questionCustomInputPlaceholder")}
           aria-label={question.prompt}
           className={cn(
-            "min-h-0 w-full resize-none rounded-xl bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-0 md:text-sm dark:bg-surface",
+            "min-h-0 w-full resize-none rounded-xl bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-2 focus-visible:ring-ring/50 md:text-sm",
             hasActiveTextBorder ? "border-foreground" : "border-border-subtle",
           )}
         />

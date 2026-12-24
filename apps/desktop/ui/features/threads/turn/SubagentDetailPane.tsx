@@ -23,10 +23,9 @@ import { useThreadProjection } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { MarkdownContent } from "@/components/markdown";
-import { SmoothCollapsibleContent } from "@/components/motion";
+import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Collapsible } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { appToast, type SubagentSidePaneTab } from "@/state";
 import {
@@ -317,7 +316,7 @@ function SubagentTraceEntryCard({
                 </pre>
               )}
               {entry.error && (
-                <div className="rounded-lg border border-destructive bg-destructive-surface px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words text-destructive-surface-foreground">
+                <div className="rounded-lg border border-destructive/30 bg-destructive-surface px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words text-destructive-surface-foreground">
                   {entry.error}
                 </div>
               )}

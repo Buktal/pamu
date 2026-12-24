@@ -367,6 +367,25 @@ pub(crate) fn apply_worktrees_directory_update(
     Ok(())
 }
 
+/// Resolves whether native host chrome (tray menu, macOS menu bar, failure dialogs) should render in English.
+pub(crate) fn resolve_is_english(preference: LanguagePreference) -> bool {
+    resolve_is_english_with_locale(preference, sys_locale::get_locale().as_deref())
+}
+
+/// Pure locale resolver parameterized for cross-platform unit tests.
+pub(crate) fn resolve_is_english_with_locale(
+    preference: LanguagePreference,
+    system_locale: Option<&str>,
+) -> bool {
+    match preference {
+        LanguagePreference::EnUs => true,
+        LanguagePreference::ZhCn => false,
+        LanguagePreference::System => !system_locale
+            .map(|locale| locale.trim().to_ascii_lowercase().starts_with("zh"))
+            .unwrap_or(false),
+    }
+}
+
 /// Ensures the five built-in default provider instances exist in current-version settings.
 fn ensure_builtin_defaults_present(settings: &mut DesktopSettings) {
     for (id, default_instance) in default_builtin_instances() {

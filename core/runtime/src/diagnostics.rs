@@ -9,22 +9,7 @@ pub const LOG_TARGET: &str = "pamu::diagnostics";
 pub const UNSUPPORTED_DATA_VERSION_SUMMARY: &str =
     "本地数据来自更高版本的 Pamu，请升级 Pamu 后再打开";
 
-/// Stage names for diagnostic records; the single source shared by the runtime and hosts.
-pub mod stage {
-    pub const HOST: &str = "host";
-    pub const STARTUP: &str = "startup";
-    pub const STORAGE: &str = "storage";
-    pub const WINDOW: &str = "window";
-    pub const UI: &str = "ui";
-    pub const READY: &str = "ready";
-    pub const ACTIVATION: &str = "activation";
-    pub const EXIT: &str = "exit";
-    pub const LOGGING: &str = "logging";
-    pub const RUNTIME: &str = "runtime";
-    pub const PROVIDER: &str = "provider";
-    pub const DIAGNOSTICS: &str = "diagnostics";
-    pub const UPDATER: &str = "updater";
-}
+pub use pamu_platform::diagnostics::stage;
 
 /// Records a completed lifecycle step with an application-owned summary.
 pub fn info(stage: &'static str, summary: &'static str) {
