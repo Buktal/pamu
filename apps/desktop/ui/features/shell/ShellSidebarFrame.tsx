@@ -9,7 +9,7 @@ import type { HostPlatform } from "@pamu/contracts";
 import { cn } from "cn";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/Overlays";
 import {
   clampSidebarWidth,
   MIN_SIDEBAR_WIDTH,

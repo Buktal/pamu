@@ -128,7 +128,10 @@ function makeActivityEvent(
 
 describe("sidebar thread activity store & status dots", () => {
   beforeEach(() => {
-    useThreadActivityStore.getState().reset();
+    useThreadActivityStore.setState(
+      useThreadActivityStore.getInitialState(),
+      true,
+    );
   });
 
   test("tracks running -> pending-approval -> unread-complete transitions and clears on view", () => {

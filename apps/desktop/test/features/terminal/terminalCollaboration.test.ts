@@ -153,7 +153,7 @@ function makeWideBufferLine(
 afterEach(async () => {
   useDraftStore.getState().reset();
   useLayoutStore.getState().setSidePaneOpen(false);
-  useWorkbenchSyncStore.getState().reset();
+  useWorkbenchSyncStore.setState(useWorkbenchSyncStore.getInitialState(), true);
   await i18n.changeLanguage("zh-CN");
 });
 

@@ -10,8 +10,11 @@ import { Fragment, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { AppTooltipContent } from "@/components/Overlays";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { useSelectionSafeHighlight } from "./highlight/useSelectionSafeHighlight";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";

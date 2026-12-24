@@ -27,9 +27,12 @@ import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
 } from "@/components/markdown";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   type CheckpointRestoreContext,
   TurnCheckpointCard,

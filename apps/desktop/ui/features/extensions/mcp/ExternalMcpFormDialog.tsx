@@ -14,7 +14,11 @@ import { Plus, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppCheckbox, AppTextarea } from "@/components/FormField";
+import {
+  AppCheckbox,
+  AppTextarea,
+  FormFieldLabel,
+} from "@/components/FormField";
 import {
   AppDialogContent,
   AppDialogFooter,
@@ -25,7 +29,6 @@ import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   buildCreateExternalMcpInput,
   buildExternalMcpFormKey,
@@ -158,12 +161,12 @@ function KeyValueRowsEditor({
                   })
                 }
               />
-              <Label
+              <FormFieldLabel
                 htmlFor={`sensitive-${row.rowId}`}
                 className="cursor-pointer text-xs font-normal text-muted-foreground"
               >
                 {t("extensions.mcp.form.sensitiveToggle")}
-              </Label>
+              </FormFieldLabel>
             </div>
 
             <Button

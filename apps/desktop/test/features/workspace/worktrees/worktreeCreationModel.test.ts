@@ -330,8 +330,11 @@ describe("worktreeCreationModel", () => {
 
 describe("worktree handoffs in workbenchSyncStore", () => {
   test("buffers and consumes pendingOpenManageWorktrees once", () => {
+    useWorkbenchSyncStore.setState(
+      useWorkbenchSyncStore.getInitialState(),
+      true,
+    );
     const sync = useWorkbenchSyncStore.getState();
-    sync.reset();
     sync.requestOpenManageWorktrees("ws-42");
     const pendingOpen =
       useWorkbenchSyncStore.getState().pendingOpenManageWorktrees;
@@ -351,8 +354,11 @@ describe("worktree handoffs in workbenchSyncStore", () => {
   });
 
   test("buffers and consumes pendingStartInWorktree handoff for target workspace", () => {
+    useWorkbenchSyncStore.setState(
+      useWorkbenchSyncStore.getInitialState(),
+      true,
+    );
     const sync = useWorkbenchSyncStore.getState();
-    sync.reset();
     sync.requestStartThreadInWorktree("ws-1", "/data/worktrees/a1b2c3d4/pamu");
 
     // Non-matching workspace leaves the handoff queued.
@@ -371,8 +377,11 @@ describe("worktree handoffs in workbenchSyncStore", () => {
   });
 
   test("resolveInitialWorktreeSelection peeks without clearing pending handoff under StrictMode", () => {
+    useWorkbenchSyncStore.setState(
+      useWorkbenchSyncStore.getInitialState(),
+      true,
+    );
     const sync = useWorkbenchSyncStore.getState();
-    sync.reset();
     sync.requestStartThreadInWorktree("ws-strict", "/data/worktrees/1234/repo");
 
     expect(resolveInitialWorktreeSelection("ws-strict")).toEqual({

@@ -38,15 +38,13 @@ import {
   AppDialogDescription,
   AppDialogFooter,
   AppDialogTitle,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   retryCommitPushAndRefreshPullRequest,
   submitCommitAndPushAndRefreshPullRequest,
@@ -381,9 +379,9 @@ function GitCommitFooterActions({
                 <span className="inline-flex">{commitAndPushButton}</span>
               }
             />
-            <TooltipContent side="top">
+            <AppTooltipContent side="top">
               <span className="text-sm">{pushDisabledTooltip}</span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         ) : (
           commitAndPushButton

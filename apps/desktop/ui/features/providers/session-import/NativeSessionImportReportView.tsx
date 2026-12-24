@@ -190,7 +190,7 @@ export function NativeSessionImportReportView({
       <div className="grid grid-cols-3 gap-2.5">
         <div
           data-testid="import-report-count-imported"
-          className="flex items-center justify-between rounded-xl border border-success bg-success-surface px-3.5 py-2.5 text-success-surface-foreground"
+          className="flex items-center justify-between rounded-xl border border-success/30 bg-success-surface px-3.5 py-2.5 text-success-surface-foreground"
         >
           <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <CheckCircle2 className="size-4 shrink-0" />
@@ -216,7 +216,7 @@ export function NativeSessionImportReportView({
 
         <div
           data-testid="import-report-count-failed"
-          className="flex items-center justify-between rounded-xl border border-destructive bg-destructive-surface px-3.5 py-2.5 text-destructive-surface-foreground"
+          className="flex items-center justify-between rounded-xl border border-destructive/30 bg-destructive-surface px-3.5 py-2.5 text-destructive-surface-foreground"
         >
           <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <AlertCircle className="size-4 shrink-0" />

@@ -12,7 +12,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppToaster } from "@/components/AppToaster";
 import { DEFAULT_LUCIDE_STROKE_WIDTH } from "@/components/icons";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/Overlays";
 import { ComposerExtensionsButton } from "@/features/extensions";
 import { SettingsSidebar } from "@/features/settings";
 import {

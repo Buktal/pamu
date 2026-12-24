@@ -15,13 +15,16 @@ import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   getExecutionRootFilePreviewSlice,
   useWorkspaceFilePreviewStore,

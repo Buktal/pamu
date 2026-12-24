@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { getThreadUsageSummary } from "@/agent/usage";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
+import { StatusAlert } from "@/components/StatusAlert";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -152,47 +153,46 @@ export function ContextCompactionReminderBanner({
 }: ContextCompactionReminderBannerProps) {
   const { t } = useTranslation();
   return (
-    <div
+    <StatusAlert
+      tone="warning"
       role="status"
+      density="compact"
       data-testid="context-compaction-reminder"
-      className="mx-auto mb-2 flex w-full max-w-6xl flex-wrap items-center justify-between gap-2.5 rounded-xl border border-warning bg-warning-surface px-3.5 py-2 text-xs text-warning-surface-foreground"
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Minimize2 className="size-3.5 shrink-0 text-warning" />
-        <span className="min-w-0 leading-snug">
-          {t("composer.contextCompactReminderMessage", {
-            percent: reminder.percent,
-            used: reminder.usedLabel,
-            max: reminder.maxLabel,
-          })}
-        </span>
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          data-testid="context-compaction-reminder-action"
-          onClick={onCompact}
-          className="gap-1.5 rounded-lg"
-        >
-          {busy ? <Spinner /> : <Minimize2 />}
-          <span>{t("composer.contextCompactReminderAction")}</span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid="context-compaction-reminder-dismiss"
-          aria-label={t("errors.dismiss")}
-          onClick={onDismiss}
-          className="rounded-lg text-warning-surface-foreground hover:bg-surface-hover"
-        >
-          <X className="size-3.5" />
-        </Button>
-      </div>
-    </div>
+      icon={<Minimize2 />}
+      description={t("composer.contextCompactReminderMessage", {
+        percent: reminder.percent,
+        used: reminder.usedLabel,
+        max: reminder.maxLabel,
+      })}
+      action={
+        <>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            data-testid="context-compaction-reminder-action"
+            onClick={onCompact}
+            className="gap-1.5 rounded-lg"
+          >
+            {busy ? <Spinner /> : <Minimize2 />}
+            <span>{t("composer.contextCompactReminderAction")}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            data-testid="context-compaction-reminder-dismiss"
+            aria-label={t("errors.dismiss")}
+            onClick={onDismiss}
+            className="rounded-lg text-warning-surface-foreground hover:bg-surface-hover"
+          >
+            <X className="size-3.5" />
+          </Button>
+        </>
+      }
+      className="mx-auto mb-2 w-full max-w-6xl items-center rounded-xl px-3.5 py-2"
+    />
   );
 }
 

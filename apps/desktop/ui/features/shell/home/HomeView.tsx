@@ -7,10 +7,13 @@
 import { ArrowUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { BrandWatermark } from "@/components/shell-chrome";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { ComposerExtensionsButton } from "@/features/extensions";
 import { ComposerTray } from "@/features/threads/composer";
 import {

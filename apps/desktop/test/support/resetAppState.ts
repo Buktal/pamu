@@ -37,7 +37,7 @@ import { pullRequestStore } from "@/features/workspace/pull-requests";
 import { useWorkspaceCommandStore } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
-import { clearAppQueryClient } from "@/lib/queryClient";
+import { appQueryClient } from "@/lib/queryClient";
 import { appShortcutRegistry } from "@/lib/shortcuts";
 import {
   appToast,
@@ -136,7 +136,7 @@ export function resetAppStateForTests(): void {
   stopShellLifecycleForTests();
   resetTestTransports();
   resetTauriBridge();
-  clearAppQueryClient();
+  appQueryClient.clear();
   resetTerminalStoreForTests();
   resetUpdaterStoreForTesting();
   resetPullRequestStoreForTests();
@@ -165,7 +165,7 @@ export function resetAppStateForTests(): void {
 
   resetStoreState(useDialogStore);
   useDraftStore.getState().reset();
-  useWorkbenchSyncStore.getState().reset();
+  resetStoreState(useWorkbenchSyncStore);
   useWorkspaceTrustStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
   resetStoreState(useExtensionUnreadStore);

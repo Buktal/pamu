@@ -54,49 +54,42 @@ function ForceConfirmationSection({
   const isDirty = dirty?.isDirty === true;
 
   return (
-    <div
+    <StatusAlert
+      tone="destructive"
       data-testid="remove-worktree-dirty-warning"
-      className="flex flex-col gap-2.5 rounded-xl border border-destructive bg-destructive-surface px-3.5 py-3 text-destructive-surface-foreground"
+      icon={<AlertTriangle />}
+      title={t("worktreeManage.confirm.dirtyWarningTitle")}
+      className="rounded-xl px-3.5 py-3"
     >
-      <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
-          <span className="font-medium text-foreground">
-            {t("worktreeManage.confirm.dirtyWarningTitle")}
-          </span>
-          {isDirty && dirty && (
-            <p className="text-xs">
-              {t("worktreeManage.confirm.dirtyWarningCounts", {
-                total: dirty.totalCount,
-                staged: dirty.stagedCount,
-                unstaged: dirty.unstagedCount,
-                untracked: dirty.untrackedCount,
-              })}
-            </p>
-          )}
-          {target.worktree.health === "crash_leftover" && (
-            <p className="text-xs">
-              {t("worktreeManage.confirm.crashLeftoverNotice")}
-            </p>
-          )}
-          {target.locked && target.worktree.health !== "crash_leftover" && (
-            <p className="text-xs">
-              {target.lockReason
-                ? t("worktreeManage.confirm.lockedNotice", {
-                    reason: target.lockReason,
-                  })
-                : t("worktreeManage.confirm.lockedNoticeGeneric")}
-            </p>
-          )}
-          {target.hasSubmodules && (
-            <p className="text-xs">
-              {t("worktreeManage.confirm.submodulesNotice")}
-            </p>
-          )}
-        </div>
+      <div className="flex flex-col gap-1 text-xs">
+        {isDirty && dirty && (
+          <p>
+            {t("worktreeManage.confirm.dirtyWarningCounts", {
+              total: dirty.totalCount,
+              staged: dirty.stagedCount,
+              unstaged: dirty.unstagedCount,
+              untracked: dirty.untrackedCount,
+            })}
+          </p>
+        )}
+        {target.worktree.health === "crash_leftover" && (
+          <p>{t("worktreeManage.confirm.crashLeftoverNotice")}</p>
+        )}
+        {target.locked && target.worktree.health !== "crash_leftover" && (
+          <p>
+            {target.lockReason
+              ? t("worktreeManage.confirm.lockedNotice", {
+                  reason: target.lockReason,
+                })
+              : t("worktreeManage.confirm.lockedNoticeGeneric")}
+          </p>
+        )}
+        {target.hasSubmodules && (
+          <p>{t("worktreeManage.confirm.submodulesNotice")}</p>
+        )}
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-background px-3 py-2 text-foreground">
+      <div className="mt-2 flex items-start gap-2.5 rounded-lg border border-border-subtle bg-background px-3 py-2 text-foreground">
         <AppCheckbox
           id={checkboxId}
           data-testid="remove-worktree-force-checkbox"
@@ -114,7 +107,7 @@ function ForceConfirmationSection({
             : t("worktreeManage.confirm.forceCheckboxProtected")}
         </label>
       </div>
-    </div>
+    </StatusAlert>
   );
 }
 

@@ -18,13 +18,13 @@ import {
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   groupPullRequestChecks,
   resolveCheckStatusMeta,
@@ -86,9 +86,9 @@ function PullRequestCheckRow({
               </span>
             }
           />
-          <TooltipContent side="top">
+          <AppTooltipContent side="top">
             <span className="text-sm">{tooltipText}</span>
-          </TooltipContent>
+          </AppTooltipContent>
         </Tooltip>
         {check.isRequired && (
           <StatusBadge tone="neutral" className="shrink-0">

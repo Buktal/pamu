@@ -173,7 +173,10 @@ beforeEach(async () => {
   });
 
   resetAppStateForTests();
-  useThreadActivityStore.getState().reset();
+  useThreadActivityStore.setState(
+    useThreadActivityStore.getInitialState(),
+    true,
+  );
   threadProjectionStore.setState({ projections: {} });
   mountToastHost();
   await i18n.changeLanguage("en-US");
@@ -185,7 +188,10 @@ afterEach(async () => {
   addToastSpy?.mockRestore();
   addToastSpy = null;
   resetAppStateForTests();
-  useThreadActivityStore.getState().reset();
+  useThreadActivityStore.setState(
+    useThreadActivityStore.getInitialState(),
+    true,
+  );
   threadProjectionStore.setState({ projections: {} });
   await i18n.changeLanguage("zh-CN");
   restoreGlobalDescriptor("document", previousDocumentDescriptor);

@@ -26,12 +26,12 @@ import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { Separator } from "@/components/ui/separator";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@/components/Overlays";
+import { Separator } from "@/components/ui/separator";
 import {
   hasMatchingBranchUpstream,
   isOpenPullRequest,
@@ -169,9 +169,9 @@ function ComposerGitActionRow({
         <TooltipTrigger
           render={<span className="block w-full">{disabledButton}</span>}
         />
-        <TooltipContent side="right">
+        <AppTooltipContent side="right">
           <span className="text-sm">{disabledTooltip}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       </Tooltip>
     );
   }

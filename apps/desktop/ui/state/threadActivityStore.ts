@@ -51,7 +51,6 @@ export interface ThreadActivityStoreState {
   ) => ThreadActivitySnapshotOutcome;
   markThreadViewed: (threadId: string) => void;
   clearThreadActivity: (threadId: string) => void;
-  reset: () => void;
 }
 
 // Resolves the highest-priority live status indicator for a single sidebar thread row.
@@ -294,15 +293,6 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
             threadId,
           ),
         };
-      });
-    },
-
-    reset: () => {
-      set({
-        runningThreadIds: {},
-        pendingApprovalThreadIds: {},
-        unreadOutcomeByThreadId: {},
-        unreadOrder: [],
       });
     },
   }),

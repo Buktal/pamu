@@ -23,13 +23,16 @@ import { previewThreadDelete } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { ScrollFadeViewport } from "@/components/motion";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import {
   ShellSidebarFooter,
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
 import { ThreadDeleteDialog } from "@/components/thread-dialogs";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useProviderInstances } from "@/features/providers";
 import { openNativeSessionImportDialog } from "@/features/providers/session-import";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";

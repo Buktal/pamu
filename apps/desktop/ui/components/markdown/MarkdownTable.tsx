@@ -14,9 +14,10 @@ import {
   AppDialogContent,
   AppDialogTitle,
   AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import {

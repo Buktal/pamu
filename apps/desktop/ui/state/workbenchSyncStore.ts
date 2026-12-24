@@ -99,7 +99,6 @@ export interface WorkbenchSyncStoreState {
     worktreePath?: string | null;
   }) => void;
   setHostUpdateMetadata: (meta: HostUpdateMetadata) => void;
-  reset: () => void;
 }
 
 const INITIAL_HOST_UPDATE_METADATA: HostUpdateMetadata = {
@@ -269,8 +268,5 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>(
           ? state
           : { hostUpdateMetadata: meta },
       ),
-
-    // Resets all coordination signals back to their initial empty state.
-    reset: () => set(INITIAL_WORKBENCH_SYNC_STATE),
   }),
 );

@@ -325,23 +325,13 @@ export function GitPushDefaultBranchGuard({
   const { t } = useTranslation();
 
   return (
-    <div
-      role="alert"
+    <StatusAlert
+      tone="warning"
       data-testid="git-push-default-branch-warning"
-      className="flex flex-col gap-2.5 rounded-xl border border-warning bg-warning-surface p-3.5 text-warning-surface-foreground"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-sm font-medium text-current">
-              {t("git.pushDefaultBranchWarningTitle", { branch: branchName })}
-            </span>
-            <p className="m-0 text-xs text-current">
-              {t("git.pushDefaultBranchWarningDescription")}
-            </p>
-          </div>
-        </div>
+      icon={<AlertTriangle />}
+      title={t("git.pushDefaultBranchWarningTitle", { branch: branchName })}
+      description={t("git.pushDefaultBranchWarningDescription")}
+      action={
         <Button
           type="button"
           variant="outline"
@@ -353,12 +343,13 @@ export function GitPushDefaultBranchGuard({
           <GitBranch />
           <span>{t("git.pushDefaultBranchCreateBranchAction")}</span>
         </Button>
-      </div>
-
+      }
+      className="rounded-xl p-3.5"
+    >
       <label
         htmlFor="git-push-confirm-default-branch"
         className={cn(
-          "flex items-center gap-2 rounded-lg border border-warning bg-card px-3 py-2 text-sm text-foreground",
+          "mt-2 flex items-center gap-2 rounded-lg border border-warning/30 bg-card px-3 py-2 text-sm text-foreground",
           disabled ? "cursor-default opacity-60" : "cursor-pointer",
         )}
       >
@@ -373,7 +364,7 @@ export function GitPushDefaultBranchGuard({
           {t("git.pushDefaultBranchConfirmLabel", { branch: branchName })}
         </span>
       </label>
-    </div>
+    </StatusAlert>
   );
 }
 

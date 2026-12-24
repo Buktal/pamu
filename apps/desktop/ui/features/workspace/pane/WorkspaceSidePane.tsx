@@ -24,10 +24,13 @@ import {
 } from "@/components/ClosableTabs";
 import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { WindowControls } from "@/components/shell-chrome";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import {

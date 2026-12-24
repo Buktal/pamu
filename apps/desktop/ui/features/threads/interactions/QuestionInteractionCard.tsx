@@ -49,7 +49,7 @@ const stepPillVariants = cva(
       state: {
         active: "border-foreground bg-selected font-medium text-foreground",
         answered:
-          "border-success bg-success-surface text-success-surface-foreground",
+          "border-success/30 bg-success-surface text-success-surface-foreground",
         idle: "border-border-subtle bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
       },
     },

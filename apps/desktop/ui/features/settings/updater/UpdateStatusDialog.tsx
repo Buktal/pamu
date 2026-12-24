@@ -236,11 +236,11 @@ function UpdateDialogHeaderSection({
     <DialogHeader>
       <div className="flex items-start gap-3">
         {viewModel.headerTone === "warning" ? (
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-warning bg-warning-surface text-warning">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-warning/30 bg-warning-surface text-warning-surface-foreground">
             <AlertTriangle className="size-4" />
           </div>
         ) : viewModel.headerTone === "info" ? (
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-info bg-info-surface text-info">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-info/30 bg-info-surface text-info-surface-foreground">
             <Spinner className="size-4" />
           </div>
         ) : (

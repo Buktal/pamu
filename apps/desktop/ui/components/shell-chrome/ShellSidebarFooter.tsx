@@ -9,8 +9,11 @@ import { cn } from "cn";
 import { Laptop, Monitor, Moon, Settings, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppTooltipContent } from "@/components/Overlays";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 
 export interface ShellSidebarFooterProps {
   theme: ThemePreference;

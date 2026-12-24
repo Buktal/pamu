@@ -178,7 +178,7 @@ function ExclusiveWorktreeNotices({
               ? "delete-thread-worktree-force-warning"
               : "delete-thread-worktree-dirty-warning"
           }
-          className="flex flex-col gap-1 rounded-lg border border-warning bg-background px-2.5 py-2 text-xs text-foreground"
+          className="flex flex-col gap-1 rounded-lg border border-warning/30 bg-background px-2.5 py-2 text-xs text-foreground"
         >
           {dirty?.isDirty && (
             <p>
@@ -254,7 +254,7 @@ function ExclusiveWorktreeDeleteSection({
       className={cn(
         "flex flex-col gap-2.5 rounded-xl border px-3 py-2.5",
         warnTone
-          ? "border-warning bg-warning-surface text-warning-surface-foreground"
+          ? "border-warning/30 bg-warning-surface text-warning-surface-foreground"
           : "border-border-subtle bg-card text-card-foreground",
       )}
     >

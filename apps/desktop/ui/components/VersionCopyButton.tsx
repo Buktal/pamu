@@ -8,10 +8,10 @@ import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppTooltipContent,
   Tooltip,
-  TooltipContent,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
+} from "@/components/Overlays";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 
 export interface VersionCopyButtonProps {
@@ -64,9 +64,9 @@ export function VersionCopyButton({
           <Copy className="shrink-0 text-muted-foreground" aria-hidden="true" />
         )}
       </TooltipTrigger>
-      <TooltipContent side="bottom">
+      <AppTooltipContent side="bottom">
         <span className="text-sm">{tooltipLabel}</span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }

@@ -578,5 +578,43 @@ describe("check-repo-invariants.ts", () => {
     );
     expect(indexEnum.exitCode).not.toBe(0);
     expect(indexEnum.stderr).toContain("lint/style/noEnum");
+
+    // Feature modules cannot bypass Pamu wrappers to import wrapped @/components/ui/* primitives,
+    // while retaining ../, #test/*, and @tauri-apps/api/* bans.
+    for (const primitive of [
+      "toggle-group",
+      "tooltip",
+      "collapsible",
+      "badge",
+      "label",
+    ]) {
+      const bypass = lintFixture(
+        `apps/desktop/ui/features/threads/bad-${primitive}.tsx`,
+        `import { X } from "@/components/ui/${primitive}";\nexport { X };\n`,
+      );
+      expect(bypass.exitCode).not.toBe(0);
+      expect(bypass.stderr).toContain("lint/style/noRestrictedImports");
+    }
+    const featureParentImport = lintFixture(
+      "apps/desktop/ui/features/threads/bad-parent.ts",
+      'import { x } from "../shared";\nexport { x };\n',
+    );
+    expect(featureParentImport.exitCode).not.toBe(0);
+    expect(featureParentImport.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const featureTestImport = lintFixture(
+      "apps/desktop/ui/features/threads/bad-test.ts",
+      'import { x } from "#test/support/resetAppState";\nexport { x };\n',
+    );
+    expect(featureTestImport.exitCode).not.toBe(0);
+    expect(featureTestImport.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    const componentWrapper = lintFixture(
+      "apps/desktop/ui/components/OverlaysWrapper.tsx",
+      'import { Tooltip } from "@/components/ui/tooltip";\nexport { Tooltip };\n',
+    );
+    expect(componentWrapper.exitCode).toBe(0);
   }, 15_000);
 });

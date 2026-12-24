@@ -167,7 +167,7 @@ afterEach(() => {
   stopShellLifecycleForTests();
   resetTestTransports();
   resetUpdaterStoreForTesting();
-  useWorkbenchSyncStore.getState().reset();
+  useWorkbenchSyncStore.setState(useWorkbenchSyncStore.getInitialState(), true);
   useSettingsStore.setState({
     hostInfo: { version: "0.1.0", platform: "windows", logDir: null },
   });

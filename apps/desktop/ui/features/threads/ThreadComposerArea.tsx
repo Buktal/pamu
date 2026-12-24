@@ -14,6 +14,7 @@ import { AlertTriangle, Archive, FolderGit2, RotateCcw } from "lucide-react";
 import { type ReactNode, type RefObject, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
 import {
   type ComposerCompactionState,
@@ -167,83 +168,81 @@ function ReadOnlyComposerBanner({
 
   if (composerMode === "instance_deleted") {
     return (
-      <div
+      <StatusAlert
+        tone="warning"
         data-testid="deleted-instance-composer-readonly"
-        className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
-      >
-        <div className="flex min-w-0 items-center gap-2 text-sm">
-          <AlertTriangle className="size-4 shrink-0 text-warning" />
-          <span>
-            {t("thread.instanceDeletedComposerNotice", {
-              instance: providerLabel,
-            })}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {onStartRepairSwitch && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="deleted-instance-switch-cta"
-              onClick={onStartRepairSwitch}
-              className="shrink-0"
-            >
-              {t("providerSwitch.switchInstanceRepairCta")}
-            </Button>
-          )}
-          {onOpenProviderSettings && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={onOpenProviderSettings}
-              className="shrink-0"
-            >
-              {t("home.manageProviders")}
-            </Button>
-          )}
-        </div>
-      </div>
+        icon={<AlertTriangle />}
+        description={t("thread.instanceDeletedComposerNotice", {
+          instance: providerLabel,
+        })}
+        action={
+          <>
+            {onStartRepairSwitch && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="deleted-instance-switch-cta"
+                onClick={onStartRepairSwitch}
+                className="shrink-0"
+              >
+                {t("providerSwitch.switchInstanceRepairCta")}
+              </Button>
+            )}
+            {onOpenProviderSettings && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={onOpenProviderSettings}
+                className="shrink-0"
+              >
+                {t("home.manageProviders")}
+              </Button>
+            )}
+          </>
+        }
+        className="mx-auto w-full max-w-6xl items-center rounded-2xl px-4 py-3"
+      />
     );
   }
 
   return (
-    <div
+    <StatusAlert
+      tone="warning"
       data-testid="missing-worktree-composer-readonly"
-      className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-        <FolderGit2 className="size-4 shrink-0 text-warning" />
-        <span>{t("worktreeFlow.missingComposerNotice")}</span>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <ThreadExportMenu
-          thread={thread}
-          label={t("export.exportCurrentSession")}
-          buttonVariant="outline"
-          testId="missing-worktree-composer-export"
-        />
-        {canRebuildWorktree && onRebuildWorktree && (
-          <Button
-            type="button"
-            data-testid="missing-worktree-composer-rebuild"
-            size="sm"
-            variant="outline"
-            disabled={isRebuildingWorktree}
-            onClick={onRebuildWorktree}
-            className="shrink-0 gap-1.5"
-          >
-            {isRebuildingWorktree ? <Spinner /> : <RotateCcw />}
-            <span>
-              {isRebuildingWorktree
-                ? t("worktreeFlow.rebuildingAction")
-                : t("worktreeFlow.rebuildAction")}
-            </span>
-          </Button>
-        )}
-      </div>
-    </div>
+      icon={<FolderGit2 />}
+      description={t("worktreeFlow.missingComposerNotice")}
+      action={
+        <>
+          <ThreadExportMenu
+            thread={thread}
+            label={t("export.exportCurrentSession")}
+            buttonVariant="outline"
+            testId="missing-worktree-composer-export"
+          />
+          {canRebuildWorktree && onRebuildWorktree && (
+            <Button
+              type="button"
+              data-testid="missing-worktree-composer-rebuild"
+              size="sm"
+              variant="outline"
+              disabled={isRebuildingWorktree}
+              onClick={onRebuildWorktree}
+              className="shrink-0 gap-1.5"
+            >
+              {isRebuildingWorktree ? <Spinner /> : <RotateCcw />}
+              <span>
+                {isRebuildingWorktree
+                  ? t("worktreeFlow.rebuildingAction")
+                  : t("worktreeFlow.rebuildAction")}
+              </span>
+            </Button>
+          )}
+        </>
+      }
+      className="mx-auto w-full max-w-6xl items-center rounded-2xl px-4 py-3"
+    />
   );
 }
 

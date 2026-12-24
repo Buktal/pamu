@@ -24,8 +24,15 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { HoverCardContent as UiHoverCardContent } from "@/components/ui/hover-card";
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
-import { TooltipContent as UiTooltipContent } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipProvider,
+  TooltipTrigger,
+  TooltipContent as UiTooltipContent,
+} from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
+
+export { Tooltip, TooltipProvider, TooltipTrigger };
 
 // Registers an active modal scope strictly while mounted inside an open Base UI dialog portal.
 function OverlayModalScope() {

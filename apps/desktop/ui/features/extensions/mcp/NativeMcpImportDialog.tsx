@@ -16,7 +16,7 @@ import { AlertTriangle, Download, KeyRound, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppCheckbox } from "@/components/FormField";
+import { AppCheckbox, FormFieldLabel } from "@/components/FormField";
 import {
   AppDialogContent,
   AppDialogFooter,
@@ -26,7 +26,6 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
 export interface NativeImportConflictContext {
   matchingUserServer: Pick<ExternalMcpServerConfig, "id" | "name"> | null;
@@ -195,12 +194,12 @@ function RedactedSecretInputs({
     <>
       {entries.map((entry) => (
         <div key={entry.name} className="flex flex-col gap-1">
-          <Label
+          <FormFieldLabel
             htmlFor={`${idPrefix}-${entry.name}`}
             className="font-mono text-xs text-foreground"
           >
             {entry.name}
-          </Label>
+          </FormFieldLabel>
           <Input
             id={`${idPrefix}-${entry.name}`}
             type="password"
@@ -376,9 +375,12 @@ export function NativeMcpImportDialogBody({
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
-            <Label htmlFor="native-mcp-import-name" className="text-sm">
+            <FormFieldLabel
+              htmlFor="native-mcp-import-name"
+              className="text-sm"
+            >
               {t("extensions.mcp.importDialog.targetNameLabel")}
-            </Label>
+            </FormFieldLabel>
             <div className="inline-flex items-center gap-2">
               <span className="text-xs text-muted-foreground">
                 {t("extensions.mcp.form.enabledLabel")}
@@ -443,14 +445,14 @@ export function NativeMcpImportDialogBody({
                   setOverwriteExisting(Boolean(checked))
                 }
               />
-              <Label
+              <FormFieldLabel
                 htmlFor="native-import-overwrite-checkbox"
                 className="cursor-pointer text-xs font-medium text-warning-surface-foreground"
               >
                 {t("extensions.mcp.importDialog.overwriteCheckboxLabel", {
                   name: conflict.matchingUserServer.name,
                 })}
-              </Label>
+              </FormFieldLabel>
             </div>
           </StatusAlert>
         )}

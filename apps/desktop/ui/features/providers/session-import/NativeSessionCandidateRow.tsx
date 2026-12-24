@@ -17,6 +17,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppCheckbox } from "@/components/FormField";
+import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { truncatePathMiddle } from "@/lib/executionRoot";
@@ -57,39 +58,40 @@ function CandidateExternalLockBanner({
   const { t } = useTranslation();
 
   return (
-    <div
+    <StatusAlert
+      tone="warning"
+      density="compact"
       data-testid={`native-session-lock-warning-${candidate.nativeSession}`}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning bg-warning-surface px-3 py-2 text-xs text-warning-surface-foreground"
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <AlertTriangle className="size-3.5 shrink-0" />
-        <span>
-          {lockPid !== null
-            ? t("sessionImport.externalLockWarning", { pid: lockPid })
-            : t("sessionImport.externalLockWarningUnknownPid")}
-        </span>
-      </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="xs"
-        disabled={importing}
-        data-testid={`native-session-import-copy-${candidate.nativeSession}`}
-        onClick={() => onImportAsCopy(candidate)}
-        className="shrink-0 gap-1 border-warning bg-card text-foreground"
-      >
-        {importingCopy ? (
-          <Spinner className="size-3" />
-        ) : (
-          <CopyPlus className="size-3" />
-        )}
-        <span>
-          {importingCopy
-            ? t("sessionImport.importingCopyAction")
-            : t("sessionImport.importAsCopyAction")}
-        </span>
-      </Button>
-    </div>
+      icon={<AlertTriangle />}
+      description={
+        lockPid !== null
+          ? t("sessionImport.externalLockWarning", { pid: lockPid })
+          : t("sessionImport.externalLockWarningUnknownPid")
+      }
+      action={
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={importing}
+          data-testid={`native-session-import-copy-${candidate.nativeSession}`}
+          onClick={() => onImportAsCopy(candidate)}
+          className="shrink-0 gap-1 border-warning/30 bg-card text-foreground"
+        >
+          {importingCopy ? (
+            <Spinner className="size-3" />
+          ) : (
+            <CopyPlus className="size-3" />
+          )}
+          <span>
+            {importingCopy
+              ? t("sessionImport.importingCopyAction")
+              : t("sessionImport.importAsCopyAction")}
+          </span>
+        </Button>
+      }
+      className="items-center px-3 py-2"
+    />
   );
 }
 
@@ -163,7 +165,7 @@ export function NativeSessionCandidateRow({
                   candidate.existingThreadId &&
                   onJumpExisting(candidate.existingThreadId)
                 }
-                className="shrink-0 gap-1 border-success bg-success-surface text-success-surface-foreground hover:bg-success-surface"
+                className="shrink-0 gap-1 border-success/30 bg-success-surface text-success-surface-foreground hover:bg-success-surface"
               >
                 <span>
                   {candidate.existingThreadArchived

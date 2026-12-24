@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import {
@@ -103,7 +104,7 @@ function AttachmentCard({
       className={cn(
         "group relative flex h-12 max-w-56 shrink-0 items-center gap-2 rounded-lg border px-2.5 pr-7 transition-colors",
         isFailed
-          ? "border-destructive bg-destructive-surface text-destructive-surface-foreground"
+          ? "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground"
           : "border-border-subtle bg-surface text-foreground",
       )}
     >
@@ -111,7 +112,7 @@ function AttachmentCard({
         {isPending ? (
           <Spinner className="size-3.5 text-foreground" />
         ) : isFailed ? (
-          <AlertCircle className="size-3.5 text-destructive" />
+          <AlertCircle className="size-3.5 text-destructive-surface-foreground" />
         ) : item.mimeType === "text/plain" ||
           item.mimeType === "text/markdown" ||
           item.mimeType === "application/pdf" ? (
@@ -204,23 +205,23 @@ export function AttachmentStrip({
       )}
 
       {scopeError && (
-        <div
+        <StatusAlert
+          tone="destructive"
+          density="compact"
           data-testid="attachment-limit-error"
-          className="flex items-start justify-between gap-2 rounded-lg border border-destructive bg-destructive-surface px-2.5 py-1.5 text-xs text-destructive-surface-foreground"
-        >
-          <div className="flex min-w-0 items-center gap-1.5">
-            <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
-            <span className="min-w-0 break-words">{t(scopeError)}</span>
-          </div>
-          <Pressable
-            type="button"
-            aria-label={t("errors.dismiss")}
-            onClick={onDismissError}
-            className="shrink-0 rounded-sm p-0.5 text-destructive-surface-foreground hover:bg-surface-hover"
-          >
-            <X className="size-3" />
-          </Pressable>
-        </div>
+          icon={<AlertTriangle />}
+          description={t(scopeError)}
+          action={
+            <Pressable
+              type="button"
+              aria-label={t("errors.dismiss")}
+              onClick={onDismissError}
+              className="shrink-0 rounded-sm p-0.5 text-destructive-surface-foreground hover:bg-surface-hover"
+            >
+              <X className="size-3" />
+            </Pressable>
+          }
+        />
       )}
 
       {providerWarnings.map((warning) => {
@@ -244,14 +245,15 @@ export function AttachmentStrip({
                   });
 
         return (
-          <div
+          <StatusAlert
             key={warning.kind}
+            tone="warning"
+            role="status"
+            density="compact"
             data-testid={`attachment-provider-warning-${warning.kind}`}
-            className="flex items-start gap-1.5 rounded-lg bg-warning-surface px-2.5 py-1.5 text-xs text-warning-surface-foreground"
-          >
-            <Info className="mt-0.5 size-3.5 shrink-0 text-warning" />
-            <span className="min-w-0 break-words">{message}</span>
-          </div>
+            icon={<Info />}
+            description={message}
+          />
         );
       })}
     </div>

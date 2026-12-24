@@ -11,6 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 export interface SegmentedControlOption<T extends string> {
   value: T;
   label: React.ReactNode;
+  ariaLabel?: string;
   icon?: React.ReactNode;
   badge?: React.ReactNode;
   disabled?: boolean;
@@ -68,6 +69,7 @@ export function SegmentedControl<T extends string>({
           key={option.value}
           value={option.value}
           disabled={option.disabled}
+          aria-label={option.ariaLabel}
           data-testid={option.testId}
           className={cn(
             isPill

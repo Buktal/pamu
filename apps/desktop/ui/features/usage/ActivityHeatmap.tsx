@@ -6,8 +6,11 @@ import type { UsageHeatmapDay } from "@pamu/contracts";
 import { cn } from "cn";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { AppTooltipContent } from "@/components/Overlays";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { formatCompactTokens, formatUsageUsd } from "@/lib/usageFormat";
 import {
   buildHeatmapGrid,

@@ -10,6 +10,9 @@ import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import {
   DropdownMenu,
@@ -17,11 +20,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useThreadExport } from "./useThreadExport";
 
 interface ThreadExportMenuProps {
@@ -71,9 +69,9 @@ export function ThreadExportMenu({
         >
           {busy ? <Spinner /> : <Download />}
         </TooltipTrigger>
-        <TooltipContent side="bottom">
+        <AppTooltipContent side="bottom">
           <span className="text-sm">{triggerLabel}</span>
-        </TooltipContent>
+        </AppTooltipContent>
       </Tooltip>
     ) : (
       <DropdownMenuTrigger

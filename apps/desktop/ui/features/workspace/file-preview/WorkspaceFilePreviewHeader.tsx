@@ -17,10 +17,13 @@ import { Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { FileTreeToggleButton } from "@/features/workspace/file-tree/FileTreeToggleButton";
 import type { PreviewViewMode } from "./filePreviewModel";
 

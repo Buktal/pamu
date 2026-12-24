@@ -24,13 +24,13 @@ import {
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import {
   Collapsible,
-  CollapsibleContent,
   CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+  SmoothCollapsibleContent,
+} from "@/components/motion";
+import { StatusAlert } from "@/components/StatusAlert";
+import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
@@ -238,11 +238,11 @@ export function ApprovalInteractionCard({
                       : t("thread.approvalDetailsShow")}
                   </span>
                 </CollapsibleTrigger>
-                <CollapsibleContent>
+                <SmoothCollapsibleContent>
                   <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-xs text-muted-foreground">
                     {summary.rawDetail}
                   </pre>
-                </CollapsibleContent>
+                </SmoothCollapsibleContent>
               </Collapsible>
             )}
           </div>

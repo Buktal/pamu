@@ -23,11 +23,14 @@ import {
   PanelRightCollapsedIcon,
   PanelRightExpandedIcon,
 } from "@/components/icons";
-import { AppTooltipContent } from "@/components/Overlays";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { StatusBadge } from "@/components/StatusBadge";
 import { BrandBadge, WindowControls } from "@/components/shell-chrome";
-import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
-import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { UpdateStatusButton } from "@/features/settings/updater";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { TitleBarWorkspaceBadge } from "@/features/workspace/worktree-creation";
@@ -230,12 +233,9 @@ export function TitleBar({
               {threadChrome.title}
             </h1>
             {threadChrome.isArchived && (
-              <Badge
-                variant="secondary"
-                className="h-5 shrink-0 rounded-md px-1.5 text-xs font-normal text-muted-foreground"
-              >
+              <StatusBadge tone="neutral" className="h-5 shrink-0 font-normal">
                 {t("archive.archivedBadge")}
-              </Badge>
+              </StatusBadge>
             )}
             {threadChrome.isRecovering && (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-info-surface-foreground">

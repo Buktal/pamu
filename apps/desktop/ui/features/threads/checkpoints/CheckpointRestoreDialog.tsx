@@ -13,7 +13,6 @@ import type {
   CheckpointRestorePreviewFile,
   CheckpointRestoreScope,
 } from "@pamu/contracts";
-import { cn } from "cn";
 import { AlertCircle, AlertTriangle, RefreshCw, Undo2 } from "lucide-react";
 import { useEffect, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,10 +25,10 @@ import {
   AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   RestoreFileGroupSection,
   RestorePreviewFileRow,
@@ -110,39 +109,25 @@ function RestoreDialogHeader({
             <span className="text-xs font-medium text-muted-foreground">
               {t("checkpoints.restoreScopeLabel")}
             </span>
-            <ToggleGroup
-              data-testid="checkpoint-restore-scope-toggle"
-              value={[scope]}
-              onValueChange={(next) => {
-                const chosen = next[0];
-                if (chosen === "turn" || chosen === "cumulative") {
-                  onScopeChange(chosen);
-                }
-              }}
-              spacing={0}
-              className="rounded-lg border border-border-subtle bg-surface p-0.5"
-            >
-              <ToggleGroupItem
-                value="turn"
-                disabled={submitting}
-                className={cn(
-                  "h-6 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground",
-                  scope === "turn" && "bg-selected text-foreground",
-                )}
-              >
-                {t("checkpoints.restoreScopeTurn")}
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="cumulative"
-                disabled={submitting}
-                className={cn(
-                  "h-6 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground",
-                  scope === "cumulative" && "bg-selected text-foreground",
-                )}
-              >
-                {t("checkpoints.restoreScopeCumulative")}
-              </ToggleGroupItem>
-            </ToggleGroup>
+            <SegmentedControl
+              value={scope}
+              onValueChange={onScopeChange}
+              size="xs"
+              testId="checkpoint-restore-scope-toggle"
+              ariaLabel={t("checkpoints.restoreScopeLabel")}
+              options={[
+                {
+                  value: "turn",
+                  label: t("checkpoints.restoreScopeTurn"),
+                  disabled: submitting,
+                },
+                {
+                  value: "cumulative",
+                  label: t("checkpoints.restoreScopeCumulative"),
+                  disabled: submitting,
+                },
+              ]}
+            />
           </div>
           {scope === "cumulative" && includedTurnCount > 1 && (
             <span className="text-xs text-muted-foreground">
@@ -177,7 +162,7 @@ function RestoreOverwriteConfirmGate({
     <label
       htmlFor={checkboxId}
       data-testid="checkpoint-restore-overwrite-gate"
-      className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-warning bg-warning-surface px-3 py-2.5 text-sm text-warning-surface-foreground"
+      className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-warning/30 bg-warning-surface px-3 py-2.5 text-sm text-warning-surface-foreground"
     >
       <AppCheckbox
         id={checkboxId}
