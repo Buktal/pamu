@@ -220,8 +220,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
 
     expect(html).toContain('data-testid="mcp-scope-selector"');
     expect(html).toContain("pamu-demo");
-    expect(html).toContain('data-testid="pi-mcp-unsupported-notice"');
-    expect(html).toContain("Pi 1.0");
+    expect(html).not.toContain('data-testid="pi-mcp-unsupported-notice"');
     expect(html).toContain('data-testid="mcp-worktree-shared-banner"');
     expect(html).toContain('data-testid="mcp-native-config-notices"');
     expect(html).toContain(".gemini/settings.json");
@@ -273,10 +272,74 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     );
 
     expect(html).toContain('data-testid="extensions-provider-selector"');
+    expect(html).not.toContain('data-testid="pi-mcp-unsupported-notice"');
     expect(html).toContain('data-testid="mcp-tool-count-user-gh"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('data-testid="mcp-tools-list-user-gh"');
     expect(html).toContain("4");
+  });
+
+  test("shows Pi 1.0 MCP unsupported notice only when a Pi provider instance is selected", () => {
+    const builtins = Object.values(createDefaultBuiltinInstances());
+    const piBuiltin = builtins.find((inst) => inst.providerKind === "pi");
+    if (!piBuiltin) {
+      throw new Error("Expected builtin Pi provider instance");
+    }
+
+    const builtinPiHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        providerInstances: builtins,
+        selectedProviderInstanceId: piBuiltin.id,
+        defaultProviderInstanceId: "claude",
+        onSelectProviderInstance: NOOP,
+        snapshot: SAMPLE_SNAPSHOT,
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
+    );
+    expect(builtinPiHtml).toContain('data-testid="pi-mcp-unsupported-notice"');
+    expect(builtinPiHtml).toContain("Pi 1.0");
+
+    const customPi = {
+      ...piBuiltin,
+      id: "custom-pi-team",
+      displayName: "Team Pi",
+    };
+    const customPiHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        providerInstances: [...builtins, customPi],
+        selectedProviderInstanceId: customPi.id,
+        defaultProviderInstanceId: "claude",
+        onSelectProviderInstance: NOOP,
+        snapshot: SAMPLE_SNAPSHOT,
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
+    );
+    expect(customPiHtml).toContain('data-testid="pi-mcp-unsupported-notice"');
+    expect(customPiHtml).toContain("Pi 1.0");
   });
 
   test("renders expandable MCP tools list with tool names, descriptions, and empty notice", async () => {
@@ -715,9 +778,87 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onCancel: NOOP,
       }),
     );
-    expect(enDialogHtml).toContain("Import Native External MCP");
-    expect(enDialogHtml).toContain(
-      "Plaintext credentials detected and redacted",
+    expect(enDialogHtml).toContain("Import MCP server");
+    expect(enDialogHtml).toContain("Keys in the original file were cleared");
+  });
+
+  test("keeps header Add button outline and omits empty MCP groups when another group has servers", () => {
+    const nativeOnlySnapshot: WorkspaceExtensionsSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      mcpServers: SAMPLE_SNAPSHOT.mcpServers.filter(
+        (srv) => srv.source === "provider_native",
+      ),
+    };
+    const html = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        snapshot: nativeOnlySnapshot,
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
     );
+
+    const addBtnTag =
+      html.match(/<button[^>]*data-testid="mcp-add-server-btn"[^>]*>/)?.[0] ??
+      "";
+    expect(addBtnTag).toContain('data-variant="outline"');
+    expect(html).toContain('data-testid="mcp-native-section"');
+    expect(html).not.toContain('data-testid="mcp-user-section"');
+    expect(html).not.toContain('data-testid="mcp-workspace-section"');
+  });
+
+  test("gates ExternalMcpFormDialogBody primary submit on validity and renders flush AppDialogFooter", () => {
+    const emptyCreateHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "create",
+          initialDraft: createEmptyExternalMcpDraft(),
+          onSubmitCreate: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(emptyCreateHtml).toContain('data-slot="dialog-footer"');
+    const disabledSubmitTag =
+      emptyCreateHtml.match(
+        /<button[^>]*data-testid="mcp-form-submit"[^>]*>/,
+      )?.[0] ?? "";
+    expect(disabledSubmitTag).toContain('data-variant="outline"');
+    expect(disabledSubmitTag).toContain('disabled=""');
+
+    const validCreateHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "create",
+          initialDraft: {
+            ...createEmptyExternalMcpDraft(),
+            name: "github",
+            command: "npx",
+          },
+          onSubmitCreate: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    const readySubmitTag =
+      validCreateHtml.match(
+        /<button[^>]*data-testid="mcp-form-submit"[^>]*>/,
+      )?.[0] ?? "";
+    expect(readySubmitTag).toContain('data-variant="default"');
+    expect(readySubmitTag).not.toContain('disabled=""');
   });
 });

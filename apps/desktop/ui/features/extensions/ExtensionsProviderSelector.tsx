@@ -54,10 +54,10 @@ export function ExtensionsProviderSelector({
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="lg"
             aria-label={t("extensions.providerSelectorLabel")}
             data-testid="extensions-provider-selector"
-            className="h-8 gap-2 bg-surface px-3 font-normal"
+            className="gap-2 font-normal"
           />
         }
       >

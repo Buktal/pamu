@@ -1,6 +1,6 @@
 /**
- * Settings -> Extensions -> Rules & Skills read-only view.
- * Shows scope switcher (User Global / registered workspaces), collapsible discovery diagnostics,
+ * Settings -> Extensions -> Rules & Skills view.
+ * Shows the scope switcher (global / registered workspaces), a flat discovery diagnostics alert,
  * project rules with provider effectiveness badges, skills with workspace-over-user shadowing,
  * and one-click opening of original workspace files with an external application.
  */
@@ -13,46 +13,21 @@ import type {
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ExternalLink,
-  FileText,
-  Folder,
-  Globe,
-  RefreshCw,
-  Search,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, ExternalLink, FileText, Sparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setWorkspaceExtensionOverride } from "@/agent/extensions";
 import { openInExternalEditor } from "@/agent/shell";
 import { Button, Pressable } from "@/components/Button";
-import {
-  AppInputGroup,
-  AppInputGroupInput,
-  InputGroupAddon,
-} from "@/components/FormField";
-import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
-import {
-  AppDropdownMenuContent,
-  AppDropdownMenuItem,
-} from "@/components/Overlays";
+import { EmptyState } from "@/components/EmptyState";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
+import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Collapsible } from "@/components/ui/collapsible";
-import {
-  DropdownMenu,
-  DropdownMenuGroup,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { toggleDisabledUserSkillList } from "@/lib/skillUtils";
 import { appToast, useSettingsStore } from "@/state";
-import { ExtensionsProviderSelector } from "./ExtensionsProviderSelector";
+import { ExtensionsToolbar } from "./ExtensionsToolbar";
 import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
 import { useExtensionsScope } from "./useWorkspaceExtensions";
 
@@ -91,59 +66,42 @@ export async function openWorkspaceExtensionFile(
   }
 }
 
-// Collapsible amber banner surfacing isolated rule/skill read or Frontmatter parse diagnostics.
-function DiagnosticsCollapsibleBanner({
+// Flat warning alert listing isolated rule/skill read or Frontmatter parse diagnostics.
+function DiagnosticsAlert({
   diagnostics,
 }: {
   diagnostics: readonly ExtensionDiscoveryDiagnostic[];
 }) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
   const counts = summarizeDiagnostics(diagnostics);
   if (counts.total === 0) return null;
 
   return (
-    <div
+    <StatusAlert
+      tone="warning"
+      density="compact"
       data-testid="extensions-diagnostics-banner"
-      className="rounded-xl border border-warning/40 bg-warning-surface text-foreground"
-    >
-      <Pressable
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        className="flex w-full cursor-pointer items-center gap-2 px-4 py-2.5 text-left text-sm font-medium"
-      >
-        {expanded ? (
-          <ChevronDown className="size-3.5 shrink-0 text-warning" />
-        ) : (
-          <ChevronRight className="size-3.5 shrink-0 text-warning" />
-        )}
-        <AlertTriangle className="size-4 shrink-0 text-warning" />
-        <span>
-          {t("extensions.diagnosticsBanner", {
-            errors: counts.errors,
-            warnings: counts.warnings,
-          })}
-        </span>
-      </Pressable>
-      <Collapsible open={expanded}>
-        <SmoothCollapsibleContent>
-          <ul className="flex flex-col gap-1.5 border-t border-warning/20 px-4 py-3 text-sm">
-            {diagnostics.map((item, index) => (
-              <li
-                key={`${item.code}-${item.path ?? index}`}
-                className="flex flex-wrap items-baseline gap-2"
-              >
-                <span className="font-mono font-medium">
-                  {item.path ?? item.code}
-                </span>
-                <span className="text-muted-foreground">{item.message}</span>
-              </li>
-            ))}
-          </ul>
-        </SmoothCollapsibleContent>
-      </Collapsible>
-    </div>
+      icon={<AlertTriangle />}
+      title={t("extensions.diagnosticsBanner", {
+        errors: counts.errors,
+        warnings: counts.warnings,
+      })}
+      description={
+        <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
+          {diagnostics.map((item, index) => (
+            <li
+              key={`${item.code}-${item.path ?? index}`}
+              className="flex flex-wrap items-baseline gap-2"
+            >
+              <span className="font-mono font-medium">
+                {item.path ?? item.code}
+              </span>
+              <span className="text-muted-foreground">{item.message}</span>
+            </li>
+          ))}
+        </ul>
+      }
+    />
   );
 }
 
@@ -290,13 +248,13 @@ function SkillRow({
   return (
     <div
       data-testid={`skill-row-${skill.id}`}
-      className="flex w-full items-center gap-3 px-4 py-3 transition-colors hover:bg-hover"
+      className="flex w-full items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
+        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground">
           <Sparkles className="size-4" />
         </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={cn(
@@ -328,11 +286,11 @@ function SkillRow({
             )}
           </div>
           {skill.description && (
-            <p className="line-clamp-2 text-sm text-muted-foreground">
+            <p className="line-clamp-1 text-sm text-muted-foreground">
               {skill.description}
             </p>
           )}
-          <span className="truncate font-mono text-sm text-subtle-foreground">
+          <span className="truncate font-mono text-xs text-subtle-foreground">
             {skill.displayPath ?? skill.sourceLabel}
           </span>
         </div>
@@ -405,7 +363,7 @@ export function RulesAndSkillsSectionBody({
 }: RulesAndSkillsSectionBodyProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
-  const activeWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId);
+  const [activeTab, setActiveTab] = useState<"all" | "rules" | "skills">("all");
   const disabledUserSkillSet = useMemo(
     () => new Set(disabledUserSkills),
     [disabledUserSkills],
@@ -415,6 +373,14 @@ export function RulesAndSkillsSectionBody({
     () => filterRulesAndSkills(snapshot.rules, snapshot.skills, searchQuery),
     [searchQuery, snapshot.rules, snapshot.skills],
   );
+  const showRules = activeTab !== "skills" && filtered.rules.length > 0;
+  const showSkills = activeTab !== "rules" && filtered.skills.length > 0;
+  const emptyTitle =
+    activeTab === "rules"
+      ? t("extensions.rulesEmpty")
+      : activeTab === "skills"
+        ? t("extensions.skillsEmpty")
+        : t("extensions.rulesAndSkillsEmpty");
 
   return (
     <div className="flex flex-col gap-5">
@@ -423,185 +389,120 @@ export function RulesAndSkillsSectionBody({
         description={t("extensions.rulesAndSkillsDescription")}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t("extensions.scopeSelectorLabel")}
-                  data-testid="extensions-scope-selector"
-                  className="h-8 gap-2 bg-surface px-3 font-normal"
-                />
-              }
-            >
-              {activeWorkspace ? (
-                <Folder className="size-3.5 text-muted-foreground" />
-              ) : (
-                <Globe className="size-3.5 text-muted-foreground" />
-              )}
-              <span className="max-w-44 truncate">
-                {activeWorkspace
-                  ? activeWorkspace.name
-                  : t("extensions.scopeUserGlobal")}
-              </span>
-              <ChevronDown className="size-3.5 text-subtle-foreground" />
-            </DropdownMenuTrigger>
-            <AppDropdownMenuContent
-              align="start"
-              side="bottom"
-              sideOffset={6}
-              className="w-56 rounded-lg p-1.5"
-            >
-              <DropdownMenuGroup>
-                <AppDropdownMenuItem
-                  onClick={() => onSelectWorkspace(null)}
-                  className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Globe className="size-3.5 text-muted-foreground" />
-                    <span>{t("extensions.scopeUserGlobal")}</span>
-                  </span>
-                  {selectedWorkspaceId === null && (
-                    <Check className="size-3.5 shrink-0 text-foreground" />
-                  )}
-                </AppDropdownMenuItem>
-                {workspaces.map((ws) => (
-                  <AppDropdownMenuItem
-                    key={ws.id}
-                    onClick={() => onSelectWorkspace(ws.id)}
-                    className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
-                  >
-                    <span className="inline-flex min-w-0 items-center gap-2">
-                      <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{ws.name}</span>
-                    </span>
-                    {selectedWorkspaceId === ws.id && (
-                      <Check className="size-3.5 shrink-0 text-foreground" />
-                    )}
-                  </AppDropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
-            </AppDropdownMenuContent>
-          </DropdownMenu>
-
-          <ExtensionsProviderSelector
-            instances={providerInstances}
-            selectedInstanceId={selectedProviderInstanceId}
-            defaultInstanceId={defaultProviderInstanceId}
-            onSelectInstance={onSelectProviderInstance}
+      <ExtensionsToolbar
+        workspaces={workspaces}
+        selectedWorkspaceId={selectedWorkspaceId}
+        onSelectWorkspace={onSelectWorkspace}
+        scopeTestId="extensions-scope-selector"
+        providerInstances={providerInstances}
+        selectedProviderInstanceId={selectedProviderInstanceId}
+        defaultProviderInstanceId={defaultProviderInstanceId}
+        onSelectProviderInstance={onSelectProviderInstance}
+        filterSlot={
+          <SegmentedControl<"all" | "rules" | "skills">
+            value={activeTab}
+            onValueChange={setActiveTab}
+            ariaLabel={t("extensions.filterTabAriaLabel")}
+            size="sm"
+            options={[
+              {
+                value: "all",
+                label: t("extensions.filterTabAll"),
+                testId: "extensions-filter-tab-all",
+              },
+              {
+                value: "rules",
+                label: `${t("extensions.rulesSectionTitle")} (${filtered.rules.length})`,
+                testId: "extensions-filter-tab-rules",
+              },
+              {
+                value: "skills",
+                label: `${t("extensions.skillsSectionTitle")} (${filtered.skills.length})`,
+                testId: "extensions-filter-tab-skills",
+              },
+            ]}
           />
+        }
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        searchPlaceholder={t("extensions.searchPlaceholder")}
+        searchAriaLabel={t("extensions.searchLabel")}
+        isFetching={isFetching}
+        onRefresh={onRefresh}
+      />
 
-          <span className="text-sm text-muted-foreground">
-            {t("extensions.summaryCounts", {
-              rules: snapshot.rules.length,
-              skills: snapshot.skills.length,
-            })}
-          </span>
-        </div>
+      <DiagnosticsAlert diagnostics={snapshot.diagnostics} />
 
-        <div className="flex items-center gap-2">
-          <AppInputGroup className="h-9 w-64 rounded-xl border-input-border bg-input">
-            <InputGroupAddon align="inline-start">
-              <Search className="size-4 text-subtle-foreground" />
-            </InputGroupAddon>
-            <AppInputGroupInput
-              type="text"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={t("extensions.searchPlaceholder")}
-              aria-label={t("extensions.searchLabel")}
-            />
-          </AppInputGroup>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-sm"
-            aria-label={t("extensions.refresh")}
-            disabled={isFetching}
-            onClick={onRefresh}
-          >
-            <RefreshCw
-              className={cn("size-3.5", isFetching && "animate-spin")}
-            />
-          </Button>
-        </div>
-      </div>
-
-      <DiagnosticsCollapsibleBanner diagnostics={snapshot.diagnostics} />
-
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
-            <span>{t("extensions.rulesSectionTitle")}</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {filtered.rules.length}
-            </span>
-          </h2>
-          {snapshot.rulesTruncated && (
-            <span className="text-sm text-warning-surface-foreground">
-              {t("extensions.rulesTruncatedHint")}
-            </span>
+      {!showRules && !showSkills ? (
+        <EmptyState
+          data-testid="extensions-rules-skills-empty"
+          title={emptyTitle}
+        />
+      ) : (
+        <>
+          {showRules && (
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+                  <span>{t("extensions.rulesSectionTitle")}</span>
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {filtered.rules.length}
+                  </span>
+                </h2>
+                {snapshot.rulesTruncated && (
+                  <span className="text-sm text-warning-surface-foreground">
+                    {t("extensions.rulesTruncatedHint")}
+                  </span>
+                )}
+              </div>
+              <div className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface">
+                {filtered.rules.map((rule) => (
+                  <ProjectRuleRow
+                    key={rule.id}
+                    rule={rule}
+                    onOpenFile={onOpenFile}
+                  />
+                ))}
+              </div>
+            </section>
           )}
-        </div>
-        <div className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface">
-          {filtered.rules.length === 0 ? (
-            <p className="px-4 py-5 text-sm text-muted-foreground">
-              {t("extensions.rulesEmpty")}
-            </p>
-          ) : (
-            filtered.rules.map((rule) => (
-              <ProjectRuleRow
-                key={rule.id}
-                rule={rule}
-                onOpenFile={onOpenFile}
-              />
-            ))
-          )}
-        </div>
-      </section>
 
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
-            <span>{t("extensions.skillsSectionTitle")}</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {filtered.skills.length}
-            </span>
-          </h2>
-          {snapshot.skillsTruncated && (
-            <span className="text-sm text-warning-surface-foreground">
-              {t("extensions.skillsTruncatedHint")}
-            </span>
+          {showSkills && (
+            <section className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+                  <span>{t("extensions.skillsSectionTitle")}</span>
+                  <span className="text-sm font-normal text-muted-foreground">
+                    {filtered.skills.length}
+                  </span>
+                </h2>
+                {snapshot.skillsTruncated && (
+                  <span className="text-sm text-warning-surface-foreground">
+                    {t("extensions.skillsTruncatedHint")}
+                  </span>
+                )}
+              </div>
+              <div className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface">
+                {filtered.skills.map((skill) => (
+                  <SkillRow
+                    key={skill.id}
+                    skill={skill}
+                    disabled={
+                      skill.scope === "workspace"
+                        ? skill.disabledInWorkspace
+                        : skill.scope === "user_global" &&
+                          disabledUserSkillSet.has(skill.name)
+                    }
+                    onToggleUserSkill={onToggleUserSkill}
+                    onToggleWorkspaceSkill={onToggleWorkspaceSkill}
+                    onOpenFile={onOpenFile}
+                  />
+                ))}
+              </div>
+            </section>
           )}
-        </div>
-        <div className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface">
-          {filtered.skills.length === 0 ? (
-            <p className="px-4 py-5 text-sm text-muted-foreground">
-              {t("extensions.skillsEmpty")}
-            </p>
-          ) : (
-            filtered.skills.map((skill) => (
-              <SkillRow
-                key={skill.id}
-                skill={skill}
-                disabled={
-                  skill.scope === "workspace"
-                    ? skill.disabledInWorkspace
-                    : skill.scope === "user_global" &&
-                      disabledUserSkillSet.has(skill.name)
-                }
-                onToggleUserSkill={onToggleUserSkill}
-                onToggleWorkspaceSkill={onToggleWorkspaceSkill}
-                onOpenFile={onOpenFile}
-              />
-            ))
-          )}
-        </div>
-      </section>
+        </>
+      )}
     </div>
   );
 }

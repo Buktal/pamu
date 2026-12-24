@@ -9,41 +9,21 @@ import type {
   Workspace,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
-import { cn } from "cn";
 import {
   AlertTriangle,
-  Check,
-  ChevronDown,
-  Folder,
   GitBranch,
-  Globe,
   Info,
   Plus,
-  RefreshCw,
-  Search,
   ShieldAlert,
   ShieldOff,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import {
-  AppInputGroup,
-  AppInputGroupInput,
-  InputGroupAddon,
-} from "@/components/FormField";
-import {
-  AppDropdownMenuContent,
-  AppDropdownMenuItem,
-} from "@/components/Overlays";
+import { EmptyState } from "@/components/EmptyState";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
-import {
-  DropdownMenu,
-  DropdownMenuGroup,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { ExtensionsProviderSelector } from "@/features/extensions/ExtensionsProviderSelector";
+import { ExtensionsToolbar } from "@/features/extensions/ExtensionsToolbar";
 import { ExternalMcpRow } from "./ExternalMcpRow";
 import { groupMcpServers } from "./mcpHelpers";
 
@@ -74,142 +54,8 @@ export interface ExternalMcpSectionBodyProps {
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
-interface ExternalMcpToolbarProps {
-  workspaces: readonly Workspace[];
-  selectedWorkspaceId: string | null;
-  onSelectWorkspace: (workspaceId: string | null) => void;
-  providerInstances?: readonly ProviderInstanceConfig[];
-  selectedProviderInstanceId?: string;
-  defaultProviderInstanceId: string | null;
-  onSelectProviderInstance?: (instanceId: string) => void;
-  searchQuery: string;
-  onSearchQueryChange: (value: string) => void;
-  isFetching: boolean;
-  onRefresh: () => void;
-}
-
-// Renders the workspace scope dropdown, provider instance selector, search input, and refresh control.
-function ExternalMcpToolbar({
-  workspaces,
-  selectedWorkspaceId,
-  onSelectWorkspace,
-  providerInstances,
-  selectedProviderInstanceId,
-  defaultProviderInstanceId,
-  onSelectProviderInstance,
-  searchQuery,
-  onSearchQueryChange,
-  isFetching,
-  onRefresh,
-}: ExternalMcpToolbarProps) {
-  const { t } = useTranslation();
-  const activeWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId);
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-label={t("extensions.scopeSelectorLabel")}
-                data-testid="mcp-scope-selector"
-                className="h-8 gap-2 bg-surface px-3 font-normal"
-              />
-            }
-          >
-            {activeWorkspace ? (
-              <Folder className="size-3.5 text-muted-foreground" />
-            ) : (
-              <Globe className="size-3.5 text-muted-foreground" />
-            )}
-            <span className="max-w-44 truncate">
-              {activeWorkspace
-                ? activeWorkspace.name
-                : t("extensions.scopeUserGlobal")}
-            </span>
-            <ChevronDown className="size-3.5 text-subtle-foreground" />
-          </DropdownMenuTrigger>
-          <AppDropdownMenuContent
-            align="start"
-            side="bottom"
-            sideOffset={6}
-            className="w-56 rounded-lg p-1.5"
-          >
-            <DropdownMenuGroup>
-              <AppDropdownMenuItem
-                onClick={() => onSelectWorkspace(null)}
-                className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Globe className="size-3.5 text-muted-foreground" />
-                  <span>{t("extensions.scopeUserGlobal")}</span>
-                </span>
-                {selectedWorkspaceId === null && (
-                  <Check className="size-3.5 shrink-0 text-foreground" />
-                )}
-              </AppDropdownMenuItem>
-              {workspaces.map((ws) => (
-                <AppDropdownMenuItem
-                  key={ws.id}
-                  onClick={() => onSelectWorkspace(ws.id)}
-                  className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
-                >
-                  <span className="inline-flex min-w-0 items-center gap-2">
-                    <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{ws.name}</span>
-                  </span>
-                  {selectedWorkspaceId === ws.id && (
-                    <Check className="size-3.5 shrink-0 text-foreground" />
-                  )}
-                </AppDropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </AppDropdownMenuContent>
-        </DropdownMenu>
-
-        <ExtensionsProviderSelector
-          instances={providerInstances}
-          selectedInstanceId={selectedProviderInstanceId}
-          defaultInstanceId={defaultProviderInstanceId}
-          onSelectInstance={onSelectProviderInstance}
-        />
-      </div>
-
-      <div className="flex items-center gap-2">
-        <AppInputGroup className="h-9 w-64 rounded-xl border-input-border bg-input">
-          <InputGroupAddon align="inline-start">
-            <Search className="size-4 text-subtle-foreground" />
-          </InputGroupAddon>
-          <AppInputGroupInput
-            value={searchQuery}
-            aria-label={t("extensions.mcp.searchLabel")}
-            placeholder={t("extensions.mcp.searchPlaceholder")}
-            onChange={(event) => onSearchQueryChange(event.target.value)}
-          />
-        </AppInputGroup>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isFetching}
-          data-testid="mcp-refresh-btn"
-          onClick={onRefresh}
-          className="h-9 gap-1.5 rounded-xl px-3"
-        >
-          <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
-          <span>{t("extensions.refresh")}</span>
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 interface ExternalMcpStatusBannersProps {
+  showPiUnsupportedNotice: boolean;
   snapshot: WorkspaceExtensionsSnapshot;
   workspaceServersAll: readonly McpServerState[];
   untrustedWorkspaceServers: readonly McpServerState[];
@@ -220,6 +66,7 @@ interface ExternalMcpStatusBannersProps {
 
 // Renders Pi support notice, shared worktree trust banner, untrusted workspace alert, and native config warnings.
 function ExternalMcpStatusBanners({
+  showPiUnsupportedNotice,
   snapshot,
   workspaceServersAll,
   untrustedWorkspaceServers,
@@ -231,14 +78,16 @@ function ExternalMcpStatusBanners({
 
   return (
     <>
-      <StatusAlert
-        tone="neutral"
-        density="compact"
-        icon={<Info />}
-        title={t("extensions.mcp.piUnsupportedTitle")}
-        description={t("extensions.mcp.piUnsupportedDescription")}
-        data-testid="pi-mcp-unsupported-notice"
-      />
+      {showPiUnsupportedNotice && (
+        <StatusAlert
+          tone="neutral"
+          density="compact"
+          icon={<Info />}
+          title={t("extensions.mcp.piUnsupportedTitle")}
+          description={t("extensions.mcp.piUnsupportedDescription")}
+          data-testid="pi-mcp-unsupported-notice"
+        />
+      )}
 
       {snapshot.isManagedWorktree && (
         <StatusAlert
@@ -266,7 +115,8 @@ function ExternalMcpStatusBanners({
           action={
             <Button
               type="button"
-              size="xs"
+              variant="outline"
+              size="sm"
               disabled={busy}
               data-testid="mcp-review-all-btn"
               onClick={() => onOpenReview(workspaceServersAll)}
@@ -305,6 +155,44 @@ function ExternalMcpStatusBanners({
         />
       )}
     </>
+  );
+}
+
+// Renders one non-empty grouped MCP list section with count and optional header action/notice.
+function McpServerGroupSection({
+  title,
+  count,
+  listTestId,
+  headerAction,
+  notice,
+  children,
+}: {
+  title: string;
+  count: number;
+  listTestId: string;
+  headerAction?: ReactNode;
+  notice?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+          <span>{title}</span>
+          <span className="text-sm font-normal text-muted-foreground">
+            {count}
+          </span>
+        </h2>
+        {headerAction}
+      </div>
+      {notice}
+      <div
+        data-testid={listTestId}
+        className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
+      >
+        {children}
+      </div>
+    </section>
   );
 }
 
@@ -364,6 +252,13 @@ export function ExternalMcpSectionBody({
   const hasTrustedWorkspaceServers = workspaceServersAll.some(
     (srv) => srv.trustStatus === "trusted",
   );
+  const isPiSelected = useMemo(() => {
+    if (!providerInstances || !selectedProviderInstanceId) return false;
+    const selected = providerInstances.find(
+      (inst) => inst.id === selectedProviderInstanceId,
+    );
+    return selected?.providerKind === "pi";
+  }, [providerInstances, selectedProviderInstanceId]);
 
   return (
     <div data-testid="external-mcp-section" className="flex flex-col gap-5">
@@ -373,33 +268,38 @@ export function ExternalMcpSectionBody({
         actions={
           <Button
             type="button"
-            size="sm"
+            variant="outline"
+            size="lg"
             disabled={busy}
             data-testid="mcp-add-server-btn"
             onClick={onAddServer}
-            className="gap-1.5"
           >
-            <Plus className="size-3.5" />
-            <span>{t("extensions.mcp.addServer")}</span>
+            <Plus data-icon="inline-start" />
+            {t("extensions.mcp.addServer")}
           </Button>
         }
       />
 
-      <ExternalMcpToolbar
+      <ExtensionsToolbar
         workspaces={workspaces}
         selectedWorkspaceId={selectedWorkspaceId}
         onSelectWorkspace={onSelectWorkspace}
+        scopeTestId="mcp-scope-selector"
         providerInstances={providerInstances}
         selectedProviderInstanceId={selectedProviderInstanceId}
         defaultProviderInstanceId={defaultProviderInstanceId}
         onSelectProviderInstance={onSelectProviderInstance}
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
+        searchPlaceholder={t("extensions.mcp.searchPlaceholder")}
+        searchAriaLabel={t("extensions.mcp.searchLabel")}
         isFetching={isFetching}
         onRefresh={onRefresh}
+        refreshTestId="mcp-refresh-btn"
       />
 
       <ExternalMcpStatusBanners
+        showPiUnsupportedNotice={isPiSelected}
         snapshot={snapshot}
         workspaceServersAll={workspaceServersAll}
         untrustedWorkspaceServers={untrustedWorkspaceServers}
@@ -408,132 +308,100 @@ export function ExternalMcpSectionBody({
         onOpenReview={onOpenReview}
       />
 
-      {/* Section 1: Pamu User External MCP */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
-            <span>{t("extensions.mcp.sectionUserTitle")}</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {grouped.userPamu.length}
-            </span>
-          </h2>
-        </div>
-        <div
-          data-testid="mcp-user-section"
-          className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
-        >
-          {grouped.userPamu.length === 0 ? (
-            <p className="px-4 py-5 text-sm text-muted-foreground">
-              {t("extensions.mcp.sectionUserEmpty")}
-            </p>
-          ) : (
-            grouped.userPamu.map((server) => (
-              <ExternalMcpRow
-                key={server.id}
-                server={server}
-                isProbing={probingServerIds.has(server.id)}
-                disabledActions={busy}
-                onToggleEnabled={onToggleServer}
-                onProbe={onProbeServer}
-                onEdit={onEditServer}
-                onClone={onCloneServer}
-                onDelete={onDeleteServer}
-              />
-            ))
-          )}
-        </div>
-      </section>
-
-      {/* Section 2: Workspace Discovered MCP (.mcp.json) */}
-      <section className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
-            <span>{t("extensions.mcp.sectionWorkspaceTitle")}</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {grouped.workspaceDeclaration.length}
-            </span>
-          </h2>
-          {selectedWorkspaceId && hasTrustedWorkspaceServers && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={busy}
-              data-testid="mcp-revoke-all-workspace-btn"
-              onClick={onRevokeAllWorkspace}
-              className="gap-1 text-destructive"
+      {grouped.userPamu.length === 0 &&
+      grouped.providerNative.length === 0 &&
+      (!selectedWorkspaceId || grouped.workspaceDeclaration.length === 0) ? (
+        <EmptyState
+          data-testid="mcp-all-empty-state"
+          title={t("extensions.mcp.sectionUserEmpty")}
+        />
+      ) : (
+        <>
+          {grouped.userPamu.length > 0 && (
+            <McpServerGroupSection
+              title={t("extensions.mcp.sectionUserTitle")}
+              count={grouped.userPamu.length}
+              listTestId="mcp-user-section"
             >
-              <ShieldOff className="size-3" />
-              <span>{t("extensions.mcp.revokeAll")}</span>
-            </Button>
+              {grouped.userPamu.map((server) => (
+                <ExternalMcpRow
+                  key={server.id}
+                  server={server}
+                  isProbing={probingServerIds.has(server.id)}
+                  disabledActions={busy}
+                  onToggleEnabled={onToggleServer}
+                  onProbe={onProbeServer}
+                  onEdit={onEditServer}
+                  onClone={onCloneServer}
+                  onDelete={onDeleteServer}
+                />
+              ))}
+            </McpServerGroupSection>
           )}
-        </div>
-        {snapshot.workspaceMcpTruncated && (
-          <StatusAlert
-            tone="warning"
-            density="compact"
-            title={t("extensions.mcp.workspaceTruncatedHint")}
-          />
-        )}
-        <div
-          data-testid="mcp-workspace-section"
-          className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
-        >
-          {!selectedWorkspaceId ? (
-            <p className="px-4 py-5 text-sm text-muted-foreground">
-              {t("extensions.mcp.sectionWorkspaceGlobalHint")}
-            </p>
-          ) : grouped.workspaceDeclaration.length === 0 ? (
-            <p className="px-4 py-5 text-sm text-muted-foreground">
-              {t("extensions.mcp.sectionWorkspaceEmpty")}
-            </p>
-          ) : (
-            grouped.workspaceDeclaration.map((server) => (
-              <ExternalMcpRow
-                key={server.id}
-                server={server}
-                isProbing={probingServerIds.has(server.id)}
-                disabledActions={busy}
-                onToggleEnabled={onToggleServer}
-                onProbe={onProbeServer}
-                onReview={(srv) => onOpenReview([srv])}
-                onRevoke={onRevokeServer}
-              />
-            ))
-          )}
-        </div>
-      </section>
 
-      {/* Section 3: Provider Native MCP (Read-only with one-click import) */}
-      <section className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
-            <span>{t("extensions.mcp.sectionNativeTitle")}</span>
-            <span className="text-sm font-normal text-muted-foreground">
-              {grouped.providerNative.length}
-            </span>
-          </h2>
-        </div>
-        <div
-          data-testid="mcp-native-section"
-          className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
-        >
-          {grouped.providerNative.length === 0 ? (
-            <p className="px-4 py-5 text-sm text-muted-foreground">
-              {t("extensions.mcp.sectionNativeEmpty")}
-            </p>
-          ) : (
-            grouped.providerNative.map((server) => (
-              <ExternalMcpRow
-                key={server.id}
-                server={server}
-                disabledActions={busy}
-                onImport={onImportNativeServer}
-              />
-            ))
+          {selectedWorkspaceId && grouped.workspaceDeclaration.length > 0 && (
+            <McpServerGroupSection
+              title={t("extensions.mcp.sectionWorkspaceTitle")}
+              count={grouped.workspaceDeclaration.length}
+              listTestId="mcp-workspace-section"
+              headerAction={
+                hasTrustedWorkspaceServers ? (
+                  <Button
+                    type="button"
+                    variant="destructive-outline"
+                    size="sm"
+                    disabled={busy}
+                    data-testid="mcp-revoke-all-workspace-btn"
+                    onClick={onRevokeAllWorkspace}
+                  >
+                    <ShieldOff data-icon="inline-start" />
+                    {t("extensions.mcp.revokeAll")}
+                  </Button>
+                ) : undefined
+              }
+              notice={
+                snapshot.workspaceMcpTruncated ? (
+                  <StatusAlert
+                    tone="warning"
+                    density="compact"
+                    title={t("extensions.mcp.workspaceTruncatedHint")}
+                  />
+                ) : undefined
+              }
+            >
+              {grouped.workspaceDeclaration.map((server) => (
+                <ExternalMcpRow
+                  key={server.id}
+                  server={server}
+                  isProbing={probingServerIds.has(server.id)}
+                  disabledActions={busy}
+                  onToggleEnabled={onToggleServer}
+                  onProbe={onProbeServer}
+                  onReview={(srv) => onOpenReview([srv])}
+                  onRevoke={onRevokeServer}
+                />
+              ))}
+            </McpServerGroupSection>
           )}
-        </div>
-      </section>
+
+          {grouped.providerNative.length > 0 && (
+            <McpServerGroupSection
+              title={t("extensions.mcp.sectionNativeTitle")}
+              count={grouped.providerNative.length}
+              listTestId="mcp-native-section"
+            >
+              {grouped.providerNative.map((server) => (
+                <ExternalMcpRow
+                  key={server.id}
+                  server={server}
+                  disabledActions={busy}
+                  onImport={onImportNativeServer}
+                />
+              ))}
+            </McpServerGroupSection>
+          )}
+        </>
+      )}
     </div>
   );
 }

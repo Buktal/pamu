@@ -16,10 +16,14 @@ import { AlertTriangle, Download, KeyRound, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
+import { AppCheckbox } from "@/components/FormField";
+import {
+  AppDialogContent,
+  AppDialogFooter,
+  AppDialogTitle,
+} from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -367,162 +371,170 @@ export function NativeMcpImportDialogBody({
         </p>
       </div>
 
-      <ExtractedConfigPreviewCard preview={preview} />
+      <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto pr-1">
+        <ExtractedConfigPreviewCard preview={preview} />
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-3">
-          <Label htmlFor="native-mcp-import-name" className="text-sm">
-            {t("extensions.mcp.importDialog.targetNameLabel")}
-          </Label>
-          <div className="inline-flex items-center gap-2">
-            <span className="text-xs text-muted-foreground">
-              {t("extensions.mcp.form.enabledLabel")}
-            </span>
-            <ToggleSwitch
-              checked={enabled}
-              disabled={submitting}
-              testId="native-import-enabled-toggle"
-              ariaLabel={t("extensions.mcp.form.enabledLabel")}
-              onCheckedChange={setEnabled}
-            />
-          </div>
-        </div>
-        <Input
-          id="native-mcp-import-name"
-          data-testid="native-import-name-input"
-          value={targetName}
-          disabled={submitting}
-          placeholder={t("extensions.mcp.form.namePlaceholder")}
-          onChange={(event) => {
-            setTargetName(event.target.value);
-            setOverwriteExisting(false);
-          }}
-        />
-      </div>
-
-      {conflict.matchingUserServer && (
-        <StatusAlert
-          tone="warning"
-          data-testid="native-import-conflict-alert"
-          icon={<ShieldAlert />}
-          title={t("extensions.mcp.importDialog.conflictTitle", {
-            name: conflict.matchingUserServer.name,
-          })}
-          description={t("extensions.mcp.importDialog.conflictDescription")}
-          className="rounded-xl p-3.5"
-          action={
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={submitting}
-              data-testid="native-import-rename-suggestion"
-              onClick={() => {
-                setTargetName(conflict.suggestedUniqueName);
-                setOverwriteExisting(false);
-              }}
-              className="rounded-lg border-warning bg-card text-foreground"
-            >
-              {t("extensions.mcp.importDialog.useSuggestedName", {
-                name: conflict.suggestedUniqueName,
-              })}
-            </Button>
-          }
-        >
-          <div className="mt-1 inline-flex items-center gap-2">
-            <Checkbox
-              id="native-import-overwrite-checkbox"
-              data-testid="native-import-overwrite-checkbox"
-              checked={overwriteExisting}
-              disabled={submitting}
-              onCheckedChange={(checked) =>
-                setOverwriteExisting(Boolean(checked))
-              }
-            />
-            <Label
-              htmlFor="native-import-overwrite-checkbox"
-              className="cursor-pointer text-xs font-medium text-warning-surface-foreground"
-            >
-              {t("extensions.mcp.importDialog.overwriteCheckboxLabel", {
-                name: conflict.matchingUserServer.name,
-              })}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="native-mcp-import-name" className="text-sm">
+              {t("extensions.mcp.importDialog.targetNameLabel")}
             </Label>
+            <div className="inline-flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">
+                {t("extensions.mcp.form.enabledLabel")}
+              </span>
+              <ToggleSwitch
+                checked={enabled}
+                disabled={submitting}
+                testId="native-import-enabled-toggle"
+                ariaLabel={t("extensions.mcp.form.enabledLabel")}
+                onCheckedChange={setEnabled}
+              />
+            </div>
           </div>
-        </StatusAlert>
-      )}
-
-      {(conflict.sameNameAsNative || conflict.shadowsWorkspaceServer) && (
-        <div
-          data-testid="native-import-relation-notice"
-          className="flex flex-col gap-1 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs text-muted-foreground"
-        >
-          {conflict.sameNameAsNative && (
-            <p className="m-0">
-              {preview.overridesNativeOnSameName
-                ? t("extensions.mcp.importDialog.relationOverridesNative", {
-                    source: preview.sourceLabel,
-                  })
-                : t("extensions.mcp.importDialog.relationCoexistsWithNative", {
-                    source: preview.sourceLabel,
-                  })}
-            </p>
-          )}
-          {conflict.shadowsWorkspaceServer && (
-            <p className="m-0">
-              {t("extensions.mcp.importDialog.relationShadowsWorkspace")}
-            </p>
-          )}
+          <Input
+            id="native-mcp-import-name"
+            data-testid="native-import-name-input"
+            value={targetName}
+            disabled={submitting}
+            placeholder={t("extensions.mcp.form.namePlaceholder")}
+            onChange={(event) => {
+              setTargetName(event.target.value);
+              setOverwriteExisting(false);
+            }}
+          />
         </div>
-      )}
 
-      {hasAnyRedaction && (
-        <div
-          data-testid="native-import-redacted-section"
-          className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-3.5"
-        >
+        {conflict.matchingUserServer && (
           <StatusAlert
             tone="warning"
-            density="compact"
-            icon={<KeyRound />}
-            title={t("extensions.mcp.importDialog.redactedTitle")}
-            description={t("extensions.mcp.importDialog.redactedDescription")}
-          />
-
-          {hasUrlRedaction && (
-            <div className="flex items-start gap-2 rounded-lg bg-surface px-2.5 py-2 text-xs text-muted-foreground">
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
-              <span>
-                {t("extensions.mcp.importDialog.redactedUrlOrArgsHint")}
-              </span>
+            data-testid="native-import-conflict-alert"
+            icon={<ShieldAlert />}
+            title={t("extensions.mcp.importDialog.conflictTitle", {
+              name: conflict.matchingUserServer.name,
+            })}
+            description={t("extensions.mcp.importDialog.conflictDescription")}
+            className="rounded-xl p-3.5"
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={submitting}
+                data-testid="native-import-rename-suggestion"
+                onClick={() => {
+                  setTargetName(conflict.suggestedUniqueName);
+                  setOverwriteExisting(false);
+                }}
+              >
+                {t("extensions.mcp.importDialog.useSuggestedName", {
+                  name: conflict.suggestedUniqueName,
+                })}
+              </Button>
+            }
+          >
+            <div className="mt-1 inline-flex items-center gap-2">
+              <AppCheckbox
+                id="native-import-overwrite-checkbox"
+                data-testid="native-import-overwrite-checkbox"
+                checked={overwriteExisting}
+                disabled={submitting}
+                onCheckedChange={(checked) =>
+                  setOverwriteExisting(Boolean(checked))
+                }
+              />
+              <Label
+                htmlFor="native-import-overwrite-checkbox"
+                className="cursor-pointer text-xs font-medium text-warning-surface-foreground"
+              >
+                {t("extensions.mcp.importDialog.overwriteCheckboxLabel", {
+                  name: conflict.matchingUserServer.name,
+                })}
+              </Label>
             </div>
-          )}
+          </StatusAlert>
+        )}
 
-          <RedactedSecretInputs
-            entries={redactedEnvEntries}
-            idPrefix="native-import-env"
-            testIdPrefix="native-import-env-fill"
-            values={envFillValues}
-            placeholder={t("extensions.mcp.importDialog.secretFillPlaceholder")}
-            disabled={submitting}
-            onChangeValue={(name, nextValue) =>
-              setEnvFillValues((prev) => ({ ...prev, [name]: nextValue }))
-            }
-          />
-          <RedactedSecretInputs
-            entries={redactedHeaderEntries}
-            idPrefix="native-import-header"
-            testIdPrefix="native-import-header-fill"
-            values={headerFillValues}
-            placeholder={t("extensions.mcp.importDialog.secretFillPlaceholder")}
-            disabled={submitting}
-            onChangeValue={(name, nextValue) =>
-              setHeaderFillValues((prev) => ({ ...prev, [name]: nextValue }))
-            }
-          />
-        </div>
-      )}
+        {(conflict.sameNameAsNative || conflict.shadowsWorkspaceServer) && (
+          <div
+            data-testid="native-import-relation-notice"
+            className="flex flex-col gap-1 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs text-muted-foreground"
+          >
+            {conflict.sameNameAsNative && (
+              <p className="m-0">
+                {preview.overridesNativeOnSameName
+                  ? t("extensions.mcp.importDialog.relationOverridesNative", {
+                      source: preview.sourceLabel,
+                    })
+                  : t(
+                      "extensions.mcp.importDialog.relationCoexistsWithNative",
+                      {
+                        source: preview.sourceLabel,
+                      },
+                    )}
+              </p>
+            )}
+            {conflict.shadowsWorkspaceServer && (
+              <p className="m-0">
+                {t("extensions.mcp.importDialog.relationShadowsWorkspace")}
+              </p>
+            )}
+          </div>
+        )}
 
-      <div className="flex items-center justify-end gap-2 pt-1">
+        {hasAnyRedaction && (
+          <div
+            data-testid="native-import-redacted-section"
+            className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-3.5"
+          >
+            <StatusAlert
+              tone="warning"
+              density="compact"
+              icon={<KeyRound />}
+              title={t("extensions.mcp.importDialog.redactedTitle")}
+              description={t("extensions.mcp.importDialog.redactedDescription")}
+            />
+
+            {hasUrlRedaction && (
+              <div className="flex items-start gap-2 rounded-lg bg-surface px-2.5 py-2 text-xs text-muted-foreground">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
+                <span>
+                  {t("extensions.mcp.importDialog.redactedUrlOrArgsHint")}
+                </span>
+              </div>
+            )}
+
+            <RedactedSecretInputs
+              entries={redactedEnvEntries}
+              idPrefix="native-import-env"
+              testIdPrefix="native-import-env-fill"
+              values={envFillValues}
+              placeholder={t(
+                "extensions.mcp.importDialog.secretFillPlaceholder",
+              )}
+              disabled={submitting}
+              onChangeValue={(name, nextValue) =>
+                setEnvFillValues((prev) => ({ ...prev, [name]: nextValue }))
+              }
+            />
+            <RedactedSecretInputs
+              entries={redactedHeaderEntries}
+              idPrefix="native-import-header"
+              testIdPrefix="native-import-header-fill"
+              values={headerFillValues}
+              placeholder={t(
+                "extensions.mcp.importDialog.secretFillPlaceholder",
+              )}
+              disabled={submitting}
+              onChangeValue={(name, nextValue) =>
+                setHeaderFillValues((prev) => ({ ...prev, [name]: nextValue }))
+              }
+            />
+          </div>
+        )}
+      </div>
+
+      <AppDialogFooter className="gap-2">
         <Button
           type="button"
           variant="outline"
@@ -535,6 +547,7 @@ export function NativeMcpImportDialogBody({
         </Button>
         <Button
           type="button"
+          variant={canSubmit ? "default" : "outline"}
           size="sm"
           disabled={!canSubmit}
           data-testid="native-import-submit-btn"
@@ -548,7 +561,7 @@ export function NativeMcpImportDialogBody({
               : t("extensions.mcp.importDialog.confirmImportAction")}
           </span>
         </Button>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }
@@ -574,7 +587,7 @@ export function NativeMcpImportDialog({
         }
       }}
     >
-      <AppDialogContent className="max-h-[85vh] max-w-xl overflow-y-auto p-6">
+      <AppDialogContent className="sm:max-w-xl">
         <AppDialogTitle className="sr-only">
           {t("extensions.mcp.importDialog.title")}
         </AppDialogTitle>

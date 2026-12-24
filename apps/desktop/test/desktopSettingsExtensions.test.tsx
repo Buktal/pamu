@@ -7,14 +7,17 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { GeneralSettingsSection } from "@/features/settings/general";
 import {
   buildOutboundProxySavePayload,
   isValidCustomProxyUrl,
-} from "@/features/settings/OutboundProxySettingRow";
+} from "@/features/settings/general/OutboundProxySettingRow";
 import {
-  GeneralSettingsSection,
-  SettingsView,
-} from "@/features/settings/SettingsView";
+  filterSettingsNavItems,
+  SettingsSidebar,
+} from "@/features/settings/SettingsSidebar";
+import { SettingsView } from "@/features/settings/SettingsView";
 import i18n from "@/i18n";
 import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
 import {
@@ -113,6 +116,12 @@ describe("desktop settings extensions", () => {
     expect(generalHtml).toContain("outbound-proxy-setting-row");
     expect(generalHtml).toContain("external-editor-setting-row");
     expect(generalHtml).toContain("close-to-tray-setting-row");
+    const editorSaveTag =
+      generalHtml.match(
+        /<button[^>]*data-testid="external-editor-save"[^>]*>/,
+      )?.[0] ?? "";
+    expect(editorSaveTag).toContain('data-variant="outline"');
+    expect(editorSaveTag).toContain('disabled=""');
 
     const appearanceHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -121,6 +130,46 @@ describe("desktop settings extensions", () => {
     );
     expect(appearanceHtml).toContain("ui-zoom-setting-row");
     expect(appearanceHtml).toContain("100%");
+
+    const aboutHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView section="about" />
+      </I18nextProvider>,
+    );
+    expect(aboutHtml).toMatch(
+      /data-variant="outline"[^>]*data-testid="about-export-diagnostic-bundle-button"/,
+    );
+  });
+
+  test("renders each settings sidebar navigation item exactly once across predictable groups", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const items = filterSettingsNavItems("", (key) => i18n.t(key));
+    const ids = items.map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <SettingsSidebar />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    for (const id of ids) {
+      const matches = html.match(
+        new RegExp(`data-testid="settings-nav-${id}"`, "g"),
+      );
+      expect(matches?.length).toBe(1);
+    }
+    expect(html).toContain("使用与数据");
+    expect(html).not.toContain("数据与备份");
+    expect(html).toContain('data-testid="shell-sidebar-header"');
+    expect(html).not.toContain("sr-only");
+    const backBtnTag =
+      html.match(
+        /<button[^>]*data-testid="settings-back-to-workspace"[^>]*>/,
+      )?.[0] ?? "";
+    expect(backBtnTag).toContain("h-8");
+    expect(backBtnTag).toContain("px-2.5");
   });
 
   test("buildOutboundProxySavePayload drops invalid draft customUrl when switching to system or direct", () => {

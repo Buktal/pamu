@@ -5,7 +5,7 @@
  */
 
 import type { OutboundProxyMode } from "@pamu/contracts";
-import { AlertTriangle, Check, Save } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -85,6 +85,10 @@ export function OutboundProxySettingRow() {
 
   const urlInputId = useId();
   const noProxyInputId = useId();
+  const isDirty =
+    mode !== proxy.mode ||
+    customUrl.trim() !== (proxy.customUrl ?? "").trim() ||
+    noProxy.trim() !== (proxy.noProxy ?? "").trim();
 
   useEffect(() => {
     setMode(proxy.mode);
@@ -161,7 +165,7 @@ export function OutboundProxySettingRow() {
     <FormField
       orientation="vertical"
       data-testid="outbound-proxy-setting-row"
-      className="gap-3 px-4 py-3"
+      className="gap-2.5 px-4 py-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
         <FieldContent>
@@ -182,12 +186,12 @@ export function OutboundProxySettingRow() {
       </div>
 
       {mode === "custom" && (
-        <div className="flex flex-col gap-2.5 pt-1">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-2">
             <div className="flex flex-col gap-1">
               <label
                 htmlFor={urlInputId}
-                className="text-xs font-medium text-muted-foreground"
+                className="text-sm text-muted-foreground"
               >
                 {t("settings.general.outboundProxy.urlLabel")}
               </label>
@@ -208,7 +212,7 @@ export function OutboundProxySettingRow() {
             <div className="flex flex-col gap-1">
               <label
                 htmlFor={noProxyInputId}
-                className="text-xs font-medium text-muted-foreground"
+                className="text-sm text-muted-foreground"
               >
                 {t("settings.general.outboundProxy.noProxyLabel")}
               </label>
@@ -228,18 +232,16 @@ export function OutboundProxySettingRow() {
             </div>
           </div>
 
-          <div className="flex items-center justify-end">
-            <Button
-              type="button"
-              size="sm"
-              data-testid="outbound-proxy-save-button"
-              disabled={saving}
-              onClick={() => void handleSaveCustom()}
-            >
-              <Save data-icon="inline-start" />
-              {t("settings.general.outboundProxy.saveAction")}
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant={isDirty ? "default" : "outline"}
+            size="lg"
+            data-testid="outbound-proxy-save-button"
+            disabled={saving || !isDirty}
+            onClick={() => void handleSaveCustom()}
+          >
+            {t("settings.general.outboundProxy.saveAction")}
+          </Button>
         </div>
       )}
 
@@ -256,7 +258,7 @@ export function OutboundProxySettingRow() {
         <p
           data-testid="outbound-proxy-saved-notice"
           role="status"
-          className="inline-flex items-center gap-1.5 text-xs text-success"
+          className="inline-flex items-center gap-1.5 text-sm text-success-surface-foreground"
         >
           <Check className="size-3.5 shrink-0" />
           <span>{t("settings.general.outboundProxy.savedNotice")}</span>

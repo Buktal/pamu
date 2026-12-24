@@ -1,6 +1,6 @@
 /**
  * Presentational row for one external MCP server in Settings -> Extensions -> External MCP.
- * Displays semantic status dot, source/conflict badges, live tool count, enable/disable toggle,
+ * Displays semantic status dot, transport/conflict badges, live tool count, enable/disable toggle,
  * manual Test Connection button, redacted untrusted workspace summary, user CRUD actions, and
  * inline failure reason with structured diagnostic popover.
  */
@@ -26,10 +26,9 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
+import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Collapsible } from "@/components/ui/collapsible";
 import { McpFailureDiagnosticPopover } from "./McpFailureDiagnosticPopover";
 
 export interface McpToolsListPanelProps {
@@ -124,6 +123,150 @@ function conflictBadgeTone(conflict: McpConflictState): StatusBadgeTone {
   }
 }
 
+// Renders the right-aligned action cluster for one MCP row according to its source and trust state.
+function ExternalMcpRowActions({
+  server,
+  isProbing = false,
+  disabledActions = false,
+  isUntrustedWorkspace,
+  canProbe,
+  canToggle,
+  onToggleEnabled,
+  onProbe,
+  onReview,
+  onRevoke,
+  onEdit,
+  onClone,
+  onDelete,
+  onImport,
+}: ExternalMcpRowProps & {
+  isUntrustedWorkspace: boolean;
+  canProbe: boolean;
+  canToggle: boolean;
+}) {
+  const { t } = useTranslation();
+  const isNative = server.source === "provider_native";
+  const isUserPamu = server.source === "user_pamu";
+
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      {isUntrustedWorkspace && onReview && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabledActions}
+          data-testid={`mcp-review-btn-${server.id}`}
+          onClick={() => onReview(server)}
+        >
+          <ShieldAlert data-icon="inline-start" />
+          {t("extensions.mcp.reviewAndAuthorize")}
+        </Button>
+      )}
+
+      {server.source === "workspace_declaration" &&
+        server.trustStatus === "trusted" &&
+        onRevoke && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabledActions}
+            data-testid={`mcp-revoke-btn-${server.id}`}
+            onClick={() => onRevoke(server)}
+          >
+            <ShieldOff data-icon="inline-start" />
+            {t("extensions.mcp.revokeItem")}
+          </Button>
+        )}
+
+      {canProbe && onProbe && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabledActions || isProbing}
+          data-testid={`mcp-probe-btn-${server.id}`}
+          onClick={() => onProbe(server)}
+        >
+          <PlugZap data-icon="inline-start" />
+          {isProbing
+            ? t("extensions.mcp.testingConnection")
+            : t("extensions.mcp.testConnection")}
+        </Button>
+      )}
+
+      {isNative && server.nativeImportPreview && onImport && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={disabledActions}
+          data-testid={`mcp-import-btn-${server.id}`}
+          onClick={() => onImport(server)}
+        >
+          <Download data-icon="inline-start" />
+          {t("extensions.mcp.importToPamu")}
+        </Button>
+      )}
+
+      {isUserPamu && onEdit && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={disabledActions}
+          aria-label={t("extensions.mcp.editServer")}
+          data-testid={`mcp-edit-btn-${server.id}`}
+          onClick={() => onEdit(server)}
+        >
+          <Pencil className="size-3.5 text-muted-foreground" />
+        </Button>
+      )}
+
+      {isUserPamu && onClone && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={disabledActions}
+          aria-label={t("extensions.mcp.cloneServer")}
+          data-testid={`mcp-clone-btn-${server.id}`}
+          onClick={() => onClone(server)}
+        >
+          <Copy className="size-3.5 text-muted-foreground" />
+        </Button>
+      )}
+
+      {isUserPamu && onDelete && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={disabledActions}
+          aria-label={t("extensions.mcp.deleteServer")}
+          data-testid={`mcp-delete-btn-${server.id}`}
+          onClick={() => onDelete(server)}
+        >
+          <Trash2 className="size-3.5 text-muted-foreground" />
+        </Button>
+      )}
+
+      {canToggle && onToggleEnabled && (
+        <ToggleSwitch
+          checked={server.enabled}
+          disabled={disabledActions}
+          testId={`mcp-toggle-${server.id}`}
+          ariaLabel={t("extensions.mcp.toggleAriaLabel", {
+            name: server.name,
+          })}
+          onCheckedChange={(checked) => onToggleEnabled(server, checked)}
+        />
+      )}
+    </div>
+  );
+}
+
 // Renders one external MCP server row with strict untrusted detail hiding and action guards.
 export function ExternalMcpRow({
   server,
@@ -150,7 +293,6 @@ export function ExternalMcpRow({
       server.trustStatus === "stale_digest" ||
       server.trustStatus === "revoked");
   const isNative = server.source === "provider_native";
-  const isUserPamu = server.source === "user_pamu";
   const isStale = server.trustStatus === "stale_digest";
   const canProbe =
     !isNative &&
@@ -193,12 +335,9 @@ export function ExternalMcpRow({
               <StatusBadge tone="neutral" className="font-normal">
                 {t(`extensions.mcp.transportLabel.${server.transportKind}`)}
               </StatusBadge>
-              <StatusBadge tone="neutral" className="font-normal">
-                {server.sourceLabel}
-              </StatusBadge>
               {isNative && (
-                <StatusBadge tone="neutral">
-                  {t("extensions.mcp.nativeReadonlyBadge")}
+                <StatusBadge tone="neutral" className="font-normal">
+                  {server.sourceLabel}
                 </StatusBadge>
               )}
               {server.conflictState !== "none" && (
@@ -272,126 +411,22 @@ export function ExternalMcpRow({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {isUntrustedWorkspace && onReview && (
-            <Button
-              type="button"
-              size="xs"
-              disabled={disabledActions}
-              data-testid={`mcp-review-btn-${server.id}`}
-              onClick={() => onReview(server)}
-              className="gap-1.5"
-            >
-              <ShieldAlert className="size-3.5" />
-              <span>{t("extensions.mcp.reviewAndAuthorize")}</span>
-            </Button>
-          )}
-
-          {server.source === "workspace_declaration" &&
-            server.trustStatus === "trusted" &&
-            onRevoke && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={disabledActions}
-                data-testid={`mcp-revoke-btn-${server.id}`}
-                onClick={() => onRevoke(server)}
-                className="gap-1"
-              >
-                <ShieldOff className="size-3" />
-                <span>{t("extensions.mcp.revokeItem")}</span>
-              </Button>
-            )}
-
-          {canProbe && onProbe && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={disabledActions || isProbing}
-              data-testid={`mcp-probe-btn-${server.id}`}
-              onClick={() => onProbe(server)}
-              className="gap-1.5"
-            >
-              <PlugZap className="size-3.5" />
-              <span>
-                {isProbing
-                  ? t("extensions.mcp.testingConnection")
-                  : t("extensions.mcp.testConnection")}
-              </span>
-            </Button>
-          )}
-
-          {isNative && server.nativeImportPreview && onImport && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              disabled={disabledActions}
-              data-testid={`mcp-import-btn-${server.id}`}
-              onClick={() => onImport(server)}
-              className="gap-1.5"
-            >
-              <Download className="size-3.5" />
-              <span>{t("extensions.mcp.importToPamu")}</span>
-            </Button>
-          )}
-
-          {isUserPamu && onEdit && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={disabledActions}
-              aria-label={t("extensions.mcp.editServer")}
-              data-testid={`mcp-edit-btn-${server.id}`}
-              onClick={() => onEdit(server)}
-            >
-              <Pencil className="size-3.5 text-muted-foreground" />
-            </Button>
-          )}
-
-          {isUserPamu && onClone && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={disabledActions}
-              aria-label={t("extensions.mcp.cloneServer")}
-              data-testid={`mcp-clone-btn-${server.id}`}
-              onClick={() => onClone(server)}
-            >
-              <Copy className="size-3.5 text-muted-foreground" />
-            </Button>
-          )}
-
-          {isUserPamu && onDelete && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={disabledActions}
-              aria-label={t("extensions.mcp.deleteServer")}
-              data-testid={`mcp-delete-btn-${server.id}`}
-              onClick={() => onDelete(server)}
-            >
-              <Trash2 className="size-3.5 text-muted-foreground" />
-            </Button>
-          )}
-
-          {canToggle && onToggleEnabled && (
-            <ToggleSwitch
-              checked={server.enabled}
-              disabled={disabledActions}
-              testId={`mcp-toggle-${server.id}`}
-              ariaLabel={t("extensions.mcp.toggleAriaLabel", {
-                name: server.name,
-              })}
-              onCheckedChange={(checked) => onToggleEnabled(server, checked)}
-            />
-          )}
-        </div>
+        <ExternalMcpRowActions
+          server={server}
+          isProbing={isProbing}
+          disabledActions={disabledActions}
+          isUntrustedWorkspace={isUntrustedWorkspace}
+          canProbe={canProbe}
+          canToggle={canToggle}
+          onToggleEnabled={onToggleEnabled}
+          onProbe={onProbe}
+          onReview={onReview}
+          onRevoke={onRevoke}
+          onEdit={onEdit}
+          onClone={onClone}
+          onDelete={onDelete}
+          onImport={onImport}
+        />
       </div>
 
       {effectiveStatus === "connected" && server.toolCount !== null && (

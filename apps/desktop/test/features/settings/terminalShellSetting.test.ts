@@ -18,14 +18,14 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { getDesktopSettings } from "@/agent/shell";
-import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
-import { GeneralSettingsSection } from "@/features/settings/SettingsView";
-import { TerminalShellSettingRowView } from "@/features/settings/TerminalShellSettingRow";
+import { GeneralSettingsSection } from "@/features/settings/general";
+import { TerminalShellSettingRowView } from "@/features/settings/general/TerminalShellSettingRow";
 import {
   createTerminalShellSettingController,
   type TerminalShellSettingState,
   validateTerminalShellInput,
-} from "@/features/settings/terminalShellSetting";
+} from "@/features/settings/general/terminalShellSetting";
+import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import i18n from "@/i18n";
 import { appToast, useSettingsStore } from "@/state";
 import {
@@ -458,7 +458,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
         onResetToAuto: noopAsync,
       }),
     );
-    expect(zhAuto).toContain("默认终端 Shell");
+    expect(zhAuto).toContain("默认终端");
     expect(zhAuto).toContain("pwsh");
     expect(zhAuto).not.toContain("terminal-shell-env-override-notice");
     expect(zhAuto).not.toContain("terminal-shell-error");
@@ -487,7 +487,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
     expect(enOverride).toContain("terminal-shell-env-override-notice");
     expect(enOverride).toContain("PAMU_TERMINAL_SHELL");
     expect(enOverride).toContain("/opt/env/fish");
-    expect(enOverride).toContain("Default terminal shell");
+    expect(enOverride).toContain("Default terminal");
 
     // 3. Inline validation error & aria-invalid rendering
     const zhError = await renderInLocale(
@@ -564,8 +564,6 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
       "browseAction",
       "saveAction",
       "resetAction",
-      "autoDetectedStatus",
-      "configuredStatus",
       "envOverrideTitle",
       "envOverrideDescription",
       "savedNotice",

@@ -20,6 +20,7 @@ import { Button } from "@/components/Button";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { Dialog } from "@/components/ui/dialog";
@@ -158,6 +159,7 @@ export function WorkspaceTrustReviewDialogBody({
                   {!isTrusted && server.declarationDigest && (
                     <Button
                       type="button"
+                      variant="outline"
                       size="xs"
                       disabled={submitting}
                       data-testid={`trust-approve-${server.id}`}
@@ -224,12 +226,12 @@ export function WorkspaceTrustReviewDialogBody({
         })}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+      <AppDialogFooter className="flex-wrap items-center gap-2 sm:justify-between">
         <div>
           {trustedCount > 0 && (
             <Button
               type="button"
-              variant="destructive"
+              variant="destructive-outline"
               size="sm"
               disabled={submitting}
               data-testid="trust-review-revoke-all"
@@ -252,6 +254,7 @@ export function WorkspaceTrustReviewDialogBody({
           {approvable.length > 0 && (
             <Button
               type="button"
+              variant="default"
               size="sm"
               disabled={submitting}
               data-testid="trust-review-approve-all"
@@ -263,7 +266,7 @@ export function WorkspaceTrustReviewDialogBody({
             </Button>
           )}
         </div>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }

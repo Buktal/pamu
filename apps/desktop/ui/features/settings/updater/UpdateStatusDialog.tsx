@@ -16,22 +16,23 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
-import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import { BrandBadge } from "@/components/shell-chrome";
 import {
   TaskConfirmationBody,
   type TaskConfirmationBodyProps,
   TaskConfirmationDialog,
 } from "@/components/task-confirmation";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { appToast, openBugReport } from "@/state";
@@ -197,7 +198,7 @@ function UpdateDialogFooter({
   const { t } = useTranslation();
 
   return (
-    <DialogFooter className="gap-2">
+    <AppDialogFooter className="gap-2">
       <Button
         type="button"
         variant="outline"
@@ -214,7 +215,7 @@ function UpdateDialogFooter({
         onRequestInstall={onRequestInstall}
         onOpenExternalUrl={onOpenExternalUrl}
       />
-    </DialogFooter>
+    </AppDialogFooter>
   );
 }
 

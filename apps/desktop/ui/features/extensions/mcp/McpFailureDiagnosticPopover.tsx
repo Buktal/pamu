@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { stripWindowsVerbatimPrefix } from "@/lib/executionRoot";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { failureHintKeyForKind } from "./mcpHelpers";
 
@@ -32,6 +33,7 @@ export function McpFailureDiagnosticBody({
   onCopyStderr,
 }: McpFailureDiagnosticBodyProps) {
   const { t } = useTranslation();
+  const cleanedSummary = stripWindowsVerbatimPrefix(diagnostic.summary);
 
   return (
     <div
@@ -50,8 +52,8 @@ export function McpFailureDiagnosticBody({
         </span>
       </div>
 
-      <p className="break-words text-sm text-foreground">
-        {diagnostic.summary}
+      <p className="rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs break-words text-foreground">
+        {cleanedSummary}
       </p>
 
       <div className="grid grid-cols-1 gap-2 rounded-lg bg-surface p-2.5">
@@ -174,7 +176,9 @@ export function McpFailureDiagnosticPopover({
       data-testid="mcp-inline-failure-row"
       className="flex items-center gap-1.5 text-xs text-destructive"
     >
-      <span className="truncate">{diagnostic.summary}</span>
+      <span className="truncate">
+        {stripWindowsVerbatimPrefix(diagnostic.summary)}
+      </span>
       <Popover>
         <PopoverTrigger
           render={

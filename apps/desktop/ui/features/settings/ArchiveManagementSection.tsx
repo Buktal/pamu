@@ -1,6 +1,6 @@
 /**
  * Settings -> Archive Management section.
- * Provides keyword search, updated/created sort, workspace filtering, collapsible workspace groups,
+ * Provides keyword search, updated/created sort, workspace filtering, labeled workspace groups,
  * read-only thread opening, single/group restore, and impact-confirmed single/batch permanent deletion.
  */
 
@@ -12,6 +12,7 @@ import type {
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Search, Trash2, X } from "lucide-react";
 import {
+  type ComponentProps,
   type ReactNode,
   useCallback,
   useEffect,
@@ -90,6 +91,9 @@ const SORT_OPTIONS: readonly {
 
 type ArchiveWorkspaceOptions = ReturnType<typeof buildArchiveWorkspaceOptions>;
 
+/** Workspace groups start expanded when at most this many are listed. */
+const ARCHIVE_GROUPS_OPEN_BY_DEFAULT = 3;
+
 interface ArchiveFiltersToolbarProps {
   query: string;
   sort: ArchivedThreadSort;
@@ -123,7 +127,7 @@ function ArchiveFiltersToolbar({
       data-testid="archive-filters"
       className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,13rem)]"
     >
-      <AppInputGroup className="h-9 rounded-xl hover:border-border-hover sm:col-span-2 lg:col-span-1">
+      <AppInputGroup className="h-8 rounded-lg hover:border-border-hover sm:col-span-2 lg:col-span-1">
         <InputGroupAddon align="inline-start">
           <Search className="size-4 text-subtle-foreground" />
         </InputGroupAddon>
@@ -164,7 +168,7 @@ function ArchiveFiltersToolbar({
                 variant="outline"
                 data-testid="archive-sort"
                 aria-labelledby={sortLabelId}
-                className="h-9 min-w-32 flex-1 justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
+                className="h-8 min-w-32 flex-1 justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
               />
             }
           >
@@ -206,7 +210,7 @@ function ArchiveFiltersToolbar({
               variant="outline"
               data-testid="archive-workspace-filter"
               aria-label={t("archive.workspaceFilterLabel")}
-              className="h-9 w-full min-w-0 justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
+              className="h-8 w-full min-w-0 justify-between gap-2 rounded-lg border-input-border bg-input px-3 text-base font-normal hover:border-border-hover"
             />
           }
         >
@@ -259,6 +263,72 @@ function ArchiveFiltersToolbar({
   );
 }
 
+// Renders the archive list area: load error with retry, loading spinner, empty state, or workspace groups.
+function ArchiveResults({
+  status,
+  hasAnyArchived,
+  groups,
+  onRetry,
+  ...groupProps
+}: {
+  status: "error" | "loading" | "ready";
+  hasAnyArchived: boolean;
+  groups: readonly ArchiveWorkspaceGroup[];
+  onRetry: () => void;
+} & Omit<
+  ComponentProps<typeof ArchiveGroupCard>,
+  "group" | "locale" | "defaultOpen"
+>) {
+  const { t, i18n } = useTranslation();
+
+  if (status === "error") {
+    return (
+      <StatusAlert
+        tone="destructive"
+        description={t("archive.loadFailed")}
+        className="items-center rounded-xl px-4 py-3"
+        action={
+          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+            {t("archive.retry")}
+          </Button>
+        }
+      />
+    );
+  }
+  if (status === "loading") {
+    return (
+      <div
+        role="status"
+        className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
+      >
+        <Spinner className="size-4" />
+        <span>{t("archive.loading")}</span>
+      </div>
+    );
+  }
+  if (groups.length === 0) {
+    return (
+      <EmptyState
+        title={hasAnyArchived ? t("archive.noMatches") : t("archive.empty")}
+        className="rounded-xl border border-border bg-card py-12"
+      />
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      {groups.map((group) => (
+        <ArchiveGroupCard
+          key={group.key}
+          group={group}
+          locale={i18n.language}
+          defaultOpen={groups.length <= ARCHIVE_GROUPS_OPEN_BY_DEFAULT}
+          {...groupProps}
+        />
+      ))}
+    </div>
+  );
+}
+
 // Renders the Archive Management panel inside SettingsView.
 export function ArchiveManagementSection({
   headerSlot,
@@ -267,7 +337,7 @@ export function ArchiveManagementSection({
   onDeleteArchivedThreads,
   renderThreadExtraActions,
 }: ArchiveManagementSectionProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const selectThread = useNavigationStore((state) => state.selectThread);
 
   const { workspaces } = useWorkspacesQuery();
@@ -327,22 +397,6 @@ export function ArchiveManagementSection({
     [filteredThreads, sort, workspaces],
   );
 
-  // Opens the selected archived thread in its workspace canvas.
-  const handleOpenThread = useCallback(
-    (thread: Thread) => {
-      selectThread(thread.id, thread.workspaceId);
-    },
-    [selectThread],
-  );
-
-  // Restores one archived thread back into its workspace's active list.
-  const handleRestoreThread = useCallback(
-    async (thread: Thread) => {
-      await onRestoreThread?.(thread.id);
-    },
-    [onRestoreThread],
-  );
-
   // Restores every archived thread belonging to one workspace group.
   const handleRestoreGroup = useCallback(
     async (groupThreads: Thread[]) => {
@@ -357,24 +411,6 @@ export function ArchiveManagementSection({
       }
     },
     [onRestoreThread],
-  );
-
-  // Executes confirmed permanent deletion of one archived thread.
-  const handleConfirmSingleDelete = useCallback(
-    async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> => {
-      if (!onDeleteThread) return false;
-      return onDeleteThread(thread, options);
-    },
-    [onDeleteThread],
-  );
-
-  // Executes confirmed permanent batch deletion of archived threads.
-  const handleConfirmBatchDelete = useCallback(
-    async (threadIds: string[]): Promise<boolean> => {
-      if (!onDeleteArchivedThreads) return false;
-      return onDeleteArchivedThreads(threadIds);
-    },
-    [onDeleteArchivedThreads],
   );
 
   // Opens batch delete confirmation for all currently visible archived threads.
@@ -403,6 +439,8 @@ export function ArchiveManagementSection({
     });
   };
 
+  const showControls = allArchivedThreads.length > 0 || isFiltered;
+
   return (
     <div
       data-testid="archive-management"
@@ -411,115 +449,84 @@ export function ArchiveManagementSection({
       <SettingsPageHeader
         title={t("settings.archiveTitle")}
         description={t("settings.archiveDescription")}
+        actions={
+          showControls ? (
+            <Button
+              type="button"
+              data-testid="archive-delete-all"
+              variant="destructive-outline"
+              size="lg"
+              disabled={
+                busyRestoringGroup ||
+                filteredQuery.isLoading ||
+                filteredThreads.length === 0
+              }
+              onClick={handleRequestDeleteVisible}
+            >
+              <Trash2 data-icon="inline-start" />
+              {isFiltered
+                ? t("archive.deleteFilteredAction")
+                : t("archive.deleteAllAction")}
+            </Button>
+          ) : undefined
+        }
       />
 
       {headerSlot}
 
       <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl font-medium text-foreground">
-            {t("archive.sectionTitle")}
-          </h2>
-
-          <Button
-            type="button"
-            data-testid="archive-delete-all"
-            variant="ghost"
-            size="default"
-            disabled={
-              busyRestoringGroup ||
-              filteredQuery.isLoading ||
-              filteredThreads.length === 0
-            }
-            onClick={handleRequestDeleteVisible}
-            className="gap-1.5 rounded-lg bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80"
-          >
-            <Trash2 />
-            <span>
-              {isFiltered
-                ? t("archive.deleteFilteredAction")
-                : t("archive.deleteAllAction")}
-            </span>
-          </Button>
-        </div>
-
-        <ArchiveFiltersToolbar
-          query={query}
-          sort={sort}
-          effectiveWorkspaceFilter={effectiveWorkspaceFilter}
-          workspaceOptions={workspaceOptions}
-          onQueryChange={setQuery}
-          onSortChange={setSort}
-          onWorkspaceFilterChange={setWorkspaceFilter}
-        />
-
-        {filteredQuery.isError ? (
-          <StatusAlert
-            tone="destructive"
-            description={t("archive.loadFailed")}
-            className="items-center rounded-xl px-4 py-3"
-            action={
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => void filteredQuery.refetch()}
-              >
-                {t("archive.retry")}
-              </Button>
-            }
+        {showControls && (
+          <ArchiveFiltersToolbar
+            query={query}
+            sort={sort}
+            effectiveWorkspaceFilter={effectiveWorkspaceFilter}
+            workspaceOptions={workspaceOptions}
+            onQueryChange={setQuery}
+            onSortChange={setSort}
+            onWorkspaceFilterChange={setWorkspaceFilter}
           />
-        ) : filteredQuery.isLoading ? (
-          <div
-            role="status"
-            className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
-          >
-            <Spinner className="size-4" />
-            <span>{t("archive.loading")}</span>
-          </div>
-        ) : groups.length === 0 ? (
-          <EmptyState
-            title={
-              allArchivedThreads.length > 0
-                ? t("archive.noMatches")
-                : t("archive.empty")
-            }
-            className="rounded-xl border border-border bg-card py-12"
-          />
-        ) : (
-          <div className="flex flex-col gap-3">
-            {groups.map((group) => (
-              <ArchiveGroupCard
-                key={group.key}
-                group={group}
-                sort={sort}
-                locale={i18n.language}
-                busy={busyRestoringGroup}
-                defaultOpen={groups.length === 1 || isFiltered}
-                isFiltered={isFiltered}
-                onOpenThread={handleOpenThread}
-                onRestoreThread={handleRestoreThread}
-                onRestoreGroup={handleRestoreGroup}
-                onRequestDeleteThread={setPendingSingleDelete}
-                onRequestDeleteGroup={handleRequestDeleteGroup}
-                renderThreadExtraActions={renderThreadExtraActions}
-              />
-            ))}
-          </div>
         )}
+
+        <ArchiveResults
+          status={
+            filteredQuery.isError
+              ? "error"
+              : filteredQuery.isLoading
+                ? "loading"
+                : "ready"
+          }
+          hasAnyArchived={allArchivedThreads.length > 0}
+          groups={groups}
+          sort={sort}
+          busy={busyRestoringGroup}
+          isFiltered={isFiltered}
+          onRetry={() => void filteredQuery.refetch()}
+          onOpenThread={(thread) => selectThread(thread.id, thread.workspaceId)}
+          onRestoreThread={async (thread) => {
+            await onRestoreThread?.(thread.id);
+          }}
+          onRestoreGroup={handleRestoreGroup}
+          onRequestDeleteThread={setPendingSingleDelete}
+          onRequestDeleteGroup={handleRequestDeleteGroup}
+          renderThreadExtraActions={renderThreadExtraActions}
+        />
       </div>
 
       <ThreadDeleteDialog
         thread={pendingSingleDelete}
         onInspectImpact={previewThreadDelete}
-        onConfirmDelete={handleConfirmSingleDelete}
+        onConfirmDelete={async (thread, options) =>
+          onDeleteThread ? onDeleteThread(thread, options) : false
+        }
         onClose={() => setPendingSingleDelete(null)}
       />
 
       <BatchThreadDeleteDialog
         target={pendingBatchDelete}
         onInspectImpact={previewBatchThreadDelete}
-        onConfirmDelete={handleConfirmBatchDelete}
+        onConfirmDelete={async (threadIds) =>
+          onDeleteArchivedThreads ? onDeleteArchivedThreads(threadIds) : false
+        }
         onClose={() => setPendingBatchDelete(null)}
       />
     </div>

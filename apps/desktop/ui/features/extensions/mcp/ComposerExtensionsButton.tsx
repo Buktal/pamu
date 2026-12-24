@@ -144,6 +144,7 @@ export function ComposerExtensionsPopoverBody({
             )}
             <Button
               type="button"
+              variant="outline"
               size="xs"
               data-testid="composer-ext-review-now"
               onClick={onOpenMcpSettings}
