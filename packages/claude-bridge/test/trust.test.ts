@@ -9,15 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { handleBridgeCommand } from "@/commands";
+import { handleBridgeCommand, parseBridgeControlCommand } from "@/commands";
 import {
   resolveBridgeSettingSources,
   resolveClaudeBypassAvailability,
 } from "@/policy";
-import {
-  parseBridgeMcpServersObject,
-  resolveBridgeRestrictedSettingsPath,
-} from "@/query";
+import { resolveBridgeRestrictedSettingsPath } from "@/query";
 import { requireClaudeExecutable, runtime } from "@/state";
 
 // Reads live runtime settings through a call so assertions are not narrowed by earlier assignments.
@@ -58,13 +55,32 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     ).toBe("/tmp/pamu-restricted.json");
   });
 
-  test("normalizes native Claude SDK mcpServers objects preserving server names and transports", () => {
-    expect(parseBridgeMcpServersObject(undefined)).toBeUndefined();
-    expect(parseBridgeMcpServersObject(null)).toBeUndefined();
-    expect(parseBridgeMcpServersObject([])).toBeUndefined();
-    expect(parseBridgeMcpServersObject({})).toBeUndefined();
-    expect(
-      parseBridgeMcpServersObject({
+  test("validates native Claude SDK mcpServers objects via initSession Zod schema across stdio, http, and sse", () => {
+    const valid = parseBridgeControlCommand(
+      JSON.stringify({
+        type: "initSession",
+        mcpServers: {
+          github: {
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "mcp-github"],
+            env: { GITHUB_TOKEN: "ghp_secret" },
+          },
+          linear: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: { Authorization: "Bearer lin_tok" },
+          },
+          events: {
+            type: "sse",
+            url: "https://mcp.example.com/sse",
+          },
+        },
+      }),
+    );
+    expect(valid).toEqual({
+      type: "initSession",
+      mcpServers: {
         github: {
           type: "stdio",
           command: "npx",
@@ -76,20 +92,33 @@ describe("Claude bridge untrusted workspace settingSources", () => {
           url: "https://mcp.linear.app/mcp",
           headers: { Authorization: "Bearer lin_tok" },
         },
-      }),
-    ).toEqual({
-      github: {
-        type: "stdio",
-        command: "npx",
-        args: ["-y", "mcp-github"],
-        env: { GITHUB_TOKEN: "ghp_secret" },
-      },
-      linear: {
-        type: "http",
-        url: "https://mcp.linear.app/mcp",
-        headers: { Authorization: "Bearer lin_tok" },
+        events: {
+          type: "sse",
+          url: "https://mcp.example.com/sse",
+        },
       },
     });
+    expect(() =>
+      parseBridgeControlCommand(
+        JSON.stringify({
+          type: "initSession",
+          mcpServers: { bad: { type: "websocket", url: "wss://x" } },
+        }),
+      ),
+    ).toThrow(/mcpServers/);
+    expect(() =>
+      parseBridgeControlCommand(
+        JSON.stringify({
+          type: "initSession",
+          mcpServers: { "   ": { type: "stdio", command: "npx" } },
+        }),
+      ),
+    ).toThrow(/mcpServers/);
+    expect(() =>
+      parseBridgeControlCommand(
+        JSON.stringify({ type: "initSession", mcpServers: [] }),
+      ),
+    ).toThrow(/mcpServers/);
   });
 
   test("hydrates execution settings and mcpServers via initSession command without touching process.env", async () => {

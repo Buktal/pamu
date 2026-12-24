@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use pamu_adapter_support::{
     failure::{build_provider_failure_with_hint, extract_rate_limit_timing},
-    tools::{compact_title, extract_command_from_input, format_json_payload},
+    tools::{extract_command_from_input, extract_tool_title_with_command, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
@@ -36,7 +36,8 @@ pub(crate) fn parse_tool_descriptor(
     } else {
         None
     };
-    let title = derive_tool_title(&tool_name, kind, command.as_deref(), raw_input);
+    let title =
+        extract_tool_title_with_command(&tool_name, kind, command.as_deref(), Some(raw_input));
     let input = format_json_payload(raw_input);
     Some(ToolCallStart {
         call_id,
@@ -329,45 +330,4 @@ fn extract_tool_content_text(data: &Value) -> Option<String> {
         .as_str()
         .filter(|text| !text.is_empty())
         .map(ToOwned::to_owned)
-}
-
-/// Derives a concise single-line title from tool name, classification, command, or input paths/queries.
-fn derive_tool_title(
-    tool_name: &str,
-    kind: ToolKind,
-    command: Option<&str>,
-    input: &Value,
-) -> String {
-    if let Some(cmd) = command {
-        let compacted = compact_title(cmd);
-        if !compacted.is_empty() {
-            return compacted;
-        }
-    }
-    let hint = match kind {
-        ToolKind::FileRead | ToolKind::FileChange => {
-            first_input_string(input, &["filePath", "file_path", "path", "file"])
-        }
-        ToolKind::Search => first_input_string(input, &["pattern", "query", "path", "filePath"]),
-        ToolKind::Web => first_input_string(input, &["query", "url", "pattern"]),
-        _ => first_input_string(input, &["description", "path", "filePath"]),
-    };
-    if let Some(text) = hint {
-        let compacted = compact_title(text);
-        if !compacted.is_empty() {
-            return compacted;
-        }
-    }
-    compact_title(tool_name)
-}
-
-/// Returns the first non-empty string field found among `keys` in a JSON object.
-fn first_input_string<'a>(input: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    let map = input.as_object()?;
-    keys.iter().find_map(|key| {
-        map.get(*key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    })
 }

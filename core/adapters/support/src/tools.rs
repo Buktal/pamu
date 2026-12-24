@@ -63,6 +63,20 @@ pub fn extract_command_from_input(input: &Value) -> Option<String> {
 
 /// Derives a concise display title for a tool invocation from its name, classified kind, and input.
 pub fn extract_tool_title(tool_name: &str, kind: ToolKind, input: Option<&Value>) -> String {
+    extract_tool_title_with_command(tool_name, kind, None, input)
+}
+
+/// Derives a concise display title for a tool invocation, honoring an already-extracted command
+/// before falling back to kind-aware JSON argument keys and finally `tool_name`.
+pub fn extract_tool_title_with_command(
+    tool_name: &str,
+    kind: ToolKind,
+    command: Option<&str>,
+    input: Option<&Value>,
+) -> String {
+    if let Some(cmd) = command.map(str::trim).filter(|cmd| !cmd.is_empty()) {
+        return compact_title(cmd);
+    }
     let obj = input.and_then(Value::as_object);
     let candidate = obj.and_then(|map| match kind {
         ToolKind::Command => first_non_empty_str(
@@ -72,23 +86,37 @@ pub fn extract_tool_title(tool_name: &str, kind: ToolKind, input: Option<&Value>
                 "CommandLine",
                 "command_line",
                 "commandLine",
+                "cmd",
                 "description",
             ],
         ),
         ToolKind::FileRead | ToolKind::FileChange => first_non_empty_str(
             map,
             &[
+                "filePath",
                 "file_path",
                 "path",
+                "file",
                 "notebook_path",
                 "target_file",
+            ],
+        ),
+        ToolKind::Search => {
+            first_non_empty_str(map, &["pattern", "query", "path", "filePath", "glob"])
+        }
+        ToolKind::Web => first_non_empty_str(map, &["url", "query", "pattern"]),
+        ToolKind::Mcp => first_non_empty_str(map, &["query", "path", "url", "title"]),
+        ToolKind::Other => first_non_empty_str(
+            map,
+            &[
+                "description",
+                "subject",
+                "skill",
+                "prompt",
+                "path",
                 "filePath",
             ],
         ),
-        ToolKind::Search => first_non_empty_str(map, &["pattern", "query", "path", "glob"]),
-        ToolKind::Web => first_non_empty_str(map, &["url", "query"]),
-        ToolKind::Mcp => first_non_empty_str(map, &["query", "path", "url", "title"]),
-        ToolKind::Other => first_non_empty_str(map, &["description", "subject", "skill", "prompt"]),
     });
     let fallback = if tool_name.trim().is_empty() {
         "Tool"

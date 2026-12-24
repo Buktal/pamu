@@ -5,7 +5,8 @@
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -17,6 +18,7 @@ use pamu_provider_api::{
     NativeSessionSummary,
 };
 use serde_json::Value;
+use tokio::time::{Instant, timeout};
 
 /// Single-source default per-file line budget for local JSONL metadata pre-reads.
 pub const DEFAULT_META_MAX_LINES: usize = NATIVE_SESSION_META_MAX_LINES;
@@ -297,31 +299,69 @@ pub fn file_mtime_ms(path: &Path) -> Option<i64> {
     i64::try_from(duration.as_millis()).ok()
 }
 
-/// Parses either a numeric Unix timestamp (seconds or milliseconds) or an ISO-8601 / RFC 3339
-/// timestamp string into Unix epoch milliseconds.
-pub fn parse_timestamp_ms(value: &Value) -> Option<i64> {
-    if let Some(number) = value.as_i64() {
-        return Some(normalize_epoch_number(number));
+/// Minimum plausible Unix timestamp in seconds (`2001-09-09T01:46:40Z`), rejecting small integers
+/// like HTTP status codes or relative retry delays when parsing reset timestamps.
+pub const MIN_UNIX_EPOCH_SECONDS: i64 = 1_000_000_000;
+
+/// Minimum plausible Unix timestamp in milliseconds (`2001-09-09T01:46:40Z`).
+pub const MIN_UNIX_EPOCH_MILLIS: i64 = 1_000_000_000_000;
+
+/// Normalizes a numeric Unix timestamp (seconds or milliseconds) into epoch milliseconds.
+/// When `require_modern_epoch` is `true`, rejects values below [`MIN_UNIX_EPOCH_SECONDS`] so small
+/// integers (such as HTTP `429` or relative retry seconds) are never misread as epoch timestamps.
+fn normalize_unix_epoch_ms(raw: i64, require_modern_epoch: bool) -> Option<i64> {
+    if require_modern_epoch {
+        if raw >= MIN_UNIX_EPOCH_MILLIS {
+            return Some(raw);
+        }
+        if raw >= MIN_UNIX_EPOCH_SECONDS {
+            return raw.checked_mul(1_000);
+        }
+        return None;
     }
-    if let Some(number) = value.as_u64().and_then(|n| i64::try_from(n).ok()) {
-        return Some(normalize_epoch_number(number));
+    if raw > 0 && raw < 10_000_000_000 {
+        Some(raw.saturating_mul(1_000))
+    } else {
+        Some(raw)
     }
-    if let Some(float) = value.as_f64()
+}
+
+/// Parses a JSON numeric epoch (seconds or ms) or RFC 3339 / ISO-8601 string into epoch milliseconds.
+pub fn parse_epoch_value_ms(
+    val: &Value,
+    require_modern_epoch: bool,
+    allow_civil_utc: bool,
+) -> Option<i64> {
+    if let Some(number) = val.as_i64() {
+        return normalize_unix_epoch_ms(number, require_modern_epoch);
+    }
+    if let Some(number) = val.as_u64().and_then(|n| i64::try_from(n).ok()) {
+        return normalize_unix_epoch_ms(number, require_modern_epoch);
+    }
+    if let Some(float) = val.as_f64()
         && float.is_finite()
         && float >= 0.0
     {
-        return Some(normalize_epoch_number(float as i64));
+        let rounded = if require_modern_epoch {
+            float.round() as i64
+        } else {
+            float as i64
+        };
+        return normalize_unix_epoch_ms(rounded, require_modern_epoch);
     }
-    value.as_str().and_then(parse_iso8601_ms)
+    val.as_str().and_then(|raw| {
+        if allow_civil_utc {
+            parse_iso8601_ms(raw)
+        } else {
+            crate::failure::parse_rfc3339_utc_ms(raw)
+        }
+    })
 }
 
-/// Normalizes Unix seconds vs milliseconds into epoch milliseconds.
-fn normalize_epoch_number(raw: i64) -> i64 {
-    if raw > 0 && raw < 10_000_000_000 {
-        raw.saturating_mul(1000)
-    } else {
-        raw
-    }
+/// Parses either a numeric Unix timestamp (seconds or milliseconds) or an ISO-8601 / RFC 3339
+/// timestamp string into Unix epoch milliseconds.
+pub fn parse_timestamp_ms(value: &Value) -> Option<i64> {
+    parse_epoch_value_ms(value, false, true)
 }
 
 /// Parses an ISO-8601 / RFC 3339 timestamp string (`YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`) into epoch ms via `jiff`.
@@ -336,16 +376,55 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<i64> {
     Some(ts.as_millisecond())
 }
 
-/// Normalizes a provider quota reset value (Unix seconds/ms integer or float, or ISO-8601 string) into epoch ms.
+/// Normalizes a provider quota reset value (Unix seconds/ms integer or float, or ISO-8601 string)
+/// into epoch ms, rejecting small integers below [`MIN_UNIX_EPOCH_SECONDS`].
 pub fn parse_quota_reset_ms(value: Option<&Value>) -> Option<i64> {
-    let val = value?;
-    if let Some(raw) = val.as_i64() {
-        return (raw > 0).then(|| normalize_epoch_number(raw));
+    parse_epoch_value_ms(value?, true, true)
+}
+
+/// Scans `files` off the async runtime thread via `tokio::task::spawn_blocking`, enforcing both
+/// `per_file_timeout` and `total_timeout` budgets and returning `(parsed_items, truncated)`.
+pub async fn scan_files_with_budgets<T, F>(
+    files: Vec<PathBuf>,
+    per_file_timeout: Duration,
+    total_timeout: Duration,
+    read_one: F,
+) -> (Vec<T>, bool)
+where
+    T: Send + 'static,
+    F: Fn(&Path) -> Option<T> + Send + Sync + 'static,
+{
+    let reader = Arc::new(read_one);
+    let deadline = Instant::now() + total_timeout;
+    let mut results = Vec::new();
+    let mut truncated = false;
+
+    for file_path in files {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            truncated = true;
+            break;
+        }
+        let step_budget = remaining.min(per_file_timeout);
+        let reader_clone = Arc::clone(&reader);
+        let read_result = timeout(
+            step_budget,
+            tokio::task::spawn_blocking(move || reader_clone(&file_path)),
+        )
+        .await;
+        match read_result {
+            Ok(Ok(Some(item))) => results.push(item),
+            Ok(Ok(None)) | Ok(Err(_)) => {}
+            Err(_) => {
+                truncated = true;
+                if Instant::now() >= deadline {
+                    break;
+                }
+            }
+        }
     }
-    if let Some(raw) = val.as_f64().filter(|v| v.is_finite() && *v > 0.0) {
-        return Some(normalize_epoch_number(raw.round() as i64));
-    }
-    val.as_str().and_then(parse_iso8601_ms)
+
+    (results, truncated)
 }
 
 /// Normalizes a filesystem path string for cross-platform equality comparison.

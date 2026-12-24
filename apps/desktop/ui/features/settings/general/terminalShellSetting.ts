@@ -1,5 +1,5 @@
 /**
- * Boundary validation and controller state model for Settings -> General default terminal shell.
+ * Boundary validation and controller binding for Settings -> General default terminal shell.
  * Mirrors Rust `core/src/terminal/shell.rs::normalize_terminal_shell_input` and `MAX_TERMINAL_SHELL_CHARS`.
  */
 import {
@@ -8,6 +8,7 @@ import {
 } from "@pamu/contracts";
 import { getTerminalShellInfo, pickTerminalShell } from "@/agent/shell";
 import { normalizePathInput, useSettingsStore } from "@/state";
+import { createPathSettingController } from "./pathSettingController";
 
 export type TerminalShellValidationErrorReason = "controlChars" | "tooLong";
 
@@ -83,199 +84,54 @@ export function validateTerminalShellInput(
   return { ok: true, value: normalized };
 }
 
-// Determines whether a draft value differs from the persisted setting after safe normalization.
-function computeIsDirty(draft: string, savedShell: string | null): boolean {
-  const checked = validateTerminalShellInput(draft);
-  return checked.ok ? checked.value !== savedShell : true;
-}
-
-// Builds the initial controller state snapshot from the currently saved setting.
-function createInitialState(
-  initialSaved: string | null,
-): TerminalShellSettingState {
-  return {
-    draft: initialSaved ?? "",
-    savedShell: initialSaved,
-    isDirty: false,
-    saving: false,
-    picking: false,
-    loadingInfo: false,
-    shellInfo: null,
-    errorKey: null,
-    savedNotice: false,
-  };
-}
-
-// Produces the rollback state patch when host settings persistence fails or rejects.
-function buildSaveFailurePatch(
-  draft: string,
-  currentSaved: string | null,
-): Partial<TerminalShellSettingState> {
-  return {
-    saving: false,
-    savedShell: currentSaved,
-    isDirty: computeIsDirty(draft, currentSaved),
-    errorKey: "settings.general.terminalShell.errorSaveFailed",
-    savedNotice: false,
-  };
-}
-
-// Handles native file picking, client boundary validation, and persistence for one picked shell path.
-async function runBrowseFlow(params: {
-  getState: () => TerminalShellSettingState;
-  updateState: (partial: Partial<TerminalShellSettingState>) => void;
-  commitValue: (
-    value: string | null,
-    nextDraftOnSuccess: string,
-  ) => Promise<boolean>;
-}): Promise<boolean> {
-  const { getState, updateState, commitValue } = params;
-  if (getState().saving || getState().picking) return false;
-  updateState({ picking: true, errorKey: null, savedNotice: false });
-
-  let picked: string | null = null;
-  try {
-    picked = await pickTerminalShell();
-  } catch {
-    updateState({
-      picking: false,
-      errorKey: "settings.general.terminalShell.errorSaveFailed",
-    });
-    return false;
-  }
-
-  updateState({ picking: false });
-  if (picked === null) return false;
-
-  const validated = validateTerminalShellInput(picked);
-  if (!validated.ok) {
-    updateState({
-      draft: picked,
-      isDirty: true,
-      errorKey: validated.errorKey,
-      savedNotice: false,
-    });
-    return false;
-  }
-
-  const nextDraft = validated.value ?? "";
-  updateState({
-    draft: nextDraft,
-    isDirty: computeIsDirty(nextDraft, getState().savedShell),
-  });
-  return commitValue(validated.value, nextDraft);
-}
-
 // Creates a framework-agnostic controller coordinating shell validation, native picking, save/rollback, and info refresh.
 export function createTerminalShellSettingController(): TerminalShellSettingController {
-  let state = createInitialState(
-    useSettingsStore.getState().settings.terminalShell,
-  );
-  let infoRequestSeq = 0;
-  const listeners = new Set<() => void>();
+  const base = createPathSettingController<
+    TerminalShellInfo,
+    TerminalShellErrorKey
+  >({
+    readSaved: () => useSettingsStore.getState().settings.terminalShell,
+    validate: validateTerminalShellInput,
+    persist: (value) => useSettingsStore.getState().setTerminalShell(value),
+    pickPath: pickTerminalShell,
+    loadInfo: getTerminalShellInfo,
+    saveFailedErrorKey: "settings.general.terminalShell.errorSaveFailed",
+  });
 
-  // Applies a partial state update and notifies subscribed views.
-  const updateState = (partial: Partial<TerminalShellSettingState>): void => {
-    state = { ...state, ...partial };
-    for (const listener of listeners) {
-      listener();
-    }
+  // Projects generic controller state onto the domain-specific `TerminalShellSettingState` shape.
+  const projectState = (): TerminalShellSettingState => {
+    const s = base.getState();
+    return {
+      draft: s.draft,
+      savedShell: s.savedValue,
+      isDirty: s.isDirty,
+      saving: s.saving,
+      picking: s.picking,
+      loadingInfo: s.loadingInfo,
+      shellInfo: s.info,
+      errorKey: s.errorKey,
+      savedNotice: s.savedNotice,
+    };
   };
 
-  // Refreshes effective shell resolution info from the host, ignoring stale in-flight responses.
-  const refreshShellInfo = async (): Promise<TerminalShellInfo | null> => {
-    const seq = ++infoRequestSeq;
-    updateState({ loadingInfo: true });
-    try {
-      const info = await getTerminalShellInfo();
-      if (seq === infoRequestSeq) {
-        updateState({ shellInfo: info, loadingInfo: false });
-      }
-      return info;
-    } catch {
-      if (seq === infoRequestSeq) {
-        updateState({ loadingInfo: false });
-      }
-      return null;
-    }
-  };
-
-  // Persists one already-validated shell value, syncing draft/saved state and refreshing host resolution info.
-  const commitValidatedValue = async (
-    value: string | null,
-    nextDraftOnSuccess: string,
-  ): Promise<boolean> => {
-    updateState({ saving: true, errorKey: null, savedNotice: false });
-    try {
-      const ok = await useSettingsStore.getState().setTerminalShell(value);
-      const currentSaved = useSettingsStore.getState().settings.terminalShell;
-      if (!ok) {
-        updateState(buildSaveFailurePatch(state.draft, currentSaved));
-        return false;
-      }
-      updateState({
-        saving: false,
-        savedShell: currentSaved,
-        draft: nextDraftOnSuccess,
-        isDirty: false,
-        errorKey: null,
-        savedNotice: true,
-      });
-      await refreshShellInfo();
-      return true;
-    } catch {
-      updateState(
-        buildSaveFailurePatch(
-          state.draft,
-          useSettingsStore.getState().settings.terminalShell,
-        ),
-      );
-      return false;
-    }
-  };
+  let cachedRaw = base.getState();
+  let cachedProjected = projectState();
 
   return {
-    getState: () => state,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    setDraft: (value) => {
-      updateState({
-        draft: value,
-        isDirty: computeIsDirty(value, state.savedShell),
-        errorKey: null,
-        savedNotice: false,
-      });
-    },
-    syncSavedShell: (savedShell) => {
-      if (savedShell === state.savedShell) return;
-      const nextDraft = state.isDirty ? state.draft : (savedShell ?? "");
-      updateState({
-        savedShell,
-        draft: nextDraft,
-        isDirty: computeIsDirty(nextDraft, savedShell),
-      });
-    },
-    refreshShellInfo,
-    save: async () => {
-      if (state.saving || state.picking) return false;
-      const validated = validateTerminalShellInput(state.draft);
-      if (!validated.ok) {
-        updateState({ errorKey: validated.errorKey, savedNotice: false });
-        return false;
+    getState: () => {
+      const nextRaw = base.getState();
+      if (nextRaw !== cachedRaw) {
+        cachedRaw = nextRaw;
+        cachedProjected = projectState();
       }
-      return commitValidatedValue(validated.value, validated.value ?? "");
+      return cachedProjected;
     },
-    browse: () =>
-      runBrowseFlow({
-        getState: () => state,
-        updateState,
-        commitValue: commitValidatedValue,
-      }),
-    resetToAuto: async () => {
-      if (state.saving || state.picking) return false;
-      return commitValidatedValue(null, "");
-    },
+    subscribe: base.subscribe,
+    setDraft: base.setDraft,
+    syncSavedShell: base.syncSaved,
+    refreshShellInfo: base.refreshInfo,
+    save: base.save,
+    browse: base.browse,
+    resetToAuto: base.reset,
   };
 }

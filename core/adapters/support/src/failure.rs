@@ -288,7 +288,7 @@ fn extract_timing_from_json(value: &Value, depth: usize) -> (Option<i64>, Option
                     | "next"
             )
         {
-            reset_at_ms = parse_epoch_ms_value(val);
+            reset_at_ms = crate::sessions::parse_epoch_value_ms(val, true, false);
         }
         if retry_after_ms.is_none()
             && matches!(
@@ -313,30 +313,6 @@ fn extract_timing_from_json(value: &Value, depth: usize) -> (Option<i64>, Option
         }
     }
     (reset_at_ms, retry_after_ms)
-}
-
-/// Parses an epoch millisecond/second JSON number or RFC 3339 UTC timestamp string into epoch ms.
-fn parse_epoch_ms_value(val: &Value) -> Option<i64> {
-    if let Some(n) = val.as_i64() {
-        if n >= 1_000_000_000_000 {
-            return Some(n);
-        }
-        if n >= 1_000_000_000 {
-            return n.checked_mul(1_000);
-        }
-        return None;
-    }
-    if let Some(f) = val.as_f64().filter(|f| f.is_finite() && *f > 0.0) {
-        let n = f as i64;
-        if n >= 1_000_000_000_000 {
-            return Some(n);
-        }
-        if n >= 1_000_000_000 {
-            return n.checked_mul(1_000);
-        }
-        return None;
-    }
-    val.as_str().and_then(parse_rfc3339_utc_ms)
 }
 
 /// Parses a JSON number/string representing seconds into milliseconds.

@@ -3,10 +3,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+  MAX_STANDALONE_STDIN_BYTES,
   parseBridgeControlCommand,
   parseClaudeForkInput,
   parseClaudeListSessionsInput,
   parseClaudeReadHistoryInput,
+  readBoundedStreamText,
 } from "@/commands";
 
 describe("claude-bridge stdin command parsers", () => {
@@ -153,5 +155,25 @@ describe("claude-bridge stdin command parsers", () => {
       dir: null,
     });
     expect(() => parseClaudeReadHistoryInput("{}")).toThrow(/nativeSession/);
+  });
+
+  test("readBoundedStreamText enforces exact byte limit and rejects oversized standalone stdin", async () => {
+    async function* chunks(items: Array<Buffer | string>) {
+      for (const item of items) yield item;
+    }
+
+    expect(MAX_STANDALONE_STDIN_BYTES).toBe(4 * 1024 * 1024);
+    const exact = await readBoundedStreamText(
+      chunks(["  ", Buffer.from("hello", "utf8"), "  "]),
+      9,
+    );
+    expect(exact).toBe("hello");
+
+    await expect(
+      readBoundedStreamText(
+        chunks([Buffer.alloc(5, 0x61), Buffer.alloc(6, 0x62)]),
+        10,
+      ),
+    ).rejects.toThrow(/exceeded maximum limit of 10 bytes/);
   });
 });

@@ -9,6 +9,7 @@ import type {
   InteractionRequest,
   Question,
 } from "@pamu/contracts";
+import { z } from "zod";
 import { isClaudeReadOnlyTool } from "@/policy";
 import { emit, requests, runtime } from "@/state";
 import { markStarted } from "./turns";
@@ -39,36 +40,45 @@ function collectReply(
   });
 }
 
-// Parses AskUserQuestion tool input into protocol questions, dropping malformed items.
+const askUserQuestionOptionSchema = z.object({
+  label: z.string(),
+  description: z.unknown().optional(),
+});
+
+const askUserQuestionItemSchema = z.object({
+  question: z.string(),
+  options: z.array(z.unknown()),
+  multiSelect: z.unknown().optional(),
+});
+
+// Parses AskUserQuestion tool input into protocol questions via Zod, dropping malformed items.
 function readQuestions(input: unknown): Question[] {
   if (!Array.isArray(input)) return [];
-  return input.flatMap((item, index) => {
-    if (typeof item?.question !== "string" || !Array.isArray(item.options))
-      return [];
-    const options = item.options.flatMap(
-      (
-        option: { label?: unknown; description?: unknown },
-        optionIndex: number,
-      ) =>
-        typeof option?.label === "string"
-          ? [
-              {
-                id: String(optionIndex),
-                label: option.label,
-                description:
-                  typeof option.description === "string"
-                    ? option.description
-                    : null,
-              },
-            ]
-          : [],
+  return input.flatMap((rawItem, index) => {
+    const parsedItem = askUserQuestionItemSchema.safeParse(rawItem);
+    if (!parsedItem.success) return [];
+    const options = parsedItem.data.options.flatMap(
+      (rawOption, optionIndex) => {
+        const parsedOption = askUserQuestionOptionSchema.safeParse(rawOption);
+        if (!parsedOption.success) return [];
+        return [
+          {
+            id: String(optionIndex),
+            label: parsedOption.data.label,
+            description:
+              typeof parsedOption.data.description === "string"
+                ? parsedOption.data.description
+                : null,
+          },
+        ];
+      },
     );
     return [
       {
         id: String(index),
-        prompt: item.question,
+        prompt: parsedItem.data.question,
         options,
-        multiple: item.multiSelect === true,
+        multiple: parsedItem.data.multiSelect === true,
         allowsText: true,
         sensitive: false,
         required: true,

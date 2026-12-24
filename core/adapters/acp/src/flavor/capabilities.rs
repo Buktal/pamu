@@ -119,15 +119,6 @@ pub trait AcpFlavor: Send + Sync {
         }
     }
 
-    /// Optional flavor hook refining negotiated capabilities after ACP `initialize`.
-    fn refine_capabilities(
-        &self,
-        negotiated: ProviderCapabilities,
-        _agent_caps: &AgentCapabilities,
-    ) -> ProviderCapabilities {
-        negotiated
-    }
-
     /// Optional flavor hook reading on-demand quota windows on explicit user refresh (zero polling).
     fn refresh_quota_windows(
         &self,

@@ -186,6 +186,32 @@ mod shared_base {
         assert_eq!(parse_iso8601_ms("1970-01-01T08:00:00+08:00"), Some(0));
         assert_eq!(parse_iso8601_ms("1970-01-01 00:00:02"), Some(2_000));
         assert_eq!(parse_iso8601_ms("invalid"), None);
+        // Unified quota-reset parser must reject small integers (like HTTP 429 or relative seconds)
+        // while normalizing modern Unix seconds, Unix ms, and ISO-8601 strings.
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(429))),
+            None
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(60))),
+            None
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(0))),
+            None
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(1_740_000_000))),
+            Some(1_740_000_000_000)
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!(1_740_000_000_123_i64))),
+            Some(1_740_000_000_123)
+        );
+        assert_eq!(
+            crate::sessions::parse_quota_reset_ms(Some(&serde_json::json!("2026-04-01T12:00:00Z"))),
+            parse_iso8601_ms("2026-04-01T12:00:00Z")
+        );
     }
 
     /// Verifies canonical reasoning effort normalization and nearest-level clamping.
@@ -225,15 +251,15 @@ mod shared_base {
         std::fs::create_dir_all(&outside).unwrap();
         let canonical_root = dunce::canonicalize(&workspace).unwrap();
 
-        assert!(crate::path::is_path_within_canonical_root(
+        assert!(crate::policy::is_path_within_canonical_root(
             &canonical_root,
             Path::new("nested/file.rs")
         ));
-        assert!(!crate::path::is_path_within_canonical_root(
+        assert!(!crate::policy::is_path_within_canonical_root(
             &canonical_root,
             Path::new("../outside/escape.rs")
         ));
-        assert!(!crate::path::is_path_within_canonical_root(
+        assert!(!crate::policy::is_path_within_canonical_root(
             &canonical_root,
             &outside.join("abs.rs")
         ));

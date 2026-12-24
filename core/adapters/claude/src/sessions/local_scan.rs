@@ -11,7 +11,6 @@ use std::{
 };
 
 use serde_json::Value;
-use tokio::time::{Instant, timeout};
 
 use pamu_adapter_support::sessions::{
     self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES,
@@ -143,40 +142,21 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
 ) -> (Vec<NativeSessionSummary>, HashSet<String>, bool) {
     let mut results = Vec::new();
     let mut excluded_ids = HashSet::new();
-    let mut truncated = false;
     let projects_dir = config_dir.join("projects");
     let Ok(project_entries) = fs::read_dir(&projects_dir) else {
         return (results, excluded_ids, false);
     };
 
     let jsonl_files = collect_local_claude_jsonl_files(project_entries);
-    let deadline = Instant::now() + total_timeout;
+    let (scanned, truncated) = sessions::scan_files_with_budgets(
+        jsonl_files,
+        per_file_timeout,
+        total_timeout,
+        pre_read_claude_jsonl_meta,
+    )
+    .await;
 
-    for file_path in jsonl_files {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            truncated = true;
-            break;
-        }
-        let step_budget = remaining.min(per_file_timeout);
-        let path_for_task = file_path.clone();
-        let read_result = timeout(
-            step_budget,
-            tokio::task::spawn_blocking(move || pre_read_claude_jsonl_meta(&path_for_task)),
-        )
-        .await;
-        let meta = match read_result {
-            Ok(Ok(Some(meta))) => meta,
-            Ok(Ok(None)) => continue,
-            Ok(Err(_)) => continue,
-            Err(_) => {
-                truncated = true;
-                if Instant::now() >= deadline {
-                    break;
-                }
-                continue;
-            }
-        };
+    for meta in scanned {
         if meta.is_sidechain {
             excluded_ids.insert(meta.session_id);
             continue;

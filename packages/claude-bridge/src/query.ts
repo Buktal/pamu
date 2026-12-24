@@ -1,7 +1,6 @@
 // SDK session: query lifecycle, message stream consumption, and event translation.
 import { PassThrough } from "node:stream";
 import {
-  type McpServerConfig,
   type Query,
   query,
   type SDKMessage,
@@ -273,24 +272,6 @@ export function resolveBridgeRestrictedSettingsPath(
 ): string | undefined {
   const trimmed = raw?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
-}
-
-// Validates and normalizes an unknown `mcpServers` map object into native Claude SDK server configs.
-export function parseBridgeMcpServersObject(
-  parsed: unknown,
-): Record<string, McpServerConfig> | undefined {
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return undefined;
-  }
-  const entries = Object.entries(parsed as Record<string, unknown>).filter(
-    ([name, cfg]) =>
-      name.trim().length > 0 &&
-      cfg !== null &&
-      typeof cfg === "object" &&
-      !Array.isArray(cfg),
-  );
-  if (entries.length === 0) return undefined;
-  return Object.fromEntries(entries) as Record<string, McpServerConfig>;
 }
 
 // Opens a resumable SDK query configured with the resolved permission/model policy and registers it in runtime.

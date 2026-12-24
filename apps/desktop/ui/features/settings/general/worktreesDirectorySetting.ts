@@ -1,5 +1,5 @@
 /**
- * Boundary validation and controller state model for Settings -> General managed worktree directory.
+ * Boundary validation and controller binding for Settings -> General managed worktree directory.
  * Mirrors Rust `core/runtime/src/workspace/worktree_roots.rs::normalize_and_validate_worktrees_directory`
  * and `MAX_WORKTREE_DIRECTORY_CHARS`.
  */
@@ -12,6 +12,7 @@ import {
   pickWorkspaceDirectory,
 } from "@/agent/shell";
 import { normalizePathInput, useSettingsStore } from "@/state";
+import { createPathSettingController } from "./pathSettingController";
 
 export type WorktreesDirectoryValidationErrorReason =
   | "controlChars"
@@ -169,220 +170,55 @@ export function validateWorktreesDirectoryInput(
   return { ok: true, value: trimTrailingSeparators(normalized) };
 }
 
-// Determines whether a draft value differs from the persisted setting after safe normalization.
-function computeIsDirty(draft: string, savedDirectory: string | null): boolean {
-  const checked = validateWorktreesDirectoryInput(draft);
-  return checked.ok ? checked.value !== savedDirectory : true;
-}
-
-// Builds the initial controller state snapshot from the currently saved setting.
-function createInitialState(
-  initialSaved: string | null,
-): WorktreesDirectorySettingState {
-  return {
-    draft: initialSaved ?? "",
-    savedDirectory: initialSaved,
-    isDirty: false,
-    saving: false,
-    picking: false,
-    loadingInfo: false,
-    info: null,
-    errorKey: null,
-    savedNotice: false,
-  };
-}
-
-// Produces the rollback state patch when host settings persistence fails or rejects.
-function buildSaveFailurePatch(
-  draft: string,
-  currentSaved: string | null,
-): Partial<WorktreesDirectorySettingState> {
-  return {
-    saving: false,
-    savedDirectory: currentSaved,
-    isDirty: computeIsDirty(draft, currentSaved),
-    errorKey: "settings.general.worktreesDirectory.errorSaveFailed",
-    savedNotice: false,
-  };
-}
-
-// Handles native folder picking, client validation, and immediate persistence for one picked directory.
-async function runBrowseFlow(params: {
-  getState: () => WorktreesDirectorySettingState;
-  updateState: (partial: Partial<WorktreesDirectorySettingState>) => void;
-  commitValue: (
-    value: string | null,
-    nextDraftOnSuccess: string,
-  ) => Promise<boolean>;
-}): Promise<boolean> {
-  const { getState, updateState, commitValue } = params;
-  if (getState().saving || getState().picking) return false;
-  updateState({ picking: true, errorKey: null, savedNotice: false });
-
-  let picked: string | null = null;
-  try {
-    picked = await pickWorkspaceDirectory();
-  } catch {
-    updateState({
-      picking: false,
-      errorKey: "settings.general.worktreesDirectory.errorSaveFailed",
-    });
-    return false;
-  }
-
-  updateState({ picking: false });
-  if (picked === null) return false;
-
-  const validated = validateWorktreesDirectoryInput(picked);
-  if (!validated.ok) {
-    updateState({
-      draft: picked,
-      isDirty: true,
-      errorKey: validated.errorKey,
-      savedNotice: false,
-    });
-    return false;
-  }
-
-  const nextDraft = validated.value ?? "";
-  updateState({
-    draft: nextDraft,
-    isDirty: computeIsDirty(nextDraft, getState().savedDirectory),
-  });
-  return commitValue(validated.value, nextDraft);
-}
-
-// Persists one validated worktree directory override, syncing draft/saved state and refreshing host root info.
-async function runCommitValidatedValue(params: {
-  getState: () => WorktreesDirectorySettingState;
-  updateState: (partial: Partial<WorktreesDirectorySettingState>) => void;
-  refreshInfo: () => Promise<ManagedWorktreeRootsInfo | null>;
-  value: string | null;
-  nextDraftOnSuccess: string;
-}): Promise<boolean> {
-  const { getState, updateState, refreshInfo, value, nextDraftOnSuccess } =
-    params;
-  updateState({ saving: true, errorKey: null, savedNotice: false });
-  try {
-    const ok = await useSettingsStore.getState().setWorktreesDirectory(value);
-    const currentSaved =
-      useSettingsStore.getState().settings.worktreesDirectory;
-    if (!ok) {
-      updateState(buildSaveFailurePatch(getState().draft, currentSaved));
-      return false;
-    }
-    updateState({
-      saving: false,
-      savedDirectory: currentSaved,
-      draft: nextDraftOnSuccess,
-      isDirty: false,
-      errorKey: null,
-      savedNotice: true,
-    });
-    await refreshInfo();
-    return true;
-  } catch {
-    updateState(
-      buildSaveFailurePatch(
-        getState().draft,
-        useSettingsStore.getState().settings.worktreesDirectory,
-      ),
-    );
-    return false;
-  }
-}
-
 // Creates a framework-agnostic controller coordinating directory validation, native picking, save/rollback, and info refresh.
 export function createWorktreesDirectorySettingController(): WorktreesDirectorySettingController {
-  let state = createInitialState(
-    useSettingsStore.getState().settings.worktreesDirectory,
-  );
-  let infoRequestSeq = 0;
-  const listeners = new Set<() => void>();
+  const base = createPathSettingController<
+    ManagedWorktreeRootsInfo,
+    WorktreesDirectoryErrorKey
+  >({
+    readSaved: () => useSettingsStore.getState().settings.worktreesDirectory,
+    validate: validateWorktreesDirectoryInput,
+    persist: (value) =>
+      useSettingsStore.getState().setWorktreesDirectory(value),
+    pickPath: pickWorkspaceDirectory,
+    loadInfo: getWorktreesDirectoryInfo,
+    saveFailedErrorKey: "settings.general.worktreesDirectory.errorSaveFailed",
+  });
 
-  // Applies a partial state update and notifies subscribed views.
-  const updateState = (
-    partial: Partial<WorktreesDirectorySettingState>,
-  ): void => {
-    state = { ...state, ...partial };
-    for (const listener of listeners) {
-      listener();
-    }
+  // Projects generic controller state onto the domain-specific `WorktreesDirectorySettingState` shape.
+  const projectState = (): WorktreesDirectorySettingState => {
+    const s = base.getState();
+    return {
+      draft: s.draft,
+      savedDirectory: s.savedValue,
+      isDirty: s.isDirty,
+      saving: s.saving,
+      picking: s.picking,
+      loadingInfo: s.loadingInfo,
+      info: s.info,
+      errorKey: s.errorKey,
+      savedNotice: s.savedNotice,
+    };
   };
 
-  // Refreshes effective and historical managed worktree root info from the host, dropping stale responses.
-  const refreshInfo = async (): Promise<ManagedWorktreeRootsInfo | null> => {
-    const seq = ++infoRequestSeq;
-    updateState({ loadingInfo: true });
-    try {
-      const info = await getWorktreesDirectoryInfo();
-      if (seq === infoRequestSeq) {
-        updateState({ info, loadingInfo: false });
-      }
-      return info;
-    } catch {
-      if (seq === infoRequestSeq) {
-        updateState({ loadingInfo: false });
-      }
-      return null;
-    }
-  };
-
-  // Persists one validated worktree directory override through the shared commit runner.
-  const commitValidatedValue = (
-    value: string | null,
-    nextDraftOnSuccess: string,
-  ): Promise<boolean> =>
-    runCommitValidatedValue({
-      getState: () => state,
-      updateState,
-      refreshInfo,
-      value,
-      nextDraftOnSuccess,
-    });
+  let cachedRaw = base.getState();
+  let cachedProjected = projectState();
 
   return {
-    getState: () => state,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    setDraft: (value) => {
-      updateState({
-        draft: value,
-        isDirty: computeIsDirty(value, state.savedDirectory),
-        errorKey: null,
-        savedNotice: false,
-      });
-    },
-    syncSavedDirectory: (savedDirectory) => {
-      if (savedDirectory === state.savedDirectory) return;
-      const nextDraft = state.isDirty ? state.draft : (savedDirectory ?? "");
-      updateState({
-        savedDirectory,
-        draft: nextDraft,
-        isDirty: computeIsDirty(nextDraft, savedDirectory),
-      });
-    },
-    refreshInfo,
-    save: async () => {
-      if (state.saving || state.picking) return false;
-      const validated = validateWorktreesDirectoryInput(state.draft);
-      if (!validated.ok) {
-        updateState({ errorKey: validated.errorKey, savedNotice: false });
-        return false;
+    getState: () => {
+      const nextRaw = base.getState();
+      if (nextRaw !== cachedRaw) {
+        cachedRaw = nextRaw;
+        cachedProjected = projectState();
       }
-      return commitValidatedValue(validated.value, validated.value ?? "");
+      return cachedProjected;
     },
-    browse: () =>
-      runBrowseFlow({
-        getState: () => state,
-        updateState,
-        commitValue: commitValidatedValue,
-      }),
-    resetToDefault: async () => {
-      if (state.saving || state.picking) return false;
-      return commitValidatedValue(null, "");
-    },
+    subscribe: base.subscribe,
+    setDraft: base.setDraft,
+    syncSavedDirectory: base.syncSaved,
+    refreshInfo: base.refreshInfo,
+    save: base.save,
+    browse: base.browse,
+    resetToDefault: base.reset,
   };
 }

@@ -81,41 +81,22 @@ pub(crate) async fn run_list_native_sessions(
     let mut files = Vec::new();
     collect_jsonl_files(&root, 0, &mut files);
 
-    let deadline = Instant::now() + PI_SCAN_TOTAL_TIMEOUT;
-    let mut scan_truncated = false;
-    let mut summaries = Vec::new();
-    for file_path in files {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            scan_truncated = true;
-            break;
-        };
-        let step_budget = PI_FILE_PRE_READ_TIMEOUT.min(remaining);
-        let path_for_task = file_path.clone();
-        let read_result = timeout(
-            step_budget,
-            tokio::task::spawn_blocking(move || pre_read_pi_session_meta(&path_for_task)),
-        )
-        .await;
-        match read_result {
-            Err(_) => {
-                scan_truncated = true;
-                if Instant::now() >= deadline {
-                    break;
-                }
-                continue;
-            }
-            Ok(Ok(Some(summary))) => {
-                if !sessions::workspace_matches(
-                    summary.workspace_path.as_deref(),
-                    request.workspace.as_deref(),
-                ) {
-                    continue;
-                }
-                summaries.push(summary);
-            }
-            _ => continue,
-        }
-    }
+    let (scanned, scan_truncated) = sessions::scan_files_with_budgets(
+        files,
+        PI_FILE_PRE_READ_TIMEOUT,
+        PI_SCAN_TOTAL_TIMEOUT,
+        pre_read_pi_session_meta,
+    )
+    .await;
+    let summaries: Vec<NativeSessionSummary> = scanned
+        .into_iter()
+        .filter(|summary| {
+            sessions::workspace_matches(
+                summary.workspace_path.as_deref(),
+                request.workspace.as_deref(),
+            )
+        })
+        .collect();
 
     let limit = if request.limit == 0 {
         DEFAULT_SCAN_PAGE_SIZE

@@ -2,8 +2,8 @@
  * Wire-protocol command handlers and standalone CLI mode runners for the Claude Code SDK bridge.
  * Keeps `index.ts` restricted to process entry-point assembly and lifecycle shutdown.
  */
-import { text as readStreamText } from "node:stream/consumers";
 import type {
+  McpServerConfig,
   SDKUserMessage,
   PermissionMode as SdkPermissionMode,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -33,11 +33,7 @@ import { buildClaudeCompactPrompt } from "@/turn/compaction";
 import { createTurn, finish } from "@/turn/turns";
 import { buildClaudeUserContent } from "./attachments";
 import { type ClaudeQueryPolicy, resolveClaudeQueryPolicy } from "./policy";
-import {
-  closeIdleQuery,
-  openQuery,
-  parseBridgeMcpServersObject,
-} from "./query";
+import { closeIdleQuery, openQuery } from "./query";
 import {
   dismissRequests,
   emit,
@@ -222,12 +218,50 @@ export type BridgeControlCommand =
       permissionMode?: PermissionMode;
       modelId?: string | null;
       reasoningEffort?: string | null;
-      mcpServers?: unknown;
+      mcpServers?: Record<string, McpServerConfig> | null;
     };
+
+/** Maximum UTF-8 byte payload accepted on stdin for standalone bridge CLI subcommands (4 MiB). */
+export const MAX_STANDALONE_STDIN_BYTES = 4 * 1024 * 1024;
 
 const optionalNullableStringSchema = z.string().nullable().optional();
 const defaultedNullableStringSchema = z.string().nullable().default(null);
 const optionalNullableNumberSchema = z.number().finite().nullable().optional();
+
+const bridgeMcpServerConfigSchema: z.ZodType<McpServerConfig> =
+  z.discriminatedUnion("type", [
+    z.object({
+      type: z.literal("stdio"),
+      command: z.string().min(1),
+      args: z.array(z.string()).optional(),
+      env: z.record(z.string(), z.string()).optional(),
+    }),
+    z.object({
+      type: z.literal("http"),
+      url: z.string().min(1),
+      headers: z.record(z.string(), z.string()).optional(),
+    }),
+    z.object({
+      type: z.literal("sse"),
+      url: z.string().min(1),
+      headers: z.record(z.string(), z.string()).optional(),
+    }),
+  ]);
+
+const bridgeMcpServersSchema: z.ZodType<
+  Record<string, McpServerConfig> | null | undefined
+> = z
+  .record(
+    z
+      .string()
+      .refine(
+        (key) => key.trim().length > 0,
+        "MCP server name must not be blank",
+      ),
+    bridgeMcpServerConfigSchema,
+  )
+  .nullable()
+  .optional();
 
 const permissionModeSchema: z.ZodType<PermissionMode> = z.enum([
   "read_only",
@@ -287,7 +321,7 @@ const bridgeControlCommandSchema: z.ZodType<BridgeControlCommand> =
       permissionMode: permissionModeSchema.optional(),
       modelId: optionalNullableStringSchema,
       reasoningEffort: optionalNullableStringSchema,
-      mcpServers: z.unknown().optional(),
+      mcpServers: bridgeMcpServersSchema,
     }),
     z.object({
       type: z.literal("start"),
@@ -396,7 +430,10 @@ export async function handleBridgeCommand(command: BridgeControlCommand) {
       if (command.reasoningEffort !== undefined) {
         runtime.activeReasoningEffort = command.reasoningEffort ?? null;
       }
-      runtime.mcpServers = parseBridgeMcpServersObject(command.mcpServers);
+      runtime.mcpServers =
+        command.mcpServers && Object.keys(command.mcpServers).length > 0
+          ? command.mcpServers
+          : undefined;
       break;
     case "start":
       await handleStartCommand(command);
@@ -427,9 +464,34 @@ export async function handleBridgeCommand(command: BridgeControlCommand) {
   }
 }
 
-// Reads all stdin UTF-8 content for standalone bridge subcommands using streaming UTF-8 decoding.
+// Reads UTF-8 text from an async byte/string stream while enforcing a hard byte ceiling.
+export async function readBoundedStreamText(
+  stream: AsyncIterable<Buffer | Uint8Array | string>,
+  maxBytes = MAX_STANDALONE_STDIN_BYTES,
+): Promise<string> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of stream) {
+    const buf =
+      typeof chunk === "string"
+        ? Buffer.from(chunk, "utf8")
+        : Buffer.isBuffer(chunk)
+          ? chunk
+          : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    totalBytes += buf.byteLength;
+    if (totalBytes > maxBytes) {
+      throw new Error(
+        `Standalone bridge stdin exceeded maximum limit of ${maxBytes} bytes`,
+      );
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8").trim();
+}
+
+// Reads bounded stdin UTF-8 content for standalone bridge subcommands.
 async function readStdinText(): Promise<string> {
-  return (await readStreamText(process.stdin)).trim();
+  return readBoundedStreamText(process.stdin, MAX_STANDALONE_STDIN_BYTES);
 }
 
 // Writes `payload` to stdout and waits for drain/finish before exiting so >64 KiB JSON never truncates.

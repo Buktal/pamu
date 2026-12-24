@@ -9,7 +9,10 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ProviderEnvVarEntry, is_valid_env_var_name, is_valid_secret_ref};
+use crate::{
+    ProviderEnvVarEntry, is_valid_secret_ref,
+    util::{MAX_ENV_VAR_VALUE_BYTES, validate_provider_env_entries},
+};
 
 /// Upper bound on user-level external MCP server definitions persisted in `settings.json`.
 pub const MAX_USER_EXTERNAL_MCP_SERVERS: usize = 64;
@@ -374,60 +377,8 @@ fn validate_stdio_transport(
             "External MCP server cwd contains invalid control characters",
         ));
     }
-    if env.len() > MAX_EXTERNAL_MCP_ENV_VARS {
-        return Err(ExternalMcpConfigError::new(format!(
-            "External MCP server env vars cannot exceed {MAX_EXTERNAL_MCP_ENV_VARS}"
-        )));
-    }
-    let mut seen_names = HashSet::new();
-    for entry in env {
-        if !is_valid_env_var_name(&entry.name) {
-            return Err(ExternalMcpConfigError::new(format!(
-                "Invalid environment variable name: {}",
-                entry.name
-            )));
-        }
-        if !seen_names.insert(entry.name.to_ascii_uppercase()) {
-            return Err(ExternalMcpConfigError::new(format!(
-                "Duplicate environment variable name: {}",
-                entry.name
-            )));
-        }
-        if entry.sensitive {
-            if entry.value.is_some() {
-                return Err(ExternalMcpConfigError::new(format!(
-                    "Sensitive env var {} must not store plaintext value",
-                    entry.name
-                )));
-            }
-            if let Some(secret_ref) = &entry.secret_ref
-                && !is_valid_secret_ref(secret_ref)
-            {
-                return Err(ExternalMcpConfigError::new(format!(
-                    "Invalid secretRef on env var {}",
-                    entry.name
-                )));
-            }
-        } else {
-            if entry.secret_ref.is_some() {
-                return Err(ExternalMcpConfigError::new(format!(
-                    "Non-sensitive env var {} must not carry secretRef",
-                    entry.name
-                )));
-            }
-            if entry
-                .value
-                .as_deref()
-                .is_some_and(|v| v.contains('\0') || v.len() > 8192)
-            {
-                return Err(ExternalMcpConfigError::new(format!(
-                    "Non-sensitive env var {} contains NUL byte or exceeds max length",
-                    entry.name
-                )));
-            }
-        }
-    }
-    Ok(())
+    validate_provider_env_entries(env, MAX_EXTERNAL_MCP_ENV_VARS, "External MCP server")
+        .map_err(ExternalMcpConfigError::new)
 }
 
 /// Validates remote HTTP/SSE endpoint URL, headers, and auth secret references.
@@ -494,7 +445,10 @@ fn validate_remote_transport(
                 )));
             }
             if entry.value.as_deref().is_some_and(|v| {
-                v.len() > 8192 || v.contains('\r') || v.contains('\n') || v.contains('\0')
+                v.len() > MAX_ENV_VAR_VALUE_BYTES
+                    || v.contains('\r')
+                    || v.contains('\n')
+                    || v.contains('\0')
             }) {
                 return Err(ExternalMcpConfigError::new(format!(
                     "Header {} contains invalid CR/LF characters or exceeds max length",

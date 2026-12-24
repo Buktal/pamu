@@ -136,10 +136,8 @@ async fn initialize_conversation(
     .map_err(|_| agent_client_protocol::Error::internal_error())??;
     let capabilities = initialize.agent_capabilities;
     authenticate_if_configured(&cx, &context.launch.spec).await?;
-    let negotiated = flavor.refine_capabilities(
-        negotiate_initialize_capabilities(flavor.baseline_capabilities(), &capabilities),
-        &capabilities,
-    );
+    let negotiated =
+        negotiate_initialize_capabilities(flavor.baseline_capabilities(), &capabilities);
     let supports_vision = negotiated.image_inline;
     let active_permission_mode = context.permission_mode;
     let desired_model_id = context.model_id.clone();
