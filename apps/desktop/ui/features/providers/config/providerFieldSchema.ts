@@ -13,6 +13,7 @@ import type {
   ProviderInstanceConfig,
   ProviderKind,
 } from "@pamu/contracts";
+import { uniq } from "es-toolkit";
 import {
   createSecretFieldDraft,
   type SecretFieldDraft,
@@ -384,15 +385,7 @@ export function isValidOptionalServerUrl(raw: string): boolean {
 
 // Normalizes and deduplicates a custom models string list while preserving user order.
 export function normalizeCustomModels(models: readonly string[]): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const raw of models) {
-    const trimmed = raw.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out;
+  return uniq(models.map((raw) => raw.trim()).filter(Boolean));
 }
 
 // Filters blank lines out of literal ACP commandArgs while keeping every non-empty argument verbatim.

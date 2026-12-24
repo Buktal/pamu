@@ -7,6 +7,7 @@ import type { PermissionMode, Workspace } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Mutex } from "es-toolkit";
 import type { TFunction } from "i18next";
+import { LRUCache } from "lru-cache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { updateWorkspaceDefaults } from "@/agent/client";
 import {
@@ -79,18 +80,22 @@ export function pruneScopedWorkspaceOverrides<T>(
   return changed ? next : overrides;
 }
 
-// Updates a bounded per-workspace snapshot map and reports changed persisted preset fields across switches.
+// Creates a bounded LRU cache tracking each workspace's last observed persisted defaults tuple.
+export function createPersistedWorkspaceDefaultsCache(): LRUCache<
+  string,
+  PersistedWorkspaceDefaultsTuple
+> {
+  return new LRUCache<string, PersistedWorkspaceDefaultsTuple>({
+    max: MAX_TRACKED_PERSISTED_WORKSPACES,
+  });
+}
+
+// Updates a bounded per-workspace LRU snapshot cache and reports changed persisted preset fields across switches.
 export function reconcilePersistedWorkspaceDefaults(
-  cache: Map<string, PersistedWorkspaceDefaultsTuple>,
+  cache: LRUCache<string, PersistedWorkspaceDefaultsTuple>,
   nextTuple: PersistedWorkspaceDefaultsTuple,
 ): WorkspaceDefaultsDiff {
   const prev = cache.get(nextTuple.workspaceId);
-  if (prev) {
-    cache.delete(nextTuple.workspaceId);
-  } else if (cache.size >= MAX_TRACKED_PERSISTED_WORKSPACES) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
   cache.set(nextTuple.workspaceId, nextTuple);
   if (!prev) {
     return {
@@ -368,8 +373,8 @@ function useSyncPersistedWorkspaceOverrides(params: {
     setPermissionOverrides,
   } = params;
   const prevByWorkspaceRef = useRef<
-    Map<string, PersistedWorkspaceDefaultsTuple>
-  >(new Map());
+    LRUCache<string, PersistedWorkspaceDefaultsTuple>
+  >(createPersistedWorkspaceDefaultsCache());
 
   useEffect(() => {
     if (!activeWorkspace) return;

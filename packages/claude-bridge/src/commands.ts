@@ -2,6 +2,7 @@
  * Wire-protocol command handlers and standalone CLI mode runners for the Claude Code SDK bridge.
  * Keeps `index.ts` restricted to process entry-point assembly and lifecycle shutdown.
  */
+import { text as readStreamText } from "node:stream/consumers";
 import type {
   SDKUserMessage,
   PermissionMode as SdkPermissionMode,
@@ -426,13 +427,9 @@ export async function handleBridgeCommand(command: BridgeControlCommand) {
   }
 }
 
-// Reads all stdin UTF-8 content for standalone bridge subcommands.
+// Reads all stdin UTF-8 content for standalone bridge subcommands using streaming UTF-8 decoding.
 async function readStdinText(): Promise<string> {
-  let raw = "";
-  for await (const chunk of process.stdin) {
-    raw += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-  }
-  return raw.trim();
+  return (await readStreamText(process.stdin)).trim();
 }
 
 // Writes `payload` to stdout and waits for drain/finish before exiting so >64 KiB JSON never truncates.

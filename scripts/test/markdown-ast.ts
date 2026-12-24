@@ -13,17 +13,15 @@ import type {
   Root,
   Table,
 } from "mdast";
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { gfmFromMarkdown } from "mdast-util-gfm";
-import { gfm } from "micromark-extension-gfm";
+import { remark } from "remark";
+import remarkGfm from "remark-gfm";
 import { visit } from "unist-util-visit";
+
+const markdownParser = remark().use(remarkGfm);
 
 // Parses a GitHub Flavored Markdown document into an mdast syntax tree.
 export function parseMarkdown(markdown: string): Root {
-  return fromMarkdown(markdown, {
-    extensions: [gfm()],
-    mdastExtensions: [gfmFromMarkdown()],
-  });
+  return markdownParser.parse(markdown);
 }
 
 // Extracts concatenated plain text from any mdast subtree (headings, cells, etc.).

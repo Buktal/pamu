@@ -1,6 +1,5 @@
 // Shared subagent payload helpers and normalized `subagentItemDelta` emitter for tracker and history hydration.
 import { type BridgeEvent, emit } from "@/state";
-import { asRecord, formatPayload } from "@/util";
 
 const MAX_PROMPT_PREVIEW_CHARS = 512;
 
@@ -56,28 +55,4 @@ export function buildPromptPreview(raw: unknown): string | null {
   if (!trimmed) return null;
   if (trimmed.length <= MAX_PROMPT_PREVIEW_CHARS) return trimmed;
   return `${trimmed.slice(0, MAX_PROMPT_PREVIEW_CHARS - 1)}…`;
-}
-
-// Extracts readable string content from a nested Anthropic `tool_result` block payload.
-export function extractNestedToolResultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return formatPayload(content) ?? "";
-  const parts: string[] = [];
-  for (const item of content) {
-    if (typeof item === "string") {
-      parts.push(item);
-      continue;
-    }
-    const record = asRecord(item);
-    if (!record) continue;
-    if (record.type === "text" && typeof record.text === "string") {
-      parts.push(record.text);
-    } else if (typeof record.content === "string") {
-      parts.push(record.content);
-    } else {
-      const formatted = formatPayload(record);
-      if (formatted) parts.push(formatted);
-    }
-  }
-  return parts.join("\n").trim();
 }

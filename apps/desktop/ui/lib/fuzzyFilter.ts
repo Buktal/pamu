@@ -5,6 +5,7 @@
  * matching (zero catastrophic backtracking).
  */
 import uFuzzy from "@leeoniya/ufuzzy";
+import { partition } from "es-toolkit";
 
 const MAX_OUT_OF_ORDER_TERMS = 4;
 const INFO_RANKING_THRESHOLD = 1_000;
@@ -151,16 +152,10 @@ function boostLiteralMatches<T>(
   haystackByItem: ReadonlyMap<T, string>,
   lowerQuery: string,
 ): FuzzyFilterMatch<T>[] {
-  const exact: FuzzyFilterMatch<T>[] = [];
-  const rest: FuzzyFilterMatch<T>[] = [];
-  for (const entry of matches) {
-    const text = haystackByItem.get(entry.item);
-    if (text?.includes(lowerQuery)) {
-      exact.push(entry);
-    } else {
-      rest.push(entry);
-    }
-  }
+  const [exact, rest] = partition(
+    matches,
+    (entry) => haystackByItem.get(entry.item)?.includes(lowerQuery) ?? false,
+  );
   return exact.length > 0 && rest.length > 0 ? [...exact, ...rest] : matches;
 }
 

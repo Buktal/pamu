@@ -7,6 +7,7 @@ import {
   type Thread,
   type Workspace,
 } from "@pamu/contracts";
+import { partition } from "es-toolkit";
 import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
 import { fuzzyMatchText } from "@/lib/fuzzyFilter";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
@@ -53,15 +54,10 @@ export function sliceVisibleWorkspaceThreads(
   if (showAll) {
     return { visible: [...threads], remainingCount: 0 };
   }
-  const pinned: Thread[] = [];
-  const unpinned: Thread[] = [];
-  for (const thread of threads) {
-    if (thread.pinnedAt !== null) {
-      pinned.push(thread);
-    } else {
-      unpinned.push(thread);
-    }
-  }
+  const [pinned, unpinned] = partition(
+    threads,
+    (thread) => thread.pinnedAt !== null,
+  );
   const boundedLimit = Math.max(0, unpinnedLimit);
   const visibleUnpinned = unpinned.slice(0, boundedLimit);
   return {
