@@ -1,7 +1,7 @@
 /**
  * Builds the standalone Claude adapter bridge bundle (`packages/claude-bridge/dist/claude-bridge.mjs`)
  * and stages a copy into `apps/desktop/.stage/providers/claude-bridge.mjs` for Tauri packaging.
- * Incremental caching is owned by Moon (`claude-bridge:build`).
+ * Incremental freshness skipping is owned by `mise` (`sources`/`outputs` in `.config/mise.toml`).
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";

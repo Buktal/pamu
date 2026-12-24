@@ -27,4 +27,4 @@ commit-msg:
 pre-push:
   commands:
     affected-checks:
-      run: bun scripts/pre-push-check.ts
+      run: mise run check:affected-committed

@@ -1,0 +1,120 @@
+/**
+ * Integration tests verifying native `mise run --affected --affected-json --tag affected`
+ * path routing against the real `.config/mise.toml` rules inside isolated temporary Git repos.
+ */
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { REPO_ROOT, useTempDirFactory, writeFixture } from "./support";
+
+const makeTempRoot = useTempDirFactory("pamu-mise-affected-");
+
+interface AffectedOutput {
+  tasks: Array<{ name: string }>;
+}
+
+// Seeds a temporary Git repo containing the real `.config/mise.toml` and baseline files.
+function createGitFixture(): string {
+  const root = makeTempRoot();
+  const miseToml = fs.readFileSync(
+    path.join(REPO_ROOT, ".config", "mise.toml"),
+    "utf8",
+  );
+  writeFixture(root, ".config/mise.toml", miseToml);
+  writeFixture(root, ".config/cliff.toml", "# cliff\n");
+  writeFixture(root, ".config/deny.toml", "# deny\n");
+  writeFixture(root, "docs/README.md", "# docs\n");
+  writeFixture(root, "apps/desktop/ui/main.ts", "export {};\n");
+  const runGit = (args: string[]) => {
+    const proc = Bun.spawnSync(["git", ...args], {
+      cwd: root,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (proc.exitCode !== 0) {
+      throw new Error(
+        `git ${args.join(" ")} failed: ${new TextDecoder().decode(proc.stderr)}`,
+      );
+    }
+  };
+  runGit(["init", "-q"]);
+  runGit(["config", "user.email", "test@example.com"]);
+  runGit(["config", "user.name", "Test"]);
+  runGit(["add", "-A"]);
+  runGit(["commit", "-qm", "init"]);
+  return root;
+}
+
+// Queries `mise run --affected --affected-json --tag affected` for the fixture repo.
+function queryAffected(root: string, extraArgs: string[] = []): Set<string> {
+  const proc = Bun.spawnSync(
+    [
+      "mise",
+      "run",
+      "--affected",
+      "--affected-json",
+      "--affected-base",
+      "HEAD",
+      "--tag",
+      "affected",
+      ...extraArgs,
+    ],
+    { cwd: root, stdout: "pipe", stderr: "pipe" },
+  );
+  if (proc.exitCode !== 0) {
+    throw new Error(
+      `mise --affected failed (exit ${proc.exitCode}): ${new TextDecoder().decode(proc.stderr)}`,
+    );
+  }
+  const parsed = JSON.parse(
+    new TextDecoder().decode(proc.stdout),
+  ) as AffectedOutput;
+  return new Set(parsed.tasks.map((task) => task.name));
+}
+
+describe("native mise --affected routing", () => {
+  test("selects rust-all and test:docs for .config/cliff.toml", () => {
+    const root = createGitFixture();
+    writeFixture(root, ".config/cliff.toml", "# changed\n");
+    const tasks = queryAffected(root);
+    expect(tasks.has("rust-all")).toBe(true);
+    expect(tasks.has("test:docs")).toBe(true);
+    expect(tasks.has("test:desktop")).toBe(false);
+    expect(tasks.has("biome-cycles")).toBe(false);
+  }, 25_000);
+
+  test("selects rust-all and cargo-deny for .config/deny.toml without frontend tasks", () => {
+    const root = createGitFixture();
+    writeFixture(root, ".config/deny.toml", "# changed\n");
+    const tasks = queryAffected(root);
+    expect(tasks.has("rust-all")).toBe(true);
+    expect(tasks.has("cargo-deny")).toBe(true);
+    expect(tasks.has("test:desktop")).toBe(false);
+    expect(tasks.has("knip")).toBe(false);
+    expect(tasks.has("typecheck")).toBe(false);
+    expect(tasks.has("biome-cycles")).toBe(false);
+  }, 25_000);
+
+  test("selects docs tasks only for docs/README.md edits", () => {
+    const root = createGitFixture();
+    writeFixture(root, "docs/README.md", "# updated docs\n");
+    const tasks = queryAffected(root);
+    expect(tasks.has("docs-links")).toBe(true);
+    expect(tasks.has("test:docs")).toBe(true);
+    expect(tasks.has("lint")).toBe(true);
+    expect(tasks.has("secrets-scan")).toBe(true);
+    expect(tasks.has("repo-invariants")).toBe(true);
+    expect(tasks.has("rust-all")).toBe(false);
+    expect(tasks.has("test:desktop")).toBe(false);
+  }, 25_000);
+
+  test("includes uncommitted edits in default --affected mode and excludes them in --affected-committed", () => {
+    const root = createGitFixture();
+    writeFixture(root, "apps/desktop/ui/main.ts", "export const v = 2;\n");
+    const working = queryAffected(root);
+    expect(working.has("test:desktop")).toBe(true);
+    expect(working.has("typecheck")).toBe(true);
+    const committed = queryAffected(root, ["--affected-committed"]);
+    expect(committed.size).toBe(0);
+  }, 25_000);
+});
