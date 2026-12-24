@@ -66,9 +66,21 @@ pub fn open_bounded_jsonl_tail(path: &Path) -> io::Result<(BufReader<File>, bool
 pub struct TurnPairAccumulator {
     turns: Vec<ImportedTurnRecord>,
     current: Option<ImportedTurnRecord>,
+    max_response_bytes: Option<usize>,
+    response_truncated: bool,
 }
 
 impl TurnPairAccumulator {
+    /// Creates an accumulator that caps each turn's concatenated assistant response to `max_bytes`.
+    pub fn with_max_response_bytes(max_bytes: usize) -> Self {
+        Self {
+            turns: Vec::new(),
+            current: None,
+            max_response_bytes: Some(max_bytes),
+            response_truncated: false,
+        }
+    }
+
     /// Starts a new turn from a non-empty user prompt, flushing any previously open turn.
     pub fn push_user(&mut self, prompt: String, native_turn_ref: Option<String>, ts: Option<i64>) {
         if prompt.is_empty() {
@@ -112,6 +124,13 @@ impl TurnPairAccumulator {
                 turn.response.push_str("\n\n");
             }
             turn.response.push_str(&text);
+            if let Some(limit) = self.max_response_bytes
+                && turn.response.len() > limit
+            {
+                let cut = turn.response.floor_char_boundary(limit);
+                turn.response.truncate(cut);
+                self.response_truncated = true;
+            }
         }
         turn.tool_summaries.extend(tools);
         if update_ref && native_turn_ref.is_some() {
@@ -123,11 +142,16 @@ impl TurnPairAccumulator {
     }
 
     /// Finalizes and returns all accumulated turns in chronological order.
-    pub fn finish(mut self) -> Vec<ImportedTurnRecord> {
+    pub fn finish(self) -> Vec<ImportedTurnRecord> {
+        self.finish_with_truncated().0
+    }
+
+    /// Finalizes and returns `(turns, truncated)` reflecting whether any response hit `max_response_bytes`.
+    pub fn finish_with_truncated(mut self) -> (Vec<ImportedTurnRecord>, bool) {
         if let Some(last) = self.current.take() {
             self.turns.push(last);
         }
-        self.turns
+        (self.turns, self.response_truncated)
     }
 }
 

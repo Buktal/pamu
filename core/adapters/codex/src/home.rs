@@ -37,13 +37,10 @@ pub fn resolve_codex_auth_file_path(
     Some(dir.join("auth.json"))
 }
 
-/// Extracts a non-empty `CODEX_HOME` override from an instance's environment entries.
+/// Extracts a non-empty `CODEX_HOME` override from an instance's environment entries (last-wins).
 fn configured_env_codex_home(entries: &[(String, String)]) -> Option<PathBuf> {
-    entries
-        .iter()
-        .rev()
-        .find(|(key, _)| key.eq_ignore_ascii_case("CODEX_HOME"))
-        .and_then(|(_, value)| process::sanitize_configured_path(Some(Path::new(value))))
+    pamu_provider_api::lookup_env(entries, "CODEX_HOME")
+        .and_then(|value| process::sanitize_configured_path(Some(Path::new(value))))
 }
 
 /// Extracts a non-empty `CODEX_HOME` override from the current process environment.
@@ -337,14 +334,9 @@ fn append_codex_mcp_server_args(
             append_codex_stdio_mcp_args(&key, server, launch, forwarded_env_bindings)
         }
         HydratedExternalMcpTransport::StreamableHttp(remote)
-        | HydratedExternalMcpTransport::Sse(remote) => append_codex_remote_mcp_args(
-            idx,
-            &key,
-            &remote.url,
-            &remote.headers,
-            remote.bearer_token.as_deref(),
-            launch,
-        ),
+        | HydratedExternalMcpTransport::Sse(remote) => {
+            append_codex_remote_mcp_args(idx, &key, remote, launch)
+        }
     }
 }
 
@@ -448,18 +440,15 @@ fn append_codex_stdio_mcp_args(
 fn append_codex_remote_mcp_args(
     idx: usize,
     key: &str,
-    url: &str,
-    headers: &[(String, String)],
-    bearer_token: Option<&str>,
+    remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
     launch: &mut CodexTrustLaunch,
 ) {
-    let quoted_url = format_toml_string(url);
+    let quoted_url = format_toml_string(&remote.url);
     launch.args.push("-c".into());
     launch
         .args
         .push(format!("mcp_servers.{key}.url={quoted_url}"));
-    let token = bearer_token.filter(|t| !t.is_empty());
-    if let Some(token) = token {
+    if let Some(token) = remote.effective_bearer_token() {
         let env_var = format!("PAMU_MCP_BEARER_{idx}");
         launch.env.push((env_var.clone(), token.to_string()));
         let quoted_var = format_toml_string(&env_var);
@@ -468,13 +457,10 @@ fn append_codex_remote_mcp_args(
             "mcp_servers.{key}.bearer_token_env_var={quoted_var}"
         ));
     }
-    for (h_idx, (header_name, header_val)) in headers.iter().enumerate() {
-        if token.is_some() && header_name.eq_ignore_ascii_case("authorization") {
-            continue;
-        }
+    for (h_idx, (header_name, header_val)) in remote.effective_custom_headers().enumerate() {
         let header_key = format_toml_key(header_name);
         let env_var = format!("PAMU_MCP_HEADER_{idx}_{h_idx}");
-        launch.env.push((env_var.clone(), header_val.clone()));
+        launch.env.push((env_var.clone(), header_val.to_string()));
         let quoted_var = format_toml_string(&env_var);
         launch.args.push("-c".into());
         launch.args.push(format!(

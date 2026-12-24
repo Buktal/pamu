@@ -493,16 +493,8 @@ fn opencode_native_bin_dir() -> Option<PathBuf> {
 /// Resolves candidate local OpenCode `auth.json` credential paths from XDG/platform data directories.
 pub(crate) fn opencode_auth_json_candidates(launch: &ResolvedProviderLaunch) -> Vec<PathBuf> {
     let mut paths = Vec::new();
-    if let Some((_, xdg)) = launch
-        .runtime
-        .environment
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("XDG_DATA_HOME"))
-    {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            paths.push(PathBuf::from(trimmed).join("opencode").join("auth.json"));
-        }
+    if let Some(xdg) = launch.runtime.env_value_non_empty("XDG_DATA_HOME") {
+        paths.push(PathBuf::from(xdg).join("opencode").join("auth.json"));
     }
     if let Some(local_data) = platform_paths::local_app_data_dir() {
         paths.push(local_data.join("opencode").join("auth.json"));

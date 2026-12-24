@@ -472,7 +472,8 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
     assert!(!malformed.redacted_preview.contains("custom-secret-val"));
     assert!(malformed.redacted_preview.contains("[REDACTED]"));
 
-    // 4. RemoteMcpRegistryState enforces exact cap (64 origins), FIFO overflow eviction (65th), and 128/origin cap.
+    // 4. RemoteMcpRegistryState enforces exact cap (64 origins), LRU overflow eviction (65th),
+    // recency promotion on update, and 128/origin cap.
     let mut registry = crate::session::mcp::RemoteMcpRegistryState::default();
     for idx in 0..crate::session::mcp::MAX_REMOTE_MCP_REGISTRY_ENDPOINTS {
         let origin = format!("https://remote-{idx}.example.com");
@@ -510,6 +511,26 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
             .tracked_for("https://remote-overflow.example.com")
             .len(),
         crate::session::mcp::MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT
+    );
+
+    // Updating remote-1 promotes it so the next overflow evicts remote-2 instead.
+    registry.update(
+        "https://remote-1.example.com",
+        std::collections::BTreeSet::from(["srv-refreshed".to_string()]),
+    );
+    registry.update(
+        "https://remote-overflow-2.example.com",
+        std::collections::BTreeSet::from(["srv".to_string()]),
+    );
+    assert!(
+        registry
+            .tracked_for("https://remote-1.example.com")
+            .contains("srv-refreshed")
+    );
+    assert!(
+        registry
+            .tracked_for("https://remote-2.example.com")
+            .is_empty()
     );
 }
 

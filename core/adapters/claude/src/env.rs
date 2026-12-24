@@ -56,11 +56,8 @@ pub(crate) fn effective_config_dir(launch: &ResolvedProviderLaunch) -> Option<Pa
         .or_else(|| {
             launch
                 .runtime
-                .environment
-                .iter()
-                .rev()
-                .find(|(key, _)| key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR"))
-                .and_then(|(_, value)| process::sanitize_configured_path(Some(Path::new(value))))
+                .env_value("CLAUDE_CONFIG_DIR")
+                .and_then(|value| process::sanitize_configured_path(Some(Path::new(value))))
         })
         .or_else(|| {
             std::env::var_os("CLAUDE_CONFIG_DIR")

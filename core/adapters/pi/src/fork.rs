@@ -33,13 +33,14 @@ const PI_FORK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
     let custom_dir = launch
         .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| {
-            key.eq_ignore_ascii_case("PI_CODING_AGENT_DIR")
-                || key.eq_ignore_ascii_case("PI_SESSION_DIR")
-        })
-        .map(|(k, v)| format!("{k}={v}"));
+        .env_value_non_empty("PI_SESSION_DIR")
+        .map(|value| format!("PI_SESSION_DIR={value}"))
+        .or_else(|| {
+            launch
+                .runtime
+                .env_value_non_empty("PI_CODING_AGENT_DIR")
+                .map(|value| format!("PI_CODING_AGENT_DIR={value}"))
+        });
     match custom_dir {
         Some(dir) => format!("pi:dir:{dir}"),
         None => "pi:default".to_string(),

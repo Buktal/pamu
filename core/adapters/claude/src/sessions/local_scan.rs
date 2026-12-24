@@ -27,27 +27,7 @@ use crate::env;
 
 /// Resolves the effective Claude configuration directory (`CLAUDE_CONFIG_DIR` or `~/.claude`).
 pub(super) fn resolve_claude_config_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
-    if let Some(configured) = env::configured_home_path(launch) {
-        return Some(configured);
-    }
-    if let Some((_, raw)) = launch
-        .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("CLAUDE_CONFIG_DIR"))
-    {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
-    }
-    if let Some(raw) = std::env::var_os("CLAUDE_CONFIG_DIR")
-        && !raw.is_empty()
-    {
-        return Some(PathBuf::from(raw));
-    }
-    let home = user_home_dir()?;
-    Some(home.join(".claude"))
+    env::effective_config_dir(launch).or_else(|| Some(user_home_dir()?.join(".claude")))
 }
 
 const MAX_LOCK_FILE_BYTES: u64 = 64 * 1024;

@@ -32,13 +32,14 @@ pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
     }
     let custom_dir = launch
         .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| {
-            key.eq_ignore_ascii_case("OPENCODE_CONFIG_DIR")
-                || key.eq_ignore_ascii_case("XDG_DATA_HOME")
-        })
-        .map(|(k, v)| format!("{k}={v}"));
+        .env_value_non_empty("OPENCODE_CONFIG_DIR")
+        .map(|value| format!("OPENCODE_CONFIG_DIR={value}"))
+        .or_else(|| {
+            launch
+                .runtime
+                .env_value_non_empty("XDG_DATA_HOME")
+                .map(|value| format!("XDG_DATA_HOME={value}"))
+        });
     match custom_dir {
         Some(dir) => format!("opencode:local:{dir}"),
         None => "opencode:local:default".to_string(),

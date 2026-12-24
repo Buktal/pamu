@@ -46,27 +46,11 @@ const PI_HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Resolves the root directory where Pi stores `.jsonl` session files for this instance.
 pub(crate) fn resolve_pi_sessions_dir(launch: &ResolvedProviderLaunch) -> Option<PathBuf> {
-    if let Some((_, raw)) = launch
-        .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PI_SESSION_DIR"))
-    {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
+    if let Some(session_dir) = launch.runtime.env_value_non_empty("PI_SESSION_DIR") {
+        return Some(PathBuf::from(session_dir));
     }
-    if let Some((_, raw)) = launch
-        .runtime
-        .environment
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case("PI_CODING_AGENT_DIR"))
-    {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed).join("sessions"));
-        }
+    if let Some(agent_dir) = launch.runtime.env_value_non_empty("PI_CODING_AGENT_DIR") {
+        return Some(PathBuf::from(agent_dir).join("sessions"));
     }
     if let Some(raw) = std::env::var_os("PI_SESSION_DIR")
         && !raw.is_empty()
@@ -490,68 +474,20 @@ fn build_pi_imported_turns(
     records: &[ParsedPiNode],
     ordered_indices: &[usize],
 ) -> (Vec<ImportedTurnRecord>, bool) {
-    let mut turns: Vec<ImportedTurnRecord> = Vec::new();
-    let mut current: Option<ImportedTurnRecord> = None;
-    let mut truncated = false;
-
+    let mut acc = sessions::TurnPairAccumulator::with_max_response_bytes(MAX_PI_FIELD_BYTES);
     for &idx in ordered_indices {
-        let node = &records[idx];
-        let Some((role, text, tools)) = node.message.as_ref() else {
+        let Some((role, text, tools)) = records[idx].message.as_ref() else {
             continue;
         };
-        let entry_id = node.entry_id.clone();
-        let ts = node.timestamp_ms;
-
+        let entry_id = records[idx].entry_id.clone();
+        let ts = records[idx].timestamp_ms;
         if role.eq_ignore_ascii_case("user") {
-            if text.is_empty() {
-                continue;
-            }
-            if let Some(prev) = current.take() {
-                turns.push(prev);
-            }
-            current = Some(ImportedTurnRecord {
-                prompt: text.clone(),
-                response: String::new(),
-                tool_summaries: Vec::new(),
-                native_turn_ref: entry_id,
-                started_at: ts,
-                completed_at: ts,
-            });
-        } else if role.eq_ignore_ascii_case("assistant") && (!text.is_empty() || !tools.is_empty())
-        {
-            let turn = current.get_or_insert_with(|| ImportedTurnRecord {
-                prompt: String::new(),
-                response: String::new(),
-                tool_summaries: Vec::new(),
-                native_turn_ref: entry_id.clone(),
-                started_at: ts,
-                completed_at: ts,
-            });
-            if !text.is_empty() {
-                if !turn.response.is_empty() {
-                    turn.response.push_str("\n\n");
-                }
-                turn.response.push_str(text);
-                if turn.response.len() > MAX_PI_FIELD_BYTES {
-                    let (bounded, did_truncate) =
-                        truncate_to_utf8_byte_budget(&turn.response, MAX_PI_FIELD_BYTES);
-                    turn.response = bounded;
-                    truncated |= did_truncate;
-                }
-            }
-            turn.tool_summaries.extend(tools.iter().cloned());
-            if entry_id.is_some() {
-                turn.native_turn_ref = entry_id;
-            }
-            if ts.is_some() {
-                turn.completed_at = ts;
-            }
+            acc.push_user(text.clone(), entry_id, ts);
+        } else if role.eq_ignore_ascii_case("assistant") {
+            acc.push_assistant(text.clone(), tools.clone(), entry_id, ts, true);
         }
     }
-    if let Some(last) = current {
-        turns.push(last);
-    }
-    (turns, truncated)
+    acc.finish_with_truncated()
 }
 
 /// Parses a Pi tree-structured `.jsonl` file, walking from the active leaf back to root along `parentId`.
