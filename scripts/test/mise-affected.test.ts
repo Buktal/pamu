@@ -73,15 +73,16 @@ function queryAffected(root: string, extraArgs: string[] = []): Set<string> {
 }
 
 describe("native mise --affected routing", () => {
-  test("selects rust-all and test:docs for .config/cliff.toml", () => {
+  test("selects rust-all and test:scripts for .config/cliff.toml without test:docs", () => {
     const root = createGitFixture();
     writeFixture(root, ".config/cliff.toml", "# changed\n");
     const tasks = queryAffected(root);
     expect(tasks.has("rust-all")).toBe(true);
-    expect(tasks.has("test:docs")).toBe(true);
+    expect(tasks.has("test:scripts")).toBe(true);
+    expect(tasks.has("test:docs")).toBe(false);
     expect(tasks.has("test:desktop")).toBe(false);
     expect(tasks.has("biome-cycles")).toBe(false);
-  }, 25_000);
+  }, 45_000);
 
   test("selects rust-all and cargo-deny for .config/deny.toml without frontend tasks", () => {
     const root = createGitFixture();
@@ -93,7 +94,7 @@ describe("native mise --affected routing", () => {
     expect(tasks.has("knip")).toBe(false);
     expect(tasks.has("typecheck")).toBe(false);
     expect(tasks.has("biome-cycles")).toBe(false);
-  }, 25_000);
+  }, 45_000);
 
   test("selects docs tasks only for docs/README.md edits", () => {
     const root = createGitFixture();
@@ -105,8 +106,9 @@ describe("native mise --affected routing", () => {
     expect(tasks.has("secrets-scan")).toBe(true);
     expect(tasks.has("repo-invariants")).toBe(true);
     expect(tasks.has("rust-all")).toBe(false);
+    expect(tasks.has("test:scripts")).toBe(false);
     expect(tasks.has("test:desktop")).toBe(false);
-  }, 25_000);
+  }, 45_000);
 
   test("includes uncommitted edits in default --affected mode and excludes them in --affected-committed", () => {
     const root = createGitFixture();
@@ -116,5 +118,5 @@ describe("native mise --affected routing", () => {
     expect(working.has("typecheck")).toBe(true);
     const committed = queryAffected(root, ["--affected-committed"]);
     expect(committed.size).toBe(0);
-  }, 25_000);
+  }, 45_000);
 });

@@ -289,7 +289,7 @@ sources = [
 run = "bun test scripts/test"
 
 [tasks."test:docs"]
-description = "Verify documentation tree invariants, reference sync, and release note templates."
+description = "Verify documentation tree invariants and single-source reference sync."
 tags = ["affected"]
 sources = [
   "docs/**/*.md",
@@ -299,15 +299,10 @@ sources = [
   "CLAUDE.md",
   "DESIGN.md",
   "GLOSSARY.md",
-  ".config/cliff.toml",
-  ".github/ISSUE_TEMPLATE/**",
-  "apps/desktop/ui/lib/feedbackLinks*",
   "packages/contracts/*.{ts,json}",
   "scripts/test/docs.test.ts",
-  "scripts/test/markdown-ast.ts",
-  "scripts/test/release-notes-and-templates.test.ts",
 ]
-run = "bun test scripts/test/docs.test.ts scripts/test/release-notes-and-templates.test.ts"
+run = "bun test scripts/test/docs.test.ts"
 
 [tasks.test]
 description = "Run all JS/TS test suites in parallel."
