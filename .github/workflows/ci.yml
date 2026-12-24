@@ -12,7 +12,6 @@ permissions:
 
 env:
   CARGO_INCREMENTAL: "0"
-  MISE_AUTO_INSTALL: "false"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'run-macos' && '-label-noop' || '' }}
@@ -82,14 +81,14 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          GITHUB_REF_NAME: ${{ github.ref }}
+          TARGET_REF: ${{ github.ref }}
           BASE_SHA: ${{ steps.base.outputs.base_sha }}
           PR_HAS_RUN_MACOS: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-macos') }}
         run: |
           set -euo pipefail
           if [[ -z "$BASE_SHA" ]]; then
             echo "Base commit unavailable; falling back to full CI matrix."
-            packaging="false"; [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_NAME" == "refs/heads/main" ]] && packaging="true"
+            packaging="false"; [[ "$EVENT_NAME" == "push" && "$TARGET_REF" == "refs/heads/main" ]] && packaging="true"
             matrix='[{"platform":"windows-x64","runner":"windows-2025"}]'
             [[ "$EVENT_NAME" != "pull_request" || "$PR_HAS_RUN_MACOS" == "true" ]] && matrix='[{"platform":"windows-x64","runner":"windows-2025"},{"platform":"macos-arm64","runner":"macos-26"}]'
             printf 'automation=true\ndocs=true\ndocs_only=false\nrepo_static=false\nfrontend=true\ndesktop_build=true\nrust_ci=true\ncontracts_only=false\nrust_platform=true\nplatform_matrix=%s\npackaging=%s\n' "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
@@ -111,7 +110,7 @@ jobs:
           elif [[ "$PR_HAS_RUN_MACOS" == "true" ]] && { has_any 'ci:rust-platform' || [[ "$rust_ci" == "true" ]]; }; then
             rust_macos="true"
           fi
-          [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_NAME" == "refs/heads/main" ]] && has_any 'ci:packaging' && packaging="true"
+          [[ "$EVENT_NAME" == "push" && "$TARGET_REF" == "refs/heads/main" ]] && has_any 'ci:packaging' && packaging="true"
           rust_platform="false"; [[ "$rust_windows" == "true" || "$rust_macos" == "true" ]] && rust_platform="true"
           matrix="$(jq -cn --argjson win "$rust_windows" --argjson mac "$rust_macos" '(if $win then [{"platform":"windows-x64","runner":"windows-2025"}] else [] end) + (if $mac then [{"platform":"macos-arm64","runner":"macos-26"}] else [] end)')"
           docs="false"

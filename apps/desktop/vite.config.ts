@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
@@ -53,11 +53,15 @@ function loadMaterialIconSvgSet(): ReadonlySet<string> {
   return files;
 }
 
-// Serves allowlisted `material-icon-theme` SVGs at `/material-icons/*` in dev and emits them into `dist/`.
+// Serves allowlisted `material-icon-theme` SVGs at `/material-icons/*` in dev and copies them into `dist/`.
 function materialFileIconsAssetsPlugin(): Plugin {
   const validSvgFiles = loadMaterialIconSvgSet();
+  let resolvedOutDir = "";
   return {
     name: "pamu-material-file-icons-assets",
+    configResolved(config) {
+      resolvedOutDir = resolve(config.root, config.build.outDir);
+    },
     configureServer(server) {
       server.middlewares.use(MATERIAL_ICON_BASE_PATH, (req, res, next) => {
         if (req.method !== "GET" && req.method !== "HEAD") {
@@ -81,13 +85,14 @@ function materialFileIconsAssetsPlugin(): Plugin {
         res.end(svg);
       });
     },
-    generateBundle() {
+    writeBundle() {
+      const targetDir = join(resolvedOutDir, MATERIAL_ICON_PUBLIC_DIR);
+      mkdirSync(targetDir, { recursive: true });
       for (const svgFile of validSvgFiles) {
-        this.emitFile({
-          type: "asset",
-          fileName: `${MATERIAL_ICON_PUBLIC_DIR}/${svgFile}`,
-          source: readFileSync(join(MATERIAL_ICONS_DIR, svgFile)),
-        });
+        copyFileSync(
+          join(MATERIAL_ICONS_DIR, svgFile),
+          join(targetDir, svgFile),
+        );
       }
     },
   };

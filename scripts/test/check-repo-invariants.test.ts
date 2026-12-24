@@ -579,14 +579,26 @@ describe("check-repo-invariants.ts", () => {
     expect(indexEnum.exitCode).not.toBe(0);
     expect(indexEnum.stderr).toContain("lint/style/noEnum");
 
-    // Feature modules cannot bypass Pamu wrappers to import wrapped @/components/ui/* primitives,
+    // Feature modules and non-wrapper shared components cannot bypass Pamu wrappers
+    // to import wrapped @/components/ui/* primitives or overlay surfaces/items,
     // while retaining ../, #test/*, and @tauri-apps/api/* bans.
     for (const primitive of [
+      "alert",
+      "alert-dialog",
+      "badge",
+      "button",
+      "checkbox",
+      "collapsible",
+      "empty",
+      "field",
+      "input-group",
+      "kbd",
+      "label",
+      "switch",
+      "textarea",
+      "toggle",
       "toggle-group",
       "tooltip",
-      "collapsible",
-      "badge",
-      "label",
     ]) {
       const bypass = lintFixture(
         `apps/desktop/ui/features/threads/bad-${primitive}.tsx`,
@@ -595,6 +607,31 @@ describe("check-repo-invariants.ts", () => {
       expect(bypass.exitCode).not.toBe(0);
       expect(bypass.stderr).toContain("lint/style/noRestrictedImports");
     }
+    const nonWrapperComponentBypass = lintFixture(
+      "apps/desktop/ui/components/markdown/bad-tooltip.tsx",
+      'import { Tooltip } from "@/components/ui/tooltip";\nexport { Tooltip };\n',
+    );
+    expect(nonWrapperComponentBypass.exitCode).not.toBe(0);
+    expect(nonWrapperComponentBypass.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
+    for (const [modulePath, symbol] of [
+      ["@/components/ui/dialog", "DialogContent"],
+      ["@/components/ui/popover", "PopoverContent"],
+      ["@/components/ui/dropdown-menu", "DropdownMenuContent"],
+    ] as const) {
+      const rawOverlay = lintFixture(
+        `apps/desktop/ui/features/threads/bad-${symbol}.tsx`,
+        `import { ${symbol} } from "${modulePath}";\nexport { ${symbol} };\n`,
+      );
+      expect(rawOverlay.exitCode).not.toBe(0);
+      expect(rawOverlay.stderr).toContain("lint/style/noRestrictedImports");
+    }
+    const allowedDialogContainer = lintFixture(
+      "apps/desktop/ui/features/threads/ok-dialog.tsx",
+      'import { Dialog, DialogHeader } from "@/components/ui/dialog";\nexport { Dialog, DialogHeader };\n',
+    );
+    expect(allowedDialogContainer.exitCode).toBe(0);
     const featureParentImport = lintFixture(
       "apps/desktop/ui/features/threads/bad-parent.ts",
       'import { x } from "../shared";\nexport { x };\n',
@@ -611,10 +648,18 @@ describe("check-repo-invariants.ts", () => {
     expect(featureTestImport.stderr).toContain(
       "lint/style/noRestrictedImports",
     );
-    const componentWrapper = lintFixture(
-      "apps/desktop/ui/components/OverlaysWrapper.tsx",
-      'import { Tooltip } from "@/components/ui/tooltip";\nexport { Tooltip };\n',
+    const allowedWrapper = lintFixture(
+      "apps/desktop/ui/components/Overlays.tsx",
+      'import { DialogContent } from "@/components/ui/dialog";\nimport { Tooltip } from "@/components/ui/tooltip";\nexport { DialogContent, Tooltip };\n',
     );
-    expect(componentWrapper.exitCode).toBe(0);
+    expect(allowedWrapper.exitCode).toBe(0);
+    const wrapperReverseImport = lintFixture(
+      "apps/desktop/ui/components/Overlays.tsx",
+      'import { x } from "@/features/threads";\nexport { x };\n',
+    );
+    expect(wrapperReverseImport.exitCode).not.toBe(0);
+    expect(wrapperReverseImport.stderr).toContain(
+      "lint/style/noRestrictedImports",
+    );
   }, 15_000);
 });

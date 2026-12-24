@@ -149,4 +149,18 @@ describe("workflows and supply-chain security invariants", () => {
       }
     }
   });
+
+  test("setup-toolchain enforces no-auto-install locked mise mode and ci.yml avoids overriding GITHUB_REF_NAME", () => {
+    const setupToolchain = readRepoUtf8(
+      ".github",
+      "actions",
+      "setup-toolchain",
+      "action.yml",
+    );
+    expect(setupToolchain).toContain("MISE_AUTO_INSTALL=false");
+    expect(setupToolchain).toContain("MISE_LOCKED=1");
+
+    const ciRaw = readRepoUtf8(".github", "workflows", "ci.yml");
+    expect(ciRaw).not.toMatch(/^\s*GITHUB_REF_NAME:/m);
+  });
 });

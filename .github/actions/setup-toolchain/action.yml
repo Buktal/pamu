@@ -38,6 +38,12 @@ runs:
         install: ${{ inputs.mise-only != 'true' }}
         install_args: ${{ inputs.mise-tools }}
         cache: ${{ inputs.mise-only != 'true' && inputs.mise-cache == 'true' }}
+    - name: Enforce locked, no-auto-install mise mode for subsequent steps
+      if: inputs.mise-tools != '' || inputs.mise-only == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf 'MISE_AUTO_INSTALL=false\nMISE_LOCKED=1\n' >> "$GITHUB_ENV"
     - name: Read locked Rust toolchain channel
       id: rust-toolchain
       if: inputs.rust == 'true'
