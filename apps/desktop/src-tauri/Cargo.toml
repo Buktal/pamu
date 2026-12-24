@@ -29,6 +29,7 @@ pamu-adapters = { workspace = true }
 pamu-agent-runtime = { workspace = true }
 pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
+arc-swap = { workspace = true }
 chacha20poly1305 = { workspace = true }
 dunce = { workspace = true }
 futures-util = { workspace = true }
@@ -37,7 +38,6 @@ keepawake = "0.6.1"
 keyring = { workspace = true }
 log = { workspace = true, features = ["kv", "std"] }
 lru = { workspace = true }
-notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 percent-encoding = { workspace = true }
 reqwest = { workspace = true }
@@ -56,10 +56,10 @@ specta = { workspace = true }
 sys-locale = { workspace = true }
 tauri-specta = { workspace = true }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
-which = { workspace = true }
 zeroize = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

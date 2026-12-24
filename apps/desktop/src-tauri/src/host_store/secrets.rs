@@ -86,7 +86,8 @@ impl Drop for SecretVaultPayload {
 }
 
 /// Controlled error type returned by `InstanceSecretStore` without leaking secret values or host paths.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{}", self.summary())]
 pub enum SecretStoreError {
     InvalidRef,
     ValueTooLarge,
@@ -128,14 +129,6 @@ impl SecretStoreError {
         }
     }
 }
-
-impl fmt::Display for SecretStoreError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.summary())
-    }
-}
-
-impl std::error::Error for SecretStoreError {}
 
 /// Zeroizing 32-byte vault master key cached in memory.
 type MasterKey = Zeroizing<[u8; 32]>;

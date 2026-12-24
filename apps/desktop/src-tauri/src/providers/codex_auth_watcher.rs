@@ -11,8 +11,10 @@ use std::{
     time::Duration,
 };
 
-use notify::RecursiveMode;
-use notify_debouncer_full::{DebounceEventResult, new_debouncer};
+use notify_debouncer_full::{
+    DebounceEventResult, new_debouncer,
+    notify::{self, RecursiveMode},
+};
 use pamu_adapters::{
     CodexAuthFileFingerprint, fingerprint_codex_auth_file, resolve_codex_auth_file_path,
 };

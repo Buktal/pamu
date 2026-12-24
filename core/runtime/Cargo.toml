@@ -19,7 +19,6 @@ pamu-platform = { workspace = true }
 pamu-provider-api = { workspace = true }
 aho-corasick = { workspace = true }
 dunce = { workspace = true }
-file-id = { workspace = true }
 futures-util = { workspace = true }
 grep-regex = { workspace = true }
 grep-searcher = { workspace = true }
@@ -29,7 +28,6 @@ jiff = { workspace = true }
 log = { workspace = true, features = ["kv"] }
 lru = { workspace = true }
 mime_guess = { workspace = true }
-notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 nucleo-matcher = { workspace = true }
 percent-encoding = { workspace = true }

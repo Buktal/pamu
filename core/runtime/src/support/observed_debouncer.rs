@@ -13,12 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use file_id::FileId;
 use lru::LruCache;
-use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{
     Config as DebounceConfig, DebounceEventResult, DebouncedEvent, Debouncer, FileIdCache,
-    WatchRoot, new_debouncer_opt,
+    WatchRoot,
+    file_id::{self, FileId},
+    new_debouncer_opt,
+    notify::{self, RecommendedWatcher, RecursiveMode},
 };
 use tokio::sync::Notify;
 use tokio_util::task::AbortOnDropHandle;

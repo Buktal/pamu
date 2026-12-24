@@ -47,27 +47,15 @@ pub fn discover_primary_binary_in(
     extra_dirs: &[PathBuf],
 ) -> AgentDiscoveryResult {
     if let Some(explicit) = process::sanitize_configured_path(configured_binary)
-        && let Ok(found) = which::which(&explicit)
+        && let Some(found) = process::find_executable_path(&explicit)
     {
         return build_result(&found);
     }
 
-    let search_dirs: Vec<PathBuf> = path_env
-        .map(env::split_paths)
-        .into_iter()
-        .flatten()
-        .chain(extra_dirs.iter().cloned())
-        .filter(|dir| !dir.as_os_str().is_empty() && !process::is_windows_apps_dir(dir))
-        .collect();
-
-    if let Ok(joined) = env::join_paths(&search_dirs) {
-        for bin_name in &target.binary_names {
-            if let Ok(mut matches) = which::which_in_global(bin_name, Some(&joined))
-                && let Some(found) = matches.next()
-            {
-                return build_result(&found);
-            }
-        }
+    if let Some(found) =
+        process::find_first_executable_in_dirs(&target.binary_names, path_env, extra_dirs)
+    {
+        return build_result(&found);
     }
 
     AgentDiscoveryResult::default()

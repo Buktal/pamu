@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use notify::{Event, EventKind, RecursiveMode};
+use notify_debouncer_full::notify::{self, Event, EventKind, RecursiveMode};
 use tokio::sync::{Mutex, broadcast};
 use uuid::Uuid;
 

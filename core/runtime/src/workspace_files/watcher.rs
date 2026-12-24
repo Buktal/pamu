@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use notify::{ErrorKind, RecursiveMode};
+use notify_debouncer_full::notify::{self, ErrorKind, RecursiveMode};
 use tokio::sync::broadcast;
 
 use crate::{

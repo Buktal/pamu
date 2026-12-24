@@ -2,7 +2,7 @@
 //! context usage reporting, native session discovery/import, native session forking, external
 //! process lock checks, history injection, and native subagent streaming.
 
-use std::{fmt, path::PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -335,44 +335,34 @@ pub enum ExternalSessionLockStatus {
 }
 
 /// Structured failure returned by inactive `ProviderAdapter` native session operations.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NativeSessionOpError {
+    #[error("provider does not support this native session operation")]
     Unsupported,
+    #[error("native session not found: {0}")]
     NotFound(String),
+    #[error("{}", format_external_lock_held(*pid, process_name.as_deref()))]
     ExternalLockHeld {
         pid: Option<u32>,
         process_name: Option<String>,
     },
+    #[error("native session operation timed out: {0}")]
     Timeout(String),
+    #[error("native session I/O failure: {0}")]
     Io(String),
+    #[error("native session protocol failure: {0}")]
     Protocol(String),
 }
 
-impl fmt::Display for NativeSessionOpError {
-    /// Formats a human-readable diagnostic message for this native session operation error.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unsupported => {
-                write!(f, "provider does not support this native session operation")
-            }
-            Self::NotFound(detail) => write!(f, "native session not found: {detail}"),
-            Self::ExternalLockHeld { pid, process_name } => match (pid, process_name) {
-                (Some(pid), Some(name)) => {
-                    write!(f, "native session is currently held by {name} (PID {pid})")
-                }
-                (Some(pid), None) => {
-                    write!(
-                        f,
-                        "native session is currently held by external process PID {pid}"
-                    )
-                }
-                _ => write!(f, "native session is currently held by an external process"),
-            },
-            Self::Timeout(detail) => write!(f, "native session operation timed out: {detail}"),
-            Self::Io(detail) => write!(f, "native session I/O failure: {detail}"),
-            Self::Protocol(detail) => write!(f, "native session protocol failure: {detail}"),
+/// Formats the `NativeSessionOpError::ExternalLockHeld` message for optional PID and process name.
+fn format_external_lock_held(pid: Option<u32>, process_name: Option<&str>) -> String {
+    match (pid, process_name) {
+        (Some(pid), Some(name)) => {
+            format!("native session is currently held by {name} (PID {pid})")
         }
+        (Some(pid), None) => {
+            format!("native session is currently held by external process PID {pid}")
+        }
+        _ => "native session is currently held by an external process".to_string(),
     }
 }
-
-impl std::error::Error for NativeSessionOpError {}

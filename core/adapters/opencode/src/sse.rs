@@ -1,6 +1,6 @@
 //! Bounded Server-Sent Events (SSE) frame decoder for the OpenCode 2.x `/api/event` stream.
 
-use std::{fmt, pin::Pin, sync::Arc};
+use std::{pin::Pin, sync::Arc};
 
 use futures_util::{Stream, StreamExt};
 use pamu_adapter_support::sessions::compact_preview;
@@ -24,16 +24,9 @@ pub(crate) struct SsePayloadError {
     pub(crate) redacted_preview: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
 struct BoundedSseStreamError(String);
-
-impl fmt::Display for BoundedSseStreamError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for BoundedSseStreamError {}
 
 type BoxedSseStream =
     Pin<Box<dyn Stream<Item = Result<sse_stream::Sse, sse_stream::Error>> + Send>>;

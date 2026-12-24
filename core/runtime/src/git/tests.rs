@@ -392,7 +392,7 @@ mod repo_cache {
 mod watcher {
     use std::path::PathBuf;
 
-    use notify::{
+    use notify_debouncer_full::notify::{
         Event, EventKind,
         event::{AccessKind, CreateKind, ModifyKind},
     };
@@ -1627,7 +1627,7 @@ mod remote_push_tests {
     /// distinguishes nested non-noisy segments under `.git`, and rejects noisy `.git/logs` churn.
     #[test]
     fn watcher_filter_handles_verbatim_prefix_and_noisy_git_subdirs() {
-        use notify::{Event, EventKind};
+        use notify_debouncer_full::notify::{self, Event, EventKind};
         use std::path::PathBuf;
 
         let watch_root = if cfg!(windows) {

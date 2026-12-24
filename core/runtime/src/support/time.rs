@@ -21,30 +21,17 @@ fn utc_datetime_from_secs(unix_secs: u64) -> jiff::civil::DateTime {
 
 /// Formats Unix epoch seconds into compact UTC `YYYYMMDD-HHMMSSZ` for filenames.
 pub fn format_utc_compact_timestamp(unix_secs: u64) -> String {
-    let dt = utc_datetime_from_secs(unix_secs);
-    format!(
-        "{:04}{:02}{:02}-{:02}{:02}{:02}Z",
-        dt.year(),
-        dt.month(),
-        dt.day(),
-        dt.hour(),
-        dt.minute(),
-        dt.second()
-    )
+    utc_datetime_from_secs(unix_secs)
+        .strftime("%Y%m%d-%H%M%SZ")
+        .to_string()
 }
 
 /// Formats Unix epoch seconds into RFC 3339 UTC `YYYY-MM-DDTHH:MM:SSZ`.
 pub fn format_utc_iso8601_timestamp(unix_secs: u64) -> String {
-    let dt = utc_datetime_from_secs(unix_secs);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        dt.year(),
-        dt.month(),
-        dt.day(),
-        dt.hour(),
-        dt.minute(),
-        dt.second()
-    )
+    let secs = i64::try_from(unix_secs).unwrap_or(i64::MAX);
+    Timestamp::from_second(secs)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_string()
 }
 
 /// Converts a UTC epoch millisecond timestamp into the host's local civil date via `jiff`.
@@ -55,8 +42,7 @@ pub(crate) fn local_civil_date(epoch_ms: i64) -> jiff::civil::Date {
 
 /// Formats a UTC epoch millisecond timestamp as the host's local ISO date (`YYYY-MM-DD`).
 pub(crate) fn local_date_string(epoch_ms: i64) -> String {
-    let d = local_civil_date(epoch_ms);
-    format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+    local_civil_date(epoch_ms).to_string()
 }
 
 /// Returns the UTC epoch millisecond boundary at local midnight (`00:00:00.000`) for `date`,

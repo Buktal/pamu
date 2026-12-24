@@ -5,11 +5,12 @@
 //! across runtime pricing, remote MCP probes, provider transports, and updater checks.
 
 use std::{
-    sync::{OnceLock, RwLock},
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
-use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Url, redirect::Policy};
+use arc_swap::{ArcSwap, Guard};
+use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Response, Url, redirect::Policy};
 use serde::{Deserialize, Serialize};
 
 /// Outbound network proxy policy for Pamu HTTP requests and child CLI environments.
@@ -126,57 +127,50 @@ struct SharedHttpPool {
     loopback_no_redirect: Client,
 }
 
-static SHARED_HTTP_POOL: OnceLock<RwLock<SharedHttpPool>> = OnceLock::new();
+static SHARED_HTTP_POOL: OnceLock<ArcSwap<SharedHttpPool>> = OnceLock::new();
 
 /// Returns the default shared HTTP client honoring the configured outbound proxy policy.
 pub fn shared_http_client() -> Client {
-    pool_read().outbound.clone()
+    pool_load().outbound.clone()
 }
 
 /// Returns a shared HTTP client with redirects disabled that honors the outbound proxy policy.
 pub fn shared_no_redirect_http_client() -> Client {
-    pool_read().outbound_no_redirect.clone()
+    pool_load().outbound_no_redirect.clone()
 }
 
 /// Returns a shared HTTP client bypassing proxies with redirects disabled for loopback endpoints.
 pub fn shared_loopback_http_client() -> Client {
-    pool_read().loopback_no_redirect.clone()
+    pool_load().loopback_no_redirect.clone()
 }
 
 /// Returns the active outbound proxy configuration.
 pub fn current_outbound_proxy() -> OutboundProxyConfig {
-    pool_read().config.clone()
+    pool_load().config.clone()
 }
 
 /// Validates and updates the global outbound proxy policy, rebuilding shared clients atomically.
 pub fn configure_outbound_proxy(config: OutboundProxyConfig) -> Result<(), String> {
     let normalized = normalize_config(config);
     normalized.validate()?;
-    let next = build_pool(normalized)?;
-    let mut guard = SHARED_HTTP_POOL
-        .get_or_init(|| {
-            RwLock::new(
-                build_pool(OutboundProxyConfig::default())
-                    .expect("default shared HTTP client pool must build"),
-            )
-        })
-        .write()
-        .expect("http client pool lock poisoned");
-    *guard = next;
+    let next = Arc::new(build_pool(normalized)?);
+    shared_pool_slot().store(next);
     Ok(())
 }
 
-/// Acquires a read lock on the initialized shared HTTP pool.
-fn pool_read() -> std::sync::RwLockReadGuard<'static, SharedHttpPool> {
-    SHARED_HTTP_POOL
-        .get_or_init(|| {
-            RwLock::new(
-                build_pool(OutboundProxyConfig::default())
-                    .expect("default shared HTTP client pool must build"),
-            )
-        })
-        .read()
-        .expect("http client pool lock poisoned")
+/// Returns the initialized lock-free `ArcSwap` slot holding the shared HTTP client pool.
+fn shared_pool_slot() -> &'static ArcSwap<SharedHttpPool> {
+    SHARED_HTTP_POOL.get_or_init(|| {
+        ArcSwap::from_pointee(
+            build_pool(OutboundProxyConfig::default())
+                .expect("default shared HTTP client pool must build"),
+        )
+    })
+}
+
+/// Loads a lock-free snapshot guard of the active shared HTTP pool.
+fn pool_load() -> Guard<Arc<SharedHttpPool>> {
+    shared_pool_slot().load()
 }
 
 /// Builds all three shared `reqwest::Client` instances for the given normalized proxy config.
@@ -257,17 +251,49 @@ fn user_agent() -> &'static str {
     concat!("Pamu/", env!("CARGO_PKG_VERSION"))
 }
 
-/// Typed failure returned by [`get_bounded_bytes`].
-#[derive(Debug)]
+/// Typed failure returned by [`get_bounded_bytes`] and [`read_bounded_response`].
+#[derive(Debug, thiserror::Error)]
 pub enum BoundedHttpError {
+    #[error("HTTP request timed out")]
     Timeout,
+    #[error("HTTP request failed: {0}")]
     Request(reqwest::Error),
+    #[error("HTTP status {0}")]
     HttpStatus(u16),
+    #[error("HTTP response stream failed: {0}")]
     Stream(reqwest::Error),
+    #[error("HTTP response exceeded {max_bytes}-byte limit")]
     TooLarge {
         declared: Option<u64>,
         max_bytes: usize,
     },
+}
+
+/// Reads an HTTP response body into memory while enforcing a strict `max_bytes` upper bound
+/// via both upfront `Content-Length` pre-check and streaming chunk accumulation.
+pub async fn read_bounded_response(
+    mut response: Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, BoundedHttpError> {
+    if let Some(len) = response.content_length()
+        && len > max_bytes as u64
+    {
+        return Err(BoundedHttpError::TooLarge {
+            declared: Some(len),
+            max_bytes,
+        });
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(BoundedHttpError::Stream)? {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(BoundedHttpError::TooLarge {
+                declared: None,
+                max_bytes,
+            });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// Performs an HTTP GET against `url` under a total `timeout` and strict `max_bytes` body cap.
@@ -278,7 +304,7 @@ pub async fn get_bounded_bytes(
     timeout: Duration,
 ) -> Result<Vec<u8>, BoundedHttpError> {
     tokio::time::timeout(timeout, async {
-        let mut response = client
+        let response = client
             .get(url)
             .timeout(timeout)
             .send()
@@ -287,25 +313,7 @@ pub async fn get_bounded_bytes(
         if !response.status().is_success() {
             return Err(BoundedHttpError::HttpStatus(response.status().as_u16()));
         }
-        if let Some(len) = response.content_length()
-            && len > max_bytes as u64
-        {
-            return Err(BoundedHttpError::TooLarge {
-                declared: Some(len),
-                max_bytes,
-            });
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(BoundedHttpError::Stream)? {
-            if body.len().saturating_add(chunk.len()) > max_bytes {
-                return Err(BoundedHttpError::TooLarge {
-                    declared: None,
-                    max_bytes,
-                });
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
+        read_bounded_response(response, max_bytes).await
     })
     .await
     .map_err(|_| BoundedHttpError::Timeout)?

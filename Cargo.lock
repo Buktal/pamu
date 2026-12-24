@@ -179,6 +179,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arraydeque"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3637,6 +3646,7 @@ dependencies = [
 name = "pamu"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "chacha20poly1305",
  "dunce",
  "futures-util",
@@ -3646,7 +3656,6 @@ dependencies = [
  "log",
  "lru",
  "minisign-verify",
- "notify",
  "notify-debouncer-full",
  "pamu-adapters",
  "pamu-agent-runtime",
@@ -3671,10 +3680,10 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-specta",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "uuid",
- "which",
  "zbus 5.19.0",
  "zeroize",
 ]
@@ -3771,6 +3780,7 @@ dependencies = [
  "serde_json",
  "sse-stream",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "url",
  "uuid",
@@ -3807,6 +3817,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "uuid",
@@ -3836,7 +3847,6 @@ version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "dunce",
- "file-id",
  "futures-util",
  "grep-regex",
  "grep-searcher",
@@ -3846,7 +3856,6 @@ dependencies = [
  "log",
  "lru",
  "mime_guess",
- "notify",
  "notify-debouncer-full",
  "nucleo-matcher",
  "pamu-platform",
@@ -3880,6 +3889,7 @@ dependencies = [
 name = "pamu-platform"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
  "dirs",
  "dunce",
  "junction",
@@ -3889,6 +3899,7 @@ dependencies = [
  "semver",
  "serde",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "which",
