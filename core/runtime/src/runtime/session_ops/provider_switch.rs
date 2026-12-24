@@ -336,7 +336,7 @@ fn stage_pending_handoff(
     handoff_id: Uuid,
     now_ms: i64,
 ) {
-    state.pending_handoffs.insert(
+    state.pending_handoffs.put(
         updated_thread.id,
         PendingHandoff {
             handoff_id,
@@ -523,7 +523,7 @@ impl State {
         thread_id: Uuid,
         db_pending_handoff_id: Option<Uuid>,
     ) -> bool {
-        self.pending_handoffs.contains_key(&thread_id)
+        self.pending_handoffs.contains(&thread_id)
             || self.in_flight_handoffs.contains_key(&thread_id)
             || db_pending_handoff_id.is_some_and(|id| !self.confirmed_handoff_ids.contains(&id))
     }
@@ -560,7 +560,7 @@ impl State {
         if self.compactions.is_any_active(thread_id) || self.compactions.has_queued(thread_id) {
             return;
         }
-        let pending = self.pending_handoffs.remove(&thread_id).or_else(|| {
+        let pending = self.pending_handoffs.pop(&thread_id).or_else(|| {
             db_pending_handoff
                 .filter(|record| !self.confirmed_handoff_ids.contains(&record.handoff_id))
         });
@@ -658,8 +658,8 @@ impl State {
                 }
                 Ok(())
             });
-        } else {
-            self.pending_handoffs.entry(thread_id).or_insert(pending);
+        } else if !self.pending_handoffs.contains(&thread_id) {
+            self.pending_handoffs.put(thread_id, pending);
         }
     }
 }

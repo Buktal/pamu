@@ -411,7 +411,7 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
 
     use crate::{
         local_server::{LocalServer, build_server_key, prune_expired_servers},
-        session::SseReconnectPolicy,
+        session::reconnect::SseReconnectPolicy,
         sse::decode_sse_data,
     };
 

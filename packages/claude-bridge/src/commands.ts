@@ -17,26 +17,27 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { z } from "zod";
-import { buildClaudeUserContent } from "./attachments";
-import { probeStandaloneClaudeCatalog } from "./catalog";
-import { buildClaudeCompactPrompt } from "./compaction";
+import { probeStandaloneClaudeCatalog } from "@/standalone/catalog";
 import {
   ClaudeForkError,
   type ClaudeForkInput,
   runClaudeForkSession,
-} from "./fork";
+} from "@/standalone/fork";
+import {
+  type ClaudeListSessionsInput,
+  type ClaudeReadHistoryInput,
+  runClaudeListSessions,
+  runClaudeReadSessionHistory,
+} from "@/standalone/sessions";
+import { buildClaudeCompactPrompt } from "@/turn/compaction";
+import { createTurn, finish } from "@/turn/turns";
+import { buildClaudeUserContent } from "./attachments";
 import { type ClaudeQueryPolicy, resolveClaudeQueryPolicy } from "./policy";
 import {
   closeIdleQuery,
   openQuery,
   parseBridgeMcpServersObject,
 } from "./query";
-import {
-  type ClaudeListSessionsInput,
-  type ClaudeReadHistoryInput,
-  runClaudeListSessions,
-  runClaudeReadSessionHistory,
-} from "./sessions";
 import {
   dismissRequests,
   emit,
@@ -46,7 +47,6 @@ import {
   runtime,
   session,
 } from "./state";
-import { createTurn, finish } from "./turns";
 
 // Maps an effective Claude SDK permission mode back to Pamu's canonical PermissionMode.
 function sdkPermissionModeToPamuMode(

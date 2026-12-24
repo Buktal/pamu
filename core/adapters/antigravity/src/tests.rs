@@ -329,7 +329,7 @@ mod version_cache {
         let negotiated = negotiate_initialize_capabilities(baseline, &AgentCapabilities::default());
         assert!(negotiated.question);
 
-        let parsed = crate::parse_antigravity_usage_json(&serde_json::json!({
+        let parsed = crate::flavor::parse_antigravity_usage_json(&serde_json::json!({
             "models": [
                 {
                     "id": "gemini-2.5-pro",

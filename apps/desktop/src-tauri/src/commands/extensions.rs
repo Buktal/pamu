@@ -20,7 +20,7 @@ use pamu_provider_api::{
 use tauri::State;
 
 use crate::{
-    commands::{HostCommandError, HostResult, MainWindow},
+    commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
     host::DesktopHost,
     host_store::external_mcp::{
         ExternalMcpStoreError, clone_user_external_mcp_server, create_user_external_mcp_server,
@@ -34,12 +34,17 @@ async fn run_blocking_external_mcp_op<T: Send + 'static>(
     summary: &'static str,
     op: impl FnOnce() -> Result<T, ExternalMcpStoreError> + Send + 'static,
 ) -> HostResult<T> {
-    let result = tokio::task::spawn_blocking(op).await.map_err(|_| {
-        HostCommandError::host(CommandFailureCode::IoError, stage::STORAGE, summary)
-    })?;
-    result.map_err(|err| {
-        HostCommandError::host_with_message(err.code, stage::STORAGE, summary, err.message)
-    })
+    run_blocking_command(
+        CommandFailureCode::IoError,
+        stage::STORAGE,
+        summary,
+        move || {
+            op().map_err(|err| {
+                HostCommandError::host_with_message(err.code, stage::STORAGE, summary, err.message)
+            })
+        },
+    )
+    .await
 }
 
 /// Lists all persisted secret-free user-level external MCP server definitions.

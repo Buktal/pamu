@@ -5305,4 +5305,80 @@ mod runtime_lifecycle_and_guard_hardening {
         drop(bg);
         assert!(coordinator.slots.lock().unwrap().is_empty());
     }
+
+    /// Verifies `State::pending_handoffs` enforces `MAX_PENDING_HANDOFFS` LRU eviction while
+    /// preserving transparent SQLite fallback when a previously evicted handoff is dispatched.
+    #[tokio::test]
+    async fn pending_handoffs_lru_bounds_entries_and_falls_back_to_db_record() {
+        use crate::{
+            runtime::{session_ops::PendingHandoff, state::MAX_PENDING_HANDOFFS},
+            session_ops::ContextHandoffStrategy,
+        };
+        use pamu_provider_api::{PermissionMode, TurnInput};
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+        let adapter = Arc::new(RelocateFixtureAdapter {
+            catalog_calls: AtomicUsize::new(0),
+        });
+        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap();
+
+        let make_handoff = |idx: usize| PendingHandoff {
+            handoff_id: Uuid::new_v4(),
+            from_instance_id: "inst-a".into(),
+            from_provider: "codex".into(),
+            to_instance_id: "inst-b".into(),
+            to_provider: "claude".into(),
+            strategy: ContextHandoffStrategy::FullSummary,
+            carried_turn_count: 1,
+            omitted_turn_count: 0,
+            carried_text: format!("carried-summary-{idx}"),
+            created_at: 1000 + idx as i64,
+        };
+
+        let evicted_thread = Uuid::new_v4();
+        let evicted_record = make_handoff(0);
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state
+                .pending_handoffs
+                .put(evicted_thread, evicted_record.clone());
+            for idx in 1..MAX_PENDING_HANDOFFS {
+                state
+                    .pending_handoffs
+                    .put(Uuid::new_v4(), make_handoff(idx));
+            }
+            assert_eq!(state.pending_handoffs.len(), MAX_PENDING_HANDOFFS);
+            assert!(state.pending_handoffs.contains(&evicted_thread));
+
+            // Inserting one more evicts the oldest in-memory entry without exceeding the cap.
+            let latest_thread = Uuid::new_v4();
+            state
+                .pending_handoffs
+                .put(latest_thread, make_handoff(MAX_PENDING_HANDOFFS));
+            assert_eq!(state.pending_handoffs.len(), MAX_PENDING_HANDOFFS);
+            assert!(!state.pending_handoffs.contains(&evicted_thread));
+            assert!(state.pending_handoffs.contains(&latest_thread));
+
+            // Dispatching the evicted thread transparently hydrates from `db_pending_handoff`.
+            let mut input = TurnInput {
+                prompt: "next user question".into(),
+                permission_mode: PermissionMode::Ask,
+                ..TurnInput::default()
+            };
+            let turn_id = Uuid::new_v4();
+            state.consume_pending_handoff_for_dispatch(
+                evicted_thread,
+                turn_id,
+                &mut input,
+                Some(evicted_record),
+            );
+            assert!(input.prompt.contains("carried-summary-0"));
+            assert!(state.in_flight_handoffs.contains_key(&evicted_thread));
+        }
+
+        runtime.shutdown().await;
+    }
 }

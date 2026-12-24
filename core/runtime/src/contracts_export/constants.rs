@@ -62,9 +62,9 @@ use crate::{
         THREAD_FORK_NATIVE_TIMEOUT_MS,
     },
     storage::{
-        drafts::store::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
-        search_query::SEARCH_FTS_MIN_CHARS,
-        threads::AUTO_THREAD_TITLE_MAX_CHARS,
+        drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
+        search::query::SEARCH_FTS_MIN_CHARS,
+        threads::lifecycle::AUTO_THREAD_TITLE_MAX_CHARS,
     },
     terminal::{
         TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS,

@@ -54,9 +54,8 @@ export const commands = {
 	shellGetSettings: (options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_settings", undefined, options)),
 	/**
-	 * Persists a settings patch atomically off the async runtime thread, validating and applying any
-	 * outbound proxy update before touching `settings.json`, then updates native window state and
-	 * invalidates provider catalog caches when provider configuration changes.
+	 * Persists a settings patch atomically off the async runtime thread, updates native window state,
+	 * and invalidates provider catalog caches when provider configuration changes.
 	 */
 	shellUpdateSettings: (patch: DesktopSettingsPatch, options?: InvokeOptions) =>
 		typedError<DesktopSettings, CommandFailureEnvelope>(__TAURI_INVOKE("shell_update_settings", { patch }, options)),

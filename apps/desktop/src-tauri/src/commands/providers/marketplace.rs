@@ -1,5 +1,5 @@
-//! MainWindow-guarded `shell_marketplace_*` and `shell_acp_*` Tauri IPC commands for the Agent
-//! Marketplace, official-channel CLI command guidance, and ACP standard authentication (ADR 0001).
+//! MainWindow-guarded `shell_marketplace_*` and `shell_acp_*` Tauri IPC command wrappers.
+//! ACP terminal-auth command validation and assembly live in `providers::marketplace::terminal_auth`.
 
 use std::path::PathBuf;
 
@@ -11,12 +11,14 @@ use pamu_agent_runtime::{
         DesktopSettings, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
     },
 };
-use pamu_provider_api::{AcpAuthMethodKind, ProviderKind, ProviderStatus};
 use tauri::{AppHandle, Manager, State};
 
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host::DesktopHost,
+    providers::marketplace::terminal_auth::{
+        build_terminal_auth_command, require_generic_acp_instance,
+    },
 };
 
 /// Resolves the desktop host data directory and current settings snapshot in one shared helper.
@@ -37,73 +39,6 @@ fn resolve_host_context(
         .map(|services| services.settings.current())
         .unwrap_or_default();
     Ok((data_dir, settings))
-}
-
-/// Rejects control chars on all platforms and shell-expansion or quote-breakout chars on Windows
-/// before `display_command` is typed into an interactive terminal PTY.
-pub(crate) fn validate_terminal_auth_argv(
-    command: &str,
-    args: &[String],
-    is_windows: bool,
-) -> bool {
-    let is_valid = |s: &str| {
-        !s.chars().any(char::is_control)
-            && (!is_windows
-                || !s.chars().any(|ch| {
-                    matches!(
-                        ch,
-                        '"' | '\'' | '`' | '$' | '%' | '!' | '&' | '|' | '^' | '<' | '>' | ';'
-                    )
-                }))
-    };
-    is_valid(command) && args.iter().all(|arg| is_valid(arg))
-}
-
-/// Formats one shell argument for display using `shlex` on Unix and cmd-safe quoting on Windows.
-fn format_display_arg(arg: &str) -> String {
-    #[cfg(unix)]
-    if let Ok(quoted) = shlex::try_quote(arg) {
-        return quoted.into_owned();
-    }
-    if arg.is_empty()
-        || arg.chars().any(|ch| {
-            ch.is_whitespace()
-                || matches!(
-                    ch,
-                    '"' | '\''
-                        | '&'
-                        | '|'
-                        | '^'
-                        | '<'
-                        | '>'
-                        | ';'
-                        | '$'
-                        | '`'
-                        | '%'
-                        | '!'
-                        | '('
-                        | ')'
-                )
-        })
-    {
-        format!("\"{}\"", arg.replace('"', "\\\""))
-    } else {
-        arg.to_string()
-    }
-}
-
-/// Formats a structured command + literal args into a safe copyable display command line.
-fn format_terminal_auth_display(command: &str, args: &[String]) -> String {
-    let head = format_display_arg(command);
-    if args.is_empty() {
-        return head;
-    }
-    let tail = args
-        .iter()
-        .map(|arg| format_display_arg(arg))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{head} {tail}")
 }
 
 /// Lists the unified Agent Marketplace catalog (5 built-in native drivers + validated ACP Registry).
@@ -206,22 +141,7 @@ pub async fn shell_acp_prepare_terminal_auth(
     let trimmed_id = instance_id.trim();
     let trimmed_method = method_id.trim();
     let (_, settings) = resolve_host_context(main.app_handle(), &host)?;
-    let instance = settings.provider_instances.get(trimmed_id).ok_or_else(|| {
-        HostCommandError::host_with_message(
-            CommandFailureCode::ProviderInstanceNotFound,
-            stage::PROVIDER,
-            "Target ACP instance not found",
-            format!("Provider instance not found: {trimmed_id}"),
-        )
-    })?;
-    if instance.provider_kind != ProviderKind::Acp {
-        return Err(HostCommandError::host_with_message(
-            CommandFailureCode::AcpAuthMethodUnsupported,
-            stage::PROVIDER,
-            "Terminal authentication is only supported for generic ACP instances",
-            format!("Instance {trimmed_id} is not a generic ACP instance"),
-        ));
-    }
+    let instance = require_generic_acp_instance(&settings, trimmed_id)?;
 
     let services = host.require_services()?;
     let status = services
@@ -230,68 +150,6 @@ pub async fn shell_acp_prepare_terminal_auth(
         .await
         .map_err(HostCommandError::from)?;
 
-    let (exe_path, auth_methods) = match status {
-        ProviderStatus::Available {
-            executable_path,
-            auth_methods,
-            ..
-        } => (executable_path, auth_methods.unwrap_or_default()),
-        ProviderStatus::Unavailable { reason, .. } => {
-            return Err(HostCommandError::host_with_message(
-                CommandFailureCode::ProviderAuthFailed,
-                stage::PROVIDER,
-                "ACP CLI is currently unavailable",
-                reason,
-            ));
-        }
-    };
-
-    let matched = auth_methods
-        .iter()
-        .find(|m| m.id == trimmed_method && m.kind == AcpAuthMethodKind::Terminal)
-        .ok_or_else(|| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::AcpAuthMethodUnsupported,
-                stage::PROVIDER,
-                "ACP terminal authentication method not found",
-                format!(
-                    "Instance {trimmed_id} does not declare terminal auth method: {trimmed_method}"
-                ),
-            )
-        })?;
-
-    let fallback_exe = exe_path
-        .as_ref()
-        .map(|p| p.to_string_lossy().to_string())
-        .or_else(|| instance.config.binary_or_command_path().map(str::to_string))
-        .unwrap_or_else(|| trimmed_id.to_string());
-
-    let command = matched
-        .terminal_command
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or(fallback_exe);
-
-    let args = matched.terminal_args.clone().unwrap_or_default();
-    if !validate_terminal_auth_argv(&command, &args, cfg!(windows)) {
-        return Err(HostCommandError::host_with_message(
-            CommandFailureCode::AcpAuthMethodUnsupported,
-            stage::PROVIDER,
-            "ACP terminal authentication command contains invalid characters",
-            format!(
-                "Terminal auth method {trimmed_method} on instance {trimmed_id} contains invalid control or shell metacharacters"
-            ),
-        ));
-    }
-    let display_command = format_terminal_auth_display(&command, &args);
-
-    Ok(AcpTerminalAuthCommand {
-        instance_id: trimmed_id.to_string(),
-        method_id: trimmed_method.to_string(),
-        command,
-        args,
-        display_command,
-    })
+    build_terminal_auth_command(instance, trimmed_id, trimmed_method, status)
+        .map_err(HostCommandError::from)
 }

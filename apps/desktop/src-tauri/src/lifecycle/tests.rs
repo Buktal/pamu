@@ -21,7 +21,7 @@ mod native_storage_failure_tests {
     use tauri_plugin_dialog::MessageDialogResult;
     use uuid::Uuid;
 
-    use super::super::native_failure::{
+    use super::super::native_failure::copy::{
         FailureNotice, LocalizedText, StartupStorageFailure, StorageFailureAction,
         classify_runtime_open_failure, format_cold_data_failure_message, format_issue_message,
         format_storage_open_failure_message, storage_failure_action,
@@ -420,7 +420,8 @@ mod startup_tests {
     use std::fs;
 
     use super::super::{
-        native_failure::StartupStorageFailure, startup::*, window::is_allowed_webview_navigation,
+        native_failure::StartupStorageFailure, startup::*,
+        window::builder::is_allowed_webview_navigation,
     };
     use crate::host_store::settings::{DesktopSettings, SETTINGS_FILE_NAME};
     use pamu_agent_runtime::{StorageFailureKind, diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY};
@@ -602,9 +603,11 @@ mod startup_tests {
 }
 
 mod window_tests {
-    use crate::host_store::settings::{ThemePreference, WindowState};
+    use crate::host_store::settings::{
+        ThemePreference, WindowState, resolve_is_english_with_locale,
+    };
 
-    use super::super::window::*;
+    use super::super::window::{builder::*, placement::*};
 
     /// Verifies first launch uses default dimensions and centered placement.
     #[test]

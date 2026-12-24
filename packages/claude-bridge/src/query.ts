@@ -7,25 +7,18 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { collectCatalogFromQuery, mapClaudeSlashCommands } from "./catalog";
+import {
+  collectCatalogFromQuery,
+  mapClaudeSlashCommands,
+} from "@/standalone/catalog";
 import {
   type ClaudeCompactionSystemMessage,
   type ClaudeMessageUsageLike,
   extractAssistantContextTokens,
   extractModelContextWindow,
-} from "./compaction";
-import { canUseTool } from "./interactions";
-import { type ClaudeQueryPolicy, resolveBridgeSettingSources } from "./policy";
-import {
-  bindSession,
-  emit,
-  errorText,
-  executable,
-  requireClaudeExecutable,
-  runtime,
-  session,
-} from "./state";
-import { consumeStructuredMessage } from "./structured";
+} from "@/turn/compaction";
+import { canUseTool } from "@/turn/interactions";
+import { consumeStructuredMessage } from "@/turn/structured";
 import {
   type ClaudeModelUsageSnapshot,
   extractClaudeQuotaWindows,
@@ -36,7 +29,17 @@ import {
   type Outcome,
   type Turn,
   writeText,
-} from "./turns";
+} from "@/turn/turns";
+import { type ClaudeQueryPolicy, resolveBridgeSettingSources } from "./policy";
+import {
+  bindSession,
+  emit,
+  errorText,
+  executable,
+  requireClaudeExecutable,
+  runtime,
+  session,
+} from "./state";
 
 export type QueryRun = {
   policyKey: string;

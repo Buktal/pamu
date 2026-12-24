@@ -2,12 +2,13 @@
 //! deduplication to `TurnDriver`, while retaining Pi's `truncation.totalBytes` sliding-window
 //! output offset tracker and deferred `agent_settled` failure capture.
 
-use std::collections::HashMap;
+use std::num::NonZeroUsize;
 
+use lru::LruCache;
 use serde_json::Value;
 use uuid::Uuid;
 
-use pamu_adapter_support::turn::{NativeOutcome, TurnDriver};
+use pamu_adapter_support::turn::{MAX_TRACKED_TOOL_CALLS, NativeOutcome, TurnDriver};
 use pamu_provider_api::{
     ProviderEvent, ProviderFailure, SubagentStatus, ToolCallStatus, ToolKind, TurnUsageReport,
 };
@@ -24,7 +25,7 @@ pub(crate) struct Turn {
     pub prompt_id: String,
     pub is_compact: bool,
     pub message_ordinal: u64,
-    tool_output_bytes: HashMap<String, usize>,
+    pub(crate) tool_output_bytes: LruCache<String, usize>,
     usage_accum: TurnUsageReport,
     error: Option<String>,
     failure: Option<ProviderFailure>,
@@ -38,7 +39,10 @@ impl Turn {
             prompt_id,
             is_compact,
             message_ordinal: 0,
-            tool_output_bytes: HashMap::new(),
+            tool_output_bytes: LruCache::new(
+                NonZeroUsize::new(MAX_TRACKED_TOOL_CALLS)
+                    .expect("MAX_TRACKED_TOOL_CALLS must be non-zero"),
+            ),
             usage_accum: TurnUsageReport::default(),
             error: None,
             failure: None,
@@ -119,7 +123,9 @@ impl Turn {
         if let Some(ev) = self.driver.start_tool(started) {
             out.push(ev);
         }
-        let prev = self.tool_output_bytes.entry(call_id.clone()).or_insert(0);
+        let prev = self
+            .tool_output_bytes
+            .get_or_insert_mut(call_id.clone(), || 0);
         let chunk = extract_incremental_output(&event["partialResult"], prev);
         if let Some(ref chunk) = chunk
             && let Some(ev) = self.driver.push_tool_output_delta(&call_id, chunk)
@@ -157,6 +163,7 @@ impl Turn {
         else {
             return out;
         };
+        self.tool_output_bytes.pop(call_id);
         let kind = self
             .driver
             .tracked_tool(call_id)

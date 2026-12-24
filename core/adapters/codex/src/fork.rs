@@ -11,8 +11,8 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    Peer, home,
-    rpc_client::{CodexRpcClient, CodexRpcError},
+    home,
+    rpc_client::{CodexRpcClient, CodexRpcError, Peer},
 };
 
 /// Bounded time budget for one standalone Codex `thread/fork` JSON-RPC flow.

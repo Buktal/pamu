@@ -9,7 +9,7 @@ import {
   type ClaudeForkError,
   resolveClaudeTurnCutoffMessageId,
   runClaudeForkSession,
-} from "@/fork";
+} from "@/standalone/fork";
 
 // Creates one minimal SessionMessage fixture for turn-boundary lookup tests.
 function msg(

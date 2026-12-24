@@ -725,7 +725,7 @@ mod transport {
         let parse = |method: &str, params: serde_json::Value| {
             let msg = UntypedMessage::new(method, params).expect("untyped message");
             let dispatch = agent_client_protocol::v1::Dispatch::Notification(msg);
-            crate::session::decode_session_notification(dispatch)
+            crate::session::runner::decode_session_notification(dispatch)
         };
 
         let text = parse(
@@ -1266,5 +1266,34 @@ mod replay_history_budget {
             assert!(turn.response.len() <= 40);
             assert!(turn.tool_summaries.len() <= 64);
         }
+    }
+
+    /// Verifies `PendingInteractionMap` enforces `MAX_PENDING_ACP_INTERACTIONS` and frees capacity
+    /// on removal or turn drain so pending ACP responders cannot grow unbounded.
+    #[test]
+    fn pending_interaction_map_enforces_hard_cap_and_releases_on_remove() {
+        use crate::session::interactions::{MAX_PENDING_ACP_INTERACTIONS, PendingInteractionMap};
+        use uuid::Uuid;
+
+        let mut map: PendingInteractionMap<usize> = PendingInteractionMap::new();
+        let mut ids = Vec::new();
+        for i in 0..MAX_PENDING_ACP_INTERACTIONS {
+            let id = Uuid::new_v4();
+            assert!(map.try_insert(id, i).is_ok());
+            ids.push(id);
+        }
+        let overflow_id = Uuid::new_v4();
+        assert_eq!(
+            map.try_insert(overflow_id, 999),
+            Err(999),
+            "inserts past MAX_PENDING_ACP_INTERACTIONS must return Err so callers cancel them"
+        );
+        assert_eq!(map.remove(&ids[0]), Some(0));
+        assert!(
+            map.try_insert(overflow_id, 999).is_ok(),
+            "freeing one slot must allow a new interaction"
+        );
+        assert_eq!(map.drain().count(), MAX_PENDING_ACP_INTERACTIONS);
+        assert!(map.try_insert(Uuid::new_v4(), 1).is_ok());
     }
 }

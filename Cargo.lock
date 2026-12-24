@@ -3615,6 +3615,7 @@ name = "pamu-adapter-claude"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "lru",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
@@ -3633,6 +3634,7 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "log",
+ "lru",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
@@ -3674,6 +3676,7 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "log",
+ "lru",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",

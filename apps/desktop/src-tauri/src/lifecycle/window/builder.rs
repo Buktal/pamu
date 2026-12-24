@@ -1,0 +1,343 @@
+//! Primary WebView window construction, pre-paint appearance injection, navigation allowlist,
+//! debounced window geometry persistence, and close-to-tray / exit routing.
+
+use std::{sync::Arc, time::Duration};
+
+use tauri::{
+    AppHandle, Manager, Theme, WebviewWindow, WebviewWindowBuilder, WindowEvent, window::Color,
+};
+use tokio::sync::Notify;
+
+use crate::{
+    host::DesktopHost,
+    host_store::settings::{DesktopSettings, SettingsStore, ThemePreference, WindowState},
+    lifecycle::exit::{WindowCloseBehavior, classify_window_close, request_exit},
+};
+
+use super::placement::WindowPlacement;
+
+/// Label identifying the desktop host's primary WebView window.
+pub(crate) const MAIN_WINDOW: &str = "main";
+/// Default window width in logical pixels on first launch.
+pub const DEFAULT_WIDTH: u32 = 1200;
+/// Default window height in logical pixels on first launch.
+pub const DEFAULT_HEIGHT: u32 = 800;
+/// Minimum allowed window width in logical pixels.
+pub const MIN_WIDTH: u32 = 800;
+/// Minimum allowed window height in logical pixels.
+pub const MIN_HEIGHT: u32 = 560;
+
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
+// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #212121 dark) for zero-flash window creation.
+const LIGHT_SHELL_BG: Color = Color(236, 236, 238, 255);
+const DARK_SHELL_BG: Color = Color(33, 33, 33, 255);
+// Overrides Tauri's default Windows window icon, which decodes entry 0 (16x16) of icon.ico and blurs on HiDPI taskbars.
+#[cfg(not(target_os = "macos"))]
+const WINDOW_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/128x128.png");
+
+/// Applies platform titlebar chrome, pre-paint theme injection, navigation guard, and validated bounds before show.
+pub(in crate::lifecycle) fn build_main_window(
+    app: &AppHandle,
+    config: &tauri::utils::config::WindowConfig,
+    initial: &DesktopSettings,
+    placement: WindowPlacement,
+) -> Option<WebviewWindow> {
+    let mut builder = WebviewWindowBuilder::from_config(app, config)
+        .ok()?
+        .initialization_script(first_frame_appearance_script(
+            initial.theme,
+            initial.ui_font_size,
+            initial.code_font_size,
+        ))
+        .on_navigation(|url| is_allowed_webview_navigation(url, cfg!(debug_assertions)))
+        .theme(to_tauri_theme(initial.theme))
+        .inner_size(placement.width as f64, placement.height as f64)
+        .min_inner_size(
+            MIN_WIDTH.min(placement.width) as f64,
+            MIN_HEIGHT.min(placement.height) as f64,
+        );
+    if let Some((x, y)) = placement.position {
+        #[cfg(not(windows))]
+        {
+            builder = builder.position(x as f64, y as f64);
+        }
+        #[cfg(windows)]
+        {
+            let _ = (x, y);
+        }
+    } else {
+        builder = builder.center();
+    }
+    if let Some(background) = window_background_color(initial.theme) {
+        builder = builder.background_color(background);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.decorations(false).icon(WINDOW_ICON).ok()?;
+    }
+    let window = builder.build().ok()?;
+    #[cfg(windows)]
+    if let Some((phys_x, phys_y)) = placement.position {
+        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            phys_x, phys_y,
+        )));
+        let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            placement.width as f64,
+            placement.height as f64,
+        )));
+    }
+    if initial.ui_zoom_percent != crate::host_store::settings::DEFAULT_UI_ZOOM_PERCENT {
+        let _ = window.set_zoom(f64::from(initial.ui_zoom_percent) / 100.0);
+    }
+    #[cfg(windows)]
+    {
+        let host = app.clone();
+        let attached = window.hwnd().ok().and_then(|hwnd| {
+            pamu_platform::host::attach_window_session_end(hwnd.0 as isize, move || {
+                crate::lifecycle::exit::settle_system_session_end(&host);
+            })
+            .ok()
+        });
+        if attached.is_none() {
+            let _ = window.destroy();
+            return None;
+        }
+    }
+    Some(window)
+}
+
+/// Permits only same-origin Tauri bundle navigations (plus the configured Vite dev server in debug builds).
+pub(crate) fn is_allowed_webview_navigation(url: &tauri::Url, is_dev: bool) -> bool {
+    const DEV_SERVER_PORT: u16 = 1420;
+    match url.scheme() {
+        "about" => url.as_str() == "about:blank",
+        "tauri" => url.host_str() == Some("localhost") && url.port().is_none(),
+        "http" | "https" if url.host_str() == Some("tauri.localhost") && url.port().is_none() => {
+            true
+        }
+        "http" if is_dev => {
+            matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+                && url.port() == Some(DEV_SERVER_PORT)
+        }
+        _ => false,
+    }
+}
+
+/// Converts a Pamu theme preference to Tauri's optional native window theme override.
+pub fn to_tauri_theme(preference: ThemePreference) -> Option<Theme> {
+    match preference {
+        ThemePreference::System => None,
+        ThemePreference::Light => Some(Theme::Light),
+        ThemePreference::Dark => Some(Theme::Dark),
+    }
+}
+
+/// Selects a matching pre-paint window background color when the theme is explicitly fixed.
+pub fn window_background_color(preference: ThemePreference) -> Option<Color> {
+    match preference {
+        ThemePreference::System => None,
+        ThemePreference::Light => Some(LIGHT_SHELL_BG),
+        ThemePreference::Dark => Some(DARK_SHELL_BG),
+    }
+}
+
+/// Builds a pre-paint initialization script applying `.dark` and persisted typography CSS variables.
+pub fn first_frame_appearance_script(
+    preference: ThemePreference,
+    ui_font_size: u16,
+    code_font_size: u16,
+) -> String {
+    let mode = match preference {
+        ThemePreference::System => "system",
+        ThemePreference::Light => "light",
+        ThemePreference::Dark => "dark",
+    };
+    let code_lh = code_font_size.saturating_add(7);
+    format!(
+        "(function(){{var m='{mode}';function a(){{var r=document.documentElement;if(!r)return false;var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.style.setProperty('--ui-font-size','{ui_font_size}px');r.style.setProperty('--code-font-size','{code_font_size}px');r.style.setProperty('--code-line-height','{code_lh}px');return true;}}if(!a()){{document.addEventListener('DOMContentLoaded',a,{{once:true}});}}}})();"
+    )
+}
+
+/// Persists debounced window geometry on move/resize via a single resettable timer task and
+/// routes close requests through the unified exit barrier.
+pub fn attach_window_state_listener(window: &WebviewWindow) {
+    let debounce_notify = Arc::new(Notify::new());
+    let worker_notify = Arc::clone(&debounce_notify);
+    let worker_win = window.clone();
+    let host = window.app_handle().state::<DesktopHost>();
+    let shutdown = host.exit.shutdown_token();
+    host.exit.track_background_task(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => return,
+                _ = worker_notify.notified() => {}
+            }
+            // Coalesce rapid pixel-by-pixel move/resize bursts on a single resettable timer.
+            let deadline = tokio::time::sleep(SAVE_DEBOUNCE);
+            tokio::pin!(deadline);
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => return,
+                    _ = worker_notify.notified() => {
+                        deadline.as_mut().reset(tokio::time::Instant::now() + SAVE_DEBOUNCE);
+                    }
+                    _ = &mut deadline => break,
+                }
+            }
+            let store = worker_win
+                .app_handle()
+                .state::<DesktopHost>()
+                .services()
+                .map(|services| services.settings.clone());
+            if let (Some(snapshot), Some(store)) =
+                (capture_window_state_snapshot(&worker_win), store)
+            {
+                let _ = tokio::task::spawn_blocking(move || {
+                    persist_window_state_snapshot(&store, snapshot);
+                })
+                .await;
+            }
+        }
+    });
+
+    let handle = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            let app = handle.app_handle();
+            let host = app.state::<DesktopHost>();
+            if host.exit.is_ready_to_exit() {
+                return;
+            }
+            if !host.exit.is_shutting_down() {
+                enqueue_window_state_save(&handle);
+            }
+            api.prevent_close();
+            let is_fullscreen = handle.is_fullscreen().unwrap_or(false);
+            let close_to_tray = host
+                .services()
+                .is_some_and(|services| services.settings.current().close_to_tray);
+            let tray_available = host.tray.is_available();
+            match classify_window_close(
+                cfg!(target_os = "macos"),
+                is_fullscreen,
+                close_to_tray,
+                tray_available,
+            ) {
+                WindowCloseBehavior::LeaveFullScreen => {
+                    let _ = handle.set_fullscreen(false);
+                    // Track fullscreen-exit completion via ExitCoordinator instead of an untracked fixed sleep.
+                    let shutdown = host.exit.shutdown_token();
+                    let win = handle.clone();
+                    host.exit.track_background_task(async move {
+                        for _ in 0..24 {
+                            if !win.is_fullscreen().unwrap_or(false) {
+                                let _ = win.hide();
+                                return;
+                            }
+                            tokio::select! {
+                                _ = shutdown.cancelled() => return,
+                                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                            }
+                        }
+                        if !win.is_fullscreen().unwrap_or(false) {
+                            let _ = win.hide();
+                        }
+                    });
+                }
+                WindowCloseBehavior::HideWindow => {
+                    let _ = handle.hide();
+                }
+                WindowCloseBehavior::RequestExit => {
+                    request_exit(app);
+                }
+            }
+        }
+        WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+            debounce_notify.notify_one();
+        }
+        _ => {}
+    });
+}
+
+/// Captures window geometry on the main thread and offloads disk persistence to a tracked blocking task.
+fn enqueue_window_state_save(window: &WebviewWindow) {
+    let host = window.app_handle().state::<DesktopHost>();
+    if let (Some(snapshot), Some(store)) = (
+        capture_window_state_snapshot(window),
+        host.services().map(|services| services.settings.clone()),
+    ) {
+        host.exit.track_background_task(async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                persist_window_state_snapshot(&store, snapshot);
+            })
+            .await;
+        });
+    }
+}
+
+/// Captures the live window bounds without blocking on disk I/O.
+fn capture_window_state_snapshot(window: &WebviewWindow) -> Option<WindowState> {
+    if window.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
+    let size = window.inner_size().ok()?;
+    let pos = window.outer_position().ok()?;
+    let width = (size.width as f64 / scale).round() as u32;
+    let height = (size.height as f64 / scale).round() as u32;
+    if !maximized && (width == 0 || height == 0) {
+        return None;
+    }
+    #[cfg(windows)]
+    let (x, y) = (pos.x, pos.y);
+    #[cfg(not(windows))]
+    let (x, y) = (
+        (pos.x as f64 / scale).round() as i32,
+        (pos.y as f64 / scale).round() as i32,
+    );
+    Some(WindowState {
+        width,
+        height,
+        x,
+        y,
+        maximized,
+    })
+}
+
+/// Persists a captured window geometry snapshot into `SettingsStore`.
+fn persist_window_state_snapshot(store: &SettingsStore, snapshot: WindowState) {
+    let _ = store.update(|settings| {
+        if snapshot.maximized {
+            // Preserve the last non-maximized size and position so restoring returns cleanly.
+            let previous = settings.window.unwrap_or(WindowState {
+                width: DEFAULT_WIDTH,
+                height: DEFAULT_HEIGHT,
+                x: snapshot.x,
+                y: snapshot.y,
+                maximized: true,
+            });
+            settings.window = Some(WindowState {
+                maximized: true,
+                ..previous
+            });
+        } else {
+            settings.window = Some(snapshot);
+        }
+    });
+}
+
+/// Snapshots the window's bounds and maximized state into `SettingsStore` synchronously during exit.
+pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
+    if let Some(snapshot) = capture_window_state_snapshot(window)
+        && let Some(services) = window.app_handle().state::<DesktopHost>().services()
+    {
+        persist_window_state_snapshot(&services.settings, snapshot);
+    }
+}

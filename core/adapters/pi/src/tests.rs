@@ -137,7 +137,8 @@ fn injects_no_extensions_for_untrusted_workspace_while_keeping_pamu_approval_ext
     use std::path::Path;
 
     let ext = Path::new("/tmp/pamu-pi-approval.js");
-    let untrusted_args = crate::build_pi_connect_args(None, &["--verbose".into()], ext, false);
+    let untrusted_args =
+        crate::launch::build_pi_connect_args(None, &["--verbose".into()], ext, false);
     let no_ext_pos = untrusted_args
         .iter()
         .position(|a| a == "--no-extensions")
@@ -151,7 +152,7 @@ fn injects_no_extensions_for_untrusted_workspace_while_keeping_pamu_approval_ext
         "--no-extensions must precede Pamu's own --extension flag"
     );
 
-    let trusted_args = crate::build_pi_connect_args(None, &["--verbose".into()], ext, true);
+    let trusted_args = crate::launch::build_pi_connect_args(None, &["--verbose".into()], ext, true);
     assert!(!trusted_args.iter().any(|a| a == "--no-extensions"));
     assert!(trusted_args.iter().any(|a| a == "--extension"));
 }
@@ -543,5 +544,44 @@ async fn pi_ephemeral_catalog_redacts_secrets_in_stderr() {
     assert!(
         !msg.contains(secret),
         "secret leaked in pi catalog error: {msg}"
+    );
+}
+
+/// Verifies `Turn::tool_output_bytes` pops completed tools on `handle_tool_end` and stays
+/// bounded by `MAX_TRACKED_TOOL_CALLS` under high-volume tool output updates.
+#[test]
+fn turn_tool_output_bytes_clears_on_tool_end_and_bounds_entries() {
+    let mut turn = Turn::new(Uuid::new_v4(), "p-bounds".into(), false);
+    let cap = pamu_adapter_support::turn::MAX_TRACKED_TOOL_CALLS;
+
+    turn.handle_tool_update(&json!({
+        "toolCallId": "tool-done",
+        "toolName": "bash",
+        "partialResult": { "content": [{ "type": "text", "text": "hello" }] }
+    }));
+    assert_eq!(turn.tool_output_bytes.len(), 1);
+    turn.handle_tool_end(&json!({
+        "toolCallId": "tool-done",
+        "toolName": "bash",
+        "isError": false,
+        "result": { "content": [{ "type": "text", "text": "hello" }] }
+    }));
+    assert_eq!(
+        turn.tool_output_bytes.len(),
+        0,
+        "completed tool must be popped from tool_output_bytes"
+    );
+
+    for i in 0..(cap + 32) {
+        turn.handle_tool_update(&json!({
+            "toolCallId": format!("call-{i}"),
+            "toolName": "bash",
+            "partialResult": { "content": [{ "type": "text", "text": "x" }] }
+        }));
+    }
+    assert_eq!(
+        turn.tool_output_bytes.len(),
+        cap,
+        "tool_output_bytes must stay capped at MAX_TRACKED_TOOL_CALLS"
     );
 }

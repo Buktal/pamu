@@ -708,4 +708,35 @@ mod events {
             "secret leaked in codex catalog error: {msg}"
         );
     }
+
+    /// Verifies `Turn::reasoning_channel` keeps summary/content separated, clears on completion,
+    /// and bounds active entries to `MAX_TRACKED_REASONING_ITEMS`.
+    #[test]
+    fn turn_reasoning_channel_clears_on_complete_and_bounds_entries() {
+        use crate::session::runner::{ReasoningChannel, Turn};
+        use pamu_adapter_support::turn::{MAX_TRACKED_REASONING_ITEMS, TurnDriver};
+        use uuid::Uuid;
+
+        let mut turn = Turn::new(TurnDriver::new(Uuid::new_v4()), 1, false, None);
+        assert!(turn.accept_reasoning_channel("r-1", ReasoningChannel::Summary));
+        assert!(
+            !turn.accept_reasoning_channel("r-1", ReasoningChannel::Content),
+            "conflicting reasoning channel for active item must be rejected"
+        );
+        turn.clear_reasoning_channel("r-1");
+        assert_eq!(
+            turn.reasoning_channel.len(),
+            0,
+            "completed reasoning item must be popped"
+        );
+
+        for i in 0..(MAX_TRACKED_REASONING_ITEMS + 32) {
+            assert!(turn.accept_reasoning_channel(&format!("r-{i}"), ReasoningChannel::Summary));
+        }
+        assert_eq!(
+            turn.reasoning_channel.len(),
+            MAX_TRACKED_REASONING_ITEMS,
+            "reasoning_channel must remain bounded by MAX_TRACKED_REASONING_ITEMS"
+        );
+    }
 }

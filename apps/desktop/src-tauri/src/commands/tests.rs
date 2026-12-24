@@ -299,10 +299,15 @@ mod shell_tests {
             resolve_allowlisted_user_extension_path, resolve_external_editor,
             resolve_macos_app_bundle_cli,
         },
-        settings_ops::{apply_desktop_settings_patch, apply_provider_defaults_patch},
         system_ops::{allowlisted_provider_docs_url, validate_external_url},
     };
-    use crate::host_store::settings::DesktopSettings;
+    use crate::{
+        commands::HostCommandError,
+        host_store::{
+            settings::DesktopSettings,
+            settings_patch::{apply_desktop_settings_patch, apply_provider_defaults_patch},
+        },
+    };
 
     /// Verifies saving model/effort defaults and resetting them to `null` (Default) persists `None` across JSON patches.
     #[test]
@@ -681,10 +686,12 @@ mod shell_tests {
             host_contracts::{OutboundProxyMode, OutboundProxySettings},
         };
 
-        use super::super::shell::settings_ops::{
-            commit_desktop_settings_patch, commit_desktop_settings_patch_with_proxy,
+        use crate::host_store::{
+            settings::{SETTINGS_FILE_NAME, SettingsStore},
+            settings_patch::{
+                commit_desktop_settings_patch, commit_desktop_settings_patch_with_proxy,
+            },
         };
-        use crate::host_store::settings::{SETTINGS_FILE_NAME, SettingsStore};
 
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(dir.path()).unwrap();
@@ -696,7 +703,7 @@ mod shell_tests {
 
         // 1. Embedded credentials in proxy URL are rejected before disk write and never echoed.
         let cred_url = "http://alice:supersecret@127.0.0.1:8080";
-        let cred_err = commit_desktop_settings_patch(
+        let cred_err: HostCommandError = commit_desktop_settings_patch(
             &store,
             DesktopSettingsPatch {
                 theme: Some(crate::host_store::settings::ThemePreference::Dark),
@@ -709,7 +716,8 @@ mod shell_tests {
             },
         )
         .err()
-        .expect("credential-embedded proxy URL must fail");
+        .expect("credential-embedded proxy URL must fail")
+        .into();
         assert_eq!(
             cred_err.envelope().code,
             CommandFailureCode::InvalidSettings
@@ -723,7 +731,7 @@ mod shell_tests {
         );
 
         // 2. Simulated HTTP client builder failure aborts BEFORE modifying settings.json or memory.
-        let build_err = commit_desktop_settings_patch_with_proxy(
+        let build_err: HostCommandError = commit_desktop_settings_patch_with_proxy(
             &store,
             DesktopSettingsPatch {
                 theme: Some(crate::host_store::settings::ThemePreference::Dark),
@@ -737,7 +745,8 @@ mod shell_tests {
             |_| Err("simulated reqwest proxy client build failure".into()),
         )
         .err()
-        .expect("proxy build failure must abort settings commit");
+        .expect("proxy build failure must abort settings commit")
+        .into();
         assert_eq!(
             build_err.envelope().code,
             CommandFailureCode::InvalidSettings
@@ -761,8 +770,10 @@ mod shell_tests {
 
         use pamu_agent_runtime::CommandFailureCode;
 
-        use super::super::shell::settings_ops::commit_desktop_settings_patch;
-        use crate::host_store::settings::{SETTINGS_FILE_NAME, SettingsStore};
+        use crate::host_store::{
+            settings::{SETTINGS_FILE_NAME, SettingsStore},
+            settings_patch::commit_desktop_settings_patch,
+        };
 
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(dir.path()).unwrap();
@@ -770,7 +781,7 @@ mod shell_tests {
         let settings_path = dir.path().join(SETTINGS_FILE_NAME);
         let original_bytes = fs::read(&settings_path).unwrap();
 
-        let unknown_default = commit_desktop_settings_patch(
+        let unknown_default: HostCommandError = commit_desktop_settings_patch(
             &store,
             DesktopSettingsPatch {
                 default_provider_instance_id: Some("does-not-exist".into()),
@@ -778,7 +789,8 @@ mod shell_tests {
             },
         )
         .err()
-        .expect("unknown default provider instance must be rejected");
+        .expect("unknown default provider instance must be rejected")
+        .into();
         assert_eq!(
             unknown_default.envelope().code,
             CommandFailureCode::ProviderInstanceNotFound
@@ -789,9 +801,11 @@ mod shell_tests {
             r#"{"providerDefaults":{"instanceId":"missing-instance","lastModelId":"o3"}}"#,
         )
         .unwrap();
-        let unknown_defaults = commit_desktop_settings_patch(&store, unknown_defaults_patch)
-            .err()
-            .expect("unknown providerDefaults target must be rejected");
+        let unknown_defaults: HostCommandError =
+            commit_desktop_settings_patch(&store, unknown_defaults_patch)
+                .err()
+                .expect("unknown providerDefaults target must be rejected")
+                .into();
         assert_eq!(
             unknown_defaults.envelope().code,
             CommandFailureCode::ProviderInstanceNotFound

@@ -16,12 +16,11 @@ use crate::{
     model::{Thread, TurnItem},
     session_ops::TurnKind,
     storage::{
-        Store,
-        search_index::{
+        Store, THREAD_SELECT, read_thread,
+        search::{
             DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, extract_assistant_text_for_turn,
             upsert_title_index, upsert_turn_doc_index,
         },
-        thread_records::{THREAD_SELECT, read_thread},
         workspaces::upsert_workspace_in_tx,
     },
     turn::truncate_utf8_head_str,

@@ -259,7 +259,10 @@ fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mut
         starting_send_turns: HashSet::new(),
         write_leases: WriteLeaseRegistry::default(),
         compactions: CompactionRegistry::default(),
-        pending_handoffs: HashMap::new(),
+        pending_handoffs: lru::LruCache::new(
+            NonZeroUsize::new(super::state::MAX_PENDING_HANDOFFS)
+                .expect("pending handoffs cache cap must be non-zero"),
+        ),
         in_flight_handoffs: HashMap::new(),
         confirmed_handoff_ids: lru::LruCache::new(
             NonZeroUsize::new(128).expect("confirmed handoff cache cap must be non-zero"),

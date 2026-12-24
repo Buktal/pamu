@@ -6,7 +6,7 @@
 )]
 
 mod node_version {
-    use crate::is_supported_node_version;
+    use crate::runner::is_supported_node_version;
 
     /// Verifies the Claude SDK Node.js floor accepts >= 18.14.0 and rejects older releases.
     #[test]
@@ -792,6 +792,67 @@ mod sessions {
         assert_eq!(
             history.turns.last().unwrap().response.len(),
             DEFAULT_IMPORT_FIELD_MAX_BYTES
+        );
+    }
+
+    /// Verifies `BridgeEventTranslator` removes completed tools immediately and enforces the
+    /// `MAX_TRACKED_TOOL_CALLS` LRU ceiling across long-running turns.
+    #[test]
+    fn bridge_event_translator_removes_completed_tools_and_caps_active_map() {
+        use pamu_adapter_support::turn::MAX_TRACKED_TOOL_CALLS;
+
+        let mut translator = crate::bridge_events::BridgeEventTranslator::default();
+        let turn_id = uuid::Uuid::new_v4();
+        let start_frame = |id: &str| {
+            serde_json::json!({
+                "type": "toolCallStarted",
+                "turnId": turn_id,
+                "callId": id,
+                "rawToolName": "Bash",
+                "rawInput": { "command": "echo ok" }
+            })
+        };
+
+        assert!(
+            translator
+                .translate(start_frame("c-done"))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            translator
+                .translate(serde_json::json!({
+                    "type": "toolCallCompleted",
+                    "turnId": turn_id,
+                    "callId": "c-done",
+                    "rawToolName": "Bash",
+                    "isError": false,
+                    "resultText": "ok"
+                }))
+                .unwrap()
+                .is_some()
+        );
+        // After completion removal, a late summary-only update without tracked entry still stays bounded.
+        for idx in 0..(MAX_TRACKED_TOOL_CALLS + 16) {
+            assert!(
+                translator
+                    .translate(start_frame(&format!("c-{idx}")))
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        // Evicted earliest entry no longer carries tracked metadata; newest remains intact.
+        let late_update = translator
+            .translate(serde_json::json!({
+                "type": "toolCallUpdated",
+                "turnId": turn_id,
+                "callId": "c-0",
+                "rawInput": { "command": "echo ok" }
+            }))
+            .unwrap();
+        assert!(
+            late_update.is_none(),
+            "evicted call without rawToolName must emit no spurious update"
         );
     }
 }

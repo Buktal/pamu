@@ -5,6 +5,7 @@
 mod discovery;
 mod guidance;
 mod service;
+pub(crate) mod terminal_auth;
 #[cfg(test)]
 mod tests;
 mod version;

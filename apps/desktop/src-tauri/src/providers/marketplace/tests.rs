@@ -16,13 +16,12 @@ use pamu_agent_runtime::host_contracts::{
 use pamu_provider_api::AcpDistributionKind;
 use tempfile::tempdir;
 
-use crate::commands::providers::marketplace::validate_terminal_auth_argv;
-
 use super::{
     discovery::{DiscoveryTarget, discover_primary_binary_in},
     guidance::{
         TargetPlatform, build_builtin_guidance, build_registry_guidance, registry_has_cli_command,
     },
+    terminal_auth::validate_terminal_auth_argv,
     version::{
         CachedAgentProbe, LocalVersionProbe, MarketplaceProbeCoordinator, evaluate_version_state,
         extract_version_token, parse_comparable_semver, probe_local_cli_version,

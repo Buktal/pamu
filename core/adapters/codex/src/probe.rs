@@ -11,8 +11,7 @@ use pamu_provider_api::{ProviderAuthStatus, ProviderStatus, ResolvedProviderLaun
 
 use crate::{
     home::{self, ResolvedCodexHome},
-    locate,
-    rpc_client::CodexRpcClient,
+    rpc_client::{CodexRpcClient, locate},
 };
 
 const APP_SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(6);

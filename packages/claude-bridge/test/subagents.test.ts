@@ -18,7 +18,7 @@ import {
   MAX_BLOCK_PREFIX_CHARS,
   MAX_REASONING_BUFFER_CHARS,
   MAX_TURN_TRACKED_ENTRIES,
-} from "@/turns";
+} from "@/turn/turns";
 
 // Captures emitted JSON lines on process.stdout during a synchronous or async callback.
 async function captureEmitted(
