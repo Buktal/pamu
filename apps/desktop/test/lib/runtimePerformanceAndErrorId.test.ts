@@ -16,9 +16,9 @@ import {
 import {
   resolveMaterialIconKey,
   resolveMaterialIconSvgFile,
-  selectCurrentMaterialIconUrl,
-} from "@/components/file-icon/materialFileIcons";
-import { WorkspaceFileIcon } from "@/components/file-icon/WorkspaceFileIcon";
+  resolveMaterialIconUrl,
+  WorkspaceFileIcon,
+} from "@/components/file-icon";
 import { MarkdownContent } from "@/components/markdown/MarkdownContent";
 import { normalizeMarkdownMath } from "@/components/markdown/markdownMath";
 import {
@@ -245,47 +245,58 @@ describe("shared theme MutationObserver singleton", () => {
   });
 });
 
-describe("material file icon anti-flicker", () => {
-  test("never returns the previous .ts icon URL when switching to an uncached .rs file", () => {
-    const tsSvg = resolveMaterialIconSvgFile(
-      resolveMaterialIconKey({
-        name: "app.ts",
-        kind: "file",
-        themeMode: "dark",
-      }),
+describe("material file icon static URL resolution", () => {
+  test("resolves deterministic /material-icons/ URLs synchronously without stale carry-over", () => {
+    const tsKey = resolveMaterialIconKey({
+      name: "app.ts",
+      kind: "file",
+      themeMode: "dark",
+    });
+    const rsKey = resolveMaterialIconKey({
+      name: "lib.rs",
+      kind: "file",
+      themeMode: "dark",
+    });
+    const tsSvg = resolveMaterialIconSvgFile(tsKey);
+    const rsSvg = resolveMaterialIconSvgFile(rsKey);
+    expect(tsSvg).toBe("typescript.svg");
+    expect(rsSvg).toBe("rust.svg");
+
+    const tsUrl = resolveMaterialIconUrl({
+      name: "app.ts",
+      kind: "file",
+      themeMode: "dark",
+    });
+    const rsUrl = resolveMaterialIconUrl({
+      name: "lib.rs",
+      kind: "file",
+      themeMode: "dark",
+    });
+    expect(tsUrl).toBe("/material-icons/typescript.svg");
+    expect(rsUrl).toBe("/material-icons/rust.svg");
+
+    const expandedSrcUrl = resolveMaterialIconUrl({
+      name: "src",
+      kind: "directory",
+      expanded: true,
+      themeMode: "light",
+    });
+    const collapsedSrcUrl = resolveMaterialIconUrl({
+      name: "src",
+      kind: "directory",
+      expanded: false,
+      themeMode: "light",
+    });
+    expect(expandedSrcUrl).toMatch(/^\/material-icons\/.+\.svg$/);
+    expect(collapsedSrcUrl).toMatch(/^\/material-icons\/.+\.svg$/);
+    expect(expandedSrcUrl).not.toBe(collapsedSrcUrl);
+    expect(expandedSrcUrl).not.toBe(tsUrl);
+
+    const html = renderToStaticMarkup(
+      createElement(WorkspaceFileIcon, { name: "app.ts", kind: "file" }),
     );
-    const rsSvg = resolveMaterialIconSvgFile(
-      resolveMaterialIconKey({
-        name: "lib.rs",
-        kind: "file",
-        themeMode: "dark",
-      }),
-    );
-
-    expect(tsSvg).toBeTruthy();
-    expect(rsSvg).toBeTruthy();
-    expect(tsSvg).not.toBe(rsSvg);
-
-    const tsResolved = { svgFile: tsSvg, url: "/assets/typescript.svg" };
-
-    // Before `.rs` finishes loading (`cachedUrl === null`), the selector returns `null` rather than stale `.ts`.
-    expect(selectCurrentMaterialIconUrl(rsSvg, null, tsResolved)).toBeNull();
-
-    // Once `.rs` finishes loading, the selector returns the matching `.rs` URL.
-    expect(
-      selectCurrentMaterialIconUrl(rsSvg, null, {
-        svgFile: rsSvg,
-        url: "/assets/rust.svg",
-      }),
-    ).toBe("/assets/rust.svg");
-
-    // Switching back to a cached `.ts` file returns its URL synchronously.
-    expect(
-      selectCurrentMaterialIconUrl(tsSvg, "/assets/typescript.svg", {
-        svgFile: rsSvg,
-        url: "/assets/rust.svg",
-      }),
-    ).toBe("/assets/typescript.svg");
+    expect(html).toContain("<img");
+    expect(html).toContain('src="/material-icons/typescript.svg"');
   });
 });
 

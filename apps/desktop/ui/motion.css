@@ -336,8 +336,10 @@
   *,
   *::before,
   *::after {
+    animation-delay: 0ms;
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
+    transition-delay: 0ms;
     transition-duration: 0.01ms;
     scroll-behavior: auto;
   }
@@ -363,6 +365,19 @@
     width: 100%;
   }
 
+  .pamu-scroll-to-bottom-streaming::after {
+    animation: none;
+    display: none;
+  }
+
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce,
+  .animate-ping,
+  .xterm .xterm-cursor-blink {
+    animation: none;
+  }
+
   .pamu-starter-waterfall,
   .pamu-effort-particle {
     animation: none;
@@ -372,13 +387,19 @@
     display: none;
   }
 
+  [data-pamu-reveal],
+  [data-pamu-reveal-marker]::marker,
   .pamu-stream-reveal-chunk,
   .pamu-collapsible-panel,
   .pamu-collapsible-panel > .pamu-collapsible-inner,
+  .pamu-toast-root,
   .pamu-effort-slider-thumb,
+  .pamu-effort-slider-root [data-slot="slider-thumb"],
   .pamu-effort-slider-fill,
   .pamu-effort-slider-fill::before,
-  .pamu-effort-slider-stop {
+  .pamu-effort-slider-stop,
+  .xterm .xterm-scrollable-element > .visible,
+  .xterm .xterm-scrollable-element > .invisible.fade {
     transition: none;
   }
 

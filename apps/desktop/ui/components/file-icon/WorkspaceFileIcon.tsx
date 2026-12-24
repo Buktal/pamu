@@ -6,8 +6,9 @@
 import type { WorkspaceReferenceKind } from "@pamu/contracts";
 import { cn } from "cn";
 import { File, Folder, FolderOpen } from "lucide-react";
+import { useState } from "react";
 import { useResolvedThemeMode } from "@/lib/theme";
-import { useMaterialFileIconUrl } from "./materialFileIcons";
+import { resolveMaterialIconUrl } from "./materialFileIcons";
 
 export interface WorkspaceFileIconProps {
   name: string;
@@ -24,20 +25,22 @@ export function WorkspaceFileIcon({
   className,
 }: WorkspaceFileIconProps) {
   const themeMode = useResolvedThemeMode();
-  const iconUrl = useMaterialFileIconUrl({
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const iconUrl = resolveMaterialIconUrl({
     name,
     kind,
     expanded,
     themeMode,
   });
 
-  if (iconUrl) {
+  if (iconUrl && failedUrl !== iconUrl) {
     return (
       <img
         src={iconUrl}
         alt=""
         aria-hidden="true"
         draggable={false}
+        onError={() => setFailedUrl(iconUrl)}
         className={cn("size-4 shrink-0 select-none object-contain", className)}
       />
     );

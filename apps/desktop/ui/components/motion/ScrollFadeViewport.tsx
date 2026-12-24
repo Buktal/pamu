@@ -57,7 +57,10 @@ export function ScrollFadeViewport({
         syncEdges();
         onScroll?.(event);
       }}
-      className={cn("pamu-scroll-fade-y overflow-y-auto", className)}
+      className={cn(
+        "pamu-scroll-fade-y overflow-y-auto [scrollbar-gutter:stable]",
+        className,
+      )}
       {...props}
     >
       {children}
