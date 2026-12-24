@@ -4,8 +4,9 @@
  * frames, projecting assistant text and raw tool call payloads onto `subagentItemDelta` events.
  */
 import { getSubagentMessages } from "@anthropic-ai/claude-agent-sdk";
-import { type BridgeEvent, emit, session } from "@/state";
+import { session } from "@/state";
 import { asRecord, compactTitle, formatPayload } from "@/util";
+import { emitSubagentItemDelta } from "./protocol";
 
 const MAX_HYDRATED_SUBAGENT_MESSAGES = 100;
 
@@ -25,24 +26,12 @@ function emitHydratedAssistantBlocks(
       typeof block.text === "string" &&
       block.text.trim()
     ) {
-      emit({
-        type: "subagentItemDelta",
-        turnId,
-        delta: {
-          nativeSubagentId,
-          itemId: `hydrated-text:${messageIndex}:${blockIdx}`,
-          kind: "assistant_text",
-          title: null,
-          rawToolName: null,
-          rawInput: null,
-          status: null,
-          textDelta: block.text,
-          inputPreview: null,
-          outputDelta: null,
-          error: null,
-          completed: true,
-        },
-      } satisfies BridgeEvent);
+      emitSubagentItemDelta(turnId, nativeSubagentId, {
+        itemId: `hydrated-text:${messageIndex}:${blockIdx}`,
+        kind: "assistant_text",
+        textDelta: block.text,
+        completed: true,
+      });
       emittedCount += 1;
     } else if (
       block.type === "tool_use" &&
@@ -50,24 +39,16 @@ function emitHydratedAssistantBlocks(
       typeof block.id === "string"
     ) {
       const inputRecord = asRecord(block.input) ?? null;
-      emit({
-        type: "subagentItemDelta",
-        turnId,
-        delta: {
-          nativeSubagentId,
-          itemId: `tool:${block.id}`,
-          kind: "tool_call",
-          title: compactTitle(block.name),
-          rawToolName: block.name,
-          rawInput: inputRecord,
-          status: "completed",
-          textDelta: null,
-          inputPreview: formatPayload(inputRecord),
-          outputDelta: null,
-          error: null,
-          completed: true,
-        },
-      } satisfies BridgeEvent);
+      emitSubagentItemDelta(turnId, nativeSubagentId, {
+        itemId: `tool:${block.id}`,
+        kind: "tool_call",
+        title: compactTitle(block.name),
+        rawToolName: block.name,
+        rawInput: inputRecord,
+        status: "completed",
+        inputPreview: formatPayload(inputRecord),
+        completed: true,
+      });
       emittedCount += 1;
     }
   }
@@ -79,6 +60,7 @@ export async function hydrateClaudeSubagentHistory(
   turnId: string,
   nativeSubagentId: string,
   agentId: string,
+  isTurnStillActive: () => boolean = () => true,
 ): Promise<boolean> {
   const sessionId = session();
   if (!sessionId || !agentId.trim()) return false;
@@ -87,9 +69,11 @@ export async function hydrateClaudeSubagentHistory(
       dir: process.cwd(),
       limit: MAX_HYDRATED_SUBAGENT_MESSAGES,
     });
+    if (!isTurnStillActive()) return false;
     if (!Array.isArray(messages) || messages.length === 0) return false;
     let emittedTotal = 0;
     for (let i = 0; i < messages.length; i++) {
+      if (!isTurnStillActive()) return false;
       const msg = asRecord(messages[i]);
       if (msg?.type !== "assistant") continue;
       const inner = asRecord(msg.message);

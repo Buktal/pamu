@@ -50,13 +50,9 @@ pub(super) struct QuotaWindowTracker {
 pub(crate) fn load_persisted_quota_windows(
     cache_path: &Path,
 ) -> HashMap<String, Vec<QuotaWindowSlot>> {
-    let Ok(meta) = std::fs::metadata(cache_path) else {
-        return HashMap::new();
-    };
-    if !meta.is_file() || meta.len() > MAX_QUOTA_CACHE_BYTES {
-        return HashMap::new();
-    }
-    let Ok(raw) = std::fs::read(cache_path) else {
+    let Ok(raw) =
+        pamu_platform::fs_atomic::read_bounded_regular_file(cache_path, MAX_QUOTA_CACHE_BYTES)
+    else {
         return HashMap::new();
     };
     let Ok(decoded) = serde_json::from_slice::<HashMap<String, Vec<QuotaWindowSlot>>>(&raw) else {

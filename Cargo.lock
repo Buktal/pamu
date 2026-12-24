@@ -3639,6 +3639,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "dunce",
+ "futures-util",
  "hex",
  "keepawake",
  "keyring",
@@ -3760,6 +3761,7 @@ dependencies = [
  "dunce",
  "futures-util",
  "log",
+ "lru",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-platform",
@@ -3888,6 +3890,7 @@ dependencies = [
  "serde",
  "tempfile",
  "tokio",
+ "tokio-util",
  "which",
  "windows-sys 0.61.2",
 ]

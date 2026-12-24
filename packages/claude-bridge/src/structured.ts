@@ -14,7 +14,13 @@ import {
   extractAssistantContextTokens,
 } from "./compaction";
 import { emit, runtime } from "./state";
-import { addBlockText, markStarted, type Turn } from "./turns";
+import {
+  addBlockText,
+  appendBoundedBlockTrack,
+  diffBoundedBlockTrack,
+  markStarted,
+  type Turn,
+} from "./turns";
 import { asRecord, compactTitle, formatPayload } from "./util";
 
 export type StreamBlockState =
@@ -39,16 +45,14 @@ const MAX_TOOL_INPUT_BUFFER_CHARS = 64 * 1024;
 function addReasoningText(turn: Turn, itemId: string, text: string) {
   if (!text) return;
   markStarted(turn);
-  const prev = turn.reasoningBlocks.get(itemId);
-  let prefix = prev?.prefix ?? "";
-  if (prefix.length < MAX_REASONING_BUFFER_CHARS) {
-    const remaining = MAX_REASONING_BUFFER_CHARS - prefix.length;
-    prefix += text.slice(0, remaining);
-  }
-  turn.reasoningBlocks.set(itemId, {
-    prefix,
-    emittedChars: (prev?.emittedChars ?? 0) + text.length,
-  });
+  turn.reasoningBlocks.set(
+    itemId,
+    appendBoundedBlockTrack(
+      turn.reasoningBlocks.get(itemId),
+      text,
+      MAX_REASONING_BUFFER_CHARS,
+    ),
+  );
   emit({ type: "reasoningDelta", turnId: turn.id, itemId, text });
 }
 
@@ -252,24 +256,20 @@ export function handleAssistantMessage(
     if (!block || typeof block.type !== "string") return;
     const key = `${message.message.id}:${index}`;
     if (block.type === "text" && typeof block.text === "string") {
-      const seen = turn.blocks.get(key) ?? "";
-      if (block.text.startsWith(seen)) {
-        addBlockText(turn, key, block.text.slice(seen.length));
+      const suffix = diffBoundedBlockTrack(turn.blocks.get(key), block.text);
+      if (suffix) {
+        addBlockText(turn, key, suffix);
       }
     } else if (
       block.type === "thinking" &&
       typeof block.thinking === "string"
     ) {
-      const seen = turn.reasoningBlocks.get(key);
-      if (seen) {
-        if (
-          block.thinking.startsWith(seen.prefix) &&
-          block.thinking.length > seen.emittedChars
-        ) {
-          addReasoningText(turn, key, block.thinking.slice(seen.emittedChars));
-        }
-      } else if (block.thinking.length > 0) {
-        addReasoningText(turn, key, block.thinking);
+      const suffix = diffBoundedBlockTrack(
+        turn.reasoningBlocks.get(key),
+        block.thinking,
+      );
+      if (suffix) {
+        addReasoningText(turn, key, suffix);
       }
       completeReasoning(turn, key);
     } else if (

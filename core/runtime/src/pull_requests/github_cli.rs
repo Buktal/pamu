@@ -13,11 +13,8 @@ use std::{
 use pamu_platform::process;
 use pamu_provider_api::redaction::{UrlRedactionPolicy, redact_url};
 use serde::Deserialize;
-use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::Command,
-    sync::Semaphore,
-};
+use tokio::{process::Command, sync::Semaphore};
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::{PullRequestError, RuntimeError};
 
@@ -144,14 +141,24 @@ impl GhCliRunner {
 
         let stdout_pipe = child.take_stdout();
         let stderr_pipe = child.take_stderr();
-        let stdout_task = tokio::spawn(async move { read_bounded_async(stdout_pipe).await });
-        let stderr_task = tokio::spawn(async move { read_bounded_async(stderr_pipe).await });
+        let stdout_task = AbortOnDropHandle::new(tokio::spawn(async move {
+            process::read_bounded_utf8_lossy(stdout_pipe, GH_MAX_STREAM_BYTES).await
+        }));
+        let stderr_task = AbortOnDropHandle::new(tokio::spawn(async move {
+            process::read_bounded_utf8_lossy(stderr_pipe, GH_MAX_STREAM_BYTES).await
+        }));
 
         let wait_result = tokio::time::timeout(self.timeout, child.wait()).await;
         match wait_result {
             Ok(Ok(status)) => {
-                let stdout = stdout_task.await.unwrap_or_default();
-                let stderr = stderr_task.await.unwrap_or_default();
+                let stdout = process::drain_pipe_task(stdout_task).await.ok_or_else(|| {
+                    RuntimeError::PullRequest(PullRequestError::CommandFailed(
+                        "gh stdout pipe did not close cleanly after process exit".into(),
+                    ))
+                })?;
+                let stderr = process::drain_pipe_task(stderr_task)
+                    .await
+                    .unwrap_or_default();
                 Ok(GhCommandOutput {
                     exit_code: status.code(),
                     stdout,
@@ -167,8 +174,8 @@ impl GhCliRunner {
             Err(_) => {
                 // Reclaim the entire spawned process tree immediately when `gh` exceeds its timeout.
                 let _ = child.kill_tree().await;
-                let _ = stdout_task.await;
-                let _ = stderr_task.await;
+                let _ = process::drain_pipe_task(stdout_task).await;
+                let _ = process::drain_pipe_task(stderr_task).await;
                 Err(RuntimeError::PullRequest(PullRequestError::Timeout(
                     format!("gh command timed out after {} ms", self.timeout.as_millis()),
                 )))
@@ -238,27 +245,6 @@ fn build_gh_command(binary: &Path, cwd: Option<&Path>, args: &[&str]) -> Command
         .args(args);
 
     command
-}
-
-/// Reads an async pipe up to `GH_MAX_STREAM_BYTES` and drains excess bytes so children never block.
-async fn read_bounded_async<R: AsyncRead + Unpin>(mut pipe: Option<R>) -> String {
-    let Some(ref mut reader) = pipe else {
-        return String::new();
-    };
-    let mut collected = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if collected.len() < GH_MAX_STREAM_BYTES {
-                    let take = (GH_MAX_STREAM_BYTES - collected.len()).min(n);
-                    collected.extend_from_slice(&chunk[..take]);
-                }
-            }
-        }
-    }
-    String::from_utf8_lossy(&collected).into_owned()
 }
 
 /// Parsed authenticated account entry from `gh auth status`.

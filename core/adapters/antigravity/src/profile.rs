@@ -206,28 +206,7 @@ pub fn link_user_skills_into_profile(
         return Ok(());
     }
     let link = profile_dir.join("skills");
-    if let Ok(existing) = fs::read_link(&link) {
-        if paths_equal(&existing, user_skills_dir) {
-            return Ok(());
-        }
-        #[cfg(windows)]
-        let _ = fs::remove_dir(&link).or_else(|_| fs::remove_file(&link));
-        #[cfg(unix)]
-        let _ = fs::remove_file(&link);
-    } else if fs::symlink_metadata(&link).is_ok() {
-        // Real directory already exists inside profile; keep user data intact.
-        return Ok(());
-    }
-
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(user_skills_dir, &link)
-            .map_err(|err| format!("无法链接技能目录：{err}"))
-    }
-    #[cfg(windows)]
-    {
-        pamu_platform::process::create_windows_junction(&link, user_skills_dir)
-    }
+    pamu_platform::paths::ensure_dir_link(&link, user_skills_dir)
 }
 
 /// Persists `oauth-business` GCP project and location fields into `<profile_dir>/settings.json`
@@ -406,12 +385,4 @@ pub fn clear_oauth_credentials(profile_dir: &Path) -> usize {
         }
     }
     removed
-}
-
-/// Compares two paths canonically when possible.
-fn paths_equal(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => a == b,
-    }
 }

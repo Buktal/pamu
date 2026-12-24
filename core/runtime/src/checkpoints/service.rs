@@ -428,17 +428,7 @@ impl CheckpointService {
 
 /// Returns whether two normalized execution root keys are identical or ancestor/descendant paths.
 pub(super) fn roots_overlap(left: &str, right: &str) -> bool {
-    if left == right {
-        return true;
-    }
-    is_root_ancestor(left, right) || is_root_ancestor(right, left)
-}
-
-/// Returns whether `parent` is a strict path-segment ancestor of `child`.
-fn is_root_ancestor(parent: &str, child: &str) -> bool {
-    child
-        .strip_prefix(parent)
-        .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+    pamu_platform::paths::identity_keys_overlap(left, right)
 }
 
 /// Overflow checkpoint turn IDs and hidden refs grouped for one repository root.

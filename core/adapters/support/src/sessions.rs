@@ -243,11 +243,8 @@ pub fn parse_quota_reset_ms(value: Option<&Value>) -> Option<i64> {
 /// Normalizes a filesystem path string for cross-platform equality comparison.
 pub fn normalize_workspace_key(raw: &str) -> String {
     let path = Path::new(raw.trim());
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut text = canonical.to_string_lossy().replace('\\', "/");
-    if let Some(stripped) = text.strip_prefix("//?/") {
-        text = stripped.to_string();
-    }
     while text.len() > 1 && text.ends_with('/') {
         // Keep Windows drive root like `D:/` intact.
         if text.len() == 3 && text.as_bytes().get(1) == Some(&b':') {

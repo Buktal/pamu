@@ -106,7 +106,15 @@ impl ProviderAdapter for CodexAdapter {
     ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
         Box::pin(async move {
             let path = locate(&context.launch.spec)?;
-            let resolved_home = home::prepare_codex_home(&context.launch.spec);
+            let spec_for_home = context.launch.spec.clone();
+            let resolved_home =
+                tokio::task::spawn_blocking(move || home::prepare_codex_home(&spec_for_home))
+                    .await
+                    .map_err(|err| {
+                        ProviderError::ConnectionFailed(format!(
+                            "prepare codex home task failed: {err}"
+                        ))
+                    })?;
             let trust_launch =
                 home::build_codex_trust_launch(&context.workspace, &context.workspace_trust);
             let mut command =

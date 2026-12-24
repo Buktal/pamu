@@ -7,7 +7,7 @@ use std::{
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -157,18 +157,20 @@ impl PendingSettings {
         };
         let store = SettingsStore {
             path: self.path,
-            current: Mutex::new(settings),
+            current: RwLock::new(Arc::new(settings)),
+            write_lock: Mutex::new(()),
             mutation_lock: Mutex::new(()),
         };
         (store, PendingSettingsCommit { quarantine_path })
     }
 }
 
-/// Serializes in-memory access and atomic disk persistence for `settings.json`.
-/// Managed as Tauri host state for reading and updating desktop preferences.
+/// Manages lock-free-style snapshot reads and serialized atomic disk persistence for `settings.json`.
+/// Readers take a short read lock on `current` and never block on disk fsync or retry backoffs.
 pub struct SettingsStore {
     path: PathBuf,
-    current: Mutex<DesktopSettings>,
+    current: RwLock<Arc<DesktopSettings>>,
+    write_lock: Mutex<()>,
     mutation_lock: Mutex<()>,
 }
 
@@ -216,15 +218,15 @@ impl SettingsStore {
         )
     }
 
-    /// Returns a snapshot of the current desktop settings.
+    /// Returns a snapshot of the current desktop settings without blocking on disk writes.
     pub fn current(&self) -> DesktopSettings {
-        self.current.lock().expect("lock poisoned").clone()
+        (**self.current.read().expect("lock poisoned")).clone()
     }
 
-    /// Projects a slice of the current settings under the in-memory lock without cloning all fields.
+    /// Projects a slice of the current settings from an `Arc` snapshot without blocking on disk writes.
     pub fn with_current<R>(&self, project: impl FnOnce(&DesktopSettings) -> R) -> R {
-        let guard = self.current.lock().expect("lock poisoned");
-        project(&guard)
+        let snapshot = Arc::clone(&self.current.read().expect("lock poisoned"));
+        project(&snapshot)
     }
 
     /// Validates an update, persists it atomically, and commits it to memory only on success.
@@ -239,7 +241,8 @@ impl SettingsStore {
         Ok(next)
     }
 
-    /// Runs a fallible settings mutation, validates bounds/invariants, persists atomically, and commits on success.
+    /// Runs a fallible settings mutation, validates bounds/invariants, persists atomically without
+    /// blocking concurrent readers, and swaps the in-memory snapshot only on success.
     pub fn try_update<R, E>(
         &self,
         mutate: impl FnOnce(&mut DesktopSettings) -> Result<R, E>,
@@ -247,13 +250,14 @@ impl SettingsStore {
     where
         E: From<SettingsError>,
     {
-        let mut guard = self.current.lock().expect("lock poisoned");
-        let mut next = guard.clone();
+        let _write_guard = self.write_lock.lock().expect("lock poisoned");
+        let mut next = (**self.current.read().expect("lock poisoned")).clone();
         let output = mutate(&mut next)?;
         next.version = CURRENT_SETTINGS_VERSION;
         validate_settings(&next)?;
         write_atomic(&self.path, &next)?;
-        *guard = next.clone();
+        let committed = Arc::new(next.clone());
+        *self.current.write().expect("lock poisoned") = committed;
         Ok((next, output))
     }
 }

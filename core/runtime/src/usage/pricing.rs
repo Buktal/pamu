@@ -4,14 +4,15 @@
 
 use std::{
     collections::HashMap,
-    fs::File,
-    io::Read,
     path::{Path, PathBuf},
     sync::RwLock,
     time::Duration,
 };
 
-use pamu_platform::fs_atomic::write_bytes_atomic;
+use pamu_platform::{
+    fs_atomic::{read_bounded_regular_file, write_bytes_atomic},
+    http::{BoundedHttpError, get_bounded_bytes, shared_http_client},
+};
 use pamu_provider_api::{
     CostConfidence, DEFAULT_PRICING_CATALOG_URL, PRICING_CATALOG_MAX_BYTES,
     PRICING_CATALOG_TTL_SECS, PRICING_CATALOG_URL_ENV_VAR, PRICING_FETCH_TIMEOUT_SECS,
@@ -345,18 +346,7 @@ pub(super) fn usd_per_million_to_nanodollars_per_million(rate: f64) -> Option<i6
 
 /// Loads a previously persisted atomic pricing cache from disk within `max_bytes`.
 fn load_cached_pricing(path: &Path, max_bytes: usize) -> Option<CachedPricingFile> {
-    let file = File::open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let limit = max_bytes as u64;
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > limit {
-        return None;
-    }
+    let bytes = read_bounded_regular_file(path, max_bytes as u64).ok()?;
     let parsed: CachedPricingFile = serde_json::from_slice(&bytes).ok()?;
     (!parsed.models.is_empty()).then_some(parsed)
 }
@@ -367,50 +357,30 @@ async fn fetch_and_parse_catalog(
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<HashMap<String, ModelPricingEntry>, String> {
-    let body = tokio::time::timeout(timeout, async {
-        let client = pamu_platform::http::shared_http_client();
-        let mut response = client
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to fetch pricing catalog: {e}"))?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "Pricing catalog returned HTTP {}",
-                response.status()
-            ));
-        }
-        if let Some(len) = response.content_length()
-            && len > max_bytes as u64
-        {
-            return Err(format!(
-                "Pricing catalog exceeds size cap ({len} > {max_bytes} bytes)"
-            ));
-        }
-
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| format!("Failed reading pricing catalog stream: {e}"))?
-        {
-            if body.len().saturating_add(chunk.len()) > max_bytes {
-                return Err(format!(
-                    "Pricing catalog stream exceeded size cap ({max_bytes} bytes)"
-                ));
+    let client = shared_http_client();
+    let body = get_bounded_bytes(&client, url, max_bytes, timeout)
+        .await
+        .map_err(|err| match err {
+            BoundedHttpError::Timeout => {
+                format!(
+                    "Pricing catalog fetch timed out after {}s",
+                    timeout.as_secs()
+                )
             }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
-    })
-    .await
-    .map_err(|_| {
-        format!(
-            "Pricing catalog fetch timed out after {}s",
-            timeout.as_secs()
-        )
-    })??;
+            BoundedHttpError::Request(e) => format!("Failed to fetch pricing catalog: {e}"),
+            BoundedHttpError::HttpStatus(status) => {
+                format!("Pricing catalog returned HTTP {status}")
+            }
+            BoundedHttpError::Stream(e) => format!("Failed reading pricing catalog stream: {e}"),
+            BoundedHttpError::TooLarge {
+                declared: Some(len),
+                max_bytes,
+            } => format!("Pricing catalog exceeds size cap ({len} > {max_bytes} bytes)"),
+            BoundedHttpError::TooLarge {
+                declared: None,
+                max_bytes,
+            } => format!("Pricing catalog stream exceeded size cap ({max_bytes} bytes)"),
+        })?;
 
     tokio::task::spawn_blocking(move || parse_models_dev_pricing_json(&body))
         .await

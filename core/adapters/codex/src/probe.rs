@@ -22,7 +22,11 @@ const LOGIN_STATUS_MAX_BYTES: u64 = 64 * 1024;
 /// Probes Codex CLI launchability, version, and account authentication state separately
 /// under the instance's resolved `CODEX_HOME` (including optional `shadowHomePath`) and custom env.
 pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus {
-    let resolved_home = home::prepare_codex_home(&launch.spec);
+    let spec_for_home = launch.spec.clone();
+    let resolved_home =
+        tokio::task::spawn_blocking(move || home::prepare_codex_home(&spec_for_home))
+            .await
+            .unwrap_or_else(|_| home::prepare_codex_home(&launch.spec));
     let cli = async {
         let path = locate(&launch.spec)?;
         let mut command = process::cli_command(&path)?;

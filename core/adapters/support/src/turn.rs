@@ -18,6 +18,9 @@ pub const MAX_TEXT_BLOCK_TRACK_BYTES: usize = 64 * 1024;
 /// Upper bound in bytes retained per tool call output prefix for cumulative snapshot diffing (64 KiB).
 pub const MAX_TOOL_OUTPUT_TRACK_BYTES: usize = 64 * 1024;
 
+/// Upper bound in UTF-8 bytes retained for an active turn's compaction summary buffer (64 KiB).
+pub const MAX_COMPACTION_SUMMARY_BYTES: usize = 64 * 1024;
+
 /// The turn's outcome fact as reported by the native side; terminal states are ruled by `terminal_status`.
 pub enum NativeOutcome {
     Completed,

@@ -42,6 +42,45 @@ async fn closed_storage_handles_refuse_async_access() {
     assert_eq!(write.code(), crate::CommandFailureCode::ShuttingDown);
 }
 
+/// Verifies `StoreHandle::enqueue_write` accepts jobs up to its bounded queue cap and fails fast
+/// non-blockingly once saturated, while `shrink_memory` succeeds across pooled WAL readers.
+#[tokio::test]
+async fn writer_queue_enforces_bound_non_blockingly_and_shrinks_memory() {
+    let root = tempfile::tempdir().unwrap();
+    let (handle, _) = super::handle::StoreHandle::open_with_queue_capacity(
+        &root.path().join("bounded.sqlite3"),
+        2,
+    )
+    .unwrap();
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+    // Pin the writer thread on job 0 so subsequent enqueues fill the bounded queue deterministically.
+    let pinned = handle.enqueue_write(move |_| {
+        let _ = entered_tx.send(());
+        let _ = release_rx.recv();
+        Ok(())
+    });
+    entered_rx.recv().unwrap();
+
+    let queued_1 = handle.enqueue_write(|_| Ok(()));
+    let queued_2 = handle.enqueue_write(|_| Ok(()));
+    let overflow = handle.enqueue_write(|_| Ok(()));
+
+    let err = overflow
+        .await
+        .expect_err("3rd queued job must fail fast at capacity 2");
+    assert_eq!(err.code(), crate::CommandFailureCode::IoError);
+
+    let _ = release_tx.send(());
+    pinned.await.unwrap();
+    queued_1.await.unwrap();
+    queued_2.await.unwrap();
+
+    handle.shrink_memory().await.unwrap();
+    handle.release_handles().await.unwrap();
+}
+
 /// Preserves consistent snapshot export from a running in-memory store.
 #[tokio::test]
 async fn running_memory_stores_export_valid_snapshots() {

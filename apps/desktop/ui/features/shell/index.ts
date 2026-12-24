@@ -7,6 +7,7 @@ export { resolvePlatformShellChrome } from "@/state";
 
 export { HomeView } from "./home";
 export {
+  AppErrorFallback,
   DesktopHostRequiredNotice,
   UncleanExitRecoveryBanner,
 } from "./lifecycle";

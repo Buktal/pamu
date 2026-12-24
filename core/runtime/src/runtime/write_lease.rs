@@ -93,39 +93,7 @@ pub(super) fn lease_key_for_thread(thread: &Thread) -> String {
 /// Returns whether two canonical local workspace/repository identity keys refer to the same directory
 /// or an ancestor/descendant pair without false positives on sibling prefix names (e.g. `/repo` vs `/repo-2`).
 pub(super) fn identity_keys_overlap(left: &str, right: &str) -> bool {
-    if left == right {
-        return true;
-    }
-    if left.starts_with("remote:") || right.starts_with("remote:") {
-        return false;
-    }
-    let a = left.replace('\\', "/");
-    let b = right.replace('\\', "/");
-    let a_trimmed = trim_slash_except_root(&a);
-    let b_trimmed = trim_slash_except_root(&b);
-    a_trimmed == b_trimmed
-        || is_path_ancestor(a_trimmed, b_trimmed)
-        || is_path_ancestor(b_trimmed, a_trimmed)
-}
-
-/// Trims trailing forward slashes while preserving POSIX `/` and Windows drive roots (`c:/`).
-fn trim_slash_except_root(path: &str) -> &str {
-    if path == "/" || (path.len() == 3 && path.as_bytes()[1] == b':' && path.ends_with('/')) {
-        return path;
-    }
-    let stripped = path.trim_end_matches('/');
-    if stripped.is_empty() { path } else { stripped }
-}
-
-/// Returns whether `parent` is a strict directory ancestor of `child` at a `/` path boundary.
-fn is_path_ancestor(parent: &str, child: &str) -> bool {
-    if parent == "/" {
-        return child.starts_with('/') && child.len() > 1;
-    }
-    if parent.len() == 3 && parent.as_bytes()[1] == b':' && parent.ends_with('/') {
-        return child.starts_with(parent) && child.len() > parent.len();
-    }
-    child.starts_with(parent) && child.as_bytes().get(parent.len()) == Some(&b'/')
+    pamu_platform::paths::identity_keys_overlap(left, right)
 }
 
 /// In-memory registry coordinating exclusive write leases, transient external (Git) leases,

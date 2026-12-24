@@ -12,7 +12,10 @@ use uuid::Uuid;
 use pamu_adapter_support::{
     failure::build_provider_failure_with_hint,
     tools::{compact_title, extract_command_from_input, format_json_payload},
-    turn::{ToolCallCompletion, ToolCallStart, ToolCallUpdate as DriverToolCallUpdate, TurnDriver},
+    turn::{
+        MAX_COMPACTION_SUMMARY_BYTES, ToolCallCompletion, ToolCallStart,
+        ToolCallUpdate as DriverToolCallUpdate, TurnDriver, append_bounded_utf8,
+    },
 };
 use pamu_provider_api::{
     ContextUsage, PlanStep, PlanStepStatus, ProviderEvent, ProviderFailure,
@@ -106,7 +109,11 @@ pub(super) fn translate_update(turn: &mut Turn, update: SessionUpdate) -> Vec<Pr
                 turn.close_active_reasoning(&mut out);
                 turn.ensure_started(&mut out);
                 if turn.is_compaction {
-                    turn.compaction_summary.push_str(&text.text);
+                    append_bounded_utf8(
+                        &mut turn.compaction_summary,
+                        &text.text,
+                        MAX_COMPACTION_SUMMARY_BYTES,
+                    );
                 } else {
                     out.push(ProviderEvent::TextDelta {
                         turn_id: turn.driver.id(),

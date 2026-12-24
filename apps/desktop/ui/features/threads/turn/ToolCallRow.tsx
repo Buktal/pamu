@@ -5,6 +5,7 @@
 
 import type { AnsiSpan, ToolKind } from "@pamu/contracts";
 import { cn } from "cn";
+import { clamp } from "es-toolkit";
 import {
   AlertTriangle,
   Check,
@@ -116,7 +117,7 @@ export function ToolProgressBar({
   testId?: string;
 }) {
   const determinate = typeof progress === "number" && Number.isFinite(progress);
-  const clamped = determinate ? Math.max(0, Math.min(100, progress)) : null;
+  const clamped = determinate ? clamp(progress, 0, 100) : null;
 
   return (
     <span

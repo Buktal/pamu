@@ -401,9 +401,12 @@ async fn launch_local_v2_server(
             };
             return Err(ProbeError::message(detail));
         }
-        match api.probe_v2_version().await {
-            Ok(_) => return Ok((api, child, stderr_capture)),
-            Err(error)
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(startup_timeout_error(&stderr_capture, &extra_secrets).await);
+        };
+        match tokio::time::timeout(remaining, api.probe_v2_version()).await {
+            Ok(Ok(_)) => return Ok((api, child, stderr_capture)),
+            Ok(Err(error))
                 if error.diagnostics.as_ref().is_some_and(|items| {
                     items
                         .iter()
@@ -412,18 +415,26 @@ async fn launch_local_v2_server(
             {
                 return Err(error);
             }
-            Err(_) => {}
-        }
-        if Instant::now() >= deadline {
-            let snippet = stderr_capture.redacted_snippet(&extra_secrets).await;
-            let detail = match snippet {
-                Some(text) => format!("OpenCode 服务启动超时：{text}"),
-                None => "OpenCode 服务启动超时".into(),
-            };
-            return Err(ProbeError::message(detail));
+            Ok(Err(_)) => {}
+            Err(_) => {
+                return Err(startup_timeout_error(&stderr_capture, &extra_secrets).await);
+            }
         }
         sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Formats a redacted startup-timeout `ProbeError` using any captured OpenCode stderr snippet.
+async fn startup_timeout_error(
+    stderr_capture: &StderrCapture,
+    extra_secrets: &[String],
+) -> ProbeError {
+    let snippet = stderr_capture.redacted_snippet(extra_secrets).await;
+    let detail = match snippet {
+        Some(text) => format!("OpenCode 服务启动超时：{text}"),
+        None => "OpenCode 服务启动超时".into(),
+    };
+    ProbeError::message(detail)
 }
 
 /// Generates a random 32-byte lowercase hex password for a locally managed OpenCode 2.x server.

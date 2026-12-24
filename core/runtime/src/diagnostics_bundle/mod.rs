@@ -8,7 +8,7 @@ mod redaction;
 
 use std::{
     collections::VecDeque,
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
     sync::{
@@ -17,8 +17,7 @@ use std::{
     },
 };
 
-use pamu_platform::fs_atomic::rename_with_retry;
-use uuid::Uuid;
+use pamu_platform::fs_atomic::write_file_atomic;
 use zip::{CompressionMethod, DateTime, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
@@ -146,42 +145,12 @@ impl DiagnosticBundleBuilder {
         input: DiagnosticBundleInput,
         target_path: &Path,
     ) -> Result<DiagnosticBundleWriteSummary, DiagnosticBundleError> {
-        let parent = target_path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let temp_path = parent.join(format!(".pamu-diag-{}.tmp", Uuid::new_v4().simple()));
-
-        let write_result = (|| -> Result<DiagnosticBundleWriteSummary, DiagnosticBundleError> {
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .open(&temp_path)?;
+        write_file_atomic(target_path, |file| {
             let mut buffered = BufWriter::new(file);
             let summary = Self::write_to(input, &mut buffered)?;
             buffered.flush()?;
-            buffered
-                .into_inner()
-                .map_err(|err| err.into_error())?
-                .sync_all()?;
             Ok(summary)
-        })();
-
-        let summary = match write_result {
-            Ok(summary) => summary,
-            Err(error) => {
-                let _ = fs::remove_file(&temp_path);
-                return Err(error);
-            }
-        };
-
-        if let Err(error) = rename_with_retry(&temp_path, target_path) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(DiagnosticBundleError::Io(error));
-        }
-
-        Ok(summary)
+        })
     }
 
     /// Streams a redacted `.zip` archive directly into `sink`, enforcing `max_bytes` strictly.

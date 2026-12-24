@@ -156,7 +156,10 @@ impl Session {
                         custom_instructions,
                     }) => self.compact(turn_id, custom_instructions).await?,
                     Some(ProviderCommand::CancelSubagent { .. }) => {}
-                    Some(ProviderCommand::Shutdown) | None => return Ok(()),
+                    Some(ProviderCommand::Shutdown) | None => {
+                        self.interrupt_on_shutdown().await;
+                        return Ok(());
+                    }
                 },
                 event = self.channel.next_frame() => match event {
                     Ok(Some(event)) => self.receive(event).await?,
@@ -388,6 +391,19 @@ impl Session {
                 .await;
         }
         Ok(has_reported)
+    }
+
+    /// Sends a best-effort `abort` RPC if a turn is active so the Pi subprocess exits promptly on shutdown.
+    async fn interrupt_on_shutdown(&mut self) {
+        if let Some(turn) = self.turn.as_mut()
+            && !turn.driver.is_stopping()
+        {
+            turn.driver.mark_stopping();
+            let _ = self
+                .channel
+                .send(&json!({ "type": "abort", "id": Uuid::new_v4() }))
+                .await;
+        }
     }
 
     /// Sends an RPC `abort` command for the currently active turn.

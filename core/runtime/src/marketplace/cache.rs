@@ -4,7 +4,6 @@
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use pamu_platform::fs_atomic::{
@@ -216,8 +215,5 @@ fn fallback_or_empty(cached: Option<CachedAcpRegistry>, error: String) -> Loaded
 
 /// Returns current UNIX epoch time in milliseconds for cache freshness checks.
 pub fn current_epoch_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as u64)
-        .unwrap_or(0)
+    u64::try_from(crate::support::time::now_epoch_millis()).unwrap_or(0)
 }

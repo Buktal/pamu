@@ -45,17 +45,15 @@ pub struct CredentialsVaultResetOutcome {
     pub affected_external_mcp_ids: Vec<String>,
 }
 
-/// Removes `secrets.enc`, clears any stale OS keyring entry, and strips all dangling `sec_*`
-/// references across persisted provider instances and external MCP servers under `lock_mutation()`.
+/// Clears all `sec_*` references across persisted provider instances and external MCP servers
+/// before removing `secrets.enc` and any stale OS keyring entry under `lock_mutation()`.
 pub fn reset_credentials_vault(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
 ) -> Result<CredentialsVaultResetOutcome, CredentialsVaultResetError> {
-    // Strictly preserve lock order: `SettingsStore::lock_mutation()` -> `InstanceSecretStore` -> `try_update()`.
+    // Hold `mutation_lock` across both steps; clear settings refs first so a settings I/O failure
+    // never destroys the encrypted vault while leaving dangling `sec_*` references behind.
     let _mutation = settings.lock_mutation();
-    let removed_vault_file = secrets
-        .reset_vault()
-        .map_err(CredentialsVaultResetError::SecretStore)?;
     let (_, (cleared_secret_refs, affected_external_mcp_ids)) = settings
         .try_update::<(usize, Vec<String>), SettingsError>(|cfg| {
             let mut cleared = 0usize;
@@ -73,6 +71,9 @@ pub fn reset_credentials_vault(
             Ok((cleared, affected_mcp_ids))
         })
         .map_err(CredentialsVaultResetError::Settings)?;
+    let removed_vault_file = secrets
+        .reset_vault()
+        .map_err(CredentialsVaultResetError::SecretStore)?;
     Ok(CredentialsVaultResetOutcome {
         result: CredentialsVaultResetResult {
             removed_vault_file,
@@ -103,17 +104,21 @@ pub fn reset_local_data(data_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Removes one owned entry with standard-library recursive deletion that never follows links.
+/// Removes one owned entry without ever traversing symlinks or Windows NTFS reparse junctions.
 fn remove_owned_entry(path: &Path) -> io::Result<()> {
-    let kind = fs::symlink_metadata(path)?.file_type();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::FileTypeExt;
-        if kind.is_symlink_dir() {
-            return fs::remove_dir(path);
+    let meta = fs::symlink_metadata(path)?;
+    if pamu_platform::paths::is_symlink_or_reparse_point(&meta) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileTypeExt;
+            let ft = meta.file_type();
+            if ft.is_symlink_dir() || ft.is_dir() {
+                return fs::remove_dir(path);
+            }
         }
+        return fs::remove_file(path);
     }
-    if kind.is_dir() {
+    if meta.file_type().is_dir() {
         fs::remove_dir_all(path)
     } else {
         fs::remove_file(path)

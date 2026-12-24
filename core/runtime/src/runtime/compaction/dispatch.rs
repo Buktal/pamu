@@ -88,16 +88,16 @@ impl State {
                 reasoning_effort: reasoning_effort.clone(),
                 workspace_trust: workspace_trust.clone(),
             };
-            let task_abort = tokio::spawn(run_connection(ConnectionTask {
-                runtime: weak_inner,
+            let connection_future = run_connection(ConnectionTask {
+                runtime: weak_inner.clone(),
                 thread_id,
                 generation,
                 provider,
                 context,
                 input: rx,
                 _close_signal: close_signal,
-            }))
-            .abort_handle();
+            });
+            let task_abort = spawn_tracked_task(&weak_inner, connection_future);
             Connection {
                 generation,
                 commands,
@@ -178,11 +178,8 @@ impl State {
                 Self::should_restart_connection(conn, &runtime_launch, &workspace_trust, &execution)
             });
         if should_restart && let Some(stale) = self.connections.remove(&thread_id) {
-            tokio::spawn(teardown_provider_connection(
-                None,
-                stale.commands,
-                stale.closed,
-            ));
+            let teardown = teardown_provider_connection(None, stale.commands, stale.closed);
+            let _ = spawn_tracked_task(&self.weak_inner, teardown);
         }
         self.ensure_provider_connection(
             thread_id,
@@ -233,14 +230,14 @@ impl State {
         });
         let commands = connection.commands.clone();
 
-        let timeout_handle = tokio::spawn(compaction_timeout_watchdog(
+        let watchdog = compaction_timeout_watchdog(
             self.weak_inner.clone(),
             thread_id,
             generation,
             turn_id,
             timeout_duration,
-        ))
-        .abort_handle();
+        );
+        let timeout_handle = spawn_tracked_task(&self.weak_inner, watchdog);
         self.compactions.active.insert(
             thread_id,
             ActiveCompaction {
@@ -270,6 +267,17 @@ impl State {
             return false;
         }
         true
+    }
+}
+
+/// Spawns `future` onto `weak_inner`'s `TaskTracker` when live, falling back to `tokio::spawn`.
+fn spawn_tracked_task<F>(weak_inner: &Weak<RuntimeInner>, future: F) -> tokio::task::AbortHandle
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    match weak_inner.upgrade() {
+        Some(inner) => inner.task_tracker.spawn(future).abort_handle(),
+        None => tokio::spawn(future).abort_handle(),
     }
 }
 
@@ -356,7 +364,7 @@ async fn compaction_timeout_watchdog(
                 None,
             );
         } else {
-            tokio::spawn(stop_watchdog_after(
+            inner.task_tracker.spawn(stop_watchdog_after(
                 weak_inner,
                 thread_id,
                 generation,

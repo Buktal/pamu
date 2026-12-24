@@ -67,6 +67,7 @@ notify = "9"
 notify-debouncer-full = "0.8"
 nucleo-matcher = "0.3.1"
 percent-encoding = "2.3"
+portable-pty = "0.9"
 process-wrap = { version = "11.1.0", features = ["tokio1"] }
 r2d2 = "0.8"
 r2d2_sqlite = "0.35"
@@ -95,7 +96,9 @@ uuid = { version = "1", features = ["v4", "v5"] }
 vte = "0.15"
 which = "8"
 windows-sys = "0.61.2"
+yaml-rust2 = "0.10"
 zeroize = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.dev]
 debug = "line-tables-only"

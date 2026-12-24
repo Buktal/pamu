@@ -2,12 +2,15 @@
 //! SHA-256 digest computation, and honest read-only native config notices.
 
 use std::{
-    fs::{self, File},
-    io::{ErrorKind, Read},
+    fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
-use pamu_platform::paths::{is_symlink_or_reparse_point, is_within_canonical_root};
+use pamu_platform::{
+    fs_atomic::read_bounded_regular_file,
+    paths::{is_symlink_or_reparse_point, is_within_canonical_root},
+};
 
 use crate::extensions::{WorkspaceNativeConfigNotice, compute_declaration_digest};
 
@@ -174,17 +177,7 @@ fn sorted_dir_entries(dir: &Path) -> Option<Vec<(String, PathBuf)>> {
 
 /// Hashes a regular file up to `max_bytes`; returns `None` if unreadable, non-file, or exceeding `max_bytes`.
 fn read_bounded_file_digest(path: &Path, max_bytes: u64) -> Option<String> {
-    let file = File::open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut buf = Vec::new();
-    file.take(max_bytes.saturating_add(1))
-        .read_to_end(&mut buf)
-        .ok()?;
-    if buf.len() as u64 > max_bytes {
-        return None;
-    }
+    let buf = read_bounded_regular_file(path, max_bytes).ok()?;
     Some(compute_declaration_digest(&buf))
 }
 

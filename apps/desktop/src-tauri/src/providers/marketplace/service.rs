@@ -7,12 +7,14 @@ use std::{
     time::Duration,
 };
 
+use futures_util::stream::{self, StreamExt};
 use pamu_agent_runtime::{
     AcpRegistryCache, current_epoch_ms,
     host_contracts::{
         ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpRegistryEntry,
         BuiltinProvider, CliCommandGuidance, CliGuidanceAction, DesktopSettings,
-        MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin,
+        MARKETPLACE_PROBE_MAX_CONCURRENCY, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
+        MarketplaceOrigin,
     },
     registry_executable_candidates,
 };
@@ -49,39 +51,33 @@ pub struct MarketplaceManager {
 impl MarketplaceManager {
     /// Fetches the official ACP Registry bytes with a 15-second timeout and strict 1 MiB streaming cap.
     pub async fn fetch_registry_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
-        let mut response = pamu_platform::http::shared_http_client()
-            .get(url)
-            .timeout(Duration::from_millis(ACP_REGISTRY_FETCH_TIMEOUT_MS))
-            .send()
-            .await
-            .map_err(|err| format!("拉取官方 ACP Registry 失败：{err}"))?;
-
-        if !response.status().is_success() {
-            return Err(format!(
-                "官方 ACP Registry 返回异常状态码：HTTP {}",
-                response.status().as_u16()
-            ));
-        }
-        if let Some(len) = response.content_length()
-            && len > ACP_REGISTRY_MAX_BYTES as u64
-        {
-            return Err(format!(
-                "官方 ACP Registry 响应体超过 1 MiB 上限（声明 {len} 字节）"
-            ));
-        }
-
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|err| format!("读取官方 ACP Registry 响应失败：{err}"))?
-        {
-            if body.len().saturating_add(chunk.len()) > ACP_REGISTRY_MAX_BYTES {
-                return Err("官方 ACP Registry 响应体超过 1 MiB 上限".into());
+        let client = pamu_platform::http::shared_http_client();
+        pamu_platform::http::get_bounded_bytes(
+            &client,
+            url,
+            ACP_REGISTRY_MAX_BYTES,
+            Duration::from_millis(ACP_REGISTRY_FETCH_TIMEOUT_MS),
+        )
+        .await
+        .map_err(|err| match err {
+            pamu_platform::http::BoundedHttpError::Timeout => "拉取官方 ACP Registry 超时".into(),
+            pamu_platform::http::BoundedHttpError::Request(err) => {
+                format!("拉取官方 ACP Registry 失败：{err}")
             }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
+            pamu_platform::http::BoundedHttpError::HttpStatus(status) => {
+                format!("官方 ACP Registry 返回异常状态码：HTTP {status}")
+            }
+            pamu_platform::http::BoundedHttpError::Stream(err) => {
+                format!("读取官方 ACP Registry 响应失败：{err}")
+            }
+            pamu_platform::http::BoundedHttpError::TooLarge {
+                declared: Some(len),
+                ..
+            } => format!("官方 ACP Registry 响应体超过 1 MiB 上限（声明 {len} 字节）"),
+            pamu_platform::http::BoundedHttpError::TooLarge { declared: None, .. } => {
+                "官方 ACP Registry 响应体超过 1 MiB 上限".into()
+            }
+        })
     }
 
     /// Loads the complete marketplace catalog, running bounded 6-way concurrent discovery & version probes.
@@ -99,37 +95,38 @@ impl MarketplaceManager {
             })
             .await;
 
-        let mut handles =
-            Vec::with_capacity(BUILTIN_MARKETPLACE_PROVIDERS.len() + loaded.entries.len());
-
-        for &provider in BUILTIN_MARKETPLACE_PROVIDERS {
-            let manager = self.clone();
-            let dir = data_dir.to_path_buf();
-            let settings_clone = settings.clone();
-            handles.push(tokio::spawn(async move {
-                manager
-                    .build_builtin_entry(provider, &dir, &settings_clone, force_refresh)
-                    .await
-            }));
+        enum CatalogJob {
+            Builtin(BuiltinProvider),
+            Registry(Box<AcpRegistryEntry>),
         }
 
-        for entry in loaded.entries {
-            let manager = self.clone();
-            let dir = data_dir.to_path_buf();
-            let settings_clone = settings.clone();
-            handles.push(tokio::spawn(async move {
-                manager
-                    .build_registry_entry(entry, &dir, &settings_clone, force_refresh)
-                    .await
-            }));
-        }
+        let jobs = BUILTIN_MARKETPLACE_PROVIDERS
+            .iter()
+            .copied()
+            .map(CatalogJob::Builtin)
+            .chain(
+                loaded
+                    .entries
+                    .into_iter()
+                    .map(|entry| CatalogJob::Registry(Box::new(entry))),
+            );
 
-        let mut entries = Vec::with_capacity(handles.len());
-        for handle in handles {
-            if let Ok(entry) = handle.await {
-                entries.push(entry);
-            }
-        }
+        let entries: Vec<MarketplaceAgentEntry> = stream::iter(jobs)
+            .map(|job| async move {
+                match job {
+                    CatalogJob::Builtin(provider) => {
+                        self.build_builtin_entry(provider, data_dir, settings, force_refresh)
+                            .await
+                    }
+                    CatalogJob::Registry(entry) => {
+                        self.build_registry_entry(*entry, data_dir, settings, force_refresh)
+                            .await
+                    }
+                }
+            })
+            .buffered(MARKETPLACE_PROBE_MAX_CONCURRENCY)
+            .collect()
+            .await;
 
         MarketplaceCatalogSnapshot {
             entries,

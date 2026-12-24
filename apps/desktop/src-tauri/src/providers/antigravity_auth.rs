@@ -67,32 +67,6 @@ impl AntigravityAuthManager {
         }
     }
 
-    /// Registers a bounded abortable post-login refresh task handle keyed by `instance_id`.
-    fn register_post_login_refresh(
-        &self,
-        instance_id: &str,
-        seq: u64,
-        handle: tauri::async_runtime::JoinHandle<()>,
-    ) {
-        let mut refreshes = self
-            .post_login_refreshes
-            .lock()
-            .expect("post-login refreshes lock poisoned");
-        if let Some((_, previous)) = refreshes.remove(instance_id) {
-            previous.abort();
-        }
-        if refreshes.len() >= MAX_PROVIDER_INSTANCES
-            && let Some(oldest_key) = refreshes
-                .iter()
-                .min_by_key(|(_, (entry_seq, _))| *entry_seq)
-                .map(|(k, _)| k.clone())
-            && let Some((_, oldest_handle)) = refreshes.remove(&oldest_key)
-        {
-            oldest_handle.abort();
-        }
-        refreshes.insert(instance_id.to_string(), (seq, handle));
-    }
-
     /// Removes the tracked post-login refresh entry only if its sequence matches `seq`.
     fn clear_post_login_refresh(&self, instance_id: &str, seq: u64) {
         let mut refreshes = self
@@ -165,8 +139,16 @@ impl AntigravityAuthManager {
 
         let target_instance_id = instance_id.clone();
         let refresh_manager = self.clone();
-        tauri::async_runtime::spawn(async move {
-            while let Some(event) = rx.recv().await {
+        let shutdown = host.exit.shutdown_token();
+        host.exit.track_background_task(async move {
+            loop {
+                let event = tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    event = rx.recv() => match event {
+                        Some(event) => event,
+                        None => break,
+                    }
+                };
                 if let AntigravityAuthEvent::AuthUrl { ref url, .. } = event {
                     let _ = app.opener().open_url(url, None::<&str>);
                 }
@@ -178,40 +160,12 @@ impl AntigravityAuthManager {
                     }
                 );
                 let _ = AntigravityAuthPushEvent(event).emit_to(&app, MAIN_WINDOW);
-                if completed_authed {
-                    let seq = refresh_manager
-                        .next_refresh_seq
-                        .fetch_add(1, Ordering::Relaxed)
-                        .wrapping_add(1);
-                    let refresh_app = app.clone();
-                    let refresh_launch = launch.clone();
-                    let refresh_instance = target_instance_id.clone();
-                    let cleanup_manager = refresh_manager.clone();
-                    let join_handle = tauri::async_runtime::spawn(async move {
-                        let profile_dir = antigravity::resolve_profile_dir(&refresh_launch);
-                        let still_authed = matches!(
-                            antigravity::auth::inspect_auth_status(&refresh_launch, &profile_dir),
-                            ProviderAuthStatus::Authenticated { .. }
-                        );
-                        let runtime = refresh_app
-                            .try_state::<DesktopHost>()
-                            .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
-                        if still_authed && let Some(runtime) = runtime {
-                            runtime
-                                .invalidate_provider_catalog(Some(&refresh_instance))
-                                .await;
-                            if profile_dir.is_dir() {
-                                let _ = runtime
-                                    .list_instance_catalog(&refresh_instance, profile_dir, true)
-                                    .await;
-                            }
-                        }
-                        cleanup_manager.clear_post_login_refresh(&refresh_instance, seq);
-                    });
-                    refresh_manager.register_post_login_refresh(
-                        &target_instance_id,
-                        seq,
-                        join_handle,
+                if completed_authed && !shutdown.is_cancelled() {
+                    refresh_manager.spawn_post_login_refresh(
+                        app.clone(),
+                        launch.clone(),
+                        target_instance_id.clone(),
+                        shutdown.clone(),
                     );
                 }
             }
@@ -221,6 +175,85 @@ impl AntigravityAuthManager {
             instance_id,
             started: true,
         })
+    }
+
+    /// Spawns a shutdown-tracked post-login catalog refresh for `instance_id` off the async workers.
+    fn spawn_post_login_refresh(
+        &self,
+        app: AppHandle,
+        launch: ResolvedProviderLaunch,
+        instance_id: String,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) {
+        let seq = self
+            .next_refresh_seq
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        let cleanup_manager = self.clone();
+        let refresh_instance = instance_id.clone();
+        let refresh_app = app.clone();
+        let guarded = async move {
+            let refresh_fut = async {
+                let profile_dir = antigravity::resolve_profile_dir(&launch);
+                let auth_launch = launch.clone();
+                let auth_dir = profile_dir.clone();
+                let still_authed = tokio::task::spawn_blocking(move || {
+                    matches!(
+                        antigravity::auth::inspect_auth_status(&auth_launch, &auth_dir),
+                        ProviderAuthStatus::Authenticated { .. }
+                    )
+                })
+                .await
+                .unwrap_or(false);
+                let runtime = refresh_app
+                    .try_state::<DesktopHost>()
+                    .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
+                if still_authed && let Some(runtime) = runtime {
+                    runtime
+                        .invalidate_provider_catalog(Some(&refresh_instance))
+                        .await;
+                    let dir_exists = tokio::task::spawn_blocking({
+                        let dir = profile_dir.clone();
+                        move || dir.is_dir()
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if dir_exists {
+                        let _ = runtime
+                            .list_instance_catalog(&refresh_instance, profile_dir, true)
+                            .await;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = shutdown.cancelled() => {}
+                _ = refresh_fut => {}
+            }
+            cleanup_manager.clear_post_login_refresh(&refresh_instance, seq);
+        };
+        let mut refreshes = self
+            .post_login_refreshes
+            .lock()
+            .expect("post-login refreshes lock poisoned");
+        if let Some((_, previous)) = refreshes.remove(&instance_id) {
+            previous.abort();
+        }
+        if refreshes.len() >= MAX_PROVIDER_INSTANCES
+            && let Some(oldest_key) = refreshes
+                .iter()
+                .min_by_key(|(_, (entry_seq, _))| *entry_seq)
+                .map(|(k, _)| k.clone())
+            && let Some((_, oldest_handle)) = refreshes.remove(&oldest_key)
+        {
+            oldest_handle.abort();
+        }
+        // Spawn while holding the map lock so `clear_post_login_refresh` cannot race ahead of insertion.
+        let handle = if let Some(desktop) = app.try_state::<DesktopHost>() {
+            desktop.exit.track_background_task(guarded)
+        } else {
+            tauri::async_runtime::spawn(guarded)
+        };
+        refreshes.insert(instance_id, (seq, handle));
     }
 
     /// Cancels an active Antigravity login flow for `instance_id` and terminates its subprocess tree.

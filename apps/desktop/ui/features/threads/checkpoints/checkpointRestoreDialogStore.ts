@@ -20,6 +20,7 @@ import {
   restoreCheckpoint,
 } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
+import { upsertLruRecord } from "@/lib/utils";
 import { useWorkbenchSyncStore } from "@/state";
 import {
   canSubmitCheckpointRestore,
@@ -64,6 +65,7 @@ export interface CheckpointRestoreDialogDataState {
   expandedDiffPath: string | null;
   inlineDiffMode: CheckpointDiffMode;
   inlineDiffCache: Record<string, CheckpointDiffResult>;
+  inlineDiffOrder: string[];
   inlineDiffLoading: boolean;
   inlineDiffError: string | null;
 }
@@ -91,6 +93,9 @@ export interface CheckpointRestoreDialogState
   reset: () => void;
 }
 
+/** Maximum number of inline file diffs retained in memory per restore dialog session. */
+const MAX_INLINE_DIFF_CACHE_ENTRIES = 24;
+
 const EMPTY_SELECTED_PATHS: ReadonlySet<string> = new Set();
 
 const INITIAL_DIALOG_SESSION_STATE = {
@@ -105,6 +110,7 @@ const INITIAL_DIALOG_SESSION_STATE = {
   expandedDiffPath: null as string | null,
   inlineDiffMode: "restore_preview" as CheckpointDiffMode,
   inlineDiffCache: {} as Record<string, CheckpointDiffResult>,
+  inlineDiffOrder: [] as string[],
   inlineDiffLoading: false,
   inlineDiffError: null as string | null,
 };
@@ -159,6 +165,30 @@ interface RestoreDialogRuntime {
   diffGen: number;
 }
 
+// Commits one inline diff entry into the bounded LRU cache and refreshes recency ordering.
+function commitInlineDiffCacheEntry(
+  rt: RestoreDialogRuntime,
+  cacheKey: string,
+  entry: CheckpointDiffResult,
+): void {
+  rt.set((prev) => {
+    const next = upsertLruRecord(
+      prev.inlineDiffCache,
+      prev.inlineDiffOrder,
+      cacheKey,
+      entry,
+      cacheKey,
+      MAX_INLINE_DIFF_CACHE_ENTRIES,
+    );
+    return {
+      inlineDiffLoading: false,
+      inlineDiffError: null,
+      inlineDiffCache: next.record,
+      inlineDiffOrder: next.order,
+    };
+  });
+}
+
 // Fetches and caches one file's inline diff for `(scope, mode, path)` with stale-response cancellation.
 async function runLoadInlineDiff(
   rt: RestoreDialogRuntime,
@@ -171,14 +201,16 @@ async function runLoadInlineDiff(
   if (!state.open || !request) return;
 
   const cacheKey = buildInlineDiffCacheKey(request.scope, mode, path);
-  if (!options?.force && state.inlineDiffCache[cacheKey]) {
-    rt.set({ inlineDiffLoading: false, inlineDiffError: null });
+  const cached = state.inlineDiffCache[cacheKey];
+  if (!options?.force && cached) {
+    // Refresh recency on cache hits so eviction follows true LRU rather than FIFO.
+    commitInlineDiffCacheEntry(rt, cacheKey, cached);
     return;
   }
 
   const fileMeta = state.preview?.files.find((item) => item.path === path);
   if (fileMeta?.isBinary) {
-    const binaryResult: CheckpointDiffResult = {
+    commitInlineDiffCacheEntry(rt, cacheKey, {
       threadId: request.threadId,
       turnId: request.turnId,
       mode,
@@ -186,12 +218,7 @@ async function runLoadInlineDiff(
       diff: "",
       truncated: false,
       totalBytes: 0,
-    };
-    rt.set((prev) => ({
-      inlineDiffLoading: false,
-      inlineDiffError: null,
-      inlineDiffCache: { ...prev.inlineDiffCache, [cacheKey]: binaryResult },
-    }));
+    });
     return;
   }
 
@@ -216,11 +243,7 @@ async function runLoadInlineDiff(
     ) {
       return;
     }
-    rt.set((prev) => ({
-      inlineDiffLoading: false,
-      inlineDiffError: null,
-      inlineDiffCache: { ...prev.inlineDiffCache, [cacheKey]: result },
-    }));
+    commitInlineDiffCacheEntry(rt, cacheKey, result);
   } catch (error) {
     if (rt.diffGen !== activeDiffGen || !rt.get().open) return;
     rt.set({
@@ -267,6 +290,7 @@ async function runLoadPreview(
       selectedPaths,
       confirmOverwriteConflicts: false,
       inlineDiffCache: {},
+      inlineDiffOrder: [],
       inlineDiffLoading: false,
       inlineDiffError: null,
       expandedDiffPath: keepExpanded ? previousExpanded : null,

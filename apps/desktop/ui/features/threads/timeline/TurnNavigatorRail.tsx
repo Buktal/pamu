@@ -6,6 +6,7 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
+import { clamp } from "es-toolkit";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
@@ -121,7 +122,7 @@ export function TurnNavigatorRail({
   const [interactionIndex, setInteractionIndex] = useState<number | null>(null);
 
   const clampedActive =
-    items.length > 0 ? Math.max(0, Math.min(items.length - 1, activeIndex)) : 0;
+    items.length > 0 ? clamp(activeIndex, 0, items.length - 1) : 0;
 
   const virtualizer = useVirtualizer({
     count: items.length,

@@ -14,7 +14,6 @@ use crate::{APP_IDENTIFIER, host::DesktopHost};
 
 /// Grace period kept awake after active turn count transitions from non-zero back to zero.
 pub const KEEP_AWAKE_GRACE_PERIOD: Duration = Duration::from_secs(60);
-const POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Deterministic state machine tracking whether the host should hold an OS keep-awake assertion.
 #[derive(Debug, Default)]
@@ -44,6 +43,11 @@ impl KeepAwakeTracker {
             self.grace_until = None;
             false
         }
+    }
+
+    /// Returns the exact instant when the active grace window expires, or `None` when not in grace.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.grace_until
     }
 }
 
@@ -181,22 +185,42 @@ impl OsSleepGuard {
     }
 }
 
-/// Spawns a cancellable background monitor syncing OS sleep prevention with active runtime turns.
+/// Spawns an event-driven background monitor syncing OS sleep prevention with runtime thread activity
+/// and exact grace-deadline expiration (zero idle polling).
 pub(super) fn spawn_keep_awake_monitor(app: &AppHandle, runtime: AgentRuntime) {
     let host = app.state::<DesktopHost>();
     let shutdown = host.exit.shutdown_token();
     host.exit.track_background_task(async move {
         let mut tracker = KeepAwakeTracker::default();
         let mut guard = OsSleepGuard::default();
-        let mut interval = tokio::time::interval(POLL_INTERVAL);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Subscribe before reading initial active_turn_count so no transition is missed.
+        let mut activity_rx = runtime.subscribe_thread_activity();
         loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => break,
-                _ = interval.tick() => {
-                    let active = runtime.active_turn_count().await;
-                    let hold = tracker.evaluate(active, Instant::now());
-                    guard.set_active(hold).await;
+            let active = runtime.active_turn_count().await;
+            let hold = tracker.evaluate(active, Instant::now());
+            guard.set_active(hold).await;
+
+            match tracker.next_deadline() {
+                Some(deadline) => {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {}
+                        recv = activity_rx.recv() => {
+                            if matches!(recv, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                None => {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        recv = activity_rx.recv() => {
+                            if matches!(recv, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }

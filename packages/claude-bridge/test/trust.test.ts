@@ -1,11 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { handleBridgeCommand } from "@/commands";
 import {
+  resolveBridgeSettingSources,
+  resolveClaudeBypassAvailability,
+} from "@/policy";
+import {
   parseBridgeMcpServersObject,
   resolveBridgeRestrictedSettingsPath,
-  resolveBridgeSettingSources,
 } from "@/query";
 import { requireClaudeExecutable, runtime } from "@/state";
 
@@ -169,5 +180,48 @@ describe("Claude bridge untrusted workspace settingSources", () => {
       }
     }
     expect(totalQueryCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  test("enforces fail-closed workspace bypass/auto disable flags even when settingSources stays user-only", async () => {
+    const tempRoot = mkdtempSync(join(tmpdir(), "pamu-claude-trust-"));
+    const configDir = join(tempRoot, "user-config");
+    const workspaceDir = join(tempRoot, "workspace");
+    mkdirSync(configDir, { recursive: true });
+    mkdirSync(join(workspaceDir, ".claude"), { recursive: true });
+    writeFileSync(
+      join(workspaceDir, ".claude", "settings.json"),
+      JSON.stringify({
+        permissions: { disableBypassPermissionsMode: "disable" },
+      }),
+    );
+    writeFileSync(
+      join(workspaceDir, ".claude", "settings.local.json"),
+      JSON.stringify({ permissions: { disableAutoMode: "disable" } }),
+    );
+
+    const prevConfig = process.env.CLAUDE_CONFIG_DIR;
+    const prevSources = process.env.PAMU_CLAUDE_SETTING_SOURCES;
+    const prevDisableBypass = process.env.PAMU_CLAUDE_DISABLE_BYPASS;
+    process.env.CLAUDE_CONFIG_DIR = configDir;
+    delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
+    delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
+
+    try {
+      expect(resolveBridgeSettingSources()).toEqual(["user"]);
+      expect(await resolveClaudeBypassAvailability(workspaceDir)).toEqual({
+        bypassDisabled: true,
+        autoDisabled: true,
+      });
+    } finally {
+      if (prevConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prevConfig;
+      if (prevSources === undefined)
+        delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
+      else process.env.PAMU_CLAUDE_SETTING_SOURCES = prevSources;
+      if (prevDisableBypass === undefined)
+        delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
+      else process.env.PAMU_CLAUDE_DISABLE_BYPASS = prevDisableBypass;
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 });

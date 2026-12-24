@@ -293,7 +293,7 @@ impl AgentRuntime {
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ))?;
-        self.annotate_thread_instance_status(&mut primary);
+        self.annotate_thread_instance_status(&mut primary).await;
         Ok(primary)
     }
 
@@ -403,9 +403,7 @@ impl AgentRuntime {
             .store
             .read(move |store| store.find_threads_by_worktree_path(&worktree_path))
             .await?;
-        for thread in &mut threads {
-            self.annotate_thread_instance_status(thread);
-        }
+        self.annotate_threads_instance_status(&mut threads).await;
         Ok(threads)
     }
 

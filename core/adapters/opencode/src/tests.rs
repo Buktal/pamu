@@ -565,9 +565,9 @@ fn child_shell_tool_nonzero_exit_and_remote_path_safety() {
     ));
 }
 
-/// Verifies child tool tracking clears once it reaches the 256-entry bound and tracks subsequent calls.
+/// Verifies child tool tracking evicts only the oldest LRU entry past 256 while retaining recent active tools.
 #[test]
-fn child_tool_tracking_resets_after_256_entries() {
+fn child_tool_tracking_evicts_lru_without_wiping_recent_entries() {
     let mut tracker = OpenCodeSubagentTracker::default();
     let turn_id = Uuid::new_v4();
     let child_id = tracker
@@ -593,6 +593,7 @@ fn child_tool_tracking_resets_after_256_entries() {
         );
     }
 
+    // Only cmd-0 was evicted past the 256-entry LRU cap; cmd-1 and cmd-256 remain tracked.
     let evicted_done = tracker.handle_child_event(
         turn_id,
         &child_id,
@@ -603,6 +604,18 @@ fn child_tool_tracking_resets_after_256_entries() {
         evicted_done.first(),
         Some(ProviderEvent::SubagentItemDelta { delta, .. })
             if delta.status == Some(ToolCallStatus::Completed)
+    ));
+
+    let retained_older_done = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.tool.success",
+        &json!({ "sessionID": "child-cap", "id": "cmd-1", "metadata": { "exit": 2 } }),
+    );
+    assert!(matches!(
+        retained_older_done.first(),
+        Some(ProviderEvent::SubagentItemDelta { delta, .. })
+            if delta.status == Some(ToolCallStatus::Failed)
     ));
 
     let fresh_done = tracker.handle_child_event(

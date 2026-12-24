@@ -3,7 +3,12 @@
 import { describe, expect, test } from "bun:test";
 import { type BridgeEvent, emit, runtime } from "@/state";
 import { ClaudeSubagentTracker } from "@/subagents";
-import { createTurn } from "@/turns";
+import {
+  appendBoundedBlockTrack,
+  createTurn,
+  diffBoundedBlockTrack,
+  MAX_BLOCK_PREFIX_CHARS,
+} from "@/turns";
 
 // Captures emitted JSON lines on process.stdout during a synchronous or async callback.
 async function captureEmitted(
@@ -177,5 +182,18 @@ describe("ClaudeSubagentTracker", () => {
       runtime.current = prevCurrent;
       expect(typeof emit).toBe("function");
     }
+  });
+
+  test("bounds retained text/reasoning block prefix while still diffing suffixes past 64 KiB", () => {
+    const first = "x".repeat(MAX_BLOCK_PREFIX_CHARS + 500);
+    const track = appendBoundedBlockTrack(undefined, first);
+    expect(track.prefix.length).toBe(MAX_BLOCK_PREFIX_CHARS);
+    expect(track.emittedChars).toBe(first.length);
+
+    expect(diffBoundedBlockTrack(track, `${first}tail-delta`)).toBe(
+      "tail-delta",
+    );
+    expect(diffBoundedBlockTrack(track, first)).toBe("");
+    expect(diffBoundedBlockTrack(track, "different-prefix")).toBe("");
   });
 });

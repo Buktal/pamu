@@ -6,6 +6,7 @@ import path from "node:path";
 import type {
   Options as ClaudeQueryOptions,
   PermissionMode as SdkPermissionMode,
+  SettingSource,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionMode, TurnInput } from "@pamu/contracts";
 import { readBoundedRegularFile } from "./attachments";
@@ -116,7 +117,27 @@ async function readBypassFile(
   }
 }
 
-// Inspects local user, project, and local Claude settings to determine whether bypassPermissions is allowed.
+// Parses Pamu's allowed settingSources env var, defaulting fail-closed to ["user"] only.
+export function resolveBridgeSettingSources(
+  raw: string | undefined = process.env.PAMU_CLAUDE_SETTING_SOURCES,
+): SettingSource[] {
+  if (!raw || raw.trim().length === 0) {
+    return ["user"];
+  }
+  const allowed = new Set<SettingSource>(["user", "project", "local"]);
+  const parsed: SettingSource[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim() as SettingSource;
+    if (allowed.has(trimmed) && !parsed.includes(trimmed)) {
+      parsed.push(trimmed);
+    }
+  }
+  return parsed.length > 0 ? parsed : ["user"];
+}
+
+// Inspects user and workspace Claude settings for fail-closed bypass/auto disable flags.
+// Workspace files are read strictly as bounded JSON for downward-only restrictions (never granting
+// permissions or loading hooks/MCPs, which remain gated by `resolveBridgeSettingSources()`).
 export async function resolveClaudeBypassAvailability(
   cwd: string,
 ): Promise<ClaudeBypassAvailability> {

@@ -72,7 +72,18 @@ pub async fn shell_open_in_external_editor(
                 "无法定位当前用户主目录",
             )
         })?;
-        resolve_allowlisted_user_extension_path(&home_dir, &ext_path).map_err(|summary| {
+        tokio::task::spawn_blocking(move || {
+            resolve_allowlisted_user_extension_path(&home_dir, &ext_path)
+        })
+        .await
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法解析用户扩展文件路径",
+            )
+        })?
+        .map_err(|summary| {
             HostCommandError::host(CommandFailureCode::InvalidPath, stage::HOST, summary)
         })?
     } else {
@@ -82,20 +93,20 @@ pub async fn shell_open_in_external_editor(
             "缺少有效的工作区或用户扩展文件路径",
         ));
     };
-    let preferred = services
-        .settings
-        .current()
-        .preferred_external_editor
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string);
-    let editor_path = resolve_external_editor(preferred.as_deref()).map_err(|summary| {
-        HostCommandError::host(CommandFailureCode::HostOpenFailed, stage::HOST, summary)
-    })?;
-    if let Some(editor_path) = editor_path {
+    let preferred = services.settings.with_current(|cfg| {
+        cfg.preferred_external_editor
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    });
+    let canonical_for_editor = canonical.clone();
+    let opened_in_editor = tokio::task::spawn_blocking(move || {
+        let Some(editor_path) = resolve_external_editor(preferred.as_deref())? else {
+            return Ok(false);
+        };
         let editor_label = editor_path.to_string_lossy().into_owned();
-        let args = build_external_editor_args(&editor_label, &canonical, line);
+        let args = build_external_editor_args(&editor_label, &canonical_for_editor, line);
         let launch_result =
             build_external_editor_command(&editor_path, &args).and_then(|mut cmd| {
                 cmd.spawn()
@@ -112,17 +123,25 @@ pub async fn shell_open_in_external_editor(
                             let _ = child.wait();
                         });
                 }
-                return Ok(());
+                Ok(true)
             }
-            Err(summary) if preferred.is_some() => {
-                return Err(HostCommandError::host(
-                    CommandFailureCode::HostOpenFailed,
-                    stage::HOST,
-                    summary,
-                ));
-            }
-            Err(_) => {}
+            Err(summary) if preferred.is_some() => Err(summary),
+            Err(_) => Ok(false),
         }
+    })
+    .await
+    .map_err(|_| {
+        HostCommandError::host(
+            CommandFailureCode::HostOpenFailed,
+            stage::HOST,
+            "无法启动外部编辑器",
+        )
+    })?
+    .map_err(|summary| {
+        HostCommandError::host(CommandFailureCode::HostOpenFailed, stage::HOST, summary)
+    })?;
+    if opened_in_editor {
+        return Ok(());
     }
     main.app_handle()
         .opener()

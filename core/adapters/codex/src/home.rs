@@ -524,56 +524,11 @@ pub(crate) fn apply_codex_env(
 
 /// Returns whether two directory paths resolve to the same physical location.
 fn same_path(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => a == b,
-    }
+    pamu_platform::paths::same_physical_path(a, b)
 }
 
 /// Ensures `link` is a directory junction (Windows) or symlink (Unix) pointing to `target`.
 /// Never deletes a real non-link directory; updates stale links that point elsewhere.
 fn ensure_dir_link(link: &Path, target: &Path) -> Result<(), String> {
-    if let Ok(existing_target) = fs::read_link(link) {
-        if same_path(&existing_target, target) {
-            return Ok(());
-        }
-        remove_existing_link(link)?;
-    } else if fs::symlink_metadata(link).is_ok() {
-        // Real directory or file already exists at `link`; preserve user data untouched.
-        return Ok(());
-    }
-
-    create_dir_link(link, target)
-}
-
-/// Removes an existing directory symlink or Windows junction without deleting its target contents.
-fn remove_existing_link(link: &Path) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        fs::remove_dir(link)
-            .or_else(|_| fs::remove_file(link))
-            .map_err(|err| format!("无法替换已有链接 {}：{err}", link.display()))
-    }
-    #[cfg(unix)]
-    {
-        fs::remove_file(link).map_err(|err| format!("无法替换已有链接 {}：{err}", link.display()))
-    }
-}
-
-/// Creates a directory symlink on Unix or an NTFS directory junction on Windows (no admin needed).
-fn create_dir_link(link: &Path, target: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(target, link).map_err(|err| {
-            format!(
-                "创建符号链接失败 {} -> {}：{err}",
-                link.display(),
-                target.display()
-            )
-        })
-    }
-    #[cfg(windows)]
-    {
-        process::create_windows_junction(link, target)
-    }
+    pamu_platform::paths::ensure_dir_link(link, target)
 }

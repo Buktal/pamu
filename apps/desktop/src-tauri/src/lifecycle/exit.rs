@@ -24,8 +24,10 @@ use crate::{
     ipc::events::{ExitPromptEvent, ExitSettlingEvent},
 };
 
-/// Total wall-clock budget for explicit desktop exit settlement.
+/// Total wall-clock budget for explicit desktop exit settlement (includes bounded `data_action` wait).
 pub const EXIT_TOTAL_BUDGET: Duration = Duration::from_secs(15);
+/// Bounded share of `EXIT_TOTAL_BUDGET` waiting for any in-flight cold restore/reset action before tearing down runtime.
+const EXIT_DATA_ACTION_WAIT: Duration = Duration::from_secs(4);
 /// Hard failsafe watchdog deadline strictly after `EXIT_TOTAL_BUDGET` so graceful exit completes first.
 const EXIT_WATCHDOG_BUDGET: Duration = Duration::from_secs(17);
 #[cfg(windows)]
@@ -216,13 +218,14 @@ impl ExitCoordinator {
         self.shutdown_token.clone()
     }
 
-    /// Spawns a lifecycle background task tracked until shutdown cancellation and bounded drain.
-    pub fn track_background_task<F>(&self, future: F)
+    /// Spawns a lifecycle background task tracked until shutdown cancellation and bounded drain,
+    /// returning its `JoinHandle` for callers that also support per-key replacement/abort.
+    pub fn track_background_task<F>(&self, future: F) -> tauri::async_runtime::JoinHandle<()>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
         let tracked = self.background_tasks.track_future(future);
-        tauri::async_runtime::spawn(tracked);
+        tauri::async_runtime::spawn(tracked)
     }
 
     /// Cancels all tracked lifecycle tasks and waits up to `budget` for them to exit cleanly.
@@ -296,14 +299,16 @@ pub fn execute_shutdown(app: AppHandle) {
     diagnostics::info(stage::EXIT, "开始执行安全退出");
     let _ = ExitSettlingEvent(()).emit_to(&app, MAIN_WINDOW);
 
-    let settled = CancellationToken::new();
-    let watchdog_settled = settled.clone();
+    let (watchdog_tx, watchdog_rx) = std::sync::mpsc::channel::<()>();
     let watchdog_app = app.clone();
-    // Bounded async failsafe strictly exceeds EXIT_TOTAL_BUDGET so normal settlement finishes first.
-    tauri::async_runtime::spawn(async move {
-        tokio::select! {
-            _ = watchdog_settled.cancelled() => {}
-            _ = tokio::time::sleep(EXIT_WATCHDOG_BUDGET) => {
+    // Run the hard failsafe on a dedicated OS thread so Tokio worker starvation or deadlock cannot defeat it.
+    let _ = std::thread::Builder::new()
+        .name("pamu-exit-watchdog".into())
+        .spawn(move || {
+            if matches!(
+                watchdog_rx.recv_timeout(EXIT_WATCHDOG_BUDGET),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
                 let reclaimed = pamu_adapters::reclaim_managed_processes();
                 diagnostics::failure(
                     stage::EXIT,
@@ -319,12 +324,16 @@ pub fn execute_shutdown(app: AppHandle) {
                 log::logger().flush();
                 std::process::exit(0);
             }
-        }
-    });
+        });
 
     tauri::async_runtime::spawn(async move {
-        settle_host_resources_bounded(&app, EXIT_TOTAL_BUDGET).await;
-        settled.cancel();
+        let exit_deadline = tokio::time::Instant::now() + EXIT_TOTAL_BUDGET;
+        // Wait briefly for any in-flight cold restore/reset commit within the shared EXIT_TOTAL_BUDGET.
+        let data_action = app.state::<DesktopHost>().exit.data_action.clone();
+        let _data_guard = tokio::time::timeout(EXIT_DATA_ACTION_WAIT, data_action.lock()).await;
+        let remaining = exit_deadline.saturating_duration_since(tokio::time::Instant::now());
+        settle_host_resources_bounded(&app, remaining).await;
+        let _ = watchdog_tx.send(());
 
         super::tray::remove_system_tray(&app);
         app.state::<DesktopHost>().exit.mark_ready_to_exit();
@@ -430,11 +439,13 @@ pub fn finalize_on_host_exit(app: &AppHandle) {
         if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
             persist_current_window_state(&window);
         }
-        tauri::async_runtime::block_on(settle_host_resources_bounded_inner(
-            app,
-            EXIT_TOTAL_BUDGET,
-            false,
-        ));
+        tauri::async_runtime::block_on(async {
+            let exit_deadline = tokio::time::Instant::now() + EXIT_TOTAL_BUDGET;
+            let _data_guard =
+                tokio::time::timeout(EXIT_DATA_ACTION_WAIT, host.exit.data_action.lock()).await;
+            let remaining = exit_deadline.saturating_duration_since(tokio::time::Instant::now());
+            settle_host_resources_bounded_inner(app, remaining, false).await;
+        });
     }
     super::tray::remove_system_tray(app);
     diagnostics::info(stage::EXIT, "Pamu 进程已退出");
@@ -455,10 +466,12 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
     }
     diagnostics::info(stage::EXIT, "系统会话结束，开始限时结算");
     tauri::async_runtime::block_on(async {
-        // Wait briefly for any in-flight cold restore/reset commit so we never tear down mid-rename.
+        let session_deadline = tokio::time::Instant::now() + SESSION_END_BUDGET;
+        // Wait briefly for any in-flight cold restore/reset commit within the shared SESSION_END_BUDGET.
         let _data_guard =
             tokio::time::timeout(SESSION_END_DATA_ACTION_WAIT, host.exit.data_action.lock()).await;
-        settle_host_resources_bounded_inner(app, SESSION_END_BUDGET, false).await;
+        let remaining = session_deadline.saturating_duration_since(tokio::time::Instant::now());
+        settle_host_resources_bounded_inner(app, remaining, false).await;
     });
     super::tray::remove_system_tray(app);
     host.exit.mark_ready_to_exit();

@@ -320,9 +320,7 @@ impl AgentRuntime {
     /// Lists all persisted threads ordered by most recently updated first.
     pub async fn threads(&self) -> Result<Vec<Thread>, RuntimeError> {
         let mut threads = self.inner.store.read(|store| store.list_threads()).await?;
-        for thread in &mut threads {
-            self.annotate_thread_instance_status(thread);
-        }
+        self.annotate_threads_instance_status(&mut threads).await;
         Ok(threads)
     }
 
@@ -382,7 +380,8 @@ impl AgentRuntime {
             })
             .await?;
         merge_snapshot_overlay(&mut snapshot, &overlay);
-        self.annotate_thread_instance_status(&mut snapshot.thread);
+        self.annotate_thread_instance_status(&mut snapshot.thread)
+            .await;
         Ok((snapshot, events))
     }
 

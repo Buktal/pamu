@@ -433,8 +433,20 @@ pub async fn read_version(command: Command, name: &str) -> Result<String, Proces
     read_version_within(command, name, Duration::from_secs(6)).await
 }
 
+/// Bounded post-exit pipe drain timeout preventing orphaned grandchildren from hanging callers.
+pub const DEFAULT_PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Awaits an `AbortOnDropHandle` pipe task within `DEFAULT_PIPE_DRAIN_TIMEOUT`, returning `None`
+/// (and aborting the task on drop) if an inherited descriptor stays open past child exit.
+pub async fn drain_pipe_task<T>(task: tokio_util::task::AbortOnDropHandle<T>) -> Option<T> {
+    timeout(DEFAULT_PIPE_DRAIN_TIMEOUT, task)
+        .await
+        .ok()
+        .and_then(Result::ok)
+}
+
 /// Reads up to `limit` bytes from `reader`, draining any remainder to EOF to avoid EPIPE or pipe stalls.
-async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
+pub async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     limit: u64,
 ) -> std::io::Result<Vec<u8>> {
@@ -443,16 +455,33 @@ async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
     let mut buf = Vec::with_capacity(cap.min(CHUNK_SIZE));
     let mut chunk = [0u8; CHUNK_SIZE];
     loop {
-        let n = reader.read(&mut chunk).await?;
-        if n == 0 {
-            break;
-        }
-        if buf.len() < cap {
-            let take = (cap - buf.len()).min(n);
-            buf.extend_from_slice(&chunk[..take]);
+        match reader.read(&mut chunk).await {
+            Ok(0) => break,
+            Ok(n) => {
+                if buf.len() < cap {
+                    let take = (cap - buf.len()).min(n);
+                    buf.extend_from_slice(&chunk[..take]);
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
         }
     }
     Ok(buf)
+}
+
+/// Reads up to `limit` bytes from an optional async pipe into a lossy UTF-8 string, draining excess bytes.
+pub async fn read_bounded_utf8_lossy<R: tokio::io::AsyncRead + Unpin>(
+    mut pipe: Option<R>,
+    limit: usize,
+) -> String {
+    let Some(ref mut reader) = pipe else {
+        return String::new();
+    };
+    let bytes = read_bounded_stream(reader, limit as u64)
+        .await
+        .unwrap_or_default();
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Runs `command` under `ManagedChild` tree ownership with caller-supplied failure labels.

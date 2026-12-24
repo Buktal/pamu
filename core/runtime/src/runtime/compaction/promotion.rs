@@ -54,11 +54,15 @@ impl Drop for PromotionSlotGuard {
         };
         let thread_id = self.thread_id;
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                let mut state = inner.state.lock().await;
-                state.compactions.promoting.remove(&thread_id);
-                state.advance_compaction_or_post_queue(thread_id);
-            });
+            let tracker = inner.task_tracker.clone();
+            tracker.spawn_on(
+                async move {
+                    let mut state = inner.state.lock().await;
+                    state.compactions.promoting.remove(&thread_id);
+                    state.advance_compaction_or_post_queue(thread_id);
+                },
+                &handle,
+            );
         }
     }
 }

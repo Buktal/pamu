@@ -574,24 +574,64 @@ impl AgentRuntime {
             .store
             .read(move |store| store.thread(thread_id))
             .await?;
-        self.annotate_thread_instance_status(&mut thread);
+        self.annotate_thread_instance_status(&mut thread).await;
         Ok(thread)
     }
 
-    /// Marks `thread.instance_deleted` and live `thread.execution_root_available` status.
-    pub(in crate::runtime) fn annotate_thread_instance_status(
+    /// Batch-annotates `instance_deleted` and deduplicated off-worker `execution_root_available`
+    /// status across `threads`, avoiding repeated synchronous `stat` calls on Tokio worker threads.
+    pub(in crate::runtime) async fn annotate_threads_instance_status(
+        &self,
+        threads: &mut [crate::model::Thread],
+    ) {
+        let mut unique_roots: Vec<std::path::PathBuf> = Vec::new();
+        let mut seen = HashSet::new();
+        for thread in threads.iter() {
+            if thread.provider.server_url.is_none() {
+                let root = thread.execution_root().to_path_buf();
+                if seen.insert(root.clone()) {
+                    unique_roots.push(root);
+                }
+            }
+        }
+        let availability: HashMap<std::path::PathBuf, bool> = if unique_roots.is_empty() {
+            HashMap::new()
+        } else {
+            tokio::task::spawn_blocking(move || {
+                unique_roots
+                    .into_iter()
+                    .map(|root| {
+                        let exists = root.is_dir();
+                        (root, exists)
+                    })
+                    .collect()
+            })
+            .await
+            .unwrap_or_default()
+        };
+        for thread in threads {
+            thread.instance_deleted = !self
+                .inner
+                .instance_resolver
+                .instance_exists(&thread.instance_id);
+            thread.execution_root_available = if thread.provider.server_url.is_some() {
+                true
+            } else {
+                availability
+                    .get(thread.execution_root())
+                    .copied()
+                    .unwrap_or(false)
+            };
+        }
+    }
+
+    /// Marks `thread.instance_deleted` and off-worker `thread.execution_root_available` status.
+    pub(in crate::runtime) async fn annotate_thread_instance_status(
         &self,
         thread: &mut crate::model::Thread,
     ) {
-        thread.instance_deleted = !self
-            .inner
-            .instance_resolver
-            .instance_exists(&thread.instance_id);
-        thread.execution_root_available = if thread.provider.server_url.is_some() {
-            true
-        } else {
-            thread.execution_root().is_dir()
-        };
+        self.annotate_threads_instance_status(std::slice::from_mut(thread))
+            .await;
     }
 }
 

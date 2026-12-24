@@ -17,7 +17,7 @@ use pamu_adapter_support::models::merge_custom_models;
 use pamu_provider_api::{
     ModelInfo, ProviderCatalog, ProviderConfig, ProviderError, ResolvedProviderLaunch,
 };
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use crate::profile::{
     configured_auth_method, resolve_profile_dir, save_model_catalog_cache, save_runtime_modes,
@@ -52,12 +52,17 @@ fn persist_setup_modes(
     let _ = save_runtime_modes(profile_dir, auth_method, &mode_ids);
 }
 
-/// Switches through each advertised model (up to `MAX_PROBED_MODELS`) to capture model-specific `thought_level` options.
+/// Reserve kept inside `ANTIGRAVITY_CATALOG_TIMEOUT` so partial effort probes return before hard cutoff.
+const EFFORT_PROBE_DEADLINE_RESERVE: Duration = Duration::from_secs(3);
+
+/// Switches through each advertised model (up to `MAX_PROBED_MODELS`) within `deadline` to capture
+/// model-specific `thought_level` options, returning partial results rather than discarding the catalog.
 async fn probe_per_model_efforts(
     cx: &v1::ConnectionTo<agent_client_protocol::Agent>,
     session_id: agent_client_protocol::v1::schema::SessionId,
     parsed: AcpConfigCatalog,
     supports_vision: bool,
+    deadline: Instant,
 ) -> Vec<ModelInfo> {
     let Some(model_config_id) = parsed.model_config_id else {
         return parsed.models;
@@ -65,15 +70,18 @@ async fn probe_per_model_efforts(
     let initial_model_id = parsed.current_model_id;
     let mut refined_models = Vec::with_capacity(parsed.models.len());
     for (idx, mut model) in parsed.models.into_iter().enumerate() {
-        if idx < MAX_PROBED_MODELS && initial_model_id.as_deref() != Some(model.id.as_str()) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if idx < MAX_PROBED_MODELS
+            && !remaining.is_zero()
+            && initial_model_id.as_deref() != Some(model.id.as_str())
+        {
             let req = SetSessionConfigOptionRequest::new(
                 session_id.clone(),
                 model_config_id.clone(),
                 SessionConfigOptionValue::value_id(model.id.clone()),
             );
-            if let Ok(Ok(resp)) =
-                timeout(PER_MODEL_PROBE_TIMEOUT, cx.send_request(req).block_task()).await
-            {
+            let step_budget = PER_MODEL_PROBE_TIMEOUT.min(remaining);
+            if let Ok(Ok(resp)) = timeout(step_budget, cx.send_request(req).block_task()).await {
                 let switched = extract_catalog_from_config_options(
                     Some(&resp.config_options),
                     supports_vision,
@@ -109,6 +117,8 @@ pub(crate) async fn probe_antigravity_catalog(
         _ => Vec::new(),
     };
 
+    let effort_deadline =
+        Instant::now() + ANTIGRAVITY_CATALOG_TIMEOUT.saturating_sub(EFFORT_PROBE_DEADLINE_RESERVE);
     let client = AcpEphemeralClient::new(
         &resolved,
         Some(&workspace),
@@ -159,6 +169,7 @@ pub(crate) async fn probe_antigravity_catalog(
                     active.session_id().clone(),
                     parsed,
                     supports_vision,
+                    effort_deadline,
                 )
                 .await;
 

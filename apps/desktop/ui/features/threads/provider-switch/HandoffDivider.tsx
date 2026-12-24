@@ -11,7 +11,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { ArrowRightLeft, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadContextHandoff } from "@/agent/client";
 import { Pressable } from "@/components/Button";
@@ -199,33 +199,53 @@ export function HandoffDivider({
   item,
   initialRecord = null,
 }: HandoffDividerProps) {
+  const targetKey = `${threadId}:${item.handoffId}`;
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [record, setRecord] = useState<ThreadContextHandoffRecord | null>(
-    initialRecord,
-  );
+  const [fetched, setFetched] = useState<{
+    key: string;
+    record: ThreadContextHandoffRecord | null;
+  } | null>(null);
 
-  // Expands the audit drawer and lazily fetches verbatim `carriedText` once per divider.
-  const handleToggleExpand = () => {
-    const nextExpanded = !expanded;
-    setExpanded(nextExpanded);
-    if (!nextExpanded || record || loading) return;
-    setLoading(true);
+  const record =
+    initialRecord ?? (fetched?.key === targetKey ? fetched.record : null);
+  const hasRecordForKey = initialRecord !== null || fetched?.key === targetKey;
+
+  // Loads verbatim handoff text once when expanded for the current targetKey, cancelling cleanly on collapse/unmount/prop change.
+  useEffect(() => {
     setError(null);
+    if (!expanded || hasRecordForKey) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
     void getThreadContextHandoff({
       threadId,
       handoffId: item.handoffId,
     })
       .then((loaded) => {
-        setRecord(loaded);
+        if (cancelled) return;
+        setFetched({ key: targetKey, record: loaded });
       })
       .catch((err) => {
+        if (cancelled) return;
         setError(extractErrorMessage(err));
       })
       .finally(() => {
+        if (cancelled) return;
         setLoading(false);
       });
+    return () => {
+      cancelled = true;
+      setLoading(false);
+    };
+  }, [expanded, hasRecordForKey, targetKey, threadId, item.handoffId]);
+
+  // Toggles the verbatim handoff audit drawer without discarding already-fetched text.
+  const handleToggleExpand = () => {
+    setExpanded((prev) => !prev);
   };
 
   return (

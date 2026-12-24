@@ -69,7 +69,15 @@ pub(crate) async fn run_list_catalog(
     let launch_args =
         resolve_settings_launch_args(&launch.spec).map_err(ProviderError::InvalidConfig)?;
     let path = locate(&launch.spec)?;
-    let extension = materialize_extension().map_err(ProviderError::ConnectionFailed)?;
+    let ws_for_prep = workspace.clone();
+    let (extension, canonical_workspace) = tokio::task::spawn_blocking(move || {
+        let ext = materialize_extension()?;
+        let canonical = dunce::canonicalize(&ws_for_prep).unwrap_or(ws_for_prep);
+        Ok::<_, String>((ext, canonical))
+    })
+    .await
+    .map_err(|err| ProviderError::ConnectionFailed(format!("Pi catalog prep failed: {err}")))?
+    .map_err(ProviderError::ConnectionFailed)?;
 
     let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
     command.args(["--mode", "rpc", "--no-session"]);
@@ -83,7 +91,6 @@ pub(crate) async fn run_list_catalog(
         .arg(extension)
         .current_dir(&workspace);
     apply_instance_environment(&mut command, &launch);
-    let canonical_workspace = dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
     command
         .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
         .env(WORKSPACE_ROOT_ENV, canonical_workspace);

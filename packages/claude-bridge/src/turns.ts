@@ -11,10 +11,41 @@ export type Outcome = {
   failure?: BridgeRawFailure | null;
 };
 
-export type ReasoningBlockTrack = {
+/** Upper bound on leading prefix characters retained per text/reasoning block for deduplication. */
+export const MAX_BLOCK_PREFIX_CHARS = 64 * 1024;
+
+export type BoundedBlockTrack = {
   prefix: string;
   emittedChars: number;
 };
+
+// Appends `text` into a bounded prefix track without growing memory past `maxChars`.
+export function appendBoundedBlockTrack(
+  prev: BoundedBlockTrack | undefined,
+  text: string,
+  maxChars: number = MAX_BLOCK_PREFIX_CHARS,
+): BoundedBlockTrack {
+  let prefix = prev?.prefix ?? "";
+  if (prefix.length < maxChars) {
+    prefix += text.slice(0, maxChars - prefix.length);
+  }
+  return {
+    prefix,
+    emittedChars: (prev?.emittedChars ?? 0) + text.length,
+  };
+}
+
+// Computes the unseen suffix of a cumulative block snapshot against a bounded prefix track.
+export function diffBoundedBlockTrack(
+  prev: BoundedBlockTrack | undefined,
+  fullText: string,
+): string {
+  if (!prev) return fullText;
+  if (fullText.startsWith(prev.prefix) && fullText.length > prev.emittedChars) {
+    return fullText.slice(prev.emittedChars);
+  }
+  return "";
+}
 
 export type Turn = {
   id: string;
@@ -27,8 +58,8 @@ export type Turn = {
   lastAssistantContextTokens?: number;
   lastRateLimitResetAtMs?: number;
   lastRateLimitRetryAfterMs?: number;
-  blocks: Map<string, string>;
-  reasoningBlocks: Map<string, ReasoningBlockTrack>;
+  blocks: Map<string, BoundedBlockTrack>;
+  reasoningBlocks: Map<string, BoundedBlockTrack>;
   completedReasoning: Set<string>;
   streamBlocks: Map<number, StreamBlockState>;
   toolCalls: Map<string, TrackedToolCall>;
@@ -92,9 +123,10 @@ export function writeText(turn: Turn, text: string) {
   emit({ type: "textDelta", turnId: turn.id, text });
 }
 
-// Accumulates a text block and emits the newly added part as a delta.
+// Accumulates a text block under a 64 KiB prefix cap and emits the newly added part as a delta.
 export function addBlockText(turn: Turn, key: string, text: string) {
-  turn.blocks.set(key, (turn.blocks.get(key) ?? "") + text);
+  if (!text) return;
+  turn.blocks.set(key, appendBoundedBlockTrack(turn.blocks.get(key), text));
   writeText(turn, text);
 }
 
