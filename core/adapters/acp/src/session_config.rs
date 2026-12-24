@@ -26,7 +26,7 @@ use pamu_provider_api::{
 
 use crate::{
     HANDSHAKE,
-    catalog::{AcpConfigCatalog, acp_custom_models, extract_catalog_from_config_options},
+    catalog::{AcpConfigCatalog, extract_catalog_from_config_options},
     policy::pick_read_only_mode_id,
     session::{AcpConversation, Peer},
 };
@@ -90,19 +90,17 @@ impl AcpConversation {
         capture_defaults: bool,
     ) -> Result<(), agent_client_protocol::Error> {
         self.default_acp_mode = opened.default_mode;
-        self.read_only_acp_mode = opened.read_only_mode;
+        self.read_only_acp_mode = opened.read_only_mode.or_else(|| {
+            pick_read_only_mode_id(&self.flavor.remembered_session_modes(&self.context.launch))
+        });
         self.applied_acp_mode = self.default_acp_mode.clone();
         if !opened.available_modes.is_empty() {
             self.flavor
                 .on_session_modes_observed(&self.context.launch, &opened.available_modes);
         }
-        let mut parsed = extract_catalog_from_config_options(
+        let parsed = extract_catalog_from_config_options(
             opened.config_options.as_deref(),
             self.supports_vision,
-        );
-        pamu_adapter_support::models::merge_custom_models(
-            &mut parsed.models,
-            acp_custom_models(&self.context.launch.spec),
         );
         self.model_config_id = parsed.model_config_id;
         self.thought_config_id = parsed.thought_config_id;
@@ -119,8 +117,16 @@ impl AcpConversation {
         self.model_overridden = false;
         self.effort_overridden = false;
         self.saw_available_commands = false;
+        let reconciled = self.flavor.reconcile_observed_catalog(
+            &self.context.launch,
+            ProviderCatalog {
+                models: parsed.models,
+                slash_commands: Vec::new(),
+            },
+            self.applied_model_id.as_deref(),
+        );
         let mut next_caps = self.negotiated;
-        if !parsed.models.is_empty() {
+        if !reconciled.models.is_empty() {
             next_caps.model_catalog = true;
         }
         if self.model_config_id.is_some() {
@@ -130,19 +136,12 @@ impl AcpConversation {
             next_caps.hot_switch_permission = true;
         }
         self.update_negotiated_capabilities(next_caps).await?;
-        if !parsed.models.is_empty() {
-            self.flavor.on_catalog_observed(
-                &self.context.launch,
-                &ProviderCatalog {
-                    models: parsed.models.clone(),
-                    slash_commands: Vec::new(),
-                },
-            );
+        if !reconciled.models.is_empty() {
             session::emit(
                 &self.events,
                 "ACP",
                 ProviderEvent::CatalogUpdated {
-                    models: Some(parsed.models),
+                    models: Some(reconciled.models),
                     slash_commands: None,
                 },
             )
@@ -400,22 +399,25 @@ impl AcpConversation {
             self.effort_overridden = false;
         }
         if !parsed.models.is_empty() {
-            self.flavor.on_catalog_observed(
+            let reconciled = self.flavor.reconcile_observed_catalog(
                 &self.context.launch,
-                &ProviderCatalog {
-                    models: parsed.models.clone(),
+                ProviderCatalog {
+                    models: parsed.models,
                     slash_commands: Vec::new(),
                 },
+                self.applied_model_id.as_deref(),
             );
-            let _ = session::emit(
-                &self.events,
-                "ACP",
-                ProviderEvent::CatalogUpdated {
-                    models: Some(parsed.models),
-                    slash_commands: None,
-                },
-            )
-            .await;
+            if !reconciled.models.is_empty() {
+                let _ = session::emit(
+                    &self.events,
+                    "ACP",
+                    ProviderEvent::CatalogUpdated {
+                        models: Some(reconciled.models),
+                        slash_commands: None,
+                    },
+                )
+                .await;
+            }
         }
     }
 }
@@ -445,15 +447,21 @@ pub(crate) fn build_acp_mcp_servers(
             HydratedExternalMcpTransport::StreamableHttp(remote)
                 if capabilities.mcp_capabilities.http =>
             {
-                let http_headers =
-                    build_acp_http_headers(&remote.headers, remote.bearer_token.as_deref());
+                let http_headers = remote
+                    .resolved_http_headers()
+                    .into_iter()
+                    .map(|(k, v)| HttpHeader::new(k, v))
+                    .collect();
                 let http = McpServerHttp::new(server.name.clone(), remote.url.clone())
                     .headers(http_headers);
                 servers.push(McpServer::Http(http));
             }
             HydratedExternalMcpTransport::Sse(remote) if capabilities.mcp_capabilities.sse => {
-                let http_headers =
-                    build_acp_http_headers(&remote.headers, remote.bearer_token.as_deref());
+                let http_headers = remote
+                    .resolved_http_headers()
+                    .into_iter()
+                    .map(|(k, v)| HttpHeader::new(k, v))
+                    .collect();
                 let sse = McpServerSse::new(server.name.clone(), remote.url.clone())
                     .headers(http_headers);
                 servers.push(McpServer::Sse(sse));
@@ -551,24 +559,6 @@ async fn send_config_option_switch(
         Err(_) if !allow_reopen_fallback => Err(format!("ACP 切换{label}（{value}）超时")),
         _ => Ok(None),
     }
-}
-
-/// Builds ACP `HttpHeader` entries combining custom headers with an optional Bearer token,
-/// stripping any case-insensitive custom `Authorization` header when Bearer auth is active.
-fn build_acp_http_headers(
-    headers: &[(String, String)],
-    bearer_token: Option<&str>,
-) -> Vec<HttpHeader> {
-    let token = bearer_token.filter(|t| !t.is_empty());
-    let mut out: Vec<HttpHeader> = headers
-        .iter()
-        .filter(|(k, _)| !(token.is_some() && k.eq_ignore_ascii_case("authorization")))
-        .map(|(k, v)| HttpHeader::new(k.clone(), v.clone()))
-        .collect();
-    if let Some(token) = token {
-        out.push(HttpHeader::new("Authorization", format!("Bearer {token}")));
-    }
-    out
 }
 
 /// Trims an optional setting string, returning `None` when absent or blank.

@@ -30,6 +30,8 @@ use crate::{
     ephemeral::{AcpEphemeralClient, AcpEphemeralError},
 };
 
+pub use crate::catalog::{AcpCatalogProbeOptions, AcpCatalogProbeResult, probe_acp_catalog};
+
 /// Inline image caps advertised when an ACP peer negotiates `promptCapabilities.image = true`.
 pub const ACP_MAX_INLINE_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 pub const ACP_MAX_INLINE_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
@@ -81,8 +83,22 @@ pub trait AcpFlavor: Send + Sync {
         None
     }
 
-    /// Optional flavor hook invoked when a live ACP session observes models or slash commands.
-    fn on_catalog_observed(&self, _launch: &ResolvedProviderLaunch, _catalog: &ProviderCatalog) {}
+    /// Reconciles live-session observed models or slash commands against any flavor-owned cache
+    /// and custom models, returning the canonical catalog to emit to the runtime.
+    fn reconcile_observed_catalog(
+        &self,
+        _launch: &ResolvedProviderLaunch,
+        observed: ProviderCatalog,
+        _active_model_id: Option<&str>,
+    ) -> ProviderCatalog {
+        observed
+    }
+
+    /// Returns flavor-persisted ACP session mode IDs used as fallback when a reopened session
+    /// omits advertised modes.
+    fn remembered_session_modes(&self, _launch: &ResolvedProviderLaunch) -> Vec<String> {
+        Vec::new()
+    }
 
     /// Optional flavor hook invoked when ACP `session/new` or `session/resume` reports advertised mode IDs.
     fn on_session_modes_observed(&self, _launch: &ResolvedProviderLaunch, _modes: &[String]) {}
@@ -259,6 +275,20 @@ impl AcpFlavor for GenericLocalFlavor {
     /// Returns the conservative pre-negotiation capability baseline for generic ACP peers.
     fn baseline_capabilities(&self) -> ProviderCapabilities {
         GENERIC_ACP_BASELINE_CAPABILITIES
+    }
+
+    /// Merges generic ACP `custom_models` onto live-session observed models so config updates never drop them.
+    fn reconcile_observed_catalog(
+        &self,
+        launch: &ResolvedProviderLaunch,
+        mut observed: ProviderCatalog,
+        _active_model_id: Option<&str>,
+    ) -> ProviderCatalog {
+        pamu_adapter_support::models::merge_custom_models(
+            &mut observed.models,
+            crate::catalog::acp_custom_models(&launch.spec),
+        );
+        observed
     }
 
     /// Resolves the configured local command or ACP Registry user-PATH CLI, literal args, and env.

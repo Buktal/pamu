@@ -2,17 +2,17 @@
 //! (generic user-configured `GenericLocalFlavor` and external vendor flavor crates such as
 //! `pamu-adapter-antigravity`), with dynamic capability negotiation after `initialize` and session setup.
 
-pub mod catalog;
+mod catalog;
 mod elicitation;
-pub mod ephemeral;
+mod ephemeral;
 mod events;
 pub mod flavor;
 mod fork;
-pub mod policy;
+mod policy;
 mod session;
 mod session_config;
 mod sessions;
-pub mod transport;
+mod transport;
 
 #[cfg(test)]
 mod tests;
@@ -45,7 +45,7 @@ pub use flavor::{
 };
 
 /// Handshake timeout shared across ACP session setup and catalog probes.
-pub const HANDSHAKE: Duration = Duration::from_secs(15);
+pub(crate) const HANDSHAKE: Duration = Duration::from_secs(15);
 
 /// Protocol adapter driving an ACP v1 agent over stdio JSON-RPC via a configured `AcpFlavor`.
 pub struct AcpAdapter {

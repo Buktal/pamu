@@ -676,15 +676,115 @@ mod transport {
         ));
     }
 
-    /// Verifies `should_drop_unknown_session_update` keeps known ACP v1 variants and drops unknown extensions.
+    /// Verifies `decode_session_notification` accepts `token_usage` and known variants, ignores
+    /// unknown vendor extensions, and passes non-notification dispatches through unchanged.
     #[test]
-    fn should_drop_unknown_session_update_filters_only_unknown_variants() {
-        let known = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}"#;
-        let unknown = r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"vendor_custom_metric","value":42}}}"#;
-        let non_update = r#"{"jsonrpc":"2.0","id":1,"result":{"ok":true}}"#;
-        assert!(!should_drop_unknown_session_update(known));
-        assert!(should_drop_unknown_session_update(unknown));
-        assert!(!should_drop_unknown_session_update(non_update));
+    fn decode_session_notification_handles_token_usage_unknown_and_requests() {
+        use agent_client_protocol::{UntypedMessage, v1::schema::SessionUpdate};
+
+        let parse = |method: &str, params: serde_json::Value| {
+            let msg = UntypedMessage::new(method, params).expect("untyped message");
+            let dispatch = agent_client_protocol::v1::Dispatch::Notification(msg);
+            crate::session::decode_session_notification(dispatch)
+        };
+
+        let text = parse(
+            "session/update",
+            serde_json::json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "hi" }
+                }
+            }),
+        );
+        assert!(matches!(
+            text,
+            Ok(Some(SessionUpdate::AgentMessageChunk(_)))
+        ));
+
+        let usage = parse(
+            "session/update",
+            serde_json::json!({
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "token_usage",
+                    "usage": { "totalTokens": 1300, "inputTokens": 1000, "outputTokens": 300 },
+                    "model": "gemini-2.5-pro"
+                }
+            }),
+        );
+        assert!(matches!(usage, Ok(Some(SessionUpdate::TokenUsage(_)))));
+
+        let unknown = parse(
+            "session/update",
+            serde_json::json!({
+                "sessionId": "s1",
+                "update": { "sessionUpdate": "vendor_custom_metric", "value": 42 }
+            }),
+        );
+        assert!(matches!(unknown, Ok(None)));
+
+        let other_notif = parse(
+            "session/other_event",
+            serde_json::json!({ "sessionId": "s1" }),
+        );
+        assert!(matches!(
+            other_notif,
+            Err(ref boxed) if matches!(boxed.as_ref(), agent_client_protocol::Dispatch::Notification(_))
+        ));
+    }
+
+    /// Verifies `GenericLocalFlavor::reconcile_observed_catalog` preserves configured `custom_models`.
+    #[test]
+    fn generic_flavor_reconcile_observed_catalog_preserves_custom_models() {
+        use pamu_provider_api::{
+            AcpInstanceConfig, ModelInfo, ProviderCatalog, ProviderConfig, ProviderLaunchSpec,
+            ResolvedProviderLaunch,
+        };
+
+        use crate::flavor::{AcpFlavor, GenericLocalFlavor};
+
+        let launch = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+            provider: "acp".into(),
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
+                custom_models: vec!["custom-acp-model".into()],
+                ..AcpInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        });
+        let observed = ProviderCatalog {
+            models: vec![ModelInfo {
+                id: "upstream-model".into(),
+                display_name: "Upstream Model".into(),
+                description: None,
+                supports_vision: true,
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            }],
+            slash_commands: Vec::new(),
+        };
+        let reconciled = GenericLocalFlavor.reconcile_observed_catalog(
+            &launch,
+            observed,
+            Some("upstream-model"),
+        );
+        let ids: Vec<&str> = reconciled.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["upstream-model", "custom-acp-model"]);
+
+        // Empty peer observations must still retain configured `custom_models`.
+        let empty_reconciled = GenericLocalFlavor.reconcile_observed_catalog(
+            &launch,
+            ProviderCatalog::default(),
+            None,
+        );
+        let empty_ids: Vec<&str> = empty_reconciled
+            .models
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(empty_ids, vec!["custom-acp-model"]);
     }
 }
 

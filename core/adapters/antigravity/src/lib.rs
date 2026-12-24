@@ -27,7 +27,6 @@ use pamu_provider_api::{
 use pamu_adapter_acp::{
     AcpAdapter,
     flavor::{AcpFlavor, ResolvedAcpCommand},
-    policy::pick_read_only_mode_id,
 };
 
 pub use auth::{AntigravityAuthController, AntigravityAuthEvent, AntigravityLoginTimeouts};
@@ -158,13 +157,44 @@ impl AcpFlavor for AntigravityFlavor {
     }
 
     /// Persists models or slash commands observed during live sessions into `<profile_dir>/model-catalog-cache.json`
-    /// while preserving existing per-model thought-level metadata and ignoring empty lists.
-    fn on_catalog_observed(&self, launch: &ResolvedProviderLaunch, observed: &ProviderCatalog) {
+    /// while preserving existing per-model thought-level metadata (including empty `[]`), keeping
+    /// `custom_models` off disk, and returning the reconciled catalog with `custom_models` merged for live emission.
+    fn reconcile_observed_catalog(
+        &self,
+        launch: &ResolvedProviderLaunch,
+        observed: ProviderCatalog,
+        active_model_id: Option<&str>,
+    ) -> ProviderCatalog {
         let (profile_dir, auth_method) = catalog_cache_target(launch);
         let existing = load_model_catalog_cache(&profile_dir, auth_method);
-        if let Some(merged) = profile::merge_observed_catalog_with_cache(existing, observed) {
-            let _ = profile::save_model_catalog_cache(&profile_dir, auth_method, &merged);
+        let mut reconciled = match profile::merge_observed_catalog_with_cache(
+            existing,
+            &observed,
+            active_model_id,
+        ) {
+            Some(merged) => {
+                let _ = profile::save_model_catalog_cache(&profile_dir, auth_method, &merged);
+                merged
+            }
+            None => observed,
+        };
+        if !reconciled.models.is_empty() {
+            let custom_models: Vec<String> = match &launch.spec.provider_config {
+                Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
+                _ => Vec::new(),
+            };
+            pamu_adapter_support::models::merge_custom_models(
+                &mut reconciled.models,
+                &custom_models,
+            );
         }
+        reconciled
+    }
+
+    /// Returns previously persisted Antigravity ACP session mode IDs for read-only fallback.
+    fn remembered_session_modes(&self, launch: &ResolvedProviderLaunch) -> Vec<String> {
+        let (profile_dir, auth_method) = catalog_cache_target(launch);
+        load_runtime_modes(&profile_dir, auth_method)
     }
 
     /// Persists advertised ACP session mode IDs into the instance's profile directory.
@@ -176,7 +206,7 @@ impl AcpFlavor for AntigravityFlavor {
     /// Maps Pamu's permission mode to a safe `agy` ACP session mode while enforcing writes client-side.
     fn preferred_acp_session_mode(
         &self,
-        launch: &ResolvedProviderLaunch,
+        _launch: &ResolvedProviderLaunch,
         permission_mode: PermissionMode,
         default_mode: Option<&str>,
         read_only_mode: Option<&str>,
@@ -184,15 +214,7 @@ impl AcpFlavor for AntigravityFlavor {
         // `agy` CLI rejects `yolo` and `auto_edit` in `session/set_mode`: keep ACP in `"default"`
         // for all writable modes and enforce Pamu's 4-tier `PermissionMode` in `policy.rs`.
         if permission_mode == PermissionMode::ReadOnly {
-            if let Some(ro) = read_only_mode {
-                return Some(ro.to_string());
-            }
-            let remembered = load_runtime_modes(
-                &resolve_profile_dir(launch),
-                profile::configured_auth_method(&launch.spec),
-            );
-            return pick_read_only_mode_id(&remembered)
-                .or_else(|| default_mode.map(str::to_string));
+            return read_only_mode.or(default_mode).map(str::to_string);
         }
         default_mode
             .map(str::to_string)

@@ -12,7 +12,6 @@ doctest = false
 workspace = true
 
 [dependencies]
-agent-client-protocol = { workspace = true }
 pamu-adapter-acp = { workspace = true }
 pamu-adapter-support = { workspace = true }
 pamu-platform = { workspace = true }
@@ -24,6 +23,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+agent-client-protocol = { workspace = true }
 pamu-agent-runtime = { workspace = true }
 pamu-runtime-testing = { workspace = true }
 tempfile = { workspace = true }

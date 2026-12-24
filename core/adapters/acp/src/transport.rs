@@ -14,7 +14,6 @@ use std::{
 use agent_client_protocol::{Client, ConnectTo, Lines};
 use futures_util::{Sink, stream};
 use pamu_adapter_support::stdio::{BoundedLineError, BoundedLineReader, MAX_NDJSON_LINE_BYTES};
-use serde::Deserialize;
 use tokio::{
     io::AsyncWriteExt,
     process::{ChildStdin, ChildStdout},
@@ -24,80 +23,6 @@ use tokio_util::sync::PollSender;
 
 /// Bounded capacity for inbound and outbound ACP stdio message channels before applying backpressure.
 pub const ACP_TRANSPORT_CHANNEL_CAPACITY: usize = 128;
-
-/// Known ACP v1 `SessionUpdate` discriminator values supported by `agent_client_protocol::v1::schema::SessionUpdate`.
-const KNOWN_SESSION_UPDATE_VARIANTS: &[&str] = &[
-    "user_message_chunk",
-    "agent_message_chunk",
-    "agent_thought_chunk",
-    "tool_call",
-    "tool_call_update",
-    "plan",
-    "plan_update",
-    "plan_removed",
-    "available_commands_update",
-    "current_mode_update",
-    "config_option_update",
-    "session_info_update",
-    "usage_update",
-    "notice",
-    "compaction_update",
-    "compaction_summary_chunk",
-    "subagent_update",
-    "session_message",
-    "session_message_chunk",
-];
-
-/// Zero-copy JSON probe extracting only the JSON-RPC method and `params.update.sessionUpdate` tag.
-#[derive(Deserialize)]
-struct SessionUpdateProbe<'a> {
-    #[serde(borrow)]
-    method: Option<&'a str>,
-    #[serde(borrow)]
-    params: Option<SessionUpdateParamsProbe<'a>>,
-}
-
-/// Nested `params` projection for [`SessionUpdateProbe`].
-#[derive(Deserialize)]
-struct SessionUpdateParamsProbe<'a> {
-    #[serde(borrow)]
-    update: Option<SessionUpdateTagProbe<'a>>,
-}
-
-/// Nested `params.update` projection extracting the `sessionUpdate` variant tag without cloning.
-#[derive(Deserialize)]
-struct SessionUpdateTagProbe<'a> {
-    #[serde(rename = "sessionUpdate", borrow)]
-    session_update: Option<&'a str>,
-}
-
-/// Checks whether an incoming JSON-RPC line is a `session/update` notification whose `sessionUpdate`
-/// discriminator is an unknown vendor/future extension not recognized by ACP v1 `SessionUpdate`.
-/// Silently dropping such lines prevents extension notifications from aborting active turns without
-/// deserializing the full payload twice.
-pub(crate) fn should_drop_unknown_session_update(line: &str) -> bool {
-    if !line.contains("\"session/update\"") {
-        return false;
-    }
-    let Ok(probe) = serde_json::from_str::<SessionUpdateProbe<'_>>(line) else {
-        return false;
-    };
-    if probe.method != Some("session/update") {
-        return false;
-    }
-    let Some(update) = probe.params.and_then(|params| params.update) else {
-        return false;
-    };
-    let Some(variant) = update.session_update else {
-        log::debug!("ignoring ACP session/update notification missing sessionUpdate discriminator");
-        return true;
-    };
-    if !KNOWN_SESSION_UPDATE_VARIANTS.contains(&variant) {
-        log::debug!("ignoring unknown ACP session/update extension variant: {variant}");
-        return true;
-    }
-    false
-}
 
 /// Bridges `stdin`/`stdout` into the ACP line transport without EOF tracking.
 pub fn bridge(stdin: ChildStdin, stdout: ChildStdout) -> impl ConnectTo<Client> {
@@ -118,9 +43,6 @@ pub(crate) fn bridge_with_eof_flag(
         let clean_eof = loop {
             match reader.next_line().await {
                 Ok(Some(line)) => {
-                    if should_drop_unknown_session_update(&line) {
-                        continue;
-                    }
                     if incoming_tx.send(Ok(line)).await.is_err() {
                         break false;
                     }

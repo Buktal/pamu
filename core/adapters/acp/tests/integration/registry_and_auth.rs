@@ -313,6 +313,142 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
 }
 
 #[tokio::test]
+async fn registry_acp_delivers_token_usage_over_stdio_and_preserves_custom_models_on_config_update()
+{
+    let dir = tempdir().expect("tempdir");
+    let db = dir.path().join("agent.sqlite3");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("create workspace");
+    let fixture = registry_fixture_path();
+
+    let launch_spec = ProviderLaunchSpec {
+        provider: "acp".into(),
+        instance_id: Some("acp-usage".into()),
+        provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
+            source: AcpSourceKind::Registry,
+            agent_id: Some("demo-registry".into()),
+            command_path: Some(fixture),
+            custom_models: vec!["custom-acp-model".into()],
+            ..AcpInstanceConfig::default()
+        })),
+        ..ProviderLaunchSpec::default()
+    };
+
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        &db,
+        [Arc::new(AcpAdapter::generic()) as Arc<dyn ProviderAdapter>],
+    )
+    .build()
+    .expect("open runtime");
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: launch_spec.clone(),
+            instance_id: Some("acp-usage".into()),
+            permission_mode: Some(PermissionMode::Ask),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .expect("create thread");
+    let limit = Duration::from_secs(20);
+
+    let turn_usage = send_complete(&runtime, thread.id, Uuid::new_v4(), "token-usage", limit).await;
+    assert_eq!(
+        turn_usage.status,
+        TurnStatus::Completed,
+        "{:?}",
+        turn_usage.error
+    );
+    assert_eq!(turn_usage.response, "usage-ok");
+    // Session open omitted `configOptions`, yet configured `custom_models` must still advertise `model_catalog`.
+    let initial_caps = runtime
+        .snapshot(thread.id)
+        .await
+        .expect("snapshot after initial open")
+        .capabilities
+        .expect("negotiated capabilities after initial open");
+    assert!(
+        initial_caps.model_catalog,
+        "expected model_catalog=true on initial open when custom_models are configured"
+    );
+    let usage = runtime
+        .get_thread_usage_summary(thread.id)
+        .await
+        .expect("thread usage summary");
+    assert_eq!(usage.tokens.input_tokens, 600);
+    assert_eq!(usage.tokens.cache_read_tokens, 400);
+    assert_eq!(usage.tokens.output_tokens, 200);
+    assert_eq!(usage.tokens.reasoning_tokens, 100);
+
+    let turn_cfg = send_complete(&runtime, thread.id, Uuid::new_v4(), "config-update", limit).await;
+    assert_eq!(
+        turn_cfg.status,
+        TurnStatus::Completed,
+        "{:?}",
+        turn_cfg.error
+    );
+    let catalog = runtime
+        .list_provider_catalog(launch_spec, dir.path().join("workspace"), false)
+        .await
+        .expect("catalog after config update");
+    let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+    assert!(
+        model_ids.contains(&"upstream-model") && model_ids.contains(&"custom-acp-model"),
+        "expected custom_models to survive ConfigOptionUpdate, got {model_ids:?}"
+    );
+    runtime.shutdown().await;
+}
+
+/// Verifies `probe_acp_catalog` probes model-specific effort levels strictly up to
+/// `MAX_PROBED_MODELS` (32), leaving models beyond index 31 with initial session efforts.
+#[tokio::test]
+async fn probe_acp_catalog_caps_per_model_effort_probing_at_32() {
+    let dir = tempdir().expect("tempdir");
+    let workspace = dir.path().join("workspace");
+    std::fs::create_dir_all(&workspace).expect("workspace dir");
+    let launch = ResolvedProviderLaunch {
+        spec: ProviderLaunchSpec {
+            provider: "acp".into(),
+            instance_id: Some("acp-many-models".into()),
+            executable_path: Some("node".into()),
+            provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
+                source: AcpSourceKind::Local,
+                command_path: Some("node".into()),
+                command_args: vec![registry_fixture_path(), "--many-models".into()],
+                ..AcpInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        },
+        runtime: ResolvedRuntimeContext::default(),
+    };
+    let flavor = pamu_adapter_acp::flavor::GenericLocalFlavor;
+    let probed = pamu_adapter_acp::flavor::probe_acp_catalog(
+        &flavor,
+        &workspace,
+        &launch,
+        pamu_adapter_acp::flavor::AcpCatalogProbeOptions {
+            total_timeout: Duration::from_secs(20),
+            probe_per_model_efforts: true,
+            error_label: "ACP",
+        },
+    )
+    .await
+    .expect("probe catalog with 34 models");
+
+    assert_eq!(probed.catalog.models.len(), 34);
+    assert_eq!(probed.catalog.models[31].id, "m-31");
+    assert_eq!(probed.catalog.models[31].effort_levels, vec!["high"]);
+    assert_eq!(probed.catalog.models[32].id, "m-32");
+    assert_eq!(probed.catalog.models[32].effort_levels, vec!["low"]);
+    assert_eq!(probed.catalog.models[33].id, "m-33");
+    assert_eq!(probed.catalog.models[33].effort_levels, vec!["low"]);
+}
+
+#[tokio::test]
 #[ignore = "uses locally installed real ACP CLI (`agy acp`) on this host"]
 async fn live_local_acp_cli_probe_and_handshake() {
     let adapter = AcpAdapter::generic();

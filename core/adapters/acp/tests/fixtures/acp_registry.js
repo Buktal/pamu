@@ -10,6 +10,8 @@ import { createInterface } from "node:readline";
 const ARG_WITH_SPACE = process.argv.find((a) => a.startsWith("--tag=")) ?? "";
 const ECHO_MODE = process.argv.includes("--echo-arg-env");
 const ADVERTISE_AUTH = process.argv.includes("--advertise-auth");
+const MANY_MODELS = process.argv.includes("--many-models");
+const MANY_MODEL_COUNT = 34;
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -116,7 +118,64 @@ rl.on("line", (line) => {
 
   if (msg.method === "session/new") {
     session = randomUUID();
+    if (MANY_MODELS) {
+      const options = Array.from({ length: MANY_MODEL_COUNT }, (_, i) => ({
+        value: `m-${String(i).padStart(2, "0")}`,
+        name: `Model ${i}`,
+      }));
+      result(msg.id, {
+        sessionId: session,
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "m-00",
+            options,
+          },
+          {
+            id: "thought_level",
+            name: "Thought Level",
+            category: "thought_level",
+            type: "select",
+            currentValue: "low",
+            options: [{ value: "low", name: "Low" }],
+          },
+        ],
+      });
+      return;
+    }
     result(msg.id, { sessionId: session });
+    return;
+  }
+
+  if (msg.method === "session/set_config_option" && MANY_MODELS) {
+    const selected = msg.params?.value ?? "m-00";
+    const options = Array.from({ length: MANY_MODEL_COUNT }, (_, i) => ({
+      value: `m-${String(i).padStart(2, "0")}`,
+      name: `Model ${i}`,
+    }));
+    result(msg.id, {
+      configOptions: [
+        {
+          id: "model",
+          name: "Model",
+          category: "model",
+          type: "select",
+          currentValue: selected,
+          options,
+        },
+        {
+          id: "thought_level",
+          name: "Thought Level",
+          category: "thought_level",
+          type: "select",
+          currentValue: "high",
+          options: [{ value: "high", name: "High" }],
+        },
+      ],
+    });
     return;
   }
 
@@ -140,6 +199,48 @@ rl.on("line", (line) => {
       .filter((b) => b.type === "text")
       .map((b) => b.text)
       .join("\n");
+
+    if (text.includes("token-usage")) {
+      update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "usage-ok" },
+      });
+      update({
+        sessionUpdate: "token_usage",
+        usage: {
+          totalTokens: 1300,
+          inputTokens: 1000,
+          outputTokens: 300,
+          cachedReadTokens: 400,
+          thoughtTokens: 100,
+        },
+        model: "gemini-2.5-pro",
+      });
+      result(msg.id, { stopReason: "end_turn" });
+      return;
+    }
+
+    if (text.includes("config-update")) {
+      update({
+        sessionUpdate: "config_option_update",
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "upstream-model",
+            options: [{ value: "upstream-model", name: "Upstream Model" }],
+          },
+        ],
+      });
+      update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "config-updated" },
+      });
+      result(msg.id, { stopReason: "end_turn" });
+      return;
+    }
 
     if (text.includes("unknown-ext")) {
       update({

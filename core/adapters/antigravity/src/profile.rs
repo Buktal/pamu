@@ -306,9 +306,12 @@ pub fn save_model_catalog_cache(
 
 /// Merges a newly observed session catalog onto any existing disk cache without losing previously
 /// probed per-model `effort_levels`, slash commands, or wiping cached models with an empty list.
+/// When `active_model_id` is known, only that model accepts the live effort snapshot; every other
+/// model keeps its cached `effort_levels` and `default_effort` verbatim (including empty `[]`).
 pub(crate) fn merge_observed_catalog_with_cache(
     existing: Option<ProviderCatalog>,
     observed: &ProviderCatalog,
+    active_model_id: Option<&str>,
 ) -> Option<ProviderCatalog> {
     let models = if observed.models.is_empty() {
         existing
@@ -325,10 +328,12 @@ pub(crate) fn merge_observed_catalog_with_cache(
             .iter()
             .cloned()
             .map(|mut model| {
-                if let Some(prev) = prior_models
-                    .iter()
-                    .find(|candidate| candidate.id.eq_ignore_ascii_case(&model.id))
-                    && !prev.effort_levels.is_empty()
+                let is_active = active_model_id
+                    .is_some_and(|active_id| active_id.eq_ignore_ascii_case(&model.id));
+                if !is_active
+                    && let Some(prev) = prior_models
+                        .iter()
+                        .find(|candidate| candidate.id.eq_ignore_ascii_case(&model.id))
                 {
                     model.effort_levels = prev.effort_levels.clone();
                     model.default_effort = prev.default_effort.clone();

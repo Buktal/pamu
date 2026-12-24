@@ -3584,7 +3584,6 @@ dependencies = [
  "pamu-platform",
  "pamu-provider-api",
  "pamu-runtime-testing",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",

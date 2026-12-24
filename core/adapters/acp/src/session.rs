@@ -223,6 +223,35 @@ async fn initialize_conversation(
     })
 }
 
+/// Decodes a `session/update` notification, logging and skipping unknown or malformed
+/// extension variants while returning non-update dispatches unchanged for request routing.
+pub(crate) fn decode_session_notification(
+    dispatch: v1::Dispatch,
+) -> Result<Option<SessionUpdate>, Box<agent_client_protocol::Dispatch>> {
+    match dispatch
+        .into_raw()
+        .into_notification::<SessionNotification>()
+    {
+        Ok(Ok(notification)) => Ok(Some(notification.update)),
+        Ok(Err(other)) => Err(Box::new(other)),
+        Err(error) => {
+            log::debug!("ignoring unrecognized ACP session/update notification: {error}");
+            Ok(None)
+        }
+    }
+}
+
+/// Decodes a `session/update` notification and silently ignores all non-update dispatches.
+pub(crate) fn decode_session_update_only(dispatch: v1::Dispatch) -> Option<SessionUpdate> {
+    match decode_session_notification(dispatch) {
+        Ok(update) => update,
+        Err(other) => {
+            let _ = agent_client_protocol::util::MatchDispatch::new(*other).otherwise_ignore();
+            None
+        }
+    }
+}
+
 impl AcpConversation {
     /// Emits `ProviderEvent::CapabilitiesUpdated` whenever newly negotiated capabilities differ from `self.negotiated`.
     pub(crate) async fn update_negotiated_capabilities(
@@ -428,7 +457,14 @@ impl AcpConversation {
         match message {
             v1::SessionMessage::PromptResponse(result) => self.handle_prompt_response(result).await,
             v1::SessionMessage::Message(dispatch) => {
-                let mut update_opt: Option<SessionUpdate> = None;
+                let raw = match decode_session_notification(dispatch) {
+                    Ok(Some(update)) => {
+                        self.handle_session_update(update).await?;
+                        return Ok(true);
+                    }
+                    Ok(None) => return Ok(true),
+                    Err(other) => *other,
+                };
                 let mut perm_opt: Option<(
                     RequestPermissionRequest,
                     agent_client_protocol::Responder<RequestPermissionResponse>,
@@ -437,12 +473,7 @@ impl AcpConversation {
                     CreateElicitationRequest,
                     agent_client_protocol::Responder<CreateElicitationResponse>,
                 )> = None;
-                agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
-                    .if_notification(async |notification: SessionNotification| {
-                        update_opt = Some(notification.update);
-                        Ok(())
-                    })
-                    .await
+                agent_client_protocol::util::MatchDispatch::new(raw)
                     .if_request(
                         async |request: RequestPermissionRequest,
                                responder: agent_client_protocol::Responder<
@@ -465,9 +496,6 @@ impl AcpConversation {
                     .await
                     .otherwise_ignore()?;
 
-                if let Some(update) = update_opt {
-                    self.handle_session_update(update).await?;
-                }
                 if let Some((request, responder)) = perm_opt {
                     self.handle_permission_request(request, responder).await?;
                 }
@@ -587,21 +615,26 @@ impl AcpConversation {
                 let commands = extract_slash_commands(&upd);
                 let next_caps = refine_capabilities_with_slash_commands(self.negotiated, &commands);
                 self.update_negotiated_capabilities(next_caps).await?;
-                if !commands.is_empty() {
-                    self.flavor.on_catalog_observed(
-                        &self.context.launch,
-                        &ProviderCatalog {
-                            models: Vec::new(),
-                            slash_commands: commands.clone(),
-                        },
-                    );
-                }
+                let emitted_commands = if commands.is_empty() {
+                    commands
+                } else {
+                    self.flavor
+                        .reconcile_observed_catalog(
+                            &self.context.launch,
+                            ProviderCatalog {
+                                models: Vec::new(),
+                                slash_commands: commands,
+                            },
+                            None,
+                        )
+                        .slash_commands
+                };
                 session::emit(
                     &self.events,
                     "ACP",
                     ProviderEvent::CatalogUpdated {
                         models: None,
-                        slash_commands: Some(commands),
+                        slash_commands: Some(emitted_commands),
                     },
                 )
                 .await

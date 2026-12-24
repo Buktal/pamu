@@ -39,13 +39,7 @@ use crate::{
 /// Checks whether a Vertex AI Application Default Credentials file is configured and present.
 /// An explicit instance `GOOGLE_APPLICATION_CREDENTIALS` entry disables falling back to host ADC paths.
 fn has_agent_platform_adc_credentials(launch: &ResolvedProviderLaunch) -> bool {
-    if let Some((_, raw_path)) = launch
-        .runtime
-        .environment
-        .iter()
-        .rev()
-        .find(|(key, _)| key == "GOOGLE_APPLICATION_CREDENTIALS")
-    {
+    if let Some(raw_path) = launch.runtime.env_value("GOOGLE_APPLICATION_CREDENTIALS") {
         let trimmed = raw_path.trim();
         return !trimmed.is_empty() && Path::new(trimmed).is_file();
     }

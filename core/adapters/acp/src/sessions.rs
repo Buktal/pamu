@@ -7,7 +7,7 @@ use std::{path::PathBuf, time::Duration};
 
 use agent_client_protocol::v1::{
     self,
-    schema::{ContentBlock, ListSessionsRequest, SessionNotification, SessionUpdate},
+    schema::{ContentBlock, ListSessionsRequest, SessionUpdate},
 };
 use tokio::time::timeout;
 
@@ -223,13 +223,10 @@ async fn collect_loaded_session_history(
 ) -> NativeSessionHistory {
     let mut collector = ReplayHistoryCollector::default();
     while let Ok(Ok(message)) = timeout(ACP_LOAD_REPLAY_QUIET_WINDOW, active.read_update()).await {
-        if let v1::SessionMessage::Message(dispatch) = message {
-            let _ = agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
-                .if_notification(async |notification: SessionNotification| {
-                    collector.push_update(notification.update);
-                    Ok(())
-                })
-                .await;
+        if let v1::SessionMessage::Message(dispatch) = message
+            && let Some(update) = crate::session::decode_session_update_only(dispatch)
+        {
+            collector.push_update(update);
         }
     }
     let turns = collector.finish();
