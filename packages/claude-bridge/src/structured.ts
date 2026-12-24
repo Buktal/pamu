@@ -18,6 +18,7 @@ import {
   addBlockText,
   appendBoundedBlockTrack,
   diffBoundedBlockTrack,
+  MAX_REASONING_BUFFER_CHARS,
   markStarted,
   type Turn,
 } from "./turns";
@@ -41,8 +42,6 @@ export type TrackedToolCall = {
   completed: boolean;
 };
 
-/** Upper bound on in-memory streamed reasoning text retained per block for deduplication (matches ADR 0004 32 KiB cap). */
-const MAX_REASONING_BUFFER_CHARS = 32 * 1024;
 /** Upper bound on in-memory partial JSON input chunks buffered per streamed tool_use block before waiting for the final block. */
 const MAX_TOOL_INPUT_BUFFER_CHARS = 64 * 1024;
 
@@ -65,7 +64,7 @@ function addReasoningText(turn: Turn, itemId: string, text: string) {
 function completeReasoning(turn: Turn, itemId: string) {
   if (turn.completedReasoning.has(itemId)) return;
   if (!turn.reasoningBlocks.has(itemId)) return;
-  turn.completedReasoning.add(itemId);
+  turn.completedReasoning.set(itemId, true);
   emit({ type: "reasoningCompleted", turnId: turn.id, itemId });
 }
 

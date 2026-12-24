@@ -1,6 +1,7 @@
 // Turn state machine: start/finish events, text/reasoning block accumulation, tool tracking,
 // delta deduplication, and per-turn usage/rate-limit extraction.
 import type { QuotaWindowSlot, TurnUsageReport } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { type BridgeRawFailure, dismissRequests, emit, runtime } from "./state";
 import type { StreamBlockState, TrackedToolCall } from "./structured";
 import { asRecord } from "./util";
@@ -13,6 +14,10 @@ export type Outcome = {
 
 /** Upper bound on leading prefix characters retained per text/reasoning block for deduplication. */
 export const MAX_BLOCK_PREFIX_CHARS = 64 * 1024;
+/** Upper bound on in-memory streamed reasoning text retained per block for deduplication (32 KiB). */
+export const MAX_REASONING_BUFFER_CHARS = 32 * 1024;
+/** Upper bound on per-turn tracked text, reasoning, tool, and stream block entries. */
+export const MAX_TURN_TRACKED_ENTRIES = 512;
 
 export type BoundedBlockTrack = {
   prefix: string;
@@ -58,11 +63,11 @@ export type Turn = {
   lastAssistantContextTokens?: number;
   lastRateLimitResetAtMs?: number;
   lastRateLimitRetryAfterMs?: number;
-  blocks: Map<string, BoundedBlockTrack>;
-  reasoningBlocks: Map<string, BoundedBlockTrack>;
-  completedReasoning: Set<string>;
-  streamBlocks: Map<number, StreamBlockState>;
-  toolCalls: Map<string, TrackedToolCall>;
+  blocks: LRUCache<string, BoundedBlockTrack>;
+  reasoningBlocks: LRUCache<string, BoundedBlockTrack>;
+  completedReasoning: LRUCache<string, true>;
+  streamBlocks: LRUCache<number, StreamBlockState>;
+  toolCalls: LRUCache<string, TrackedToolCall>;
 };
 
 // Creates a fresh turn state container keyed by the Pamu turn ID.
@@ -73,11 +78,11 @@ export function createTurn(id: string, isCompaction = false): Turn {
     started: false,
     stopping: false,
     writing: false,
-    blocks: new Map(),
-    reasoningBlocks: new Map(),
-    completedReasoning: new Set(),
-    streamBlocks: new Map(),
-    toolCalls: new Map(),
+    blocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
+    reasoningBlocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
+    completedReasoning: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
+    streamBlocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
+    toolCalls: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
   };
 }
 

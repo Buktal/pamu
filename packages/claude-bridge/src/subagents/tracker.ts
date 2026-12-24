@@ -16,11 +16,13 @@ import type {
   SubagentStatus,
   ToolCallStatus,
 } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { emit, runtime } from "@/state";
 import {
   appendBoundedBlockTrack,
   type BoundedBlockTrack,
   diffBoundedBlockTrack,
+  MAX_REASONING_BUFFER_CHARS,
   markStarted,
   type Turn,
 } from "@/turns";
@@ -30,6 +32,14 @@ import {
   extractToolResultText,
   formatPayload,
 } from "@/util";
+import {
+  MAX_SUBAGENT_ALIASES,
+  MAX_SUBAGENT_INTERACTION_ORIGINS,
+  MAX_SUBAGENT_PENDING_HYDRATIONS,
+  MAX_SUBAGENT_PER_AGENT_BLOCKS,
+  MAX_SUBAGENT_TOOL_HINTS,
+  MAX_TRACKED_SUBAGENTS,
+} from "./bounds";
 import { hydrateClaudeSubagentHistory } from "./history";
 import {
   buildPromptPreview,
@@ -53,11 +63,11 @@ interface TrackedSubagent {
   hasDetailedStream: boolean;
   currentStepSummary: string | null;
   error: string | null;
-  textBlocks: Map<string, BoundedBlockTrack>;
-  reasoningBlocks: Map<string, BoundedBlockTrack>;
-  toolMeta: Map<string, { toolName: string }>;
+  textBlocks: LRUCache<string, BoundedBlockTrack>;
+  reasoningBlocks: LRUCache<string, BoundedBlockTrack>;
+  toolMeta: LRUCache<string, { toolName: string }>;
   streamMessageId: string | undefined;
-  streamBlocks: Map<
+  streamBlocks: LRUCache<
     number,
     { kind: "thinking" | "text" | "tool_use"; key: string; toolName?: string }
   >;
@@ -77,10 +87,18 @@ export function isClaudeSubagentToolName(toolName: string): boolean {
 
 // Tracks active Claude subagent lifecycles, tool_use_id <-> task_id aliases, and nested stream items.
 export class ClaudeSubagentTracker {
-  private readonly subagents = new Map<string, TrackedSubagent>();
-  private readonly aliasToCanonical = new Map<string, string>();
-  private readonly toolHints = new Map<string, AgentToolHint>();
-  private readonly activeInteractionOrigins = new Map<string, string>();
+  private readonly subagents = new LRUCache<string, TrackedSubagent>({
+    max: MAX_TRACKED_SUBAGENTS,
+  });
+  private readonly aliasToCanonical = new LRUCache<string, string>({
+    max: MAX_SUBAGENT_ALIASES,
+  });
+  private readonly toolHints = new LRUCache<string, AgentToolHint>({
+    max: MAX_SUBAGENT_TOOL_HINTS,
+  });
+  private readonly activeInteractionOrigins = new LRUCache<string, string>({
+    max: MAX_SUBAGENT_INTERACTION_ORIGINS,
+  });
   private readonly pendingHydrations = new Set<Promise<void>>();
   private turnGeneration = 0;
 
@@ -548,7 +566,10 @@ export class ClaudeSubagentTracker {
     this.emitLifecycle(turn, entry);
     // When no live nested stream arrived for this subagent, hydrate bounded history via `getSubagentMessages`
     // and track the task so `query.ts` can settle it before emitting `turnFinished` (discarding if turn closed).
-    if (!entry.hasDetailedStream) {
+    if (
+      !entry.hasDetailedStream &&
+      this.pendingHydrations.size < MAX_SUBAGENT_PENDING_HYDRATIONS
+    ) {
       const agentId = entry.taskId ?? entry.nativeSubagentId;
       const gen = this.turnGeneration;
       const task = hydrateClaudeSubagentHistory(
@@ -637,11 +658,11 @@ export class ClaudeSubagentTracker {
       hasDetailedStream: false,
       currentStepSummary: null,
       error: null,
-      textBlocks: new Map(),
-      reasoningBlocks: new Map(),
-      toolMeta: new Map(),
+      textBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+      reasoningBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+      toolMeta: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
       streamMessageId: undefined,
-      streamBlocks: new Map(),
+      streamBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
     };
   }
 
@@ -704,7 +725,11 @@ export class ClaudeSubagentTracker {
   ) {
     subagent.reasoningBlocks.set(
       itemId,
-      appendBoundedBlockTrack(subagent.reasoningBlocks.get(itemId), text),
+      appendBoundedBlockTrack(
+        subagent.reasoningBlocks.get(itemId),
+        text,
+        MAX_REASONING_BUFFER_CHARS,
+      ),
     );
     this.emitSubagentDelta(turn, subagent, {
       itemId,
