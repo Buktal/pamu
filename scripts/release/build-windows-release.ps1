@@ -64,7 +64,6 @@ $tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTemp
 $pfxPath = $null
 $importedThumbprint = $null
 $signConfigPath = $null
-$signingCliPath = $null
 
 try {
     $tauriArgs = @('build', '--config', 'src-tauri/tauri.prebuilt.conf.json', '--target', $Target)
@@ -88,16 +87,8 @@ try {
             $accountName = Get-SafeTrustedSigningParam -Name 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME' -Value $env:AZURE_TRUSTED_SIGNING_ACCOUNT_NAME
             $profileName = Get-SafeTrustedSigningParam -Name 'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME' -Value $env:AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME
 
-            $signingCliVersion = '0.12.0'
-            $signingCliSha256 = 'dd6fa95a0367cbd32ea520037c3df72d1ed8f523a5b07883b0c2a4034e918a53'
-            $signingCliPath = Join-Path $tempRoot 'artifact-signing-cli.exe'
-            $signingCliUrl = "https://github.com/Levminer/artifact-signing-cli/releases/download/${signingCliVersion}/artifact-signing-cli.exe"
-            Invoke-WebRequest -Uri $signingCliUrl -OutFile $signingCliPath -UseBasicParsing
-            $actualSha256 = (Get-FileHash -LiteralPath $signingCliPath -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($actualSha256 -ne $signingCliSha256) {
-                throw "artifact-signing-cli SHA-256 mismatch: expected $signingCliSha256, got $actualSha256"
-            }
-            $windowsConfig.signCommand = "`"$signingCliPath`" -e `"$endpoint`" -a `"$accountName`" -c `"$profileName`" %1"
+            $signingCliCmd = Get-Command 'artifact-signing-cli' -ErrorAction Stop
+            $windowsConfig.signCommand = "`"$($signingCliCmd.Source)`" -e `"$endpoint`" -a `"$accountName`" -c `"$profileName`" %1"
         }
 
         $signConfigPath = Join-Path $tempRoot 'tauri-windows-sign.json'
@@ -165,8 +156,5 @@ try {
     }
     if ($signConfigPath -and (Test-Path -LiteralPath $signConfigPath)) {
         Remove-Item -LiteralPath $signConfigPath -Force
-    }
-    if ($signingCliPath -and (Test-Path -LiteralPath $signingCliPath)) {
-        Remove-Item -LiteralPath $signingCliPath -Force
     }
 }

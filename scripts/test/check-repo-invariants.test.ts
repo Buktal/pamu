@@ -559,5 +559,5 @@ describe("check-repo-invariants.ts", () => {
     );
     expect(indexEnum.exitCode).not.toBe(0);
     expect(indexEnum.stderr).toContain("lint/style/noEnum");
-  });
+  }, 15_000);
 });

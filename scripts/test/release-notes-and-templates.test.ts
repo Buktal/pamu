@@ -96,15 +96,11 @@ describe("GitHub Issue Templates", () => {
 });
 
 describe("cliff.toml release notes wiring", () => {
-  test(".config/cliff.toml exists and release.yml delegates publishing to publish-release.sh with locked git-cliff", () => {
+  test(".config/cliff.toml exists and release.yml invokes xtask prepare-release with locked git-cliff", () => {
     expect(existsSync(join(REPO_ROOT, ".config", "cliff.toml"))).toBe(true);
     const releaseWorkflow = readRepoUtf8(".github", "workflows", "release.yml");
     expect(releaseWorkflow).toContain('mise-tools: "git-cliff"');
-    expect(releaseWorkflow).toContain(
-      "bash scripts/release/publish-release.sh prepare",
-    );
-    expect(releaseWorkflow).toContain(
-      "bash scripts/release/publish-release.sh publish",
-    );
+    expect(releaseWorkflow).toContain("xtask prepare-release");
+    expect(releaseWorkflow).toContain("gh release view");
   });
 });

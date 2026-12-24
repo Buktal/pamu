@@ -3,15 +3,18 @@
 
 use std::{
     collections::HashMap,
-    fs,
+    fs::{self, OpenOptions},
+    io::Write,
     path::{Path, PathBuf},
 };
 
-use serde_json::Value as JsonValue;
+use jiff::Timestamp;
 use toml::Value as TomlValue;
 
 use crate::{
-    cli::{CheckReleaseSigningCliArgs, ReleaseSigningMode},
+    cli::{CheckReleaseSigningCliArgs, PreflightReleaseCliArgs, ReleaseSigningMode},
+    release_notes::run_git,
+    tauri_config::TauriConfig,
     verify_sig::parse_tauri_base64_pubkey,
 };
 
@@ -264,7 +267,7 @@ fn validate_mac_section(
 pub fn validate_release_signing(
     mode: ReleaseSigningMode,
     env: &HashMap<String, String>,
-    tauri_config: &JsonValue,
+    tauri_config: &TauriConfig,
 ) -> (Vec<String>, ReleaseSigningSummary) {
     let mut errors = Vec::new();
     let windows_enabled = parse_explicit_boolean_flag(env, "PAMU_ENABLE_WINDOWS_SIGN")
@@ -277,11 +280,7 @@ pub fn validate_release_signing(
             errors.push(err);
             false
         });
-    let raw_pubkey = tauri_config
-        .pointer("/plugins/updater/pubkey")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("");
-    let pubkey_check = validate_tauri_pubkey(raw_pubkey);
+    let pubkey_check = validate_tauri_pubkey(tauri_config.updater_pubkey());
     let has_private_key = has_env_value(env, "TAURI_SIGNING_PRIVATE_KEY");
     let updater = UpdaterSigningSummary {
         enabled: mode == ReleaseSigningMode::Release || has_private_key,
@@ -312,13 +311,6 @@ pub fn validate_release_signing(
     )
 }
 
-/// Reads and parses a JSON file with contextual error reporting.
-fn read_json_file(path: &Path) -> Result<JsonValue, String> {
-    let raw = fs::read_to_string(path)
-        .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
-    serde_json::from_str(&raw).map_err(|err| format!("Failed to parse {}: {err}", path.display()))
-}
-
 /// Resolves manifest paths anchored to `tauri_config` when nested under `apps/desktop/src-tauri/`.
 fn resolve_manifest_paths(tauri_config: &Path) -> (PathBuf, PathBuf, PathBuf) {
     if let Some(src_tauri_dir) = tauri_config.parent()
@@ -342,24 +334,40 @@ fn resolve_manifest_paths(tauri_config: &Path) -> (PathBuf, PathBuf, PathBuf) {
     )
 }
 
-/// Runs the `check-release-signing` CLI subcommand fail-closed.
-pub fn run_check_release_signing(flags: &CheckReleaseSigningCliArgs) -> Result<(), String> {
-    let tauri_config = read_json_file(&flags.tauri_config)?;
-    let env: HashMap<String, String> = std::env::vars().collect();
-    let (mut errors, summary) = validate_release_signing(flags.mode, &env, &tauri_config);
+/// Reads and parses a JSON file as `serde_json::Value` for package.json version inspection.
+fn read_package_version(path: &Path) -> Result<Option<String>, String> {
+    let raw = fs::read_to_string(path)
+        .map_err(|err| format!("Failed to read {}: {err}", path.display()))?;
+    let parsed: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|err| format!("Failed to parse {}: {err}", path.display()))?;
+    Ok(parsed
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .map(ToOwned::to_owned))
+}
 
-    if let Some(expected_version) = flags.expected_version.as_deref() {
+/// Validates signing credentials and optional version alignment, returning the summary.
+fn evaluate_signing_and_versions(
+    mode: ReleaseSigningMode,
+    tauri_config_path: &Path,
+    expected_version: Option<&str>,
+    env: &HashMap<String, String>,
+) -> Result<ReleaseSigningSummary, String> {
+    let tauri_config = TauriConfig::load(tauri_config_path)?;
+    let (mut errors, summary) = validate_release_signing(mode, env, &tauri_config);
+
+    if let Some(expected) = expected_version {
         let (root_pkg_path, desktop_pkg_path, cargo_toml_path) =
-            resolve_manifest_paths(&flags.tauri_config);
-        let root_pkg = read_json_file(&root_pkg_path)?;
-        let desktop_pkg = read_json_file(&desktop_pkg_path)?;
+            resolve_manifest_paths(tauri_config_path);
+        let root_version = read_package_version(&root_pkg_path)?;
+        let desktop_version = read_package_version(&desktop_pkg_path)?;
         let cargo_toml_text = fs::read_to_string(&cargo_toml_path)
             .map_err(|err| format!("Failed to read {}: {err}", cargo_toml_path.display()))?;
         let version_errors = validate_release_version_alignment(&VersionAlignmentInput {
-            expected_version,
-            root_package_version: root_pkg.get("version").and_then(JsonValue::as_str),
-            desktop_package_version: desktop_pkg.get("version").and_then(JsonValue::as_str),
-            tauri_config_version: tauri_config.get("version").and_then(JsonValue::as_str),
+            expected_version: expected,
+            root_package_version: root_version.as_deref(),
+            desktop_package_version: desktop_version.as_deref(),
+            tauri_config_version: tauri_config.version.as_deref(),
             cargo_toml_text: &cargo_toml_text,
         });
         errors.extend(version_errors);
@@ -373,10 +381,27 @@ pub fn run_check_release_signing(flags: &CheckReleaseSigningCliArgs) -> Result<(
             .join("\n");
         return Err(format!("Release signing preflight failed:\n{formatted}"));
     }
+    Ok(summary)
+}
 
+/// Runs the `check-release-signing` CLI subcommand fail-closed.
+pub fn run_check_release_signing(flags: &CheckReleaseSigningCliArgs) -> Result<(), String> {
+    let env: HashMap<String, String> = std::env::vars().collect();
+    let summary = evaluate_signing_and_versions(
+        flags.mode,
+        &flags.tauri_config,
+        flags.expected_version.as_deref(),
+        &env,
+    )?;
+    print_signing_summary(flags.mode, &summary);
+    Ok(())
+}
+
+/// Prints a concise signing preflight summary.
+fn print_signing_summary(mode: ReleaseSigningMode, summary: &ReleaseSigningSummary) {
     println!(
         "Release signing preflight passed (mode={}):\n  - Tauri Ed25519 updater signing: {} (pubkey valid={})\n  - Windows Authenticode signing: {}{}\n  - macOS Developer ID signing & notarization: {}{}",
-        flags.mode.as_str(),
+        mode.as_str(),
         if summary.updater.enabled {
             "enabled"
         } else {
@@ -396,5 +421,114 @@ pub fn run_check_release_signing(flags: &CheckReleaseSigningCliArgs) -> Result<(
             .map(|p| format!(" ({p})"))
             .unwrap_or_default(),
     );
+}
+
+/// Resolved metadata emitted by `preflight-release`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreflightMetadata {
+    pub tag: String,
+    pub version: String,
+    pub draft: bool,
+    pub prerelease: bool,
+    pub pub_date: String,
+    pub commit_sha: String,
+    pub windows_sign: bool,
+    pub macos_sign: bool,
+}
+
+/// Resolves tag, version, prerelease flag, commit SHA, UTC `pub_date`, and validates signing/manifests.
+pub fn resolve_and_validate_preflight(
+    flags: &PreflightReleaseCliArgs,
+    env: &HashMap<String, String>,
+) -> Result<PreflightMetadata, String> {
+    let (tag, draft) = if flags.event_name == "workflow_dispatch" {
+        let raw_tag = flags
+            .input_tag
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| "Missing --input-tag for workflow_dispatch".to_string())?;
+        let draft = match flags.input_draft.as_deref().unwrap_or("true").trim() {
+            "true" => true,
+            "false" => false,
+            other => {
+                return Err(format!(
+                    "Invalid --input-draft value \"{other}\"; expected \"true\" or \"false\""
+                ));
+            }
+        };
+        (raw_tag.trim().to_string(), draft)
+    } else {
+        let raw_tag = flags
+            .ref_name
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| "Missing --ref-name for tag push".to_string())?;
+        (raw_tag.trim().to_string(), false)
+    };
+    let version = tag
+        .strip_prefix('v')
+        .ok_or_else(|| format!("Release tag must match v<semver>, received: {tag}"))?
+        .to_string();
+    if !is_valid_semver(&version) {
+        return Err(format!("Release tag must match v<semver>, received: {tag}"));
+    }
+    let parsed_semver = semver::Version::parse(&version)
+        .map_err(|err| format!("Invalid SemVer in release tag {tag}: {err}"))?;
+    let head_sha = run_git(&flags.repo, &["rev-parse", "HEAD"])?;
+    if flags.event_name == "workflow_dispatch" {
+        let tag_ref = format!("refs/tags/{tag}");
+        if let Ok(tag_sha) = run_git(&flags.repo, &["rev-list", "-n", "1", &tag_ref])
+            && tag_sha != head_sha
+        {
+            return Err(format!(
+                "Tag {tag} already exists at {tag_sha}, which differs from checked-out commit {head_sha}"
+            ));
+        }
+    }
+    let summary = evaluate_signing_and_versions(
+        ReleaseSigningMode::Release,
+        &flags.tauri_config,
+        Some(&version),
+        env,
+    )?;
+    print_signing_summary(ReleaseSigningMode::Release, &summary);
+    Ok(PreflightMetadata {
+        tag,
+        version,
+        draft,
+        prerelease: !parsed_semver.pre.is_empty(),
+        pub_date: Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        commit_sha: head_sha,
+        windows_sign: summary.windows.enabled,
+        macos_sign: summary.macos.enabled,
+    })
+}
+
+/// Runs the `preflight-release` CLI subcommand and appends normalized outputs if `--github-output` is given.
+pub fn run_preflight_release(flags: &PreflightReleaseCliArgs) -> Result<(), String> {
+    let env: HashMap<String, String> = std::env::vars().collect();
+    let meta = resolve_and_validate_preflight(flags, &env)?;
+    let lines = format!(
+        "tag={}\nversion={}\ndraft={}\nprerelease={}\npub_date={}\ncommit_sha={}\nwindows_sign={}\nmacos_sign={}\n",
+        meta.tag,
+        meta.version,
+        meta.draft,
+        meta.prerelease,
+        meta.pub_date,
+        meta.commit_sha,
+        if meta.windows_sign { "1" } else { "0" },
+        if meta.macos_sign { "1" } else { "0" },
+    );
+    if let Some(output_path) = flags.github_output.as_deref() {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(output_path)
+            .map_err(|err| format!("Failed to open {}: {err}", output_path.display()))?;
+        file.write_all(lines.as_bytes())
+            .map_err(|err| format!("Failed to write {}: {err}", output_path.display()))?;
+    } else {
+        print!("{lines}");
+    }
     Ok(())
 }

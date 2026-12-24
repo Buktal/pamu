@@ -28,14 +28,16 @@ use crate::{
     },
 };
 use crate::{
-    cli::ReleaseSigningMode,
+    cli::{PreflightReleaseCliArgs, ReleaseSigningMode},
     collect_package::{CollectPackageOptions, collect_desktop_package, parse_bundle_formats},
     release_notes::generate_release_notes,
     release_signing::{
         VersionAlignmentInput, is_valid_semver, parse_explicit_boolean_flag,
-        validate_release_signing, validate_release_version_alignment, validate_tauri_pubkey,
+        resolve_and_validate_preflight, validate_release_signing,
+        validate_release_version_alignment, validate_tauri_pubkey,
     },
     run_cli,
+    tauri_config::TauriConfig,
     update_manifest::{
         BuildManifestOptions, REQUIRED_PLATFORMS, build_update_manifest, is_valid_iso8601_utc,
         validate_https_base_url, write_update_manifest,
@@ -76,60 +78,6 @@ fn verify_sig_accepts_prehashed_and_rejects_legacy_signatures() {
     assert!(
         legacy_err.contains("legacy non-prehashed"),
         "expected fail-closed legacy rejection, got: {legacy_err}"
-    );
-
-    // Verify clap CLI path with --tauri-config reading plugins.updater.pubkey.
-    let tauri_conf = dir.path().join("tauri.conf.json");
-    fs::write(
-        &tauri_conf,
-        serde_json::json!({
-            "plugins": {
-                "updater": {
-                    "pubkey": to_tauri_base64(TEST_PUBKEY_BOX)
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    run_cli([
-        "xtask",
-        "verify-sig",
-        "--tauri-config",
-        &tauri_conf.to_string_lossy(),
-        "--artifact",
-        &artifact_path.to_string_lossy(),
-        "--sig",
-        &prehashed_sig_path.to_string_lossy(),
-    ])
-    .unwrap();
-
-    // Clap ArgGroup enforces mutual exclusion and requiredness between --pubkey and --tauri-config.
-    assert!(
-        run_cli([
-            "xtask",
-            "verify-sig",
-            "--pubkey",
-            TEST_PUBKEY_RAW,
-            "--tauri-config",
-            &tauri_conf.to_string_lossy(),
-            "--artifact",
-            &artifact_path.to_string_lossy(),
-            "--sig",
-            &prehashed_sig_path.to_string_lossy(),
-        ])
-        .is_err()
-    );
-    assert!(
-        run_cli([
-            "xtask",
-            "verify-sig",
-            "--artifact",
-            &artifact_path.to_string_lossy(),
-            "--sig",
-            &prehashed_sig_path.to_string_lossy(),
-        ])
-        .is_err()
     );
 }
 
@@ -211,7 +159,10 @@ fn verify_sig_rejects_malformed_signature_files() {
 fn cli_help_and_version_return_success() {
     run_cli(["xtask", "--help"]).expect("xtask --help should succeed");
     run_cli(["xtask", "--version"]).expect("xtask --version should succeed");
-    run_cli(["xtask", "verify-sig", "--help"]).expect("xtask verify-sig --help should succeed");
+    run_cli(["xtask", "preflight-release", "--help"])
+        .expect("xtask preflight-release --help should succeed");
+    run_cli(["xtask", "prepare-release", "--help"])
+        .expect("xtask prepare-release --help should succeed");
 }
 
 #[cfg(feature = "seed-smoke-db")]
@@ -417,6 +368,7 @@ fn collect_desktop_package_handles_multi_and_single_format_and_fails_closed() {
         cargo_target_dir: &root.join("target"),
         tauri_config_path: &conf,
         destination: &dest,
+        release_stage: false,
     })
     .unwrap();
     assert!(!dest.join("stale-previous-version.deb").exists());
@@ -432,6 +384,40 @@ fn collect_desktop_package_handles_multi_and_single_format_and_fails_closed() {
         serde_json::from_str(&fs::read_to_string(dest.join("build.json")).unwrap()).unwrap();
     assert_eq!(build_json["artifacts"].as_array().unwrap().len(), 2);
 
+    // Release staging copies appimage .sig and omits build.json.
+    let stage_dest = root.join("release-stage");
+    run_cli([
+        "xtask",
+        "collect-desktop-package",
+        target,
+        "deb,appimage",
+        "--revision",
+        "5340cb9d9c13999c75e96f9e4c5802c3d9ca868a",
+        "--cargo-target-dir",
+        &root.join("target").to_string_lossy(),
+        "--tauri-config",
+        &conf.to_string_lossy(),
+        "--destination",
+        &stage_dest.to_string_lossy(),
+        "--release-stage",
+    ])
+    .unwrap();
+    assert!(stage_dest.join(format!("{appimage_name}.sig")).is_file());
+    assert!(!stage_dest.join("build.json").exists());
+
+    fs::remove_file(appimage_dir.join(format!("{appimage_name}.sig"))).unwrap();
+    let missing_sig_err = collect_desktop_package(&CollectPackageOptions {
+        target,
+        formats: &formats,
+        revision: "rev",
+        cargo_target_dir: &root.join("target"),
+        tauri_config_path: &conf,
+        destination: &root.join("out-missing-sig"),
+        release_stage: true,
+    })
+    .unwrap_err();
+    assert!(missing_sig_err.contains("Missing Ed25519 signature file"));
+
     fs::remove_file(appimage_dir.join(appimage_name)).unwrap();
     let missing_err = collect_desktop_package(&CollectPackageOptions {
         target,
@@ -440,6 +426,7 @@ fn collect_desktop_package_handles_multi_and_single_format_and_fails_closed() {
         cargo_target_dir: &root.join("target"),
         tauri_config_path: &conf,
         destination: &root.join("out-missing"),
+        release_stage: false,
     })
     .unwrap_err();
     assert!(missing_err.contains("Expected one .AppImage installer"));
@@ -453,6 +440,7 @@ fn collect_desktop_package_handles_multi_and_single_format_and_fails_closed() {
         cargo_target_dir: &root.join("target"),
         tauri_config_path: &conf,
         destination: &root.join("out-dup"),
+        release_stage: false,
     })
     .unwrap_err();
     assert!(dup_err.contains("found 2"));
@@ -496,7 +484,10 @@ fn check_release_signing_validates_pubkey_flags_profiles_and_versions() {
     assert!(validate_tauri_pubkey(&make_key(41)).is_err());
     assert!(validate_tauri_pubkey(&make_key(43)).is_err());
 
-    let config = serde_json::json!({ "plugins": { "updater": { "pubkey": valid_pubkey } } });
+    let config: TauriConfig = serde_json::from_value(
+        serde_json::json!({ "plugins": { "updater": { "pubkey": valid_pubkey } } }),
+    )
+    .unwrap();
     let empty_env = HashMap::new();
     let (preview_errors, preview_summary) =
         validate_release_signing(ReleaseSigningMode::Preview, &empty_env, &config);
@@ -642,7 +633,12 @@ fn build_update_manifest_verifies_in_process_and_fails_closed() {
 
     assert!(is_valid_iso8601_utc(pub_date));
     assert!(is_valid_iso8601_utc("2026-11-28T00:00:00.000Z"));
+    assert!(is_valid_iso8601_utc("2026-11-28T00:00:00.5Z"));
     assert!(!is_valid_iso8601_utc("2026-11-28"));
+    assert!(!is_valid_iso8601_utc("2026-13-01T00:00:00Z"));
+    assert!(!is_valid_iso8601_utc("2026-11-28T00:00:00.1234Z"));
+    assert!(!is_valid_iso8601_utc("2026-11-28T00:00:00+00:00"));
+    assert!(!is_valid_iso8601_utc("2026-11-28 00:00:00Z"));
     assert!(validate_https_base_url("http://example.com").is_err());
     assert!(validate_https_base_url("https://user:pass@example.com").is_err());
     assert!(validate_https_base_url("https://example.com/dl?a=1").is_err());
@@ -1267,4 +1263,282 @@ fn verify_smoke_log_enforces_ready_activation_storage_failure_and_db_immutabilit
         &sha,
     ])
     .unwrap();
+}
+
+#[test]
+fn preflight_release_validates_tag_sha_prerelease_and_github_output() {
+    let fake_repo = tempdir().unwrap();
+    let root = fake_repo.path();
+    run_git_test(root, &["init", "-b", "main"]);
+    run_git_test(root, &["commit", "--allow-empty", "-m", "feat: initial"]);
+    run_git_test(root, &["tag", "v0.3.0-rc.1"]);
+    run_git_test(root, &["commit", "--allow-empty", "-m", "fix: follow-up"]);
+
+    let tauri_dir = root.join("apps/desktop/src-tauri");
+    fs::create_dir_all(&tauri_dir).unwrap();
+    let valid_pubkey = to_tauri_base64(TEST_PUBKEY_BOX);
+    for (path, version) in [
+        (root.join("package.json"), "0.3.0-rc.1"),
+        (root.join("apps/desktop/package.json"), "0.3.0-rc.1"),
+    ] {
+        fs::write(path, format!(r#"{{"version":"{version}"}}"#)).unwrap();
+    }
+    fs::write(
+        tauri_dir.join("Cargo.toml"),
+        "[package]\nname = \"pamu\"\nversion = \"0.3.0-rc.1\"\n",
+    )
+    .unwrap();
+    let tauri_conf = tauri_dir.join("tauri.conf.json");
+    fs::write(
+        &tauri_conf,
+        serde_json::json!({
+            "version": "0.3.0-rc.1",
+            "plugins": { "updater": { "pubkey": valid_pubkey } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut env = HashMap::new();
+    env.insert("TAURI_SIGNING_PRIVATE_KEY".to_string(), "key".to_string());
+
+    // Push event resolves prerelease=true and draft=false.
+    let push_meta = resolve_and_validate_preflight(
+        &PreflightReleaseCliArgs {
+            event_name: "push".to_string(),
+            ref_name: Some("v0.3.0-rc.1".to_string()),
+            input_tag: None,
+            input_draft: None,
+            repo: root.to_path_buf(),
+            tauri_config: tauri_conf.clone(),
+            github_output: None,
+        },
+        &env,
+    )
+    .unwrap();
+    assert_eq!(push_meta.version, "0.3.0-rc.1");
+    assert!(!push_meta.draft);
+    assert!(push_meta.prerelease);
+    assert!(is_valid_iso8601_utc(&push_meta.pub_date));
+    assert!(!push_meta.windows_sign);
+    assert!(!push_meta.macos_sign);
+
+    // workflow_dispatch fails when existing tag points to a different commit.
+    let mismatch_err = resolve_and_validate_preflight(
+        &PreflightReleaseCliArgs {
+            event_name: "workflow_dispatch".to_string(),
+            ref_name: None,
+            input_tag: Some("v0.3.0-rc.1".to_string()),
+            input_draft: Some("true".to_string()),
+            repo: root.to_path_buf(),
+            tauri_config: tauri_conf.clone(),
+            github_output: None,
+        },
+        &env,
+    )
+    .unwrap_err();
+    assert!(mismatch_err.contains("differs from checked-out commit"));
+
+    // Invalid version prefix and invalid draft value fail closed.
+    assert!(
+        resolve_and_validate_preflight(
+            &PreflightReleaseCliArgs {
+                event_name: "workflow_dispatch".to_string(),
+                ref_name: None,
+                input_tag: Some("0.3.0-rc.1".to_string()),
+                input_draft: Some("true".to_string()),
+                repo: root.to_path_buf(),
+                tauri_config: tauri_conf.clone(),
+                github_output: None,
+            },
+            &env,
+        )
+        .unwrap_err()
+        .contains("v<semver>")
+    );
+    assert!(
+        resolve_and_validate_preflight(
+            &PreflightReleaseCliArgs {
+                event_name: "workflow_dispatch".to_string(),
+                ref_name: None,
+                input_tag: Some("v0.3.0-rc.1".to_string()),
+                input_draft: Some("maybe".to_string()),
+                repo: root.to_path_buf(),
+                tauri_config: tauri_conf,
+                github_output: None,
+            },
+            &env,
+        )
+        .unwrap_err()
+        .contains("Invalid --input-draft")
+    );
+}
+
+#[test]
+fn prepare_release_verifies_digests_signatures_and_rejects_duplicates_or_tampering() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let ws = PathBuf::from(env!("PAMU_WORKSPACE_ROOT"));
+    let cliff_conf = ws.join(".config/cliff.toml");
+    let pubkey_wrapped = to_tauri_base64(TEST_PUBKEY_BOX);
+
+    let git_repo = root.join("repo");
+    fs::create_dir_all(&git_repo).unwrap();
+    run_git_test(&git_repo, &["init", "-b", "main"]);
+    run_git_test(
+        &git_repo,
+        &["commit", "--allow-empty", "-m", "feat: prepare release"],
+    );
+    run_git_test(&git_repo, &["tag", "-a", "v0.2.0", "-m", "- Ready."]);
+
+    let artifacts_dir = root.join("artifacts");
+    let seeded = seed_four_platform_test_vectors(&artifacts_dir, "0.2.0");
+    let out_dir = root.join("prepared");
+    let notes_path = root.join("notes.md");
+
+    run_cli([
+        "xtask",
+        "prepare-release",
+        "--tag",
+        "v0.2.0",
+        "--pub-date",
+        "2026-11-28T00:00:00Z",
+        "--base-url",
+        "https://github.com/Buktal/pamu/releases/download/v0.2.0",
+        "--artifacts-dir",
+        &artifacts_dir.to_string_lossy(),
+        "--output-dir",
+        &out_dir.to_string_lossy(),
+        "--notes-output",
+        &notes_path.to_string_lossy(),
+        "--repo",
+        &git_repo.to_string_lossy(),
+        "--cliff-config",
+        &cliff_conf.to_string_lossy(),
+        "--pubkey",
+        &pubkey_wrapped,
+    ])
+    .unwrap();
+
+    let combined_sums = fs::read_to_string(out_dir.join("SHA256SUMS")).unwrap();
+    assert!(combined_sums.contains("  latest.json\n"));
+    for (filename, digest) in seeded.values() {
+        assert!(out_dir.join(filename).is_file());
+        assert!(out_dir.join(format!("{filename}.sig")).is_file());
+        assert!(combined_sums.contains(&format!("{digest}  {filename}\n")));
+        assert!(combined_sums.contains(&format!("  {filename}.sig\n")));
+    }
+    let manifest: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out_dir.join("latest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["version"].as_str(), Some("0.2.0"));
+    assert_eq!(manifest["platforms"].as_object().unwrap().len(), 4);
+
+    // Duplicate asset filename across two platform directories fails closed.
+    let dup_dir = root.join("artifacts-dup");
+    seed_four_platform_test_vectors(&dup_dir, "0.2.0");
+    let shared_name = "shared.bin";
+    let shared_hash = write_fixture(&dup_dir.join("linux-x86_64").join(shared_name), b"x");
+    write_fixture(&dup_dir.join("windows-x86_64").join(shared_name), b"x");
+    for plat in ["linux-x86_64", "windows-x86_64"] {
+        let p = dup_dir.join(plat).join("SHA256SUMS");
+        let existing = fs::read_to_string(&p).unwrap();
+        fs::write(&p, format!("{existing}{shared_hash}  {shared_name}\n")).unwrap();
+    }
+    let dup_err = run_cli([
+        "xtask",
+        "prepare-release",
+        "--tag",
+        "v0.2.0",
+        "--pub-date",
+        "2026-11-28T00:00:00Z",
+        "--base-url",
+        "https://github.com/Buktal/pamu/releases/download/v0.2.0",
+        "--artifacts-dir",
+        &dup_dir.to_string_lossy(),
+        "--output-dir",
+        &root.join("prepared-dup").to_string_lossy(),
+        "--notes-output",
+        &notes_path.to_string_lossy(),
+        "--repo",
+        &git_repo.to_string_lossy(),
+        "--cliff-config",
+        &cliff_conf.to_string_lossy(),
+        "--pubkey",
+        &pubkey_wrapped,
+    ])
+    .unwrap_err();
+    assert!(dup_err.contains("Duplicate release asset filename"));
+
+    // Bad SHA-256 fails closed.
+    let bad_sha_dir = root.join("artifacts-bad-sha");
+    let bad_sha_seeded = seed_four_platform_test_vectors(&bad_sha_dir, "0.2.0");
+    let (win_file, _) = &bad_sha_seeded["windows-x86_64"];
+    fs::write(
+        bad_sha_dir.join("windows-x86_64/SHA256SUMS"),
+        format!("{}  {win_file}\n", "0".repeat(64)),
+    )
+    .unwrap();
+    assert!(
+        run_cli([
+            "xtask",
+            "prepare-release",
+            "--tag",
+            "v0.2.0",
+            "--pub-date",
+            "2026-11-28T00:00:00Z",
+            "--base-url",
+            "https://github.com/Buktal/pamu/releases/download/v0.2.0",
+            "--artifacts-dir",
+            &bad_sha_dir.to_string_lossy(),
+            "--output-dir",
+            &root.join("prepared-bad-sha").to_string_lossy(),
+            "--notes-output",
+            &notes_path.to_string_lossy(),
+            "--repo",
+            &git_repo.to_string_lossy(),
+            "--cliff-config",
+            &cliff_conf.to_string_lossy(),
+            "--pubkey",
+            &pubkey_wrapped,
+        ])
+        .unwrap_err()
+        .contains("SHA-256 mismatch")
+    );
+
+    // Tampered artifact with updated SHA256SUMS still fails Ed25519 signature verification.
+    let bad_sig_dir = root.join("artifacts-bad-sig");
+    let bad_sig_seeded = seed_four_platform_test_vectors(&bad_sig_dir, "0.2.0");
+    let (linux_file, _) = &bad_sig_seeded["linux-x86_64"];
+    let tampered_hash = write_fixture(&bad_sig_dir.join("linux-x86_64").join(linux_file), b"Test");
+    fs::write(
+        bad_sig_dir.join("linux-x86_64/SHA256SUMS"),
+        format!("{tampered_hash}  {linux_file}\n"),
+    )
+    .unwrap();
+    assert!(
+        run_cli([
+            "xtask",
+            "prepare-release",
+            "--tag",
+            "v0.2.0",
+            "--pub-date",
+            "2026-11-28T00:00:00Z",
+            "--base-url",
+            "https://github.com/Buktal/pamu/releases/download/v0.2.0",
+            "--artifacts-dir",
+            &bad_sig_dir.to_string_lossy(),
+            "--output-dir",
+            &root.join("prepared-bad-sig").to_string_lossy(),
+            "--notes-output",
+            &notes_path.to_string_lossy(),
+            "--repo",
+            &git_repo.to_string_lossy(),
+            "--cliff-config",
+            &cliff_conf.to_string_lossy(),
+            "--pubkey",
+            &pubkey_wrapped,
+        ])
+        .unwrap_err()
+        .contains("Invalid minisign signature")
+    );
 }

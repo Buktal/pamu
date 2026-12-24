@@ -8,7 +8,7 @@
 
 - [ ] `mise run check:all` 全绿（格式检查、设计令牌、结构规则、契约同步、Claude 桥构建、TS 类型与单测、Clippy `-D warnings` 与全部 Rust 测试）。
 - [ ] [.github/workflows/desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 通过（覆盖空白安装、中文空格路径、覆盖升级、当前数据库启动、高版本与损坏库保护、以及 Windows 勾选删除数据时保留 `worktrees\`）。每次启动请使用独立日志或清空旧活跃日志，勿拿旧的 `ready` 记录判定本次成功。
-- [ ] 若已启用商业 OS 代码签名：Windows `Get-AuthenticodeSignature` 返回 `Valid`，macOS 通过 [doctor-macos-release.sh](../../scripts/packaging/doctor-macos-release.sh)。
+- [ ] 若已启用商业 OS 代码签名：Windows `Get-AuthenticodeSignature` 返回 `Valid`，macOS 通过 [doctor-macos-release.sh](../../scripts/release/doctor-macos-release.sh)。
 
 ## 2. 实机回归矩阵（R01–R13）
 

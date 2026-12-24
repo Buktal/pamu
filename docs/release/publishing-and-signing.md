@@ -40,10 +40,10 @@ Pamu 使用 `tauri-plugin-updater` 强制校验更新包签名。公钥提交至
 
 开关仅接受未设置、`""`、`"0"`（关闭，仅产 Ed25519 更新签名包）或 `"1"`（开启并强制校验）；`"true"` / `"yes"` 等其他值会直接报错中止。
 
-| 开关                       | 开启所需凭据（任选一套完整方案）                                                                                                                                                                                                                                                                                                                              | 构建后校验                                                                                                 |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `PAMU_ENABLE_WINDOWS_SIGN` | **A（PFX）**：`WINDOWS_CERTIFICATE`（base64 `.pfx`）+ `WINDOWS_CERTIFICATE_PASSWORD`<br>**B（本机指纹）**：`WINDOWS_CERT_THUMBPRINT`<br>**C（Azure Trusted Signing）**：`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`、`AZURE_TRUSTED_SIGNING_ENDPOINT`、`AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`、`AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME` | `Get-AuthenticodeSignature` 验证 `pamu.exe` 与 `*-setup.exe` 为 `Valid`                                    |
-| `PAMU_ENABLE_MAC_SIGN`     | **证书**：`APPLE_CERTIFICATE`（base64 `.p12`）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`<br>**公证（二选一）**：ASC API（`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`）或 Apple ID（`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`）                                                                                                  | [doctor-macos-release.sh](../../scripts/packaging/doctor-macos-release.sh) 验证签名、Gatekeeper 与公证票据 |
+| 开关                       | 开启所需凭据（任选一套完整方案）                                                                                                                                                                                                                                                                                                                              | 构建后校验                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `PAMU_ENABLE_WINDOWS_SIGN` | **A（PFX）**：`WINDOWS_CERTIFICATE`（base64 `.pfx`）+ `WINDOWS_CERTIFICATE_PASSWORD`<br>**B（本机指纹）**：`WINDOWS_CERT_THUMBPRINT`<br>**C（Azure Trusted Signing）**：`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`、`AZURE_TRUSTED_SIGNING_ENDPOINT`、`AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`、`AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME` | `Get-AuthenticodeSignature` 验证 `pamu.exe` 与 `*-setup.exe` 为 `Valid`                                  |
+| `PAMU_ENABLE_MAC_SIGN`     | **证书**：`APPLE_CERTIFICATE`（base64 `.p12`）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`<br>**公证（二选一）**：ASC API（`APPLE_API_KEY`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER`）或 Apple ID（`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`）                                                                                                  | [doctor-macos-release.sh](../../scripts/release/doctor-macos-release.sh) 验证签名、Gatekeeper 与公证票据 |
 
 ### 3.3 平台产物与 `latest.json` 映射
 
@@ -63,7 +63,7 @@ Ubuntu `.deb` 不支持应用内覆写更新；客户端检测到新版本后会
 cargo xtask check-release-signing --mode release --expected-version 0.1.0
 
 # macOS 维护机验收已签名与公证的产物
-PAMU_ENABLE_MAC_SIGN=1 bash scripts/packaging/doctor-macos-release.sh /path/to/Pamu.app /path/to/Pamu_0.1.0_aarch64.dmg
+PAMU_ENABLE_MAC_SIGN=1 bash scripts/release/doctor-macos-release.sh arm64 /path/to/Pamu.app /path/to/Pamu_0.1.0_aarch64.dmg
 
 # 指向自定义 HTTPS 镜像验证更新链路（拒绝明文 HTTP）
 PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu

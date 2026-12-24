@@ -42,19 +42,6 @@
       "depNameTemplate": "PowerShell/PSScriptAnalyzer",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v?(?<version>.*)$"
-    },
-    {
-      "customType": "regex",
-      "description": "Track pinned artifact-signing-cli version in Windows release script.",
-      "managerFilePatterns": [
-        "/^scripts/release/build-windows-release\\.ps1$/"
-      ],
-      "matchStrings": [
-        "\\$signingCliVersion\\s*=\\s*'(?<currentValue>[0-9.]+)'"
-      ],
-      "depNameTemplate": "Levminer/artifact-signing-cli",
-      "datasourceTemplate": "github-releases",
-      "extractVersionTemplate": "^v?(?<version>.*)$"
     }
   ],
   "packageRules": [

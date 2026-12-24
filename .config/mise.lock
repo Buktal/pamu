@@ -324,6 +324,30 @@ url = "https://github.com/Boshen/cargo-shear/releases/download/v1.14.1/cargo-she
 url_api = "https://api.github.com/repos/Boshen/cargo-shear/releases/assets/742156865"
 provenance = "github-attestations"
 
+[[tools."github:Levminer/artifact-signing-cli"]]
+version = "0.12.0"
+backend = "github:Levminer/artifact-signing-cli"
+specifiers = ["0.12.0"]
+unsupported_platforms = [
+    "linux-x64",
+    "linux-x64-baseline",
+    "linux-x64-musl",
+    "linux-x64-musl-baseline",
+    "macos-arm64",
+]
+
+[tools."github:Levminer/artifact-signing-cli"."platforms.windows-x64"]
+checksum = "sha256:dd6fa95a0367cbd32ea520037c3df72d1ed8f523a5b07883b0c2a4034e918a53"
+checksum_source = "mise-versions"
+url = "https://github.com/Levminer/artifact-signing-cli/releases/download/0.12.0/artifact-signing-cli.exe"
+url_api = "https://api.github.com/repos/Levminer/artifact-signing-cli/releases/assets/654531900"
+
+[tools."github:Levminer/artifact-signing-cli"."platforms.windows-x64-baseline"]
+checksum = "sha256:dd6fa95a0367cbd32ea520037c3df72d1ed8f523a5b07883b0c2a4034e918a53"
+checksum_source = "mise-versions"
+url = "https://github.com/Levminer/artifact-signing-cli/releases/download/0.12.0/artifact-signing-cli.exe"
+url_api = "https://api.github.com/repos/Levminer/artifact-signing-cli/releases/assets/654531900"
+
 [[tools.gitleaks]]
 version = "8.30.1"
 backend = "aqua:gitleaks/gitleaks"
