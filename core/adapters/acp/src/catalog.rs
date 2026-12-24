@@ -369,8 +369,8 @@ pub async fn probe_acp_catalog(
         options.total_timeout,
         &launch.runtime.secret_values,
     );
-    let fail_label = format!("{} 模型目录查询失败", options.error_label);
-    let timeout_label = format!("{} 模型目录查询超时", options.error_label);
+    let fail_label = format!("{} model catalog lookup failed", options.error_label);
+    let timeout_label = format!("{} model catalog lookup timed out", options.error_label);
 
     client
         .run(&fail_label, &timeout_label, async |cx| {

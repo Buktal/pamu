@@ -379,7 +379,7 @@ async fn launch_local_v2_server(
 
     drop(listener);
     let mut child = ManagedChild::spawn(command)
-        .map_err(|error| ProbeError::message(format!("无法启动 OpenCode：{error}")))?;
+        .map_err(|error| ProbeError::message(format!("Failed to start OpenCode: {error}")))?;
     let stderr_capture = child
         .take_stderr()
         .map(StderrCapture::spawn)
@@ -396,8 +396,8 @@ async fn launch_local_v2_server(
         {
             let snippet = stderr_capture.redacted_snippet(&extra_secrets).await;
             let detail = match snippet {
-                Some(text) => format!("OpenCode 服务启动失败（{status}）：{text}"),
-                None => format!("OpenCode 服务启动失败（{status}）"),
+                Some(text) => format!("OpenCode server failed to start ({status}): {text}"),
+                None => format!("OpenCode server failed to start ({status})"),
             };
             return Err(ProbeError::message(detail));
         }
@@ -431,8 +431,8 @@ async fn startup_timeout_error(
 ) -> ProbeError {
     let snippet = stderr_capture.redacted_snippet(extra_secrets).await;
     let detail = match snippet {
-        Some(text) => format!("OpenCode 服务启动超时：{text}"),
-        None => "OpenCode 服务启动超时".into(),
+        Some(text) => format!("OpenCode server startup timed out: {text}"),
+        None => "OpenCode server startup timed out".into(),
     };
     ProbeError::message(detail)
 }

@@ -34,9 +34,15 @@ pub fn spawn_piped(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = ManagedChild::spawn(command)?;
-    let stdin = child.take_stdin().ok_or("Provider 缺少 stdin")?;
-    let stdout = child.take_stdout().ok_or("Provider 缺少 stdout")?;
-    let stderr = child.take_stderr().ok_or("Provider 缺少 stderr")?;
+    let stdin = child
+        .take_stdin()
+        .ok_or("Provider process is missing stdin")?;
+    let stdout = child
+        .take_stdout()
+        .ok_or("Provider process is missing stdout")?;
+    let stderr = child
+        .take_stderr()
+        .ok_or("Provider process is missing stderr")?;
     let stderr_capture = StderrCapture::spawn(stderr);
     Ok((child, stdin, stdout, stderr_capture))
 }
@@ -61,7 +67,7 @@ const STDERR_SETTLE_TIMEOUT: Duration = Duration::from_millis(100);
 pub enum BoundedLineError {
     #[error("{0}")]
     Io(#[source] io::Error),
-    #[error("单行输出超过 {limit_bytes} 字节上限")]
+    #[error("Output line exceeded {limit_bytes}-byte limit")]
     LineTooLong { limit_bytes: usize },
 }
 
@@ -310,7 +316,7 @@ impl StderrCapture {
     ) -> String {
         let base = base_message.into();
         match self.redacted_snippet(extra_secrets).await {
-            Some(snippet) => format!("{base}（stderr：{snippet}）"),
+            Some(snippet) => format!("{base} (stderr: {snippet})"),
             None => base,
         }
     }
@@ -400,9 +406,9 @@ impl JsonProcess {
         match timeout(Duration::from_secs(5), self.stdin.write_all(&bytes)).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) => Err(self
-                .format_error(format!("无法写入 Provider 进程：{error}"))
+                .format_error(format!("Failed to write to provider process: {error}"))
                 .await),
-            Err(_) => Err("Provider 进程读取命令超时".to_string()),
+            Err(_) => Err("Timed out writing command to provider process".to_string()),
         }
     }
 
@@ -415,15 +421,17 @@ impl JsonProcess {
             Ok(Some(line)) => line,
             Ok(None) => return Ok(None),
             Err(BoundedLineError::LineTooLong { limit_bytes }) => {
-                return Err(format!("Provider 单行输出超过 {limit_bytes} 字节上限"));
+                return Err(format!(
+                    "Provider output line exceeded {limit_bytes}-byte limit"
+                ));
             }
             Err(BoundedLineError::Io(error)) => {
-                return Err(format!("无法读取 Provider 进程：{error}"));
+                return Err(format!("Failed to read from provider process: {error}"));
             }
         };
         serde_json::from_str(&line)
             .map(Some)
-            .map_err(|error| format!("Provider 事件格式错误：{error}"))
+            .map_err(|error| format!("Malformed provider event: {error}"))
     }
 
     /// Reads and deserializes one bounded stdout JSON frame, attaching redacted stderr on failure.

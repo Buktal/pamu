@@ -120,14 +120,14 @@ pub(crate) fn parse_model_ref(
     let trimmed = model_id.trim();
     let Some((provider_id, id)) = trimmed.split_once('/') else {
         return Err(format!(
-            "OpenCode 模型标识必须采用 provider/model 格式：{trimmed}"
+            "OpenCode model ID must use provider/model format: {trimmed}"
         ));
     };
     let provider_id = provider_id.trim();
     let id = id.trim();
     if provider_id.is_empty() || id.is_empty() {
         return Err(format!(
-            "OpenCode 模型标识必须采用 provider/model 格式：{trimmed}"
+            "OpenCode model ID must use provider/model format: {trimmed}"
         ));
     }
     let mut obj = json!({

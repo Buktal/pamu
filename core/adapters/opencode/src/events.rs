@@ -82,7 +82,7 @@ pub(crate) fn parse_tool_success(data: &Value, kind: ToolKind) -> Option<ToolCal
         ToolCallStatus::Completed
     };
     let error = if failed_command {
-        exit_code.map(|code| format!("命令退出码 {code}"))
+        exit_code.map(|code| format!("Command exited with code {code}"))
     } else {
         None
     };
@@ -118,7 +118,7 @@ pub(crate) fn parse_tool_failed(data: &Value) -> Option<ToolCallCompletion> {
         .or_else(|| data["error"].as_str())
         .map(str::trim)
         .filter(|text| !text.is_empty())
-        .unwrap_or("工具执行失败")
+        .unwrap_or("Tool execution failed")
         .to_string();
     let exit_code = data["metadata"]["exit"]
         .as_i64()
@@ -244,7 +244,7 @@ pub(crate) fn parse_execution_failure(data: &Value) -> (String, ProviderFailure)
         .or_else(|| error["body"].as_str());
 
     let summary = readable_provider_error(raw_message, http_status, response_body)
-        .unwrap_or_else(|| "OpenCode 未能完成本轮".into());
+        .unwrap_or_else(|| "OpenCode failed to complete this turn".into());
     let normalized_code = normalize_opencode_error_code(raw_code, http_status);
     let detail = response_body
         .map(str::trim)
@@ -296,7 +296,7 @@ fn readable_provider_error(
             None => title,
         });
     }
-    http_status.map(|status| format!("OpenCode 模型提供方请求失败（HTTP {status}）"))
+    http_status.map(|status| format!("OpenCode model provider request failed (HTTP {status})"))
 }
 
 /// Extracts a concise `<title>...</title>` string from an HTML upstream error body.

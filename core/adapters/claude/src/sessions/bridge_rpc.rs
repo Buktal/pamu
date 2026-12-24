@@ -61,7 +61,9 @@ pub(super) async fn query_bridge_list_sessions(
     let rows = parsed
         .get("sessions")
         .and_then(Value::as_array)
-        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 会话列表返回格式无效".into()))?;
+        .ok_or_else(|| {
+            NativeSessionOpError::Protocol("Invalid Claude session list response format".into())
+        })?;
 
     let mut results = Vec::with_capacity(rows.len());
     for row in rows {
@@ -113,9 +115,11 @@ pub(super) async fn query_bridge_read_history(
         "dir": workspace.map(|p| p.to_string_lossy().into_owned()),
     });
     let parsed = run_bridge_json_command(command, &payload, &launch.runtime.secret_values).await?;
-    let history = parsed
-        .get("history")
-        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 历史读取缺少结果对象".into()))?;
+    let history = parsed.get("history").ok_or_else(|| {
+        NativeSessionOpError::Protocol(
+            "Claude history read response is missing result object".into(),
+        )
+    })?;
     let turns = history
         .get("turns")
         .and_then(Value::as_array)
@@ -171,7 +175,10 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         let _ = child.kill_tree().await;
         return Err(NativeSessionOpError::Io(
             stderr
-                .format_error(format!("写入 Claude 桥接请求失败：{err}"), secret_values)
+                .format_error(
+                    format!("Failed to write Claude bridge request: {err}"),
+                    secret_values,
+                )
                 .await,
         ));
     }
@@ -181,13 +188,13 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         {
             let mut capped = stdout.take((MAX_NDJSON_LINE_BYTES as u64) + 1);
             capped.read_to_end(&mut raw_stdout).await.map_err(|err| {
-                NativeSessionOpError::Io(format!("读取 Claude 桥接输出失败：{err}"))
+                NativeSessionOpError::Io(format!("Failed to read Claude bridge output: {err}"))
             })?;
         }
         // Close stdout read end before waiting or failing so an oversized writer never deadlocks on pipe backpressure.
         if raw_stdout.len() > MAX_NDJSON_LINE_BYTES {
             return Err(NativeSessionOpError::Protocol(format!(
-                "Claude 桥接响应超过 {MAX_NDJSON_LINE_BYTES} 字节上限"
+                "Claude bridge response exceeded {MAX_NDJSON_LINE_BYTES}-byte limit"
             )));
         }
         let _ = child.wait().await;
@@ -234,17 +241,18 @@ async fn parse_bridge_json_output(
     else {
         return Err(NativeSessionOpError::Protocol(
             stderr
-                .format_error("Claude 桥接未返回有效结果", secret_values)
+                .format_error("Claude bridge did not return a valid result", secret_values)
                 .await,
         ));
     };
-    let parsed: Value = serde_json::from_str(last_line)
-        .map_err(|_| NativeSessionOpError::Protocol("Claude 桥接响应 JSON 无效".into()))?;
+    let parsed: Value = serde_json::from_str(last_line).map_err(|_| {
+        NativeSessionOpError::Protocol("Invalid JSON in Claude bridge response".into())
+    })?;
     if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
         let raw_message = parsed
             .get("error")
             .and_then(Value::as_str)
-            .unwrap_or("Claude 桥接操作失败");
+            .unwrap_or("Claude bridge operation failed");
         let message = redact_secrets_with_values(raw_message, secret_values);
         return match parsed.get("kind").and_then(Value::as_str) {
             Some("not_found") => Err(NativeSessionOpError::NotFound(message)),
@@ -266,7 +274,7 @@ async fn run_bridge_json_command(
         command,
         Some(payload),
         CLAUDE_BRIDGE_SESSION_TIMEOUT,
-        "Claude 原生会话查询超时",
+        "Claude native session query timed out",
         secret_values,
     )
     .await

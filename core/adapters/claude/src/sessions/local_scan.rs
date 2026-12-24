@@ -516,8 +516,9 @@ pub(super) fn parse_local_claude_jsonl_history(
     native_session: &str,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let header_permission = detect_local_permission_mode(path);
-    let (reader, mut truncated) = sessions::open_bounded_jsonl_tail(path)
-        .map_err(|err| NativeSessionOpError::Io(format!("读取 Claude 会话文件失败：{err}")))?;
+    let (reader, mut truncated) = sessions::open_bounded_jsonl_tail(path).map_err(|err| {
+        NativeSessionOpError::Io(format!("Failed to read Claude session file: {err}"))
+    })?;
 
     let mut title: Option<String> = None;
     let mut workspace_path: Option<String> = None;

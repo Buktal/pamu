@@ -28,8 +28,8 @@ fn resolve_host_context(
         HostCommandError::host_with_message(
             CommandFailureCode::HostCommandFailed,
             stage::PROVIDER,
-            "获取用户数据目录失败",
-            format!("无法解析用户数据目录：{err}"),
+            "Failed to resolve user data directory",
+            format!("Could not resolve user data directory: {err}"),
         )
     })?;
     let settings = host
@@ -135,7 +135,7 @@ pub async fn shell_marketplace_refresh_agent(
             HostCommandError::host_with_message(
                 CommandFailureCode::MarketplaceAgentNotFound,
                 stage::PROVIDER,
-                "刷新智能体状态失败",
+                "Failed to refresh agent status",
                 msg,
             )
         })
@@ -156,7 +156,7 @@ pub async fn shell_marketplace_get_command_guidance(
             HostCommandError::host_with_message(
                 CommandFailureCode::MarketplaceAgentNotFound,
                 stage::PROVIDER,
-                "获取官方命令引导失败",
+                "Failed to load official command guidance",
                 msg,
             )
         })
@@ -177,8 +177,8 @@ pub async fn shell_acp_authenticate_instance(
         return Err(HostCommandError::host_with_message(
             CommandFailureCode::AcpAuthMethodUnsupported,
             stage::PROVIDER,
-            "ACP 认证参数无效",
-            "实例 ID 与认证方法 ID 均不能为空",
+            "Invalid ACP authentication parameters",
+            "Instance ID and authentication method ID cannot be empty",
         ));
     }
     let services = host.require_services()?;
@@ -209,16 +209,16 @@ pub async fn shell_acp_prepare_terminal_auth(
         HostCommandError::host_with_message(
             CommandFailureCode::ProviderInstanceNotFound,
             stage::PROVIDER,
-            "找不到目标 ACP 实例",
-            format!("找不到 Provider 实例：{trimmed_id}"),
+            "Target ACP instance not found",
+            format!("Provider instance not found: {trimmed_id}"),
         )
     })?;
     if instance.provider_kind != ProviderKind::Acp {
         return Err(HostCommandError::host_with_message(
             CommandFailureCode::AcpAuthMethodUnsupported,
             stage::PROVIDER,
-            "仅通用 ACP 实例支持此终端认证接口",
-            format!("实例 {trimmed_id} 不是通用 ACP 实例"),
+            "Terminal authentication is only supported for generic ACP instances",
+            format!("Instance {trimmed_id} is not a generic ACP instance"),
         ));
     }
 
@@ -239,7 +239,7 @@ pub async fn shell_acp_prepare_terminal_auth(
             return Err(HostCommandError::host_with_message(
                 CommandFailureCode::ProviderAuthFailed,
                 stage::PROVIDER,
-                "ACP CLI 当前不可用",
+                "ACP CLI is currently unavailable",
                 reason,
             ));
         }
@@ -252,8 +252,10 @@ pub async fn shell_acp_prepare_terminal_auth(
             HostCommandError::host_with_message(
                 CommandFailureCode::AcpAuthMethodUnsupported,
                 stage::PROVIDER,
-                "找不到对应的 ACP 终端认证方式",
-                format!("实例 {trimmed_id} 未声明终端认证方式：{trimmed_method}"),
+                "ACP terminal authentication method not found",
+                format!(
+                    "Instance {trimmed_id} does not declare terminal auth method: {trimmed_method}"
+                ),
             )
         })?;
 
@@ -276,9 +278,9 @@ pub async fn shell_acp_prepare_terminal_auth(
         return Err(HostCommandError::host_with_message(
             CommandFailureCode::AcpAuthMethodUnsupported,
             stage::PROVIDER,
-            "ACP 终端认证命令包含非法字符",
+            "ACP terminal authentication command contains invalid characters",
             format!(
-                "实例 {trimmed_id} 的终端认证方式 {trimmed_method} 包含非法控制字符或危险 Shell 元字符"
+                "Terminal auth method {trimmed_method} on instance {trimmed_id} contains invalid control or shell metacharacters"
             ),
         ));
     }

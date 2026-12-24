@@ -1482,7 +1482,7 @@ async fn opencode_resume_sync_failures_disconnect_instead_of_silently_continuing
         .unwrap()
         .unwrap();
     assert!(
-        matches!(ev_a, ProviderEvent::Disconnected { ref reason } if reason.contains("恢复 OpenCode 会话权限配置失败")),
+        matches!(ev_a, ProviderEvent::Disconnected { ref reason } if reason.contains("Failed to restore OpenCode session permissions")),
         "expected permission sync failure disconnect, got: {ev_a:?}"
     );
     task_a.abort();
@@ -1513,7 +1513,7 @@ async fn opencode_resume_sync_failures_disconnect_instead_of_silently_continuing
         .unwrap()
         .unwrap();
     assert!(
-        matches!(ev_b, ProviderEvent::Disconnected { ref reason } if reason.contains("恢复 OpenCode 会话模型配置失败")),
+        matches!(ev_b, ProviderEvent::Disconnected { ref reason } if reason.contains("Failed to restore OpenCode session model")),
         "expected model sync failure disconnect, got: {ev_b:?}"
     );
     task_b.abort();
@@ -1848,13 +1848,13 @@ async fn opencode_auto_permission_reply_failures_propagate_disconnect() {
             PermissionMode::FullAccess,
             "edit",
             vec!["src/main.rs".to_string()],
-            "自动放行 OpenCode 权限请求失败",
+            "Failed to auto-allow OpenCode permission request",
         ),
         (
             PermissionMode::ReadOnly,
             "shell",
             vec!["rm -rf tmp".to_string()],
-            "自动拒绝 OpenCode 权限请求失败",
+            "Failed to auto-reject OpenCode permission request",
         ),
     ] {
         let (url, _st, task) = spawn_mock_v2_server(MockV2Config {
@@ -2014,7 +2014,7 @@ async fn opencode_corrupt_sse_skipped_and_idle_eof_backoff_circuit_breaker() {
         "expected exponential backoff total delay >= 3.2s, elapsed: {elapsed:?}"
     );
     assert!(
-        reason.contains("断路"),
+        reason.contains("circuit breaker"),
         "expected circuit breaker disconnect reason, got: {reason}"
     );
     task_eof.abort();

@@ -225,7 +225,9 @@ impl AcpConversation {
             .session
             .as_ref()
             .map(|s| s.session_id().to_string())
-            .ok_or_else(|| "ACP 会话未打开，无法重置默认配置".to_string())?;
+            .ok_or_else(|| {
+                "ACP session is not open; cannot reset default configuration".to_string()
+            })?;
         let built = build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities);
         let reopened = restore(
             &self.cx,
@@ -235,10 +237,10 @@ impl AcpConversation {
             built.servers,
         )
         .await
-        .map_err(|err| format!("ACP 重建会话恢复默认配置失败：{err}"))?;
+        .map_err(|err| format!("Failed to reopen ACP session to restore defaults: {err}"))?;
         self.apply_opened_session(reopened, false)
             .await
-            .map_err(|err| format!("ACP 应用重建会话配置失败：{err}"))?;
+            .map_err(|err| format!("Failed to apply reopened ACP session configuration: {err}"))?;
         let _ = emit_acp_notices(&self.events, built.notices).await;
         self.sync_acp_session_mode().await?;
         if requested_model.is_some() {
@@ -278,8 +280,12 @@ impl AcpConversation {
                 self.applied_acp_mode = Some(target_mode);
                 Ok(())
             }
-            Ok(Err(error)) => Err(format!("ACP 切换权限模式（{target_mode}）被拒绝：{error}")),
-            Err(_) => Err(format!("ACP 切换权限模式（{target_mode}）超时")),
+            Ok(Err(error)) => Err(format!(
+                "ACP rejected permission mode switch ({target_mode}): {error}"
+            )),
+            Err(_) => Err(format!(
+                "ACP permission mode switch ({target_mode}) timed out"
+            )),
         }
     }
 
@@ -288,7 +294,7 @@ impl AcpConversation {
         &mut self,
         requested: Option<&str>,
     ) -> Result<ConfigSyncOutcome, String> {
-        self.sync_config_option(true, "模型", requested).await
+        self.sync_config_option(true, "model", requested).await
     }
 
     /// Applies a reasoning-effort override or restores the recorded session default when `requested` is `None`.
@@ -296,7 +302,8 @@ impl AcpConversation {
         &mut self,
         requested: Option<&str>,
     ) -> Result<ConfigSyncOutcome, String> {
-        self.sync_config_option(false, "思考等级", requested).await
+        self.sync_config_option(false, "reasoning effort", requested)
+            .await
     }
 
     /// Applies one ACP select config option (`model` or `thought_level`) or restores its default.
@@ -339,7 +346,9 @@ impl AcpConversation {
         }
         let Some(config_id) = config_id else {
             if requested.is_some() {
-                return Err(format!("当前 ACP 会话不支持将{label}切换为 {target_val}"));
+                return Err(format!(
+                    "Current ACP session does not support switching {label} to {target_val}"
+                ));
             }
             return Ok(if overridden {
                 ConfigSyncOutcome::NeedsReopenReset
@@ -544,7 +553,7 @@ async fn send_config_option_switch(
     allow_reopen_fallback: bool,
 ) -> Result<Option<Vec<SessionConfigOption>>, String> {
     let Some(session_id) = session_id else {
-        return Err(format!("ACP 会话未打开，无法切换{label}"));
+        return Err(format!("ACP session is not open; cannot switch {label}"));
     };
     let req = SetSessionConfigOptionRequest::new(
         session_id,
@@ -554,9 +563,9 @@ async fn send_config_option_switch(
     match timeout(ACP_CONFIG_SWITCH_TIMEOUT, cx.send_request(req).block_task()).await {
         Ok(Ok(resp)) => Ok(Some(resp.config_options)),
         Ok(Err(error)) if !allow_reopen_fallback => {
-            Err(format!("ACP 切换{label}（{value}）被拒绝：{error}"))
+            Err(format!("ACP rejected {label} switch ({value}): {error}"))
         }
-        Err(_) if !allow_reopen_fallback => Err(format!("ACP 切换{label}（{value}）超时")),
+        Err(_) if !allow_reopen_fallback => Err(format!("ACP {label} switch ({value}) timed out")),
         _ => Ok(None),
     }
 }

@@ -39,17 +39,17 @@ pub(crate) fn decode_permission(
     if id.is_empty() {
         return None;
     }
-    let action = data["action"].as_str().unwrap_or("工具调用");
+    let action = data["action"].as_str().unwrap_or("Tool call");
     let resources = extract_resources(data);
     let detail = resources.join("\n");
-    let mut options = vec![session::option("once", "允许一次", None)];
+    let mut options = vec![session::option("once", "Allow once", None)];
     if data["save"]
         .as_array()
         .is_some_and(|items| !items.is_empty())
     {
-        options.push(session::option("always", "本会话允许", None));
+        options.push(session::option("always", "Allow for session", None));
     }
-    options.push(session::option("reject", "拒绝", None));
+    options.push(session::option("reject", "Reject", None));
 
     let interaction = Interaction::Approval {
         title: action.into(),

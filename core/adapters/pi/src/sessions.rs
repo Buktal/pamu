@@ -143,13 +143,13 @@ pub(crate) async fn run_read_native_session_history(
     let trimmed = native_session.trim().to_string();
     if trimmed.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "缺少有效的 Pi 原生会话文件路径".into(),
+            "Missing a valid Pi native session file path".into(),
         ));
     }
     let path = PathBuf::from(&trimmed);
     if !path.is_file() {
         return Err(NativeSessionOpError::NotFound(format!(
-            "Pi 原生会话文件不存在：{trimmed}"
+            "Pi native session file does not exist: {trimmed}"
         )));
     }
     let deadline = Instant::now() + PI_HISTORY_READ_TIMEOUT;
@@ -158,8 +158,12 @@ pub(crate) async fn run_read_native_session_history(
         tokio::task::spawn_blocking(move || parse_pi_tree_jsonl_history(&path, &trimmed, deadline)),
     )
     .await
-    .map_err(|_| NativeSessionOpError::Timeout("读取 Pi 原生会话历史超时".into()))?
-    .map_err(|err| NativeSessionOpError::Io(format!("读取 Pi 会话历史任务失败：{err}")))?
+    .map_err(|_| {
+        NativeSessionOpError::Timeout("Reading Pi native session history timed out".into())
+    })?
+    .map_err(|err| {
+        NativeSessionOpError::Io(format!("Failed to read Pi session history task: {err}"))
+    })?
 }
 
 /// Recursively gathers `.jsonl` files under `dir` up to `PI_SESSION_WALK_MAX_DEPTH`, skipping auxiliary directories.
@@ -403,8 +407,9 @@ pub(crate) fn read_pi_tree_records(
     path: &Path,
     deadline: Instant,
 ) -> Result<ParsedPiTreeFile, NativeSessionOpError> {
-    let file = File::open(path)
-        .map_err(|err| NativeSessionOpError::Io(format!("读取 Pi 会话文件失败：{err}")))?;
+    let file = File::open(path).map_err(|err| {
+        NativeSessionOpError::Io(format!("Failed to read Pi session file: {err}"))
+    })?;
     let exceeds_file_bytes = file
         .metadata()
         .map(|meta| meta.len() > MAX_PI_HISTORY_FILE_BYTES)
@@ -426,7 +431,7 @@ pub(crate) fn read_pi_tree_records(
     {
         if Instant::now() >= deadline {
             return Err(NativeSessionOpError::Timeout(
-                "读取 Pi 原生会话历史超时".into(),
+                "Reading Pi native session history timed out".into(),
             ));
         }
         if line_idx == MAX_PI_HISTORY_LINES {

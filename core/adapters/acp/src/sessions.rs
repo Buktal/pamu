@@ -94,7 +94,7 @@ pub(crate) async fn run_list_native_sessions(
     );
 
     client
-        .run_session_op("ACP 原生会话列表扫描超时", async |cx| {
+        .run_session_op("ACP native session list scan timed out", async |cx| {
             let initialize = timeout(HANDSHAKE, async {
                 cx.send_request(build_initialize_request())
                     .block_task()
@@ -149,7 +149,7 @@ pub(crate) async fn run_read_native_session_history(
     let session_id = native_session.trim().to_string();
     if session_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "缺少有效的 ACP 原生会话标识".into(),
+            "Missing a valid ACP native session ID".into(),
         ));
     }
 
@@ -169,7 +169,7 @@ pub(crate) async fn run_read_native_session_history(
     );
 
     client
-        .run_session_op("ACP 原生会话历史读取超时", async |cx| {
+        .run_session_op("ACP native session history read timed out", async |cx| {
             let initialize = timeout(HANDSHAKE, async {
                 cx.send_request(build_initialize_request())
                     .block_task()

@@ -215,7 +215,7 @@ pub fn resolve_acp_entry(path: &Path) -> Option<PathBuf> {
 /// Resolves a custom command string that may be either a file path or a bare command name in `PATH`.
 pub(crate) fn resolve_local_command_path(raw: &str) -> Result<PathBuf, CliProbeError> {
     let cleaned = process::sanitize_configured_path(Some(Path::new(raw)))
-        .ok_or_else(|| "请填写有效的本地 ACP 可执行命令路径".to_string())?;
+        .ok_or_else(|| "Enter a valid local ACP executable path".to_string())?;
     let looks_like_path = cleaned.is_absolute()
         || cleaned.components().count() > 1
         || raw.contains('/')
@@ -223,13 +223,13 @@ pub(crate) fn resolve_local_command_path(raw: &str) -> Result<PathBuf, CliProbeE
     if looks_like_path {
         return resolve_acp_entry(&cleaned).ok_or_else(|| CliProbeError {
             kind: ProviderUnavailableKind::ExecutableNotFound,
-            message: format!("找不到可执行的 ACP 命令：{}", cleaned.display()),
+            message: format!("ACP executable not found: {}", cleaned.display()),
         });
     }
     let fallbacks: Vec<PathBuf> = platform_paths::local_bin_dir().into_iter().collect();
     let name = cleaned
         .to_str()
-        .ok_or_else(|| "ACP 命令名称无法用 UTF-8 表示".to_string())?;
+        .ok_or_else(|| "ACP command name is not valid UTF-8".to_string())?;
     process::resolve_executable_with_fallbacks(name, None, &fallbacks, resolve_acp_entry)
         .map_err(CliProbeError::from)
 }
@@ -317,7 +317,10 @@ impl AcpFlavor for GenericLocalFlavor {
                             .filter(|s| !s.is_empty())
                             .map(str::to_string)
                     })
-                    .ok_or_else(|| "请为通用 ACP 实例配置本地可执行命令".to_string())?;
+                    .ok_or_else(|| {
+                        "Configure a local executable command for this generic ACP instance"
+                            .to_string()
+                    })?;
                 let executable = resolve_local_command_path(&cmd)?;
                 Ok(ResolvedAcpCommand {
                     executable,
@@ -336,7 +339,10 @@ impl AcpFlavor for GenericLocalFlavor {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
-                    .ok_or_else(|| "请为通用 ACP 实例配置本地可执行命令".to_string())?;
+                    .ok_or_else(|| {
+                        "Configure a local executable command for this generic ACP instance"
+                            .to_string()
+                    })?;
                 let executable = resolve_local_command_path(&cmd)?;
                 Ok(ResolvedAcpCommand {
                     executable,
@@ -389,7 +395,7 @@ fn resolve_registry_acp_command(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| CliProbeError::other("ACP Registry 实例缺少 agentId 配置"))?;
+        .ok_or_else(|| CliProbeError::other("ACP Registry instance is missing agentId"))?;
 
     let explicit_cmd = cfg
         .command_path
@@ -429,7 +435,7 @@ fn resolve_registry_acp_command(
             .ok_or_else(|| CliProbeError {
                 kind: ProviderUnavailableKind::NotOnPath,
                 message: format!(
-                    "未在本机环境检测到 ACP 智能体 {agent_id} 的 CLI，请前往「智能体市场」安装或检查 PATH"
+                    "ACP agent {agent_id} CLI was not found on this machine; install it from Agent Marketplace or check PATH"
                 ),
             })?
     };
@@ -644,11 +650,13 @@ pub fn derive_acp_auth_status(
     }
     if has_interactive_login {
         ProviderAuthStatus::Unknown {
-            detail: Some("CLI 已就绪，请确认已完成登录或配置对应凭据".into()),
+            detail: Some("CLI is ready; confirm sign-in or configure credentials".into()),
         }
     } else {
         ProviderAuthStatus::Unauthenticated {
-            detail: Some("CLI 已就绪，请配置所需环境变量凭据".into()),
+            detail: Some(
+                "CLI is ready; configure the required environment variable credentials".into(),
+            ),
         }
     }
 }
@@ -663,8 +671,8 @@ pub(crate) async fn probe_via_initialize(
     let client = AcpEphemeralClient::new(resolved, None, HANDSHAKE, secret_values);
     let response = client
         .run(
-            "ACP 握手探测失败",
-            "ACP 握手探测超时",
+            "ACP initialize probe failed",
+            "ACP initialize probe timed out",
             async |cx| {
                 cx.send_request(build_initialize_request())
                     .block_task()
@@ -706,7 +714,7 @@ pub(crate) async fn authenticate_via_acp(
     let trimmed = method_id.trim();
     if trimmed.is_empty() {
         return Err(ProviderError::UnsupportedAuthMethod(
-            "认证方法 ID 不能为空".into(),
+            "Authentication method ID cannot be empty".into(),
         ));
     }
     let target_method = trimmed.to_string();
@@ -714,8 +722,8 @@ pub(crate) async fn authenticate_via_acp(
 
     client
         .run(
-            "ACP 协议认证失败",
-            "ACP 协议认证超时",
+            "ACP authentication failed",
+            "ACP authentication timed out",
             async |cx| {
                 let init = cx
                     .send_request(build_initialize_request())

@@ -661,7 +661,7 @@ mod sessions {
             "oversized stdout took {elapsed:?}, expected < 2s"
         );
         assert!(
-            matches!(err, NativeSessionOpError::Protocol(ref msg) if msg.contains("字节上限")),
+            matches!(err, NativeSessionOpError::Protocol(ref msg) if msg.contains("-byte limit")),
             "expected Protocol size-limit error, got {err:?}"
         );
 

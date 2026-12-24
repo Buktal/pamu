@@ -409,7 +409,7 @@ fn resolve_model_slug_checked_guards_unrefreshed_multi_slash_ids() {
     let err = resolve_model_slug_checked("corp/proxy/google/gemini-2.5-pro", &reported, false)
         .unwrap_err();
     assert!(
-        err.contains("多斜杠模型"),
+        err.contains("multi-slash model"),
         "expected unrefreshed multi-slash rejection, got: {err}"
     );
 

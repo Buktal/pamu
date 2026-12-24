@@ -1337,7 +1337,7 @@ async fn pi_model_catalog_refresh_failure_emits_notice_and_rejects_ambiguous_mul
     assert_eq!(turn.status, TurnStatus::Failed);
     let err = turn.error.as_deref().unwrap_or("");
     assert!(
-        err.contains("多斜杠模型"),
+        err.contains("multi-slash model"),
         "expected explicit unrefreshed multi-slash refusal, got: {err}"
     );
 
@@ -1443,7 +1443,10 @@ async fn pi_turn2_catalog_failure_refuses_unlisted_multi_slash_even_after_prior_
     .await;
     assert_eq!(t2.status, TurnStatus::Failed);
     assert!(
-        t2.error.as_deref().unwrap_or("").contains("多斜杠模型"),
+        t2.error
+            .as_deref()
+            .unwrap_or("")
+            .contains("multi-slash model"),
         "expected unrefreshed multi-slash refusal on Turn 2, got: {:?}",
         t2.error
     );

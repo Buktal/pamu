@@ -121,7 +121,7 @@ pub(crate) async fn run_read_native_session_history(
     let trimmed = native_session.trim().to_string();
     if trimmed.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "缺少有效的 Claude 原生会话标识".into(),
+            "Missing a valid Claude native session ID".into(),
         ));
     }
 
@@ -142,7 +142,7 @@ pub(crate) async fn run_read_native_session_history(
 
     let Some(path) = local_file else {
         return Err(NativeSessionOpError::NotFound(format!(
-            "未找到 Claude 原生会话：{trimmed}"
+            "Claude native session not found: {trimmed}"
         )));
     };
     local_scan::parse_local_claude_jsonl_history(&path, &trimmed)

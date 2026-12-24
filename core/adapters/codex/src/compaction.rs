@@ -15,7 +15,8 @@ impl Session {
     /// Starts native context compaction via `thread/compact/start` on the bound Codex thread.
     pub(super) async fn compact(&mut self, turn_id: Uuid) -> Result<(), String> {
         if self.turn.is_some() {
-            let message = "Codex 已有正在执行的轮次，无法并发压缩上下文".to_string();
+            let message =
+                "Codex already has an active turn; cannot compact context concurrently".to_string();
             let failure = build_provider_failure(None, None, message.clone(), None);
             let _ = self
                 .emit(ProviderEvent::CompactionFailed {

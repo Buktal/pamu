@@ -132,7 +132,7 @@ impl Session {
                 },
                 frame = self.peer.next_frame() => match frame {
                     Ok(Some(frame)) => self.receive(frame).await?,
-                    Ok(None) => return Err(self.peer.format_error("Codex 进程已退出").await),
+                    Ok(None) => return Err(self.peer.format_error("Codex process exited").await),
                     Err(error) => return Err(self.peer.format_error(&error).await),
                 },
             }
@@ -142,7 +142,7 @@ impl Session {
     /// Starts one turn on the bound Codex thread, refreshing session approvals when permission mode changes.
     async fn start(&mut self, turn_id: Uuid, input: TurnInput) -> Result<(), String> {
         if self.turn.is_some() {
-            return Err("Codex 已有正在执行的轮次".into());
+            return Err("Codex already has an active turn".into());
         }
         let requested_model = input
             .model_id
@@ -432,7 +432,7 @@ impl Session {
                 if matches && let Some(turn) = self.turn.as_mut() {
                     turn.last_failure = Some(events::parse_codex_failure(
                         &params["error"],
-                        "Codex 执行失败",
+                        "Codex execution failed",
                     ));
                 }
                 Ok(())
@@ -510,11 +510,14 @@ impl Session {
             _ => {
                 let fallback_failure = self.turn.as_mut().and_then(|t| t.last_failure.take());
                 let failure = if !turn["error"].is_null() {
-                    events::parse_codex_failure(&turn["error"], "Codex 未能完成本轮")
+                    events::parse_codex_failure(
+                        &turn["error"],
+                        "Codex failed to complete this turn",
+                    )
                 } else if let Some(captured) = fallback_failure {
                     captured
                 } else {
-                    build_provider_failure(None, None, "Codex 未能完成本轮", None)
+                    build_provider_failure(None, None, "Codex failed to complete this turn", None)
                 };
                 let summary = failure.summary.clone();
                 if let Some((turn_id, should_fail)) = self

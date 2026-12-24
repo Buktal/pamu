@@ -614,11 +614,10 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
         || contains_status_code(&lower, "403")
         || lower.contains("unauthorized")
         || lower.contains("unauthenticated")
+        || lower.contains("not logged in")
         || lower.contains("invalid api key")
         || lower.contains("invalid_api_key")
         || lower.contains("authentication")
-        || trimmed.contains("未登录")
-        || trimmed.contains("认证失败")
     {
         return (FailureCategory::Auth, false);
     }
@@ -628,8 +627,6 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
         || lower.contains("too many requests")
         || lower.contains("quota")
         || lower.contains("overloaded")
-        || trimmed.contains("限流")
-        || trimmed.contains("配额")
     {
         return (FailureCategory::RateLimit, true);
     }
@@ -642,17 +639,17 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
         || lower.contains("tls")
         || lower.contains("econnreset")
         || lower.contains("enotfound")
-        || trimmed.contains("网络")
-        || trimmed.contains("超时")
     {
         return (FailureCategory::Network, true);
     }
     if lower.contains("exited")
         || lower.contains("spawn")
         || lower.contains("broken pipe")
-        || trimmed.contains("进程已退出")
-        || trimmed.contains("连接已断开")
-        || trimmed.contains("连接已关闭")
+        || lower.contains("connection closed")
+        || lower.contains("connection lost")
+        || lower.contains("connection interrupted")
+        || lower.contains("session closed")
+        || lower.contains("disconnected")
     {
         return (FailureCategory::Process, true);
     }

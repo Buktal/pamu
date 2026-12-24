@@ -26,7 +26,7 @@ pub(crate) async fn run_fork_native_session(
     let source_id = request.source_native_session.trim().to_string();
     if source_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "源线程缺少有效的 Codex 原生会话标识".into(),
+            "Source thread is missing a valid Codex native session ID".into(),
         ));
     }
 
@@ -51,7 +51,7 @@ pub(crate) async fn run_fork_native_session(
         Err(CodexRpcError::Handshake(msg)) => Err(classify_codex_rpc_error(msg)),
         Err(CodexRpcError::Inner(err)) => Err(err),
         Err(CodexRpcError::TimedOut) => Err(NativeSessionOpError::Timeout(
-            "Codex 原生会话分叉超时".into(),
+            "Codex native session fork timed out".into(),
         )),
     }
 }
@@ -89,11 +89,13 @@ async fn execute_codex_fork_rpc(
         .map_err(classify_codex_rpc_error)?;
 
     let new_thread_id = extract_forked_thread_id(&response).ok_or_else(|| {
-        NativeSessionOpError::Protocol("Codex `thread/fork` 未返回有效的新线程标识".into())
+        NativeSessionOpError::Protocol(
+            "Codex `thread/fork` did not return a valid new thread ID".into(),
+        )
     })?;
     if new_thread_id == source_id {
         return Err(NativeSessionOpError::Protocol(
-            "Codex `thread/fork` 返回了与源会话相同的标识".into(),
+            "Codex `thread/fork` returned the same session ID as the source".into(),
         ));
     }
 
@@ -133,7 +135,7 @@ async fn resolve_last_turn_id(
     };
     if ordinal == 0 {
         return Err(NativeSessionOpError::NotFound(
-            "Codex 分叉轮次序号必须大于等于 1".into(),
+            "Codex fork turn ordinal must be at least 1".into(),
         ));
     }
 
@@ -152,7 +154,9 @@ async fn resolve_last_turn_id(
         .or_else(|| thread_doc.get("turns"))
         .and_then(Value::as_array)
         .ok_or_else(|| {
-            NativeSessionOpError::NotFound("无法从 Codex 源会话读取历史轮次列表".into())
+            NativeSessionOpError::NotFound(
+                "Could not read historical turn list from Codex source session".into(),
+            )
         })?;
     let index = (ordinal - 1) as usize;
     let turn_id = turns
@@ -163,7 +167,7 @@ async fn resolve_last_turn_id(
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
             NativeSessionOpError::NotFound(format!(
-                "Codex 源会话中未找到第 {ordinal} 轮对应的原生轮次标识"
+                "Native turn ID for turn {ordinal} was not found in Codex source session"
             ))
         })?;
     Ok(Some(turn_id.to_string()))
@@ -192,7 +196,7 @@ pub(crate) fn classify_codex_rpc_error(message: String) -> NativeSessionOpError 
         NativeSessionOpError::Unsupported
     } else if lower.contains("not found") || lower.contains("unknown thread") {
         NativeSessionOpError::NotFound(message)
-    } else if lower.contains("超时") || lower.contains("timed out") {
+    } else if lower.contains("timeout") || lower.contains("timed out") {
         NativeSessionOpError::Timeout(message)
     } else {
         NativeSessionOpError::Protocol(message)

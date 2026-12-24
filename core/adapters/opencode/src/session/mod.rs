@@ -97,7 +97,8 @@ impl SseReconnectPolicy {
             self.consecutive_short_eofs = self.consecutive_short_eofs.saturating_add(1);
             if self.consecutive_short_eofs >= self.max_consecutive_short_eofs {
                 return Err(
-                    "OpenCode 事件流连续短时断开，已触发重连断路保护，请检查服务状态后重试".into(),
+                    "OpenCode event stream disconnected repeatedly; reconnect circuit breaker tripped. Check server status and retry."
+                        .into(),
                 );
             }
             let shift = self.consecutive_short_eofs.saturating_sub(1).min(16);
@@ -205,7 +206,7 @@ pub(crate) async fn open(
     let directory = context
         .workspace
         .to_str()
-        .ok_or("工作目录无法用 UTF-8 表示")?
+        .ok_or("Workspace path is not valid UTF-8")?
         .to_string();
     let stream = api.events().await?;
     let stream_opened_at = Instant::now();
@@ -227,11 +228,11 @@ pub(crate) async fn open(
             Some(json!({ "permissions": permissions })),
         )
         .await
-        .map_err(|err| format!("恢复 OpenCode 会话权限配置失败：{err}"))?;
+        .map_err(|err| format!("Failed to restore OpenCode session permissions: {err}"))?;
         if let Some(ref model_ref) = initial_model_ref {
             apply_session_model(&api, id, model_ref)
                 .await
-                .map_err(|err| format!("恢复 OpenCode 会话模型配置失败：{err}"))?;
+                .map_err(|err| format!("Failed to restore OpenCode session model: {err}"))?;
         }
         existing
     } else {
@@ -248,13 +249,13 @@ pub(crate) async fn open(
 
     let id = response["id"]
         .as_str()
-        .ok_or("OpenCode 未返回原生会话 ID")?;
+        .ok_or("OpenCode did not return a native session ID")?;
     if context
         .native_session
         .as_deref()
         .is_some_and(|expected| expected != id)
     {
-        return Err("OpenCode 返回了未绑定的会话".into());
+        return Err("OpenCode returned an unbound session".into());
     }
 
     let remote_mcp_lease =
@@ -309,7 +310,12 @@ impl Session {
                         }
                         IdleReconnectOutcome::Shutdown => return Ok(()),
                     },
-                    None => return Err("OpenCode 事件流断开。可从已保存会话继续。".into()),
+                    None => {
+                        return Err(
+                            "OpenCode event stream disconnected. You can continue from the saved session."
+                                .into(),
+                        );
+                    }
                 },
             }
         }
@@ -377,7 +383,7 @@ impl Session {
     /// Starts one turn, hot-switching permission rules and model selection when changed, then sends prompt or command.
     async fn start(&mut self, turn_id: Uuid, input: TurnInput) -> Result<(), String> {
         if self.turn.is_some() {
-            return Err("OpenCode 已有正在执行的轮次".into());
+            return Err("OpenCode already has an active turn".into());
         }
         self.emit(ProviderEvent::SessionBound {
             turn_id,
@@ -466,7 +472,9 @@ impl Session {
     /// Triggers native OpenCode 2.x context compaction via `POST /api/session/{id}/compact`.
     async fn compact(&mut self, turn_id: Uuid) -> Result<(), String> {
         if self.turn.is_some() {
-            let message = "OpenCode 已有正在执行的轮次，无法并发压缩上下文".to_string();
+            let message =
+                "OpenCode already has an active turn; cannot compact context concurrently"
+                    .to_string();
             let failure = build_provider_failure(None, None, message.clone(), None);
             let _ = self
                 .emit(ProviderEvent::CompactionFailed {

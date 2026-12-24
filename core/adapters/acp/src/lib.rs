@@ -230,25 +230,25 @@ async fn run(
     };
     let (base_reason, include_stderr) = match event {
         RunEvent::Exited(status) => match status {
-            Ok(status) => (format!("ACP 进程已退出：{status}"), true),
-            Err(error) => (format!("ACP 进程状态未知：{error}"), true),
+            Ok(status) => (format!("ACP process exited: {status}"), true),
+            Err(error) => (format!("ACP process status unknown: {error}"), true),
         },
         RunEvent::Protocol(outcome) => {
             let pipe_eof = dead.load(Ordering::Acquire);
             match timeout(Duration::from_secs(4), child.wait()).await {
                 Ok(status) if pipe_eof => match status {
-                    Ok(status) => (format!("ACP 进程已退出：{status}"), true),
-                    Err(error) => (format!("ACP 进程状态未知：{error}"), true),
+                    Ok(status) => (format!("ACP process exited: {status}"), true),
+                    Err(error) => (format!("ACP process status unknown: {error}"), true),
                 },
                 Ok(_) => match outcome {
-                    Ok(()) => ("ACP 会话已关闭".to_string(), false),
-                    Err(error) => (format!("ACP 连接中断：{error}"), true),
+                    Ok(()) => ("ACP session closed".to_string(), false),
+                    Err(error) => (format!("ACP connection lost: {error}"), true),
                 },
                 Err(_) => {
                     let _ = child.kill_tree().await;
                     match outcome {
-                        Ok(()) => ("ACP 会话已关闭".to_string(), false),
-                        Err(error) => (format!("ACP 连接中断：{error}"), true),
+                        Ok(()) => ("ACP session closed".to_string(), false),
+                        Err(error) => (format!("ACP connection lost: {error}"), true),
                     }
                 }
             }

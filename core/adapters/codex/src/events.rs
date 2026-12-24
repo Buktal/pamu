@@ -189,7 +189,7 @@ pub(super) fn parse_completed_tool(item: &Value) -> Option<ToolCallCompletion> {
                     .flatten(),
                 exit_code: None,
                 error: (status == ToolCallStatus::Failed)
-                    .then(|| error_msg.unwrap_or_else(|| "文件修改失败".into())),
+                    .then(|| error_msg.unwrap_or_else(|| "File change failed".into())),
             }
         }
         "mcpToolCall" => parse_completed_result_tool(
@@ -197,7 +197,7 @@ pub(super) fn parse_completed_tool(item: &Value) -> Option<ToolCallCompletion> {
             raw_status,
             error_msg,
             format_json_payload(&item["result"]),
-            Some("MCP 工具调用失败"),
+            Some("MCP tool call failed"),
         ),
         "webSearch" => ToolCallCompletion {
             call_id,
@@ -239,7 +239,9 @@ fn parse_completed_command_tool(
         status = ToolCallStatus::Failed;
     }
     let error = (status == ToolCallStatus::Failed)
-        .then(|| error_msg.or_else(|| exit_code.map(|code| format!("命令退出码 {code}"))))
+        .then(|| {
+            error_msg.or_else(|| exit_code.map(|code| format!("Command exited with code {code}")))
+        })
         .flatten();
     ToolCallCompletion {
         call_id,

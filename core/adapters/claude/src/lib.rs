@@ -215,7 +215,7 @@ async fn run_catalog_probe(
         command,
         None,
         Duration::from_secs(15),
-        "Claude 模型目录查询超时",
+        "Claude model catalog lookup timed out",
         &launch.runtime.secret_values,
     )
     .await
@@ -223,7 +223,9 @@ async fn run_catalog_probe(
     let mut catalog = match parsed.get("catalog") {
         Some(catalog_value) if !catalog_value.is_null() => {
             serde_json::from_value::<ProviderCatalog>(catalog_value.clone()).map_err(|_| {
-                ProviderError::Protocol("Claude 目录查询返回了无法解析的目录结构".into())
+                ProviderError::Protocol(
+                    "Claude catalog probe returned an unparseable catalog payload".into(),
+                )
             })?
         }
         _ => ProviderCatalog::default(),
@@ -265,7 +267,7 @@ pub(crate) async fn resolve_node_runtime() -> Result<(PathBuf, String), CliProbe
     let version = process::read_version(process::command(&node), "Node.js").await?;
     if !is_supported_node_version(&version) {
         return Err(CliProbeError::other(format!(
-            "Claude SDK 需要 Node.js 18.14 或更新的版本，当前为 {version}"
+            "Claude SDK requires Node.js 18.14 or newer (found {version})"
         )));
     }
     Ok((node, version))
@@ -274,9 +276,9 @@ pub(crate) async fn resolve_node_runtime() -> Result<(PathBuf, String), CliProbe
 /// Verifies the bundled Claude SDK bridge file exists and can be opened for reading.
 pub(crate) fn check_bridge_file(bridge: &Path) -> Result<(), String> {
     if !bridge.is_file() {
-        return Err("缺少 Claude SDK 桥接文件".into());
+        return Err("Claude SDK bridge file is missing".into());
     }
-    File::open(bridge).map_err(|_| "无法读取 Claude SDK 桥接文件".to_string())?;
+    File::open(bridge).map_err(|_| "Could not read Claude SDK bridge file".to_string())?;
     Ok(())
 }
 
@@ -347,17 +349,17 @@ async fn run_bridge(
                     match translator.translate(raw_frame) {
                         Ok(Some(event)) => {
                             if events.send(event).await.is_err() {
-                                break "会话已关闭".into();
+                                break "Session closed".into();
                             }
                         }
                         Ok(None) => {}
                         Err(error) => break error,
                     }
                 }
-                Ok(None) => break bridge.format_error("Claude SDK 桥接进程已退出").await,
+                Ok(None) => break bridge.format_error("Claude SDK bridge process exited").await,
                 Err(error) => break bridge.format_error(error).await,
             },
-            () = sleep_until(deadline), if closing => break "Claude SDK 桥接进程关闭超时".into(),
+            () = sleep_until(deadline), if closing => break "Claude SDK bridge shutdown timed out".into(),
         }
     };
     bridge.close().await;

@@ -46,7 +46,7 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
     match missing {
         ProviderStatus::Unavailable { kind, reason, .. } => {
             assert_eq!(kind, ProviderUnavailableKind::NotOnPath);
-            assert!(reason.contains("智能体市场"));
+            assert!(reason.contains("Agent Marketplace"));
         }
         other => panic!("expected NotOnPath Unavailable, got {other:?}"),
     }

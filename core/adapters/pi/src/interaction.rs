@@ -17,15 +17,15 @@ pub(super) fn is_interactive(event: &Value) -> bool {
 
 /// Decodes an interactive Pi `extension_ui_request` into a Pamu `Approval` or `Question`.
 pub(super) fn decode(event: &Value) -> Interaction {
-    let title = event["title"].as_str().unwrap_or("Pi 需要你的回答");
+    let title = event["title"].as_str().unwrap_or("Pi needs your input");
     let detail = event["message"].as_str().unwrap_or_default();
     if event["method"] == "confirm" {
         return Interaction::Approval {
             title: title.into(),
             detail: detail.into(),
             options: vec![
-                session::option("allow", "允许", None),
-                session::option("deny", "拒绝", None),
+                session::option("allow", "Allow", None),
+                session::option("deny", "Deny", None),
             ],
         };
     }

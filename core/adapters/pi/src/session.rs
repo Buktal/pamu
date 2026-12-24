@@ -57,7 +57,7 @@ pub(crate) async fn run(
             };
             let result = session.run(input).await;
             session.channel.close().await;
-            result.err().unwrap_or_else(|| "Pi 会话已关闭".into())
+            result.err().unwrap_or_else(|| "Pi session closed".into())
         }
         Err(reason) => {
             channel.close().await;
@@ -85,26 +85,26 @@ async fn initialize_session(
         channel,
         json!({ "type": "get_state" }),
         CONTROL_RPC_TIMEOUT,
-        "Pi 会话初始化超时",
+        "Pi session initialization timed out",
     )
     .await?;
 
     let file = state["sessionFile"]
         .as_str()
         .map(str::to_string)
-        .ok_or_else(|| "Pi 未返回原生会话文件".to_string())?;
+        .ok_or_else(|| "Pi did not return a native session file".to_string())?;
     let path = context.workspace.join(file);
     let path = dunce::canonicalize(&path).unwrap_or(path);
     let native_session = if let Some(expected) = context.native_session.as_ref() {
         let saved = PathBuf::from(expected);
         if dunce::canonicalize(&saved).unwrap_or(saved) != path {
-            return Err("Pi 返回了未绑定的会话文件".into());
+            return Err("Pi returned an unbound session file".into());
         }
         expected.clone()
     } else {
         path.into_os_string()
             .into_string()
-            .map_err(|_| "Pi 会话文件路径无法用 UTF-8 表示".to_string())?
+            .map_err(|_| "Pi session file path is not valid UTF-8".to_string())?
     };
 
     let baseline_model = state.get("model").and_then(|m| {
@@ -163,7 +163,7 @@ impl Session {
                 },
                 event = self.channel.next_frame() => match event {
                     Ok(Some(event)) => self.receive(event).await?,
-                    Ok(None) => return Err(self.channel.format_error("Pi 进程已退出").await),
+                    Ok(None) => return Err(self.channel.format_error("Pi process exited").await),
                     Err(error) => return Err(self.channel.format_error(&error).await),
                 },
             }
@@ -173,7 +173,7 @@ impl Session {
     /// Applies hot model/thinking switches and dispatches a `prompt` or `compact` RPC turn.
     async fn start(&mut self, turn_id: Uuid, input: TurnInput) -> Result<(), String> {
         if self.turn.is_some() {
-            return Err("Pi 已有正在执行的轮次".into());
+            return Err("Pi already has an active turn".into());
         }
         self.emit(ProviderEvent::SessionBound {
             turn_id,
@@ -222,7 +222,8 @@ impl Session {
         custom_instructions: Option<String>,
     ) -> Result<(), String> {
         if self.turn.is_some() {
-            let message = "Pi 已有正在执行的轮次，无法并发压缩上下文".to_string();
+            let message =
+                "Pi already has an active turn; cannot compact context concurrently".to_string();
             let failure = build_pi_failure(None, message.clone(), None);
             let _ = self
                 .emit(ProviderEvent::CompactionFailed {
@@ -295,7 +296,7 @@ impl Session {
                 };
                 let (provider, id) =
                     resolve_model_slug_checked(slug, &self.reported_models, live_catalog_fresh)?;
-                self.send_set_model(&provider, &id, "Pi 切换模型超时")
+                self.send_set_model(&provider, &id, "Pi model switch timed out")
                     .await?;
                 self.applied_model = Some(slug.to_string());
                 // Pi resets thinking level to the newly selected model's default on `set_model`.
@@ -303,7 +304,7 @@ impl Session {
             }
             None if self.applied_model.is_some() => {
                 if let Some((provider, id)) = self.baseline_model.clone() {
-                    self.send_set_model(&provider, &id, "Pi 恢复默认模型超时")
+                    self.send_set_model(&provider, &id, "Pi default model restore timed out")
                         .await?;
                 }
                 self.applied_model = None;
@@ -317,7 +318,7 @@ impl Session {
                 if is_valid_thinking_level(&level)
                     && self.applied_thinking.as_deref() != Some(level.as_str()) =>
             {
-                self.send_set_thinking(&level, "Pi 切换思考强度超时")
+                self.send_set_thinking(&level, "Pi thinking level switch timed out")
                     .await?;
                 self.applied_thinking = Some(level);
             }
@@ -328,7 +329,7 @@ impl Session {
                     self.baseline_thinking.as_deref(),
                     self.applied_thinking.as_deref(),
                 ) {
-                    self.send_set_thinking(&target, "Pi 恢复思考强度超时")
+                    self.send_set_thinking(&target, "Pi thinking level restore timed out")
                         .await?;
                     self.applied_thinking = self.baseline_thinking.clone();
                 }
@@ -374,7 +375,7 @@ impl Session {
             &mut self.channel,
             json!({ "type": "get_available_models" }),
             Duration::from_secs(5),
-            "Pi 模型目录刷新超时",
+            "Pi model catalog refresh timed out",
         )
         .await?;
         let (models, reported) = parse_available_models(&data, None, &self.custom_models);
@@ -457,44 +458,29 @@ impl Session {
                     turn.on_assistant_message_start();
                 }
             }
-            "message_update" => self.handle_message_update(&event).await?,
+            "message_update" => {
+                self.emit_turn_events(|t| t.handle_message_update(&event))
+                    .await?;
+            }
             "message_end" if event["message"]["role"] == "assistant" => {
-                self.handle_message_end(&event["message"]).await?;
+                self.emit_turn_events(|t| t.handle_message_end(&event["message"]))
+                    .await?;
             }
             "tool_execution_start" => {
-                let events = self
-                    .turn
-                    .as_mut()
-                    .map(|t| t.handle_tool_start(&event))
-                    .unwrap_or_default();
-                for ev in events {
-                    self.emit(ev).await?;
-                }
+                self.emit_turn_events(|t| t.handle_tool_start(&event))
+                    .await?;
             }
             "tool_execution_update" => {
-                let events = self
-                    .turn
-                    .as_mut()
-                    .map(|t| t.handle_tool_update(&event))
-                    .unwrap_or_default();
-                for ev in events {
-                    self.emit(ev).await?;
-                }
+                self.emit_turn_events(|t| t.handle_tool_update(&event))
+                    .await?;
             }
             "tool_execution_end" => {
-                let events = self
-                    .turn
-                    .as_mut()
-                    .map(|t| t.handle_tool_end(&event))
-                    .unwrap_or_default();
-                for ev in events {
-                    self.emit(ev).await?;
-                }
+                self.emit_turn_events(|t| t.handle_tool_end(&event)).await?;
             }
             "auto_retry_end" if event["success"] != true => {
                 let message = event["finalError"]
                     .as_str()
-                    .unwrap_or("Pi 自动重试失败")
+                    .unwrap_or("Pi auto-retry failed")
                     .to_string();
                 if let Some(turn) = self.turn.as_mut() {
                     turn.record_failure(message);
@@ -579,7 +565,7 @@ impl Session {
             } else {
                 self.emit(ProviderEvent::CompactionFailed {
                     turn_id,
-                    message: "Pi 自动压缩已取消".into(),
+                    message: "Pi auto-compaction cancelled".into(),
                 })
                 .await?;
             }
@@ -612,7 +598,7 @@ impl Session {
         } else {
             let msg = event["errorMessage"]
                 .as_str()
-                .unwrap_or("Pi 上下文压缩失败")
+                .unwrap_or("Pi context compaction failed")
                 .to_string();
             self.emit(ProviderEvent::CompactionFailed {
                 turn_id,
@@ -628,111 +614,14 @@ impl Session {
         Ok(())
     }
 
-    /// Translates `message_update` streaming text and thinking deltas/completions.
-    async fn handle_message_update(&mut self, event: &Value) -> Result<(), String> {
-        let delta = &event["assistantMessageEvent"];
-        let delta_type = delta["type"].as_str().unwrap_or_default();
-        let content_index = delta["contentIndex"].as_u64().unwrap_or(0);
-        match delta_type {
-            "text_delta" => {
-                if let Some(text) = delta["delta"].as_str() {
-                    self.push_text(&content_index.to_string(), text, true)
-                        .await?;
-                }
-            }
-            "thinking_delta" => {
-                if let Some(text) = delta["delta"].as_str() {
-                    let ev = self.turn.as_mut().and_then(|t| {
-                        let key = t.reasoning_key(content_index);
-                        t.push_reasoning(&key, text, true)
-                    });
-                    if let Some(ev) = ev {
-                        self.emit(ev).await?;
-                    }
-                }
-            }
-            "thinking_end" => {
-                let mut pending = Vec::with_capacity(2);
-                if let Some(turn) = self.turn.as_mut() {
-                    let key = turn.reasoning_key(content_index);
-                    if let Some(full) = delta["thinking"]
-                        .as_str()
-                        .or_else(|| delta["content"].as_str())
-                        .filter(|s| !s.is_empty())
-                        && let Some(ev) = turn.push_reasoning(&key, full, false)
-                    {
-                        pending.push(ev);
-                    }
-                    if let Some(ev) = turn.complete_reasoning(&key) {
-                        pending.push(ev);
-                    }
-                }
-                for ev in pending {
-                    self.emit(ev).await?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Reconciles assistant text, reasoning blocks, and `stopReason == "error"` on `message_end`.
-    async fn handle_message_end(&mut self, message: &Value) -> Result<(), String> {
-        if message["stopReason"] == "error" {
-            let summary = message["errorMessage"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Pi 模型请求失败")
-                .to_string();
-            if let Some(turn) = self.turn.as_mut() {
-                turn.record_failure(summary);
-            }
-        }
-        let Some(blocks) = message["content"].as_array() else {
-            return Ok(());
-        };
-        let mut pending = Vec::new();
-        if let Some(turn) = self.turn.as_mut() {
-            for (index, block) in blocks.iter().enumerate() {
-                match block["type"].as_str() {
-                    Some("thinking") => {
-                        let key = turn.reasoning_key(index as u64);
-                        let text = block["thinking"]
-                            .as_str()
-                            .or_else(|| block["text"].as_str())
-                            .unwrap_or("");
-                        if !text.is_empty()
-                            && let Some(ev) = turn.push_reasoning(&key, text, false)
-                        {
-                            pending.push(ev);
-                        }
-                        if let Some(ev) = turn.complete_reasoning(&key) {
-                            pending.push(ev);
-                        }
-                    }
-                    Some("text") => {
-                        let text = block["text"].as_str().unwrap_or("");
-                        if let Some(ev) = turn.driver.push_text(&index.to_string(), text, false) {
-                            pending.push(ev);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        for ev in pending {
+    /// Emits all `ProviderEvent`s produced by a per-turn state transition handler.
+    async fn emit_turn_events(
+        &mut self,
+        produce: impl FnOnce(&mut Turn) -> Vec<ProviderEvent>,
+    ) -> Result<(), String> {
+        let events = self.turn.as_mut().map(produce).unwrap_or_default();
+        for ev in events {
             self.emit(ev).await?;
-        }
-        if let Some(usage_report) = crate::events::parse_pi_message_usage(message)
-            && let Some(turn) = self.turn.as_mut()
-        {
-            turn.add_usage(usage_report);
-        }
-        if let Some(usage) = parse_pi_context_usage(&message["usage"]) {
-            let turn_id = self.turn.as_ref().map(|t| t.driver.id());
-            self.emit(ProviderEvent::ContextUsageUpdated { turn_id, usage })
-                .await?;
         }
         Ok(())
     }
@@ -755,18 +644,6 @@ impl Session {
         turn.driver.open_request(request.id, id.clone());
         self.emit(ProviderEvent::InteractionOpened { request })
             .await
-    }
-
-    /// Appends to or reconciles an assistant text block, emitting any resulting `TextDelta`.
-    async fn push_text(&mut self, key: &str, text: &str, delta: bool) -> Result<(), String> {
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.push_text(key, text, delta));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
     }
 
     /// Finishes the current turn according to the shared terminal-state rule, emitting accumulated
@@ -795,5 +672,8 @@ impl Session {
 
 /// Extracts a human-readable error message from a failed Pi RPC response frame.
 fn error_text(event: &Value) -> String {
-    event["error"].as_str().unwrap_or("Pi RPC 请求失败").into()
+    event["error"]
+        .as_str()
+        .unwrap_or("Pi RPC request failed")
+        .into()
 }

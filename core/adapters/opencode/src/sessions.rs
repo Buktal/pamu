@@ -58,9 +58,9 @@ pub(crate) async fn run_list_native_sessions(
         .await
         .map_err(map_http_error)?;
 
-    let list = unwrap_data_ref(&raw)
-        .as_array()
-        .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 会话列表响应格式无效".into()))?;
+    let list = unwrap_data_ref(&raw).as_array().ok_or_else(|| {
+        NativeSessionOpError::Protocol("Invalid OpenCode session list response format".into())
+    })?;
 
     let mut summaries = Vec::with_capacity(list.len());
     for entry in list {
@@ -103,7 +103,7 @@ pub(crate) async fn run_read_native_session_history(
     let session_id = native_session.trim().to_string();
     if session_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
-            "缺少有效的 OpenCode 原生会话标识".into(),
+            "Missing a valid OpenCode native session ID".into(),
         ));
     }
 
@@ -155,9 +155,9 @@ pub(crate) async fn run_read_native_session_history(
         )
         .await
         .map_err(map_http_error)?;
-    let list = unwrap_data_ref(&payload)
-        .as_array()
-        .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 消息列表响应格式无效".into()))?;
+    let list = unwrap_data_ref(&payload).as_array().ok_or_else(|| {
+        NativeSessionOpError::Protocol("Invalid OpenCode message list response format".into())
+    })?;
 
     let turns = normalize_opencode_messages(list);
     if title.is_none() {

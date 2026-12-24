@@ -1089,7 +1089,7 @@ async fn acp_rejects_oversized_line_and_captures_redacted_crash_stderr() {
     assert_eq!(oversized_turn.status, TurnStatus::Failed);
     let oversized_error = oversized_turn.error.unwrap_or_default();
     assert!(
-        oversized_error.contains("4194304") || oversized_error.contains("单行超过"),
+        oversized_error.contains("4194304") || oversized_error.contains("output line exceeded"),
         "expected 4 MiB single-line rejection error, got: {oversized_error}"
     );
 

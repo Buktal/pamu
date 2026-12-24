@@ -376,7 +376,7 @@ impl Session {
                 log::warn!(
                     "Failed to deliver OpenCode auto-allow permission reply ({request_id}): {err}"
                 );
-                format!("自动放行 OpenCode 权限请求失败：{err}")
+                format!("Failed to auto-allow OpenCode permission request: {err}")
             }),
             PermissionDecision::HardReject(reason) => interaction::reply_permission(
                 &self.api,
@@ -390,7 +390,7 @@ impl Session {
                 log::warn!(
                     "Failed to deliver OpenCode hard-reject permission reply ({request_id}): {err}"
                 );
-                format!("自动拒绝 OpenCode 权限请求失败：{err}")
+                format!("Failed to auto-reject OpenCode permission request: {err}")
             }),
             PermissionDecision::PromptUser => {
                 if let Some((interaction, pending)) =

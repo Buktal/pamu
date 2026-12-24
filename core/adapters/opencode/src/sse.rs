@@ -73,7 +73,9 @@ impl Sse {
                     line_non_cr_len += 1;
                 }
                 if event_bytes > MAX_SSE_EVENT_BYTES {
-                    return Err(BoundedSseStreamError("OpenCode 事件超过大小限制".into()));
+                    return Err(BoundedSseStreamError(
+                        "OpenCode SSE event exceeded size limit".into(),
+                    ));
                 }
             }
             Ok(chunk)
@@ -91,13 +93,15 @@ impl Sse {
             match self.stream.next().await {
                 None => return Ok(None),
                 Some(Err(sse_stream::Error::Body(err))) => return Err(err.to_string()),
-                Some(Err(err)) => return Err(format!("OpenCode SSE 流解析失败：{err}")),
+                Some(Err(err)) => {
+                    return Err(format!("Failed to parse OpenCode SSE stream: {err}"));
+                }
                 Some(Ok(frame)) => {
                     let Some(data) = frame.data.as_deref() else {
                         continue;
                     };
                     if data.len() > MAX_SSE_EVENT_BYTES {
-                        return Err("OpenCode 事件超过大小限制".into());
+                        return Err("OpenCode SSE event exceeded size limit".into());
                     }
                     match decode_sse_data(data, &self.secret_values) {
                         Ok(value) => return Ok(Some(value)),

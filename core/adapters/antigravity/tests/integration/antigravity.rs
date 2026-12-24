@@ -581,7 +581,7 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
         }
     }
     assert!(
-        failed_reason.as_deref().unwrap_or("").contains("超时"),
+        failed_reason.as_deref().unwrap_or("").contains("timed out"),
         "expected timeout failure, got {failed_reason:?}"
     );
 
@@ -694,7 +694,7 @@ async fn reports_invalid_antigravity_path_as_unavailable() {
     match status {
         ProviderStatus::Unavailable { kind, reason, .. } => {
             assert_eq!(kind, ProviderUnavailableKind::ExecutableNotFound);
-            assert!(reason.contains("找不到可执行的 agy"));
+            assert!(reason.contains("Executable not found for agy"));
         }
         other => panic!("expected Unavailable for invalid agy path, got {other:?}"),
     }

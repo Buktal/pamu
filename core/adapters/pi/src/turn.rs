@@ -7,14 +7,15 @@ use std::collections::HashMap;
 use serde_json::Value;
 use uuid::Uuid;
 
-use pamu_adapter_support::turn::{NativeOutcome, ToolCallStart, TurnDriver};
+use pamu_adapter_support::turn::{NativeOutcome, TurnDriver};
 use pamu_provider_api::{
     ProviderEvent, ProviderFailure, SubagentStatus, ToolCallStatus, ToolKind, TurnUsageReport,
 };
 
 use crate::events::{
     build_pi_failure, extract_content_text, extract_incremental_output, parse_completed_tool,
-    parse_pi_subagent_lifecycle, parse_started_tool,
+    parse_pi_context_usage, parse_pi_message_usage, parse_pi_subagent_lifecycle,
+    parse_started_tool,
 };
 
 /// Stateful tracker for one active Pi prompt or `/compact` turn.
@@ -88,31 +89,11 @@ impl Turn {
         (outcome, self.failure.take())
     }
 
-    /// Appends or reconciles reasoning text for an item without duplicating deltas on `message_end`.
-    pub(crate) fn push_reasoning(
-        &mut self,
-        key: &str,
-        text: &str,
-        delta: bool,
-    ) -> Option<ProviderEvent> {
-        self.driver.push_reasoning(key, text, delta)
-    }
-
-    /// Produces `ReasoningCompleted` once for a reasoning block that emitted content.
-    pub(crate) fn complete_reasoning(&mut self, key: &str) -> Option<ProviderEvent> {
-        self.driver.complete_reasoning(key)
-    }
-
-    /// Registers a started tool call once per ID and returns `ToolCallStarted` on first sight.
-    pub(crate) fn start_tool(&mut self, started: ToolCallStart) -> Option<ProviderEvent> {
-        self.driver.start_tool(started)
-    }
-
     /// Processes `tool_execution_start`, emitting `ToolCallStarted` and optional lightweight `SubagentLifecycle`.
     pub(crate) fn handle_tool_start(&mut self, event: &Value) -> Vec<ProviderEvent> {
         let mut out = Vec::with_capacity(2);
         if let Some(started) = parse_started_tool(event)
-            && let Some(ev) = self.start_tool(started)
+            && let Some(ev) = self.driver.start_tool(started)
         {
             out.push(ev);
         }
@@ -135,7 +116,7 @@ impl Turn {
         };
         let call_id = started.call_id.clone();
         let mut out = Vec::with_capacity(3);
-        if let Some(ev) = self.start_tool(started) {
+        if let Some(ev) = self.driver.start_tool(started) {
             out.push(ev);
         }
         let prev = self.tool_output_bytes.entry(call_id.clone()).or_insert(0);
@@ -165,7 +146,7 @@ impl Turn {
     pub(crate) fn handle_tool_end(&mut self, event: &Value) -> Vec<ProviderEvent> {
         let mut out = Vec::with_capacity(3);
         if let Some(started) = parse_started_tool(event)
-            && let Some(ev) = self.start_tool(started)
+            && let Some(ev) = self.driver.start_tool(started)
         {
             out.push(ev);
         }
@@ -201,6 +182,102 @@ impl Turn {
             parse_pi_subagent_lifecycle(self.driver.id(), event, sub_status, sub_summary, sub_error)
         {
             out.push(ev);
+        }
+        out
+    }
+
+    /// Translates `message_update` streaming text and thinking deltas/completions into events.
+    pub(crate) fn handle_message_update(&mut self, event: &Value) -> Vec<ProviderEvent> {
+        let delta = &event["assistantMessageEvent"];
+        let delta_type = delta["type"].as_str().unwrap_or_default();
+        let content_index = delta["contentIndex"].as_u64().unwrap_or(0);
+        let mut out = Vec::with_capacity(2);
+        match delta_type {
+            "text_delta" => {
+                if let Some(text) = delta["delta"].as_str()
+                    && let Some(ev) = self
+                        .driver
+                        .push_text(&content_index.to_string(), text, true)
+                {
+                    out.push(ev);
+                }
+            }
+            "thinking_delta" => {
+                if let Some(text) = delta["delta"].as_str() {
+                    let key = self.reasoning_key(content_index);
+                    if let Some(ev) = self.driver.push_reasoning(&key, text, true) {
+                        out.push(ev);
+                    }
+                }
+            }
+            "thinking_end" => {
+                let key = self.reasoning_key(content_index);
+                if let Some(full) = delta["thinking"]
+                    .as_str()
+                    .or_else(|| delta["content"].as_str())
+                    .filter(|s| !s.is_empty())
+                    && let Some(ev) = self.driver.push_reasoning(&key, full, false)
+                {
+                    out.push(ev);
+                }
+                if let Some(ev) = self.driver.complete_reasoning(&key) {
+                    out.push(ev);
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Reconciles assistant text, reasoning blocks, usage, and `stopReason == "error"` on `message_end`.
+    pub(crate) fn handle_message_end(&mut self, message: &Value) -> Vec<ProviderEvent> {
+        if message["stopReason"] == "error" {
+            let summary = message["errorMessage"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Pi model request failed")
+                .to_string();
+            self.record_failure(summary);
+        }
+        let Some(blocks) = message["content"].as_array() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (index, block) in blocks.iter().enumerate() {
+            match block["type"].as_str() {
+                Some("thinking") => {
+                    let key = self.reasoning_key(index as u64);
+                    let text = block["thinking"]
+                        .as_str()
+                        .or_else(|| block["text"].as_str())
+                        .unwrap_or("");
+                    if !text.is_empty()
+                        && let Some(ev) = self.driver.push_reasoning(&key, text, false)
+                    {
+                        out.push(ev);
+                    }
+                    if let Some(ev) = self.driver.complete_reasoning(&key) {
+                        out.push(ev);
+                    }
+                }
+                Some("text") => {
+                    let text = block["text"].as_str().unwrap_or("");
+                    if let Some(ev) = self.driver.push_text(&index.to_string(), text, false) {
+                        out.push(ev);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(usage_report) = parse_pi_message_usage(message) {
+            self.add_usage(usage_report);
+        }
+        if let Some(usage) = parse_pi_context_usage(&message["usage"]) {
+            out.push(ProviderEvent::ContextUsageUpdated {
+                turn_id: Some(self.driver.id()),
+                usage,
+            });
         }
         out
     }

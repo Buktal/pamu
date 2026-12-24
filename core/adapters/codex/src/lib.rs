@@ -218,12 +218,12 @@ impl Peer {
         self.next_request += 1;
         let id = self.next_request;
         let request = json!({ "id": id, "method": method, "params": params });
-        let timeout_message = format!("Codex 的 {method} 请求超时");
+        let timeout_message = format!("Codex {method} request timed out");
         self.channel
             .request_within(
                 &request,
                 deadline,
-                "Codex 进程已退出",
+                "Codex process exited",
                 &timeout_message,
                 |frame| {
                     if frame.get("method").is_none() && frame["id"].as_u64() == Some(id) {
@@ -279,7 +279,10 @@ fn reject_frame(id: &Value) -> Value {
 /// Extracts a JSON-RPC response `result` or returns its error message.
 pub(crate) fn unpack(frame: Value) -> Result<Value, String> {
     if let Some(error) = frame.get("error") {
-        return Err(error["message"].as_str().unwrap_or("Codex 请求失败").into());
+        return Err(error["message"]
+            .as_str()
+            .unwrap_or("Codex request failed")
+            .into());
     }
     Ok(frame.get("result").cloned().unwrap_or(Value::Null))
 }
@@ -313,7 +316,9 @@ async fn run(
             }
             let result = session.run(input).await;
             session.peer.close().await;
-            result.err().unwrap_or_else(|| "Codex 会话已关闭".into())
+            result
+                .err()
+                .unwrap_or_else(|| "Codex session closed".into())
         }
         Err(error) => {
             peer.close().await;
@@ -344,12 +349,12 @@ async fn open(peer: &mut Peer, context: SessionContext) -> Result<String, String
     };
     let native_session = result["thread"]["id"]
         .as_str()
-        .ok_or("Codex 未返回原生线程 ID")?;
+        .ok_or("Codex did not return a native thread ID")?;
     if context
         .native_session
         .is_some_and(|id| native_session != id)
     {
-        return Err("Codex 返回了未绑定的线程".into());
+        return Err("Codex returned an unbound thread".into());
     }
     Ok(native_session.into())
 }

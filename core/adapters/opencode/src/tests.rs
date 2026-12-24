@@ -449,7 +449,10 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
         Duration::from_millis(2_000)
     );
     let err = policy.on_idle_eof(Duration::from_millis(100)).unwrap_err();
-    assert!(err.contains("断路"), "expected circuit breaker msg: {err}");
+    assert!(
+        err.contains("circuit breaker"),
+        "expected circuit breaker msg: {err}"
+    );
 
     // Healthy long connection resets consecutive short EOF streak back to initial delay.
     assert_eq!(

@@ -549,8 +549,8 @@ fn finalize_tool(
         let error = if status == ToolCallStatus::Failed {
             raw_error
                 .or_else(|| combined_text.clone())
-                .or_else(|| exit_code.map(|c| format!("命令退出码 {c}")))
-                .or_else(|| Some("命令执行失败".into()))
+                .or_else(|| exit_code.map(|c| format!("Command exited with code {c}")))
+                .or_else(|| Some("Command execution failed".into()))
         } else {
             None
         };
@@ -558,7 +558,7 @@ fn finalize_tool(
     } else if status == ToolCallStatus::Failed {
         let error = raw_error
             .or(combined_text)
-            .or_else(|| Some("工具调用失败".into()));
+            .or_else(|| Some("Tool call failed".into()));
         (None, None, error)
     } else {
         let result = combined_text.or_else(|| raw_output.and_then(format_json_payload));

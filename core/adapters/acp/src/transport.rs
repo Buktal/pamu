@@ -52,7 +52,7 @@ pub(crate) fn bridge_with_eof_flag(
                     log::warn!("ACP stdout single-line exceeded {limit_bytes} bytes");
                     let err = io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("ACP 输出单行超过 {limit_bytes} 字节上限"),
+                        format!("ACP output line exceeded {limit_bytes}-byte limit"),
                     );
                     let _ = incoming_tx.send(Err(err)).await;
                     break false;

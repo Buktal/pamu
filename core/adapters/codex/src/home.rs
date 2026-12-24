@@ -177,7 +177,7 @@ pub(crate) fn prepare_codex_home(spec: &ProviderLaunchSpec) -> ResolvedCodexHome
             resolved.warnings.push(ProviderDiagnosticItem {
                 code: "codex_shadow_home".into(),
                 severity: ProviderDiagnosticSeverity::Warning,
-                summary: "无法创建 Codex Shadow Home 目录".into(),
+                summary: "Could not create Codex shadow home directory".into(),
                 detail: Some(format!("{} ({err})", shadow.display())),
             });
             return resolved;
@@ -203,7 +203,7 @@ pub(crate) fn prepare_codex_home(spec: &ProviderLaunchSpec) -> ResolvedCodexHome
                         resolved.warnings.push(ProviderDiagnosticItem {
                             code: "codex_shadow_link".into(),
                             severity: ProviderDiagnosticSeverity::Warning,
-                            summary: format!("无法链接 Codex 共享目录：{subdir}"),
+                            summary: format!("Could not link Codex shared directory: {subdir}"),
                             detail: Some(err),
                         });
                     }

@@ -158,9 +158,9 @@ pub(crate) fn parse_completed_tool(
         if !text.trim().is_empty() {
             Some(text.trim().to_string())
         } else if let Some(code) = exit_code {
-            Some(format!("命令退出码 {code}"))
+            Some(format!("Command exited with code {code}"))
         } else {
-            Some("工具执行失败".into())
+            Some("Tool execution failed".into())
         }
     } else {
         None

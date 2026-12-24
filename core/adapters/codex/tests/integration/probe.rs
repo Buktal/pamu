@@ -49,7 +49,7 @@ async fn reports_invalid_custom_path_as_unavailable() {
     match status {
         ProviderStatus::Unavailable { kind, reason, .. } => {
             assert_eq!(kind, ProviderUnavailableKind::ExecutableNotFound);
-            assert!(reason.contains("找不到可执行的 codex"));
+            assert!(reason.contains("Executable not found for codex"));
         }
         other => panic!("expected Unavailable for invalid custom path, got {other:?}"),
     }

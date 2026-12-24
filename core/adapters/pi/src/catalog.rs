@@ -108,7 +108,7 @@ pub(crate) async fn run_list_catalog(
             &mut channel,
             json!({ "type": "get_state" }),
             CATALOG_PROBE_TIMEOUT,
-            "Pi 模型与命令目录查询超时",
+            "Pi model and command catalog lookup timed out",
         )
         .await
         .ok();
@@ -116,7 +116,7 @@ pub(crate) async fn run_list_catalog(
             &mut channel,
             json!({ "type": "get_available_models" }),
             CATALOG_PROBE_TIMEOUT,
-            "Pi 模型与命令目录查询超时",
+            "Pi model and command catalog lookup timed out",
         )
         .await
         .map_err(ProviderError::Protocol)?;
@@ -124,7 +124,7 @@ pub(crate) async fn run_list_catalog(
             &mut channel,
             json!({ "type": "get_commands" }),
             CATALOG_PROBE_TIMEOUT,
-            "Pi 模型与命令目录查询超时",
+            "Pi model and command catalog lookup timed out",
         )
         .await
         .ok();
@@ -142,7 +142,7 @@ pub(crate) async fn run_list_catalog(
     match result {
         Ok(inner) => inner,
         Err(_) => Err(ProviderError::ConnectionFailed(
-            "Pi 模型与命令目录查询超时".into(),
+            "Pi model and command catalog lookup timed out".into(),
         )),
     }
 }
@@ -162,12 +162,12 @@ pub(crate) async fn rpc_request(
         .request_within(
             &payload,
             deadline,
-            "Pi 进程已退出",
+            "Pi process exited",
             timeout_message,
             |event| {
                 if event["type"] == "response" && event["id"].as_str() == Some(&id) {
                     if event["success"] != true {
-                        let message = event["error"].as_str().unwrap_or("Pi RPC 请求失败");
+                        let message = event["error"].as_str().unwrap_or("Pi RPC request failed");
                         CorrelationAction::Matched(Err(message.into()))
                     } else {
                         CorrelationAction::Matched(Ok(event
@@ -311,7 +311,9 @@ pub(crate) fn resolve_model_slug_checked(
 ) -> Result<(String, String), String> {
     let trimmed = slug.trim();
     if trimmed.is_empty() {
-        return Err(format!("Pi 模型标识 '{slug}' 必须为 provider/model 格式"));
+        return Err(format!(
+            "Pi model ID '{slug}' must use provider/model format"
+        ));
     }
     for candidate in reported {
         if trimmed.len() == candidate.provider.len() + 1 + candidate.model_id.len()
@@ -324,14 +326,18 @@ pub(crate) fn resolve_model_slug_checked(
     }
     if !catalog_refreshed && trimmed.matches('/').count() > 1 {
         return Err(format!(
-            "Pi 模型目录未刷新，无法安全拆分多斜杠模型 '{slug}'"
+            "Pi model catalog has not been refreshed; cannot safely split multi-slash model '{slug}'"
         ));
     }
     let Some((provider, model_id)) = trimmed.split_once('/') else {
-        return Err(format!("Pi 模型标识 '{slug}' 必须为 provider/model 格式"));
+        return Err(format!(
+            "Pi model ID '{slug}' must use provider/model format"
+        ));
     };
     if provider.is_empty() || model_id.is_empty() {
-        return Err(format!("Pi 模型标识 '{slug}' 必须为 provider/model 格式"));
+        return Err(format!(
+            "Pi model ID '{slug}' must use provider/model format"
+        ));
     }
     Ok((provider.to_string(), model_id.to_string()))
 }

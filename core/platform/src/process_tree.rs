@@ -34,7 +34,7 @@ impl ProcessRegistry {
     pub(crate) fn register(&mut self, owner: Arc<ProcessOwner>) -> Result<u64, String> {
         self.prune_reaped();
         if self.entries.len() >= MAX_MANAGED_PROCESSES {
-            return Err("受管子进程数量已达上限".into());
+            return Err("Managed subprocess limit reached".into());
         }
         let id = NEXT_PROCESS_ID.fetch_add(1, Ordering::Relaxed);
         self.entries.insert(id, owner);
@@ -184,7 +184,7 @@ impl From<ManagedSpawnError> for String {
     fn from(error: ManagedSpawnError) -> Self {
         match error {
             ManagedSpawnError::CapReached(msg) => msg,
-            ManagedSpawnError::Io(err) => format!("无法启动 Provider 进程：{err}"),
+            ManagedSpawnError::Io(err) => format!("Failed to spawn provider process: {err}"),
         }
     }
 }
@@ -213,7 +213,7 @@ impl ManagedChild {
             registry.prune_reaped();
             if registry.entries.len() >= MAX_MANAGED_PROCESSES {
                 return Err(ManagedSpawnError::CapReached(
-                    "受管子进程数量已达上限".into(),
+                    "Managed subprocess limit reached".into(),
                 ));
             }
         }

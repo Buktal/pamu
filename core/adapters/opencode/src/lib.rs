@@ -188,7 +188,9 @@ impl ProviderAdapter for OpenCodeAdapter {
                         Ok((mut session, _server)) => session.run(input).await,
                         Err(reason) => Err(reason),
                     };
-                let reason = result.err().unwrap_or_else(|| "OpenCode 会话已关闭".into());
+                let reason = result
+                    .err()
+                    .unwrap_or_else(|| "OpenCode session closed".into());
                 let _ = output.send(ProviderEvent::Disconnected { reason }).await;
             });
             Ok(session)

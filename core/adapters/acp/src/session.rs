@@ -353,7 +353,7 @@ impl AcpConversation {
             return reject_compact_turn(
                 &self.events,
                 turn_id,
-                "当前 ACP Agent 未宣告支持上下文压缩".to_string(),
+                "Current ACP agent does not advertise context compaction support".to_string(),
             )
             .await;
         }
@@ -586,7 +586,7 @@ impl AcpConversation {
                 }
                 NativeOutcome::Interrupted => ProviderEvent::CompactionFailed {
                     turn_id,
-                    message: "上下文压缩已取消".into(),
+                    message: "Context compaction cancelled".into(),
                 },
                 NativeOutcome::Failed(msg) => ProviderEvent::CompactionFailed {
                     turn_id,

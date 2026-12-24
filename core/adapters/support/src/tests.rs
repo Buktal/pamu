@@ -465,7 +465,7 @@ mod stdio {
             .await
             .unwrap_err();
         assert!(
-            err.contains("4194304") && err.contains("单行输出超过"),
+            err.contains("4194304") && err.contains("output line exceeded"),
             "expected explicit 4 MiB line limit error, got: {err}"
         );
         oversized_proc.close().await;
@@ -519,7 +519,7 @@ mod stdio {
         .await
         .expect("receive_raw must not park waiting for live child stderr")
         .unwrap_err();
-        assert!(err.contains("Provider 事件格式错误"), "got: {err}");
+        assert!(err.contains("Malformed provider event"), "got: {err}");
         proc.close().await;
     }
 }

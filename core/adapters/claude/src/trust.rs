@@ -138,14 +138,14 @@ pub(crate) fn materialize_restricted_settings_file(
         return Ok(None);
     };
     let serialized = serde_json::to_vec_pretty(&payload)
-        .map_err(|err| format!("无法序列化 Claude 受限安全配置：{err}"))?;
+        .map_err(|err| format!("Failed to serialize Claude restricted settings: {err}"))?;
     let mut file = tempfile::Builder::new()
         .prefix("pamu-claude-restricted-")
         .suffix(".json")
         .tempfile()
-        .map_err(|err| format!("无法创建 Claude 受限安全配置文件：{err}"))?;
+        .map_err(|err| format!("Failed to create Claude restricted settings file: {err}"))?;
     file.write_all(&serialized)
         .and_then(|()| file.flush())
-        .map_err(|err| format!("无法写入 Claude 受限安全配置文件：{err}"))?;
+        .map_err(|err| format!("Failed to write Claude restricted settings file: {err}"))?;
     Ok(Some(ClaudeTrustSettingsGuard { file }))
 }
