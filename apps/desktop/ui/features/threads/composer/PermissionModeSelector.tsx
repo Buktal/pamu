@@ -198,7 +198,7 @@ export function PermissionModeSelector({
           side="top"
           sideOffset={4}
           data-testid="permission-mode-popover"
-          className="w-64 rounded-lg p-1"
+          className="w-72 rounded-lg p-1"
         >
           <DropdownMenuRadioGroup
             value={value ?? ""}

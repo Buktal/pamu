@@ -417,6 +417,58 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
     expect(html).not.toContain(">$0.00<");
   });
 
+  test("renders a single EmptyState when usage snapshot has zero activity", async () => {
+    const emptySnapshot = makeDashboard({
+      summary: {
+        tokens: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0,
+        },
+        cost: makeCost({
+          confidence: "unknown",
+          knownCostNanodollars: 0,
+          estimatedCostNanodollars: 0,
+          totalPricedCostNanodollars: null,
+          cacheSavingsNanodollars: 0,
+          knownCostTurns: 0,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 0,
+        }),
+        totalTurns: 0,
+        activeDays: 0,
+        cacheHitRate: 0,
+        activeModels: 0,
+        activeProviders: 0,
+        durationMsSum: 0,
+      },
+      heatmapDays: [],
+      dailySeries: [],
+      providers: [],
+      models: [],
+      threads: [],
+      rawRecordCount: 0,
+      rollupRowCount: 0,
+    });
+    const html = await renderInLocale(
+      "en-US",
+      createElement(AppUsageBody, {
+        snapshot: emptySnapshot,
+        dateRange: "30d",
+        onDateRangeChange: () => {},
+        onRequestReset: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="app-usage-empty-state"');
+    expect(html).toContain("No usage recorded yet");
+    expect(html).not.toContain('data-testid="usage-summary-strip"');
+    expect(html).not.toContain('data-testid="usage-reset-trigger-button"');
+  });
+
   test("renders RuntimeStatusBody with honest Rate Limited / Error / Not Probed badges (never mislabeling as Ready)", async () => {
     const status = makeRuntimeStatus();
     status.instances.push({

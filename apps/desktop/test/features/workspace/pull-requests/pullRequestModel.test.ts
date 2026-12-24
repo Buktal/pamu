@@ -212,8 +212,31 @@ describe("pullRequestModel", () => {
     const unsupported = resolveUnavailableGuidance(
       "unsupported_host",
       "gitlab.com",
+      "https://gitlab.com/org/repo/-/compare/main...feat",
     );
     expect(unsupported.showCompareLink).toBe(true);
+    expect(unsupported.descriptionKey).toBe(
+      "pullRequests.unavailableUnsupportedHostDescription",
+    );
+    expect(i18n.exists(unsupported.descriptionKey)).toBe(true);
+
+    const unsupportedNoLink = resolveUnavailableGuidance(
+      "unsupported_host",
+      "internal.git",
+      null,
+    );
+    expect(unsupportedNoLink.showCompareLink).toBe(false);
+    expect(unsupportedNoLink.descriptionKey).toBe(
+      "pullRequests.unavailableUnsupportedHostNoLinkDescription",
+    );
+    expect(i18n.exists(unsupportedNoLink.descriptionKey)).toBe(true);
+
+    const unsupportedBlankLink = resolveUnavailableGuidance(
+      "unsupported_host",
+      "internal.git",
+      "   ",
+    );
+    expect(unsupportedBlankLink.showCompareLink).toBe(false);
   });
 
   test("evaluates create-PR submit guard across all blocking and ready states", () => {

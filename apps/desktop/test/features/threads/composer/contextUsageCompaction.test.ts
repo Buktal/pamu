@@ -500,7 +500,8 @@ describe("dynamic /compact slash command gating and parsing", () => {
       'data-testid="context-compaction-reminder-dismiss"',
     );
     expect(zhHtml).toContain("85%");
-    expect(zhHtml).toContain("线程");
+    expect(zhHtml).toContain("对话");
+    expect(zhHtml).not.toContain("线程");
     expect(zhHtml).not.toContain("会话");
 
     const enHtml = await renderInLocale(

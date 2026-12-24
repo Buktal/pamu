@@ -63,11 +63,11 @@ export const gitLocale = defineLocaleBundle({
       noStagedDescription: "当前有 {{count}} 项未暂存改动等待暂存。",
       switchToUnstaged: "查看未暂存",
       switchToStaged: "查看已暂存",
-      writeLeaseBusyTitle: "Agent 正在写入当前工作区",
+      writeLeaseBusyTitle: "智能体正在修改当前工作区",
       writeLeaseBlockedDescription:
-        "当前工作区有正在执行的 Agent 写入轮次，暂存与取消暂存已暂时禁用；仍可只读查看状态与 Diff。",
+        "当前工作区有正在进行的文件修改任务，暂存与取消暂存已暂时禁用；仍可只读查看状态与 Diff。",
       writeLeaseBlockedTooltip:
-        "当前工作区有正在执行的 Agent 写入轮次，完成后恢复操作",
+        "当前工作区有正在进行的文件修改任务，完成后恢复操作",
       diffSelectFileTitle: "选择变更文件查看 Diff",
       diffSelectFileDescription:
         "从变更列表中选择任一文件，即可在此对比修改细节并按文件暂存。",
@@ -286,7 +286,7 @@ export const gitLocale = defineLocaleBundle({
       errorBranchInOtherWorktree:
         "分支「{{branch}}」已在其他 Git worktree 中检出，无法在此切换。",
       errorWriteLeaseBusy:
-        "当前工作区有正在执行的 Agent 写入轮次，请等待完成或停止后再执行 Git 写操作。",
+        "当前工作区有正在进行的文件修改任务，请等待完成或停止后再执行 Git 写操作。",
       errorBranchMutationGeneric:
         "Git 分支操作未能完成，请检查仓库状态后重试。",
     },
@@ -350,11 +350,11 @@ export const gitLocale = defineLocaleBundle({
       noStagedDescription: "{{count}} unstaged change(s) are ready to stage.",
       switchToUnstaged: "View unstaged",
       switchToStaged: "View staged",
-      writeLeaseBusyTitle: "Agent is writing to this workspace",
+      writeLeaseBusyTitle: "Agent is editing this workspace",
       writeLeaseBlockedDescription:
-        "An active Agent turn holds this workspace's write lease. Staging is paused while status and diffs stay read-only.",
+        "An active task is currently editing files in this workspace. Staging is paused while status and diffs stay read-only.",
       writeLeaseBlockedTooltip:
-        "Paused while an active Agent turn writes to this workspace",
+        "Paused while an active task edits files in this workspace",
       diffSelectFileTitle: "Select a changed file to inspect diff",
       diffSelectFileDescription:
         "Choose any file from the change list to review its diff and stage or unstage it.",
@@ -586,7 +586,7 @@ export const gitLocale = defineLocaleBundle({
       errorBranchInOtherWorktree:
         'Branch "{{branch}}" is already checked out in another Git worktree.',
       errorWriteLeaseBusy:
-        "An active Agent turn holds this workspace's write lease. Wait for it to finish or stop it before running Git write operations.",
+        "An active task is currently editing files in this workspace. Wait for it to finish or stop it before running Git write operations.",
       errorBranchMutationGeneric:
         "Git branch action failed. Check repository status and try again.",
     },

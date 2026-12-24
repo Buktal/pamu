@@ -235,8 +235,8 @@ describe("HomeWorktreeControls", () => {
         onClose: NOOP,
       }),
     );
-    expect(emptyHtml).toContain("暂无可复用的受管 Worktree");
-    expect(emptyHtml).toContain("改为新建独立 Worktree");
+    expect(emptyHtml).toContain("暂无可复用的工作副本");
+    expect(emptyHtml).toContain("改为新建工作副本");
 
     const errorHtml = await renderInLocale(
       "en-US",
@@ -415,7 +415,7 @@ describe("WorktreeCreationStage", () => {
 
     expect(html).toContain('data-testid="worktree-creation-stage"');
     expect(html).toContain("Implement worktree UI");
-    expect(html).toContain("正在创建受管 Worktree");
+    expect(html).toContain("正在创建工作副本（Worktree）");
     expect(html).toContain('data-testid="worktree-creation-cancel"');
     expect(html).toContain("取消创建");
   });
@@ -516,7 +516,7 @@ describe("WorktreeCreationStage", () => {
       }),
     );
 
-    expect(html).toContain("创建受管 Worktree 失败");
+    expect(html).toContain("创建工作副本失败");
     expect(html).toContain("ERR-WT-009");
     expect(html).toContain('data-testid="worktree-creation-retry"');
     expect(html).toContain("重试");
@@ -636,7 +636,7 @@ describe("Sidebar & TitleBar Worktree indicators and popovers", () => {
         onManageWorktrees: NOOP,
       }),
     );
-    expect(popoverHtml).toContain("Managed Worktree");
+    expect(popoverHtml).toContain("Worktree copy");
     expect(popoverHtml).toContain("pamu · a1b2c3d4");
     expect(popoverHtml).toContain("/data/worktrees/a1b2c3d4/pamu");
     expect(popoverHtml).toContain("pamu/a1b2c3d4");
@@ -665,7 +665,7 @@ describe("MissingWorktreeBanner and ThreadComposerArea read-only recovery", () =
     );
     expect(bannerHtml).toContain('data-testid="missing-worktree-banner"');
     expect(bannerHtml).toContain('data-testid="rebuild-worktree-button"');
-    expect(bannerHtml).toContain("从分支重建 Worktree");
+    expect(bannerHtml).toContain("从分支重建工作副本");
     expect(bannerHtml).toContain('data-testid="rebuild-worktree-error"');
     expect(bannerHtml).toContain("ERR-WT-404");
 
@@ -742,6 +742,6 @@ describe("MissingWorktreeBanner and ThreadComposerArea read-only recovery", () =
     expect(html).toContain('data-testid="missing-worktree-composer-readonly"');
     expect(html).toContain('data-testid="missing-worktree-composer-export"');
     expect(html).toContain('data-testid="missing-worktree-composer-rebuild"');
-    expect(html).toContain("从分支重建 Worktree");
+    expect(html).toContain("从分支重建工作副本");
   });
 });

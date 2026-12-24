@@ -27,17 +27,21 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { FormField, FormFieldLabel } from "@/components/FormField";
+import {
+  AppCheckbox,
+  AppTextarea,
+  FormField,
+  FormFieldLabel,
+} from "@/components/FormField";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Tooltip,
   TooltipContent,
@@ -231,46 +235,45 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
   );
 
   return (
-    <div
-      data-testid="git-commit-push-partial-banner"
-      className="flex flex-col gap-3.5 px-6 pb-6"
-    >
-      <StatusAlert
-        tone="warning"
-        icon={<AlertTriangle />}
-        title={t("git.commitAndPushPartialTitle", {
-          shortOid: props.partial.shortOid,
-        })}
-        description={t("git.commitAndPushPartialDescription")}
-        className="rounded-xl py-2.5"
-      />
-
-      <StatusAlert
-        tone="destructive"
-        icon={<AlertCircle />}
-        title={t(copyKeys.titleKey)}
-        description={t(copyKeys.guidanceKey)}
-        className="rounded-xl py-2.5"
-      />
-
-      {details && (
-        <Textarea
-          readOnly
-          value={details}
-          className="field-sizing-fixed max-h-32 min-h-20 w-full rounded-lg border-input-border bg-input font-mono text-xs whitespace-pre-wrap break-words text-foreground"
-        />
-      )}
-
-      {props.writeLeaseBusy && (
+    <div data-testid="git-commit-push-partial-banner" className="flex flex-col">
+      <div className="flex flex-col gap-3.5 px-6 pb-5">
         <StatusAlert
           tone="warning"
-          icon={<Lock />}
-          description={t("git.errorWriteLeaseBusy")}
+          icon={<AlertTriangle />}
+          title={t("git.commitAndPushPartialTitle", {
+            shortOid: props.partial.shortOid,
+          })}
+          description={t("git.commitAndPushPartialDescription")}
           className="rounded-xl py-2.5"
         />
-      )}
 
-      <DialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-end gap-2 border-0 bg-transparent p-0 pt-2">
+        <StatusAlert
+          tone="destructive"
+          icon={<AlertCircle />}
+          title={t(copyKeys.titleKey)}
+          description={t(copyKeys.guidanceKey)}
+          className="rounded-xl py-2.5"
+        />
+
+        {details && (
+          <AppTextarea
+            readOnly
+            value={details}
+            className="field-sizing-fixed max-h-32 min-h-20 w-full rounded-lg border-input-border bg-input font-mono text-xs whitespace-pre-wrap break-words text-foreground"
+          />
+        )}
+
+        {props.writeLeaseBusy && (
+          <StatusAlert
+            tone="warning"
+            icon={<Lock />}
+            description={t("git.errorWriteLeaseBusy")}
+            className="rounded-xl py-2.5"
+          />
+        )}
+      </div>
+
+      <AppDialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-end gap-2 px-6 py-3.5">
         {props.pushing ? (
           <GitCommitCancelPushButton
             cancellingPush={props.cancellingPush}
@@ -279,7 +282,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
         ) : (
           <Button
             type="button"
-            variant="secondary"
+            variant="outline"
             disabled={props.busy}
             onClick={props.onClose}
           >
@@ -305,7 +308,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
           {props.busy ? <Spinner /> : <RefreshCw />}
           <span>{t("git.commitAndPushRetryAction")}</span>
         </Button>
-      </DialogFooter>
+      </AppDialogFooter>
     </div>
   );
 }
@@ -351,7 +354,7 @@ function GitCommitFooterActions({
   );
 
   return (
-    <DialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-between gap-2 border-0 bg-transparent p-0 pt-2">
+    <AppDialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-between gap-2 px-6 py-3.5 sm:justify-between">
       <span className="font-mono text-xs text-subtle-foreground">
         {t("git.commitShortcutHint", { shortcut: shortcutHint })}
       </span>
@@ -364,7 +367,7 @@ function GitCommitFooterActions({
         ) : (
           <Button
             type="button"
-            variant="secondary"
+            variant="outline"
             disabled={busy}
             onClick={onCancel}
           >
@@ -394,7 +397,7 @@ function GitCommitFooterActions({
           <span>{t("git.commitConfirmAction")}</span>
         </Button>
       </div>
-    </DialogFooter>
+    </AppDialogFooter>
   );
 }
 
@@ -426,7 +429,7 @@ function GitCommitFormInputs({
         <FormFieldLabel htmlFor="git-local-commit-message" className="text-sm">
           {t("git.commitMessageLabel")}
         </FormFieldLabel>
-        <Textarea
+        <AppTextarea
           id="git-local-commit-message"
           data-testid="git-commit-message-input"
           autoFocus
@@ -449,7 +452,7 @@ function GitCommitFormInputs({
         )}
       >
         <span className="flex min-w-0 items-center gap-2.5">
-          <Checkbox
+          <AppCheckbox
             id="git-commit-include-unstaged"
             data-testid="git-commit-include-unstaged"
             checked={includeUnstaged}
@@ -555,27 +558,29 @@ function GitCommitDialogForm(props: {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4 px-6 pb-6">
-      <GitCommitScopeCard
-        includeUnstaged={dialogProps.includeUnstaged}
-        scope={scope}
-      />
-      <GitCommitPreconditionAlerts
-        writeLeaseBusy={dialogProps.writeLeaseBusy}
-        missingIdentity={summary !== null && !hasGitIdentity(summary)}
-        hasConflicts={(summary?.conflictedCount ?? 0) > 0}
-        operationInProgress={summary?.operationInProgress ?? null}
-      />
-      <GitCommitFormInputs
-        includeUnstaged={dialogProps.includeUnstaged}
-        message={dialogProps.message}
-        busy={busy}
-        scope={scope}
-        localizedError={localizedError}
-        onTextareaKeyDown={handleTextareaKeyDown}
-        onMessageChange={dialogProps.onMessageChange}
-        onIncludeUnstagedChange={dialogProps.onIncludeUnstagedChange}
-      />
+    <form onSubmit={handleSubmit} className="flex flex-col">
+      <div className="flex flex-col gap-4 px-6 pb-5">
+        <GitCommitScopeCard
+          includeUnstaged={dialogProps.includeUnstaged}
+          scope={scope}
+        />
+        <GitCommitPreconditionAlerts
+          writeLeaseBusy={dialogProps.writeLeaseBusy}
+          missingIdentity={summary !== null && !hasGitIdentity(summary)}
+          hasConflicts={(summary?.conflictedCount ?? 0) > 0}
+          operationInProgress={summary?.operationInProgress ?? null}
+        />
+        <GitCommitFormInputs
+          includeUnstaged={dialogProps.includeUnstaged}
+          message={dialogProps.message}
+          busy={busy}
+          scope={scope}
+          localizedError={localizedError}
+          onTextareaKeyDown={handleTextareaKeyDown}
+          onMessageChange={dialogProps.onMessageChange}
+          onIncludeUnstagedChange={dialogProps.onIncludeUnstagedChange}
+        />
+      </div>
       <GitCommitFooterActions
         shortcutHint={shortcutHint}
         canSubmit={guard.canSubmit}

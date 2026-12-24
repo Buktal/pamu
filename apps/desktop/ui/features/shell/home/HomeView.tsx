@@ -6,9 +6,11 @@
 
 import { ArrowUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
+import { AppTooltipContent } from "@/components/Overlays";
+import { BrandWatermark } from "@/components/shell-chrome";
 import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { ComposerExtensionsButton } from "@/features/extensions";
 import { ComposerTray } from "@/features/threads/composer";
 import {
@@ -24,7 +26,6 @@ import { useHomeComposerState } from "./useHomeComposerState";
 export function HomeView() {
   const { t } = useTranslation();
   const {
-    setActiveView,
     selectWorkspace,
     openProviderSettings,
     workspaces,
@@ -83,11 +84,11 @@ export function HomeView() {
   return (
     <div
       data-testid="home-view"
-      className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6"
+      className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 [container-type:size]"
     >
       <div
         aria-hidden="true"
-        className="min-h-[52px] w-full shrink basis-[29dvh]"
+        className="min-h-[52px] w-full shrink basis-[29cqh]"
       />
 
       <div
@@ -97,7 +98,7 @@ export function HomeView() {
         <div className="relative mb-10 flex w-full flex-col items-center justify-center sm:mb-8">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-1/2 -mt-12 aspect-square w-[min(64vw,21rem)] -translate-x-1/2 -translate-y-1/2"
+            className="pointer-events-none absolute top-1/2 left-1/2 -mt-14 aspect-square w-[min(56vw,17rem)] -translate-x-1/2 -translate-y-1/2"
           >
             <BrandWatermark className="size-full" />
           </div>
@@ -208,23 +209,33 @@ export function HomeView() {
               />
             }
             submitControl={
-              <Button
-                type="button"
-                size="icon"
-                aria-label={
-                  hasDraft ? t("home.send") : t("home.createEmptyThread")
-                }
-                disabled={
-                  busy ||
-                  workspaceMissing ||
-                  !attachments.guard.canSubmit ||
-                  (!activeWorkspace && !hasDraft)
-                }
-                onClick={() => void handleCreateOrPrompt()}
-                className="shrink-0 rounded-full"
-              >
-                {busy ? <Spinner /> : <ArrowUp />}
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant={hasDraft ? "default" : "outline"}
+                      size="icon"
+                      aria-label={
+                        hasDraft ? t("home.send") : t("home.createEmptyThread")
+                      }
+                      disabled={
+                        busy ||
+                        workspaceMissing ||
+                        !attachments.guard.canSubmit ||
+                        (!activeWorkspace && !hasDraft)
+                      }
+                      onClick={() => void handleCreateOrPrompt()}
+                      className="shrink-0 rounded-full"
+                    />
+                  }
+                >
+                  {busy ? <Spinner /> : <ArrowUp />}
+                </TooltipTrigger>
+                <AppTooltipContent side="top">
+                  {hasDraft ? t("home.send") : t("home.createEmptyThread")}
+                </AppTooltipContent>
+              </Tooltip>
             }
           />
         </div>
@@ -236,7 +247,6 @@ export function HomeView() {
             composerEditorRef.current?.setText(prompt);
             setNoticeVisible(false);
           }}
-          onOpenSettings={() => setActiveView("settings")}
         />
       </div>
 

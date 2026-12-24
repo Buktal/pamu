@@ -20,6 +20,7 @@ import { type FormEvent, type KeyboardEvent, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppTextarea,
   FormField,
   FormFieldDescription,
   FormFieldLabel,
@@ -28,12 +29,12 @@ import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import {
   getGitChangeBadgeMeta,
   splitChangePath,
@@ -109,7 +110,7 @@ function SwitchAssistBlockedStep({
         </AppDialogDescription>
       </DialogHeader>
 
-      <div className="flex flex-col gap-4 px-6 pb-6">
+      <div className="flex flex-col gap-4 px-6 pb-5">
         <StatusAlert
           tone="warning"
           icon={<AlertTriangle />}
@@ -192,26 +193,26 @@ function SwitchAssistBlockedStep({
             })}
           </div>
         </div>
-
-        <DialogFooter className="mx-0 mb-0 border-0 bg-transparent p-0 pt-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={mutationPending}
-            onClick={onClose}
-          >
-            {t("deleteThreadDialog.cancel")}
-          </Button>
-          <Button
-            type="button"
-            data-testid="git-switch-assist-proceed"
-            disabled={mutationPending || writeLeaseBusy}
-            onClick={onProceedToCommit}
-          >
-            {t("git.switchAssistProceedCommit")}
-          </Button>
-        </DialogFooter>
       </div>
+
+      <AppDialogFooter className="mx-0 mb-0 px-6 py-3.5">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={mutationPending}
+          onClick={onClose}
+        >
+          {t("deleteThreadDialog.cancel")}
+        </Button>
+        <Button
+          type="button"
+          data-testid="git-switch-assist-proceed"
+          disabled={mutationPending || writeLeaseBusy}
+          onClick={onProceedToCommit}
+        >
+          {t("git.switchAssistProceedCommit")}
+        </Button>
+      </AppDialogFooter>
     </>
   );
 }
@@ -303,88 +304,92 @@ function SwitchAssistCommitStep({
         </AppDialogDescription>
       </DialogHeader>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4 px-6 pb-6">
-        <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
-            <span className="text-muted-foreground">
-              {t("git.switchAssistRouteLabel")}
-            </span>
-            <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-foreground">
-              <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="max-w-32 truncate">{currentBranchDisplay}</span>
-              <ArrowRight className="size-3.5 shrink-0 text-subtle-foreground" />
-              <span className="max-w-32 truncate font-medium">
-                {context.targetBranch}
-              </span>
-            </div>
-          </div>
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
-            <span className="text-muted-foreground">
-              {t("git.commitScopeSummaryLabel")}
-            </span>
-            <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+      <form onSubmit={handleSubmit} className="flex flex-col">
+        <div className="flex flex-col gap-4 px-6 pb-5">
+          <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
               <span className="text-muted-foreground">
-                {t("git.fileCountLabel", { count: displayFileCount })}
+                {t("git.switchAssistRouteLabel")}
               </span>
-              <span className="text-git-added">+{displayAdditions}</span>
-              <span className="text-git-deleted">-{displayDeletions}</span>
+              <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-foreground">
+                <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="max-w-32 truncate">
+                  {currentBranchDisplay}
+                </span>
+                <ArrowRight className="size-3.5 shrink-0 text-subtle-foreground" />
+                <span className="max-w-32 truncate font-medium">
+                  {context.targetBranch}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
+              <span className="text-muted-foreground">
+                {t("git.commitScopeSummaryLabel")}
+              </span>
+              <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+                <span className="text-muted-foreground">
+                  {t("git.fileCountLabel", { count: displayFileCount })}
+                </span>
+                <span className="text-git-added">+{displayAdditions}</span>
+                <span className="text-git-deleted">-{displayDeletions}</span>
+              </div>
             </div>
           </div>
+
+          <GitCommitPreconditionAlerts
+            writeLeaseBusy={writeLeaseBusy}
+            missingIdentity={
+              summary ? !hasGitIdentity(summary) : context.missingIdentity
+            }
+            hasConflicts={(summary?.conflictedCount ?? 0) > 0}
+            operationInProgress={summary?.operationInProgress ?? null}
+          />
+
+          {commitGuard.blockReason === "no_changes" && (
+            <p className="m-0 text-xs text-muted-foreground">
+              {t("git.commitNoChangesInScope")}
+            </p>
+          )}
+
+          <FormField>
+            <FormFieldLabel
+              htmlFor="git-switch-assist-commit-message"
+              className="text-sm"
+            >
+              {t("git.commitMessageLabel")}
+            </FormFieldLabel>
+            <AppTextarea
+              id="git-switch-assist-commit-message"
+              data-testid="git-switch-assist-commit-input"
+              autoFocus
+              value={commitDraft}
+              disabled={mutationPending}
+              placeholder={t("git.commitMessagePlaceholder")}
+              onKeyDown={handleTextareaKeyDown}
+              onChange={(event) => onCommitMessageChange(event.target.value)}
+              className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-sm text-foreground placeholder:text-subtle-foreground"
+            />
+            <FormFieldDescription className="text-xs">
+              {t("git.switchAssistCommitHelper", { shortcut: shortcutHint })}
+            </FormFieldDescription>
+          </FormField>
+
+          {localizedError && (
+            <StatusAlert
+              tone="destructive"
+              data-testid="git-switch-assist-error"
+              icon={<AlertCircle />}
+              description={
+                <span className="whitespace-pre-wrap break-words">
+                  {localizedError}
+                </span>
+              }
+              className="rounded-xl py-2.5"
+            />
+          )}
         </div>
 
-        <GitCommitPreconditionAlerts
-          writeLeaseBusy={writeLeaseBusy}
-          missingIdentity={
-            summary ? !hasGitIdentity(summary) : context.missingIdentity
-          }
-          hasConflicts={(summary?.conflictedCount ?? 0) > 0}
-          operationInProgress={summary?.operationInProgress ?? null}
-        />
-
-        {commitGuard.blockReason === "no_changes" && (
-          <p className="m-0 text-xs text-muted-foreground">
-            {t("git.commitNoChangesInScope")}
-          </p>
-        )}
-
-        <FormField>
-          <FormFieldLabel
-            htmlFor="git-switch-assist-commit-message"
-            className="text-sm"
-          >
-            {t("git.commitMessageLabel")}
-          </FormFieldLabel>
-          <Textarea
-            id="git-switch-assist-commit-message"
-            data-testid="git-switch-assist-commit-input"
-            autoFocus
-            value={commitDraft}
-            disabled={mutationPending}
-            placeholder={t("git.commitMessagePlaceholder")}
-            onKeyDown={handleTextareaKeyDown}
-            onChange={(event) => onCommitMessageChange(event.target.value)}
-            className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-sm text-foreground placeholder:text-subtle-foreground"
-          />
-          <FormFieldDescription className="text-xs">
-            {t("git.switchAssistCommitHelper", { shortcut: shortcutHint })}
-          </FormFieldDescription>
-        </FormField>
-
-        {localizedError && (
-          <StatusAlert
-            tone="destructive"
-            data-testid="git-switch-assist-error"
-            icon={<AlertCircle />}
-            description={
-              <span className="whitespace-pre-wrap break-words">
-                {localizedError}
-              </span>
-            }
-            className="rounded-xl py-2.5"
-          />
-        )}
-
-        <DialogFooter className="mx-0 mb-0 flex-row items-center justify-between border-0 bg-transparent p-0 pt-2">
+        <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-between px-6 py-3.5 sm:justify-between">
           <Button
             type="button"
             variant="ghost"
@@ -397,7 +402,7 @@ function SwitchAssistCommitStep({
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              variant="secondary"
+              variant="outline"
               disabled={mutationPending}
               onClick={onClose}
             >
@@ -412,7 +417,7 @@ function SwitchAssistCommitStep({
               <span>{t("git.switchAssistCommitAndSwitch")}</span>
             </Button>
           </div>
-        </DialogFooter>
+        </AppDialogFooter>
       </form>
     </>
   );
@@ -451,7 +456,7 @@ function SwitchAssistRetryStep({
         </AppDialogDescription>
       </DialogHeader>
 
-      <div className="flex flex-col gap-4 px-6 pb-6">
+      <div className="flex flex-col gap-4 px-6 pb-5">
         <StatusAlert
           tone="success"
           icon={<CheckCircle2 />}
@@ -497,27 +502,27 @@ function SwitchAssistRetryStep({
             className="rounded-xl py-2.5"
           />
         )}
-
-        <DialogFooter className="mx-0 mb-0 border-0 bg-transparent p-0 pt-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={mutationPending}
-            onClick={onClose}
-          >
-            {t("deleteThreadDialog.cancel")}
-          </Button>
-          <Button
-            type="button"
-            data-testid="git-switch-assist-retry-switch"
-            disabled={mutationPending || writeLeaseBusy}
-            onClick={onRetrySwitch}
-          >
-            {mutationPending && <Spinner />}
-            <span>{t("git.switchAssistRetryAction")}</span>
-          </Button>
-        </DialogFooter>
       </div>
+
+      <AppDialogFooter className="mx-0 mb-0 px-6 py-3.5">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={mutationPending}
+          onClick={onClose}
+        >
+          {t("deleteThreadDialog.cancel")}
+        </Button>
+        <Button
+          type="button"
+          data-testid="git-switch-assist-retry-switch"
+          disabled={mutationPending || writeLeaseBusy}
+          onClick={onRetrySwitch}
+        >
+          {mutationPending && <Spinner />}
+          <span>{t("git.switchAssistRetryAction")}</span>
+        </Button>
+      </AppDialogFooter>
     </>
   );
 }

@@ -9,6 +9,7 @@ import type {
   PreparePullRequestResult,
   PullRequestSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -23,12 +24,12 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppTextarea } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   resolveChecksStateMeta,
   resolvePullRequestStateMeta,
@@ -143,6 +144,7 @@ export function GitPullRequestUnavailableSection({
   const guidance = resolveUnavailableGuidance(
     prepare.unavailableReason,
     prepare.host,
+    prepare.compareUrl,
   );
   const isUnsupportedHost = prepare.unavailableReason === "unsupported_host";
 
@@ -164,7 +166,14 @@ export function GitPullRequestUnavailableSection({
           <div className="flex flex-col gap-1">
             <span>{t(guidance.descriptionKey)}</span>
             {prepare.message && (
-              <span className="font-mono text-xs opacity-90">
+              <span
+                className={cn(
+                  "break-words font-mono text-xs",
+                  guidance.tone === "neutral"
+                    ? "text-muted-foreground"
+                    : "text-current",
+                )}
+              >
                 {prepare.message}
               </span>
             )}
@@ -232,7 +241,6 @@ function PullRequestPushFirstButton({
       disabled={disabled}
       data-testid={testId}
       onClick={onClick}
-      className="border-warning bg-card text-foreground"
     >
       <CloudUpload />
       <span>{t("pullRequests.pushBranchFirstAction")}</span>
@@ -477,7 +485,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
         <Label htmlFor="pr-body-input" className="text-sm font-medium">
           {t("pullRequests.bodyLabel")}
         </Label>
-        <Textarea
+        <AppTextarea
           id="pr-body-input"
           data-testid="pr-body-input"
           value={props.body}

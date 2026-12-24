@@ -16,7 +16,6 @@ import {
 import { exportDiagnosticBundle } from "@/agent/shell";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import {
-  DIAGNOSTIC_EXCLUDED_STORES,
   DIAGNOSTIC_INCLUDED_FILES,
   DiagnosticBundleDialogBody,
 } from "@/features/shell/diagnostics/DiagnosticBundleDialog";
@@ -168,10 +167,12 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
     for (const file of DIAGNOSTIC_INCLUDED_FILES) {
       expect(zhHtml).toContain(file);
     }
-    for (const store of DIAGNOSTIC_EXCLUDED_STORES) {
-      expect(zhHtml).toContain(store);
-    }
     expect(zhHtml).toContain("secrets.enc");
+    expect(zhHtml).toContain("agent.sqlite3*");
+    expect(zhHtml).toContain("项目源码");
+    expect(zhHtml).toContain("终端输出");
+    expect(zhHtml).not.toContain("workspace source code");
+    expect(zhHtml).not.toContain("terminal scrollback");
     expect(zhHtml).toContain("diagnostic-bundle-truncated-notice");
     expect(zhHtml).toContain("120");
     expect(zhHtml).toContain("diagnostic-bundle-export-saved");
@@ -197,6 +198,14 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
     );
     expect(enSavedHtml).toContain("diagnostic-bundle-report-issue-button");
     expect(enSavedHtml).toContain("Report issue on GitHub");
+    for (const store of [
+      "secrets.enc",
+      "agent.sqlite3*",
+      "workspace source code",
+      "terminal scrollback",
+    ]) {
+      expect(enSavedHtml).toContain(store);
+    }
     expect(enSavedHtml).not.toContain("diagnostic-bundle-truncated-notice");
 
     const enCancelledHtml = await renderBody(

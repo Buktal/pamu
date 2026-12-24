@@ -106,7 +106,7 @@ function PullRequestCheckRow({
             type="button"
             data-testid={`pr-check-details-${check.name}`}
             onClick={() => onOpenExternalUrl(check.detailsUrl as string)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-xs font-medium text-primary-surface-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>{t("pullRequests.checksDetailsAction")}</span>
             <ExternalLink className="size-3" />

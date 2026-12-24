@@ -64,7 +64,7 @@ export function QueuedFollowupsStrip({
             <Button
               type="button"
               size="xs"
-              variant="secondary"
+              variant="outline"
               disabled={disabled}
               data-testid="queued-followup-save-edit"
               onClick={controls.onSaveEdit}

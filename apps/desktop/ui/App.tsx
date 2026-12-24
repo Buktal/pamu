@@ -186,6 +186,8 @@ function App() {
   );
 
   const shellChrome = resolvePlatformShellChrome(stage.platform);
+  const effectiveSidebarOpen =
+    stage.activeView === "settings" ? true : stage.sidebarOpen;
 
   const mainWorkspaceSheet = (
     <main
@@ -196,7 +198,7 @@ function App() {
     >
       <TitleBar
         threadChrome={titleBarThreadChrome}
-        showSidePaneToggle={stage.canShowSidePane}
+        showSidePaneToggle={stage.canShowSidePane && !stage.showRightSidePane}
         showTerminalToggle={stage.canShowSidePane}
         terminalOpen={stage.showTerminalDrawer}
         onToggleTerminal={stage.handleToggleTerminal}
@@ -222,7 +224,7 @@ function App() {
           <TooltipProvider delay={0}>
             <div className="flex h-dvh w-screen overflow-hidden bg-sidebar text-foreground">
               <ResizableSidebarFrame
-                open={stage.sidebarOpen}
+                open={effectiveSidebarOpen}
                 resizable={stage.activeView !== "settings"}
                 platform={stage.platform}
               >
@@ -237,7 +239,7 @@ function App() {
                 className={cn(
                   "flex min-h-0 min-w-0 flex-1",
                   shellChrome.outerPaddingClass,
-                  stage.sidebarOpen && "pl-0",
+                  effectiveSidebarOpen && "pl-0",
                 )}
               >
                 <ShellHorizontalCanvas

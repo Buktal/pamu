@@ -268,7 +268,8 @@ export function ModelPickerContent({
       {submenuOpen && providerSwitcher && (
         <div
           ref={submenuRef}
-          role="menu"
+          role="dialog"
+          aria-label={t("providerSwitch.switchProviderHeading")}
           data-testid="model-picker-provider-submenu"
           className={
             submenuSide === "right"

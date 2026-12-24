@@ -175,7 +175,7 @@ export function ContextCompactionReminderBanner({
           disabled={busy}
           data-testid="context-compaction-reminder-action"
           onClick={onCompact}
-          className="gap-1.5 rounded-lg border-warning bg-card text-foreground"
+          className="gap-1.5 rounded-lg"
         >
           {busy ? <Spinner /> : <Minimize2 />}
           <span>{t("composer.contextCompactReminderAction")}</span>

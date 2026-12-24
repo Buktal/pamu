@@ -6,31 +6,28 @@
 import type {
   DeleteThreadOptions,
   ForkThreadTarget,
-  ThemePreference,
   Thread,
   ThreadExportFormat,
   Workspace,
 } from "@pamu/contracts";
-import { cn } from "cn";
 import {
   Download,
   FolderOpen,
   FolderPlus,
-  Monitor,
-  Moon,
   PlusCircle,
   Search,
-  Settings,
-  Sun,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewThreadDelete } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
-import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { ScrollFadeViewport } from "@/components/motion";
 import { AppTooltipContent } from "@/components/Overlays";
+import {
+  ShellSidebarFooter,
+  ShellSidebarHeader,
+} from "@/components/shell-chrome";
 import { ThreadDeleteDialog } from "@/components/thread-dialogs";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { useProviderInstances } from "@/features/providers";
@@ -67,13 +64,6 @@ import {
 import { WorkspaceDefaultsDialog } from "./WorkspaceDefaultsDialog";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 import { resolveWorkspaceQuickThreadOptions } from "./workspaceDefaultsModel";
-
-// Selects the icon representing the currently active theme preference.
-function ThemeIcon({ theme }: { theme: ThemePreference }) {
-  if (theme === "light") return <Sun />;
-  if (theme === "dark") return <Moon />;
-  return <Monitor />;
-}
 
 // Renders the primary New Thread and Native Session Import action row at the top of the sidebar.
 function SidebarPrimaryActions({
@@ -129,7 +119,7 @@ function SidebarPrimaryActions({
   );
 }
 
-// Renders the thread section heading with workspace picker and command palette search triggers.
+// Renders the workspace section heading with folder picker and command palette search triggers.
 function SidebarThreadListHeader({
   hostActionsAvailable,
   searchDialogOpen,
@@ -146,8 +136,8 @@ function SidebarThreadListHeader({
   const { t } = useTranslation();
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-2">
-      <span className="min-w-0 flex-1 truncate px-2.5 text-base font-medium text-muted-foreground">
-        {t("sidebar.threadListHeading")}
+      <span className="min-w-0 flex-1 truncate px-2.5 text-sm font-medium text-muted-foreground">
+        {t("sidebar.projectsGroup")}
       </span>
       <div className="flex items-center gap-0.5">
         <Tooltip>
@@ -231,71 +221,6 @@ function SidebarEmptyWorkspaces({
           </Button>
         </div>
       )}
-    </div>
-  );
-}
-
-// Renders the compact sidebar footer with brand badge, theme switcher, and settings button.
-function SidebarFooter({
-  theme,
-  onCycleTheme,
-  onOpenSettings,
-}: {
-  theme: ThemePreference;
-  onCycleTheme: () => void;
-  onOpenSettings: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex items-center justify-between gap-2 px-4 pt-2 pb-4 pr-3">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <BrandBadge className="size-6" />
-        <span className="truncate text-base font-medium text-sidebar-foreground">
-          {t("sidebar.localLabel")}
-        </span>
-      </div>
-
-      <div className="flex items-center gap-1.5">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-lg"
-                aria-label={t("sidebar.quickTheme")}
-                onClick={onCycleTheme}
-                className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              />
-            }
-          >
-            <ThemeIcon theme={theme} />
-          </TooltipTrigger>
-          <AppTooltipContent side="top">
-            <span className="text-sm">{t("sidebar.quickTheme")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-lg"
-                aria-label={t("sidebar.settings")}
-                onClick={onOpenSettings}
-                className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              />
-            }
-          >
-            <Settings />
-          </TooltipTrigger>
-          <AppTooltipContent side="top">
-            <span className="text-sm">{t("sidebar.settings")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-      </div>
     </div>
   );
 }
@@ -556,20 +481,14 @@ export function Sidebar() {
       aria-label={t("sidebar.threadListHeading")}
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
-      <div
-        data-tauri-drag-region
-        className={cn(
-          "flex h-12 shrink-0 items-center gap-1 px-3 transition-opacity duration-150 motion-reduce:transition-none",
-          isMac && "pl-20",
-        )}
-      >
+      <ShellSidebarHeader platform={platform}>
         <BrandSidebarToggleButton
           sidebarOpen={sidebarOpen}
           shortcutLabel={sidebarToggleShortcut}
           isMac={isMac}
           onToggle={toggleSidebar}
         />
-      </div>
+      </ShellSidebarHeader>
 
       <SidebarPrimaryActions
         newThreadShortcut={newThreadShortcut}
@@ -595,10 +514,6 @@ export function Sidebar() {
         />
 
         <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col">
-          <div className="ml-2 mr-1 flex h-7 shrink-0 items-center px-2.5 text-base font-medium text-subtle-foreground">
-            {t("sidebar.projectsGroup")}
-          </div>
-
           {grouped.groups.length === 0 ? (
             <SidebarEmptyWorkspaces
               hostActionsAvailable={hostActionsAvailable}
@@ -631,9 +546,10 @@ export function Sidebar() {
         </ScrollFadeViewport>
       </div>
 
-      <SidebarFooter
+      <ShellSidebarFooter
         theme={theme}
         onCycleTheme={() => void cycleTheme()}
+        settingsActive={false}
         onOpenSettings={() => setActiveView("settings")}
       />
 

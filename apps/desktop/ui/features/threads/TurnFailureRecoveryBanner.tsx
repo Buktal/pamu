@@ -195,7 +195,7 @@ export function TurnFailureRecoveryBanner({
         <Button
           type="button"
           size="xs"
-          variant="secondary"
+          variant="outline"
           data-testid="recovery-banner-retry"
           disabled={retryDisabled}
           onClick={onRetry}
@@ -212,7 +212,7 @@ export function TurnFailureRecoveryBanner({
             variant="outline"
             data-testid="recovery-banner-switch-provider"
             onClick={onSwitchProvider}
-            className="gap-1.5 border-warning bg-card text-foreground"
+            className="gap-1.5"
           >
             <ArrowLeftRight />
             <span>{t("usage.recoverySwitchProvider")}</span>
@@ -228,7 +228,7 @@ export function TurnFailureRecoveryBanner({
               data-testid="recovery-banner-reprobe"
               disabled={probing}
               onClick={() => void handleReprobe()}
-              className="gap-1.5 border-destructive bg-card text-foreground"
+              className="gap-1.5"
             >
               <RefreshCw className={cn(probing && "animate-spin")} />
               <span>{t("usage.recoveryReprobe")}</span>
@@ -239,7 +239,7 @@ export function TurnFailureRecoveryBanner({
               variant="outline"
               data-testid="recovery-banner-open-marketplace"
               onClick={onOpenMarketplace}
-              className="gap-1.5 border-destructive bg-card text-foreground"
+              className="gap-1.5"
             >
               <Store />
               <span>{t("usage.recoveryOpenMarketplace")}</span>

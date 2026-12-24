@@ -422,7 +422,7 @@ function ToolCallDetailPanel({
               size="xs"
               variant="outline"
               onClick={onRetryDetail}
-              className="gap-1 border-destructive bg-card text-foreground"
+              className="gap-1"
             >
               <RefreshCw />
               <span>{t("thread.toolDetailRetry")}</span>

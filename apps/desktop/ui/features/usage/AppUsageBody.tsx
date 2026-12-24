@@ -7,10 +7,11 @@ import type {
   UsageDateRange,
   UsageSummary,
 } from "@pamu/contracts";
-import { Trash2 } from "lucide-react";
+import { BarChart3, Trash2 } from "lucide-react";
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { EmptyState } from "@/components/EmptyState";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import {
   formatCompactTokens,
@@ -110,11 +111,11 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
     },
     {
       key: "models",
-      value: String(summary.activeModels),
+      value: summary.activeModels.toLocaleString(),
       label: t("usage.cardActiveModelsProviders"),
       subLabel: t("usage.cardProvidersModelsSub", {
-        providers: summary.activeProviders,
-        models: summary.activeModels,
+        providers: summary.activeProviders.toLocaleString(),
+        models: summary.activeModels.toLocaleString(),
       }),
     },
   ];
@@ -205,6 +206,41 @@ export function AppUsageBody({
   anchorDate,
 }: AppUsageBodyProps) {
   const { t } = useTranslation();
+  const isEmpty =
+    snapshot.summary.totalTurns === 0 &&
+    snapshot.heatmapDays.length === 0 &&
+    snapshot.dailySeries.length === 0 &&
+    snapshot.providers.length === 0 &&
+    snapshot.models.length === 0 &&
+    snapshot.threads.length === 0;
+
+  if (isEmpty) {
+    return (
+      <div className="flex flex-col gap-5" data-testid="app-usage-body">
+        <div className="rounded-xl bg-surface">
+          <EmptyState
+            data-testid="app-usage-empty-state"
+            icon={<BarChart3 />}
+            title={t("usage.emptyTitle")}
+            description={t("usage.emptyDescription")}
+            action={
+              dateRange !== "all" &&
+              (snapshot.rawRecordCount > 0 || snapshot.rollupRowCount > 0) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onDateRangeChange("all")}
+                >
+                  {t("usage.emptyViewAllAction")}
+                </Button>
+              ) : undefined
+            }
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-5" data-testid="app-usage-body">
@@ -237,11 +273,10 @@ export function AppUsageBody({
         </span>
         <Button
           type="button"
-          variant="outline"
+          variant="destructive-outline"
           size="sm"
           data-testid="usage-reset-trigger-button"
           onClick={onRequestReset}
-          className="border-destructive text-destructive hover:bg-destructive-surface hover:text-destructive-surface-foreground"
         >
           <Trash2 data-icon="inline-start" />
           {t("usage.resetButton")}

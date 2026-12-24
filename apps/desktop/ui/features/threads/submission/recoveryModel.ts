@@ -28,7 +28,6 @@ export const RESTART_CONTINUATION_PROMPT =
 export interface ThreadRecoveryBannerModel {
   turnId: string;
   previousStatus: TurnStatus;
-  hasNativeSession: boolean;
   wasNeverStarted: boolean;
   resumePrompt: string;
   reason: string;
@@ -88,8 +87,6 @@ export function findPendingThreadRecovery(params: {
     return null;
   }
 
-  const hasNativeSession =
-    reconciled?.hasNativeSession ?? Boolean(snapshot.thread.nativeSession);
   const unstarted =
     reconciled?.previousStatus === "queued" ||
     reconciled?.previousStatus === "starting" ||
@@ -106,7 +103,6 @@ export function findPendingThreadRecovery(params: {
   return {
     turnId: latestTurn.id,
     previousStatus,
-    hasNativeSession,
     wasNeverStarted,
     resumePrompt,
     reason: latestTurn.error ?? INTERRUPTED_BY_RESTART_REASON,

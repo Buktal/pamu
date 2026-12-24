@@ -8,8 +8,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { AppCheckbox } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Checkbox } from "@/components/ui/checkbox";
 
 export interface FullAccessConfirmDialogProps {
   open: boolean;
@@ -97,13 +97,13 @@ export function FullAccessConfirmDialog({
           htmlFor={checkboxId}
           className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-sm text-foreground select-none hover:bg-surface-hover"
         >
-          <Checkbox
+          <AppCheckbox
             id={checkboxId}
             checked={acknowledged}
             onCheckedChange={(checked) => setAcknowledged(Boolean(checked))}
             onKeyDown={handleBlockEnterKeyDown}
             data-testid="full-access-risk-checkbox"
-            className="mt-0.5 border-input-border bg-input text-destructive-foreground data-checked:border-destructive data-checked:bg-destructive"
+            className="mt-0.5 data-checked:border-destructive-solid data-checked:bg-destructive-solid"
           />
           <span className="leading-snug">
             {t("permission.fullAccessAckCheckbox")}

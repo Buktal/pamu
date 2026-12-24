@@ -21,19 +21,18 @@ import {
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppCheckbox, AppTextarea } from "@/components/FormField";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuRadioItem,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuRadioGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Textarea } from "@/components/ui/textarea";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import {
   formatPushFailureDetails,
@@ -350,7 +349,6 @@ export function GitPushDefaultBranchGuard({
           disabled={disabled}
           data-testid="git-push-create-branch-shortcut"
           onClick={onSwitchToCreateBranch}
-          className="border-warning bg-card text-foreground"
         >
           <GitBranch />
           <span>{t("git.pushDefaultBranchCreateBranchAction")}</span>
@@ -364,7 +362,7 @@ export function GitPushDefaultBranchGuard({
           disabled ? "cursor-default opacity-60" : "cursor-pointer",
         )}
       >
-        <Checkbox
+        <AppCheckbox
           id="git-push-confirm-default-branch"
           data-testid="git-push-confirm-default-branch"
           checked={confirmed}
@@ -434,7 +432,7 @@ export function GitPushFailureSection({
               </span>
             </Button>
           </div>
-          <Textarea
+          <AppTextarea
             readOnly
             value={details}
             className="field-sizing-fixed max-h-36 min-h-24 w-full rounded-lg border-input-border bg-input font-mono text-xs whitespace-pre-wrap break-words text-foreground"

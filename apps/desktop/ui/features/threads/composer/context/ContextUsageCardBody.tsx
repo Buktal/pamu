@@ -198,7 +198,7 @@ export function ContextUsagePopoverBody({
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="outline"
                 data-testid="context-popover-compact-button"
                 disabled={!canTriggerCompact}
                 onClick={onCompact}

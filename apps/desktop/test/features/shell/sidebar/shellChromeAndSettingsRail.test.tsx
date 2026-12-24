@@ -1,16 +1,19 @@
 /**
- * Regression tests for shell chrome geometry, responsive settings icon rail accessibility,
- * platform side-pane sheet radius, and compact command palette row styling.
+ * Regression tests for shell chrome geometry, zero-shift sidebar header & width across Workspace/Settings,
+ * non-duplicated TitleBar/WorkspaceSidePane utility ordering, platform sheet radii, and palette rows.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SettingsSidebar } from "@/features/settings";
 import { CommandPaletteEntryRow } from "@/features/shell/command-palette/CommandPaletteRows";
+import { ResizableSidebarFrame } from "@/features/shell/ShellSidebarFrame";
 import { TitleBar } from "@/features/shell/titlebar/TitleBar";
-import { WorkspaceSidePane } from "@/features/workspace/pane";
+import { WorkspaceSidePaneView } from "@/features/workspace/pane/WorkspaceSidePane";
 import i18n from "@/i18n";
 import {
   INITIAL_HOST_INFO,
@@ -23,15 +26,18 @@ afterEach(() => {
   useSettingsStore.setState({ hostInfo: INITIAL_HOST_INFO });
   useLayoutStore.setState({
     sidebarOpen: true,
+    sidebarWidth: 264,
     sidePaneOpen: false,
     sidePaneTab: "files",
   });
-  useNavigationStore.setState({ settingsSection: "general" });
+  useNavigationStore.setState({
+    activeView: "home",
+    settingsSection: "general",
+  });
 });
 
-describe("shell chrome, responsive settings rail, and compact palette rows", () => {
-  test("SettingsSidebar exposes responsive icon-rail classes, screen-reader labels, and active page state", () => {
-    useNavigationStore.setState({ settingsSection: "appearance" });
+describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows", () => {
+  test("SettingsSidebar preserves full width, shared ShellSidebarHeader, and always-visible search", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TooltipProvider delay={300}>
@@ -41,46 +47,172 @@ describe("shell chrome, responsive settings rail, and compact palette rows", () 
     );
 
     expect(html).toContain('data-testid="settings-sidebar"');
-    expect(html).toContain('data-testid="settings-nav-appearance"');
+    expect(html).toContain('data-testid="shell-sidebar-header"');
+    expect(html).toContain('data-testid="settings-back-to-workspace"');
+    expect(html).toContain('data-testid="settings-nav-general"');
     expect(html).toContain('aria-current="page"');
-    expect(html).toContain("sr-only truncate lg:not-sr-only");
-    expect(html).toContain("hidden h-9 rounded-xl border-border");
+    expect(html).not.toContain("sr-only truncate lg:not-sr-only");
+    expect(html).not.toContain("hidden h-8 rounded-lg border-border");
+    expect(html).toContain('data-testid="shell-sidebar-footer"');
+    expect(html).toContain('data-testid="sidebar-theme-toggle"');
+    expect(html).toContain('data-testid="sidebar-settings-button"');
+    expect(html.match(/data-testid="brand-badge"/g)?.length ?? 0).toBe(1);
   });
 
-  test("TitleBar and WorkspaceSidePane render 48px headers and platform-specific sheet radii", () => {
-    useSettingsStore.setState({
-      hostInfo: { ...INITIAL_HOST_INFO, platform: "windows" },
-    });
-    const titleBarHtml = renderToStaticMarkup(
+  test("ResizableSidebarFrame binds both Workspace and Settings to sidebarWidth with zero jump", () => {
+    const settingsFrameHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ResizableSidebarFrame open resizable={false} platform="windows">
+          <div>rail</div>
+        </ResizableSidebarFrame>
+      </I18nextProvider>,
+    );
+    expect(settingsFrameHtml).toContain('data-testid="sidebar-static-spacer"');
+    expect(settingsFrameHtml).toContain("width:264px");
+    expect(settingsFrameHtml).toContain("min-width:264px;width:264px");
+    expect(settingsFrameHtml).not.toContain("w-[68px]");
+    expect(settingsFrameHtml).not.toContain("lg:w-[264px]");
+
+    const workspaceFrameHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ResizableSidebarFrame open resizable platform="windows">
+          <div>rail</div>
+        </ResizableSidebarFrame>
+      </I18nextProvider>,
+    );
+    expect(workspaceFrameHtml).toContain('data-testid="sidebar-resize-handle"');
+    expect(workspaceFrameHtml).toContain("width:264px");
+    expect(workspaceFrameHtml).toContain("min-width:264px;width:264px");
+  });
+
+  test("TitleBar orders [?] -> [terminal] -> [|] and hides duplicate [|] when right pane owns it", () => {
+    const homeBarHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TooltipProvider delay={0}>
-          <TitleBar showSidePaneToggle showTerminalToggle />
+          <TitleBar
+            showSidePaneToggle
+            showTerminalToggle
+            onToggleTerminal={() => {}}
+          />
         </TooltipProvider>
       </I18nextProvider>,
     );
-    expect(titleBarHtml).toContain("h-12");
+    const helpIdx = homeBarHtml.indexOf(
+      'data-testid="titlebar-help-menu-trigger"',
+    );
+    const terminalIdx = homeBarHtml.indexOf(
+      'data-testid="titlebar-toggle-terminal"',
+    );
+    const sidePaneIdx = homeBarHtml.indexOf(
+      'data-testid="titlebar-toggle-side-pane"',
+    );
+    expect(helpIdx).toBeGreaterThan(-1);
+    expect(terminalIdx).toBeGreaterThan(helpIdx);
+    expect(sidePaneIdx).toBeGreaterThan(terminalIdx);
 
+    const openSidePaneBarHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={0}>
+          <TitleBar
+            showSidePaneToggle={false}
+            showTerminalToggle
+            onToggleTerminal={() => {}}
+            hideWindowControls
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(openSidePaneBarHtml).toContain(
+      'data-testid="titlebar-help-menu-trigger"',
+    );
+    expect(openSidePaneBarHtml).toContain(
+      'data-testid="titlebar-toggle-terminal"',
+    );
+    expect(openSidePaneBarHtml).not.toContain(
+      'data-testid="titlebar-toggle-side-pane"',
+    );
+
+    const appSource = readFileSync(
+      resolve(import.meta.dir, "../../../../ui/App.tsx"),
+      "utf8",
+    );
+    expect(appSource).toContain(
+      "showSidePaneToggle={stage.canShowSidePane && !stage.showRightSidePane}",
+    );
+
+    const titleBarSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/shell/titlebar/TitleBar.tsx",
+      ),
+      "utf8",
+    );
+    expect(titleBarSource).toContain(
+      'showCollapsedBrandControls && isWindows && "pl-1.5"',
+    );
+    expect(titleBarSource).toContain(
+      'showCollapsedBrandControls && isMac && "pl-17"',
+    );
+  });
+
+  test("WorkspaceSidePaneView keeps full-width header, icon-md active close toggle, body-only width lock, and platform sheet radii", () => {
+    const commonProps = {
+      executionRoot: null,
+      sidePaneTab: "files" as const,
+      activeSidePaneTabId: "files",
+      subagentTabs: [],
+      onSelectTab: () => {},
+      onCloseSubagentTab: () => {},
+      onClosePane: () => {},
+    };
     const winPaneHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TooltipProvider delay={0}>
-          <WorkspaceSidePane executionRoot={null} />
+          <WorkspaceSidePaneView {...commonProps} platform="windows" />
         </TooltipProvider>
       </I18nextProvider>,
     );
-    expect(winPaneHtml).toContain("h-12");
+    expect(winPaneHtml).toContain("h-12 w-full min-w-0");
     expect(winPaneHtml).toContain("rounded-md");
+    expect(winPaneHtml).toContain('data-testid="side-pane-close"');
+    expect(winPaneHtml).toContain("bg-selected");
+    expect(winPaneHtml).toContain("size-7");
+    expect(winPaneHtml).toContain('data-testid="side-pane-body-frame"');
+    expect(winPaneHtml).toContain("w-[var(--pamu-pane-locked-width,100%)]");
 
-    useSettingsStore.setState({
-      hostInfo: { ...INITIAL_HOST_INFO, platform: "macos" },
-    });
     const macPaneHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TooltipProvider delay={0}>
-          <WorkspaceSidePane executionRoot={null} />
+          <WorkspaceSidePaneView {...commonProps} platform="macos" />
         </TooltipProvider>
       </I18nextProvider>,
     );
-    expect(macPaneHtml).toContain("rounded-xl");
+    expect(macPaneHtml).toContain("shadow-xs rounded-xl");
+
+    const closingPaneHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={0}>
+          <WorkspaceSidePaneView
+            {...commonProps}
+            platform="windows"
+            showCloseButton={false}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(closingPaneHtml).not.toContain('data-testid="side-pane-close"');
+
+    const canvasSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/shell/ShellCanvasLayout.tsx",
+      ),
+      "utf8",
+    );
+    expect(canvasSource).not.toContain(
+      "w-[var(--pamu-pane-locked-width,100%)]",
+    );
+    expect(canvasSource).toContain("showCloseButton={showRightSidePane}");
   });
 
   test("CommandPaletteEntryRow renders 32px compact height and unified ShortcutKbd keycaps", () => {

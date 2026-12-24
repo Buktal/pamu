@@ -152,7 +152,7 @@ function ReadOnlyComposerBanner({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
+            variant="outline"
             disabled={isRestoringArchive}
             onClick={onRestoreArchived}
             className="shrink-0 gap-1.5"
@@ -184,7 +184,7 @@ function ReadOnlyComposerBanner({
             <Button
               type="button"
               size="xs"
-              variant="secondary"
+              variant="outline"
               data-testid="deleted-instance-switch-cta"
               onClick={onStartRepairSwitch}
               className="shrink-0"
@@ -198,7 +198,7 @@ function ReadOnlyComposerBanner({
               size="xs"
               variant="outline"
               onClick={onOpenProviderSettings}
-              className="shrink-0 border-warning bg-card text-foreground"
+              className="shrink-0"
             >
               {t("home.manageProviders")}
             </Button>
@@ -232,7 +232,7 @@ function ReadOnlyComposerBanner({
             variant="outline"
             disabled={isRebuildingWorktree}
             onClick={onRebuildWorktree}
-            className="shrink-0 gap-1.5 border-warning bg-card text-foreground"
+            className="shrink-0 gap-1.5"
           >
             {isRebuildingWorktree ? <Spinner /> : <RotateCcw />}
             <span>

@@ -60,6 +60,7 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
     expect(html).toContain("overflow-auto");
     expect(html).toContain('data-testid="workspace-trust-cancel"');
     expect(html).toContain('data-default-focus="true"');
+    expect(html).not.toContain("autofocus");
     expect(html).toContain('data-testid="workspace-trust-confirm"');
     // Confirm button must NOT carry default-focus marker.
     const confirmIdx = html.indexOf('data-testid="workspace-trust-confirm"');

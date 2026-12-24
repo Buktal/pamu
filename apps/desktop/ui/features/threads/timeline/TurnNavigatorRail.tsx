@@ -212,7 +212,7 @@ export function TurnNavigatorRail({
                           )
                         }
                         onClick={() => onSelectTurn(item, navIndex)}
-                        className="flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="relative flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm after:absolute after:-inset-x-1 after:-inset-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     }
                   >

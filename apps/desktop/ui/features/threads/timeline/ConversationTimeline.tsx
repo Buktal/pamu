@@ -369,7 +369,7 @@ export function ConversationTimeline({
             title={scrollButtonLabel}
             onClick={scrollToBottom}
             className={cn(
-              "pointer-events-auto relative inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-input-border bg-input bg-clip-border text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "pointer-events-auto relative inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-input-border bg-input bg-clip-border text-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               isStreaming && "pamu-scroll-to-bottom-streaming",
             )}
           >

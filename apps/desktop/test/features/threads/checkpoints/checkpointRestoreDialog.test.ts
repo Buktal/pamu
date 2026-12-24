@@ -212,7 +212,7 @@ describe("CheckpointRestoreDialogBody", () => {
       makeBaseProps({ cumulativeAvailable: true }),
     );
     expect(enHtml).toContain('data-testid="checkpoint-restore-scope-toggle"');
-    expect(enHtml).toContain("This turn only");
+    expect(enHtml).toContain("This reply only");
     expect(enHtml).toContain("Cumulative through latest");
     expect(enHtml).toContain("Delete created file");
     expect(enHtml).toContain("Restore deleted file");
@@ -249,7 +249,7 @@ describe("CheckpointRestoreDialogBody", () => {
       'data-testid="checkpoint-restore-inline-diff-mode"',
     );
     expect(diffHtml).toContain("Restore impact");
-    expect(diffHtml).toContain("Turn changes");
+    expect(diffHtml).toContain("Reply changes");
     expect(diffHtml).toContain("pamu-code-view-surface");
 
     const truncatedDiff: CheckpointDiffResult = {

@@ -6,14 +6,15 @@
 import type { HostInfo } from "@pamu/contracts";
 import { Bug, FileArchive, FolderOpen, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { BrandBadge } from "@/components/shell-chrome";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { VersionCopyButton } from "@/components/VersionCopyButton";
 import {
@@ -38,7 +39,7 @@ function AboutDialogFooterActions({
   const { t } = useTranslation();
 
   return (
-    <DialogFooter className="gap-2">
+    <AppDialogFooter className="gap-2">
       <Button
         type="button"
         variant="outline"
@@ -57,11 +58,11 @@ function AboutDialogFooterActions({
         <FileArchive data-icon="inline-start" />
         {t("about.exportDiagnosticBundle")}
       </Button>
-      <Button type="button" onClick={onGoToSettings}>
+      <Button type="button" variant="outline" onClick={onGoToSettings}>
         <Settings data-icon="inline-start" />
         {t("about.goToSettings")}
       </Button>
-    </DialogFooter>
+    </AppDialogFooter>
   );
 }
 
@@ -84,7 +85,7 @@ export function AboutDialogBody({
   return (
     <>
       <DialogHeader>
-        <AppDialogTitle className="flex items-center gap-2.5">
+        <AppDialogTitle className="flex items-center gap-2.5 pr-9">
           <BrandBadge className="size-6" />
           <span>{t("about.title")}</span>
         </AppDialogTitle>

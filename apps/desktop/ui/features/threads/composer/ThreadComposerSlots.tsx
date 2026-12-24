@@ -4,7 +4,6 @@
  * (save queued follow-up edit, queue follow-up + stop, or send).
  */
 
-import { cn } from "cn";
 import { ArrowUp, Check, ListPlus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -114,17 +113,13 @@ export function ComposerSubmitControls({
   const stopButton = (isPrimary: boolean) => (
     <Button
       type="button"
-      variant={isPrimary ? undefined : "outline"}
+      variant={isPrimary ? "default" : "outline"}
       size="icon"
       aria-label={stopActionLabel}
       title={stopActionLabel}
       disabled={!activity.canInterrupt}
       onClick={onInterrupt}
-      className={cn(
-        "shrink-0 rounded-full",
-        isPrimary &&
-          "bg-primary text-primary-foreground hover:bg-primary-hover",
-      )}
+      className="shrink-0 rounded-full"
     >
       {activity.isStopping ? (
         <Spinner className="size-4" />
@@ -145,7 +140,7 @@ export function ComposerSubmitControls({
           title={t("thread.saveQueuedFollowupAction")}
           disabled={exitSettling}
           onClick={followupQueue.onSaveEdit}
-          className="size-7 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
+          className="size-7 shrink-0 rounded-full"
         >
           <Check className="size-3.5" />
         </Button>
@@ -186,7 +181,7 @@ export function ComposerSubmitControls({
       aria-label={t("thread.sendLabel")}
       disabled={activity.sendDisabled}
       onClick={onSend}
-      className="shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
+      className="shrink-0 rounded-full"
     >
       {isSubmitting ? <Spinner /> : <ArrowUp />}
     </Button>

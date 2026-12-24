@@ -121,7 +121,7 @@ export function TerminalSearchBar({
     <search
       data-testid="terminal-search-bar"
       aria-label={t("terminal.searchLabel")}
-      className="flex items-center gap-1 rounded-xl border border-border bg-popover px-2.5 py-1 text-popover-foreground shadow-composer-soft"
+      className="flex items-center gap-1 rounded-xl border border-border bg-popover px-2.5 py-1 text-popover-foreground shadow-composer-soft focus-within:border-border-hover focus-within:ring-2 focus-within:ring-ring/50"
     >
       <Search className="size-3.5 shrink-0 text-subtle-foreground" />
       <Input

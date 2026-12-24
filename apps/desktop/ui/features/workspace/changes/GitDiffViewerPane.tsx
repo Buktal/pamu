@@ -191,6 +191,7 @@ export function GitDiffViewerPane({
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <Button
                       type="button"
+                      variant="outline"
                       size="sm"
                       onClick={() => onOpenExternal(entry)}
                     >
@@ -233,7 +234,6 @@ export function GitDiffViewerPane({
                       size="xs"
                       variant="outline"
                       onClick={() => onOpenExternal(entry)}
-                      className="border-warning bg-card"
                     >
                       <ExternalLink />
                       <span>{t("files.openExternal")}</span>

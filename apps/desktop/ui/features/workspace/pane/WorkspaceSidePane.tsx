@@ -26,8 +26,8 @@ import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
 import { AppTooltipContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
+import { WindowControls } from "@/components/shell-chrome";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
-import { WindowControls } from "@/components/WindowControls";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import {
@@ -47,6 +47,7 @@ export interface WorkspaceSidePaneProps {
   changesSlot?: ReactNode;
   renderSubagentTabIcon?: (tab: SubagentSidePaneTab) => ReactNode;
   renderSubagentDetailPane?: (tab: SubagentSidePaneTab) => ReactNode;
+  showCloseButton?: boolean;
   showWindowControls?: boolean;
 }
 
@@ -138,6 +139,7 @@ export function WorkspaceSidePaneView({
   changesSlot,
   renderSubagentTabIcon,
   renderSubagentDetailPane,
+  showCloseButton = true,
   showWindowControls = true,
   sidePaneTab,
   activeSidePaneTabId,
@@ -174,7 +176,7 @@ export function WorkspaceSidePaneView({
         shellChrome.sheetRadiusClass,
       )}
     >
-      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-2 select-none">
+      <header className="flex h-12 w-full min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-2 select-none">
         <div className="pamu-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1">
           <ClosableTabs
             value={resolvedTabId}
@@ -213,14 +215,16 @@ export function WorkspaceSidePaneView({
                   title: tab.title,
                 })}
                 onClose={() => onCloseSubagentTab(tab.tabId)}
+                leading={
+                  renderSubagentTabIcon ? (
+                    renderSubagentTabIcon(tab)
+                  ) : (
+                    <Bot className="size-4 shrink-0 text-info" />
+                  )
+                }
                 className="min-w-0 max-w-36"
               >
-                {renderSubagentTabIcon ? (
-                  renderSubagentTabIcon(tab)
-                ) : (
-                  <Bot className="size-4 shrink-0 text-info" />
-                )}
-                <span className="min-w-0 truncate">{tab.title}</span>
+                {tab.title}
               </ClosableTabItem>
             ))}
           </ClosableTabs>
@@ -237,7 +241,7 @@ export function WorkspaceSidePaneView({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon-md"
                     data-testid="side-pane-open-external-editor"
                     aria-label={t("sidePane.openInExternalEditor")}
                     onClick={() => {
@@ -264,49 +268,57 @@ export function WorkspaceSidePaneView({
               </AppTooltipContent>
             </Tooltip>
           )}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  data-testid="side-pane-close"
-                  aria-label={t("sidePane.close")}
-                  onClick={onClosePane}
-                  className="text-muted-foreground hover:text-foreground"
-                />
-              }
-            >
-              <PanelRightExpandedIcon />
-            </TooltipTrigger>
-            <AppTooltipContent side="bottom">
-              <span className="text-sm">
-                {t("sidePane.close")} ({shortcutLabel})
-              </span>
-            </AppTooltipContent>
-          </Tooltip>
+          {showCloseButton && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-md"
+                    data-testid="side-pane-close"
+                    aria-label={t("sidePane.close")}
+                    aria-pressed
+                    onClick={onClosePane}
+                    className="bg-selected text-foreground hover:bg-hover"
+                  />
+                }
+              >
+                <PanelRightExpandedIcon />
+              </TooltipTrigger>
+              <AppTooltipContent side="bottom">
+                <span className="text-sm">
+                  {t("sidePane.close")} ({shortcutLabel})
+                </span>
+              </AppTooltipContent>
+            </Tooltip>
+          )}
 
           {showWindowControls && <WindowControls />}
         </div>
       </header>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {activeSubagentTab
-          ? (renderSubagentDetailPane?.(activeSubagentTab) ?? null)
-          : resolvedTabId === "files"
-            ? (filesSlot ?? (
-                <SidePanePlaceholder
-                  tab="files"
-                  executionRoot={executionRoot}
-                />
-              ))
-            : (changesSlot ?? (
-                <SidePanePlaceholder
-                  tab="changes"
-                  executionRoot={executionRoot}
-                />
-              ))}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div
+          data-testid="side-pane-body-frame"
+          className="flex h-full min-h-0 w-[var(--pamu-pane-locked-width,100%)] shrink-0 flex-col overflow-hidden"
+        >
+          {activeSubagentTab
+            ? (renderSubagentDetailPane?.(activeSubagentTab) ?? null)
+            : resolvedTabId === "files"
+              ? (filesSlot ?? (
+                  <SidePanePlaceholder
+                    tab="files"
+                    executionRoot={executionRoot}
+                  />
+                ))
+              : (changesSlot ?? (
+                  <SidePanePlaceholder
+                    tab="changes"
+                    executionRoot={executionRoot}
+                  />
+                ))}
+        </div>
       </div>
     </aside>
   );

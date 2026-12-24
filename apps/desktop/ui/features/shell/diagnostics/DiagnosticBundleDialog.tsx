@@ -19,11 +19,12 @@ import { Button } from "@/components/Button";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { formatStorageBytes } from "@/features/settings/storage";
 import { openBugReport, useDialogStore } from "@/state";
@@ -41,14 +42,6 @@ export const DIAGNOSTIC_INCLUDED_FILES: readonly string[] = [
   "providers.redacted.json",
   "external_mcp.redacted.json",
   "logs/*.jsonl",
-];
-
-/** Sensitive local stores hard-excluded from every diagnostic `.zip` (mirrors Rust `DIAGNOSTIC_BUNDLE_EXCLUDED_STORES`). */
-export const DIAGNOSTIC_EXCLUDED_STORES: readonly string[] = [
-  "secrets.enc",
-  "agent.sqlite3*",
-  "workspace source code",
-  "terminal scrollback",
 ];
 
 // Renders export-saved confirmation with path, size, optional truncation notice, and GitHub bug-report CTA.
@@ -227,7 +220,12 @@ export function DiagnosticBundleDialogBody({
         </ul>
         <div className="border-t border-border-subtle px-4 py-2.5 text-xs text-muted-foreground">
           {t("diagnostics.guaranteeExcludedStores", {
-            stores: DIAGNOSTIC_EXCLUDED_STORES.join(", "),
+            stores: [
+              "secrets.enc",
+              "agent.sqlite3*",
+              t("diagnostics.excludedWorkspaceSource"),
+              t("diagnostics.excludedTerminalOutput"),
+            ].join(", "),
           })}
         </div>
       </section>
@@ -278,7 +276,7 @@ export function DiagnosticBundleDialog() {
         className="flex max-h-[85vh] flex-col sm:max-w-lg"
       >
         <DialogHeader className="shrink-0">
-          <div className="flex items-center gap-2 pr-6">
+          <div className="flex items-center gap-2 pr-9">
             <FileArchive className="size-5 shrink-0 text-foreground" />
             <AppDialogTitle>{t("diagnostics.dialogTitle")}</AppDialogTitle>
           </div>
@@ -292,7 +290,7 @@ export function DiagnosticBundleDialog() {
           onReportIssue={() => openBugReport()}
         />
 
-        <DialogFooter className="shrink-0 gap-2 pt-2">
+        <AppDialogFooter className="shrink-0 gap-2">
           <Button
             type="button"
             variant="outline"
@@ -315,7 +313,7 @@ export function DiagnosticBundleDialog() {
               ? t("diagnostics.savingAction")
               : t("diagnostics.saveBundleAction")}
           </Button>
-        </DialogFooter>
+        </AppDialogFooter>
       </AppDialogContent>
     </Dialog>
   );

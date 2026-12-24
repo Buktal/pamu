@@ -17,7 +17,7 @@ export const workspacePaneLocale = defineLocaleBundle({
         "选择或打开本地工作区后，可在此浏览项目文件与变更。",
       filesEmptyTitle: "文件浏览器",
       filesEmptyDescription:
-        "已连接工作区「{{name}}」的目录懒加载与 8 MiB 只读文件预览底座。",
+        "浏览「{{name}}」中的文件和目录，点击即可预览内容。",
       changesEmptyTitle: "本地变更",
       changesEmptyDescription:
         "已就绪查看「{{name}}」的工作区变更与本地 Git 状态。",
@@ -99,7 +99,7 @@ export const workspacePaneLocale = defineLocaleBundle({
         "Select or open a local workspace to browse files and changes here.",
       filesEmptyTitle: "File Explorer",
       filesEmptyDescription:
-        "Connected to lazy directory listing and 8 MiB read-only file preview for {{name}}.",
+        "Browse files and folders in {{name}}; click any file to preview it.",
       changesEmptyTitle: "Local Changes",
       changesEmptyDescription:
         "Ready to inspect working-tree diffs and local Git status for {{name}}.",

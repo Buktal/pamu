@@ -141,10 +141,12 @@ function TerminalTabItem({
       closeTestId={`terminal-tab-close-${tab.terminalId}`}
       closeAriaLabel={t("terminal.closeTab", { label: tab.label })}
       onClose={onClose}
+      leading={
+        <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+      }
       className="max-w-44"
     >
-      <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
-      <span className="truncate">{tab.label}</span>
+      {tab.label}
     </ClosableTabItem>
   );
 }

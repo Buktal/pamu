@@ -86,7 +86,7 @@ function AttachmentCard({
           data-testid={`attachment-remove-${item.id}`}
           aria-label={t("attachments.removeAction", { name: item.fileName })}
           onClick={() => onRemove(item.id)}
-          className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+          className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 transition-opacity after:absolute after:-inset-1.5 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
         >
           <X className="size-2.5" />
         </Pressable>
@@ -146,7 +146,7 @@ function AttachmentCard({
           aria-label={t("attachments.retryAction", { name: item.fileName })}
           title={t("attachments.retryAction", { name: item.fileName })}
           onClick={() => onRetry(item.id)}
-          className="flex size-5 shrink-0 items-center justify-center rounded-md text-destructive-surface-foreground hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative flex size-5 shrink-0 items-center justify-center rounded-md text-destructive-surface-foreground after:absolute after:-inset-1 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <RotateCcw className="size-3" />
         </Pressable>
@@ -158,7 +158,7 @@ function AttachmentCard({
         aria-label={t("attachments.removeAction", { name: item.fileName })}
         onClick={() => onRemove(item.id)}
         className={cn(
-          "absolute top-1 right-1 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "absolute top-1 right-1 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground transition-opacity after:absolute after:-inset-1.5 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           isFailed || isPending
             ? "opacity-100"
             : "opacity-0 group-hover:opacity-100",

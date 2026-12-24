@@ -37,6 +37,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { truncatePathMiddle } from "@/lib/executionRoot";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import type { WorktreeRowError } from "./managedWorktreesDialogStore";
 import {
@@ -235,7 +236,7 @@ function WorktreeRowMetadata({
         title={displayPath}
         className="block truncate font-mono text-xs text-subtle-foreground"
       >
-        {displayPath}
+        {truncatePathMiddle(displayPath, 54)}
       </span>
 
       {dirty?.isDirty && (

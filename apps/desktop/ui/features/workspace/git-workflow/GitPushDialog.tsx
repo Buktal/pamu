@@ -24,10 +24,11 @@ import { Button } from "@/components/Button";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
+import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import {
   handoffFromPushToPullRequest,
@@ -105,8 +106,8 @@ function GitPushDialogFooter({
       ? activeBranchPullRequest
       : null;
     return (
-      <DialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 border-0 bg-transparent p-0 pt-2">
-        <Button type="button" variant="secondary" onClick={onClose}>
+      <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
+        <Button type="button" variant="outline" onClick={onClose}>
           {t("git.pushCloseAction")}
         </Button>
         <Button
@@ -121,13 +122,13 @@ function GitPushDialogFooter({
               : t("git.pushOpenPrAction")}
           </span>
         </Button>
-      </DialogFooter>
+      </AppDialogFooter>
     );
   }
 
   if (pushing) {
     return (
-      <DialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 border-0 bg-transparent p-0 pt-2">
+      <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
         <Button
           type="button"
           variant="destructive-outline"
@@ -146,7 +147,7 @@ function GitPushDialogFooter({
           <Spinner />
           <span>{t("git.pushingAction")}</span>
         </Button>
-      </DialogFooter>
+      </AppDialogFooter>
     );
   }
 
@@ -157,8 +158,8 @@ function GitPushDialogFooter({
       : t("git.pushConfirmAction");
 
   return (
-    <DialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 border-0 bg-transparent p-0 pt-2">
-      <Button type="button" variant="secondary" onClick={onClose}>
+    <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
+      <Button type="button" variant="outline" onClick={onClose}>
         {t("deleteThreadDialog.cancel")}
       </Button>
       <Button
@@ -170,7 +171,7 @@ function GitPushDialogFooter({
         <CloudUpload />
         <span>{submitLabel}</span>
       </Button>
-    </DialogFooter>
+    </AppDialogFooter>
   );
 }
 
@@ -424,7 +425,7 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
         </AppDialogDescription>
       </DialogHeader>
 
-      <div className="flex flex-col gap-3.5 px-6 pb-6">
+      <div className="flex flex-col gap-3.5 px-6 pb-5">
         <GitPushOutcomeBanners
           preview={props.preview}
           previewLoading={props.previewLoading}
@@ -462,21 +463,21 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
         {props.pushFailure && !props.pushing && (
           <GitPushFailureSection failure={props.pushFailure} />
         )}
-
-        <GitPushDialogFooter
-          preview={props.preview}
-          pushing={props.pushing}
-          cancellingPush={props.cancellingPush}
-          pushResult={props.pushResult}
-          pushFailure={props.pushFailure}
-          activeBranchPullRequest={props.activeBranchPullRequest}
-          canSubmit={guard.canSubmit}
-          onCancelActivePush={props.onCancelActivePush}
-          onOpenPullRequest={props.onOpenPullRequest}
-          onSubmit={props.onSubmit}
-          onClose={props.onClose}
-        />
       </div>
+
+      <GitPushDialogFooter
+        preview={props.preview}
+        pushing={props.pushing}
+        cancellingPush={props.cancellingPush}
+        pushResult={props.pushResult}
+        pushFailure={props.pushFailure}
+        activeBranchPullRequest={props.activeBranchPullRequest}
+        canSubmit={guard.canSubmit}
+        onCancelActivePush={props.onCancelActivePush}
+        onOpenPullRequest={props.onOpenPullRequest}
+        onSubmit={props.onSubmit}
+        onClose={props.onClose}
+      />
     </>
   );
 }

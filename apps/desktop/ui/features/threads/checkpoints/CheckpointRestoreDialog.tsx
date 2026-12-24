@@ -19,13 +19,14 @@ import { useEffect, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useThreadProjection } from "@/agent/projection";
 import { Button } from "@/components/Button";
+import { AppCheckbox } from "@/components/FormField";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -178,7 +179,7 @@ function RestoreOverwriteConfirmGate({
       data-testid="checkpoint-restore-overwrite-gate"
       className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-warning bg-warning-surface px-3 py-2.5 text-sm text-warning-surface-foreground"
     >
-      <Checkbox
+      <AppCheckbox
         id={checkboxId}
         data-testid="checkpoint-restore-overwrite-checkbox"
         checked={checked}
@@ -232,7 +233,7 @@ function RestoreDialogFooter({
   });
 
   return (
-    <div className="flex shrink-0 flex-col gap-3 border-t border-border-subtle bg-panel px-5 py-3.5">
+    <AppDialogFooter className="mx-0 mb-0 shrink-0 flex-col items-stretch gap-3 px-5 py-3.5 sm:flex-col sm:justify-start">
       <RestoreOverwriteConfirmGate
         conflictCount={selectedConflictCount}
         checked={confirmOverwriteConflicts}
@@ -288,7 +289,7 @@ function RestoreDialogFooter({
           </Button>
         </div>
       </div>
-    </div>
+    </AppDialogFooter>
   );
 }
 

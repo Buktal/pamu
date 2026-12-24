@@ -175,7 +175,7 @@ describe("Composer Context + Thread Usage Popover", () => {
       }),
     );
     expect(emptyHtml).toContain('data-testid="popover-thread-usage-empty"');
-    expect(emptyHtml).toContain("No usage recorded on this thread yet");
+    expect(emptyHtml).toContain("No usage recorded in this chat yet");
     expect(emptyHtml).not.toContain("$0");
   });
 });

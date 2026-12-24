@@ -78,7 +78,7 @@ export function QueuedTurnBanner({
           disabled={disabled || cancelling}
           data-testid="queued-turn-cancel-button"
           onClick={onCancel}
-          className="shrink-0 gap-1.5 border-warning bg-card text-foreground"
+          className="shrink-0 gap-1.5"
         >
           {cancelling ? <Spinner /> : <X />}
           <span>{t("writeLease.cancelQueuedAction")}</span>

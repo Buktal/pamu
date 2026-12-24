@@ -66,7 +66,7 @@ describe("Home adaptive greeting, waterfall chips, and unified composer popovers
   test("HomeStarterChips renders staggered 65ms waterfall delays and 70%->100% hover contrast", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <HomeStarterChips onSelectPrompt={() => {}} onOpenSettings={() => {}} />
+        <HomeStarterChips onSelectPrompt={() => {}} />
       </I18nextProvider>,
     );
     expect(html).toContain("pamu-starter-waterfall");

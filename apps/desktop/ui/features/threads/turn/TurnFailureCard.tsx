@@ -63,7 +63,7 @@ function CopyDiagnosticsButton({
   return (
     <Button
       type="button"
-      variant="secondary"
+      variant="outline"
       size="xs"
       data-testid={testId}
       onClick={onClick}
@@ -106,7 +106,7 @@ function TurnFailureActions({
       {hasDetails && (
         <Button
           type="button"
-          variant="secondary"
+          variant="outline"
           size="xs"
           data-testid="turn-failure-details-button"
           onClick={onOpenDetails}
@@ -125,7 +125,7 @@ function TurnFailureActions({
 
       <Button
         type="button"
-        variant="secondary"
+        variant="outline"
         size="xs"
         data-testid="turn-failure-report-issue-button"
         onClick={onReportIssue}
@@ -138,7 +138,7 @@ function TurnFailureActions({
       {canRetry && (
         <Button
           type="button"
-          variant="secondary"
+          variant="outline"
           size="xs"
           data-testid="turn-failure-retry-button"
           disabled={retryDisabled}

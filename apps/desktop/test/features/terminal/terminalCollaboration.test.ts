@@ -652,7 +652,8 @@ describe("terminal collaboration enhancements", () => {
     expect(html).toContain('data-testid="terminal-unsplit-button"');
     expect(html).toContain('data-testid="terminal-search-button"');
     expect(html).toContain('data-testid="terminal-quote-selection-button"');
-    expect(html).toContain("执行根目录");
+    expect(html).toContain("当前目录");
+    expect(html).not.toContain("执行根目录");
     expect(html).not.toContain("当前工作区最多打开");
     expect(html).not.toContain("线程");
 

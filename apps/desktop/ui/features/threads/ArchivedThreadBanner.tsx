@@ -58,7 +58,7 @@ export function ArchivedThreadBanner({
             type="button"
             data-testid="archived-banner-restore"
             size="sm"
-            variant="secondary"
+            variant="outline"
             disabled={restoring}
             onClick={onRestore}
             className="gap-1.5"

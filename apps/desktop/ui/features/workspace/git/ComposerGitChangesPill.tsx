@@ -180,7 +180,7 @@ export function ComposerGitChangesPillTrigger({
         : t("git.composerPillCleanAria", { branch: branchDisplay });
 
   const pillBaseClass =
-    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover";
+    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover";
   const mergedClassName =
     typeof className === "function"
       ? (state: Parameters<typeof className>[0]) =>

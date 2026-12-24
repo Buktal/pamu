@@ -10,9 +10,9 @@ export const checkpointsLocale = defineLocaleBundle({
     checkpoints: {
       filesChanged: "{{count}} 个文件已更改",
       filesChangedOne: "1 个文件已更改",
-      notCapturedLabel: "本轮未捕获工作区检查点",
-      expandCard: "展开本轮更改文件列表",
-      collapseCard: "收起本轮更改文件列表",
+      notCapturedLabel: "本次未捕获工作区检查点",
+      expandCard: "展开本次更改文件列表",
+      collapseCard: "收起本次更改文件列表",
       restoreAction: "恢复",
       reviewAction: "审查",
       binaryShort: "二进制",
@@ -27,43 +27,43 @@ export const checkpointsLocale = defineLocaleBundle({
       fileKindRenamed: "重命名",
       renamedFrom: "原路径 {{oldPath}}",
       filesTruncatedNotice:
-        "仅展示前 {{shown}} 个文件（本轮共更改 {{total}} 个文件）；恢复操作仍覆盖完整检查点。",
+        "仅展示前 {{shown}} 个文件（共更改 {{total}} 个文件）；恢复操作仍覆盖完整检查点。",
       headChangedNotice:
-        "本轮期间 Git HEAD 发生变更；以下展示检查点前后工作区快照的真实树差异。",
+        "期间 Git HEAD 发生变更；以下展示检查点前后工作区快照的真实差异。",
       skippedTimeoutDetail:
-        "本轮执行前基线捕获超过 5 秒上限，已自动跳过检查点以保持启动流畅。",
+        "开始前基线捕获超过 5 秒上限，已自动跳过检查点以保持启动流畅。",
       skippedTimeoutBackoffDetail:
-        "同一执行根目录连续基线捕获超时，已短暂跳过本次检查点基线。",
+        "当前目录连续基线捕获超时，已短暂跳过本次检查点基线。",
       captureInterruptedDetail:
-        "Pamu 重启前本轮检查点捕获未完成，无法执行文件恢复。",
-      captureErrorDetail: "捕获本轮工作区检查点时发生错误，无法执行文件恢复。",
+        "Pamu 重启前检查点捕获未完成，无法执行文件恢复。",
+      captureErrorDetail: "捕获工作区检查点时发生错误，无法执行文件恢复。",
       noFilesDetail: "该检查点没有可展示的文件明细。",
       reviewPrunedTooltip: "该检查点已超过保留上限并被清理，无法查看差异。",
-      disabledAlreadyRestored: "该轮检查点的更改已全部恢复。",
-      disabledPruned: "该检查点已超过单线程 64 个上限并被清理，无法恢复。",
-      disabledSkippedTimeout: "该轮基线捕获超时未生成检查点，无法恢复。",
-      disabledCaptureError: "该轮检查点捕获失败，无法恢复。",
+      disabledAlreadyRestored: "该检查点的更改已全部恢复。",
+      disabledPruned: "该检查点已超过单对话 64 个上限并被清理，无法恢复。",
+      disabledSkippedTimeout: "基线捕获超时未生成检查点，无法恢复。",
+      disabledCaptureError: "检查点捕获失败，无法恢复。",
       disabledCheckpointUnavailable: "该检查点当前不可恢复。",
-      disabledThreadArchived: "已归档线程为只读状态，请先恢复线程后再操作。",
+      disabledThreadArchived: "已归档对话为只读状态，请先恢复对话后再操作。",
       disabledWorkspaceMissing: "工作区目录不可访问，请先重新定位目录。",
       disabledWorktreeUnavailable:
-        "该线程关联的受管 Worktree 缺失，请先重建或定位后再恢复。",
+        "该对话关联的工作副本（Worktree）缺失，请先重建或定位后再恢复。",
       disabledRestoreInProgress: "正在执行检查点恢复，请等待当前恢复完成。",
-      disabledPendingInteraction: "当前线程有待审批或待回复的交互，请先处理。",
-      disabledTurnQueued: "当前线程有排队等待执行的轮次，暂不可恢复。",
+      disabledPendingInteraction: "当前对话有待审批或待回复的确认，请先处理。",
+      disabledTurnQueued: "当前对话有排队等待执行的任务，暂不可恢复。",
       disabledTurnActive:
-        "当前线程有正在执行的轮次，请等待完成或停止后再恢复。",
+        "当前对话有正在执行的任务，请等待完成或停止后再恢复。",
       disabledWriteLeaseBusy:
-        "当前执行根目录正被其他写入轮次占用，请等待完成后再恢复。",
-      diffDialogTitle: "本轮变更审查",
+        "当前目录正被其他文件修改任务占用，请等待完成后再恢复。",
+      diffDialogTitle: "变更审查",
       diffDialogDescription:
-        "对比本轮执行前（before）与执行后（after）的快照差异。",
-      diffDialogAriaLabel: "文件 {{path}} 的本轮检查点差异",
+        "对比本次修改前（before）与修改后（after）的快照差异。",
+      diffDialogAriaLabel: "文件 {{path}} 的检查点差异",
       diffStyleUnified: "统一",
       diffStyleSplit: "分栏",
       diffWrapLines: "自动换行",
       diffHighLineBadge: "纯文本模式",
-      diffLoading: "正在加载本轮文件差异…",
+      diffLoading: "正在加载文件差异…",
       diffErrorTitle: "无法加载检查点差异",
       diffRetry: "重试",
       diffClose: "关闭",
@@ -75,22 +75,22 @@ export const checkpointsLocale = defineLocaleBundle({
         "完整差异大小 {{size}}（上限 {{limit}}），以下展示安全截断后的纯文本内容。",
       diffEmptyTitle: "无文本差异内容",
       diffEmptyDescription:
-        "该文件在本轮检查点中未产生可展示的文本差异（可能为空文件或仅模式变更）。",
+        "该文件在此次检查点中未产生可展示的文本差异（可能为空文件或仅模式变更）。",
       restoreDialogTitle: "预览并恢复工作区文件",
       restoreDialogDescription:
         "仅恢复所选路径的工作区文件至检查点前状态，不修改对话历史与 Git 暂存区。",
       restoreDialogAriaLabel: "工作区检查点恢复预览",
       restoreScopeLabel: "恢复范围",
-      restoreScopeTurn: "仅本轮改动",
-      restoreScopeCumulative: "本轮及后续累计改动",
+      restoreScopeTurn: "仅本次改动",
+      restoreScopeCumulative: "本次及后续累计改动",
       restoreScopeCumulativeHint:
-        "当前范围涵盖 {{count}} 个检查点轮次，将所选路径恢复到本轮执行前状态。",
+        "当前范围涵盖 {{count}} 个检查点，将所选路径恢复到本次修改前的状态。",
       restoreLoadingPreview: "正在检测磁盘状态与外部修改冲突…",
       restorePreviewErrorTitle: "无法加载恢复预览",
       restorePreviewRetry: "重试预览",
       restoreEmptyPreview: "当前范围内没有可恢复的文件更改。",
       restoreGroupSafeTitle: "可安全恢复（{{count}}）",
-      restoreGroupSafeHint: "磁盘内容与该轮结束状态一致，默认勾选恢复。",
+      restoreGroupSafeHint: "磁盘内容与该检查点结束状态一致，默认勾选恢复。",
       restoreGroupConflictsTitle: "存在外部修改（{{count}}）",
       restoreGroupConflictsHint:
         "默认不勾选以保留当前版本；展开对比差异后可按需勾选覆盖。",
@@ -105,9 +105,9 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreClassificationSafe: "可安全恢复",
       restoreClassificationExternal: "外部已修改",
       restoreClassificationUnavailable: "不可恢复",
-      restoreReasonModifiedOnDisk: "该轮结束后磁盘文件已被再次修改",
-      restoreReasonDeletedOnDisk: "该轮结束后磁盘文件已被删除",
-      restoreReasonRecreatedOnDisk: "该轮结束后同路径文件被重新创建",
+      restoreReasonModifiedOnDisk: "该检查点结束后磁盘文件已被再次修改",
+      restoreReasonDeletedOnDisk: "该检查点结束后磁盘文件已被删除",
+      restoreReasonRecreatedOnDisk: "该检查点结束后同路径文件被重新创建",
       restoreReasonInvalidPath: "路径越界或包含不允许访问的目录",
       restoreReasonRefMissing: "检查点快照引用缺失或已被清理",
       restoreReasonSubmoduleUnsupported: "不支持自动恢复 Git 子模块",
@@ -118,7 +118,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreInlineDiffExpand: "展开对比差异",
       restoreInlineDiffCollapse: "收起对比差异",
       restoreDiffModeImpact: "恢复影响（当前 → 检查点前）",
-      restoreDiffModeTurn: "本轮改动（检查点前 → 后）",
+      restoreDiffModeTurn: "本次改动（检查点前 → 后）",
       restoreOverwriteConfirmLabel:
         "我已核对冲突差异，确认覆盖所选 {{count}} 个存在外部修改的文件。",
       restoreToctouNoticeTitle: "检测到磁盘文件刚发生外部修改，预览已刷新",
@@ -138,8 +138,8 @@ export const checkpointsLocale = defineLocaleBundle({
       filesChanged: "{{count}} files changed",
       filesChangedOne: "1 file changed",
       notCapturedLabel: "Workspace checkpoint not captured",
-      expandCard: "Expand changed files for this turn",
-      collapseCard: "Collapse changed files for this turn",
+      expandCard: "Expand changed files for this reply",
+      collapseCard: "Collapse changed files for this reply",
       restoreAction: "Restore",
       reviewAction: "Review",
       binaryShort: "BIN",
@@ -156,54 +156,54 @@ export const checkpointsLocale = defineLocaleBundle({
       filesTruncatedNotice:
         "Showing the first {{shown}} of {{total}} changed files; restore still covers the full checkpoint.",
       headChangedNotice:
-        "Git HEAD changed during this turn; showing the exact tree diff between before and after snapshots.",
+        "Git HEAD changed during this reply; showing the exact tree diff between before and after snapshots.",
       skippedTimeoutDetail:
-        "Baseline capture exceeded the 5-second budget before this turn started, so checkpoint capture was skipped to avoid blocking execution.",
+        "Baseline capture exceeded the 5-second budget before this reply started, so checkpoint capture was skipped to avoid blocking execution.",
       skippedTimeoutBackoffDetail:
-        "Consecutive baseline captures timed out for this execution root, so checkpoint capture was temporarily skipped.",
+        "Consecutive baseline captures timed out for this folder, so checkpoint capture was temporarily skipped.",
       captureInterruptedDetail:
         "Checkpoint capture did not complete before Pamu restarted, so file restore is unavailable.",
       captureErrorDetail:
-        "An error occurred while capturing this turn's workspace checkpoint, so file restore is unavailable.",
+        "An error occurred while capturing this workspace checkpoint, so file restore is unavailable.",
       noFilesDetail:
         "No changed file entries are available for this checkpoint.",
       reviewPrunedTooltip:
         "This checkpoint exceeded the retention limit and was pruned, so its diff is no longer available.",
       disabledAlreadyRestored:
-        "All changes in this turn checkpoint have already been restored.",
+        "All changes in this checkpoint have already been restored.",
       disabledPruned:
-        "This checkpoint exceeded the 64-checkpoint per-thread retention limit and was pruned.",
+        "This checkpoint exceeded the 64-checkpoint per-chat retention limit and was pruned.",
       disabledSkippedTimeout:
-        "Baseline capture timed out for this turn, so no restorable checkpoint was recorded.",
+        "Baseline capture timed out for this reply, so no restorable checkpoint was recorded.",
       disabledCaptureError:
-        "Checkpoint capture failed for this turn and cannot be restored.",
+        "Checkpoint capture failed for this reply and cannot be restored.",
       disabledCheckpointUnavailable:
         "This checkpoint is not available for restore.",
       disabledThreadArchived:
-        "Archived threads are read-only. Restore the thread first.",
+        "Archived chats are read-only. Restore the chat first.",
       disabledWorkspaceMissing:
         "The workspace folder is unavailable. Relocate it before restoring.",
       disabledWorktreeUnavailable:
-        "The managed worktree for this thread is missing. Rebuild it before restoring.",
+        "The worktree copy for this chat is missing. Rebuild it before restoring.",
       disabledRestoreInProgress:
         "A checkpoint restore is already in progress. Wait for it to finish.",
       disabledPendingInteraction:
-        "Resolve the pending approval or question in this thread before restoring.",
+        "Resolve the pending approval or question in this chat before restoring.",
       disabledTurnQueued:
-        "A turn is queued in this thread. Wait for it to finish or cancel it before restoring.",
+        "A task is queued in this chat. Wait for it to finish or cancel it before restoring.",
       disabledTurnActive:
-        "A turn is currently running in this thread. Wait for it to finish or stop it before restoring.",
+        "A task is currently running in this chat. Wait for it to finish or stop it before restoring.",
       disabledWriteLeaseBusy:
-        "Another active write turn holds the write lease for this execution root.",
-      diffDialogTitle: "Turn checkpoint diff",
+        "Another active task is currently editing files in this folder.",
+      diffDialogTitle: "Checkpoint diff",
       diffDialogDescription:
-        "Comparing this turn's before and after workspace checkpoint snapshots.",
-      diffDialogAriaLabel: "Turn checkpoint diff for {{path}}",
+        "Comparing this reply's before and after workspace checkpoint snapshots.",
+      diffDialogAriaLabel: "Checkpoint diff for {{path}}",
       diffStyleUnified: "Unified",
       diffStyleSplit: "Split",
       diffWrapLines: "Wrap lines",
       diffHighLineBadge: "Plain text",
-      diffLoading: "Loading turn checkpoint diff…",
+      diffLoading: "Loading checkpoint diff…",
       diffErrorTitle: "Unable to load checkpoint diff",
       diffRetry: "Retry",
       diffClose: "Close",
@@ -216,16 +216,16 @@ export const checkpointsLocale = defineLocaleBundle({
         "Full diff size is {{size}} (limit {{limit}}). Showing the truncated plain-text output below.",
       diffEmptyTitle: "No textual diff",
       diffEmptyDescription:
-        "No displayable text diff was produced for this file in this turn checkpoint.",
+        "No displayable text diff was produced for this file in this checkpoint.",
       restoreDialogTitle: "Preview & restore workspace files",
       restoreDialogDescription:
-        "Restores only the selected workspace files to their pre-turn checkpoint state without altering conversation history or the Git staging area.",
+        "Restores only the selected workspace files to their pre-checkpoint state without altering chat history or the Git staging area.",
       restoreDialogAriaLabel: "Workspace checkpoint restore preview",
       restoreScopeLabel: "Restore scope",
-      restoreScopeTurn: "This turn only",
+      restoreScopeTurn: "This reply only",
       restoreScopeCumulative: "Cumulative through latest",
       restoreScopeCumulativeHint:
-        "Covers {{count}} checkpoint turns and restores selected paths back to the state before this turn.",
+        "Covers {{count}} checkpoint(s) and restores selected paths back to the state before this reply.",
       restoreLoadingPreview:
         "Checking disk state and external modification conflicts…",
       restorePreviewErrorTitle: "Unable to load restore preview",
@@ -234,7 +234,7 @@ export const checkpointsLocale = defineLocaleBundle({
         "No restorable file changes were found in this scope.",
       restoreGroupSafeTitle: "Safe to restore ({{count}})",
       restoreGroupSafeHint:
-        "Disk content matches the turn end snapshot and is selected by default.",
+        "Disk content matches the checkpoint snapshot and is selected by default.",
       restoreGroupConflictsTitle: "External changes detected ({{count}})",
       restoreGroupConflictsHint:
         "Unchecked by default to preserve your current version. Inspect the diff and check individual files to overwrite.",
@@ -271,7 +271,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreInlineDiffExpand: "Inspect diff",
       restoreInlineDiffCollapse: "Hide diff",
       restoreDiffModeImpact: "Restore impact (disk → before)",
-      restoreDiffModeTurn: "Turn changes (before → after)",
+      restoreDiffModeTurn: "Reply changes (before → after)",
       restoreOverwriteConfirmLabel:
         "I reviewed the conflict diffs and confirm overwriting {{count}} externally modified file(s).",
       restoreToctouNoticeTitle:

@@ -15,8 +15,8 @@ import { Check, ChevronDown, FolderGit2, GitBranch, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import { AppCheckbox } from "@/components/FormField";
 import { AppPopoverContent } from "@/components/Overlays";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
@@ -61,7 +61,7 @@ export function HomeWorktreeToggle({
         className,
       )}
     >
-      <Checkbox
+      <AppCheckbox
         id="home-worktree-toggle-checkbox"
         data-testid="home-worktree-toggle"
         checked={checked}

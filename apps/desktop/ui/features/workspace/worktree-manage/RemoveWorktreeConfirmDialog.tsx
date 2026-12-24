@@ -10,8 +10,8 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
+import { AppCheckbox } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import type { RemoveWorktreeConfirmState } from "./managedWorktreesDialogStore";
 import {
@@ -97,7 +97,7 @@ function ForceConfirmationSection({
       </div>
 
       <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-background px-3 py-2 text-foreground">
-        <Checkbox
+        <AppCheckbox
           id={checkboxId}
           data-testid="remove-worktree-force-checkbox"
           checked={target.forceConfirmed}
@@ -212,7 +212,7 @@ function RemoveWorktreeConfirmDetails({
 
       {branch && onDeleteMergedBranchChange && (
         <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-foreground">
-          <Checkbox
+          <AppCheckbox
             id={deleteBranchCheckboxId}
             data-testid="remove-worktree-delete-merged-branch-checkbox"
             checked={target.deleteMergedBranch}
