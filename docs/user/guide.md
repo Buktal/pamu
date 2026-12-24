@@ -33,16 +33,16 @@ Early Preview 尚未启用商业 Windows Authenticode 与 macOS Developer ID / �
 
 ## 3. 接入 Provider
 
-Pamu 直接复用本机已安装并登录的 Agent CLI，不中转或转售 Token。可在首启引导页或「**设置 → Providers（智能体市场）**」管理实例。
+Pamu 直接复用本机已安装并登录的 Agent CLI，不中转或转售 Token。可在首启引导页或「**设置 → 智能体市场**」管理实例。
 
-| Provider               | 运行前提                                                              | 认证方式                                                                                                                       |
-| ---------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| **Claude Code**        | **Node.js 18.14+** 与 `claude` CLI                                    | `claude auth login` 或配置 `ANTHROPIC_API_KEY`；多实例支持独立 `CLAUDE_CONFIG_DIR`                                             |
-| **Codex**              | `codex` CLI（`codex app-server`）                                     | ChatGPT 登录或 `OPENAI_API_KEY`；支持独立 `CODEX_HOME` 或 Shadow 目录                                                          |
-| **Google Antigravity** | `agy` CLI（`agy acp`）                                                | 在「**设置 → Providers（智能体市场）**」实例详情选择认证方式（Google 个人 / 企业 GCP OAuth、Gemini API Key 或 Agent Platform） |
-| **OpenCode 2.x**       | 仅支持 2.x；留空地址由 Pamu 托管 `opencode serve`，也可填远端 URL     | 本机通过终端登录；远端填写 URL 与 Basic Auth 密码                                                                              |
-| **Pi**                 | `pi` CLI（自定义参数不可覆盖 `--mode` / `--extension` / `--session`） | 终端或实例敏感环境变量配置模型密钥                                                                                             |
-| **通用 ACP**           | 官方 ACP Registry 条目，或本地 ACP 命令 + 逐行字面参数                | 由命令自行管理或使用 `agent` / `terminal` / `env_var` 标准认证                                                                 |
+| Provider               | 运行前提                                                              | 认证方式                                                                                                          |
+| ---------------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **Claude Code**        | **Node.js 18.14+** 与 `claude` CLI                                    | `claude auth login` 或配置 `ANTHROPIC_API_KEY`；多实例支持独立 `CLAUDE_CONFIG_DIR`                                |
+| **Codex**              | `codex` CLI（`codex app-server`）                                     | ChatGPT 登录或 `OPENAI_API_KEY`；支持独立 `CODEX_HOME` 或 Shadow 目录                                             |
+| **Google Antigravity** | `agy` CLI（`agy acp`）                                                | 在「**设置 → 智能体市场**」实例详情选择认证方式（Google 个人 / 企业 GCP OAuth、Gemini API Key 或 Agent Platform） |
+| **OpenCode 2.x**       | 仅支持 2.x；留空地址由 Pamu 托管 `opencode serve`，也可填远端 URL     | 本机通过终端登录；远端填写 URL 与 Basic Auth 密码                                                                 |
+| **Pi**                 | `pi` CLI（自定义参数不可覆盖 `--mode` / `--extension` / `--session`） | 终端或实例敏感环境变量配置模型密钥                                                                                |
+| **通用 ACP**           | 官方 ACP Registry 条目，或本地 ACP 命令 + 逐行字面参数                | 由命令自行管理或使用 `agent` / `terminal` / `env_var` 标准认证                                                    |
 
 ### 常用配置
 
