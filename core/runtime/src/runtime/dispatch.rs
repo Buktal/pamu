@@ -54,6 +54,16 @@ pub(super) enum DeferredReceiveAction {
     },
 }
 
+/// Returns active secret values attached to `thread_id`'s live provider connection.
+pub(in crate::runtime) fn active_secret_values_for_thread(
+    connections: &std::collections::HashMap<Uuid, super::state::Connection>,
+    thread_id: Uuid,
+) -> &[String] {
+    connections
+        .get(&thread_id)
+        .map_or(&[], |conn| conn.active_secret_values.as_slice())
+}
+
 /// Outcome of inspecting a connection-scoped provider event before turn-level routing.
 enum ConnectionEventOutcome {
     PassToTurn(ProviderEvent),
@@ -205,9 +215,7 @@ impl State {
 
     /// Returns active secret values attached to `thread_id`'s live provider connection.
     pub(in crate::runtime) fn active_secret_values(&self, thread_id: Uuid) -> &[String] {
-        self.connections
-            .get(&thread_id)
-            .map_or(&[], |conn| conn.active_secret_values.as_slice())
+        active_secret_values_for_thread(&self.connections, thread_id)
     }
 
     /// Sanitizes, records, logs, and broadcasts one non-fatal `ProviderNotice` emitted by an adapter or runtime guard.
@@ -523,10 +531,7 @@ impl State {
                 exit_code,
                 error,
             } if turn_id == turn.id => {
-                let secrets = self
-                    .connections
-                    .get(&thread_id)
-                    .map_or(&[][..], |conn| conn.active_secret_values.as_slice());
+                let secrets = active_secret_values_for_thread(&self.connections, thread_id);
                 if let Some(item) = self.live_turns.get_mut(&thread_id).and_then(|live| {
                     live.complete_tool_call(
                         &call_id, status, output, result, exit_code, error, secrets, now_ms,

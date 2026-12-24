@@ -1,17 +1,10 @@
-//! `AgentRuntime` top-level delegation methods for usage/pricing queries, live event stream
-//! subscriptions, registered provider descriptions, and shared runtime coordinate accessors.
+//! `AgentRuntime` top-level delegation methods for usage, pricing, quota, and runtime status queries.
 
-use std::{path::PathBuf, sync::Arc};
-
-use pamu_provider_api::{
-    ProviderAdapter, ProviderDescription, ProviderLaunchSpec, ResolvedProviderLaunch,
-};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::ReconciledTurn,
     runtime::AgentRuntime,
     storage::{NewUsageRecordInput, UsageRollupOutcome},
     usage::{
@@ -24,37 +17,6 @@ impl AgentRuntime {
     /// Subscribes to throttled live provider quota-window updates emitted when passive or refreshed quotas change.
     pub fn subscribe_quota_updates(&self) -> broadcast::Receiver<RuntimeQuotaUpdatedEvent> {
         self.inner.usage.subscribe_quota_updates()
-    }
-
-    /// Subscribes to non-sensitive lightweight thread activity transitions across all workspaces.
-    pub fn subscribe_thread_activity(
-        &self,
-    ) -> broadcast::Receiver<crate::host_contracts::ThreadActivityEvent> {
-        self.inner.thread_activity_tx.subscribe()
-    }
-
-    /// Returns turns reconciled from unfinished states to `interrupted` when this runtime opened SQLite.
-    pub fn reconciled_turns(&self) -> Vec<ReconciledTurn> {
-        self.inner.reconciled_turns.clone()
-    }
-
-    /// Lists all registered provider descriptions.
-    pub fn providers(&self) -> Vec<ProviderDescription> {
-        self.inner
-            .providers
-            .values()
-            .map(|provider| provider.description())
-            .collect()
-    }
-
-    /// Returns the currently recognized managed worktree root directories from the active provider.
-    pub fn managed_worktree_roots(&self) -> Vec<PathBuf> {
-        self.inner.worktree_roots_provider.managed_worktree_roots()
-    }
-
-    /// Returns the active root directory where newly created managed worktrees should be placed.
-    pub fn active_worktree_root(&self) -> Option<PathBuf> {
-        self.inner.worktree_roots_provider.active_worktree_root()
     }
 
     /// Idempotently persists one normalized Pamu turn usage record into `usage_records`.
@@ -124,30 +86,5 @@ impl AgentRuntime {
         force: bool,
     ) -> Result<PricingSyncStatus, RuntimeError> {
         self.inner.usage.sync_model_pricing_mode(force).await
-    }
-
-    /// Hydrates runtime secrets and `data_dir` via `instance_resolver` whenever an instance ID is present.
-    pub(in crate::runtime) fn hydrate_launch_if_resolved(
-        &self,
-        spec: ProviderLaunchSpec,
-    ) -> Result<ResolvedProviderLaunch, RuntimeError> {
-        self.inner.instance_resolver.hydrate_launch(spec)
-    }
-
-    /// Returns a cloned handle to the immutable synchronous worktree removal gate.
-    pub(in crate::runtime) fn worktree_removal_gate(
-        &self,
-    ) -> Arc<crate::worktrees::WorktreeRemovalGate> {
-        Arc::clone(&self.inner.worktree_removal_gate)
-    }
-
-    /// Resolves a registered provider adapter by identifier.
-    pub(in crate::runtime) fn provider(
-        &self,
-        id: &str,
-    ) -> Result<Arc<dyn ProviderAdapter>, RuntimeError> {
-        self.inner.providers.get(id).cloned().ok_or_else(|| {
-            RuntimeError::Core(crate::error::RuntimeCoreError::UnknownProvider(id.into()))
-        })
     }
 }

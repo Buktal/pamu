@@ -397,7 +397,7 @@ impl CheckpointService {
             .expect("lock poisoned");
         let matching: Vec<String> = map
             .iter()
-            .filter(|(existing, _)| roots_overlap(existing, root_key))
+            .filter(|(existing, _)| pamu_platform::paths::identity_key_contains(root_key, existing))
             .map(|(existing, _)| existing.clone())
             .collect();
         for key in matching {

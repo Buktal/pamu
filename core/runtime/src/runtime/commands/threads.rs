@@ -14,8 +14,8 @@ use crate::{
         sanitize_export_file_name,
     },
     model::{
-        CreateThread, HistoryPageDirection, Thread, ThreadHistoryPage, ThreadSnapshot,
-        TurnItemDetail,
+        CreateThread, HistoryPageDirection, ReconciledTurn, Thread, ThreadHistoryPage,
+        ThreadSnapshot, TurnItemDetail,
     },
     storage::{ThreadSearchQuery, ThreadSearchResponse},
     support::now_epoch_millis,
@@ -572,6 +572,18 @@ impl AgentRuntime {
             content,
             turn_count: record.turns.len() as u64,
         })
+    }
+
+    /// Subscribes to non-sensitive lightweight thread activity transitions across all workspaces.
+    pub fn subscribe_thread_activity(
+        &self,
+    ) -> broadcast::Receiver<crate::host_contracts::ThreadActivityEvent> {
+        self.inner.thread_activity_tx.subscribe()
+    }
+
+    /// Returns turns reconciled from unfinished states to `interrupted` when this runtime opened SQLite.
+    pub fn reconciled_turns(&self) -> Vec<ReconciledTurn> {
+        self.inner.reconciled_turns.clone()
     }
 
     /// Subscribes to live sequenced thread events starting immediately after the returned snapshot.

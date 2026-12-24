@@ -1,17 +1,21 @@
 //! `AgentRuntime` workspace extensions, trust policy, and external MCP delegation methods.
 
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
-use pamu_provider_api::{CreateExternalMcpServerInput, ExternalMcpResolver};
+use pamu_provider_api::{
+    CreateExternalMcpServerInput, ExternalMcpResolver, NativeWorkspaceConfigNoticeRule,
+    ProviderKind, ProviderLaunchSpec,
+};
 use uuid::Uuid;
 
 use crate::{
     ExecutionRoot, RuntimeError,
     extensions::{
-        ExternalMcpProber, GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
-        ImportNativeMcpServerRequest, McpProbeResult, PreparedSessionMcps, ProbeExternalMcpRequest,
-        RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest,
-        WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionsSnapshot,
+        ExtensionProviderPolicy, ExternalMcpProber, GetWorkspaceExtensionsRequest,
+        GrantWorkspaceExtensionTrustRequest, ImportNativeMcpServerRequest, McpProbeResult,
+        PreparedSessionMcps, ProbeExternalMcpRequest, RevokeWorkspaceExtensionTrustRequest,
+        SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
+        WorkspaceExtensionTrustRecord, WorkspaceExtensionsSnapshot,
     },
     model::Thread,
 };
@@ -192,5 +196,95 @@ impl AgentRuntime {
             .extensions
             .prepare_session_mcp_servers(record)
             .await
+    }
+
+    /// Resolves adapter-declared extension capabilities, native notice rules, and sanitized launch
+    /// spec for `provider_instance_id`, falling back to secret-free descriptor metadata when offline.
+    pub(in crate::runtime) fn resolve_extension_provider_policy(
+        &self,
+        provider_instance_id: Option<&str>,
+    ) -> (ExtensionProviderPolicy, Option<ProviderLaunchSpec>) {
+        let native_override_providers: BTreeSet<String> = self
+            .inner
+            .providers
+            .iter()
+            .filter(|(_, adapter)| adapter.overrides_native_mcp_by_name())
+            .map(|(id, _)| (*id).to_string())
+            .collect();
+
+        let Some(instance_id) = provider_instance_id else {
+            return (
+                ExtensionProviderPolicy {
+                    active_provider: None,
+                    provider_supports_external_mcp: true,
+                    active_overrides_native_mcp: false,
+                    native_override_providers,
+                    native_config_notice_rules: self.collect_all_provider_notice_rules(),
+                },
+                None,
+            );
+        };
+
+        let (provider_id, cached_external_mcp, sanitized_spec, notice_spec) =
+            match self.inner.instance_resolver.resolve_instance(instance_id) {
+                Ok(resolved) => {
+                    let cached = self
+                        .cached_probe_capabilities(&resolved.runtime_launch)
+                        .map(|caps| caps.external_mcp);
+                    let spec = resolved.sanitized_spec;
+                    (spec.provider.clone(), cached, Some(spec.clone()), spec)
+                }
+                Err(_) => {
+                    let fallback_provider = self
+                        .inner
+                        .instance_resolver
+                        .list_descriptors()
+                        .into_iter()
+                        .find(|desc| desc.instance_id == instance_id)
+                        .map(|desc| desc.provider)
+                        .unwrap_or_else(|| instance_id.to_string());
+                    let spec = ProviderLaunchSpec::new(&fallback_provider);
+                    (fallback_provider, None, None, spec)
+                }
+            };
+        let adapter = self.inner.providers.get(provider_id.as_str());
+        let provider_supports_external_mcp = cached_external_mcp
+            .or_else(|| adapter.map(|a| a.description().capabilities.external_mcp))
+            .unwrap_or_else(|| {
+                ProviderKind::parse(&provider_id)
+                    .is_none_or(|kind| kind.baseline_capabilities().external_mcp)
+            });
+        let active_overrides_native_mcp = adapter.is_some_and(|a| a.overrides_native_mcp_by_name());
+        let native_config_notice_rules = adapter
+            .map(|a| {
+                a.native_workspace_config_notice_rules(&notice_spec)
+                    .to_vec()
+            })
+            .unwrap_or_default();
+        (
+            ExtensionProviderPolicy {
+                active_provider: Some(provider_id),
+                provider_supports_external_mcp,
+                active_overrides_native_mcp,
+                native_override_providers,
+                native_config_notice_rules,
+            },
+            sanitized_spec,
+        )
+    }
+
+    /// Aggregates deterministic workspace native config notice rules across all registered adapters.
+    fn collect_all_provider_notice_rules(&self) -> Vec<NativeWorkspaceConfigNoticeRule> {
+        let mut seen_paths = BTreeSet::new();
+        let mut rules = Vec::new();
+        for (&id, adapter) in &self.inner.providers {
+            let default_spec = ProviderLaunchSpec::new(id);
+            for &rule in adapter.native_workspace_config_notice_rules(&default_spec) {
+                if seen_paths.insert(rule.relative_path) {
+                    rules.push(rule);
+                }
+            }
+        }
+        rules
     }
 }

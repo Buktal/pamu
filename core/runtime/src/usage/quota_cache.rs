@@ -43,7 +43,6 @@ pub(super) struct QuotaWindowTracker {
     pub(super) disk_write_lock: StdMutex<()>,
     pub(super) cache_dirty: AtomicBool,
     persist_scheduled: AtomicBool,
-    shutting_down: AtomicBool,
     shutdown_token: CancellationToken,
     task_tracker: TaskTracker,
     push_throttle: StdMutex<LruCache<String, QuotaPushThrottle>>,
@@ -133,8 +132,7 @@ impl QuotaWindowTracker {
             disk_write_lock: StdMutex::new(()),
             cache_dirty: AtomicBool::new(false),
             persist_scheduled: AtomicBool::new(false),
-            shutting_down: AtomicBool::new(false),
-            shutdown_token,
+            shutdown_token: shutdown_token.child_token(),
             task_tracker,
             push_throttle: StdMutex::new(LruCache::new(instance_cap)),
             events_tx,
@@ -164,7 +162,7 @@ impl QuotaWindowTracker {
         incoming: Vec<QuotaWindowSlot>,
         immediate_push: bool,
     ) {
-        if incoming.is_empty() {
+        if self.shutdown_token.is_cancelled() || incoming.is_empty() {
             return;
         }
         let key = instance_id.trim();
@@ -196,9 +194,8 @@ impl QuotaWindowTracker {
     }
 
     /// Flushes any throttled or pending quota cache snapshot to disk before shutdown exits,
-    /// cancelling trailing timers and preventing any subsequent background disk writes.
+    /// cancelling this tracker's child token so trailing timers and future writes stop cleanly.
     pub(super) async fn flush_on_shutdown(self: &Arc<Self>) {
-        self.shutting_down.store(true, Ordering::Release);
         self.shutdown_token.cancel();
         if self.cache_path.is_none() {
             return;
@@ -212,10 +209,7 @@ impl QuotaWindowTracker {
 
     /// Coalesces concurrent quota-cache disk writes onto a single tracked blocking worker loop.
     fn schedule_persist(self: &Arc<Self>) {
-        if self.cache_path.is_none()
-            || self.shutting_down.load(Ordering::Acquire)
-            || self.shutdown_token.is_cancelled()
-        {
+        if self.cache_path.is_none() || self.shutdown_token.is_cancelled() {
             return;
         }
         self.cache_dirty.store(true, Ordering::Release);
@@ -232,12 +226,17 @@ impl QuotaWindowTracker {
         });
     }
 
-    /// Drains the `cache_dirty` flag in a loop until no newer updates arrived during write.
+    /// Drains the `cache_dirty` flag in a loop until no newer updates arrived during write or shutdown begins.
     fn drain_dirty_cache_sync(&self) {
         loop {
+            if self.shutdown_token.is_cancelled() {
+                self.persist_scheduled.store(false, Ordering::Release);
+                break;
+            }
             self.write_cache_now_sync();
             self.persist_scheduled.store(false, Ordering::Release);
-            if !self.cache_dirty.load(Ordering::Acquire)
+            if self.shutdown_token.is_cancelled()
+                || !self.cache_dirty.load(Ordering::Acquire)
                 || self
                     .persist_scheduled
                     .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -272,7 +271,7 @@ impl QuotaWindowTracker {
         latest_slots: Vec<QuotaWindowSlot>,
         immediate_push: bool,
     ) {
-        if self.shutting_down.load(Ordering::Acquire) || self.shutdown_token.is_cancelled() {
+        if self.shutdown_token.is_cancelled() {
             return;
         }
         let now = Instant::now();
@@ -328,7 +327,7 @@ impl QuotaWindowTracker {
             let Some(tracker) = weak.upgrade() else {
                 return;
             };
-            if tracker.shutting_down.load(Ordering::Acquire) || shutdown.is_cancelled() {
+            if tracker.shutdown_token.is_cancelled() {
                 return;
             }
             {

@@ -2639,15 +2639,23 @@ mod service_tests {
             "workspace cleanup must clear timeout backoff entry even with zero stored refs"
         );
 
-        // Worktree teardown clears timeout backoff entry for the removed execution root key.
+        // Worktree teardown clears timeout backoff entry for the removed execution root key
+        // without clearing backoff tracked on an ancestor workspace directory.
+        let parent_key = crate::workspace::normalize_identity_key("/roots/managed-wt");
         let wt_key = crate::workspace::normalize_identity_key("/roots/managed-wt/bucket/repo");
         for _ in 0..BASELINE_TIMEOUT_BACKOFF_THRESHOLD {
+            services.checkpoints.record_timeout_increment(&parent_key);
             services.checkpoints.record_timeout_increment(&wt_key);
         }
+        assert!(services.checkpoints.is_in_timeout_backoff(&parent_key));
         assert!(services.checkpoints.is_in_timeout_backoff(&wt_key));
         services
             .checkpoints
             .clear_timeout_backoff_for_root_key(&wt_key);
         assert!(!services.checkpoints.is_in_timeout_backoff(&wt_key));
+        assert!(
+            services.checkpoints.is_in_timeout_backoff(&parent_key),
+            "removing a nested worktree must preserve timeout backoff on its ancestor workspace"
+        );
     }
 }

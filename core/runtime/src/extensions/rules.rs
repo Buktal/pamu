@@ -26,7 +26,7 @@ pub struct DiscoveredProjectRules {
     pub diagnostics: Vec<ExtensionDiscoveryDiagnostic>,
 }
 
-/// Static descriptor of one standard project rule filename and the provider drivers recognizing it.
+/// Static descriptor of one standard project rule filename and the providers recognizing it.
 struct RuleFileSpec {
     file_name: &'static str,
     recognized_by: &'static [&'static str],

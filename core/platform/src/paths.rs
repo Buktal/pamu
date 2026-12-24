@@ -223,23 +223,27 @@ fn resolve_existing_segment(
     }
 }
 
+/// Returns whether `candidate` equals or is strictly nested under canonical directory `root_key`
+/// at a `/` path boundary without matching sibling prefixes or parent ancestors.
+pub fn identity_key_contains(root_key: &str, candidate: &str) -> bool {
+    if root_key == candidate {
+        return true;
+    }
+    if root_key.starts_with("remote:") || candidate.starts_with("remote:") {
+        return false;
+    }
+    let root = root_key.replace('\\', "/");
+    let cand = candidate.replace('\\', "/");
+    let root_trimmed = trim_slash_except_root(&root);
+    let cand_trimmed = trim_slash_except_root(&cand);
+    root_trimmed == cand_trimmed || is_key_path_ancestor(root_trimmed, cand_trimmed)
+}
+
 /// Returns whether two canonical local workspace/repository identity keys refer to the same
 /// directory or an ancestor/descendant pair without false positives on sibling prefixes
 /// (e.g. `/repo` vs `/repo-2`), correctly handling POSIX `/` and Windows drive roots (`c:/`).
 pub fn identity_keys_overlap(left: &str, right: &str) -> bool {
-    if left == right {
-        return true;
-    }
-    if left.starts_with("remote:") || right.starts_with("remote:") {
-        return false;
-    }
-    let a = left.replace('\\', "/");
-    let b = right.replace('\\', "/");
-    let a_trimmed = trim_slash_except_root(&a);
-    let b_trimmed = trim_slash_except_root(&b);
-    a_trimmed == b_trimmed
-        || is_key_path_ancestor(a_trimmed, b_trimmed)
-        || is_key_path_ancestor(b_trimmed, a_trimmed)
+    identity_key_contains(left, right) || identity_key_contains(right, left)
 }
 
 /// Trims trailing forward slashes while preserving POSIX `/` and Windows drive roots (`c:/`).

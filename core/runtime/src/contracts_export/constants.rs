@@ -63,7 +63,7 @@ use crate::{
     },
     storage::{
         drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
-        search::query::SEARCH_FTS_MIN_CHARS,
+        search::scoring::SEARCH_FTS_MIN_CHARS,
         threads::lifecycle::AUTO_THREAD_TITLE_MAX_CHARS,
     },
     terminal::{

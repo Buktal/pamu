@@ -34,14 +34,15 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
-    BUILTIN_PROVIDER_KINDS, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES, ModelInfo,
-    OpenCodeInstanceConfig, ProviderAccentColor, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderConfig, ProviderDescription,
-    ProviderEvent, ProviderFuture, ProviderInstanceConfig, ProviderInstanceResolver, ProviderKind,
-    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
-    ResolvedRuntimeContext, SECRET_REF_PREFIX, SessionContext, SubagentItemDelta, SubagentItemKind,
-    SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus, ToolKind, TurnStatus,
-    compute_config_fingerprint, default_builtin_instances,
+    BUILTIN_PROVIDER_KINDS, ClaudeInstanceConfig, ExternalMcpResolveError, ExternalMcpResolver,
+    ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpTransport,
+    MAX_PROVIDER_INSTANCES, ModelInfo, OpenCodeInstanceConfig, ProviderAccentColor,
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog, ProviderCommand,
+    ProviderConfig, ProviderDescription, ProviderEvent, ProviderFuture, ProviderInstanceConfig,
+    ProviderInstanceResolver, ProviderKind, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+    ResolvedExternalMcpServer, ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX,
+    SessionContext, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus,
+    ToolCallStatus, ToolKind, TurnStatus, compute_config_fingerprint, default_builtin_instances,
 };
 use rusqlite::Connection;
 use tokio::sync::{mpsc, oneshot};
@@ -236,6 +237,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
         let started_tx = self.started_tx.clone();
         let gates = Arc::clone(&self.gates);
         let runtime_ctx = context.launch.runtime.clone();
+        let workspace_trust = context.workspace_trust.clone();
         let instance_id = context.launch.effective_instance_id().to_string();
         Box::pin(async move {
             let (commands, mut rx) = mpsc::channel(16);
@@ -299,6 +301,11 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                         .find(|(k, _)| k == "CUSTOM_SECRET_ENV")
                                         .map(|(_, v)| v.clone())
                                         .unwrap_or_default();
+                                    let mcp_tok = workspace_trust
+                                        .external_mcp_servers
+                                        .first()
+                                        .and_then(|srv| srv.secret_values.first().cloned())
+                                        .unwrap_or_default();
                                     let _ = tx
                                         .send(ProviderEvent::ToolCallStarted {
                                             turn_id,
@@ -319,7 +326,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                             result: None,
                                             exit_code: Some(1),
                                             error: Some(format!(
-                                                "tool command rejected custom {env_tok} credential"
+                                                "tool command rejected env {env_tok} and mcp {mcp_tok}"
                                             )),
                                         })
                                         .await;
@@ -327,7 +334,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                         .send(ProviderEvent::SubagentLifecycle {
                                             turn_id,
                                             update: SubagentLifecycleUpdate {
-                                                native_subagent_id: "sa-live".into(),
+                                                native_subagent_id: "sa-life".into(),
                                                 parent_tool_call_id: None,
                                                 name: "Worker".into(),
                                                 role: None,
@@ -338,7 +345,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                                 has_detailed_stream: true,
                                                 current_step_summary: None,
                                                 error: Some(format!(
-                                                    "live lifecycle leaked {env_tok} value"
+                                                    "live lifecycle leaked {env_tok} and {mcp_tok}"
                                                 )),
                                             },
                                         })
@@ -347,7 +354,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                         .send(ProviderEvent::SubagentItemDelta {
                                             turn_id,
                                             delta: SubagentItemDelta {
-                                                native_subagent_id: "sa-live".into(),
+                                                native_subagent_id: "sa-fail-text".into(),
                                                 item_id: "fail-live".into(),
                                                 kind: SubagentItemKind::Failure,
                                                 title: None,
@@ -355,13 +362,11 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                                 tool_kind: None,
                                                 status: Some(ToolCallStatus::Failed),
                                                 text_delta: Some(format!(
-                                                    "live failure text {env_tok} value"
+                                                    "live failure text {env_tok} and {mcp_tok}"
                                                 )),
                                                 input_preview: None,
                                                 output_delta: None,
-                                                error: Some(format!(
-                                                    "live delta error {env_tok} value"
-                                                )),
+                                                error: None,
                                                 completed: true,
                                             },
                                         })
@@ -389,7 +394,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                                 has_detailed_stream: true,
                                                 current_step_summary: None,
                                                 error: Some(format!(
-                                                    "detached lifecycle {env_tok} value"
+                                                    "detached lifecycle {env_tok} and {mcp_tok}"
                                                 )),
                                             },
                                         })
@@ -406,13 +411,11 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                                 tool_kind: None,
                                                 status: Some(ToolCallStatus::Failed),
                                                 text_delta: Some(format!(
-                                                    "detached failure {env_tok} value"
+                                                    "detached failure {env_tok} and {mcp_tok}"
                                                 )),
                                                 input_preview: None,
                                                 output_delta: None,
-                                                error: Some(format!(
-                                                    "detached delta error {env_tok} value"
-                                                )),
+                                                error: None,
                                                 completed: true,
                                             },
                                         })
@@ -957,14 +960,53 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
     assert_eq!(claude_cfg.provider_kind, ProviderKind::Claude);
 }
 
+/// Verifies tool errors, live/detached subagent errors, broadcast events, and SQLite files
+/// redact both custom env secrets and external MCP secrets.
 #[tokio::test]
 async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
+    struct TestMcpSecretResolver {
+        config: ExternalMcpServerConfig,
+        secret: String,
+    }
+
+    impl ExternalMcpResolver for TestMcpSecretResolver {
+        fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+            vec![self.config.clone()]
+        }
+
+        fn resolve_for_connection(
+            &self,
+            server_id: &str,
+        ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+            if server_id != self.config.id {
+                return Err(ExternalMcpResolveError::InvalidConfig("unknown".into()));
+            }
+            Ok(ResolvedExternalMcpServer {
+                id: self.config.id.clone(),
+                name: self.config.name.clone(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::Stdio {
+                    command: "node".into(),
+                    args: vec![],
+                    cwd: None,
+                    env: vec![("MCP_TOK".into(), self.secret.clone())],
+                },
+                secret_values: vec![self.secret.clone()],
+            })
+        }
+
+        fn collect_active_secret_values(&self) -> Vec<String> {
+            vec![self.secret.clone()]
+        }
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("workspace");
     fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
 
     let custom_secret = "CustomUnprefixedSecretValue987654";
+    let mcp_secret = "OpaqueExternalMcpSecretValue456123";
     let resolver = Arc::new(InstanceFixtureResolver::new(dir.path().to_path_buf()));
     for (_, builtin) in default_builtin_instances() {
         resolver.upsert(builtin, InstanceSecrets::default());
@@ -989,11 +1031,26 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
             env_secret: Some(custom_secret.into()),
         },
     );
+    let mcp_resolver = Arc::new(TestMcpSecretResolver {
+        config: ExternalMcpServerConfig {
+            id: "mcp-sec".into(),
+            name: "MCP Secret".into(),
+            enabled: true,
+            transport: ExternalMcpTransportConfig::Stdio {
+                command: "node".into(),
+                args: vec![],
+                cwd: None,
+                env: vec![],
+            },
+        },
+        secret: mcp_secret.into(),
+    });
 
     let (oc_adapter, _rx) = ProviderFixtureAdapter::new("opencode");
     let runtime =
         pamu_agent_runtime::RuntimeBuilder::new(&db_path, [oc_adapter as Arc<dyn ProviderAdapter>])
             .instance_resolver(resolver)
+            .external_mcp_resolver(mcp_resolver)
             .build()
             .unwrap();
 
@@ -1012,6 +1069,7 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
         .await
         .unwrap();
 
+    let mut sub = runtime.subscribe(thread.id).await.unwrap();
     let turn_id = Uuid::new_v4();
     runtime
         .send(thread.id, turn_id, "echo-tool-and-subagent-secrets".into())
@@ -1020,6 +1078,70 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
     assert_eq!(
         wait_turn_terminal(&runtime, thread.id, turn_id).await,
         TurnStatus::Completed
+    );
+
+    let mut saw_tool_broadcast = false;
+    let mut saw_live_life_broadcast = false;
+    let mut saw_live_fail_text_broadcast = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline
+        && !(saw_tool_broadcast && saw_live_life_broadcast && saw_live_fail_text_broadcast)
+    {
+        if let Ok(Ok(ev)) =
+            tokio::time::timeout(Duration::from_millis(200), sub.events.recv()).await
+            && let ThreadChange::TurnItemUpserted { item, .. } = ev.change
+        {
+            let json = serde_json::to_string(&item).unwrap();
+            assert!(
+                !json.contains(custom_secret),
+                "broadcast leaked env secret: {json}"
+            );
+            assert!(
+                !json.contains(mcp_secret),
+                "broadcast leaked mcp secret: {json}"
+            );
+            match &item {
+                TurnItem::ToolCall {
+                    call_id,
+                    error: Some(err),
+                    ..
+                } if call_id == "call-sec" => {
+                    assert!(err.contains("[REDACTED]"));
+                    saw_tool_broadcast = true;
+                }
+                TurnItem::SubagentSummary {
+                    native_subagent_id,
+                    error: Some(err),
+                    ..
+                } if native_subagent_id == "sa-life" => {
+                    assert!(err.contains("[REDACTED]"));
+                    saw_live_life_broadcast = true;
+                }
+                TurnItem::SubagentSummary {
+                    native_subagent_id,
+                    trace_items,
+                    ..
+                } if native_subagent_id == "sa-fail-text" && !trace_items.is_empty() => {
+                    assert!(
+                        trace_items[0]
+                            .text
+                            .as_deref()
+                            .is_some_and(|t| t.contains("[REDACTED]"))
+                    );
+                    saw_live_fail_text_broadcast = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(saw_tool_broadcast, "missing redacted tool broadcast");
+    assert!(
+        saw_live_life_broadcast,
+        "missing redacted lifecycle broadcast"
+    );
+    assert!(
+        saw_live_fail_text_broadcast,
+        "missing redacted failure-text broadcast"
     );
 
     // Wait for detached post-turn subagent delta persistence to land in the snapshot.
@@ -1047,7 +1169,11 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
     let snap_json = serde_json::to_string(&snap).unwrap();
     assert!(
         !snap_json.contains(custom_secret),
-        "snapshot leaked custom active secret: {snap_json}"
+        "snapshot leaked env secret: {snap_json}"
+    );
+    assert!(
+        !snap_json.contains(mcp_secret),
+        "snapshot leaked mcp secret: {snap_json}"
     );
     assert!(snap_json.contains("[REDACTED]"));
 
@@ -1056,6 +1182,10 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
 
     assert!(
         !db_files_contain_bytes(&db_path, custom_secret),
-        "plaintext custom secret found inside SQLite files!"
+        "plaintext env secret in SQLite!"
+    );
+    assert!(
+        !db_files_contain_bytes(&db_path, mcp_secret),
+        "plaintext mcp secret in SQLite!"
     );
 }

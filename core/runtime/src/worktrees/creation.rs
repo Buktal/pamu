@@ -561,43 +561,24 @@ async fn coalesce_creation_output_stream(
     collected
 }
 
-/// Waits up to `drain_timeout` for stdout/stderr drain tasks, aborting hung pipe readers before
-/// flushing the output aggregator so inherited hook FDs never stall worktree creation teardown.
-pub(super) async fn finish_stream_tasks_with_timeout(
+/// Waits for stdout/stderr drain tasks and the aggregator task with the standard pipe drain bound,
+/// aborting hung pipe readers so inherited hook FDs never stall worktree creation teardown.
+pub(super) async fn finish_stream_tasks(
     stdout_task: Option<AbortOnDropHandle<()>>,
     stderr_task: Option<AbortOnDropHandle<()>>,
     stream_task: AbortOnDropHandle<String>,
-    drain_timeout: Duration,
 ) -> String {
-    let _ = tokio::time::timeout(drain_timeout, async {
-        if let Some(task) = stdout_task {
-            let _ = task.await;
+    let drain_opt = |task: Option<AbortOnDropHandle<()>>| async {
+        if let Some(handle) = task {
+            let _ =
+                pamu_platform::process::drain_pipe_task_within(handle, DEFAULT_PIPE_DRAIN_TIMEOUT)
+                    .await;
         }
-        if let Some(task) = stderr_task {
-            let _ = task.await;
-        }
-    })
-    .await;
-    tokio::time::timeout(drain_timeout, stream_task)
+    };
+    tokio::join!(drain_opt(stdout_task), drain_opt(stderr_task));
+    pamu_platform::process::drain_pipe_task_within(stream_task, DEFAULT_PIPE_DRAIN_TIMEOUT)
         .await
-        .ok()
-        .and_then(Result::ok)
         .unwrap_or_default()
-}
-
-/// Waits for stdout/stderr drain tasks and the aggregator task with the standard pipe drain bound.
-async fn finish_stream_tasks(
-    stdout_task: Option<AbortOnDropHandle<()>>,
-    stderr_task: Option<AbortOnDropHandle<()>>,
-    stream_task: AbortOnDropHandle<String>,
-) -> String {
-    finish_stream_tasks_with_timeout(
-        stdout_task,
-        stderr_task,
-        stream_task,
-        DEFAULT_PIPE_DRAIN_TIMEOUT,
-    )
-    .await
 }
 
 /// Appends `chunk` to `buffer`, retaining at most `max_bytes` from the UTF-8 tail boundary.

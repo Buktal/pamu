@@ -130,9 +130,9 @@ impl SkillScopeAccumulator {
     fn push(&mut self, entry: SkillEntry) {
         let key = entry.name.to_ascii_lowercase();
         if let Some(&idx) = self.index_by_name.get(&key) {
-            for driver in entry.recognized_by {
-                if !self.skills[idx].recognized_by.contains(&driver) {
-                    self.skills[idx].recognized_by.push(driver);
+            for provider in entry.recognized_by {
+                if !self.skills[idx].recognized_by.contains(&provider) {
+                    self.skills[idx].recognized_by.push(provider);
                 }
             }
         } else if self.skills.len() < self.max_entries {
