@@ -163,6 +163,35 @@ pub struct ResolvedRuntimeContext {
     pub acp_registry_launch: Option<AcpRegistryLaunchHint>,
 }
 
+/// Returns the last value bound to `name` (ASCII case-insensitive) in an env list, preserving empty strings.
+pub fn lookup_env<'a>(entries: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .rev()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// Returns the last value bound to `name` (ASCII case-insensitive) if trimmed non-empty;
+/// a trailing empty override returns `None` instead of surfacing an earlier entry.
+pub fn lookup_env_non_empty<'a>(entries: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    lookup_env(entries, name)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+impl ResolvedRuntimeContext {
+    /// Returns the last configured value for `name` (case-insensitive), preserving empty overrides.
+    pub fn env_value(&self, name: &str) -> Option<&str> {
+        lookup_env(&self.environment, name)
+    }
+
+    /// Returns the last configured trimmed non-empty value for `name` (case-insensitive).
+    pub fn env_value_non_empty(&self, name: &str) -> Option<&str> {
+        lookup_env_non_empty(&self.environment, name)
+    }
+}
+
 impl fmt::Debug for ResolvedRuntimeContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let env_keys: Vec<&str> = self

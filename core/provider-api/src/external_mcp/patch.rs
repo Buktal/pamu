@@ -118,6 +118,37 @@ pub struct HydratedExternalMcpRemoteTransport {
     pub bearer_token: Option<String>,
 }
 
+impl HydratedExternalMcpRemoteTransport {
+    /// Returns the trimmed non-empty Bearer token when configured.
+    pub fn effective_bearer_token(&self) -> Option<&str> {
+        self.bearer_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+    }
+
+    /// Yields custom headers with case-insensitive `Authorization` stripped whenever Bearer auth is active.
+    pub fn effective_custom_headers(&self) -> impl Iterator<Item = (&str, &str)> {
+        let has_bearer = self.effective_bearer_token().is_some();
+        self.headers
+            .iter()
+            .filter(move |(k, _)| !(has_bearer && k.eq_ignore_ascii_case("authorization")))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    /// Builds final HTTP headers combining `effective_custom_headers()` with `Authorization: Bearer <token>`.
+    pub fn resolved_http_headers(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self
+            .effective_custom_headers()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        if let Some(token) = self.effective_bearer_token() {
+            out.push(("Authorization".to_string(), format!("Bearer {token}")));
+        }
+        out
+    }
+}
+
 /// In-memory hydrated transport parameters used exclusively by the host-side external MCP router
 /// right before establishing an upstream connection. Never serialized or exported across IPC.
 #[derive(Clone, PartialEq, Eq)]

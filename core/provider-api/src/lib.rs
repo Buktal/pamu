@@ -55,7 +55,7 @@ pub use instances::{
     ProviderInstanceResolver, ProviderKind, ResolvedProviderInstance, ResolvedRuntimeContext,
     SECRET_REF_PREFIX, SecretFieldPatch, UpdateProviderInstanceInput, compute_config_fingerprint,
     default_builtin_instances, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-    validate_provider_instance_config,
+    lookup_env, lookup_env_non_empty, validate_provider_instance_config,
 };
 pub use interactions::{
     Interaction, InteractionOption, InteractionReply, InteractionRequest, Question, QuestionAnswer,

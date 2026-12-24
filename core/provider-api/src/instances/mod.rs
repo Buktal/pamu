@@ -25,7 +25,7 @@ pub use patch::{
     ProviderInstanceDescriptor, ProviderInstanceResolver, ResolvedProviderInstance,
     ResolvedRuntimeContext, SecretFieldPatch, UpdateProviderInstanceInput,
     compute_config_fingerprint, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-    validate_provider_instance_config,
+    lookup_env, lookup_env_non_empty, validate_provider_instance_config,
 };
 
 /// Upper bound on total persisted provider instances across built-in and generic ACP drivers.

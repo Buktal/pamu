@@ -492,3 +492,57 @@ fn classifies_all_seven_tool_kinds_consistently() {
         ToolKind::Web
     );
 }
+
+/// Verifies last-wins case-insensitive env lookups preserve explicit trailing empty overrides.
+#[test]
+fn lookup_env_enforces_last_wins_and_trailing_empty_override() {
+    let entries = vec![
+        ("MY_VAR".into(), "first".into()),
+        ("my_var".into(), "  second  ".into()),
+        ("BLANK_OVERRIDE".into(), "old".into()),
+        ("blank_override".into(), "   ".into()),
+    ];
+    assert_eq!(crate::lookup_env(&entries, "my_var"), Some("  second  "));
+    assert_eq!(
+        crate::lookup_env_non_empty(&entries, "MY_VAR"),
+        Some("second")
+    );
+    assert_eq!(crate::lookup_env(&entries, "BLANK_OVERRIDE"), Some("   "));
+    assert_eq!(
+        crate::lookup_env_non_empty(&entries, "BLANK_OVERRIDE"),
+        None
+    );
+    assert_eq!(crate::lookup_env(&entries, "MISSING"), None);
+}
+
+/// Verifies `HydratedExternalMcpRemoteTransport` strips case-insensitive `Authorization` when Bearer is active.
+#[test]
+fn hydrated_remote_mcp_headers_dedup_authorization_with_bearer() {
+    let remote = crate::HydratedExternalMcpRemoteTransport {
+        url: "https://mcp.example.com/rpc".into(),
+        headers: vec![
+            ("authorization".into(), "Basic old".into()),
+            ("X-Custom".into(), "v1".into()),
+        ],
+        bearer_token: Some("  tok-123  ".into()),
+    };
+    assert_eq!(remote.effective_bearer_token(), Some("tok-123"));
+    assert_eq!(
+        remote.effective_custom_headers().collect::<Vec<_>>(),
+        vec![("X-Custom", "v1")]
+    );
+    assert_eq!(
+        remote.resolved_http_headers(),
+        vec![
+            ("X-Custom".into(), "v1".into()),
+            ("Authorization".into(), "Bearer tok-123".into()),
+        ]
+    );
+
+    let blank_bearer = crate::HydratedExternalMcpRemoteTransport {
+        bearer_token: Some("   ".into()),
+        ..remote
+    };
+    assert_eq!(blank_bearer.effective_bearer_token(), None);
+    assert_eq!(blank_bearer.resolved_http_headers().len(), 2);
+}
