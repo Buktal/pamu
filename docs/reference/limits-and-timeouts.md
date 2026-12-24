@@ -1,0 +1,114 @@
+# 容量上界与超时参数
+
+来源：`packages/contracts/constants.ts` 及对应宿主/存储模块。
+
+## 子系统上界与超时
+
+### 设置、界面与实例
+
+| 常量                                                                      | 值                     |
+| ------------------------------------------------------------------------- | ---------------------- |
+| `CURRENT_SETTINGS_VERSION`                                                | `1`                    |
+| `MAX_PROVIDER_INSTANCES`                                                  | `64`                   |
+| `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT` | `100` / `80` / `150` % |
+| `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`          | `14` / `12` / `20` px  |
+| `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`    | `13` / `12` / `20` px  |
+| `MAX_DISABLED_USER_SKILLS`                                                | `256`                  |
+| `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
+| `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
+| `MAX_CONNECTION_NOTICES`                                                  | `16`                   |
+
+### 线程、历史分页、检索与草稿
+
+| 常量                                                     | 值                    |
+| -------------------------------------------------------- | --------------------- |
+| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS` | `120` / `80` 字符     |
+| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`      | `200` 轮 / `2 MiB`    |
+| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`        | `200` / `3` 字符      |
+| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`        | `50` / `240`          |
+| `COMPOSER_DRAFT_MAX_BYTES` / `MAX_COMPOSER_DRAFTS`       | `256 KiB` / `64` 线程 |
+| `MAX_WORKSPACES`（`storage/workspaces.rs`）              | `200`                 |
+
+### 附件与工作区浏览
+
+| 常量                                                                             | 值                       |
+| -------------------------------------------------------------------------------- | ------------------------ |
+| `MAX_TURN_ATTACHMENTS` / `MAX_TURN_ATTACHMENTS_TOTAL_BYTES`                      | `8` 个 / `50 MiB`        |
+| `OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES` / `MAX_STAGING_CONCURRENCY_PER_SCOPE`     | `15 KiB` / `2`           |
+| `WORKSPACE_DIR_MAX_ENTRIES` / `WORKSPACE_PREVIEW_MAX_BYTES` / `MAX_WATCHED_DIRS` | `2,000` / `8 MiB` / `64` |
+
+### 受管 Worktree、检查点与远端交付
+
+| 常量                                                                                 | 值                            |
+| ------------------------------------------------------------------------------------ | ----------------------------- |
+| `WORKTREE_CREATE_TIMEOUT_SECS` / `MAX_PREVIOUS_WORKTREE_DIRS`                        | `120 s` / `16`                |
+| `CHECKPOINT_BASELINE_TIMEOUT_MS` / `CHECKPOINT_GIT_OP_TIMEOUT_MS`                    | `5 s` / `30 s`                |
+| `MAX_CHECKPOINTS_PER_THREAD` / `MAX_CHECKPOINT_FILES_SUMMARY`                        | `64` / `500`                  |
+| `CHECKPOINT_DIFF_MAX_BYTES` / `CHECKPOINT_DIFF_TRUNCATED_MARKER`                     | `8 MiB` / `"\n\n[truncated]"` |
+| `GIT_PUSH_TIMEOUT_MS` / `GIT_PUSH_MAX_OUTPUT_BYTES` / `GIT_PUSH_PREVIEW_MAX_COMMITS` | `300 s` / `2 MiB` / `50`      |
+| `GH_CLI_TIMEOUT_MS` / `GH_CLI_MAX_CONCURRENCY`                                       | `30 s` / `4`                  |
+| `PR_CACHE_MAX_ENTRIES` / `PR_CACHE_TTL_MS`                                           | `128` / `60 s`                |
+
+### 集成终端（PTY）
+
+| 常量                                                                              | 值                    |
+| --------------------------------------------------------------------------------- | --------------------- |
+| `MAX_TERMINALS_PER_EXECUTION_ROOT` / `MAX_ACTIVE_TERMINALS_GLOBAL`                | `4` / `8`（仅计活跃） |
+| `TERMINAL_SCROLLBACK_MAX_LINES` / `TERMINAL_SCROLLBACK_MAX_BYTES`                 | `10,000` 行 / `4 MiB` |
+| `TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES` / `TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES` | `128 KiB` / `256 KiB` |
+| `TERMINAL_MAX_WRITE_BYTES`                                                        | `64 KiB`              |
+| `TERMINAL_DEFAULT_COLS` × `TERMINAL_DEFAULT_ROWS`                                 | `80 × 24`             |
+| `TERMINAL_MIN_COLS` × `TERMINAL_MIN_ROWS`                                         | `2 × 1`               |
+
+### 会话进阶操作与子 Agent
+
+| 常量                                                                                                                | 值                           |
+| ------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `MAX_SUBAGENT_TRACE_ITEMS` / `MAX_SUBAGENT_TRACE_ITEM_BYTES`                                                        | `128` / `4 KiB`              |
+| `MAX_SUBAGENT_TRACE_TOTAL_BYTES` / `MAX_OPEN_SUBAGENT_TABS`                                                         | `64 KiB` / `8`               |
+| `CONTEXT_HANDOFF_MAX_TOKENS` / `CONTEXT_HANDOFF_MAX_BYTES`                                                          | `16,000` / `64 KiB`          |
+| `CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW` / `CONTEXT_HANDOFF_MIN_RESERVE_TOKENS` / `CONTEXT_HANDOFF_RESERVE_PERCENT` | `128,000` / `16,000` / `25%` |
+| `CONTEXT_HANDOFF_MAX_MESSAGE_BYTES` / `CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES`                                      | `6 KiB` / `512 B`            |
+| `NATIVE_SESSION_SCAN_PAGE_SIZE` / `NATIVE_SESSION_SCAN_MAX_TOTAL`                                                   | `100` / `500`                |
+| `NATIVE_SESSION_META_MAX_LINES` / `NATIVE_SESSION_META_MAX_BYTES`                                                   | `16` / `64 KiB`              |
+| `NATIVE_SESSION_FILE_TIMEOUT_MS` / `NATIVE_SESSION_SCAN_TIMEOUT_MS`                                                 | `5 s` / `30 s`               |
+| `NATIVE_SESSION_IMPORT_MAX_TURNS` / `NATIVE_SESSION_IMPORT_MAX_BYTES`                                               | `200` / `4 MiB`              |
+| `CONTEXT_COMPACTION_TIMEOUT_MS` / `CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS`                                        | `180 s` / `15 s`             |
+| `MAX_QUEUED_COMPACTIONS_PER_THREAD` / `THREAD_FORK_NATIVE_TIMEOUT_MS`                                               | `1` / `30 s`                 |
+
+### 扩展、外部 MCP、市场与用量定价
+
+| 常量                                                                                   | 值                             |
+| -------------------------------------------------------------------------------------- | ------------------------------ |
+| `MAX_USER_EXTERNAL_MCP_SERVERS` / `MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`                 | `64` / `64`                    |
+| `MAX_WORKSPACE_EXTENSION_TRUST_RECORDS`                                                | `256`                          |
+| `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                       | `32` / `100 KiB`               |
+| `MAX_WORKSPACE_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                                 | `128` / `250` 字符             |
+| `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                 | `4 KiB` / `4`                  |
+| `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                       | `30 s` / `5 s`                 |
+| `ACP_REGISTRY_MAX_BYTES` / `ACP_REGISTRY_MAX_AGENTS` / `ACP_REGISTRY_FETCH_TIMEOUT_MS` | `1 MiB` / `512` / `15 s`       |
+| `MARKETPLACE_CACHE_TTL_MS` / `MARKETPLACE_PROBE_MAX_CONCURRENCY`                       | `10 min` / `6`                 |
+| `MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS` / `MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS`         | `5 s` / `10 s`                 |
+| `USAGE_RAW_RETENTION_DAYS` / `USAGE_RAW_MAX_ROWS` / `USAGE_THREAD_RANKING_LIMIT`       | `90` 天 / `200,000` 行 / `100` |
+| `PRICING_CATALOG_MAX_BYTES` / `PRICING_CATALOG_TTL_SECS`                               | `16 MiB` / `24 h`              |
+| `PRICING_SYNC_COOLDOWN_SECS` / `PRICING_FETCH_TIMEOUT_SECS`                            | `60 s` / `15 s`                |
+
+### 诊断包、自动更新、日志与启停预算
+
+| 常量 / 项                                                                       | 值                                |
+| ------------------------------------------------------------------------------- | --------------------------------- |
+| `DIAGNOSTIC_BUNDLE_MAX_BYTES`                                                   | `10 MiB`                          |
+| `AUTO_UPDATE_STARTUP_DELAY_MS` / `AUTO_UPDATE_CHECK_INTERVAL_MS`                | `15 s` / `6 h`                    |
+| `MAX_UPDATE_PAYLOAD_BYTES` / `UPDATE_CHECK_TIMEOUT` / `UPDATE_DOWNLOAD_TIMEOUT` | `512 MiB` / `60 s` / `600 s`      |
+| 普通日志（`local_logs.rs`）：单文件 / 归档份数 / 保留期 / 总量                  | `5 MiB` / `9` / `7` 天 / `50 MiB` |
+| 崩溃日志（`crash.rs`）：单文件 / 份数 / 堆栈上限                                | `5 MiB` / `2` / `64 KiB`          |
+| 启动与退出（`startup.rs` / `exit.rs`）：首屏 / 显式退出 / 会话结束              | `20 s` / `15 s` / `4 s`           |
+
+## 默认远端端点
+
+| 用途              | 常量                          | 默认 URL                                                               |
+| ----------------- | ----------------------------- | ---------------------------------------------------------------------- |
+| ACP Registry 清单 | `ACP_REGISTRY_URL`            | `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json` |
+| ACP 图标前缀      | `ACP_REGISTRY_ICON_PREFIX`    | `https://cdn.agentclientprotocol.com/`                                 |
+| 模型定价目录      | `DEFAULT_PRICING_CATALOG_URL` | `https://models.dev/api.json`                                          |
+| 发布下载页        | `DEFAULT_RELEASES_PAGE_URL`   | `https://github.com/Buktal/pamu/releases/latest`                       |

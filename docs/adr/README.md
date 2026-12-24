@@ -1,23 +1,23 @@
-# 架构决策记录（ADR）
+# 架构决策记录（ADR 0001–0019）
 
-本目录按编号顺序汇总 Pamu 的架构决策记录（ADR 0001–ADR 0019）。
+AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边界匹配的条目。
 
-- [ADR 0001 · Agent CLI 发现优先与原渠道命令引导](0001-use-user-agent-cli.md)
-- [ADR 0002 · 原生集成 Provider 与通用 ACP 接入](0002-two-track-provider-access.md)
-- [ADR 0003 · 本地数据所有权与版本保护](0003-local-data-ownership.md)：单一数据库基线、句柄归属与关闭、当前设置版本与原文件保护。
-- [ADR 0004 · 轮次项合批流式持久化与工具输出上界分层](0004-batched-turn-items-and-bounded-tool-output.md)
-- [ADR 0005 · 线程硬删除、FTS5 检索与有界草稿持久化](0005-thread-storage-fts5-and-quota.md)
-- [ADR 0006 · 轮次附件受管存储、权限模式与同工作区写租约](0006-composer-attachments-permissions-and-write-lease.md)
-- [ADR 0007 · 工作区文件边界、本机 Git CLI 协同与统一 CodeView 只读预览](0007-workspace-browser-and-local-git.md)
-- [ADR 0008 · Rust 托管终端会话、背压重同步与 xterm.js 纯视图边界](0008-integrated-terminal-pty-and-backpressure.md)
-- [ADR 0009 · 离线脱敏诊断包、三平台签名门禁与 Tauri v2 自动更新](0009-diagnostic-bundle-signing-and-updater.md)
-- [ADR 0010 · 桌面 IPC 单源契约、统一命令入口与结构化失败协议](0010-desktop-ipc-contracts-and-failure-protocol.md)
-- [ADR 0011 · 受管 Worktree 单一事实源、执行根目录寻址与并发写隔离](0011-managed-worktree-isolation-and-execution-root.md)
-- [ADR 0012 · 工作区检查点、隐藏 Git Ref 捕获与安全文件恢复](0012-workspace-checkpoints-and-file-restore.md)
-- [ADR 0013 · Git 远端交付、PR 审查检查与关联线程](0013-git-remote-delivery-and-pull-request-review.md)
-- [ADR 0014 · 原生会话进阶操作、单活跃绑定与单向确定性交接](0014-native-session-operations-and-provider-handoff.md)
-- [ADR 0015 · 工作区规则技能发现、摘要信任门禁与原生直传外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md)
-- [ADR 0016 · 应用内用量统计、动态模型定价与带内限流状态](0016-usage-telemetry-pricing-and-runtime-status.md)
-- [ADR 0017 · 完整退出屏障、SQLite 一致性快照与最小权限卸载边界](0017-complete-exit-recovery-and-uninstall.md)：快照目标保护与准备、安全点容量与保留、隔离回退、数据设置、冷替换、重置与卸载所有权。
-- [ADR 0018 · CI 流水线、静态门禁与多语言工具链标准化](0018-ci-gates-and-toolchain-standardization.md)：`mise` 单源工具链与任务编排、编译器与标准静态门禁栈、跨端 IPC 契约校验、CI 治理与显式资源上界。
-- [ADR 0019 · 底层平台模块、桌面宿主单容器与 Runtime 零阻塞锁不变量](0019-platform-layer-desktop-host-and-state-lock.md)：`core/platform` 消除依赖倒置、`DesktopHost` 单容器、`Mutex<State>` 零阻塞 I/O、共享异步 `GitCli` 与取消安全帧解析。
+- [ADR 0001 · CLI 发现优先与原渠道命令引导](0001-use-user-agent-cli.md) — **触发域**：`PATH` 探测、Windows 执行别名过滤、ACP Registry 离线缓存、安装/升级/卸载引导、实例移除
+- [ADR 0002 · 原生集成 Provider 与通用 ACP](0002-two-track-provider-access.md) — **触发域**：`instanceId` 路由、5 家原生适配器、Antigravity Flavor、通用 ACP、`ProviderCapabilities`、API Key/Base URL 预设
+- [ADR 0003 · 本地数据所有权与版本保护](0003-local-data-ownership.md) — **触发域**：`agent.sqlite3` PRAGMA/读写分离、`settings.json` v1、`secrets.enc`/`keyring`/`SecretBatchPatch`、高版本拒开、`composer_drafts`
+- [ADR 0004 · 合批流式持久化与工具输出上界](0004-batched-turn-items-and-bounded-tool-output.md) — **触发域**：`ThreadEvent` 合批、Rust `vte` ANSI 解析、`ThreadSnapshot` 预览、`get_turn_item_detail`、Shiki Worker 池、Markdown/Mermaid
+- [ADR 0005 · 硬删除、FTS5 检索与有界草稿](0005-thread-storage-fts5-and-quota.md) — **触发域**：线程硬删除、`incremental_vacuum`、FTS5 `trigram` 触发器、短词扫描、`ordinal` 分页、无 1 GiB 硬配额锁死
+- [ADR 0006 · 附件存储、权限模式与写租约](0006-composer-attachments-permissions-and-write-lease.md) — **触发域**：两阶段附件、`PermissionMode`（`read_only`–`full_access`）、FIFO 写租约、Lexical 单编辑器与中文 IME、`@` 工作区引用
+- [ADR 0007 · 文件边界、本机 Git 与 CodeView 预览](0007-workspace-browser-and-local-git.md) — **触发域**：`ignore`/`grep-searcher`、`realpath` 路径边界、只读预览 LRU、本机 `git` CLI、`notify-debouncer-full`、`<CodeView>`
+- [ADR 0008 · 托管 PTY 终端与背压重同步](0008-integrated-terminal-pty-and-backpressure.md) — **触发域**：`portable-pty` 状态机、并发配额、JobObject/PGID、`vte` 滚动缓冲、128 KiB 重连尾帧、`@xterm/xterm`
+- [ADR 0009 · 诊断包、签名门禁与自动更新](0009-diagnostic-bundle-signing-and-updater.md) — **触发域**：离线 `.zip` 诊断包、`shlex` 脱敏、`tauri-plugin-updater`、Ed25519 验签、撤回复核、`.deb`/`.AppImage`、OS 签名开关
+- [ADR 0010 · IPC 单源契约、命令前缀与宿主栈](0010-desktop-ipc-contracts-and-failure-protocol.md) — **触发域**：`tauri-specta`、`@pamu/contracts`、`shell_*`/`agent_*`、`MainWindow`、`bridge.ts`、NSIS/CSP/托盘/通知/代理、`process-wrap`、8 域前端隔离
+- [ADR 0011 · 受管 Worktree 与执行根目录](0011-managed-worktree-isolation-and-execution-root.md) — **触发域**：`ExecutionRoot`、`threads.worktree_path`、`git worktree list`、两级布局、`.worktreeinclude`、Setup 钩子、Windows junction 安全拆除
+- [ADR 0012 · 工作区检查点与安全恢复](0012-workspace-checkpoints-and-file-restore.md) — **触发域**：隐藏 ref `refs/pamu/checkpoints/...`、临时 index 预热、冲突分级、TOCTOU 复核、`pre-restore` 自动回滚
+- [ADR 0013 · Git 远端交付与 PR 审查](0013-git-remote-delivery-and-pull-request-review.md) — **触发域**：`GitStatusSummary`、受控推送、`GitPushFailureKind`、`GitHubCliProvider`/`gh`、CI 分组去重、`thread_pull_requests`
+- [ADR 0014 · 会话进阶操作与单向交接](0014-native-session-operations-and-provider-handoff.md) — **触发域**：单活跃绑定、`<earlier_conversation>` 交接、`/compact`、分叉、安全导入、`TurnItem::SubagentSummary`
+- [ADR 0015 · 规则技能、摘要信任与外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md) — **触发域**：只读规则/技能、`disabledUserSkills`、SHA-256 摘要信任、`.mcp.json`、原生直传 MCP、OpenCode `ServerKey`、`rmcp` 探活
+- [ADR 0016 · 单源用量、动态定价与配额](0016-usage-telemetry-pricing-and-runtime-status.md) — **触发域**：`usage_records`、`models.dev` 纳美元定价、`CostConfidence`、`usage_daily_rollups`、范围索引、带内 `quota_windows`
+- [ADR 0017 · 退出屏障、快照灾备与卸载边界](0017-complete-exit-recovery-and-uninstall.md) — **触发域**：`ExitCoordinator`、`rusqlite::backup`、冷替换、启动损坏/锁冲突原生弹窗、`hooks.nsi` 保留 `worktrees/`
+- [ADR 0018 · CI 门禁与多语言工具链](0018-ci-gates-and-toolchain-standardization.md) — **触发域**：`mise`、Clippy/Biome/`ast-grep`/`depcruise`/`gitleaks`/`knip`、`tsc -b`、CI `paths-filter`/`nextest`/`workflow_call`、`release.yml`、`xtask`
+- [ADR 0019 · `core/platform`、`DesktopHost` 与零阻塞锁](0019-platform-layer-desktop-host-and-state-lock.md) — **触发域**：`pamu-platform` 单向 DAG、`DesktopHost`、`StreamSubscriptionRegistry`、`Mutex<State>` 零阻塞 I/O、共享 `GitCli`、`LinesCodec`

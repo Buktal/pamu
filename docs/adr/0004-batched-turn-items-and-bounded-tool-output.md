@@ -1,19 +1,17 @@
-# 轮次项合批流式持久化与工具输出上界分层
+# ADR 0004 · 轮次项合批流式持久化与工具输出上界分层
 
-状态：已修订
+- **Status**: Revised
+- **Scope**: `core/runtime/`、`apps/desktop/ui/components/`
+- **Context**: 逐条直写 SQLite 或在 `ThreadSnapshot` 内联全量历史工具输出会导致写抖动与数十 MiB 切线程 IPC 尖峰。
 
-## 背景
+## Decision & Invariants
 
-轮次包含文本、思考过程、工具调用、ANSI 输出、执行计划与失败详情。若逐条增量直写 SQLite 或在 `ThreadSnapshot` 中内联全部历史工具输出，会引发写入抖动与数十 MiB 的切线程 IPC 载荷尖峰。
+- **单流合批与检查点**：维持单一单调 `seq` `ThreadEvent` 流。内存持活跃轮次态，前沿立即推送 + `24 ms`（`16–33 ms`，~40 Hz）合批窗口；仅在轮次项边界、约 `2 s` 检查点、终态结算与退出时落库（FTS5 仅随正文变更更新）。流式期 `ThreadSnapshot` 合并内存活跃态与 SQLite，保障 `seq` 连续。
+- **单次 ANSI 解析与截断**：仅 Rust 侧 `vte` 单次解析工具/命令输出（规整 `\r`/`\b`/CSI 清行与跨块转义），输出轻量样式段并留 **64 KiB UTF-8 安全尾部** + `truncated`；前端直渲 `<span>`（零二次解析）。结构化工具入参/结果与思考正文留 **32 KiB 头部**。
+- **轻量快照与按需展开**：`ThreadSnapshot` 内已完成工具项与思考项仅带元数据、预览（`<= 4 KiB`）及 `hasMoreDetail`/`truncated`；展开调 `get_turn_item_detail` 拉取完整留存负载。
+- **高亮与 Markdown**：代码预览与 Markdown 共用 `@pierre/diffs` Shiki Worker 池（裁剪主流语言/主题子集）；显式静态配置禁用单波浪线删除线；按需懒加载 `@streamdown/mermaid`。
 
-## 决策
+## Rejected & Trade-offs
 
-- **活跃流式态合批与定时落盘**：保持单一单调 `seq` 的 `ThreadEvent` 流。Runtime 在内存持有活跃轮次态，采用前沿立即刷新加 24 ms（16–33 ms 区间，约 40 Hz）合批窗口推送增量，仅在轮次项边界、约每 2 秒检查点及轮次结算或退出时写入 SQLite（FTS5 索引仅在正文变化时更新）。断档重取或流式期切线程调用 `ThreadSnapshot` 时，合并内存活跃态与 SQLite 返回，保证序号与内容连续。
-- **单次 ANSI 解析与负载上界**：命令与工具流式输出仅在 Rust 侧经 `vte` 单次解析（规整 `\r`、`\b`、CSI 清行与跨块转义边界），输出轻量结构化样式段并按 **64 KiB UTF-8 安全尾部**保留、标记 `truncated`；前端直接渲染 `<span>`（信任 Rust 契约，不做二次解析）。结构化工具入参、结果与思考正文按 **32 KiB 头部**保留截断。
-- **轻量快照与按需拉取**：`ThreadSnapshot` 中已完成工具项与思考项仅携带元数据、紧凑预览（≤ 4 KiB）及 `hasMoreDetail` / `truncated` 标记；展开时再经 `get_turn_item_detail` 按需拉取完整留存负载。
-- **共享高亮 Worker 池与 Markdown 配置**：Markdown 与工作区代码预览共用 `@pierre/diffs` Shiki Worker 池（无主线程独立 Shiki 实例），随包裁剪为主流语言与主题子集；以显式静态插件配置禁用单波浪线删除线（防压缩后反射失效）；按需懒加载 `@streamdown/mermaid`。
-
-## 权衡
-
-- **收益**：复用单一有序事件流避免双流序号对账，切线程载荷有界，消除双端重复 ANSI 解析、主线程高亮卡顿与十余 MiB 冷门语言 Worker 体积膨胀。
-- **代价**：进程在流式输出途中被强制终止时，最多丢失最近检查点窗口（约 2 秒）内未刷盘的尾部输出，重启后由轮次对账与原生会话恢复接续。
+- **Rejected**: 双流序号对账；前后端双解析 ANSI（`ansi-to-react`）；主线程独立 Shiki 实例；依赖压缩后反射修改 Markdown 插件。
+- **Trade-off**: 进程强杀最多丢失最近 ~2s 未刷盘尾部输出，重启后由轮次对账与原生会话恢复接续。

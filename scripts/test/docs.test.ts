@@ -267,7 +267,7 @@ describe("Documentation tree and single-source reference sync", () => {
 
   test("docs/reference/ stays synchronized with @pamu/contracts, APP_SHORTCUTS, DesktopSettings, and PAMU_* env vars", () => {
     const eventsTree = parseMarkdown(
-      readRepoUtf8("docs", "reference", "events-and-error-codes.md"),
+      readRepoUtf8("docs", "reference", "ipc-protocol.md"),
     );
     const expectedEvents = Object.entries(contracts)
       .filter(
@@ -298,9 +298,7 @@ describe("Documentation tree and single-source reference sync", () => {
 
     const shortcutsSpans = new Set(
       collectInlineCodeSpans([
-        parseMarkdown(
-          readRepoUtf8("docs", "reference", "shortcuts-and-paths.md"),
-        ),
+        parseMarkdown(readRepoUtf8("docs", "reference", "shortcuts.md")),
       ]),
     );
     expect(
@@ -310,7 +308,7 @@ describe("Documentation tree and single-source reference sync", () => {
     ).toEqual([]);
 
     const configTree = parseMarkdown(
-      readRepoUtf8("docs", "reference", "configuration-and-env.md"),
+      readRepoUtf8("docs", "reference", "configuration.md"),
     );
     const documentedSettings = new Set(
       collectTableInlineCodeSpans(
@@ -324,15 +322,18 @@ describe("Documentation tree and single-source reference sync", () => {
       ),
     ).toEqual([]);
 
-    const configSpans = new Set(collectInlineCodeSpans([configTree]));
+    const envTree = parseMarkdown(
+      readRepoUtf8("docs", "reference", "environment-variables.md"),
+    );
+    const envSpans = new Set(collectInlineCodeSpans([envTree]));
     expect(
-      collectWorkspacePamuEnvVars().filter((name) => !configSpans.has(name)),
+      collectWorkspacePamuEnvVars().filter((name) => !envSpans.has(name)),
     ).toEqual([]);
 
     const limitsSpans = new Set(
       collectInlineCodeSpans([
         parseMarkdown(
-          readRepoUtf8("docs", "reference", "limits-and-constants.md"),
+          readRepoUtf8("docs", "reference", "limits-and-timeouts.md"),
         ),
       ]),
     );
@@ -350,6 +351,27 @@ describe("Documentation tree and single-source reference sync", () => {
       .sort();
     expect(scalarExports.length).toBeGreaterThanOrEqual(70);
     expect(scalarExports.filter((key) => !limitsSpans.has(key))).toEqual([]);
+
+    const providersTree = parseMarkdown(
+      readRepoUtf8("docs", "reference", "providers.md"),
+    );
+    const documentedProviders = new Set(
+      collectTableInlineCodeSpans(
+        extractH2SectionNodes(providersTree, "静态能力基线"),
+        0,
+      ),
+    );
+    expect(
+      Object.keys(contracts.DEFAULT_PROVIDER_CAPABILITIES).filter(
+        (provider) => !documentedProviders.has(provider),
+      ),
+    ).toEqual([]);
+    const providerSpans = new Set(collectInlineCodeSpans([providersTree]));
+    expect(
+      Object.values(contracts.DEFAULT_PROVIDER_ACCENT_COLOR).filter(
+        (color) => !providerSpans.has(color),
+      ),
+    ).toEqual([]);
   });
 
   test("docs/architecture/*.md backtick workspace paths exist with matching file or directory type", () => {

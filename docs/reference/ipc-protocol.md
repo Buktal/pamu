@@ -1,34 +1,44 @@
-# 事件通道与命令失败码
+# IPC 协议与命令失败码
 
 来源：`packages/contracts/bindings.ts` 与 `packages/contracts/constants.ts`（由 Rust `host_contracts` 与 `apps/desktop/src-tauri/src/ipc/` 经 `tauri-specta` v2 单源生成）。
 
+## 错误信封协议
+
+每次 IPC 拒绝统一返回 `CommandFailureEnvelope`：
+
+| 字段      | 类型                 | 语义                                                         |
+| --------- | -------------------- | ------------------------------------------------------------ |
+| `code`    | `CommandFailureCode` | 稳定机器代号；前端仅按 `code` 分支与本地化，严禁匹配错误文案 |
+| `errorId` | `string`（UUID）     | 单次故障跨层诊断标识（`Pamu 错误编号`），与本地日志一一对应  |
+| `message` | `string`             | 脱敏兜底描述                                                 |
+
 ## IPC 命令双前缀约定（155 个）
 
-全部 `#[tauri::command]` 统一归位于 `apps/desktop/src-tauri/src/commands/`，强制要求 `MainWindow` 提取器并仅允许两类前缀：
+全部 `#[tauri::command]` 归位 `apps/desktop/src-tauri/src/commands/`，默认强制 `MainWindow` 提取器守卫：
 
-- **`shell_*`**：宿主壳层、生命周期、设置、数据恢复、Provider 实例 CRUD、Antigravity 登录、Agent Marketplace、ACP 认证、诊断包、外部 MCP CRUD 与自动更新。
-- **`agent_*`**：Runtime 会话与工作区、线程与轮次（`agent_send` 携带 `turnId` 与 `TurnInput`）、模型目录（`agent_list_provider_catalog` 仅传 `instanceId`）、工作区文件、本地 Git 与远端推送（`agent_git_*`）、拉取请求（`agent_pr_*`）、受管 Worktree、检查点、扩展信任与集成终端。
+| 前缀      | 数量 | 覆盖域                                                                                                                                                                                                                                                            |
+| --------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shell_*` | 51   | 宿主壳层、生命周期、设置、数据恢复、Provider 实例 CRUD、Antigravity 登录、Agent Marketplace、ACP 认证、诊断包、外部 MCP CRUD、自动更新                                                                                                                            |
+| `agent_*` | 104  | Runtime 会话与工作区、线程与轮次（`agent_send` 携带 `turnId` 与 `TurnInput`）、模型目录（`agent_list_provider_catalog` 仅传 `instanceId`）、工作区文件、本地 Git 与远端推送（`agent_git_*`）、拉取请求（`agent_pr_*`）、受管 Worktree、检查点、扩展信任、集成终端 |
 
 ## IPC 事件通道（12 个）
 
-| 通道名                              | 作用                                  |
-| ----------------------------------- | ------------------------------------- |
-| `pamu://antigravity-auth-event`     | Antigravity 应用内 OAuth 登录流程事件 |
-| `pamu://exit-requested`             | 宿主触发安全退出确认弹窗              |
-| `pamu://exit-settling`              | 宿主进入退出结算阶段                  |
-| `pamu://git-changed`                | `.git` 元数据变更通知                 |
-| `pamu://menu-action`                | macOS 原生菜单栏动作                  |
-| `pamu://notification-clicked`       | 点击未聚焦系统通知                    |
-| `pamu://provider-auth-changed`      | 外部 Provider 凭据文件变更            |
-| `pamu://runtime-quota-updated`      | 带内配额窗口更新                      |
-| `pamu://runtime-thread-activity`    | 全局轻量线程活动状态变更              |
-| `pamu://updater-state`              | 自动更新状态快照推送                  |
-| `pamu://workspace-dirs-changed`     | 工作区目录变更通知                    |
-| `pamu://worktree-creation-progress` | 受管 Worktree 创建进度                |
+| 通道名                              | 触发方       | 作用                                  |
+| ----------------------------------- | ------------ | ------------------------------------- |
+| `pamu://antigravity-auth-event`     | 桌面宿主     | Antigravity 应用内 OAuth 登录流程事件 |
+| `pamu://exit-requested`             | 桌面宿主     | 触发安全退出确认弹窗                  |
+| `pamu://exit-settling`              | 桌面宿主     | 进入退出结算阶段                      |
+| `pamu://git-changed`                | Runtime 监听 | `.git` 元数据变更通知                 |
+| `pamu://menu-action`                | 桌面宿主     | macOS 原生菜单栏动作                  |
+| `pamu://notification-clicked`       | 桌面宿主     | 点击未聚焦系统通知                    |
+| `pamu://provider-auth-changed`      | 桌面宿主     | 外部 Provider 凭据文件变更            |
+| `pamu://runtime-quota-updated`      | Runtime      | 带内配额窗口更新                      |
+| `pamu://runtime-thread-activity`    | Runtime      | 全局轻量线程活动状态变更              |
+| `pamu://updater-state`              | 桌面宿主     | 自动更新状态快照推送                  |
+| `pamu://workspace-dirs-changed`     | Runtime 监听 | 工作区目录变更通知                    |
+| `pamu://worktree-creation-progress` | Runtime      | 受管 Worktree 创建进度                |
 
 ## `CommandFailureCode`（172 个）
-
-每次 IPC 拒绝均返回 `CommandFailureEnvelope`（`code`、`errorId` 即 `Pamu 错误编号`、脱敏 `message`）。前端仅按 `code` 分支，不匹配报错文本。
 
 | 域                         | 失败码                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
