@@ -34,7 +34,7 @@ import {
   useLayoutStore,
   useNavigationStore,
 } from "@/state";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetAppStateForTests();

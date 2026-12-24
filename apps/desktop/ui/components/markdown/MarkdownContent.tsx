@@ -26,10 +26,11 @@ import {
 } from "streamdown";
 import { Separator } from "@/components/ui/separator";
 import { useResolvedThemeMode } from "@/lib/theme";
-import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
+import { MarkdownCodeBlock } from "./code/MarkdownCodeBlock";
+import { MarkdownMermaidBlock } from "./code/MarkdownMermaidBlock";
+import type { CodeThemeMode } from "./code/shikiHighlighter";
 import { MarkdownExternalImageCard } from "./MarkdownExternalImageCard";
 import { MarkdownExternalLink } from "./MarkdownExternalLink";
-import { MarkdownMermaidBlock } from "./MarkdownMermaidBlock";
 import {
   MarkdownTable,
   MarkdownTableBody,
@@ -39,16 +40,15 @@ import {
   MarkdownTableRow,
 } from "./MarkdownTable";
 import {
-  ensureKatexStylesheetLoaded,
-  normalizeMarkdownMath,
-} from "./markdownMath";
-import {
   classifyExternalUrl,
   classifyMarkdownImageSource,
   escapeRawHtmlRemarkPlugin,
 } from "./markdownSafety";
-import { useStreamingRevealRehypePlugins } from "./reveal/useStreamingTextReveal";
-import type { CodeThemeMode } from "./shikiHighlighter";
+import {
+  ensureKatexStylesheetLoaded,
+  normalizeMarkdownMath,
+} from "./math/markdownMath";
+import { useStreamingRevealRehypePlugins } from "./useStreamingTextReveal";
 
 export interface MarkdownContentProps {
   content: string;

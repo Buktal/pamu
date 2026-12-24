@@ -8,9 +8,9 @@ import { Code2, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
-import { trimTrailingSingleNewline } from "./markdownSafety";
+import { MarkdownCopyIconButton } from "@/components/markdown/MarkdownCopyIconButton";
+import { trimTrailingSingleNewline } from "@/components/markdown/markdownSafety";
+import { useCopyFeedback } from "@/lib/clipboard";
 import type { CodeThemeMode } from "./shikiHighlighter";
 
 interface MarkdownMermaidBlockProps {

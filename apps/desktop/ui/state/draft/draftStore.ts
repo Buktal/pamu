@@ -19,6 +19,8 @@ import {
 import { hasCommandFailureCode } from "@/agent/errors";
 import { isDesktopHost } from "@/agent/shell";
 import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
+import { useNavigationStore } from "@/state/navigationStore";
+import { appToast, extractPlainErrorMessage } from "@/state/toast";
 import {
   type ComposerRichDraft,
   clearDraftTruncatedNotice,
@@ -27,8 +29,6 @@ import {
   removeBoundedDraft,
   upsertBoundedDraft,
 } from "./draftBounds";
-import { useNavigationStore } from "./navigationStore";
-import { appToast, extractPlainErrorMessage } from "./toast";
 
 const WorkspaceReferenceSchema = z.object({
   relativePath: z.string(),

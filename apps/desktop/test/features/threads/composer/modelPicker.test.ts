@@ -42,7 +42,7 @@ import { appQueryClient } from "@/lib/queryClient";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 const SAMPLE_MODELS: readonly ModelInfo[] = [
   {

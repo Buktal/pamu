@@ -20,7 +20,7 @@ import {
   WorkspaceFileIcon,
 } from "@/components/file-icon";
 import { MarkdownContent } from "@/components/markdown/MarkdownContent";
-import { normalizeMarkdownMath } from "@/components/markdown/markdownMath";
+import { normalizeMarkdownMath } from "@/components/markdown/math/markdownMath";
 import {
   browseProviderDirectory,
   browseProviderExecutable,
@@ -39,7 +39,7 @@ import {
   useResolvedThemeMode,
 } from "@/lib/theme";
 import { appToast } from "@/state";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 function ThemeProbe() {
   return createElement("span", null, useResolvedThemeMode());

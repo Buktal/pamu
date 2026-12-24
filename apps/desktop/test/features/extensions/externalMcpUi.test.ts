@@ -41,7 +41,7 @@ import {
   WorkspaceTrustReviewDialogBody,
 } from "@/features/extensions";
 import i18n from "@/i18n";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 afterEach(async () => {
   resetAppStateForTests();

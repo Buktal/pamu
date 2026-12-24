@@ -8,7 +8,7 @@ import {
   getCachedCodeTokens,
   type HighlightedCodeResult,
   highlightCodeToTokens,
-} from "@/components/markdown/shikiHighlighter";
+} from "./shikiHighlighter";
 
 interface BoundHighlightEntry {
   code: string;

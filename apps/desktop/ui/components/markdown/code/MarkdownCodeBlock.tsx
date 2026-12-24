@@ -10,20 +10,20 @@ import { Fragment, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { MarkdownCopyIconButton } from "@/components/markdown/MarkdownCopyIconButton";
+import { trimTrailingSingleNewline } from "@/components/markdown/markdownSafety";
 import {
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { useSelectionSafeHighlight } from "./highlight/useSelectionSafeHighlight";
-import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
-import { trimTrailingSingleNewline } from "./markdownSafety";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   type CodeThemeMode,
   type HighlightedCodeResult,
   normalizeCodeLanguage,
 } from "./shikiHighlighter";
+import { useSelectionSafeHighlight } from "./useSelectionSafeHighlight";
 
 interface MarkdownCodeBlockProps {
   code: string;

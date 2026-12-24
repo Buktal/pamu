@@ -15,7 +15,7 @@ import {
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {

@@ -20,10 +20,7 @@ import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
 import { Button, Pressable } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
-import {
-  formatCountdownMs,
-  resolveRemainingRateLimitMs,
-} from "@/lib/usageFormat";
+import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 
 const RECOVERABLE_FAILURE_CATEGORIES = new Set<FailureCategory>([
   "rate_limit",

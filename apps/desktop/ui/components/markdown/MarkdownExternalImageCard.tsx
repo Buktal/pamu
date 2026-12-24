@@ -8,7 +8,7 @@ import { ExternalLink, Image as ImageIcon, ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { appToast } from "@/state";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import { classifyMarkdownImageSource } from "./markdownSafety";

@@ -35,8 +35,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { truncatePathMiddle } from "@/lib/executionRoot";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import type { WorktreeRowError } from "./managedWorktreesDialogStore";
 import {
   formatManagedWorktreeLabel,

@@ -34,8 +34,8 @@ import {
   getCliGuidanceTemplateKey,
 } from "@/features/providers/cliGuidanceFormat";
 import { extractErrorMessage } from "@/i18n";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { classifyExternalUrl } from "@/lib/externalUrl";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import {
   appToast,
   type TerminalExecutionRootRef,

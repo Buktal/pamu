@@ -35,7 +35,7 @@ import { useDraftStore, useSettingsStore } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 const DEFAULT_EXECUTION: TurnExecutionSettings = {
   instanceId: "claude",

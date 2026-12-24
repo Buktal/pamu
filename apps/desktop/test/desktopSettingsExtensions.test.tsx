@@ -23,7 +23,7 @@ import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 function makeKeyEvent(init: {
   key: string;

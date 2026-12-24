@@ -33,7 +33,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   formatPushFailureDetails,
   type GitPushFailureState,

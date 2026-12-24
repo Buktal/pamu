@@ -15,7 +15,7 @@ import type { ReactNode } from "react";
 import { ModelPickerPopover } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import type { ProviderInstanceSwitchControl } from "@/features/threads/composer-catalog/ModelPickerSections";
 import { ComposerActionMenu } from "./ComposerActionMenu";
-import { PermissionModeSelector } from "./PermissionModeSelector";
+import { PermissionModeSelector } from "./permission/PermissionModeSelector";
 import { useComposerToolbarFit } from "./useComposerToolbarFit";
 
 export interface ComposerToolbarProps {

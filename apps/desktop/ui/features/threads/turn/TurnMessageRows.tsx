@@ -52,7 +52,7 @@ import {
   type TimelineSearchMatch,
   userPromptTargetId,
 } from "@/features/threads/timeline/timelineModel";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   CompactionDivider,
   resolveTurnCompactionItem,

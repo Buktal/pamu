@@ -32,7 +32,7 @@ import { appToast, useSettingsStore } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 // Installs a per-test ShellTransport harness backed by local settings and worktree directory info state.
 function installWorktreesDirectoryTestHarness(options?: {

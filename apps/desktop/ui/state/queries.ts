@@ -1,13 +1,20 @@
 /**
- * Single authoritative registry of all TanStack React Query cache keys across the desktop renderer.
- * Eliminates duplicate key tuples and bare string literals across workspace, provider, extension, and usage domains.
+ * Single authoritative registry of TanStack React Query cache keys and shared read-only
+ * workspace/thread collection hooks across the desktop renderer.
  */
-
 import type {
   ArchivedThreadSort,
   ProviderLaunchSpec,
+  Thread,
   UsageDateRange,
+  Workspace,
 } from "@pamu/contracts";
+import { useQuery } from "@tanstack/react-query";
+import {
+  listArchivedThreads,
+  listThreads,
+  listWorkspaces,
+} from "@/agent/client";
 
 export const WORKSPACES_QUERY_KEY = ["workspaces"] as const;
 export const THREADS_QUERY_KEY = ["threads"] as const;
@@ -30,6 +37,9 @@ export const WORKSPACE_EXTENSIONS_QUERY_PREFIX = [
 ] as const;
 const USAGE_QUERY_KEY = ["usage"] as const;
 const USAGE_RUNTIME_STATUS_QUERY_KEY = ["usage", "runtime-status"] as const;
+
+const EMPTY_WORKSPACES: Workspace[] = [];
+const EMPTY_THREADS: Thread[] = [];
 
 // Builds the filtered archived-threads React Query key sharing the `ARCHIVED_THREADS_QUERY_KEY` prefix.
 export function archivedThreadsFilteredQueryKey(params: {
@@ -124,4 +134,57 @@ export function usageQueryKey(
   if (!scope) return USAGE_QUERY_KEY;
   if (scope.kind === "runtime-status") return USAGE_RUNTIME_STATUS_QUERY_KEY;
   return ["usage", "dashboard", scope.dateRange, scope.workspaceId] as const;
+}
+
+// Drops deleted workspace IDs from a persisted/selected filter so views revert cleanly to all/global scope.
+export function resolveExistingWorkspaceId(
+  selectedWorkspaceId: string | null,
+  workspaces: readonly Pick<Workspace, "id">[],
+): string | null {
+  if (!selectedWorkspaceId) return null;
+  return workspaces.some((ws) => ws.id === selectedWorkspaceId)
+    ? selectedWorkspaceId
+    : null;
+}
+
+// Subscribes to the recent workspaces list via React Query.
+export function useWorkspacesQuery() {
+  const query = useQuery({
+    queryKey: WORKSPACES_QUERY_KEY,
+    queryFn: listWorkspaces,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  return {
+    workspaces: query.data ?? EMPTY_WORKSPACES,
+    isLoading: query.isLoading,
+  };
+}
+
+// Subscribes to active (non-archived) threads across workspaces via React Query.
+export function useThreadsQuery() {
+  const query = useQuery({
+    queryKey: THREADS_QUERY_KEY,
+    queryFn: listThreads,
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  return {
+    threads: query.data ?? EMPTY_THREADS,
+    isLoading: query.isLoading,
+  };
+}
+
+// Subscribes to archived read-only threads across workspaces via React Query.
+export function useArchivedThreadsQuery() {
+  const query = useQuery({
+    queryKey: ARCHIVED_THREADS_QUERY_KEY,
+    queryFn: () => listArchivedThreads(),
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
+  });
+  return {
+    archivedThreads: query.data ?? EMPTY_THREADS,
+    isLoading: query.isLoading,
+  };
 }

@@ -541,8 +541,8 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
     const html = renderToStaticMarkup(
       createElement(ThreadComposerArea, {
         thread,
-        workspacePath: "/repo",
-        providerLabel: "Codex",
+        workspace: { path: "/repo" },
+        provider: { label: "Codex" },
         activity: deriveThreadActivity({
           isArchived: false,
           isInstanceDeleted: false,
@@ -559,21 +559,27 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
           hasSubmitContent: true,
           attachmentsCanSubmit: true,
         }),
-        isRestoringArchive: false,
-        exitSettling: false,
-        isSubmitting: false,
-        permissionModeUpdating: false,
-        draft: "Keep my unsent draft intact",
-        draftTruncated: false,
-        sendError: null,
-        canRestoreArchived: false,
-        onRestoreArchived: () => {},
-        onPermissionModeChange: () => {},
-        onDraftChange: () => {},
-        onDismissDraftTruncated: () => {},
-        onDismissSendError: () => {},
-        onInterrupt: () => {},
-        onSend: () => {},
+        draftState: {
+          draft: "Keep my unsent draft intact",
+          truncated: false,
+          sendError: null,
+          onChange: () => {},
+          onDismissTruncated: () => {},
+          onDismissSendError: () => {},
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          onPermissionModeChange: () => {},
+          onInterrupt: () => {},
+          onSend: () => {},
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: () => {},
+        },
       }),
     );
     expect(html).toContain('data-testid="thread-composer-area"');

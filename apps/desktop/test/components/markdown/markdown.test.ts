@@ -7,7 +7,18 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import { LRUCache } from "lru-cache";
+import {
+  getCachedCodeTokens,
+  type HighlightedCodeResult,
+  highlightCodeToTokens,
+  MAX_SHIKI_CACHE_ENTRIES,
+  normalizeCodeLanguage,
+} from "@/components/markdown/code/shikiHighlighter";
 import { MarkdownContent } from "@/components/markdown/MarkdownContent";
+import {
+  buildMarkdownTableText,
+  computeHorizontalEdgeShadow,
+} from "@/components/markdown/MarkdownTable";
 import {
   computeTextRunMatchRanges,
   type DomMatchCandidate,
@@ -16,24 +27,13 @@ import {
   normalizeSearchNeedle,
   resolveActiveDomMatchIndex,
 } from "@/components/markdown/markdownFindHighlight";
-import { normalizeSingleDollarMath } from "@/components/markdown/markdownMath";
 import {
   classifyExternalUrl,
   classifyMarkdownImageSource,
   escapeRawHtmlRemarkPlugin,
   trimTrailingSingleNewline,
 } from "@/components/markdown/markdownSafety";
-import {
-  buildMarkdownTableText,
-  computeHorizontalEdgeShadow,
-} from "@/components/markdown/markdownTableUtils";
-import {
-  getCachedCodeTokens,
-  type HighlightedCodeResult,
-  highlightCodeToTokens,
-  MAX_SHIKI_CACHE_ENTRIES,
-  normalizeCodeLanguage,
-} from "@/components/markdown/shikiHighlighter";
+import { normalizeSingleDollarMath } from "@/components/markdown/math/markdownMath";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 describe("markdownSafety", () => {

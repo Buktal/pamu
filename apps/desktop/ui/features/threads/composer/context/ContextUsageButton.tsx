@@ -19,12 +19,12 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   ContextUsagePopoverBody,
   ContextUsageRingIcon,
-} from "./context/ContextUsageCardBody";
+} from "./ContextUsageCardBody";
 import {
   type ComposerCompactionState,
   type ContextUsageRingModel,
   formatCompactTokenCount,
-} from "./context/contextUsageModel";
+} from "./contextUsageModel";
 
 export {
   type ComposerCompactionState,

@@ -12,7 +12,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 
 export interface VersionCopyButtonProps {
   version: string;

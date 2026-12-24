@@ -132,11 +132,14 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
       'data-testid="titlebar-toggle-side-pane"',
     );
 
-    const appSource = readFileSync(
-      resolve(import.meta.dir, "../../../../ui/App.tsx"),
+    const shellSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/shell/DesktopShell.tsx",
+      ),
       "utf8",
     );
-    expect(appSource).toContain(
+    expect(shellSource).toContain(
       "showSidePaneToggle={stage.canShowSidePane && !stage.showRightSidePane}",
     );
 

@@ -11,7 +11,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { formatCompactTokens, formatUsageUsd } from "@/lib/usageFormat";
+import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
 import {
   buildHeatmapGrid,
   buildHeatmapMonthSpans,

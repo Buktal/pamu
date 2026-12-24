@@ -44,7 +44,7 @@ import { DEFAULT_PROVIDER_CAPABILITIES } from "@/features/providers/status/provi
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { useSettingsStore } from "@/state";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 // Installs a per-test ShellTransport createProviderInstance stub enforcing the 64-instance ceiling and secret redaction.
 function installScopedCreateInstanceTransport(): void {

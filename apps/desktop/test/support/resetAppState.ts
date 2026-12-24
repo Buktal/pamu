@@ -7,7 +7,7 @@
 import { threadProjectionStore } from "@/agent/projection";
 import { resetUiFailureReporting } from "@/agent/startup";
 import { disposeDiffWorkerPool } from "@/components/code-view/useDiffWorkerPool";
-import { clearCodeHighlightCache } from "@/components/markdown/shikiHighlighter";
+import { clearCodeHighlightCache } from "@/components/markdown/code/shikiHighlighter";
 import { useExtensionUnreadStore } from "@/features/extensions";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
 import {
@@ -56,7 +56,7 @@ import {
 import {
   createDefaultBuiltinInstances,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 import { resetTauriBridge } from "./fakeTauriBridge";
 import { resetTestTransports } from "./transportHarness";
 

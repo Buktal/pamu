@@ -189,8 +189,8 @@ describe("+ quick action menu and unified ComposerToolbar", () => {
     const threadHtml = renderToStaticMarkup(
       createElement(ThreadComposerArea, {
         thread,
-        workspacePath: "/repo",
-        providerLabel: "Codex",
+        workspace: { path: "/repo" },
+        provider: { label: "Codex" },
         activity: deriveThreadActivity({
           isArchived: false,
           isInstanceDeleted: false,
@@ -207,21 +207,27 @@ describe("+ quick action menu and unified ComposerToolbar", () => {
           hasSubmitContent: true,
           attachmentsCanSubmit: true,
         }),
-        isRestoringArchive: false,
-        exitSettling: false,
-        isSubmitting: false,
-        permissionModeUpdating: false,
-        draft: "",
-        draftTruncated: false,
-        sendError: null,
-        canRestoreArchived: false,
-        onRestoreArchived: () => {},
-        onPermissionModeChange: () => {},
-        onDraftChange: () => {},
-        onDismissDraftTruncated: () => {},
-        onDismissSendError: () => {},
-        onInterrupt: () => {},
-        onSend: () => {},
+        draftState: {
+          draft: "",
+          truncated: false,
+          sendError: null,
+          onChange: () => {},
+          onDismissTruncated: () => {},
+          onDismissSendError: () => {},
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          onPermissionModeChange: () => {},
+          onInterrupt: () => {},
+          onSend: () => {},
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: () => {},
+        },
       }),
     );
     expect(threadHtml).toContain('data-testid="composer-toolbar"');

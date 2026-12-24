@@ -32,11 +32,11 @@ import {
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { appToast, useWorkbenchSyncStore } from "@/state";
 
 // Renders the structured hover-card body shown when hovering a Worktree indicator in the sidebar.

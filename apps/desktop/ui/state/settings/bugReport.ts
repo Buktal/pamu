@@ -5,9 +5,9 @@
 import type { DesktopUpdatePackagingKind, HostPlatform } from "@pamu/contracts";
 import { openExternalUrl } from "@/agent/shell";
 import { type BugReportArea, buildBugReportUrl } from "@/lib/feedbackLinks";
+import { appToast } from "@/state/toast";
+import { useWorkbenchSyncStore } from "@/state/workbenchSyncStore";
 import { useSettingsStore } from "./settingsStore";
-import { appToast } from "./toast";
-import { useWorkbenchSyncStore } from "./workbenchSyncStore";
 
 export interface BugReportActionOptions {
   area?: BugReportArea;

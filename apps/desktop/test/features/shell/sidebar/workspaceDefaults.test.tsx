@@ -32,7 +32,7 @@ import {
   resolveWorkspaceQuickThreadOptions,
   saveWorkspaceDefaults,
 } from "@/features/shell/sidebar/workspaceDefaultsModel";
-import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
+import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
 import { WORKSPACES_QUERY_KEY } from "@/state";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {

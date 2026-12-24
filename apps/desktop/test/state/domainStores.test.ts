@@ -49,7 +49,7 @@ import {
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 // Resets ephemeral thread state on the singleton draftStore and navigationStore between tests.
 function resetEphemeralStores(): void {

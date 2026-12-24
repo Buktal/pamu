@@ -19,8 +19,8 @@ import {
   ContextUsageButton,
   ContextUsagePopoverBody,
   deriveContextUsageRingModel,
-} from "@/features/threads/composer/ContextUsageButton";
-import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
+} from "@/features/threads/composer/context/ContextUsageButton";
+import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
 import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import { ReasoningEffortSlider } from "@/features/threads/composer-catalog/ReasoningEffortSlider";
 import i18n from "@/i18n";

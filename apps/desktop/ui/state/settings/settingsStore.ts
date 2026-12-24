@@ -38,12 +38,12 @@ import {
   normalizeUiFontSize,
   watchSystemTheme,
 } from "@/lib/theme";
+import { useNavigationStore } from "@/state/navigationStore";
+import { appToast } from "@/state/toast";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
 } from "./desktopSettingsModel";
-import { useNavigationStore } from "./navigationStore";
-import { appToast } from "./toast";
 
 export interface SettingsStoreState {
   hydrated: boolean;

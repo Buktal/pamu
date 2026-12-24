@@ -18,7 +18,7 @@ import {
   formatCompactTokens,
   formatPercent,
   formatUsageUsd,
-} from "@/lib/usageFormat";
+} from "@/lib/format";
 
 const CONFIDENCE_TONE: Record<CostConfidence, StatusBadgeTone> = {
   known: "success",

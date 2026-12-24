@@ -34,7 +34,7 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { useThreadDisclosure } from "@/features/threads/threadViewMemory";
 import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { AnsiOutputBox } from "./AnsiOutputBox";
 import {
   deriveToolDisplaySummary,

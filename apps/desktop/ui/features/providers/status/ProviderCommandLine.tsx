@@ -6,7 +6,7 @@
 import { Check, Copy, Terminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 
 export interface ProviderCommandLineProps {
   command: string;

@@ -30,7 +30,7 @@ import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPic
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 afterEach(() => {
   resetAppStateForTests();
@@ -330,8 +330,11 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     const deletedFooterHtml = renderToStaticMarkup(
       createElement(ThreadComposerArea, {
         thread: deletedThread,
-        workspacePath: "/repo/app",
-        providerLabel: "Deleted ACP Agent",
+        workspace: { path: "/repo/app" },
+        provider: {
+          label: "Deleted ACP Agent",
+          onOpenSettings: () => {},
+        },
         activity: deriveThreadActivity({
           isArchived: false,
           isInstanceDeleted: true,
@@ -348,22 +351,27 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
           hasSubmitContent: false,
           attachmentsCanSubmit: true,
         }),
-        isRestoringArchive: false,
-        exitSettling: false,
-        isSubmitting: false,
-        permissionModeUpdating: false,
-        draft: "",
-        draftTruncated: false,
-        sendError: null,
-        canRestoreArchived: false,
-        onRestoreArchived: () => {},
-        onOpenProviderSettings: () => {},
-        onPermissionModeChange: () => {},
-        onDraftChange: () => {},
-        onDismissDraftTruncated: () => {},
-        onDismissSendError: () => {},
-        onInterrupt: () => {},
-        onSend: () => {},
+        draftState: {
+          draft: "",
+          truncated: false,
+          sendError: null,
+          onChange: () => {},
+          onDismissTruncated: () => {},
+          onDismissSendError: () => {},
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          onPermissionModeChange: () => {},
+          onInterrupt: () => {},
+          onSend: () => {},
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: () => {},
+        },
       }),
     );
     expect(deletedFooterHtml).toContain("deleted-instance-composer-readonly");

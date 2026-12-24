@@ -27,7 +27,7 @@ import {
   formatPercent,
   formatUsageUsd,
   resolveRemainingRateLimitMs,
-} from "@/lib/usageFormat";
+} from "@/lib/format";
 import { resolveExistingWorkspaceId, useNavigationStore } from "@/state";
 
 function makeCost(overrides: Partial<UsageCostSummary> = {}): UsageCostSummary {

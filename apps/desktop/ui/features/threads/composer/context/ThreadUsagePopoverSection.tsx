@@ -12,7 +12,7 @@ import {
   formatCompactTokens,
   formatPercent,
   formatUsageUsd,
-} from "@/lib/usageFormat";
+} from "@/lib/format";
 
 // Renders the compact three-state cost confidence badge inside the thread usage popover.
 function PopoverCostConfidenceBadge({

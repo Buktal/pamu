@@ -33,7 +33,7 @@ import {
   shouldShowFirstLaunchOnboarding,
   stripWindowsVerbatimPrefix,
 } from "@/features/providers/status/providerReadiness";
-import { createDefaultBuiltinInstances } from "@/state/desktopSettingsModel";
+import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 const DEFAULT_INSTANCES = Object.values(createDefaultBuiltinInstances());
 

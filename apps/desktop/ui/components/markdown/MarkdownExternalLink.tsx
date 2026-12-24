@@ -14,7 +14,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { appToast } from "@/state";
 import { classifyExternalUrl } from "./markdownSafety";
 

@@ -11,12 +11,12 @@ import { Button } from "@/components/Button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { ThreadUsagePopoverSection } from "@/features/threads/composer/ThreadUsagePopoverSection";
 import {
   type ComposerCompactionState,
   type ContextUsageRingModel,
   formatCompactTokenCount,
 } from "./contextUsageModel";
+import { ThreadUsagePopoverSection } from "./ThreadUsagePopoverSection";
 
 const RING_RADIUS = 10;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;

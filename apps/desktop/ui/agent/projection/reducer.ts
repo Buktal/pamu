@@ -9,48 +9,31 @@ import {
   type ProviderNotice,
   type StreamMessage,
   type ThreadChange,
-  type ThreadHistoryPage,
   type ThreadSnapshot,
   type Turn,
   type TurnItem,
-  type TurnItemDetail,
-  type TurnStatus,
 } from "@pamu/contracts";
-import { MAX_CACHED_THREADS } from "@/lib/utils";
+import {
+  isTurnStatusActive,
+  isTurnStatusTerminal,
+  reconcileIncomingSnapshot,
+} from "./historyMerge";
 
-/** Upper bound on cached thread projections kept in renderer memory across thread switches. */
-export const MAX_CACHED_THREAD_PROJECTIONS = MAX_CACHED_THREADS;
-
-/** Upper bound on on-demand full item details cached per thread in renderer memory; overflow evicts least-recently-used entries. */
-export const MAX_CACHED_ITEM_DETAILS_PER_THREAD = 64;
-
+export {
+  appendHistoryPage,
+  applyAnchoredHistoryPage,
+  isTurnStatusActive,
+  isTurnStatusTerminal,
+  MAX_CACHED_ITEM_DETAILS_PER_THREAD,
+  MAX_CACHED_THREAD_PROJECTIONS,
+  prependHistoryPage,
+  pruneTurnItemDetailsForSnapshot,
+  reconcileIncomingSnapshot,
+  type ThreadProjection,
+  type TurnItemDetailEntry,
+  turnItemDetailKey,
+} from "./historyMerge";
 export { AUTO_THREAD_TITLE_MAX_CHARS };
-
-export type ThreadConnectionStatus =
-  "idle" | "connecting" | "live" | "recovering" | "error";
-
-export interface TurnItemDetailEntry {
-  status: "loading" | "loaded" | "error";
-  detail: TurnItemDetail | null;
-  error: string | null;
-}
-
-export interface ThreadProjection {
-  threadId: string;
-  snapshot: ThreadSnapshot | null;
-  status: ThreadConnectionStatus;
-  error: string | null;
-  gapRecoveries: number;
-  itemDetails: Record<string, TurnItemDetailEntry>;
-  itemDetailOrder: string[];
-  hasNewerHistory: boolean;
-  newerCursor: string | null;
-  loadingOlder: boolean;
-  loadingNewer: boolean;
-  historyError: string | null;
-  anchoredTurnId: string | null;
-  anchorNonce: number;
-}
 
 export interface ApplyStreamOptions {
   /** True when the UI is viewing an anchored older window detached from the live tail. */
@@ -62,58 +45,6 @@ export type ApplyStreamResult =
   | { kind: "applied"; snapshot: ThreadSnapshot; change: ThreadChange }
   | { kind: "ignored-stale"; snapshot: ThreadSnapshot }
   | { kind: "gap-detected"; expectedSeq: number; receivedSeq: number };
-
-// Builds the composite cache key for one on-demand turn item detail record.
-export function turnItemDetailKey(turnId: string, itemId: string): string {
-  return `${turnId}:${itemId}`;
-}
-
-// Retains only cached details belonging to terminal turns that still exist in the replacement snapshot.
-export function pruneTurnItemDetailsForSnapshot(
-  itemDetails: Record<string, TurnItemDetailEntry>,
-  itemDetailOrder: string[],
-  snapshot: ThreadSnapshot,
-): {
-  itemDetails: Record<string, TurnItemDetailEntry>;
-  itemDetailOrder: string[];
-} {
-  if (itemDetailOrder.length === 0) {
-    return { itemDetails, itemDetailOrder };
-  }
-  const terminalTurnIds = new Set<string>();
-  for (const turn of snapshot.turns) {
-    if (isTurnStatusTerminal(turn.status)) {
-      terminalTurnIds.add(turn.id);
-    }
-  }
-  const nextRecord: Record<string, TurnItemDetailEntry> = {};
-  const nextOrder: string[] = [];
-  for (const key of itemDetailOrder) {
-    const separator = key.indexOf(":");
-    const turnId = separator === -1 ? "" : key.slice(0, separator);
-    const entry = itemDetails[key];
-    if (entry && terminalTurnIds.has(turnId)) {
-      nextRecord[key] = entry;
-      nextOrder.push(key);
-    }
-  }
-  return { itemDetails: nextRecord, itemDetailOrder: nextOrder };
-}
-
-// Checks whether a turn status is still in progress and has not reached a terminal state.
-export function isTurnStatusActive(status: TurnStatus): boolean {
-  return (
-    status === "queued" ||
-    status === "starting" ||
-    status === "running" ||
-    status === "stopping"
-  );
-}
-
-// Checks whether a turn status is terminal (completed, interrupted, or failed).
-export function isTurnStatusTerminal(status: TurnStatus): boolean {
-  return !isTurnStatusActive(status);
-}
 
 // Returns the currently active (non-terminal) turn in a snapshot, or null when idle.
 export function getActiveTurn(snapshot: ThreadSnapshot | null): Turn | null {
@@ -171,134 +102,6 @@ export function hasActiveCompaction(snapshot: ThreadSnapshot | null): boolean {
 // Checks whether a snapshot currently has any non-terminal turn in progress.
 export function hasActiveTurn(snapshot: ThreadSnapshot | null): boolean {
   return getActiveTurn(snapshot) !== null;
-}
-
-// Reconciles an incoming latest-page snapshot against already-loaded older pages without creating gaps or preserving stale data.
-export function reconcileIncomingSnapshot(
-  current: ThreadSnapshot | null,
-  incoming: ThreadSnapshot,
-  detachedTail = false,
-): ThreadSnapshot {
-  if (
-    !current ||
-    detachedTail ||
-    current.thread.id !== incoming.thread.id ||
-    !incoming.hasMoreHistory ||
-    incoming.seq < current.seq ||
-    incoming.turns.length === 0
-  ) {
-    return incoming;
-  }
-
-  const firstIncomingId = incoming.turns[0]?.id;
-  if (!firstIncomingId) {
-    return incoming;
-  }
-  const overlapIndex = current.turns.findIndex(
-    (turn) => turn.id === firstIncomingId,
-  );
-  if (overlapIndex <= 0) {
-    return incoming;
-  }
-
-  const preservedPrefix = current.turns.slice(0, overlapIndex);
-  const mergedTurns = [...preservedPrefix, ...incoming.turns];
-  return {
-    ...incoming,
-    turns: mergedTurns,
-    olderCursor: current.olderCursor,
-    hasMoreHistory: current.hasMoreHistory,
-    totalTurnCount: Math.max(incoming.totalTurnCount, mergedTurns.length),
-  };
-}
-
-// Prepends an older history page ahead of currently loaded turns without duplicates, out-of-order entries, or seq mutation.
-export function prependHistoryPage(
-  current: ThreadSnapshot,
-  page: ThreadHistoryPage,
-): ThreadSnapshot {
-  const existingIds = new Set(current.turns.map((turn) => turn.id));
-  const uniqueOlder = page.turns.filter((turn) => !existingIds.has(turn.id));
-  const mergedTurns =
-    uniqueOlder.length > 0 ? [...uniqueOlder, ...current.turns] : current.turns;
-  return {
-    ...current,
-    turns: mergedTurns,
-    olderCursor: page.olderCursor,
-    hasMoreHistory: page.hasMoreHistory,
-    totalTurnCount: Math.max(
-      current.totalTurnCount,
-      page.totalTurnCount,
-      mergedTurns.length,
-    ),
-  };
-}
-
-// Appends a newer history page after an anchored window without duplicates or seq mutation.
-export function appendHistoryPage(
-  current: ThreadSnapshot,
-  page: ThreadHistoryPage,
-): {
-  snapshot: ThreadSnapshot;
-  hasNewerHistory: boolean;
-  newerCursor: string | null;
-} {
-  const merged = current.turns.slice();
-  const indexById = new Map<string, number>();
-  for (let index = 0; index < merged.length; index += 1) {
-    const turn = merged[index];
-    if (turn) indexById.set(turn.id, index);
-  }
-  for (const incoming of page.turns) {
-    const existingIndex = indexById.get(incoming.id);
-    if (existingIndex !== undefined) {
-      merged[existingIndex] = incoming;
-    } else {
-      indexById.set(incoming.id, merged.length);
-      merged.push(incoming);
-    }
-  }
-  return {
-    snapshot: {
-      ...current,
-      turns: merged,
-      totalTurnCount: Math.max(
-        current.totalTurnCount,
-        page.totalTurnCount,
-        merged.length,
-      ),
-    },
-    hasNewerHistory: page.hasNewerHistory,
-    newerCursor: page.newerCursor,
-  };
-}
-
-// Replaces the visible turn window with an anchor-loaded page while preserving thread metadata and stream seq continuity.
-export function applyAnchoredHistoryPage(
-  current: ThreadSnapshot,
-  page: ThreadHistoryPage,
-): {
-  snapshot: ThreadSnapshot;
-  hasNewerHistory: boolean;
-  newerCursor: string | null;
-  anchoredTurnId: string | null;
-} {
-  return {
-    snapshot: {
-      ...current,
-      turns: page.turns,
-      olderCursor: page.olderCursor,
-      hasMoreHistory: page.hasMoreHistory,
-      totalTurnCount: Math.max(
-        current.totalTurnCount,
-        page.totalTurnCount,
-        page.turns.length,
-      ),
-    },
-    hasNewerHistory: page.hasNewerHistory,
-    newerCursor: page.newerCursor,
-    anchoredTurnId: page.anchorTurnId,
-  };
 }
 
 // Applies a single stream message against the current snapshot without mutating inputs or calling side-effectful globals.

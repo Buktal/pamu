@@ -37,8 +37,8 @@ export {
   deriveContextUsageRingModel,
   formatCompactTokenCount,
   resolveScopedThreadUsageSummary,
-} from "./ContextUsageButton";
-export { PermissionModeSelector } from "./PermissionModeSelector";
-export { getPermissionModeSpec } from "./permissionModes";
+} from "./context/ContextUsageButton";
+export { PermissionModeSelector } from "./permission/PermissionModeSelector";
+export { getPermissionModeSpec } from "./permission/permissionModes";
 export { QueuedFollowupsStrip } from "./QueuedFollowupsStrip";
 export { QueuedTurnBanner } from "./QueuedTurnBanner";

@@ -10,8 +10,8 @@ import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { useCopyFeedback } from "@/lib/clipboard";
 import { stripWindowsVerbatimPrefix } from "@/lib/executionRoot";
-import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { failureHintKeyForKind } from "./mcpHelpers";
 
 export interface McpFailureDiagnosticBodyProps {

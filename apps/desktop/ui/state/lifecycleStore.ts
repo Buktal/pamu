@@ -16,7 +16,7 @@ import {
   subscribeExitSettling,
 } from "@/agent/shell";
 import { upsertLruRecord } from "@/lib/utils";
-import { useDraftStore } from "./draftStore";
+import { useDraftStore } from "./draft/draftStore";
 import { appToast } from "./toast";
 
 export const MAX_DISMISSED_RECOVERY_IDS = 200;

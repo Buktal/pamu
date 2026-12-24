@@ -290,7 +290,7 @@ export function ensureKatexStylesheetLoaded(): Promise<unknown> {
   if (!katexStylesheetPromise) {
     katexStylesheetPromise = Promise.all([
       import("katex/dist/katex.min.css"),
-      import("./katex/katexOverrides.css"),
+      import("./katexOverrides.css"),
     ]).catch((error) => {
       katexStylesheetPromise = null;
       throw error;

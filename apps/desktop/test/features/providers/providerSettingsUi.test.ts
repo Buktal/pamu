@@ -84,7 +84,7 @@ import { useSettingsStore } from "@/state";
 import {
   createDefaultBuiltinInstances,
   DEFAULT_DESKTOP_SETTINGS,
-} from "@/state/desktopSettingsModel";
+} from "@/state/settings/desktopSettingsModel";
 
 // Applies a 3-state secret patch (keep/set/clear) to an opaque secret reference without echoing plaintext.
 function applySecretRefPatch(
