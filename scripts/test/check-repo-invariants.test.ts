@@ -286,6 +286,8 @@ describe("check-repo-invariants.ts", () => {
           'import "@/features/providers/init";',
           'const load = () => import("@/features/terminal");',
           'import { own } from "@/features/settings/local";',
+          "const prose = 'import { fake } from \"@/features/workspace\";';",
+          'import type { T } from "@/features/git";',
           '// import { ignored } from "@/features/workspace";',
         ].join("\n"),
       ),
@@ -306,7 +308,7 @@ describe("check-repo-invariants.ts", () => {
     });
     expect(
       violations.filter((v) => v.includes("[feature-isolation]")),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(
       violations.some((v) => v.includes("features/shell/assemble.ts")),
     ).toBe(false);
@@ -508,9 +510,19 @@ describe("check-repo-invariants.ts", () => {
   test("biome.json enforces UI layering, @tauri-apps/api bridge restriction, and UI index noEnum", () => {
     const biomeBin = path.join(REPO_ROOT, "node_modules", ".bin", "biome");
     const root = makeTempRoot();
-    const cfg = JSON.parse(
+    const parsedCfg: unknown = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "biome.json"), "utf8"),
-    ) as Record<string, unknown>;
+    );
+    if (
+      typeof parsedCfg !== "object" ||
+      parsedCfg === null ||
+      Array.isArray(parsedCfg)
+    ) {
+      throw new Error("Expected biome.json to parse as an object");
+    }
+    const cfg: Record<string, unknown> = Object.fromEntries(
+      Object.entries(parsedCfg),
+    );
     delete cfg.$schema;
     cfg.vcs = { enabled: false };
     writeFixture(root, "biome.json", JSON.stringify(cfg));

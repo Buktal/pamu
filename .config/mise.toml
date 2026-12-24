@@ -67,6 +67,8 @@ sources = [
   "!**/.cache/**",
   "!target/**",
   "!**/dist/**",
+  "!.git/**",
+  "!apps/desktop/.stage/**",
 ]
 run = "bunx --no-install biome ci --error-on-warnings"
 

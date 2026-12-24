@@ -68,10 +68,22 @@ describe("gitleaks custom rules", () => {
       { cwd: root, stdout: "pipe", stderr: "pipe" },
     );
     expect(leakProc.exitCode).toBe(1);
-    const findings = JSON.parse(fs.readFileSync(reportPath, "utf8")) as Array<{
-      RuleID: string;
-    }>;
-    const ruleIds = new Set(findings.map((f) => f.RuleID));
+    const parsedFindings: unknown = JSON.parse(
+      fs.readFileSync(reportPath, "utf8"),
+    );
+    if (!Array.isArray(parsedFindings)) {
+      throw new Error("Expected gitleaks JSON report to be an array");
+    }
+    const ruleIds = new Set(
+      parsedFindings.flatMap((entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        "RuleID" in entry &&
+        typeof entry.RuleID === "string"
+          ? [entry.RuleID]
+          : [],
+      ),
+    );
     expect(ruleIds.has("pamu-private-user-home-path")).toBe(true);
     expect(ruleIds.has("pamu-private-drive-path")).toBe(true);
     expect(ruleIds.has("pamu-local-reference-path")).toBe(true);

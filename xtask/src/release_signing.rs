@@ -88,6 +88,18 @@ pub(crate) fn is_valid_semver(version: &str) -> bool {
     semver::Version::parse(version).is_ok()
 }
 
+/// Parses a `v<semver>` release tag once into its validated `semver::Version`.
+pub(crate) fn parse_release_tag(tag: &str) -> Result<semver::Version, String> {
+    let raw_version = tag
+        .strip_prefix('v')
+        .ok_or_else(|| format!("Release tag must match v<semver>, received: {tag}"))?;
+    if !is_valid_semver(raw_version) {
+        return Err(format!("Release tag must match v<semver>, received: {tag}"));
+    }
+    semver::Version::parse(raw_version)
+        .map_err(|err| format!("Invalid SemVer in release tag {tag}: {err}"))
+}
+
 /// Returns true when `key` is present in `env` and non-blank after trimming.
 fn has_env_value(env: &HashMap<String, String>, key: &str) -> bool {
     env.get(key).is_some_and(|value| !value.trim().is_empty())
@@ -441,39 +453,40 @@ pub fn resolve_and_validate_preflight(
     flags: &PreflightReleaseCliArgs,
     env: &HashMap<String, String>,
 ) -> Result<PreflightMetadata, String> {
-    let (tag, draft) = if flags.event_name == "workflow_dispatch" {
-        let raw_tag = flags
-            .input_tag
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-            .ok_or_else(|| "Missing --input-tag for workflow_dispatch".to_string())?;
-        let draft = match flags.input_draft.as_deref().unwrap_or("true").trim() {
-            "true" => true,
-            "false" => false,
-            other => {
-                return Err(format!(
-                    "Invalid --input-draft value \"{other}\"; expected \"true\" or \"false\""
-                ));
-            }
-        };
-        (raw_tag.trim().to_string(), draft)
-    } else {
-        let raw_tag = flags
-            .ref_name
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-            .ok_or_else(|| "Missing --ref-name for tag push".to_string())?;
-        (raw_tag.trim().to_string(), false)
+    let (tag, draft) = match flags.event_name.as_str() {
+        "workflow_dispatch" => {
+            let raw_tag = flags
+                .input_tag
+                .as_deref()
+                .filter(|v| !v.trim().is_empty())
+                .ok_or_else(|| "Missing --input-tag for workflow_dispatch".to_string())?;
+            let draft = match flags.input_draft.as_deref().unwrap_or("true").trim() {
+                "true" => true,
+                "false" => false,
+                other => {
+                    return Err(format!(
+                        "Invalid --input-draft value \"{other}\"; expected \"true\" or \"false\""
+                    ));
+                }
+            };
+            (raw_tag.trim().to_string(), draft)
+        }
+        "push" => {
+            let raw_tag = flags
+                .ref_name
+                .as_deref()
+                .filter(|v| !v.trim().is_empty())
+                .ok_or_else(|| "Missing --ref-name for tag push".to_string())?;
+            (raw_tag.trim().to_string(), false)
+        }
+        other => {
+            return Err(format!(
+                "Unsupported --event-name \"{other}\"; expected \"push\" or \"workflow_dispatch\""
+            ));
+        }
     };
-    let version = tag
-        .strip_prefix('v')
-        .ok_or_else(|| format!("Release tag must match v<semver>, received: {tag}"))?
-        .to_string();
-    if !is_valid_semver(&version) {
-        return Err(format!("Release tag must match v<semver>, received: {tag}"));
-    }
-    let parsed_semver = semver::Version::parse(&version)
-        .map_err(|err| format!("Invalid SemVer in release tag {tag}: {err}"))?;
+    let parsed_semver = parse_release_tag(&tag)?;
+    let version = parsed_semver.to_string();
     let head_sha = run_git(&flags.repo, &["rev-parse", "HEAD"])?;
     if flags.event_name == "workflow_dispatch" {
         let tag_ref = format!("refs/tags/{tag}");

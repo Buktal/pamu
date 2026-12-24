@@ -30,7 +30,13 @@ fn ensure_debug_resource_stubs() {
         Ok(file) => {
             // Backdate empty stubs to UNIX epoch so `mise` freshness checks never skip
             // replacing a stub with the real compiled bridge bundle.
-            let _ = file.set_modified(SystemTime::UNIX_EPOCH);
+            file.set_modified(SystemTime::UNIX_EPOCH)
+                .unwrap_or_else(|err| {
+                    panic!(
+                        "failed to backdate debug Claude bridge stub at {}: {err}",
+                        bridge_stub.display()
+                    )
+                });
         }
         Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
         Err(err) => panic!(

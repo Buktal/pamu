@@ -1183,13 +1183,29 @@ fn preflight_release_validates_tag_sha_prerelease_and_github_output() {
                 input_tag: Some("v0.3.0-rc.1".to_string()),
                 input_draft: Some("maybe".to_string()),
                 repo: root.to_path_buf(),
-                tauri_config: tauri_conf,
+                tauri_config: tauri_conf.clone(),
                 github_output: None,
             },
             &env,
         )
         .unwrap_err()
         .contains("Invalid --input-draft")
+    );
+    assert!(
+        resolve_and_validate_preflight(
+            &PreflightReleaseCliArgs {
+                event_name: "pull_request".to_string(),
+                ref_name: Some("v0.3.0-rc.1".to_string()),
+                input_tag: None,
+                input_draft: None,
+                repo: root.to_path_buf(),
+                tauri_config: tauri_conf,
+                github_output: None,
+            },
+            &env,
+        )
+        .unwrap_err()
+        .contains("Unsupported --event-name")
     );
 }
 
@@ -1298,6 +1314,30 @@ fn prepare_release_verifies_digests_signatures_and_rejects_duplicates_or_tamperi
     assert_eq!(
         fs::read_to_string(out_dir.join("latest.json")).unwrap(),
         fs::read_to_string(repeat_out.join("latest.json")).unwrap()
+    );
+
+    // Platform SHA256SUMS entries covering .sig files are verified rather than reported missing.
+    let sig_sum_dir = root.join("artifacts-sig-sum");
+    let sig_sum_seeded = seed_four_platform_test_vectors(&sig_sum_dir, "0.2.0");
+    let (sig_linux, _) = &sig_sum_seeded["linux-x86_64"];
+    let sig_name = format!("{sig_linux}.sig");
+    let sig_digest = crate::collect_package::compute_file_sha256(
+        &sig_sum_dir.join("linux-x86_64").join(&sig_name),
+    )
+    .unwrap();
+    let sig_sums_path = sig_sum_dir.join("linux-x86_64/SHA256SUMS");
+    let sig_sums_existing = fs::read_to_string(&sig_sums_path).unwrap();
+    fs::write(
+        &sig_sums_path,
+        format!("{sig_sums_existing}{sig_digest}  {sig_name}\n"),
+    )
+    .unwrap();
+    let sig_sum_out = root.join("prepared-sig-sum");
+    run_prepare(&sig_sum_dir, &sig_sum_out, None).unwrap();
+    assert!(
+        fs::read_to_string(sig_sum_out.join("SHA256SUMS"))
+            .unwrap()
+            .contains(&format!("{sig_digest}  {sig_name}\n"))
     );
 
     // Wrong repo public key fails closed.

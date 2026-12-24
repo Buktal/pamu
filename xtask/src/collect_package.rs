@@ -98,6 +98,22 @@ pub struct CollectPackageOptions<'a> {
     pub release_stage: bool,
 }
 
+/// Clears and recreates `dir`, refusing unsafe root or empty-name paths.
+pub(crate) fn reset_dir(dir: &Path) -> Result<(), String> {
+    if dir.file_name().is_none() {
+        return Err(format!(
+            "Refusing to clear unsafe directory path {}",
+            dir.display()
+        ));
+    }
+    if dir.exists() {
+        fs::remove_dir_all(dir)
+            .map_err(|err| format!("Failed to clear stale directory {}: {err}", dir.display()))?;
+    }
+    fs::create_dir_all(dir)
+        .map_err(|err| format!("Failed to create directory {}: {err}", dir.display()))
+}
+
 /// Computes the lowercase hex SHA-256 digest for `file_path` via fixed-buffer streaming.
 pub(crate) fn compute_file_sha256(file_path: &Path) -> Result<String, String> {
     let mut file = File::open(file_path)
@@ -212,26 +228,7 @@ pub fn collect_desktop_package(
         )?);
     }
 
-    if opts.destination.file_name().is_none() {
-        return Err(format!(
-            "Refusing to clear unsafe destination path {}",
-            opts.destination.display()
-        ));
-    }
-    if opts.destination.exists() {
-        fs::remove_dir_all(opts.destination).map_err(|err| {
-            format!(
-                "Failed to clear stale destination {}: {err}",
-                opts.destination.display()
-            )
-        })?;
-    }
-    fs::create_dir_all(opts.destination).map_err(|err| {
-        format!(
-            "Failed to create destination {}: {err}",
-            opts.destination.display()
-        )
-    })?;
+    reset_dir(opts.destination)?;
     for (item, source) in &collected {
         let dest = opts.destination.join(&item.artifact);
         fs::copy(source, &dest).map_err(|err| {

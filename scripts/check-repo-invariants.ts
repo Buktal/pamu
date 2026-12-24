@@ -164,6 +164,48 @@ function checkCargoManifest(
   }
 }
 
+// Strips JS/TS comments and string contents while keeping quoted module specifiers intact
+// so import/export regex scans never match commented-out code or string literal prose.
+function maskCommentsAndProseStrings(text: string): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+        if (text[i] === "\n") out.push("\n");
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const quote = ch;
+      const before = out.join("").slice(-32);
+      const isSpecifier =
+        quote !== "`" && /(?:\bfrom|\bimport|\bimport\s*\()\s*$/.test(before);
+      const start = i;
+      i += 1;
+      while (i < text.length && text[i] !== quote) {
+        if (text[i] === "\\") i += 1;
+        i += 1;
+      }
+      if (i < text.length) i += 1;
+      out.push(isSpecifier ? text.slice(start, i) : `${quote}${quote}`);
+      continue;
+    }
+    out.push(ch);
+    i += 1;
+  }
+  return out.join("");
+}
+
 // Enforces dynamic sibling feature-domain isolation inside apps/desktop/ui/features/.
 function checkFeatureDomainIsolation(
   relPath: string,
@@ -174,10 +216,8 @@ function checkFeatureDomainIsolation(
   if (!fileMatch) return;
   const domain = fileMatch[1];
   if (!domain || domain === "shell") return;
-  const uncommented = text
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1");
-  for (const match of uncommented.matchAll(FEATURE_IMPORT_RE)) {
+  const masked = maskCommentsAndProseStrings(text);
+  for (const match of masked.matchAll(FEATURE_IMPORT_RE)) {
     const target = match[1];
     if (target && target !== domain) {
       violations.push(

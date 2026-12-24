@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       automation: ${{ steps.plan.outputs.automation }}
+      docs: ${{ steps.plan.outputs.docs }}
       docs_only: ${{ steps.plan.outputs.docs_only }}
       repo_static: ${{ steps.plan.outputs.repo_static }}
       frontend: ${{ steps.plan.outputs.frontend }}
@@ -90,7 +91,7 @@ jobs:
             packaging="false"; [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_NAME" == "refs/heads/main" ]] && packaging="true"
             matrix='[{"platform":"windows-x64","runner":"windows-2025"}]'
             [[ "$EVENT_NAME" != "pull_request" || "$PR_HAS_RUN_MACOS" == "true" ]] && matrix='[{"platform":"windows-x64","runner":"windows-2025"},{"platform":"macos-arm64","runner":"macos-26"}]'
-            printf 'automation=true\ndocs_only=false\nrepo_static=false\nfrontend=true\ndesktop_build=true\nrust_ci=true\ncontracts_only=false\nrust_platform=true\nplatform_matrix=%s\npackaging=%s\n' "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
+            printf 'automation=true\ndocs=true\ndocs_only=false\nrepo_static=false\nfrontend=true\ndesktop_build=true\nrust_ci=true\ncontracts_only=false\nrust_platform=true\nplatform_matrix=%s\npackaging=%s\n' "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           affected="$(mise run --affected --affected-json --affected-committed --affected-base "$BASE_SHA" --affected-head HEAD --tag affected --tag ci-route | jq -r '.tasks[].name')"
@@ -112,19 +113,21 @@ jobs:
           [[ "$EVENT_NAME" == "push" && "$GITHUB_REF_NAME" == "refs/heads/main" ]] && has_any 'ci:packaging' && packaging="true"
           rust_platform="false"; [[ "$rust_windows" == "true" || "$rust_macos" == "true" ]] && rust_platform="true"
           matrix="$(jq -cn --argjson win "$rust_windows" --argjson mac "$rust_macos" '(if $win then [{"platform":"windows-x64","runner":"windows-2025"}] else [] end) + (if $mac then [{"platform":"macos-arm64","runner":"macos-26"}] else [] end)')"
+          docs="false"
+          has_any 'docs-links|test:docs' && docs="true"
           docs_only="false"
-          has_any 'docs-links|test:docs' && [[ "$automation" != "true" && "$frontend" != "true" && "$rust_ci" != "true" && "$contracts_only" != "true" ]] && ! has_any 'ast-grep|ast-grep-test' && docs_only="true"
+          [[ "$docs" == "true" && "$automation" != "true" && "$frontend" != "true" && "$rust_ci" != "true" && "$contracts_only" != "true" ]] && ! has_any 'ast-grep|ast-grep-test' && docs_only="true"
           repo_static="false"
           has_any 'ast-grep|ast-grep-test|secrets-scan|repo-invariants' && [[ "$frontend" != "true" && "$docs_only" != "true" ]] && repo_static="true"
           # Fail-safe: a non-matching diff must never skip every verification job.
-          [[ "$automation" != "true" && "$docs_only" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_ci" != "true" && "$contracts_only" != "true" ]] && repo_static="true"
-          printf 'automation=%s\ndocs_only=%s\nrepo_static=%s\nfrontend=%s\ndesktop_build=%s\nrust_ci=%s\ncontracts_only=%s\nrust_platform=%s\nplatform_matrix=%s\npackaging=%s\n' \
-            "$automation" "$docs_only" "$repo_static" "$frontend" "$desktop_build" "$rust_ci" "$contracts_only" "$rust_platform" "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
+          [[ "$automation" != "true" && "$docs" != "true" && "$repo_static" != "true" && "$frontend" != "true" && "$rust_ci" != "true" && "$contracts_only" != "true" ]] && repo_static="true"
+          printf 'automation=%s\ndocs=%s\ndocs_only=%s\nrepo_static=%s\nfrontend=%s\ndesktop_build=%s\nrust_ci=%s\ncontracts_only=%s\nrust_platform=%s\nplatform_matrix=%s\npackaging=%s\n' \
+            "$automation" "$docs" "$docs_only" "$repo_static" "$frontend" "$desktop_build" "$rust_ci" "$contracts_only" "$rust_platform" "$matrix" "$packaging" >> "$GITHUB_OUTPUT"
 
   fast-checks:
     name: Fast Checks (Static, Docs, Automation & Frontend)
     needs: changes
-    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.contracts_only == 'true' || needs.changes.outputs.packaging == 'true'
+    if: needs.changes.outputs.automation == 'true' || needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.contracts_only == 'true' || needs.changes.outputs.packaging == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -145,7 +148,7 @@ jobs:
         timeout-minutes: 3
         run: mise run automation-lint
       - name: Restore Bun package cache
-        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
+        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -153,11 +156,19 @@ jobs:
           restore-keys: |
             bun-v1-${{ runner.os }}-
       - name: Install JavaScript dependencies
-        if: needs.changes.outputs.docs_only == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
+        if: needs.changes.outputs.docs == 'true' || needs.changes.outputs.repo_static == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.desktop_build == 'true' || needs.changes.outputs.rust_ci == 'true' || needs.changes.outputs.packaging == 'true'
         run: bun install --frozen-lockfile
-      - name: Run docs-only fast checks
-        if: needs.changes.outputs.docs_only == 'true'
-        run: mise run check:docs
+      - name: Run docs checks
+        if: needs.changes.outputs.docs_only == 'true' || (needs.changes.outputs.docs == 'true' && needs.changes.outputs.frontend != 'true')
+        env:
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+        run: |
+          if [[ "$DOCS_ONLY" == "true" ]]; then
+            mise run check:docs
+          else
+            mise run docs-links
+            mise run test:docs
+          fi
       - name: Run cross-language static checks for non-frontend changes
         if: needs.changes.outputs.repo_static == 'true' && needs.changes.outputs.frontend != 'true' && needs.changes.outputs.docs_only != 'true'
         run: mise run check:repo-static

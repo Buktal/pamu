@@ -9,10 +9,6 @@ import { REPO_ROOT, useTempDirFactory, writeFixture } from "./support";
 
 const makeTempRoot = useTempDirFactory("pamu-mise-affected-");
 
-interface AffectedOutput {
-  tasks: Array<{ name: string }>;
-}
-
 // Seeds a temporary Git repo containing the real `.config/mise.toml` and baseline files.
 function createGitFixture(): string {
   const root = makeTempRoot();
@@ -45,6 +41,25 @@ function createGitFixture(): string {
   return root;
 }
 
+function parseAffectedTaskNames(raw: string): Set<string> {
+  const parsed: unknown = JSON.parse(raw);
+  if (
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !("tasks" in parsed) ||
+    !Array.isArray(parsed.tasks)
+  ) {
+    throw new Error(`Unexpected mise --affected-json payload: ${raw}`);
+  }
+  const names = new Set<string>();
+  for (const item of parsed.tasks) {
+    if (typeof item === "object" && item !== null && "name" in item) {
+      if (typeof item.name === "string") names.add(item.name);
+    }
+  }
+  return names;
+}
+
 // Queries `mise run --affected --affected-json --tag affected` for the fixture repo.
 function queryAffected(root: string, extraArgs: string[] = []): Set<string> {
   const proc = Bun.spawnSync(
@@ -66,10 +81,7 @@ function queryAffected(root: string, extraArgs: string[] = []): Set<string> {
       `mise --affected failed (exit ${proc.exitCode}): ${new TextDecoder().decode(proc.stderr)}`,
     );
   }
-  const parsed = JSON.parse(
-    new TextDecoder().decode(proc.stdout),
-  ) as AffectedOutput;
-  return new Set(parsed.tasks.map((task) => task.name));
+  return parseAffectedTaskNames(new TextDecoder().decode(proc.stdout));
 }
 
 describe("native mise --affected routing", () => {

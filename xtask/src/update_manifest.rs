@@ -14,8 +14,11 @@ use serde::Serialize;
 use url::Url;
 
 use crate::{
-    cli::PrepareReleaseCliArgs, collect_package::compute_file_sha256, release_notes,
-    release_signing::is_valid_semver, verify_sig,
+    cli::PrepareReleaseCliArgs,
+    collect_package::{compute_file_sha256, reset_dir},
+    release_notes,
+    release_signing::parse_release_tag,
+    verify_sig,
 };
 
 /// Deterministic sorted list of required Tauri v2 updater platform keys.
@@ -40,6 +43,16 @@ pub struct UpdateManifest {
     pub notes: String,
     pub pub_date: String,
     pub platforms: BTreeMap<String, PlatformEntry>,
+}
+
+/// Mutable state shared while staging verified release assets into a single output directory.
+struct ReleaseStaging<'a> {
+    output_dir: &'a Path,
+    normalized_base_url: &'a str,
+    public_key: &'a PublicKey,
+    seen_assets: HashMap<String, String>,
+    combined_digests: BTreeMap<String, String>,
+    platforms: BTreeMap<String, PlatformEntry>,
 }
 
 /// Returns the updater artifact filename suffix required for `platform`.
@@ -180,20 +193,15 @@ fn verify_and_build_platform_entry(
     })
 }
 
-/// Validates and copies one platform's files into `output_dir` while hashing every non-`.sig` file once.
+/// Validates and copies one platform's files into `staging.output_dir`, hashing each file once.
 fn prepare_platform_assets(
+    staging: &mut ReleaseStaging<'_>,
     platform: &str,
     platform_dir: &Path,
-    output_dir: &Path,
-    normalized_base_url: &str,
-    public_key: &PublicKey,
-    seen_assets: &mut HashMap<String, String>,
-    combined_digests: &mut BTreeMap<String, String>,
-) -> Result<PlatformEntry, String> {
+) -> Result<(), String> {
     let suffix = platform_suffix(platform)
         .ok_or_else(|| format!("Unsupported updater platform \"{platform}\""))?;
-    let sums_path = platform_dir.join("SHA256SUMS");
-    let sums_raw = fs::read_to_string(&sums_path)
+    let sums_raw = fs::read_to_string(platform_dir.join("SHA256SUMS"))
         .map_err(|err| format!("Missing SHA256SUMS for \"{platform}\": {err}"))?;
     let sums = parse_sha256_sums(&sums_raw)?;
     let mut file_names = Vec::new();
@@ -214,13 +222,17 @@ fn prepare_platform_assets(
         if name == "SHA256SUMS" {
             continue;
         }
-        if let Some(prev) = seen_assets.insert(name.clone(), platform.to_string()) {
+        if let Some(prev) = staging
+            .seen_assets
+            .insert(name.clone(), platform.to_string())
+        {
             return Err(format!(
                 "Duplicate release asset filename \"{name}\" shared by \"{prev}\" and \"{platform}\""
             ));
         }
         let src = platform_dir.join(name);
-        if !name.ends_with(".sig") {
+        let is_sig = name.ends_with(".sig");
+        if !is_sig || sums.contains_key(name) {
             let digest = compute_file_sha256(&src)?;
             let recorded = sums
                 .get(name)
@@ -231,14 +243,15 @@ fn prepare_platform_assets(
                 ));
             }
             verified_files.insert(name.as_str());
-            combined_digests.insert(name.clone(), digest);
-            if name.ends_with(suffix) && updater_artifact.replace(name.clone()).is_some() {
+            staging.combined_digests.insert(name.clone(), digest);
+            if !is_sig && name.ends_with(suffix) && updater_artifact.replace(name.clone()).is_some()
+            {
                 return Err(format!(
                     "Expected exactly one {suffix} updater artifact for \"{platform}\""
                 ));
             }
         }
-        let dst = output_dir.join(name);
+        let dst = staging.output_dir.join(name);
         fs::copy(&src, &dst).map_err(|err| {
             format!(
                 "Failed to copy {} to {}: {err}",
@@ -257,7 +270,7 @@ fn prepare_platform_assets(
     let artifact_name = updater_artifact.ok_or_else(|| {
         format!("Expected exactly one {suffix} updater artifact for \"{platform}\"")
     })?;
-    let artifact_path = output_dir.join(&artifact_name);
+    let artifact_path = staging.output_dir.join(&artifact_name);
     if fs::metadata(&artifact_path)
         .map_err(|err| format!("Failed to stat {}: {err}", artifact_path.display()))?
         .len()
@@ -268,70 +281,69 @@ fn prepare_platform_assets(
             artifact_path.display()
         ));
     }
-    verify_and_build_platform_entry(
+    let entry = verify_and_build_platform_entry(
         platform,
-        output_dir,
+        staging.output_dir,
         &artifact_name,
-        normalized_base_url,
-        public_key,
-    )
+        staging.normalized_base_url,
+        staging.public_key,
+    )?;
+    staging.platforms.insert(platform.to_string(), entry);
+    Ok(())
 }
 
 /// Writes `latest.json` and the combined `SHA256SUMS` file covering all staged assets.
 fn write_release_manifest_and_sums(
-    output_dir: &Path,
+    staging: &mut ReleaseStaging<'_>,
     version: &str,
     notes: String,
     pub_date: String,
-    platforms: BTreeMap<String, PlatformEntry>,
-    seen_assets: &HashMap<String, String>,
-    combined_digests: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
     let manifest = UpdateManifest {
         version: version.to_string(),
         notes,
         pub_date,
-        platforms,
+        platforms: std::mem::take(&mut staging.platforms),
     };
     let manifest_json = format!(
         "{}\n",
         serde_json::to_string_pretty(&manifest)
             .map_err(|err| format!("Failed to serialize latest.json: {err}"))?
     );
-    let manifest_path = output_dir.join("latest.json");
+    let manifest_path = staging.output_dir.join("latest.json");
     fs::write(&manifest_path, &manifest_json)
         .map_err(|err| format!("Failed to write {}: {err}", manifest_path.display()))?;
-    combined_digests.insert(
+    staging.combined_digests.insert(
         "latest.json".to_string(),
         compute_file_sha256(&manifest_path)?,
     );
-    for (name, _) in seen_assets
-        .iter()
-        .filter(|(name, _)| name.ends_with(".sig"))
-    {
-        combined_digests.insert(name.clone(), compute_file_sha256(&output_dir.join(name))?);
+    let unhashed_sigs: Vec<String> = staging
+        .seen_assets
+        .keys()
+        .filter(|name| name.ends_with(".sig") && !staging.combined_digests.contains_key(*name))
+        .cloned()
+        .collect();
+    for name in unhashed_sigs {
+        let digest = compute_file_sha256(&staging.output_dir.join(&name))?;
+        staging.combined_digests.insert(name, digest);
     }
-    let checksum_text = combined_digests
+    let checksum_text = staging
+        .combined_digests
         .iter()
         .map(|(name, digest)| format!("{digest}  {name}"))
         .collect::<Vec<_>>()
         .join("\n");
-    fs::write(output_dir.join("SHA256SUMS"), format!("{checksum_text}\n"))
-        .map_err(|err| format!("Failed to write combined SHA256SUMS: {err}"))
+    fs::write(
+        staging.output_dir.join("SHA256SUMS"),
+        format!("{checksum_text}\n"),
+    )
+    .map_err(|err| format!("Failed to write combined SHA256SUMS: {err}"))
 }
 
 /// Runs single-pass release preparation: verifies per-platform checksums & Ed25519 signatures,
 /// copies deduplicated assets, generates release notes + `latest.json`, and writes combined `SHA256SUMS`.
 pub fn run_prepare_release(flags: &PrepareReleaseCliArgs) -> Result<(), String> {
-    let version = flags
-        .tag
-        .strip_prefix('v')
-        .ok_or_else(|| format!("Release tag must match v<semver>, received: {}", flags.tag))?;
-    if !is_valid_semver(version) {
-        return Err(format!(
-            "Invalid SemVer version \"{version}\". Expected a SemVer string without leading \"v\"."
-        ));
-    }
+    let version = parse_release_tag(&flags.tag)?.to_string();
     let pub_date = flags
         .pub_date
         .clone()
@@ -353,48 +365,25 @@ pub fn run_prepare_release(flags: &PrepareReleaseCliArgs) -> Result<(), String> 
         &flags.cliff_config,
         Some(&flags.notes_output),
     )?;
-    if flags.output_dir.file_name().is_none() {
-        return Err(format!(
-            "Refusing to clear unsafe output directory {}",
-            flags.output_dir.display()
-        ));
-    }
-    if flags.output_dir.exists() {
-        fs::remove_dir_all(&flags.output_dir)
-            .map_err(|err| format!("Failed to clear {}: {err}", flags.output_dir.display()))?;
-    }
-    fs::create_dir_all(&flags.output_dir)
-        .map_err(|err| format!("Failed to create {}: {err}", flags.output_dir.display()))?;
+    reset_dir(&flags.output_dir)?;
 
-    let mut platforms = BTreeMap::new();
-    let mut seen_assets = HashMap::new();
-    let mut combined_digests = BTreeMap::new();
+    let mut staging = ReleaseStaging {
+        output_dir: &flags.output_dir,
+        normalized_base_url: &normalized_base_url,
+        public_key: &public_key,
+        seen_assets: HashMap::new(),
+        combined_digests: BTreeMap::new(),
+        platforms: BTreeMap::new(),
+    };
     for platform in REQUIRED_PLATFORMS {
-        let entry = prepare_platform_assets(
-            platform,
-            &flags.artifacts_dir.join(platform),
-            &flags.output_dir,
-            &normalized_base_url,
-            &public_key,
-            &mut seen_assets,
-            &mut combined_digests,
-        )?;
-        platforms.insert(platform.to_string(), entry);
+        prepare_platform_assets(&mut staging, platform, &flags.artifacts_dir.join(platform))?;
     }
-    write_release_manifest_and_sums(
-        &flags.output_dir,
-        version,
-        notes,
-        pub_date,
-        platforms,
-        &seen_assets,
-        &mut combined_digests,
-    )?;
+    write_release_manifest_and_sums(&mut staging, &version, notes, pub_date)?;
     println!(
         "Prepared release v{} in {} ({} checksummed assets).",
         version,
         flags.output_dir.display(),
-        combined_digests.len()
+        staging.combined_digests.len()
     );
     Ok(())
 }

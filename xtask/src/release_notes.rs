@@ -12,7 +12,7 @@ use std::{
 /// Runs a short-lived CLI tool inside `repo_dir` without pulling tokio/reqwest into `xtask`.
 #[expect(
     clippy::disallowed_methods,
-    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
+    reason = "xtask invokes short-lived git and git-cliff CLIs synchronously without a tokio runtime"
 )]
 pub(crate) fn run_command<S: AsRef<OsStr>>(
     program: &str,

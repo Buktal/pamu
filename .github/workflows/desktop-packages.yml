@@ -24,8 +24,8 @@ env:
   CARGO_INCREMENTAL: "0"
 
 concurrency:
-  group: desktop-packages-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: desktop-packages-${{ github.ref }}${{ github.event_name == 'pull_request' && github.event.label.name != 'run-packaging' && '-label-noop' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.label.name == 'run-packaging' }}
 
 jobs:
   preflight:
