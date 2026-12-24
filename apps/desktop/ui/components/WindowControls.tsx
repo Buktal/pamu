@@ -14,6 +14,7 @@ import {
 } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { WindowMaximizeIcon, WindowRestoreIcon } from "@/components/icons";
+import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { appToast, useDraftStore, useSettingsStore } from "@/state";
 
 // Renders custom Win/Linux window caption buttons synchronized with native maximize state.
@@ -27,27 +28,17 @@ export function WindowControls() {
 
   useEffect(() => {
     if (!showWindowControls) return;
-    let active = true;
-    let unlisten: (() => void) | null = null;
-    void subscribeWindowMaximized((next) => {
-      if (active) setMaximized(next);
-    })
-      .then((dispose) => {
-        if (active) {
-          unlisten = dispose;
-        } else {
-          dispose();
-        }
-      })
-      .catch((error) => {
-        if (active) {
+    return attachAsyncSubscription(
+      (isActive) =>
+        subscribeWindowMaximized((next) => {
+          if (isActive()) setMaximized(next);
+        }),
+      {
+        onError: (error) => {
           appToast.errorFromUnknown(error, "errors.windowControlFailed");
-        }
-      });
-    return () => {
-      active = false;
-      unlisten?.();
-    };
+        },
+      },
+    );
   }, [showWindowControls]);
 
   if (!showWindowControls) return null;

@@ -5,6 +5,7 @@
  */
 
 import { threadProjectionStore } from "@/agent/projection";
+import { attachAsyncSubscriptionHandle } from "@/lib/asyncSubscription";
 
 export type WorkspaceExternalChangeEvent<TWatcherPayload = void> =
   | { kind: "window-focus" }
@@ -57,7 +58,8 @@ export function createWorkspaceExternalChangeSubscription<
   let disposed = false;
   let unlistenFocus: (() => void) | null = null;
   let unlistenTurn: (() => void) | null = null;
-  let unlistenWatcher: (() => void) | null = null;
+  let watcherHandle: ReturnType<typeof attachAsyncSubscriptionHandle> | null =
+    null;
 
   // Delivers one external change signal only while the subscription remains active.
   const emit = (event: WorkspaceExternalChangeEvent<TWatcherPayload>) => {
@@ -75,26 +77,27 @@ export function createWorkspaceExternalChangeSubscription<
       unlistenTurn = turnSource(() => emit({ kind: "turn-metadata" }));
 
       if (!watcherSource) return;
-      try {
-        const disposeWatcher = await watcherSource((payload) => {
-          emit({ kind: "watcher", payload });
-        });
-        if (disposed) {
-          disposeWatcher();
-        } else {
-          unlistenWatcher = disposeWatcher;
-        }
-      } catch {
-        // Ignore transient host watcher registration errors; focus and turn-metadata signals remain active.
-      }
+      watcherHandle = attachAsyncSubscriptionHandle(
+        (isActive) =>
+          watcherSource((payload) => {
+            if (!isActive()) return;
+            emit({ kind: "watcher", payload });
+          }),
+        {
+          onError: () => {
+            // Ignore transient host watcher registration errors; focus and turn-metadata signals remain active.
+          },
+        },
+      );
+      await watcherHandle.ready;
     },
 
     // Releases every active listener idempotently and suppresses any late watcher callbacks.
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      unlistenWatcher?.();
-      unlistenWatcher = null;
+      watcherHandle?.dispose();
+      watcherHandle = null;
       unlistenFocus?.();
       unlistenFocus = null;
       unlistenTurn?.();

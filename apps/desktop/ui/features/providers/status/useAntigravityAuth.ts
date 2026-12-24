@@ -13,6 +13,7 @@ import {
   subscribeAntigravityAuthEvents,
 } from "@/agent/antigravityAuth";
 import i18n, { extractErrorMessage } from "@/i18n";
+import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import { PROVIDER_CATALOG_QUERY_PREFIX } from "@/state";
 
@@ -111,48 +112,35 @@ function useAntigravityAuthSubscription(params: {
     setIsRefreshingModels(false);
     setRefreshedModelCount(null);
     if (!enabled) return;
-    let active = true;
-    let unlisten: (() => void) | null = null;
-
-    void subscribeAntigravityAuthEvents((event: AntigravityAuthEvent) => {
-      if (!active || event.instanceId !== instanceId) return;
-      applyAntigravityAuthEvent(event, {
-        setPhase,
-        setAuthUrl,
-        setHint,
-        setError,
-        onCompleted: () => {
-          void queryClient.invalidateQueries({
-            queryKey: PROVIDER_CATALOG_QUERY_PREFIX,
+    return attachAsyncSubscription(
+      (isActive) =>
+        subscribeAntigravityAuthEvents((event: AntigravityAuthEvent) => {
+          if (!isActive() || event.instanceId !== instanceId) return;
+          applyAntigravityAuthEvent(event, {
+            setPhase,
+            setAuthUrl,
+            setHint,
+            setError,
+            onCompleted: () => {
+              void queryClient.invalidateQueries({
+                queryKey: PROVIDER_CATALOG_QUERY_PREFIX,
+              });
+              onAuthChangedRef.current?.(instanceId);
+            },
           });
-          onAuthChangedRef.current?.(instanceId);
-        },
-      });
-    }).then(
-      (dispose) => {
-        if (active) {
-          unlisten = dispose;
-        } else {
-          dispose();
-        }
-      },
-      (err) => {
-        console.warn(
-          "[pamu] failed to subscribe Antigravity auth events:",
-          err,
-        );
-        if (active) {
+        }),
+      {
+        onError: (err) => {
+          console.warn(
+            "[pamu] failed to subscribe Antigravity auth events:",
+            err,
+          );
           setError(
             extractErrorMessage(err) || i18n.t("provider.authSubscribeFailed"),
           );
-        }
+        },
       },
     );
-
-    return () => {
-      active = false;
-      unlisten?.();
-    };
   }, [
     enabled,
     instanceId,

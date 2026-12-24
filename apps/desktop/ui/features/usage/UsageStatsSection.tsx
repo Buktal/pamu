@@ -42,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { extractErrorMessage } from "@/i18n";
+import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import {
   providerProbeQueryKey,
   resolveExistingWorkspaceId,
@@ -281,39 +282,30 @@ export function UsageStatsSection() {
 
   // Applies throttled passive or refreshed quota-window events into the live Runtime Status cache.
   useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | null = null;
-    void subscribeRuntimeQuotaUpdated((event) => {
-      if (!active) return;
-      queryClient.setQueryData<RuntimeStatusSnapshot>(
-        usageQueryKey({ kind: "runtime-status" }),
-        (prev) => {
-          if (!prev) return prev;
-          let matched = false;
-          const instances = prev.instances.map((item) => {
-            if (item.instanceId !== event.instanceId) return item;
-            matched = true;
-            return { ...item, quotaWindows: event.quotaWindows };
-          });
-          return matched ? { ...prev, instances } : prev;
+    return attachAsyncSubscription(
+      (isActive) =>
+        subscribeRuntimeQuotaUpdated((event) => {
+          if (!isActive()) return;
+          queryClient.setQueryData<RuntimeStatusSnapshot>(
+            usageQueryKey({ kind: "runtime-status" }),
+            (prev) => {
+              if (!prev) return prev;
+              let matched = false;
+              const instances = prev.instances.map((item) => {
+                if (item.instanceId !== event.instanceId) return item;
+                matched = true;
+                return { ...item, quotaWindows: event.quotaWindows };
+              });
+              return matched ? { ...prev, instances } : prev;
+            },
+          );
+        }),
+      {
+        onError: () => {
+          // Subscription registration failure degrades cleanly without crashing Usage Stats.
         },
-      );
-    }).then(
-      (fn) => {
-        if (!active) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      },
-      () => {
-        // Subscription registration failure degrades cleanly without crashing Usage Stats.
       },
     );
-    return () => {
-      active = false;
-      unlisten?.();
-    };
   }, [queryClient]);
 
   const invalidateAllUsage = async () => {

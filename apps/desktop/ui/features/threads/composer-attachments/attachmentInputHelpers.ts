@@ -14,6 +14,7 @@ import {
   extractDroppedPathsFromTransfer,
   shouldInterceptHtmlDrop,
 } from "@/features/threads/composer/composerDropRouter";
+import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import { PROVIDER_CAPABILITIES_QUERY_KEY } from "@/state";
 
@@ -131,40 +132,30 @@ export function useNativeComposerDragDrop(params: {
       onDragOverChange(false);
       return;
     }
-    let active = true;
-    let unlisten: (() => void) | null = null;
-    void subscribeDragDrop((event) => {
-      if (!active) return;
-      if (event.type === "leave") {
-        onDragOverChange(false);
-        return;
-      }
-      if (event.type === "enter" || event.type === "over") {
-        onDragOverChange(
-          isPointInsideElement(dropZoneRef.current, event.position),
-        );
-        return;
-      }
-      if (event.type === "drop") {
-        const inside = isPointInsideElement(
-          dropZoneRef.current,
-          event.position,
-        );
-        onDragOverChange(false);
-        if (!inside || event.paths.length === 0) return;
-        onDropRef.current({ kind: "paths", paths: event.paths });
-      }
-    }).then((fn) => {
-      if (!active) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
-    return () => {
-      active = false;
-      unlisten?.();
-    };
+    return attachAsyncSubscription((isActive) =>
+      subscribeDragDrop((event) => {
+        if (!isActive()) return;
+        if (event.type === "leave") {
+          onDragOverChange(false);
+          return;
+        }
+        if (event.type === "enter" || event.type === "over") {
+          onDragOverChange(
+            isPointInsideElement(dropZoneRef.current, event.position),
+          );
+          return;
+        }
+        if (event.type === "drop") {
+          const inside = isPointInsideElement(
+            dropZoneRef.current,
+            event.position,
+          );
+          onDragOverChange(false);
+          if (!inside || event.paths.length === 0) return;
+          onDropRef.current({ kind: "paths", paths: event.paths });
+        }
+      }),
+    );
   }, [disabled, dropZoneRef, onDragOverChange]);
 }
 
