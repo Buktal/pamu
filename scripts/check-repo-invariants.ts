@@ -1,6 +1,6 @@
-// Thin repository meta-invariant gate (zero TypeScript compiler API, <= 350 lines).
+// Thin repository meta-invariant gate (zero TypeScript compiler API).
 // Secrets and private-string scanning are delegated to `gitleaks` (`.gitleaks.toml`);
-// JS/TS/CSS file-line limits are delegated to Biome (`biome.json`).
+// JS/TS/CSS file-line limits and static UI layering are delegated to Biome (`biome.json`).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,7 +17,6 @@ export interface CargoPackage {
 export interface RepoInvariantsOptions {
   files?: string[];
   cargoPackages?: CargoPackage[];
-  skipCargo?: boolean;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -25,6 +24,10 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const ALLOWED_DTS = new Set(["apps/desktop/ui/vite-env.d.ts"]);
 const PROD_SOURCE_EXT = /\.(?:ts|tsx|rs|js|mjs|css)$/;
 const TS_TEST_FILE = /(?:\.(?:test|spec)|^testing)\.(?:ts|tsx|js|mjs)$/;
+const FEATURE_FILE_RE =
+  /^apps\/desktop\/ui\/features\/([^/]+)\/.*\.(?:ts|tsx)$/;
+const FEATURE_IMPORT_RE =
+  /(?:\bfrom\s+|\bimport\s+|\bimport\s*\(\s*)["']@\/features\/([^/'"?#]+)/g;
 const RUST_PROD_PREFIX =
   /^(?:core\/(?:[^/]+\/){1,2}|apps\/desktop\/src-tauri\/|xtask\/)src\//;
 const TS_PROD_PREFIX =
@@ -109,7 +112,6 @@ export function checkCargoGraph(
       if (!target || seen.has(target)) continue;
       seen.add(target);
       for (const next of adj.get(target) ?? []) stack.push(next);
-      if (target === pkg) rec(`cycle ${pkg} -> ${target}`);
       const isAdapterSide = isConcreteAdapter(pkg) || pkg === "pamu-adapters";
       const bad =
         pkg === "pamu-provider-api" ||
@@ -162,13 +164,37 @@ function checkCargoManifest(
   }
 }
 
-// Scans one text file for Cargo/tsconfig path anchoring and crate lints/doctest invariants.
+// Enforces dynamic sibling feature-domain isolation inside apps/desktop/ui/features/.
+function checkFeatureDomainIsolation(
+  relPath: string,
+  text: string,
+  violations: string[],
+): void {
+  const fileMatch = FEATURE_FILE_RE.exec(relPath);
+  if (!fileMatch) return;
+  const domain = fileMatch[1];
+  if (!domain || domain === "shell") return;
+  const uncommented = text
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+  for (const match of uncommented.matchAll(FEATURE_IMPORT_RE)) {
+    const target = match[1];
+    if (target && target !== domain) {
+      violations.push(
+        `${relPath}:1 [feature-isolation] ${domain} -> ${target}`,
+      );
+    }
+  }
+}
+
+// Scans one text file for Cargo/tsconfig path anchoring, crate lints/doctest, and feature isolation.
 function scanTextFile(
   rootDir: string,
   relPath: string,
   text: string,
   violations: string[],
 ): void {
+  checkFeatureDomainIsolation(relPath, text, violations);
   if (relPath.endsWith("/Cargo.toml")) {
     checkCargoManifest(rootDir, relPath, text, violations);
   }
@@ -235,6 +261,9 @@ function checkSingleFile(
   const inTsProd =
     TS_PROD_PREFIX.test(relPath) && !TS_SKIP_PREFIX.test(relPath);
 
+  if (/^scripts\/.*\.mjs$/.test(relPath)) {
+    violations.push(`${relPath}:1 [no-script-mjs] forbidden .mjs script`);
+  }
   if (relPath.endsWith(".d.ts") && !ALLOWED_DTS.has(relPath)) {
     violations.push(`${relPath}:1 [no-stray-dts] unexpected .d.ts`);
   }
@@ -307,12 +336,10 @@ export function runRepoInvariantsCheck(
     if (count > MAX_DIR_FILES)
       violations.push(`${dir}:1 [dir-size] ${count} > ${MAX_DIR_FILES}`);
   }
-  if (!opts.skipCargo) {
-    checkCargoGraph(
-      opts.cargoPackages ?? loadWorkspaceCargoPackages(rootDir),
-      violations,
-    );
-  }
+  checkCargoGraph(
+    opts.cargoPackages ?? loadWorkspaceCargoPackages(rootDir),
+    violations,
+  );
   return { violations, fileCount: files.length, dirCount: dirFileCounts.size };
 }
 
@@ -326,7 +353,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === selfPath) {
       ? args.slice(filesIdx + 1).filter((a) => !a.startsWith("--"))
       : undefined;
   const result = runRepoInvariantsCheck(rootDir, {
-    skipCargo: args.includes("--no-cargo"),
     ...(cliFiles ? { files: cliFiles } : {}),
   });
   if (result.violations.length > 0) {

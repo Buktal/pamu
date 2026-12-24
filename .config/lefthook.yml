@@ -17,7 +17,7 @@ pre-commit:
     gitleaks:
       run: gitleaks git --staged --no-banner --no-color
     repo-invariants:
-      run: bun scripts/check-repo-invariants.ts --no-cargo --files {staged_files}
+      run: bun scripts/check-repo-invariants.ts --files {staged_files}
 
 commit-msg:
   commands:

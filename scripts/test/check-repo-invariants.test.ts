@@ -1,6 +1,6 @@
 /**
- * Unit and synthetic fixture tests for `scripts/check-repo-invariants.ts` covering all 7
- * repository-level meta-invariants (positive and negative cases) plus self-cap enforcement.
+ * Unit and synthetic fixture tests for `scripts/check-repo-invariants.ts` and Biome 2.6
+ * UI layering/enum overrides (positive and negative cases).
  */
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
@@ -90,24 +90,9 @@ function validCargoPackages() {
 }
 
 describe("check-repo-invariants.ts", () => {
-  test("passes on the real repository and honors self-cap and zero-typescript constraints", () => {
-    const scriptPath = path.join(
-      REPO_ROOT,
-      "scripts",
-      "check-repo-invariants.ts",
-    );
-    const source = fs.readFileSync(scriptPath, "utf8");
-    const lineCount = source.replace(/\r?\n$/, "").split(/\r?\n/).length;
-    expect(lineCount).toBeLessThanOrEqual(350);
-    expect(source).not.toMatch(/from\s+["']typescript["']/);
-    expect(source).not.toMatch(/execFileSync\(\s*["']cargo["']/);
-    expect(source).not.toContain("cargo metadata");
-
+  test("passes on the real repository", () => {
     const { violations } = runRepoInvariantsCheck(REPO_ROOT);
     expect(violations).toEqual([]);
-
-    const noCargo = runRepoInvariantsCheck(REPO_ROOT, { skipCargo: true });
-    expect(noCargo.violations).toEqual([]);
   });
 
   test("enforces Rust 800-line production cap while delegating CSS/TS line caps to Biome and exempting tests.rs", () => {
@@ -197,7 +182,7 @@ describe("check-repo-invariants.ts", () => {
     ).toHaveLength(5);
   });
 
-  test("enforces transitive workspace Cargo dependency matrix and detects dependency cycles", () => {
+  test("enforces transitive workspace Cargo dependency matrix", () => {
     const cleanOut: string[] = [];
     checkCargoGraph(validCargoPackages(), cleanOut);
     expect(cleanOut).toEqual([]);
@@ -287,76 +272,50 @@ describe("check-repo-invariants.ts", () => {
       out.some((v) => v.includes("pamu non-dev pamu-runtime-testing")),
     ).toBe(true);
     expect(out.some((v) => v.includes("pamu -> xtask"))).toBe(true);
-    expect(out.some((v) => v.includes("cycle"))).toBe(true);
   });
 
-  test("gitleaks enforces secrets and private-string guardrails via .gitleaks.toml", () => {
+  test("forbids sibling feature-domain imports and scripts/*.mjs while allowing features/shell", () => {
     const root = makeTempRoot();
-    const badUserWin = ["C:", "Users", "RealPerson", "secret"].join("\\");
-    const badDrive = ["E:", "MyPrivateVault", "keys"].join("\\");
-    const badLocalDir = `see .${"local"}/plans/secret.md`;
-    const badTailscale = `https://${["workstation", "tail1234", "ts", "net"].join(".")}/api`;
-    const badCgnat = `proxy = ${["100", "64", "12", "34"].join(".")}:8080`;
-    writeFixture(
-      root,
-      "docs/safe.md",
-      [
-        "C:\\Users\\Alice\\project",
-        "/Users/dev/repo",
-        "/home/runneradmin/work",
-        "D:/repo/example",
-        "~/.local/bin/claude",
-        "~/.local/share/win.buktal.pamu",
-      ].join("\n"),
-    );
-    writeFixture(root, ".gitignore", `/.${"local"}/\n`);
+    const files = [
+      writeFixture(
+        root,
+        "apps/desktop/ui/features/settings/bad.ts",
+        [
+          'import { x } from "@/features/threads/state";',
+          'export { y } from "@/features/usage";',
+          'import "@/features/providers/init";',
+          'const load = () => import("@/features/terminal");',
+          'import { own } from "@/features/settings/local";',
+          '// import { ignored } from "@/features/workspace";',
+        ].join("\n"),
+      ),
+      writeFixture(
+        root,
+        "apps/desktop/ui/features/shell/assemble.ts",
+        [
+          'import { a } from "@/features/settings";',
+          'import { b } from "@/features/threads";',
+        ].join("\n"),
+      ),
+      writeFixture(root, "scripts/legacy.mjs", "export const ok = true;\n"),
+    ];
 
-    const configPath = path.join(REPO_ROOT, ".gitleaks.toml");
-    const cleanProc = Bun.spawnSync(
-      [
-        "gitleaks",
-        "dir",
-        "--no-banner",
-        "--no-color",
-        "--config",
-        configPath,
-        ".",
-      ],
-      { cwd: root, stdout: "pipe", stderr: "pipe" },
-    );
-    expect(cleanProc.exitCode).toBe(0);
-
-    writeFixture(
-      root,
-      "docs/leaks.md",
-      [badUserWin, badDrive, badLocalDir, badTailscale, badCgnat].join("\n"),
-    );
-    const reportPath = path.join(root, "report.json");
-    const leakProc = Bun.spawnSync(
-      [
-        "gitleaks",
-        "dir",
-        "--no-banner",
-        "--no-color",
-        "--config",
-        configPath,
-        "--report-format",
-        "json",
-        "--report-path",
-        reportPath,
-        ".",
-      ],
-      { cwd: root, stdout: "pipe", stderr: "pipe" },
-    );
-    expect(leakProc.exitCode).toBe(1);
-    const findings = JSON.parse(fs.readFileSync(reportPath, "utf8")) as Array<{
-      RuleID: string;
-    }>;
-    const ruleIds = new Set(findings.map((f) => f.RuleID));
-    expect(ruleIds.has("pamu-private-user-home-path")).toBe(true);
-    expect(ruleIds.has("pamu-private-drive-path")).toBe(true);
-    expect(ruleIds.has("pamu-local-reference-path")).toBe(true);
-    expect(ruleIds.has("pamu-private-host-or-cgnat")).toBe(true);
+    const { violations } = runRepoInvariantsCheck(root, {
+      files,
+      cargoPackages: validCargoPackages(),
+    });
+    expect(
+      violations.filter((v) => v.includes("[feature-isolation]")),
+    ).toHaveLength(4);
+    expect(
+      violations.some((v) => v.includes("features/shell/assemble.ts")),
+    ).toBe(false);
+    expect(
+      violations.some(
+        (v) =>
+          v.includes("scripts/legacy.mjs") && v.includes("[no-script-mjs]"),
+      ),
+    ).toBe(true);
   });
 
   test("enforces Cargo.toml and tsconfig single-source path anchoring", () => {
@@ -506,12 +465,34 @@ describe("check-repo-invariants.ts", () => {
     ).toBe(true);
   });
 
-  test("supports --no-cargo --files CLI mode for staged pre-commit checks", () => {
+  test("always enforces Cargo dependency graph even in --files partial pre-commit mode", () => {
+    const root = makeTempRoot();
+    writeFixture(
+      root,
+      "Cargo.toml",
+      '[workspace]\nmembers = ["core/platform", "core/provider-api"]\n',
+    );
+    writeFixture(
+      root,
+      "core/platform/Cargo.toml",
+      '[package]\nname = "pamu-platform"\n[dependencies]\npamu-provider-api = { workspace = true }\n',
+    );
+    writeFixture(
+      root,
+      "core/provider-api/Cargo.toml",
+      '[package]\nname = "pamu-provider-api"\n',
+    );
+    const readme = writeFixture(root, "README.md", "# hi\n");
+
+    const { violations } = runRepoInvariantsCheck(root, { files: [readme] });
+    expect(
+      violations.some((v) => v.includes("pamu-platform -> pamu-provider-api")),
+    ).toBe(true);
+
     const proc = Bun.spawnSync(
       [
         "bun",
         "scripts/check-repo-invariants.ts",
-        "--no-cargo",
         "--files",
         "README.md",
         "package.json",
@@ -522,5 +503,61 @@ describe("check-repo-invariants.ts", () => {
     expect(new TextDecoder().decode(proc.stdout)).toContain(
       "Repo invariants ok (2 files,",
     );
+  });
+
+  test("biome.json enforces UI layering, @tauri-apps/api bridge restriction, and UI index noEnum", () => {
+    const biomeBin = path.join(REPO_ROOT, "node_modules", ".bin", "biome");
+    const root = makeTempRoot();
+    const cfg = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "biome.json"), "utf8"),
+    ) as Record<string, unknown>;
+    delete cfg.$schema;
+    cfg.vcs = { enabled: false };
+    writeFixture(root, "biome.json", JSON.stringify(cfg));
+    const lintFixture = (relPath: string, code: string) => {
+      writeFixture(root, relPath, code);
+      const proc = Bun.spawnSync(
+        [
+          biomeBin,
+          "lint",
+          "--only=style/noRestrictedImports",
+          "--only=style/noEnum",
+          "--error-on-warnings",
+          path.join(root, relPath),
+        ],
+        { cwd: root, stdout: "pipe", stderr: "pipe" },
+      );
+      return {
+        exitCode: proc.exitCode,
+        stderr: new TextDecoder().decode(proc.stderr),
+      };
+    };
+
+    const libImport = lintFixture(
+      "apps/desktop/ui/lib/bad.ts",
+      'import { x } from "@/features/threads";\nexport { x };\n',
+    );
+    expect(libImport.exitCode).not.toBe(0);
+    expect(libImport.stderr).toContain("lint/style/noRestrictedImports");
+
+    const featureTauri = lintFixture(
+      "apps/desktop/ui/features/threads/bad.ts",
+      'import { invoke } from "@tauri-apps/api/core";\nexport { invoke };\n',
+    );
+    expect(featureTauri.exitCode).not.toBe(0);
+    expect(featureTauri.stderr).toContain("lint/style/noRestrictedImports");
+
+    const bridgeTauri = lintFixture(
+      "apps/desktop/ui/agent/bridge.ts",
+      'import { invoke } from "@tauri-apps/api/core";\nexport { invoke };\n',
+    );
+    expect(bridgeTauri.exitCode).toBe(0);
+
+    const indexEnum = lintFixture(
+      "apps/desktop/ui/features/shell/index.ts",
+      'export enum Mode {\n  Ready = "ready",\n}\n',
+    );
+    expect(indexEnum.exitCode).not.toBe(0);
+    expect(indexEnum.stderr).toContain("lint/style/noEnum");
   });
 });

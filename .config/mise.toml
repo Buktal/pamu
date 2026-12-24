@@ -47,9 +47,9 @@ run = [
   "ast-grep scan",
 ]
 
-[tasks.depcruise]
-description = "Enforce frontend module layering, feature-domain isolation, and acyclicity."
-run = "bunx --no-install depcruise --config .config/dependency-cruiser.cjs --cache .cache/depcruise apps/desktop/ui"
+[tasks."biome-cycles"]
+description = "Detect circular imports across desktop UI modules via Biome."
+run = "bunx --no-install biome lint --only=suspicious/noImportCycles --error-on-warnings apps/desktop/ui"
 
 [tasks.knip]
 description = "Detect unused exports, orphan files, and unused npm dependencies."
@@ -70,10 +70,6 @@ run = "gitleaks dir --no-banner --no-color ."
 [tasks."repo-invariants"]
 description = "Run repository meta-invariant checks."
 run = "bun scripts/check-repo-invariants.ts"
-
-[tasks."repo-invariants-docs"]
-description = "Run repository meta-invariant checks without Cargo for docs-only fast path."
-run = "bun scripts/check-repo-invariants.ts --no-cargo"
 
 [tasks.typecheck]
 description = "Run unified TypeScript project-reference build (`tsc -b`)."
@@ -181,13 +177,13 @@ depends = ["ast-grep", "secrets-scan", "repo-invariants"]
 
 [tasks."check:docs"]
 description = "Run documentation-only verification gates in parallel."
-depends = ["lint", "docs-links", "secrets-scan", "repo-invariants-docs", "test:docs"]
+depends = ["lint", "docs-links", "secrets-scan", "repo-invariants", "test:docs"]
 
 [tasks."check:frontend"]
 description = "Run all frontend static, dependency, typecheck, and test gates (including IPC coverage) in parallel."
 depends = [
   "check:fast",
-  "depcruise",
+  "biome-cycles",
   "knip",
   "docs-links",
   "js-audit",

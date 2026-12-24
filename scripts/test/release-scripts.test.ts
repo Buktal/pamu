@@ -4,7 +4,7 @@
  * cache-on-failure/cache-bin bans, single-runner dual-arch macOS builds, and bundle targets.
  */
 import { describe, expect, test } from "bun:test";
-import { REPO_ROOT, readRepoUtf8 } from "./support";
+import { readRepoUtf8 } from "./support";
 
 interface WorkflowStep {
   uses?: string;
@@ -29,12 +29,7 @@ interface ParsedWorkflow {
 }
 
 describe("workflows, packaging config, and supply-chain invariants", () => {
-  test("scripts/ has zero .mjs files and Tauri platform bundle configs match release targets", () => {
-    const mjsFiles = [
-      ...new Bun.Glob("scripts/**/*.mjs").scanSync({ cwd: REPO_ROOT }),
-    ];
-    expect(mjsFiles).toEqual([]);
-
+  test("Tauri platform bundle configs match release targets", () => {
     const linuxConf = JSON.parse(
       readRepoUtf8("apps", "desktop", "src-tauri", "tauri.linux.conf.json"),
     ) as { bundle: { targets: string[] } };

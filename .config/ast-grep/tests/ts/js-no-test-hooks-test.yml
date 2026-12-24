@@ -1,9 +1,0 @@
-id: js-no-test-hooks
-valid:
-  - |
-    export function runCheck() {}
-invalid:
-  - |
-    export function __resetCacheForTest() {}
-  - |
-    export const helperTestOnly = true;

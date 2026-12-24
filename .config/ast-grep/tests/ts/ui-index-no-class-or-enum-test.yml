@@ -9,5 +9,3 @@ valid:
 invalid:
   - |
     export class ShellRegistry {}
-  - |
-    export enum ShellMode { Ready = "ready" }
