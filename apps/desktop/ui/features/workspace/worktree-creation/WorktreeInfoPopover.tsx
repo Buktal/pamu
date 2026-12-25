@@ -96,6 +96,8 @@ export function SidebarWorktreeIndicator({
   return (
     <HoverCard>
       <HoverCardTrigger
+        delay={120}
+        closeDelay={80}
         render={
           <Pressable
             type="button"

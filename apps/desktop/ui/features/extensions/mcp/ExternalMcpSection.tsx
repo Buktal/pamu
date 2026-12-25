@@ -203,7 +203,7 @@ export interface ExternalMcpSectionProps {
 // Stateful container wiring IPC CRUD, native import, probing, redacted trust review, and live refresh.
 export function ExternalMcpSection({
   providerCapabilitiesByInstance,
-}: ExternalMcpSectionProps = {}) {
+}: ExternalMcpSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const {

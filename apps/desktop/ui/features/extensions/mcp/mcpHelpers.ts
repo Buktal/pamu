@@ -15,12 +15,21 @@ import type {
   UpdateExternalMcpServerInput,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  setWorkspaceExtensionOverride,
+  updateExternalMcpServer,
+} from "@/agent/extensions";
 import {
   compileSecretFieldPatch,
   type SecretEditMode,
 } from "@/components/secret-field";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
-import { appToast } from "@/state";
+import {
+  appToast,
+  EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+  WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+} from "@/state";
 
 /** Three-state secret field editing mode for sensitive env vars, headers, and Bearer tokens. */
 export type SecretEditAction = SecretEditMode;
@@ -351,6 +360,40 @@ export function buildExternalMcpFormKey(
   editingConfig: Pick<ExternalMcpServerConfig, "id"> | null,
 ): string {
   return `${open}:${editingConfig?.id ?? "new"}`;
+}
+
+// Toggles a composer MCP server and invalidates matching extension and user-config React Query caches.
+export async function toggleComposerMcpServer(params: {
+  server: McpServerState;
+  nextEnabled: boolean;
+  workspaceId: string | null;
+  queryClient: QueryClient;
+  refresh: () => Promise<unknown>;
+}): Promise<void> {
+  const { server, nextEnabled, workspaceId, queryClient, refresh } = params;
+  const isUserServer = server.source === "user_pamu";
+  if (isUserServer) {
+    await updateExternalMcpServer({ id: server.id, enabled: nextEnabled });
+  } else if (server.source === "workspace_declaration" && workspaceId) {
+    const itemKey = server.id.startsWith("workspace:")
+      ? server.id.slice("workspace:".length)
+      : server.name;
+    await setWorkspaceExtensionOverride({
+      workspaceId,
+      extensionKind: "mcp_server",
+      itemKey,
+      enabled: nextEnabled,
+    });
+  }
+  await refresh();
+  await queryClient.invalidateQueries({
+    queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+  });
+  if (isUserServer) {
+    await queryClient.invalidateQueries({
+      queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+    });
+  }
 }
 
 // Runs an external MCP mutation while managing busy state and surfacing error toasts on rejection.

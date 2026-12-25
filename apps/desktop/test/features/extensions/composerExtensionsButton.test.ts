@@ -298,31 +298,79 @@ describe("Composer Extensions compact button & popover", () => {
     );
   });
 
-  test("uses flat WORKSPACE_EXTENSIONS_QUERY_PREFIX when matching React Query cache keys", async () => {
+  test("toggleComposerMcpServer invalidates flat workspace prefix and user configs only on user_pamu toggles", async () => {
     const { QueryClient } = await import("@tanstack/react-query");
-    const {
-      EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
-      WORKSPACE_EXTENSIONS_QUERY_PREFIX,
-      workspaceExtensionsQueryKey,
-    } = await import("@/state");
-    const client = new QueryClient();
-    const key = workspaceExtensionsQueryKey("ws-1", null, "claude");
-    client.setQueryData(key, BASE_SNAPSHOT);
-    client.setQueryData(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, []);
+    const { installTestTransports, resetTestTransports } = await import(
+      "#test/support/transportHarness"
+    );
+    const { toggleComposerMcpServer } = await import(
+      "@/features/extensions/mcp/mcpHelpers"
+    );
+    const { EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, workspaceExtensionsQueryKey } =
+      await import("@/state");
 
-    await client.invalidateQueries({
-      queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+    const calls: string[] = [];
+    const baseServer = BASE_SNAPSHOT.mcpServers[0];
+    if (!baseServer) {
+      throw new Error("BASE_SNAPSHOT must include at least one MCP server");
+    }
+    installTestTransports({
+      agent: {
+        updateExternalMcpServer: async () => {
+          calls.push("update_user");
+          return {} as never;
+        },
+        setWorkspaceExtensionOverride: async () => {
+          calls.push("set_override");
+          return {} as never;
+        },
+      },
     });
-    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-    expect(
-      client.getQueryState(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY)?.isInvalidated,
-    ).toBe(false);
+    try {
+      const client = new QueryClient();
+      const key = workspaceExtensionsQueryKey("ws-1", null, "claude");
+      const refresh = async () => BASE_SNAPSHOT;
 
-    // Double-nested key (regression check) fails to match flat prefix.
-    client.setQueryData(key, BASE_SNAPSHOT);
-    await client.invalidateQueries({
-      queryKey: [WORKSPACE_EXTENSIONS_QUERY_PREFIX],
-    });
-    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+      // Toggling a user_pamu server invalidates both flat workspace prefix and user configs.
+      client.setQueryData(key, BASE_SNAPSHOT);
+      client.setQueryData(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, []);
+      await toggleComposerMcpServer({
+        server: baseServer,
+        nextEnabled: false,
+        workspaceId: "ws-1",
+        queryClient: client,
+        refresh,
+      });
+      expect(calls).toEqual(["update_user"]);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(
+        client.getQueryState(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY)
+          ?.isInvalidated,
+      ).toBe(true);
+
+      // Toggling a workspace_declaration server invalidates workspace extensions without touching user configs.
+      client.setQueryData(key, BASE_SNAPSHOT);
+      client.setQueryData(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, []);
+      await toggleComposerMcpServer({
+        server: {
+          ...baseServer,
+          id: "workspace:repo-mcp",
+          name: "repo-mcp",
+          source: "workspace_declaration",
+        },
+        nextEnabled: false,
+        workspaceId: "ws-1",
+        queryClient: client,
+        refresh,
+      });
+      expect(calls).toEqual(["update_user", "set_override"]);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(
+        client.getQueryState(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY)
+          ?.isInvalidated,
+      ).toBe(false);
+    } finally {
+      resetTestTransports();
+    }
   });
 });

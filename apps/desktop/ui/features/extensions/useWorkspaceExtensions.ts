@@ -14,10 +14,7 @@ import {
   useSettingsStore,
   useWorkspaceExtensionsQuery,
   useWorkspacesQuery,
-  workspaceExtensionsQueryKey,
 } from "@/state";
-
-export { workspaceExtensionsQueryKey };
 
 export const EMPTY_EXTENSIONS_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   workspaceId: null,
