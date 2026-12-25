@@ -4,6 +4,8 @@ import type { QuotaWindowSlot, TurnUsageReport } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
 import { type BridgeRawFailure, dismissRequests, emit, runtime } from "@/state";
 import { asRecord } from "@/util";
+import { ClaudeMessageBlockDeduper } from "./blockDeduper";
+import type { ClaudeMessageUsageLike } from "./compaction";
 import type { StreamBlockState, TrackedToolCall } from "./structured";
 
 export type Outcome = {
@@ -52,6 +54,12 @@ export function diffBoundedBlockTrack(
   return "";
 }
 
+/** Last merged streaming usage frame tied to one Anthropic assistant message ID. */
+export type TurnStreamUsage = {
+  messageId: string;
+  usage: ClaudeMessageUsageLike;
+};
+
 export type Turn = {
   id: string;
   isCompaction: boolean;
@@ -59,14 +67,17 @@ export type Turn = {
   stopping: boolean;
   writing: boolean;
   messageId?: string;
+  lastAssistantModel?: string;
   lastAssistantError?: string;
   lastAssistantContextTokens?: number;
+  streamUsage: TurnStreamUsage | null;
   lastRateLimitResetAtMs?: number;
   lastRateLimitRetryAfterMs?: number;
   blocks: LRUCache<string, BoundedBlockTrack>;
   reasoningBlocks: LRUCache<string, BoundedBlockTrack>;
   completedReasoning: LRUCache<string, true>;
   streamBlocks: LRUCache<number, StreamBlockState>;
+  blockDeduper: ClaudeMessageBlockDeduper;
   toolCalls: LRUCache<string, TrackedToolCall>;
 };
 
@@ -78,10 +89,12 @@ export function createTurn(id: string, isCompaction = false): Turn {
     started: false,
     stopping: false,
     writing: false,
+    streamUsage: null,
     blocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
     reasoningBlocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
     completedReasoning: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
     streamBlocks: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
+    blockDeduper: new ClaudeMessageBlockDeduper(MAX_TURN_TRACKED_ENTRIES),
     toolCalls: new LRUCache({ max: MAX_TURN_TRACKED_ENTRIES }),
   };
 }

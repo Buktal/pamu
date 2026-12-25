@@ -127,10 +127,8 @@ pub(crate) fn parse_codex_usage_snapshots(
 /// Parses a Codex `thread/tokenUsage/updated` notification into `ContextUsage`, filtering 0-token noise.
 pub(crate) fn parse_codex_token_usage(params: &Value) -> Option<ContextUsage> {
     let token_usage = params.get("tokenUsage")?;
-    let snapshot = token_usage
-        .get("last")
-        .filter(|value| value.is_object())
-        .or_else(|| token_usage.get("total").filter(|value| value.is_object()))?;
+    // Only use `last` (single-request context size); never fall back to cumulative `total`.
+    let snapshot = token_usage.get("last").filter(|value| value.is_object())?;
     let used_tokens = extract_positive_u64(snapshot.get("totalTokens")).or_else(|| {
         let input = extract_positive_u64(snapshot.get("inputTokens")).unwrap_or(0);
         let output = extract_positive_u64(snapshot.get("outputTokens")).unwrap_or(0);

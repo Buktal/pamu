@@ -9,6 +9,7 @@ import type {
   ContextUsage,
   ProviderEvent,
 } from "@pamu/contracts";
+import { asRecord } from "@/util";
 
 /** Minimal structural shape of Claude SDK system status and compact_boundary frames. */
 export interface ClaudeCompactionSystemMessage {
@@ -27,12 +28,22 @@ export interface ClaudeCompactionSystemMessage {
   session_id?: string;
 }
 
+/** Minimal structural shape of one Anthropic per-iteration usage entry. */
+export interface ClaudeUsageIterationLike {
+  type?: string | null;
+  input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+  output_tokens?: number | null;
+}
+
 /** Minimal structural shape of Anthropic per-message usage counters. */
 export interface ClaudeMessageUsageLike {
   input_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
   cache_read_input_tokens?: number | null;
   output_tokens?: number | null;
+  iterations?: ClaudeUsageIterationLike[] | null;
 }
 
 /** Minimal structural shape of Claude SDK per-model cumulative usage records. */
@@ -60,23 +71,119 @@ export function buildClaudeCompactPrompt(
   return trimmed.length > 0 ? `/compact ${trimmed}` : "/compact";
 }
 
-// Extracts total active context tokens (`input + cache_creation + cache_read`) from a single assistant usage block.
+// Validates an unknown external Anthropic usage payload into normalized finite non-negative counters.
+export function parseClaudeMessageUsage(
+  raw: unknown,
+): ClaudeMessageUsageLike | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const input_tokens = nonNegFinite(rec.input_tokens);
+  const cache_creation_input_tokens = nonNegFinite(
+    rec.cache_creation_input_tokens,
+  );
+  const cache_read_input_tokens = nonNegFinite(rec.cache_read_input_tokens);
+  const output_tokens = nonNegFinite(rec.output_tokens);
+  let iterations: ClaudeUsageIterationLike[] | null = null;
+  if (Array.isArray(rec.iterations)) {
+    const parsed: ClaudeUsageIterationLike[] = [];
+    for (const rawIter of rec.iterations) {
+      const iter = asRecord(rawIter);
+      if (!iter) continue;
+      parsed.push({
+        type: typeof iter.type === "string" ? iter.type : null,
+        input_tokens: nonNegFinite(iter.input_tokens),
+        cache_creation_input_tokens: nonNegFinite(
+          iter.cache_creation_input_tokens,
+        ),
+        cache_read_input_tokens: nonNegFinite(iter.cache_read_input_tokens),
+        output_tokens: nonNegFinite(iter.output_tokens),
+      });
+    }
+    iterations = parsed.length > 0 ? parsed : null;
+  }
+  if (
+    input_tokens === null &&
+    cache_creation_input_tokens === null &&
+    cache_read_input_tokens === null &&
+    output_tokens === null &&
+    iterations === null
+  ) {
+    return undefined;
+  }
+  return {
+    input_tokens,
+    cache_creation_input_tokens,
+    cache_read_input_tokens,
+    output_tokens,
+    iterations,
+  };
+}
+
+// Merges per-message streaming usage frames, preserving earlier fields omitted, null, or zeroed in `delta`.
+export function mergeClaudeStreamUsage(
+  current: ClaudeMessageUsageLike | null | undefined,
+  delta: ClaudeMessageUsageLike | null | undefined,
+): ClaudeMessageUsageLike {
+  return {
+    input_tokens: pickStreamUsageCounter(
+      current?.input_tokens,
+      delta?.input_tokens,
+    ),
+    cache_creation_input_tokens: pickStreamUsageCounter(
+      current?.cache_creation_input_tokens,
+      delta?.cache_creation_input_tokens,
+    ),
+    cache_read_input_tokens: pickStreamUsageCounter(
+      current?.cache_read_input_tokens,
+      delta?.cache_read_input_tokens,
+    ),
+    output_tokens: pickStreamUsageCounter(
+      current?.output_tokens,
+      delta?.output_tokens,
+    ),
+    iterations:
+      Array.isArray(delta?.iterations) && delta.iterations.length > 0
+        ? delta.iterations
+        : (current?.iterations ?? null),
+  };
+}
+
+// Extracts total active context tokens (`input + cache_creation + cache_read`) from a single assistant usage block,
+// preferring the last `type === "message"` iteration entry when per-iteration breakdowns are present.
 export function extractAssistantContextTokens(
   usage: ClaudeMessageUsageLike | null | undefined,
 ): number | null {
   if (!usage) return null;
-  const input = positiveFinite(usage.input_tokens) ?? 0;
-  const cacheCreate = positiveFinite(usage.cache_creation_input_tokens) ?? 0;
-  const cacheRead = positiveFinite(usage.cache_read_input_tokens) ?? 0;
-  const total = input + cacheCreate + cacheRead;
-  return total > 0 ? Math.trunc(total) : null;
+  if (Array.isArray(usage.iterations)) {
+    for (let i = usage.iterations.length - 1; i >= 0; i -= 1) {
+      const iter = usage.iterations[i];
+      if (iter?.type !== "message") continue;
+      const iterTotal = sumContextTokenFields(iter);
+      if (iterTotal !== null) return iterTotal;
+    }
+  }
+  return sumContextTokenFields(usage);
 }
 
-// Extracts the largest valid positive `contextWindow` reported across `SDKResultMessage.modelUsage`.
+// Extracts a valid positive `contextWindow` from `SDKResultMessage.modelUsage`,
+// preferring `preferredModelId` (exact or `[1m]`-stripped) before falling back to the largest reported window.
 export function extractModelContextWindow(
   modelUsage: Record<string, ClaudeModelUsageLike> | null | undefined,
+  preferredModelId?: string | null,
 ): number | null {
   if (!modelUsage) return null;
+  const preferred = preferredModelId?.trim();
+  if (preferred) {
+    const exact = positiveFinite(modelUsage[preferred]?.contextWindow);
+    if (exact !== null) return Math.trunc(exact);
+    const normalized = stripContextWindowSuffix(preferred);
+    for (const [modelId, entry] of Object.entries(modelUsage)) {
+      if (stripContextWindowSuffix(modelId) === normalized) {
+        const matched = positiveFinite(entry?.contextWindow);
+        if (matched !== null) return Math.trunc(matched);
+      }
+    }
+  }
   let best: number | null = null;
   for (const entry of Object.values(modelUsage)) {
     const windowSize = positiveFinite(entry?.contextWindow);
@@ -85,6 +192,43 @@ export function extractModelContextWindow(
     }
   }
   return best;
+}
+
+// Sums input, cache-creation, and cache-read counters into a positive integer token count.
+function sumContextTokenFields(
+  usage: ClaudeUsageIterationLike | ClaudeMessageUsageLike,
+): number | null {
+  const input = positiveFinite(usage.input_tokens) ?? 0;
+  const cacheCreate = positiveFinite(usage.cache_creation_input_tokens) ?? 0;
+  const cacheRead = positiveFinite(usage.cache_read_input_tokens) ?? 0;
+  const total = input + cacheCreate + cacheRead;
+  return total > 0 ? Math.trunc(total) : null;
+}
+
+// Returns a non-negative finite number or null when absent, NaN, infinite, or negative.
+function nonNegFinite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+// Selects the latest valid streaming counter while refusing null, invalid, or zero placeholders over a positive prior reading.
+function pickStreamUsageCounter(
+  current: number | null | undefined,
+  next: number | null | undefined,
+): number | null {
+  const validCurrent = nonNegFinite(current);
+  const validNext = nonNegFinite(next);
+  if (validNext === null) return validCurrent;
+  if (validNext === 0 && positiveFinite(validCurrent) !== null) {
+    return validCurrent;
+  }
+  return validNext;
+}
+
+// Strips trailing `[1m]` context-window qualifier suffixes for tolerant model-ID matching.
+function stripContextWindowSuffix(modelId: string): string {
+  return modelId.replace(/\[1m\]$/i, "");
 }
 
 // Returns a positive finite number or null when absent, NaN, infinite, or non-positive.

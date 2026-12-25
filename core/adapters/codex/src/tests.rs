@@ -275,6 +275,17 @@ mod events_tests {
                 max_tokens: Some(258400),
             })
         );
+
+        // Cumulative `total` must never be reported as active context size when `last` is missing.
+        assert_eq!(
+            parse_codex_token_usage(&json!({
+                "tokenUsage": {
+                    "total": { "totalTokens": 99000, "inputTokens": 80000, "outputTokens": 19000 },
+                    "modelContextWindow": 258400
+                }
+            })),
+            None
+        );
     }
 }
 

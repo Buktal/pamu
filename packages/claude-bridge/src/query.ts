@@ -12,8 +12,6 @@ import {
 } from "@/standalone/catalog";
 import {
   type ClaudeCompactionSystemMessage,
-  type ClaudeMessageUsageLike,
-  extractAssistantContextTokens,
   extractModelContextWindow,
 } from "@/turn/compaction";
 import { canUseTool } from "@/turn/interactions";
@@ -84,15 +82,14 @@ function consumeResultMessage(
   message: Extract<SDKMessage, { type: "result" }>,
 ): Outcome {
   runtime.compaction.recordContextWindow(
-    extractModelContextWindow(message.modelUsage),
+    extractModelContextWindow(
+      message.modelUsage,
+      turn.lastAssistantModel ?? run.modelId,
+    ),
   );
-  if (!turn.isCompaction) {
-    const resultTokens =
-      turn.lastAssistantContextTokens ??
-      extractAssistantContextTokens(
-        message.usage as ClaudeMessageUsageLike | undefined,
-      );
-    runtime.compaction.reportContextUsage(resultTokens);
+  // Never fall back to cumulative `result.usage`; only re-report the latest single-request context size.
+  if (!turn.isCompaction && turn.lastAssistantContextTokens !== undefined) {
+    runtime.compaction.reportContextUsage(turn.lastAssistantContextTokens);
   }
   const usageReport = extractClaudeTurnUsage({
     modelUsage: message.modelUsage,

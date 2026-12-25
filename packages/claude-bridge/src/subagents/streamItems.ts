@@ -10,6 +10,11 @@ import type {
 import type { SubagentStatus, ToolCallStatus } from "@pamu/contracts";
 import type { LRUCache } from "lru-cache";
 import {
+  type ClaudeMessageBlockDeduper,
+  countNonEmptySnapshotBlocks,
+  ensureNonEmptyStreamKey,
+} from "@/turn/blockDeduper";
+import {
   appendBoundedBlockTrack,
   type BoundedBlockTrack,
   diffBoundedBlockTrack,
@@ -43,8 +48,13 @@ export interface TrackedSubagent {
   streamMessageId: string | undefined;
   streamBlocks: LRUCache<
     number,
-    { kind: "thinking" | "text" | "tool_use"; key: string; toolName?: string }
+    {
+      kind: "thinking" | "text" | "tool_use";
+      itemId: string | null;
+      toolName?: string;
+    }
   >;
+  blockDeduper: ClaudeMessageBlockDeduper;
 }
 
 export interface SubagentStreamSink {
@@ -54,6 +64,22 @@ export interface SubagentStreamSink {
     parentToolCallId: string | null,
   ): TrackedSubagent;
   emitLifecycle(turn: Turn, entry: TrackedSubagent): void;
+}
+
+// Lazily ensures a nested stream block key exists once non-empty text or thinking content arrives.
+function ensureNestedStreamBlockKey(
+  subagent: TrackedSubagent,
+  index: number,
+  kind: "text" | "thinking",
+): string {
+  return ensureNonEmptyStreamKey({
+    deduper: subagent.blockDeduper,
+    streamBlocks: subagent.streamBlocks,
+    index,
+    messageId: subagent.streamMessageId ?? "msg",
+    kind,
+    createEntry: (itemId) => ({ kind, itemId }),
+  });
 }
 
 // Translates nested `stream_event` frames (`parent_tool_use_id !== null`) into subagent trace deltas.
@@ -67,25 +93,37 @@ export function projectNestedStreamEvent(
   const subagent = sink.ensureSubagent(turn, parentId, parentId);
   const event = message.event;
   if (event.type === "message_start") {
-    subagent.streamMessageId = event.message.id;
+    subagent.streamMessageId = event.message.id || "msg";
     subagent.streamBlocks.clear();
     return;
   }
   if (event.type === "content_block_start") {
-    const key = `${subagent.streamMessageId ?? "msg"}:${event.index}`;
     const block = event.content_block;
     if (block.type === "text") {
-      subagent.streamBlocks.set(event.index, { kind: "text", key });
-      if (block.text) emitSubagentTextDelta(turn, subagent, key, block.text);
+      if (block.text.length > 0) {
+        const key = ensureNestedStreamBlockKey(subagent, event.index, "text");
+        emitSubagentTextDelta(turn, subagent, key, block.text);
+      } else {
+        subagent.streamBlocks.set(event.index, { kind: "text", itemId: null });
+      }
     } else if (block.type === "thinking") {
-      subagent.streamBlocks.set(event.index, { kind: "thinking", key });
       if (typeof block.thinking === "string" && block.thinking.length > 0) {
+        const key = ensureNestedStreamBlockKey(
+          subagent,
+          event.index,
+          "thinking",
+        );
         emitSubagentReasoningDelta(turn, subagent, key, block.thinking);
+      } else {
+        subagent.streamBlocks.set(event.index, {
+          kind: "thinking",
+          itemId: null,
+        });
       }
     } else if (block.type === "tool_use") {
       subagent.streamBlocks.set(event.index, {
         kind: "tool_use",
-        key: block.id,
+        itemId: block.id,
         toolName: block.name,
       });
       emitSubagentToolStart(
@@ -100,13 +138,18 @@ export function projectNestedStreamEvent(
     return;
   }
   if (event.type === "content_block_delta") {
-    const key = `${subagent.streamMessageId ?? "msg"}:${event.index}`;
     const delta = event.delta;
-    if (delta.type === "text_delta" && delta.text) {
+    if (delta.type === "text_delta" && delta.text.length > 0) {
+      const key = ensureNestedStreamBlockKey(subagent, event.index, "text");
       emitSubagentTextDelta(turn, subagent, key, delta.text);
     } else if (delta.type === "thinking_delta") {
-      const thinking = (delta as { thinking?: unknown }).thinking;
+      const thinking = asRecord(delta)?.thinking;
       if (typeof thinking === "string" && thinking.length > 0) {
+        const key = ensureNestedStreamBlockKey(
+          subagent,
+          event.index,
+          "thinking",
+        );
         emitSubagentReasoningDelta(turn, subagent, key, thinking);
       }
     }
@@ -115,9 +158,9 @@ export function projectNestedStreamEvent(
   if (event.type === "content_block_stop") {
     const active = subagent.streamBlocks.get(event.index);
     subagent.streamBlocks.delete(event.index);
-    if (active?.kind === "thinking") {
+    if (active?.kind === "thinking" && active.itemId !== null) {
       emitSubagentDelta(turn, subagent, {
-        itemId: active.key,
+        itemId: active.itemId,
         kind: "reasoning",
         completed: true,
       });
@@ -134,14 +177,26 @@ export function projectNestedAssistantMessage(
   const parentId = message.parent_tool_use_id;
   if (!parentId) return;
   const subagent = sink.ensureSubagent(turn, parentId, parentId);
+  if (subagent.blockDeduper.isDuplicateAssistantUuid(message.uuid)) return;
   const content = message.message.content;
   if (!Array.isArray(content)) return;
+  const messageId = message.message.id || subagent.streamMessageId || "msg";
+  const { textCount, thinkingCount } = countNonEmptySnapshotBlocks(content);
+  let textOrdinal = 0;
+  let thinkingOrdinal = 0;
 
-  content.forEach((rawBlock, index) => {
+  for (const rawBlock of content) {
     const block = asRecord(rawBlock);
-    if (!block || typeof block.type !== "string") return;
-    const key = `${message.message.id}:${index}`;
+    if (!block || typeof block.type !== "string") continue;
     if (block.type === "text" && typeof block.text === "string") {
+      if (block.text.length === 0) continue;
+      const key = subagent.blockDeduper.resolveSnapshotKey(
+        messageId,
+        "text",
+        textOrdinal,
+        textCount,
+      );
+      textOrdinal += 1;
       const suffix = diffBoundedBlockTrack(
         subagent.textBlocks.get(key),
         block.text,
@@ -156,6 +211,14 @@ export function projectNestedAssistantMessage(
       block.type === "thinking" &&
       typeof block.thinking === "string"
     ) {
+      if (block.thinking.length === 0) continue;
+      const key = subagent.blockDeduper.resolveSnapshotKey(
+        messageId,
+        "thinking",
+        thinkingOrdinal,
+        thinkingCount,
+      );
+      thinkingOrdinal += 1;
       const suffix = diffBoundedBlockTrack(
         subagent.reasoningBlocks.get(key),
         block.thinking,
@@ -182,7 +245,7 @@ export function projectNestedAssistantMessage(
         asRecord(block.input),
       );
     }
-  });
+  }
 }
 
 // Translates nested `tool_progress` frames into live subagent step summaries and running tool updates.

@@ -11,6 +11,7 @@ import {
   MAX_SUBAGENT_PER_AGENT_BLOCKS,
   MAX_TRACKED_SUBAGENTS,
 } from "@/subagents/bounds";
+import { ClaudeMessageBlockDeduper } from "@/turn/blockDeduper";
 import {
   appendBoundedBlockTrack,
   createTurn,
@@ -338,12 +339,12 @@ describe("ClaudeSubagentTracker", () => {
     const tracker = new ClaudeSubagentTracker();
     const turn = createTurn("turn-reasoning-cap");
     const first = "r".repeat(MAX_REASONING_BUFFER_CHARS + 500);
-    const makeAssistant = (thinking: string) =>
+    const makeAssistant = (thinking: string, uuid: string) =>
       ({
         type: "assistant",
         parent_tool_use_id: "tool-agent-cap",
         session_id: "sess-1",
-        uuid: "u-cap",
+        uuid,
         message: {
           id: "msg-cap",
           content: [{ type: "thinking", thinking }],
@@ -351,25 +352,103 @@ describe("ClaudeSubagentTracker", () => {
       }) as never;
 
     const events = await captureEmitted(() => {
-      tracker.consumeNestedAssistantMessage(turn, makeAssistant(first));
+      tracker.consumeNestedStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: "tool-agent-cap",
+        event: {
+          type: "message_start",
+          message: { id: "msg-cap" },
+        },
+      } as never);
+      tracker.consumeNestedStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: "tool-agent-cap",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        },
+      } as never);
+      tracker.consumeNestedStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: "tool-agent-cap",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: first },
+        },
+      } as never);
+      // Authoritative snapshot matching the streamed prefix emits only the unseen tail.
       tracker.consumeNestedAssistantMessage(
         turn,
-        makeAssistant(`${first}tail`),
+        makeAssistant(`${first}tail`, "u-cap-1"),
       );
       // Diverging inside the retained 32 KiB prefix suppresses duplicate emission.
-      tracker.consumeNestedAssistantMessage(
-        turn,
-        makeAssistant(
-          `${first.slice(0, MAX_REASONING_BUFFER_CHARS - 1)}X${first.slice(MAX_REASONING_BUFFER_CHARS)}ignored`,
-        ),
-      );
+      tracker.consumeNestedStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: "tool-agent-cap",
+        event: {
+          type: "message_start",
+          message: { id: "msg-cap-div" },
+        },
+      } as never);
+      tracker.consumeNestedStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: "tool-agent-cap",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: first },
+        },
+      } as never);
+      tracker.consumeNestedAssistantMessage(turn, {
+        type: "assistant",
+        parent_tool_use_id: "tool-agent-cap",
+        session_id: "sess-1",
+        uuid: "u-cap-div",
+        message: {
+          id: "msg-cap-div",
+          content: [
+            {
+              type: "thinking",
+              thinking: `${first.slice(0, MAX_REASONING_BUFFER_CHARS - 1)}X${first.slice(MAX_REASONING_BUFFER_CHARS)}ignored`,
+            },
+          ],
+        },
+      } as never);
       // Diverging at byte 32 KiB (beyond 32 KiB cap, below 64 KiB) still emits the unseen suffix.
-      tracker.consumeNestedAssistantMessage(
-        turn,
-        makeAssistant(
-          `${first.slice(0, MAX_REASONING_BUFFER_CHARS)}Y${first.slice(MAX_REASONING_BUFFER_CHARS + 1)}tail+after-32k`,
-        ),
-      );
+      tracker.consumeNestedStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: "tool-agent-cap",
+        event: {
+          type: "message_start",
+          message: { id: "msg-cap-tail" },
+        },
+      } as never);
+      tracker.consumeNestedStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: "tool-agent-cap",
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: first },
+        },
+      } as never);
+      tracker.consumeNestedAssistantMessage(turn, {
+        type: "assistant",
+        parent_tool_use_id: "tool-agent-cap",
+        session_id: "sess-1",
+        uuid: "u-cap-tail",
+        message: {
+          id: "msg-cap-tail",
+          content: [
+            {
+              type: "thinking",
+              thinking: `${first.slice(0, MAX_REASONING_BUFFER_CHARS)}Y${first.slice(MAX_REASONING_BUFFER_CHARS + 1)}tail+after-32k`,
+            },
+          ],
+        },
+      } as never);
     });
 
     const reasoningDeltas = events
@@ -382,7 +461,13 @@ describe("ClaudeSubagentTracker", () => {
       .map((ev) =>
         ev.type === "subagentItemDelta" ? ev.delta.textDelta : undefined,
       );
-    expect(reasoningDeltas).toEqual([first, "tail", "+after-32k"]);
+    expect(reasoningDeltas).toEqual([
+      first,
+      "tail",
+      first,
+      first,
+      "tail+after-32k",
+    ]);
   });
 
   test("bounds turn tracking caches, aliases, interaction origins, per-agent blocks, and pending hydrations", async () => {
@@ -407,6 +492,44 @@ describe("ClaudeSubagentTracker", () => {
     expect(turn.completedReasoning.size).toBe(MAX_TURN_TRACKED_ENTRIES);
     expect(turn.streamBlocks.size).toBe(MAX_TURN_TRACKED_ENTRIES);
     expect(turn.toolCalls.size).toBe(MAX_TURN_TRACKED_ENTRIES);
+
+    // Verify all 5 bounded LRUCaches inside ClaudeMessageBlockDeduper at exact cap and cap + 1.
+    for (const maxEntries of [
+      MAX_TURN_TRACKED_ENTRIES,
+      MAX_SUBAGENT_PER_AGENT_BLOCKS,
+    ]) {
+      const deduper =
+        maxEntries === MAX_TURN_TRACKED_ENTRIES
+          ? turn.blockDeduper
+          : new ClaudeMessageBlockDeduper(maxEntries);
+      for (let i = 0; i < maxEntries; i += 1) {
+        deduper.allocateStreamKey(`m-${i}`, "text");
+        deduper.allocateStreamKey(`m-${i}`, "thinking");
+        deduper.resolveSnapshotKey(`m-${i}`, "text", 0, 1);
+        deduper.resolveSnapshotKey(`m-${i}`, "thinking", 0, 1);
+        expect(deduper.isDuplicateAssistantUuid(`uuid-${i}`)).toBe(false);
+      }
+      expect(deduper.streamTextCounts.size).toBe(maxEntries);
+      expect(deduper.streamThinkingCounts.size).toBe(maxEntries);
+      expect(deduper.snapshotTextCounts.size).toBe(maxEntries);
+      expect(deduper.snapshotThinkingCounts.size).toBe(maxEntries);
+      expect(deduper.seenAssistantUuids.size).toBe(maxEntries);
+      expect(deduper.seenAssistantUuids.has("uuid-0")).toBe(true);
+
+      // Overflow by 1 evicts the least-recently-used entry (`0`) while keeping size capped at `maxEntries`.
+      deduper.allocateStreamKey("m-overflow", "text");
+      deduper.allocateStreamKey("m-overflow", "thinking");
+      deduper.resolveSnapshotKey("m-overflow", "text", 0, 1);
+      deduper.resolveSnapshotKey("m-overflow", "thinking", 0, 1);
+      expect(deduper.isDuplicateAssistantUuid("uuid-overflow")).toBe(false);
+      expect(deduper.streamTextCounts.size).toBe(maxEntries);
+      expect(deduper.streamTextCounts.has("m-0")).toBe(false);
+      expect(deduper.streamThinkingCounts.has("m-0")).toBe(false);
+      expect(deduper.snapshotTextCounts.has("m-0")).toBe(false);
+      expect(deduper.snapshotThinkingCounts.has("m-0")).toBe(false);
+      expect(deduper.seenAssistantUuids.has("uuid-0")).toBe(false);
+      expect(deduper.isDuplicateAssistantUuid("uuid-0")).toBe(false);
+    }
 
     const stopped: string[] = [];
     const prevCurrent = runtime.current;
@@ -479,17 +602,26 @@ describe("ClaudeSubagentTracker", () => {
       const blockTracker = new ClaudeSubagentTracker();
       const blockTurn = createTurn("turn-blocks");
       const blockEvents = await captureEmitted(() => {
-        const content = Array.from(
-          { length: MAX_SUBAGENT_PER_AGENT_BLOCKS + 1 },
-          () => ({ type: "text", text: "init" }),
-        );
-        blockTracker.consumeNestedAssistantMessage(blockTurn, {
-          type: "assistant",
+        blockTracker.consumeNestedStreamEvent(blockTurn, {
+          type: "stream_event",
           parent_tool_use_id: "tool-agent-blocks",
-          session_id: "sess-1",
-          uuid: "u-blocks-1",
-          message: { id: "msg-blocks", content },
+          event: {
+            type: "message_start",
+            message: { id: "msg-blocks" },
+          },
         } as never);
+        for (let i = 0; i <= MAX_SUBAGENT_PER_AGENT_BLOCKS; i += 1) {
+          blockTracker.consumeNestedStreamEvent(blockTurn, {
+            type: "stream_event",
+            parent_tool_use_id: "tool-agent-blocks",
+            event: {
+              type: "content_block_start",
+              index: i,
+              content_block: { type: "text", text: "init" },
+            },
+          } as never);
+        }
+        // Per-kind ordinal 0 was evicted by MAX_SUBAGENT_PER_AGENT_BLOCKS + 1 streamed text blocks.
         blockTracker.consumeNestedAssistantMessage(blockTurn, {
           type: "assistant",
           parent_tool_use_id: "tool-agent-blocks",
@@ -497,11 +629,37 @@ describe("ClaudeSubagentTracker", () => {
           uuid: "u-blocks-2",
           message: {
             id: "msg-blocks",
-            content: [
-              { type: "text", text: "evicted-replayed" },
-              { type: "ignored" },
-              { type: "text", text: "retained-same-len" },
-            ],
+            content: [{ type: "text", text: "evicted-replayed" }],
+          },
+        } as never);
+        // At exact capacity (MAX_SUBAGENT_PER_AGENT_BLOCKS blocks), ordinal 0 stays retained and suppresses a mismatch.
+        blockTracker.consumeNestedStreamEvent(blockTurn, {
+          type: "stream_event",
+          parent_tool_use_id: "tool-agent-blocks-exact",
+          event: {
+            type: "message_start",
+            message: { id: "msg-blocks-exact" },
+          },
+        } as never);
+        for (let i = 0; i < MAX_SUBAGENT_PER_AGENT_BLOCKS; i += 1) {
+          blockTracker.consumeNestedStreamEvent(blockTurn, {
+            type: "stream_event",
+            parent_tool_use_id: "tool-agent-blocks-exact",
+            event: {
+              type: "content_block_start",
+              index: i,
+              content_block: { type: "text", text: "init" },
+            },
+          } as never);
+        }
+        blockTracker.consumeNestedAssistantMessage(blockTurn, {
+          type: "assistant",
+          parent_tool_use_id: "tool-agent-blocks-exact",
+          session_id: "sess-1",
+          uuid: "u-blocks-exact",
+          message: {
+            id: "msg-blocks-exact",
+            content: [{ type: "text", text: "retained-same-len" }],
           },
         } as never);
       });
