@@ -5,8 +5,6 @@ pub(super) mod builder;
 mod macos_menu;
 pub(super) mod placement;
 
-pub(crate) use crate::host_store::settings::resolve_is_english;
-
 pub(super) use self::builder::build_main_window;
 pub(crate) use self::builder::{MAIN_WINDOW, persist_current_window_state};
 pub use self::builder::{attach_window_state_listener, to_tauri_theme};

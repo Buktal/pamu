@@ -13,7 +13,10 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use crate::{
-    commands::{HostCommandError, HostResult, MainWindow},
+    commands::{
+        HostCommandError, HostResult, MainWindow,
+        entry::{await_dialog_selection, run_blocking_command},
+    },
     host::DesktopHost,
     host_store::data_reset::{reset_credentials_vault, reset_local_data},
     lifecycle::{exit, startup::DATABASE_FILE_NAME},
@@ -83,13 +86,7 @@ pub async fn shell_pick_database_snapshot(main: MainWindow) -> HostResult<Option
         .pick_file(move |selection| {
             let _ = tx.send(selection);
         });
-    let selection = rx.await.map_err(|_| {
-        HostCommandError::host(
-            CommandFailureCode::DialogFailed,
-            stage::STORAGE,
-            "无法读取快照文件选择结果",
-        )
-    })?;
+    let selection = await_dialog_selection(rx, stage::STORAGE, "无法读取快照文件选择结果").await?;
     Ok(selection.and_then(file_path_to_string))
 }
 
@@ -104,34 +101,24 @@ pub async fn shell_restore_database_snapshot(
     let data_dir = resolve_data_dir(app)?;
     let source_path = PathBuf::from(request.snapshot_path);
     let prepare_db = data_dir.join(DATABASE_FILE_NAME);
-    let prepared =
-        tokio::task::spawn_blocking(move || prepare_database_restore(&prepare_db, &source_path))
-            .await
-            .map_err(|_| {
-                HostCommandError::host(
-                    CommandFailureCode::InvalidBackup,
-                    stage::STORAGE,
-                    "快照准备任务异常中止",
-                )
-            })?
-            .map_err(map_storage_error)?;
+    let prepared = run_blocking_command(
+        CommandFailureCode::InvalidBackup,
+        stage::STORAGE,
+        "快照准备任务异常中止",
+        move || prepare_database_restore(&prepare_db, &source_path).map_err(map_storage_error),
+    )
+    .await?;
 
     settle_and_release_live_runtime(app, &data_dir).await?;
 
-    let outcome = tokio::task::spawn_blocking(move || prepared.commit())
-        .await
-        .map_err(|_| {
-            report_cold_data_failure(
-                app,
-                &data_dir,
-                HostCommandError::host(
-                    CommandFailureCode::IoError,
-                    stage::STORAGE,
-                    "数据库冷替换任务异常中止",
-                ),
-            )
-        })?
-        .map_err(|err| report_cold_data_failure(app, &data_dir, map_storage_error(err)))?;
+    let outcome = run_blocking_command(
+        CommandFailureCode::IoError,
+        stage::STORAGE,
+        "数据库冷替换任务异常中止",
+        move || prepared.commit().map_err(map_storage_error),
+    )
+    .await
+    .map_err(|err| report_cold_data_failure(app, &data_dir, err))?;
 
     diagnostics::info(stage::STORAGE, "已完成数据库快照冷替换，正在重启 Pamu");
     exit::schedule_host_transition(app, false);
@@ -159,22 +146,16 @@ pub async fn shell_reset_local_data(main: MainWindow) -> HostResult<()> {
     settle_and_release_live_runtime(app, &data_dir).await?;
 
     let owned_dir = data_dir.clone();
-    tokio::task::spawn_blocking(move || reset_local_data(&owned_dir))
-        .await
-        .map_err(|_| {
-            report_cold_data_failure(
-                app,
-                &data_dir,
-                HostCommandError::host(
-                    CommandFailureCode::IoError,
-                    stage::STORAGE,
-                    "本地数据重置任务异常中止",
-                ),
-            )
-        })?
-        .map_err(|error| {
-            report_cold_data_failure(app, &data_dir, map_storage_error(StorageError::Io(error)))
-        })?;
+    run_blocking_command(
+        CommandFailureCode::IoError,
+        stage::STORAGE,
+        "本地数据重置任务异常中止",
+        move || {
+            reset_local_data(&owned_dir).map_err(|error| map_storage_error(StorageError::Io(error)))
+        },
+    )
+    .await
+    .map_err(|err| report_cold_data_failure(app, &data_dir, err))?;
 
     diagnostics::info(stage::STORAGE, "已重置本地历史数据，正在重启 Pamu");
     exit::schedule_host_transition(app, false);
@@ -199,16 +180,16 @@ pub async fn shell_reset_credentials_vault(
         )
     };
 
-    let outcome = tokio::task::spawn_blocking(move || reset_credentials_vault(&settings, &secrets))
-        .await
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::IoError,
-                stage::STORAGE,
-                "本地凭据库重置任务异常中止",
-            )
-        })?
-        .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))?;
+    let outcome = run_blocking_command(
+        CommandFailureCode::IoError,
+        stage::STORAGE,
+        "本地凭据库重置任务异常中止",
+        move || {
+            reset_credentials_vault(&settings, &secrets)
+                .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))
+        },
+    )
+    .await?;
 
     runtime.invalidate_provider_catalog(None).await;
     for server_id in &outcome.affected_external_mcp_ids {

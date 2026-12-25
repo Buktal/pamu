@@ -393,7 +393,7 @@ impl UpdateManager {
                     .map(|services| services.settings.current().language)
             })
             .unwrap_or_default();
-        let english = crate::lifecycle::window::resolve_is_english(language);
+        let english = crate::host_store::settings::resolve_is_english(language);
         let (title, dialog_message) =
             format_install_failure_dialog(english, None, state.error_id.as_deref());
         let host = self.app.clone();
