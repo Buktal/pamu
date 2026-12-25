@@ -26,7 +26,6 @@ import {
   ShellSidebarFooter,
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
-import { openNativeSessionImportDialog } from "@/features/providers/session-import/sessionImportDialogStore";
 import { useProviderInstances } from "@/features/providers/status";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import { useThreadExport } from "@/features/threads/export";
@@ -271,12 +270,6 @@ function SidebarWorkspaceList({
           onSelectThread={(thread) => onSelectThread(thread.id, workspace.id)}
           onQuickNewThread={() => onQuickNewThread(workspace)}
           onEditDefaults={() => onEditDefaults(workspace)}
-          onImportNativeSessions={() =>
-            openNativeSessionImportDialog({
-              workspaceId: workspace.id,
-              workspacePath: workspace.path,
-            })
-          }
           onManageWorktrees={() => openManagedWorktreesDialog(workspace.id)}
           onRelocate={() => void relocateWorkspaceWithPicker(workspace.id)}
           onRemoveEmpty={() => {

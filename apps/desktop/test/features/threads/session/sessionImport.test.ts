@@ -3,7 +3,8 @@
  * eligible Provider instance filtering (including ACP dynamic capability), time/keyword filtering,
  * store lifecycle (workspace-scoped vs global entry, instance switching with stale-response protection,
  * pagination merge, multi-select batch import, external-lock `importAsCopy` clone flow, and query
- * invalidation), dual entry points (Sidebar top, Workspace `···` menu, Settings -> Providers),
+ * invalidation), single entry point in Settings -> Data & Storage (absent from Sidebar, Workspace
+ * `···` menu, and Agent Marketplace Manage view),
  * and three-state (`imported / skipped / failed`) report rendering in zh-CN and en-US.
  */
 
@@ -690,7 +691,7 @@ describe("Native Session Import dialog store lifecycle", () => {
 });
 
 describe("Native Session Import entry points & wizard UI rendering", () => {
-  test("wires entry points in Agent Marketplace Manage view and workspace overflow menu without top Sidebar button", () => {
+  test("excludes import entry from Sidebar, Workspace overflow menu, and Agent Marketplace Manage view", () => {
     const sidebarHtml = renderMarkup(createElement(Sidebar));
     expect(sidebarHtml).not.toContain(
       'data-testid="sidebar-import-native-sessions"',
@@ -699,12 +700,10 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     const manageHtml = renderMarkup(
       createElement(MarketplaceManageView, { onBackToStore: () => {} }),
     );
-    expect(manageHtml).toContain(
+    expect(manageHtml).not.toContain(
       'data-testid="marketplace-import-native-sessions-button"',
     );
-    expect(manageHtml).toContain("导入外部对话…");
 
-    // Even a plain non-git non-empty workspace exposes the `···` button when import is wired.
     const workspaceGroupHtml = renderMarkup(
       createElement(WorkspaceSidebarGroup, {
         workspace: makeWorkspace({ isGitRepo: false }),
@@ -718,7 +717,6 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
         onToggleCollapse: () => {},
         onSelectThread: () => {},
         onQuickNewThread: () => {},
-        onImportNativeSessions: () => {},
         onRelocate: () => {},
         onRemoveEmpty: () => {},
         onRenameThread: async () => true,
@@ -728,8 +726,11 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
         onRequestDeleteThread: () => {},
       }),
     );
-    expect(workspaceGroupHtml).toContain(
-      'data-testid="workspace-more-actions"',
+    expect(workspaceGroupHtml).not.toContain(
+      'data-testid="workspace-menu-import-native-sessions"',
+    );
+    expect(workspaceGroupHtml).not.toContain(
+      'data-testid="workspace-context-import-native-sessions"',
     );
 
     // Imperative launcher updates singleton store cleanly.

@@ -2,14 +2,14 @@
  * Top-level three-view Agent Marketplace page (`store` / `detail` / `manage`).
  * Unifies discovery cards, single-agent detail workbench (with pre-execution confirmation,
  * secondary safe local CLI uninstall, and 3-way ACP authentication), and multi-account
- * instance management (`ProviderSetupPanel` + Custom Local ACP + Native Session Import).
+ * instance management (`ProviderSetupPanel` + Custom Local ACP).
  */
 import type {
   CliGuidanceAction,
   MarketplaceAgentEntry,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
-import { ArrowLeft, Download, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -22,7 +22,6 @@ import {
   useProviderInstances,
   useProviderTerminalRoot,
 } from "@/features/providers";
-import { openNativeSessionImportDialog } from "@/features/providers/session-import";
 import { extractErrorMessage } from "@/i18n";
 import {
   appToast,
@@ -46,20 +45,17 @@ import { useMarketplaceCatalog } from "./useMarketplaceCatalog";
 
 export interface MarketplacePageProps {
   viewOverride?: MarketplaceView;
-  onOpenNativeSessionImport?: () => void;
 }
 
-// Renders the global instance management view (`manage`) reusing ProviderSetupPanel and native session import.
+// Renders the global instance management view (`manage`) reusing ProviderSetupPanel.
 export function MarketplaceManageView({
   terminalRoot,
   viewSwitcher,
   onBackToStore,
-  onOpenNativeSessionImport = openNativeSessionImportDialog,
 }: {
   terminalRoot?: TerminalExecutionRootRef | null;
   viewSwitcher?: ReactNode;
   onBackToStore: () => void;
-  onOpenNativeSessionImport?: () => void;
 }) {
   const { t } = useTranslation();
   const { anyProbing, recheckAll } = useProviderInstances();
@@ -75,18 +71,6 @@ export function MarketplaceManageView({
         description={t("marketplace.manageDescription")}
         actions={
           <>
-            {onOpenNativeSessionImport && (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                data-testid="marketplace-import-native-sessions-button"
-                onClick={onOpenNativeSessionImport}
-              >
-                <Download data-icon="inline-start" />
-                {t("sessionImport.entryAction")}
-              </Button>
-            )}
             <Button
               type="button"
               variant="outline"
@@ -210,10 +194,7 @@ function dispatchMarketplaceCardAction(params: {
 }
 
 // Three-view Agent Marketplace container mounted inside the main floating shell canvas.
-export function MarketplacePage({
-  viewOverride,
-  onOpenNativeSessionImport,
-}: MarketplacePageProps) {
+export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
   const { t } = useTranslation();
   const storeView = useNavigationStore((state) => state.marketplaceView);
   const activeView = viewOverride ?? storeView;
@@ -406,7 +387,6 @@ export function MarketplacePage({
             />
           }
           onBackToStore={() => setMarketplaceView("store")}
-          onOpenNativeSessionImport={onOpenNativeSessionImport}
         />
       )}
 

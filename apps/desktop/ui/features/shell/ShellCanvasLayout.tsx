@@ -244,10 +244,11 @@ export function ShellWorkspaceBody({
         <SettingsView
           providersSlot={
             <Suspense fallback={<ShellPaneFallback />}>
-              <MarketplacePage
-                onOpenNativeSessionImport={openNativeSessionImportDialog}
-              />
+              <MarketplacePage />
             </Suspense>
+          }
+          onImportNativeSessions={() =>
+            openNativeSessionImportDialog({ defaultScope: "all" })
           }
           extensionsMcpSlot={
             <Suspense fallback={<ShellPaneFallback />}>

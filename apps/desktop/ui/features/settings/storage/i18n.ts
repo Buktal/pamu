@@ -1,4 +1,4 @@
-/** Bilingual copy for database snapshots and confirmed local-history reset. */
+/** Bilingual copy for external chat import, database snapshots, and confirmed local-history reset. */
 import { defineLocaleBundle } from "@/i18n/bundle";
 
 export const storageLocale = defineLocaleBundle({
@@ -16,6 +16,10 @@ export const storageLocale = defineLocaleBundle({
       exportTitle: "导出快照",
       exportDescription: "备份本地对话记录（不含设置和 API 密钥）。",
       exportAction: "导出快照",
+      importExternalTitle: "导入外部对话",
+      importExternalDescription:
+        "从 Claude Code、Codex、OpenCode、Pi 等本机工具导入历史对话。",
+      importExternalAction: "导入对话",
       restoreTitle: "从快照恢复",
       restoreDescription: "选择备份文件替换当前对话记录并重启 Pamu。",
       restoreAction: "选择快照",
@@ -65,6 +69,10 @@ export const storageLocale = defineLocaleBundle({
       exportDescription:
         "Back up local chat history (app settings and API keys are excluded).",
       exportAction: "Export snapshot",
+      importExternalTitle: "Import external chats",
+      importExternalDescription:
+        "Import chat history from local tools such as Claude Code, Codex, OpenCode, or Pi.",
+      importExternalAction: "Import chats",
       restoreTitle: "Restore from snapshot",
       restoreDescription:
         "Choose a backup to replace local chats and restart Pamu.",

@@ -1,10 +1,11 @@
-/** Presents snapshot export, confirmed restore, credential vault reset, and owned local-history reset. */
+/** Presents external chat import, snapshot export, confirmed restore, credential vault reset, and owned local-history reset. */
 import type { LocalStorageInfo } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   Check,
   Copy,
   Download,
+  FolderInput,
   FolderOpen,
   KeyRound,
   RotateCcw,
@@ -115,18 +116,50 @@ function DestructiveAckBox({
   );
 }
 
-// Renders safe backup/restore actions separately from destructive credential/history resets.
+// Renders external chat import and safe backup/restore actions separately from destructive resets.
 function DataStorageActions({
   state,
   searchQuery,
+  onImportNativeSessions,
 }: {
   state: DataStorageState;
   searchQuery: string;
+  onImportNativeSessions?: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-4">
       <SettingsCard>
+        {onImportNativeSessions && (
+          <DataActionRow
+            title={t("dataStorage.importExternalTitle")}
+            description={t("dataStorage.importExternalDescription")}
+            highlighted={matchesSettingsRowSearch(searchQuery, [
+              t("dataStorage.importExternalTitle"),
+              "import",
+              "external",
+              "claude",
+              "codex",
+              "opencode",
+              "pi",
+              "acp",
+              "local",
+              "导入",
+              "外部对话",
+            ])}
+          >
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={state.busy}
+              data-testid="import-native-sessions-button"
+              onClick={onImportNativeSessions}
+            >
+              <FolderInput data-icon="inline-start" />
+              {t("dataStorage.importExternalAction")}
+            </Button>
+          </DataActionRow>
+        )}
         <DataActionRow
           title={t("dataStorage.exportTitle")}
           description={t("dataStorage.exportDescription")}
@@ -327,8 +360,14 @@ export function LocalStorageSummaryCard({
   );
 }
 
-// Mounts the minimal data settings page and confirmation modals for restore, credential reset, or history reset.
-export function DataStorageSection() {
+export interface DataStorageSectionProps {
+  onImportNativeSessions?: () => void;
+}
+
+// Mounts the data settings page (external chat import, snapshots, and resets) and confirmation modals.
+export function DataStorageSection({
+  onImportNativeSessions,
+}: DataStorageSectionProps) {
   const { t } = useTranslation();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const [store] = useState(() =>
@@ -388,7 +427,11 @@ export function DataStorageSection() {
         />
       )}
 
-      <DataStorageActions state={state} searchQuery={settingsSearch} />
+      <DataStorageActions
+        state={state}
+        searchQuery={settingsSearch}
+        onImportNativeSessions={onImportNativeSessions}
+      />
 
       <TaskConfirmationDialog
         open={shutdownPending !== null}

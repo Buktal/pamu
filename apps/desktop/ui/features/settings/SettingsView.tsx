@@ -27,6 +27,7 @@ export interface SettingsViewProps {
   extensionsMcpSlot?: ReactNode;
   extensionsRulesSkillsSlot?: ReactNode;
   usageSlot?: ReactNode;
+  onImportNativeSessions?: () => void;
   onRestoreArchivedThread?: (threadId: string) => Promise<unknown>;
   onDeleteArchivedThread?: (
     thread: Thread,
@@ -46,6 +47,7 @@ export function SettingsView({
   extensionsMcpSlot,
   extensionsRulesSkillsSlot,
   usageSlot,
+  onImportNativeSessions,
   onRestoreArchivedThread,
   onDeleteArchivedThread,
   onDeleteArchivedThreads,
@@ -93,7 +95,9 @@ export function SettingsView({
           />
         )}
 
-        {section === "data-storage" && <DataStorageSection />}
+        {section === "data-storage" && (
+          <DataStorageSection onImportNativeSessions={onImportNativeSessions} />
+        )}
 
         {section === "about" && (
           <AboutSettingsSection

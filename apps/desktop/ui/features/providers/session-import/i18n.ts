@@ -8,8 +8,6 @@ import { defineLocaleBundle } from "@/i18n/bundle";
 export const sessionImportLocale = defineLocaleBundle({
   "zh-CN": {
     sessionImport: {
-      entryAction: "导入外部对话…",
-      entryActionShort: "导入外部对话",
       dialogTitle: "导入外部对话",
       dialogDescription:
         "从本机工具导入已有对话，默认设为「变更前确认」，不修改本地文件。",
@@ -80,8 +78,6 @@ export const sessionImportLocale = defineLocaleBundle({
   },
   "en-US": {
     sessionImport: {
-      entryAction: "Import external chats…",
-      entryActionShort: "Import external chats",
       dialogTitle: "Import external chats",
       dialogDescription:
         "Import existing chats from your local tools. Workspace files stay untouched and permission defaults to Ask.",

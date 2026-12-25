@@ -13,7 +13,6 @@ import { cn } from "cn";
 import {
   AlertTriangle,
   ChevronRight,
-  Download,
   FolderGit2,
   FolderOpen,
   MoreHorizontal,
@@ -70,7 +69,6 @@ export interface WorkspaceSidebarGroupProps {
   onSelectThread: (thread: Thread) => void;
   onQuickNewThread: () => void;
   onEditDefaults?: () => void;
-  onImportNativeSessions?: () => void;
   onManageWorktrees?: () => void;
   onRelocate: () => void;
   onRemoveEmpty: () => void;
@@ -86,7 +84,6 @@ export interface WorkspaceSidebarGroupProps {
 
 interface WorkspaceActionFlags {
   showEditDefaults: boolean;
-  showImportNativeSessions: boolean;
   showManageWorktrees: boolean;
   showRemoveEmpty: boolean;
 }
@@ -95,23 +92,18 @@ interface WorkspaceActionFlags {
 function WorkspaceContextMenuContent({
   flags,
   onEditDefaults,
-  onImportNativeSessions,
   onManageWorktrees,
   onRemoveEmpty,
 }: {
   flags: WorkspaceActionFlags;
   onEditDefaults?: () => void;
-  onImportNativeSessions?: () => void;
   onManageWorktrees?: () => void;
   onRemoveEmpty: () => void;
 }) {
   const { t } = useTranslation();
-  const hasPrimary =
-    flags.showEditDefaults ||
-    flags.showImportNativeSessions ||
-    flags.showManageWorktrees;
+  const hasPrimary = flags.showEditDefaults || flags.showManageWorktrees;
   return (
-    <AppContextMenuContent className="w-52">
+    <AppContextMenuContent className="min-w-52">
       <ContextMenuGroup>
         {flags.showEditDefaults && (
           <AppContextMenuItem
@@ -120,15 +112,6 @@ function WorkspaceContextMenuContent({
           >
             <SlidersHorizontal />
             <span>{t("sidebar.workspaceDefaults")}</span>
-          </AppContextMenuItem>
-        )}
-        {flags.showImportNativeSessions && (
-          <AppContextMenuItem
-            data-testid="workspace-context-import-native-sessions"
-            onClick={() => onImportNativeSessions?.()}
-          >
-            <Download />
-            <span>{t("sessionImport.entryAction")}</span>
           </AppContextMenuItem>
         )}
         {flags.showManageWorktrees && (
@@ -163,7 +146,6 @@ function WorkspaceOverflowMenu({
   menuOpen,
   onMenuOpenChange,
   onEditDefaults,
-  onImportNativeSessions,
   onManageWorktrees,
   onRemoveEmpty,
 }: {
@@ -172,15 +154,11 @@ function WorkspaceOverflowMenu({
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onEditDefaults?: () => void;
-  onImportNativeSessions?: () => void;
   onManageWorktrees?: () => void;
   onRemoveEmpty: () => void;
 }) {
   const { t } = useTranslation();
-  const hasPrimary =
-    flags.showEditDefaults ||
-    flags.showImportNativeSessions ||
-    flags.showManageWorktrees;
+  const hasPrimary = flags.showEditDefaults || flags.showManageWorktrees;
   return (
     <DropdownMenu open={menuOpen} onOpenChange={onMenuOpenChange}>
       <DropdownMenuTrigger
@@ -215,18 +193,6 @@ function WorkspaceOverflowMenu({
             >
               <SlidersHorizontal />
               <span>{t("sidebar.workspaceDefaults")}</span>
-            </AppDropdownMenuItem>
-          )}
-          {flags.showImportNativeSessions && (
-            <AppDropdownMenuItem
-              data-testid="workspace-menu-import-native-sessions"
-              onClick={() => {
-                onMenuOpenChange(false);
-                onImportNativeSessions?.();
-              }}
-            >
-              <Download />
-              <span>{t("sessionImport.entryAction")}</span>
             </AppDropdownMenuItem>
           )}
           {flags.showManageWorktrees && (
@@ -275,7 +241,6 @@ export function WorkspaceSidebarGroup({
   onSelectThread,
   onQuickNewThread,
   onEditDefaults,
-  onImportNativeSessions,
   onManageWorktrees,
   onRelocate,
   onRemoveEmpty,
@@ -301,15 +266,12 @@ export function WorkspaceSidebarGroup({
   );
   const flags: WorkspaceActionFlags = {
     showEditDefaults: Boolean(onEditDefaults),
-    showImportNativeSessions:
-      workspace.available && Boolean(onImportNativeSessions),
     showManageWorktrees:
       workspace.available && workspace.isGitRepo && Boolean(onManageWorktrees),
     showRemoveEmpty: canRemoveWorkspace(threads.length, hasArchivedThreads),
   };
   const showOverflowMenu =
     flags.showEditDefaults ||
-    flags.showImportNativeSessions ||
     flags.showManageWorktrees ||
     flags.showRemoveEmpty;
 
@@ -382,7 +344,6 @@ export function WorkspaceSidebarGroup({
             menuOpen={menuOpen}
             onMenuOpenChange={setMenuOpen}
             onEditDefaults={onEditDefaults}
-            onImportNativeSessions={onImportNativeSessions}
             onManageWorktrees={onManageWorktrees}
             onRemoveEmpty={onRemoveEmpty}
           />
@@ -403,7 +364,6 @@ export function WorkspaceSidebarGroup({
           <WorkspaceContextMenuContent
             flags={flags}
             onEditDefaults={onEditDefaults}
-            onImportNativeSessions={onImportNativeSessions}
             onManageWorktrees={onManageWorktrees}
             onRemoveEmpty={onRemoveEmpty}
           />

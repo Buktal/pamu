@@ -18,16 +18,19 @@ import i18n from "@/i18n";
 afterEach(resetTestTransports);
 
 describe("Data and storage", () => {
-  test("renders export, restore, credential vault reset, and local data reset actions without a storage scan", () => {
+  test("renders import external chats, export, restore, credential vault reset, and local data reset actions without a storage scan", () => {
     const html = renderToStaticMarkup(
       createElement(
         I18nextProvider,
         { i18n },
-        createElement(DataStorageSection),
+        createElement(DataStorageSection, {
+          onImportNativeSessions: () => {},
+        }),
       ),
     );
     expect(html).toContain('data-testid="data-storage-section"');
     for (const action of [
+      "import-native-sessions-button",
       "export-database-snapshot-button",
       "restore-database-snapshot-button",
       "reset-credentials-vault-button",
@@ -35,6 +38,7 @@ describe("Data and storage", () => {
     ]) {
       expect(html).toContain(`data-testid="${action}"`);
     }
+    expect(html).toContain(i18n.t("dataStorage.importExternalTitle"));
     expect(html).not.toContain("storage-bucket-");
     expect(html).not.toContain("pre-uninstall");
   });
