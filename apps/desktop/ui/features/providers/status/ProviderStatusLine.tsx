@@ -11,7 +11,7 @@ import { ExternalLink, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 import {
   localizeProviderDiagnostic,
@@ -143,7 +143,7 @@ export function ProviderStatusLine({
             onClick={onRecheck}
           >
             {active.isProbing ? (
-              <Spinner data-icon="inline-start" />
+              <AppSpinner data-icon="inline-start" />
             ) : (
               <RefreshCw data-icon="inline-start" />
             )}
@@ -175,7 +175,7 @@ export function ProviderStatusLine({
           >
             {problem.summary}
             {problem.detail && (
-              <span className="block break-all text-muted-foreground">
+              <span className="block break-words [overflow-wrap:anywhere] text-muted-foreground">
                 {problem.detail}
               </span>
             )}

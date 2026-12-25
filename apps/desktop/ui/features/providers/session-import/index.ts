@@ -4,10 +4,7 @@
  * and pure filtering/state primitives for unit tests.
  */
 
-export {
-  NativeSessionImportDialog,
-  NativeSessionImportDialogBody,
-} from "./NativeSessionImportDialog";
+export { NativeSessionImportDialogBody } from "./NativeSessionImportDialog";
 export { NativeSessionImportReportView } from "./NativeSessionImportReportView";
 export {
   createSessionImportDialogStore,

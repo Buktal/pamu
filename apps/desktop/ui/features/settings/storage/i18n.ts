@@ -6,6 +6,13 @@ export const storageLocale = defineLocaleBundle({
     dataStorage: {
       pageTitle: "备份与重置",
       pageDescription: "备份、恢复或清除本地数据。",
+      storageSummaryTitle: "本地对话数据库",
+      storageSummaryDescription: "本地对话、工作区索引与草稿存储位置。",
+      databaseSizeLabel: "数据库体积",
+      dataDirectoryLabel: "数据目录",
+      openDataDirAction: "打开目录",
+      copyPathAction: "复制路径",
+      pathCopied: "已复制",
       exportTitle: "导出快照",
       exportDescription: "备份本地对话记录（不含设置和 API 密钥）。",
       exportAction: "导出快照",
@@ -13,6 +20,7 @@ export const storageLocale = defineLocaleBundle({
       restoreDescription: "选择备份文件替换当前对话记录并重启 Pamu。",
       restoreAction: "选择快照",
       resetCredentialsTitle: "清除已保存的密钥",
+      dangerZoneTitle: "危险操作",
       resetCredentialsDescription: "密钥无法读取时使用，对话和文件不受影响。",
       resetCredentialsAction: "清除密钥",
       resetTitle: "重置本地数据",
@@ -45,6 +53,14 @@ export const storageLocale = defineLocaleBundle({
     dataStorage: {
       pageTitle: "Backup & reset",
       pageDescription: "Back up, restore, or clear local data.",
+      storageSummaryTitle: "Local chat database",
+      storageSummaryDescription:
+        "Location of local chats, workspace index, and drafts.",
+      databaseSizeLabel: "Database size",
+      dataDirectoryLabel: "Data folder",
+      openDataDirAction: "Open folder",
+      copyPathAction: "Copy path",
+      pathCopied: "Copied",
       exportTitle: "Export snapshot",
       exportDescription:
         "Back up local chat history (app settings and API keys are excluded).",
@@ -54,6 +70,7 @@ export const storageLocale = defineLocaleBundle({
         "Choose a backup to replace local chats and restart Pamu.",
       restoreAction: "Choose snapshot",
       resetCredentialsTitle: "Clear saved keys",
+      dangerZoneTitle: "Danger zone",
       resetCredentialsDescription:
         "Use when saved keys cannot be read; chats and files stay safe.",
       resetCredentialsAction: "Clear keys",

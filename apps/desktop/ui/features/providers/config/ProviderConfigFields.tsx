@@ -32,6 +32,8 @@ export interface ProviderConfigFieldsProps {
   hostActionsAvailable: boolean;
   saving: boolean;
   urlInvalid: boolean;
+  hideEmptyHomePaths?: boolean;
+  hideRemoteFields?: boolean;
   onDraftChange: (
     updater: (prev: ProviderInstanceFormDraft) => ProviderInstanceFormDraft,
   ) => void;
@@ -89,11 +91,28 @@ export function ProviderConfigFields({
   hostActionsAvailable,
   saving,
   urlInvalid,
+  hideEmptyHomePaths = false,
+  hideRemoteFields = false,
   onDraftChange,
   onBrowseDirectory,
 }: ProviderConfigFieldsProps) {
   const { t } = useTranslation();
-  const fields = getProviderEditConfigFields(providerKind);
+  const fields = getProviderEditConfigFields(providerKind).filter((field) => {
+    if (
+      hideRemoteFields &&
+      (field.id === "serverUrl" || field.id === "serverPassword")
+    ) {
+      return false;
+    }
+    if (
+      hideEmptyHomePaths &&
+      (field.id === "homePath" || field.id === "shadowHomePath") &&
+      readDraftTextValue(draft, field.id).trim().length === 0
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   if (fields.length === 0) {
     return null;

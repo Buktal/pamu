@@ -13,7 +13,14 @@ import type {
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { AlertTriangle, ExternalLink, FileText, Sparkles } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  Sparkles,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setWorkspaceExtensionOverride } from "@/agent/extensions";
@@ -66,13 +73,14 @@ export async function openWorkspaceExtensionFile(
   }
 }
 
-// Flat warning alert listing isolated rule/skill read or Frontmatter parse diagnostics.
+// Collapsible 1-line warning alert summarizing isolated rule/skill discovery diagnostics.
 function DiagnosticsAlert({
   diagnostics,
 }: {
   diagnostics: readonly ExtensionDiscoveryDiagnostic[];
 }) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
   const counts = summarizeDiagnostics(diagnostics);
   if (counts.total === 0) return null;
 
@@ -86,20 +94,44 @@ function DiagnosticsAlert({
         errors: counts.errors,
         warnings: counts.warnings,
       })}
+      action={
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          data-testid="extensions-diagnostics-toggle"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="shrink-0 gap-1"
+        >
+          {expanded ? (
+            <ChevronDown className="size-3.5" />
+          ) : (
+            <ChevronRight className="size-3.5" />
+          )}
+          <span>
+            {expanded
+              ? t("extensions.diagnosticsHideDetails")
+              : t("extensions.diagnosticsShowDetails")}
+          </span>
+        </Button>
+      }
       description={
-        <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
-          {diagnostics.map((item, index) => (
-            <li
-              key={`${item.code}-${item.path ?? index}`}
-              className="flex flex-wrap items-baseline gap-2"
-            >
-              <span className="font-mono font-medium">
-                {item.path ?? item.code}
-              </span>
-              <span className="text-muted-foreground">{item.message}</span>
-            </li>
-          ))}
-        </ul>
+        expanded ? (
+          <ul className="mt-1 flex max-h-40 flex-col gap-1 overflow-y-auto [scrollbar-gutter:stable]">
+            {diagnostics.map((item, index) => (
+              <li
+                key={`${item.code}-${item.path ?? index}`}
+                className="flex flex-wrap items-baseline gap-2"
+              >
+                <span className="font-mono font-medium">
+                  {item.path ?? item.code}
+                </span>
+                <span className="text-muted-foreground">{item.message}</span>
+              </li>
+            ))}
+          </ul>
+        ) : undefined
       }
     />
   );
@@ -180,7 +212,9 @@ function ProjectRuleRow({
           )}
         </div>
         {rule.diagnostic && (
-          <p className="text-sm text-destructive">{rule.diagnostic}</p>
+          <p className="text-sm text-destructive-surface-foreground">
+            {rule.diagnostic}
+          </p>
         )}
       </div>
       {canOpen && (
@@ -245,56 +279,71 @@ function SkillRow({
   });
   const workspaceId = skill.workspaceId;
 
+  const body = (
+    <>
+      <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground">
+        <Sparkles className="size-4" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={cn(
+              "truncate text-base font-medium",
+              skill.shadowedByWorkspace || disabled
+                ? "text-muted-foreground line-through"
+                : "text-foreground",
+            )}
+          >
+            {skill.name}
+          </span>
+          <StatusBadge tone="neutral">
+            {t(`extensions.scopeBadge.${skill.scope}`)}
+          </StatusBadge>
+          {disabled && (
+            <StatusBadge tone="warning">
+              {t("extensions.skillDisabledBadge")}
+            </StatusBadge>
+          )}
+          {skill.shadowsUserGlobal && (
+            <StatusBadge tone="info">
+              {t("extensions.shadowsUserGlobal")}
+            </StatusBadge>
+          )}
+          {skill.shadowedByWorkspace && (
+            <StatusBadge tone="warning">
+              {t("extensions.shadowedByWorkspace")}
+            </StatusBadge>
+          )}
+        </div>
+        {skill.description && (
+          <p className="line-clamp-1 text-sm text-muted-foreground">
+            {skill.description}
+          </p>
+        )}
+        <span className="truncate font-mono text-xs text-subtle-foreground">
+          {skill.displayPath ?? skill.sourceLabel}
+        </span>
+      </div>
+    </>
+  );
+
   return (
     <div
       data-testid={`skill-row-${skill.id}`}
-      className="flex w-full items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover"
+      className="flex w-full items-center gap-3 px-4 py-3 transition-colors hover:bg-surface-hover"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground">
-          <Sparkles className="size-4" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={cn(
-                "truncate text-base font-medium",
-                skill.shadowedByWorkspace || disabled
-                  ? "text-muted-foreground line-through"
-                  : "text-foreground",
-              )}
-            >
-              {skill.name}
-            </span>
-            <StatusBadge tone="neutral">
-              {t(`extensions.scopeBadge.${skill.scope}`)}
-            </StatusBadge>
-            {disabled && (
-              <StatusBadge tone="warning">
-                {t("extensions.skillDisabledBadge")}
-              </StatusBadge>
-            )}
-            {skill.shadowsUserGlobal && (
-              <StatusBadge tone="info">
-                {t("extensions.shadowsUserGlobal")}
-              </StatusBadge>
-            )}
-            {skill.shadowedByWorkspace && (
-              <StatusBadge tone="warning">
-                {t("extensions.shadowedByWorkspace")}
-              </StatusBadge>
-            )}
-          </div>
-          {skill.description && (
-            <p className="line-clamp-1 text-sm text-muted-foreground">
-              {skill.description}
-            </p>
-          )}
-          <span className="truncate font-mono text-xs text-subtle-foreground">
-            {skill.displayPath ?? skill.sourceLabel}
-          </span>
-        </div>
-      </div>
+      {openTarget ? (
+        <Pressable
+          type="button"
+          aria-label={`${skill.name} - ${t("extensions.openInExternalApp")}`}
+          onClick={() => onOpenFile(openTarget)}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
+        >
+          {body}
+        </Pressable>
+      ) : (
+        <div className="flex min-w-0 flex-1 items-center gap-3">{body}</div>
+      )}
 
       <div className="flex shrink-0 items-center gap-2">
         {skill.scope === "user_global" && onToggleUserSkill && (
@@ -376,14 +425,16 @@ export function RulesAndSkillsSectionBody({
   const showRules = activeTab !== "skills" && filtered.rules.length > 0;
   const showSkills = activeTab !== "rules" && filtered.skills.length > 0;
   const emptyTitle =
-    activeTab === "rules"
-      ? t("extensions.rulesEmpty")
-      : activeTab === "skills"
-        ? t("extensions.skillsEmpty")
-        : t("extensions.rulesAndSkillsEmpty");
+    searchQuery.trim().length > 0
+      ? t("extensions.noMatchingResults")
+      : activeTab === "rules"
+        ? t("extensions.rulesEmpty")
+        : activeTab === "skills"
+          ? t("extensions.skillsEmpty")
+          : t("extensions.rulesAndSkillsEmpty");
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title={t("extensions.rulesAndSkillsTitle")}
         description={t("extensions.rulesAndSkillsDescription")}

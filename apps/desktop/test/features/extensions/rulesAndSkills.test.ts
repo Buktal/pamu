@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Workspace, WorkspaceExtensionsSnapshot } from "@pamu/contracts";
+import { createEditor } from "lexical";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -23,6 +24,11 @@ import {
   summarizeDiagnostics,
 } from "@/features/extensions";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
+import {
+  $createSkillMentionNode,
+  $isSkillMentionNode,
+  SkillMentionNode,
+} from "@/features/threads/composer-editor/SkillMentionNode";
 import {
   extractActiveComposerTrigger,
   extractActiveSkillTrigger,
@@ -434,9 +440,12 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
       'data-testid="extensions-diagnostics-banner"',
     );
     expect(bannerStart).toBeGreaterThan(-1);
-    expect(withDiagHtml).toContain("Missing closing frontmatter delimiter");
-    expect(withDiagHtml).toContain("permission denied (EACCES)");
-    expect(withDiagHtml.slice(bannerStart)).not.toContain("aria-expanded=");
+    expect(withDiagHtml).toContain(
+      'data-testid="extensions-diagnostics-toggle"',
+    );
+    expect(withDiagHtml).toContain('aria-expanded="false"');
+    expect(withDiagHtml).not.toContain("Missing closing frontmatter delimiter");
+    expect(withDiagHtml).not.toContain("permission denied (EACCES)");
 
     const emptyHtml = renderToStaticMarkup(
       createElement(
@@ -460,5 +469,30 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(emptyHtml).toContain('data-testid="extensions-rules-skills-empty"');
     expect(emptyHtml).not.toContain("rule-row-");
     expect(emptyHtml).not.toContain("skill-row-");
+  });
+
+  test("SkillMentionNode serializes to verbatim $skill text and round-trips JSON", () => {
+    const editor = createEditor({
+      namespace: "skill-mention-test",
+      nodes: [SkillMentionNode],
+      onError: (err) => {
+        throw err;
+      },
+    });
+    editor.update(
+      () => {
+        const node = $createSkillMentionNode({ name: "$deploy" });
+        expect($isSkillMentionNode(node)).toBe(true);
+        expect(node.getSkillName()).toBe("deploy");
+        expect(node.getTextContent()).toBe("$deploy");
+        const serialized = node.exportJSON();
+        expect(serialized.type).toBe("skill-mention");
+        expect(serialized.name).toBe("deploy");
+        const restored = SkillMentionNode.importJSON(serialized);
+        expect($isSkillMentionNode(restored)).toBe(true);
+        expect(restored.getTextContent()).toBe("$deploy");
+      },
+      { discrete: true },
+    );
   });
 });

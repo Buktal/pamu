@@ -23,6 +23,9 @@ import {
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -229,20 +232,29 @@ export function ArchiveGroupCard({
 
                   <div className="ml-auto flex shrink-0 items-center gap-2">
                     {renderThreadExtraActions?.(thread, { busy })}
-                    <Button
-                      type="button"
-                      data-testid="archive-row-delete"
-                      size="icon-sm"
-                      variant="ghost"
-                      disabled={busy}
-                      aria-label={t("archive.deleteSingleAria", {
-                        title: displayTitle,
-                      })}
-                      onClick={() => onRequestDeleteThread(thread)}
-                      className="text-muted-foreground hover:text-destructive"
-                    >
-                      <Trash2 className="size-4" />
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            data-testid="archive-row-delete"
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={busy}
+                            aria-label={t("archive.deleteSingleAria", {
+                              title: displayTitle,
+                            })}
+                            onClick={() => onRequestDeleteThread(thread)}
+                            className="text-muted-foreground hover:text-destructive-surface-foreground"
+                          />
+                        }
+                      >
+                        <Trash2 className="size-4" />
+                      </TooltipTrigger>
+                      <AppTooltipContent>
+                        {t("archive.deleteSingleAria", { title: displayTitle })}
+                      </AppTooltipContent>
+                    </Tooltip>
                     <Button
                       type="button"
                       data-testid="archive-row-restore"

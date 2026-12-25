@@ -20,6 +20,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -28,6 +29,7 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
+import { ScrollFadeViewport } from "@/components/motion";
 import {
   ShellSidebarFooter,
   ShellSidebarHeader,
@@ -118,6 +120,10 @@ const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
       "catalog",
       "registry",
       "model",
+      "api",
+      "key",
+      "密钥",
+      "导入",
       "模型",
       "智能体",
       "实例",
@@ -135,9 +141,14 @@ const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
       "light",
       "zoom",
       "scale",
+      "font",
+      "font size",
       "主题",
       "外观",
       "缩放",
+      "字号",
+      "字体",
+      "代码字号",
     ],
     icon: Palette,
   },
@@ -337,7 +348,11 @@ function SettingsNavGroup({
 }
 
 // Left navigation sidebar displayed when Settings mode is active, preserving full workspace sidebar geometry.
-export function SettingsSidebar() {
+export function SettingsSidebar({
+  hideBrandBadge = false,
+}: {
+  hideBrandBadge?: boolean;
+} = {}) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const theme = useSettingsStore((state) => state.settings.theme);
@@ -351,8 +366,11 @@ export function SettingsSidebar() {
     (state) => state.setSettingsSearch,
   );
   const setActiveView = useNavigationStore((state) => state.setActiveView);
+  const [inputDraft, setInputDraft] = useState(settingsSearch);
+  const [isComposing, setIsComposing] = useState(false);
 
-  const filtered = filterSettingsNavItems(settingsSearch, t);
+  const effectiveSearch = isComposing ? settingsSearch : inputDraft;
+  const filtered = filterSettingsNavItems(effectiveSearch, t);
   const groups = SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
     items: filtered.filter((item) => item.group === group.id),
@@ -364,7 +382,7 @@ export function SettingsSidebar() {
       aria-label={t("sidebar.settings")}
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
-      <ShellSidebarHeader platform={platform} />
+      <ShellSidebarHeader platform={platform} hideBrandBadge={hideBrandBadge} />
 
       <div className="flex flex-col gap-2 px-2 py-3">
         <Button
@@ -385,17 +403,35 @@ export function SettingsSidebar() {
           </InputGroupAddon>
           <AppInputGroupInput
             type="text"
-            value={settingsSearch}
-            onChange={(event) => setSettingsSearch(event.target.value)}
+            value={inputDraft}
+            onCompositionStart={() => {
+              setIsComposing(true);
+            }}
+            onCompositionEnd={(event) => {
+              setIsComposing(false);
+              const next = event.currentTarget.value;
+              setInputDraft(next);
+              setSettingsSearch(next);
+            }}
+            onChange={(event) => {
+              const next = event.target.value;
+              setInputDraft(next);
+              if (!isComposing) {
+                setSettingsSearch(next);
+              }
+            }}
             placeholder={t("settings.searchPlaceholder")}
             aria-label={t("settings.searchLabel")}
           />
-          {settingsSearch.trim().length > 0 && (
+          {inputDraft.trim().length > 0 && (
             <InputGroupAddon align="inline-end">
               <InputGroupButton
                 size="icon-xs"
                 aria-label={t("sidebar.clearSearch")}
-                onClick={() => setSettingsSearch("")}
+                onClick={() => {
+                  setInputDraft("");
+                  setSettingsSearch("");
+                }}
                 className="text-subtle-foreground hover:bg-sidebar-accent hover:text-foreground"
               >
                 <X className="size-3" />
@@ -405,23 +441,25 @@ export function SettingsSidebar() {
         </AppInputGroup>
       </div>
 
-      <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 py-1 [scrollbar-gutter:stable]">
-        {groups.map((group) => (
-          <SettingsNavGroup
-            key={group.id}
-            title={t(group.titleKey)}
-            items={group.items}
-            activeSection={settingsSection}
-            onSelect={setSettingsSection}
-          />
-        ))}
+      <ScrollFadeViewport className="min-h-0 flex-1 px-2 py-1">
+        <nav className="flex flex-col gap-4">
+          {groups.map((group) => (
+            <SettingsNavGroup
+              key={group.id}
+              title={t(group.titleKey)}
+              items={group.items}
+              activeSection={settingsSection}
+              onSelect={setSettingsSection}
+            />
+          ))}
 
-        {groups.length === 0 && (
-          <p className="px-2.5 py-2 text-sm text-subtle-foreground">
-            {t("settings.noSearchMatch")}
-          </p>
-        )}
-      </nav>
+          {groups.length === 0 && (
+            <p className="px-2.5 py-2 text-sm text-subtle-foreground">
+              {t("settings.noSearchMatch")}
+            </p>
+          )}
+        </nav>
+      </ScrollFadeViewport>
 
       <ShellSidebarFooter
         theme={theme}

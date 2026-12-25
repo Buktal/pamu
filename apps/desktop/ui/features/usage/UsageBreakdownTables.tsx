@@ -20,6 +20,20 @@ import {
   formatUsageUsd,
 } from "@/lib/format";
 
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  opencode: "OpenCode",
+  pi: "Pi",
+  acp: "Custom ACP",
+};
+
+// Maps raw provider IDs (e.g. "claude", "opencode") to human-readable display names.
+export function formatUsageProviderName(provider: string): string {
+  return PROVIDER_DISPLAY_NAMES[provider.toLowerCase()] ?? provider;
+}
+
 const CONFIDENCE_TONE: Record<CostConfidence, StatusBadgeTone> = {
   known: "success",
   estimated: "info",
@@ -96,7 +110,7 @@ export function ProviderBreakdownTable({
                   <td className="py-2.5 pr-3">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-foreground">
-                        {row.provider}
+                        {formatUsageProviderName(row.provider)}
                       </span>
                       {row.instanceId && row.instanceId !== row.provider && (
                         <span className="text-sm text-muted-foreground">
@@ -123,7 +137,9 @@ export function ProviderBreakdownTable({
                           unknownLabel,
                         )}
                       </span>
-                      <CostConfidenceBadge confidence={row.cost.confidence} />
+                      {row.cost.confidence !== "known" && (
+                        <CostConfidenceBadge confidence={row.cost.confidence} />
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -181,7 +197,7 @@ export function ModelBreakdownTable({
                       {row.modelId}
                     </td>
                     <td className="py-2.5 px-3 text-muted-foreground">
-                      {row.provider}
+                      {formatUsageProviderName(row.provider)}
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="flex items-center gap-2">
@@ -207,7 +223,11 @@ export function ModelBreakdownTable({
                             unknownLabel,
                           )}
                         </span>
-                        <CostConfidenceBadge confidence={row.cost.confidence} />
+                        {row.cost.confidence !== "known" && (
+                          <CostConfidenceBadge
+                            confidence={row.cost.confidence}
+                          />
+                        )}
                       </div>
                     </td>
                   </tr>

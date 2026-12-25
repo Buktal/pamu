@@ -8,14 +8,12 @@ export {
   buildExternalMcpFormKey,
   buildNativeImportRequest,
   buildUpdateExternalMcpInput,
-  ComposerExtensionsButton,
   ComposerExtensionsPopoverBody,
   computeComposerExtensionIndicator,
   createEmptyExternalMcpDraft,
   deriveNativeImportConflictContext,
   draftFromExternalMcpConfig,
   ExternalMcpFormDialogBody,
-  ExternalMcpSection,
   ExternalMcpSectionBody,
   groupMcpServers,
   McpFailureDiagnosticBody,
@@ -29,7 +27,6 @@ export {
 } from "./mcp";
 export {
   openWorkspaceExtensionFile,
-  RulesAndSkillsSection,
   RulesAndSkillsSectionBody,
 } from "./RulesAndSkillsSection";
 export {

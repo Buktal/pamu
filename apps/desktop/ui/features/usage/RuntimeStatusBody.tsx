@@ -21,6 +21,7 @@ import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
+import { formatUsageProviderName } from "./UsageBreakdownTables";
 
 export interface RuntimeStatusBodyProps {
   snapshot: RuntimeStatusSnapshot;
@@ -217,8 +218,8 @@ function InstanceStatusCard({
             <span className="text-base font-medium text-foreground">
               {item.displayName}
             </span>
-            <span className="font-mono text-xs text-subtle-foreground">
-              {item.provider}
+            <span className="text-xs text-subtle-foreground">
+              {formatUsageProviderName(item.provider)}
             </span>
             <StatusBadge
               tone={badge.tone}

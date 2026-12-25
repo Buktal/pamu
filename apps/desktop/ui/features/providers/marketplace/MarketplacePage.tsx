@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import {
   DeleteProviderInstanceDialog,
   ProviderSetupPanel,
@@ -70,20 +70,6 @@ export function MarketplaceManageView({
       data-testid="marketplace-manage-view"
       className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
-      {viewSwitcher ?? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="marketplace-manage-back"
-          onClick={onBackToStore}
-          className="w-fit"
-        >
-          <ArrowLeft data-icon="inline-start" />
-          {t("marketplace.backToStore")}
-        </Button>
-      )}
-
       <SettingsPageHeader
         title={t("marketplace.manageTitle")}
         description={t("marketplace.manageDescription")}
@@ -110,7 +96,7 @@ export function MarketplaceManageView({
               onClick={() => void recheckAll()}
             >
               {anyProbing ? (
-                <Spinner data-icon="inline-start" />
+                <AppSpinner data-icon="inline-start" />
               ) : (
                 <RefreshCw data-icon="inline-start" />
               )}
@@ -129,6 +115,20 @@ export function MarketplaceManageView({
           </>
         }
       />
+
+      {viewSwitcher ?? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="marketplace-manage-back"
+          onClick={onBackToStore}
+          className="w-fit"
+        >
+          <ArrowLeft data-icon="inline-start" />
+          {t("marketplace.backToStore")}
+        </Button>
+      )}
 
       <ProviderSetupPanel
         addDialogOpen={addInstanceOpen}
@@ -168,18 +168,6 @@ function MarketplaceViewTabs({
       className="w-fit"
     />
   );
-}
-
-// Resolves whether opening a discovery entry navigates to its configured instance or the detail view.
-function resolveConfiguredBuiltinInstanceId(
-  entries: readonly MarketplaceAgentEntry[],
-  configuredInstances: readonly ProviderInstanceConfig[],
-  agentId: string,
-): string | null {
-  const entry = entries.find((item) => item.id === agentId);
-  if (entry?.origin !== "builtin") return null;
-  const instanceIds = resolveConfiguredInstanceIds(entry, configuredInstances);
-  return instanceIds[0] ?? null;
 }
 
 // Builds the create-instance payload for cloning an additional isolated account of an agent.
@@ -322,7 +310,6 @@ export function MarketplacePage({
         onManage: (instanceId) =>
           openMarketplace({ view: "manage", instanceId }),
         onGuide: (target, cliAction) => {
-          selectMarketplaceAgent(target.id);
           handleTriggerCliAction(target, cliAction);
         },
       }),
@@ -331,29 +318,14 @@ export function MarketplacePage({
       handleAddAgentToPamu,
       handleTriggerCliAction,
       openMarketplace,
-      selectMarketplaceAgent,
     ],
   );
 
   const handleOpenDetail = useCallback(
     (agentId: string) => {
-      const configuredId = resolveConfiguredBuiltinInstanceId(
-        catalog.entries,
-        catalog.configuredInstances,
-        agentId,
-      );
-      if (configuredId) {
-        openMarketplace({ view: "manage", instanceId: configuredId });
-        return;
-      }
       selectMarketplaceAgent(agentId);
     },
-    [
-      catalog.configuredInstances,
-      catalog.entries,
-      openMarketplace,
-      selectMarketplaceAgent,
-    ],
+    [selectMarketplaceAgent],
   );
 
   return (

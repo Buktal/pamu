@@ -23,6 +23,7 @@ import { Button } from "@/components/Button";
 import { ShortcutKbd } from "@/components/FormField";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import {
+  matchesSettingsRowSearch,
   SettingsCard,
   SettingsPageHeader,
   SettingsRow,
@@ -33,7 +34,7 @@ import {
   getShortcutSpec,
   isImeComposing,
 } from "@/lib/shortcuts";
-import { useSettingsStore } from "@/state";
+import { useNavigationStore, useSettingsStore } from "@/state";
 
 const ZOOM_IN_SPEC = getShortcutSpec("zoom-in");
 const ZOOM_OUT_SPEC = getShortcutSpec("zoom-out");
@@ -106,34 +107,58 @@ export function FontSizeNumberControl({
           {t("settings.fontSizeResetAction")}
         </Button>
       )}
-      <div className="relative w-24">
-        <Input
-          id={inputId}
-          type="number"
-          inputMode="numeric"
-          min={min}
-          max={max}
-          step={1}
-          aria-label={ariaLabel}
-          data-testid={`${testIdPrefix}-input`}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commitDraft}
-          onKeyDown={(event) => {
-            if (isImeComposing(event.nativeEvent)) return;
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commitDraft();
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              setDraft(String(value));
-            }
-          }}
-          className="h-8 w-full rounded-lg border-input-border bg-input pr-8 text-right font-mono text-base tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-        />
-        <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-base text-subtle-foreground">
-          px
-        </span>
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-lg"
+          aria-label={`-1px ${ariaLabel}`}
+          data-testid={`${testIdPrefix}-decrease`}
+          disabled={value <= min}
+          onClick={() => void onCommit(Math.max(min, value - 1))}
+        >
+          <Minus />
+        </Button>
+        <div className="relative w-20">
+          <Input
+            id={inputId}
+            type="number"
+            inputMode="numeric"
+            min={min}
+            max={max}
+            step={1}
+            aria-label={ariaLabel}
+            data-testid={`${testIdPrefix}-input`}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commitDraft}
+            onKeyDown={(event) => {
+              if (isImeComposing(event.nativeEvent)) return;
+              if (event.key === "Enter") {
+                event.preventDefault();
+                commitDraft();
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                setDraft(String(value));
+              }
+            }}
+            className="h-8 w-full rounded-lg border-input-border bg-input pr-7 text-right font-mono text-base tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          />
+          <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-sm text-subtle-foreground">
+            px
+          </span>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-lg"
+          aria-label={`+1px ${ariaLabel}`}
+          data-testid={`${testIdPrefix}-increase`}
+          disabled={value >= max}
+          onClick={() => void onCommit(Math.min(max, value + 1))}
+        >
+          <Plus />
+        </Button>
       </div>
     </div>
   );
@@ -195,6 +220,7 @@ function UiZoomControl() {
 // Renders Appearance settings as one flat card: theme, UI/code font sizes, and native page zoom.
 export function AppearanceSettingsSection() {
   const { t } = useTranslation();
+  const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const settings = useSettingsStore((state) => state.settings);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const setTheme = useSettingsStore((state) => state.setTheme);
@@ -222,8 +248,8 @@ export function AppearanceSettingsSection() {
       icon: <Moon className="size-3.5" />,
     },
   ];
-  const zoomShortcuts = [ZOOM_OUT_SPEC, ZOOM_IN_SPEC, ZOOM_RESET_SPEC].map(
-    (spec) => formatShortcutKeys(spec, platform).join("+"),
+  const zoomShortcutSpecs = [ZOOM_OUT_SPEC, ZOOM_IN_SPEC, ZOOM_RESET_SPEC].map(
+    (spec) => ({ id: spec.id, keys: formatShortcutKeys(spec, platform) }),
   );
 
   return (
@@ -238,6 +264,15 @@ export function AppearanceSettingsSection() {
           testId="theme-setting-row"
           label={t("settings.themeLabel")}
           controlWidth="auto"
+          highlighted={matchesSettingsRowSearch(settingsSearch, [
+            t("settings.themeLabel"),
+            "theme",
+            "dark",
+            "light",
+            "主题",
+            "深色",
+            "浅色",
+          ])}
           control={
             <SegmentedControl
               value={settings.theme}
@@ -254,6 +289,13 @@ export function AppearanceSettingsSection() {
           label={t("settings.uiFontSizeLabel")}
           description={t("settings.uiFontSizeHint")}
           controlWidth="auto"
+          highlighted={matchesSettingsRowSearch(settingsSearch, [
+            t("settings.uiFontSizeLabel"),
+            "font",
+            "font size",
+            "字号",
+            "字体",
+          ])}
           control={
             <FontSizeNumberControl
               value={settings.uiFontSize}
@@ -267,33 +309,71 @@ export function AppearanceSettingsSection() {
           }
         />
 
-        <SettingsRow
-          testId="code-font-size-setting-row"
-          label={t("settings.codeFontSizeLabel")}
-          description={t("settings.codeFontSizeHint")}
-          controlWidth="auto"
-          control={
-            <FontSizeNumberControl
-              value={settings.codeFontSize}
-              min={MIN_CODE_FONT_SIZE}
-              max={MAX_CODE_FONT_SIZE}
-              defaultValue={DEFAULT_CODE_FONT_SIZE}
-              ariaLabel={t("settings.codeFontSizeLabel")}
-              testIdPrefix="code-font-size"
-              onCommit={setCodeFontSize}
-            />
-          }
-        />
+        <div className="flex flex-col">
+          <SettingsRow
+            testId="code-font-size-setting-row"
+            label={t("settings.codeFontSizeLabel")}
+            description={t("settings.codeFontSizeHint")}
+            controlWidth="auto"
+            highlighted={matchesSettingsRowSearch(settingsSearch, [
+              t("settings.codeFontSizeLabel"),
+              "font",
+              "font size",
+              "code",
+              "字号",
+              "字体",
+              "代码字号",
+            ])}
+            control={
+              <FontSizeNumberControl
+                value={settings.codeFontSize}
+                min={MIN_CODE_FONT_SIZE}
+                max={MAX_CODE_FONT_SIZE}
+                defaultValue={DEFAULT_CODE_FONT_SIZE}
+                ariaLabel={t("settings.codeFontSizeLabel")}
+                testIdPrefix="code-font-size"
+                onCommit={setCodeFontSize}
+              />
+            }
+          />
+          <div className="px-4 pb-3">
+            <section aria-label={t("settings.codePreviewLabel")}>
+              <pre
+                data-testid="code-font-size-preview"
+                className="pamu-code-body overflow-x-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 text-foreground"
+              >
+                {`const greeting = "Hello, Pamu"; // ${settings.codeFontSize}px\nconsole.log(greeting);`}
+              </pre>
+            </section>
+          </div>
+        </div>
 
         <SettingsRow
           testId="ui-zoom-setting-row"
           label={t("settings.uiZoomLabel")}
+          highlighted={matchesSettingsRowSearch(settingsSearch, [
+            t("settings.uiZoomLabel"),
+            "zoom",
+            "scale",
+            "缩放",
+          ])}
           description={
-            <span className="flex flex-wrap items-center gap-1.5">
+            <span className="flex flex-wrap items-center gap-2">
               <span>{t("settings.uiZoomHint")}</span>
-              {zoomShortcuts.map((combo) => (
-                <ShortcutKbd key={combo}>{combo}</ShortcutKbd>
-              ))}
+              <span className="inline-flex flex-wrap items-center gap-2">
+                {zoomShortcutSpecs.map((item) => (
+                  <span
+                    key={item.id}
+                    className="inline-flex items-center gap-0.5"
+                  >
+                    {item.keys.map((keyLabel) => (
+                      <ShortcutKbd key={`${item.id}-${keyLabel}`}>
+                        {keyLabel}
+                      </ShortcutKbd>
+                    ))}
+                  </span>
+                ))}
+              </span>
             </span>
           }
           controlWidth="auto"

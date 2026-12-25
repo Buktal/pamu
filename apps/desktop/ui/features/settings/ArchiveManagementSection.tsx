@@ -9,7 +9,7 @@ import type {
   DeleteThreadOptions,
   Thread,
 } from "@pamu/contracts";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Search, Trash2, X } from "lucide-react";
 import {
   type ComponentProps,
@@ -39,6 +39,7 @@ import {
   AppDropdownMenuItem,
 } from "@/components/Overlays";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   type BatchDeleteTarget,
@@ -50,7 +51,6 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import {
   archivedThreadsFilteredQueryKey,
@@ -181,7 +181,7 @@ function ArchiveFiltersToolbar({
             align="end"
             side="bottom"
             sideOffset={6}
-            className="w-40 rounded-xl p-1.5"
+            className="w-40 rounded-lg p-1"
           >
             <DropdownMenuGroup>
               {SORT_OPTIONS.map((option) => (
@@ -189,7 +189,7 @@ function ArchiveFiltersToolbar({
                   key={option.value}
                   data-testid={`archive-sort-${option.value}`}
                   onClick={() => onSortChange(option.value)}
-                  className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+                  className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5"
                 >
                   <span>{t(option.labelKey)}</span>
                   {option.value === sort && (
@@ -225,13 +225,13 @@ function ArchiveFiltersToolbar({
           align="end"
           side="bottom"
           sideOffset={6}
-          className="w-56 rounded-xl p-1.5"
+          className="w-56 rounded-lg p-1"
         >
           <DropdownMenuGroup>
             <AppDropdownMenuItem
               data-testid="archive-workspace-all"
               onClick={() => onWorkspaceFilterChange("all")}
-              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+              className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5"
             >
               <span>{t("archive.allWorkspaces")}</span>
               {effectiveWorkspaceFilter === "all" && (
@@ -243,7 +243,7 @@ function ArchiveFiltersToolbar({
                 key={option.id}
                 data-testid={`archive-workspace-option-${option.id}`}
                 onClick={() => onWorkspaceFilterChange(option.id)}
-                className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+                className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5"
               >
                 <span className="min-w-0 truncate">{option.name}</span>
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -301,7 +301,7 @@ function ArchiveResults({
         role="status"
         className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
       >
-        <Spinner className="size-4" />
+        <AppSpinner className="size-4" />
         <span>{t("archive.loading")}</span>
       </div>
     );
@@ -344,6 +344,7 @@ export function ArchiveManagementSection({
   const { archivedThreads: allArchivedThreads } = useArchivedThreadsQuery();
 
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [sort, setSort] = useState<ArchivedThreadSort>("updatedAt");
   const [workspaceFilter, setWorkspaceFilter] = useState<string>("all");
   const [busyRestoringGroup, setBusyRestoringGroup] = useState(false);
@@ -353,7 +354,12 @@ export function ArchiveManagementSection({
   const [pendingBatchDelete, setPendingBatchDelete] =
     useState<BatchDeleteTarget | null>(null);
 
-  const normalizedQuery = query.trim();
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQuery(query), 200);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const normalizedQuery = debouncedQuery.trim();
   const workspaceOptions = useMemo(
     () => buildArchiveWorkspaceOptions(workspaces, allArchivedThreads),
     [allArchivedThreads, workspaces],
@@ -387,6 +393,7 @@ export function ArchiveManagementSection({
       }),
     enabled: isFiltered,
     staleTime: 10_000,
+    placeholderData: keepPreviousData,
   });
 
   const filteredThreads = isFiltered

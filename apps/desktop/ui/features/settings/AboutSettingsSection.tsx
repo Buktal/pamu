@@ -24,11 +24,15 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost, openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import {
+  matchesSettingsRowSearch,
+  SettingsCard,
+  SettingsPageHeader,
+} from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Spinner } from "@/components/ui/spinner";
 import { VersionCopyButton } from "@/components/VersionCopyButton";
 import {
   type AboutUpdateStatusSummaryModel,
@@ -39,7 +43,12 @@ import {
   UpdaterErrorBanner,
   useUpdaterStore,
 } from "@/features/settings/updater";
-import { appToast, openBugReport, useSettingsStore } from "@/state";
+import {
+  appToast,
+  openBugReport,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 
 export interface AboutSettingsSectionViewProps {
   hostInfo: HostInfo;
@@ -47,6 +56,7 @@ export interface AboutSettingsSectionViewProps {
   updateState: DesktopUpdateState;
   actionPending: boolean;
   desktopHost: boolean;
+  searchQuery?: string;
   diagnosticActionsSlot?: ReactNode;
   onToggleAutoCheckUpdates: (enabled: boolean) => void;
   onCheckForUpdates: () => void;
@@ -109,7 +119,7 @@ function AboutUpdateStatusSummary({
     return (
       <div className="flex flex-wrap items-center gap-2">
         <span className="inline-flex items-center gap-1.5 text-sm text-info-surface-foreground">
-          <Spinner className="size-3.5" />
+          <AppSpinner className="size-3.5" />
           <span className="tabular-nums">
             {summary.progressDetail
               ? t("updater.statusDownloadingProgress", {
@@ -153,7 +163,7 @@ function AboutUpdateStatusSummary({
   if (summary.kind === "checking") {
     return (
       <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-        <Spinner className="size-3.5" />
+        <AppSpinner className="size-3.5" />
         <span>{t(summary.labelKey)}</span>
       </span>
     );
@@ -176,7 +186,7 @@ function AboutUpdateStatusSummary({
   if (summary.kind === "settling") {
     return (
       <span className="inline-flex items-center gap-1.5 text-sm text-info-surface-foreground">
-        <Spinner className="size-3.5" />
+        <AppSpinner className="size-3.5" />
         <span>{t(summary.labelKey)}</span>
       </span>
     );
@@ -244,7 +254,7 @@ function AboutCheckUpdatesButton({
       onClick={onCheckForUpdates}
     >
       {viewModel.isChecking ? (
-        <Spinner data-icon="inline-start" />
+        <AppSpinner data-icon="inline-start" />
       ) : (
         <RefreshCw data-icon="inline-start" />
       )}
@@ -283,6 +293,13 @@ function AboutVersionAndUpdateRow({
     desktopHost,
   });
 
+  const showPackagingBadge =
+    !updateState.inAppUpdateSupported ||
+    updateState.status === "error" ||
+    (updateState.packagingKind !== "nsis" &&
+      updateState.packagingKind !== "dmg" &&
+      updateState.packagingKind !== "dev");
+
   return (
     <div className="flex flex-col gap-3 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -295,9 +312,11 @@ function AboutVersionAndUpdateRow({
               version={viewModel.displayVersion}
               testId="about-settings-copy-version-button"
             />
-            <StatusBadge tone="neutral" className="font-normal">
-              {packagingLabel}
-            </StatusBadge>
+            {showPackagingBadge && (
+              <StatusBadge tone="neutral" className="font-normal">
+                {packagingLabel}
+              </StatusBadge>
+            )}
           </div>
           <AboutUpdateStatusSummary
             summary={viewModel.statusSummary}
@@ -341,23 +360,26 @@ function AboutRow({
   label,
   summary,
   summaryClassName,
+  highlighted = false,
   children,
 }: {
   label: string;
   summary: ReactNode;
   summaryClassName?: string;
+  highlighted?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
+    <div
+      data-highlighted={highlighted ? "true" : undefined}
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-4 px-4 py-3 transition-colors",
+        highlighted && "bg-selected",
+      )}
+    >
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-base font-medium text-foreground">{label}</span>
-        <span
-          className={cn(
-            "truncate text-sm text-muted-foreground",
-            summaryClassName,
-          )}
-        >
+        <span className={cn("text-sm text-muted-foreground", summaryClassName)}>
           {summary}
         </span>
       </div>
@@ -370,6 +392,7 @@ function AboutRow({
 function AboutLinksAndPreferencesRows({
   hostInfo,
   autoCheckUpdates,
+  searchQuery = "",
   onOpenExternalUrl,
   onReportBug,
   onToggleAutoCheckUpdates,
@@ -378,6 +401,7 @@ function AboutLinksAndPreferencesRows({
   AboutSettingsSectionViewProps,
   | "hostInfo"
   | "autoCheckUpdates"
+  | "searchQuery"
   | "onOpenExternalUrl"
   | "onReportBug"
   | "onToggleAutoCheckUpdates"
@@ -390,6 +414,13 @@ function AboutLinksAndPreferencesRows({
       <AboutRow
         label={t("settings.releaseNotesLabel")}
         summary={t("settings.releaseNotesSummary")}
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("settings.releaseNotesLabel"),
+          "release",
+          "changelog",
+          "更新日志",
+          "发行说明",
+        ])}
       >
         <Button
           type="button"
@@ -406,6 +437,13 @@ function AboutLinksAndPreferencesRows({
       <AboutRow
         label={t("settings.feedbackLabel")}
         summary={t("settings.feedbackSummary")}
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("settings.feedbackLabel"),
+          "bug",
+          "feedback",
+          "反馈",
+          "问题",
+        ])}
       >
         <Button
           type="button"
@@ -423,6 +461,13 @@ function AboutLinksAndPreferencesRows({
       <AboutRow
         label={t("settings.autoCheckUpdatesLabel")}
         summary={t("settings.autoCheckUpdatesHint")}
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("settings.autoCheckUpdatesLabel"),
+          "update",
+          "updates",
+          "更新",
+          "自动检查",
+        ])}
       >
         <ToggleSwitch
           testId="about-auto-check-updates-switch"
@@ -439,7 +484,15 @@ function AboutLinksAndPreferencesRows({
             {hostInfo.logDir ?? t("settings.logDirUnavailable")}
           </span>
         }
-        summaryClassName="font-mono"
+        summaryClassName="truncate font-mono"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("settings.logDirLabel"),
+          "log",
+          "logs",
+          "diagnostic",
+          "日志",
+          "诊断",
+        ])}
       >
         <Button
           type="button"
@@ -484,6 +537,7 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
         <AboutLinksAndPreferencesRows
           hostInfo={props.hostInfo}
           autoCheckUpdates={props.autoCheckUpdates}
+          searchQuery={props.searchQuery}
           onOpenExternalUrl={props.onOpenExternalUrl}
           onReportBug={props.onReportBug}
           onToggleAutoCheckUpdates={props.onToggleAutoCheckUpdates}
@@ -500,6 +554,7 @@ export function AboutSettingsSection({
 }: {
   diagnosticActionsSlot?: ReactNode;
 }) {
+  const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const hostInfo = useSettingsStore((state) => state.hostInfo);
   const autoCheckUpdates = useSettingsStore(
     (state) => state.settings.autoCheckUpdates,
@@ -520,6 +575,7 @@ export function AboutSettingsSection({
       updateState={updateState}
       actionPending={actionPending}
       desktopHost={isDesktopHost()}
+      searchQuery={settingsSearch}
       diagnosticActionsSlot={diagnosticActionsSlot}
       onToggleAutoCheckUpdates={(enabled) => void setAutoCheckUpdates(enabled)}
       onCheckForUpdates={() => void checkForUpdates()}

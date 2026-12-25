@@ -20,8 +20,8 @@ import {
   prepareAcpTerminalAuth,
 } from "@/agent/marketplace";
 import { Button } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
 import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 import { ProviderCommandLine } from "./ProviderCommandLine";
@@ -137,7 +137,7 @@ function AcpEnvVarInput({
           setValue("");
         }}
       >
-        {busy && <Spinner data-icon="inline-start" />}
+        {busy && <AppSpinner data-icon="inline-start" />}
         {t("marketplace.acpAuthEnvVarSaveAction")}
       </Button>
     </div>
@@ -257,7 +257,7 @@ function AcpAuthMethodRow({
             onClick={() => void handleAgentAuth()}
           >
             {busy ? (
-              <Spinner data-icon="inline-start" />
+              <AppSpinner data-icon="inline-start" />
             ) : (
               <LogIn data-icon="inline-start" />
             )}
@@ -275,7 +275,7 @@ function AcpAuthMethodRow({
               onClick={() => void handleTerminalAuth()}
             >
               {busy ? (
-                <Spinner data-icon="inline-start" />
+                <AppSpinner data-icon="inline-start" />
               ) : (
                 <Terminal data-icon="inline-start" />
               )}

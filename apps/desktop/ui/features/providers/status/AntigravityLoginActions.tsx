@@ -10,7 +10,7 @@ import { ExternalLink, LogIn, LogOut, RefreshCw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import { appToast } from "@/state";
 import { ProviderCommandLine } from "./ProviderCommandLine";
 import type { AntigravityLoginPhase } from "./useAntigravityAuth";
@@ -86,7 +86,7 @@ export function AntigravityLoginButtons({
         onClick={controller.refreshModels}
       >
         {controller.isRefreshingModels ? (
-          <Spinner data-icon="inline-start" />
+          <AppSpinner data-icon="inline-start" />
         ) : (
           <RefreshCw data-icon="inline-start" />
         )}
@@ -114,7 +114,7 @@ export function AntigravityLoginButtons({
             onClick={controller.logout}
           >
             {controller.isLoggingOut ? (
-              <Spinner data-icon="inline-start" />
+              <AppSpinner data-icon="inline-start" />
             ) : (
               <LogOut data-icon="inline-start" />
             )}

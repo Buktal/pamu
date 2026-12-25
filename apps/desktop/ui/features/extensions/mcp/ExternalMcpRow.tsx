@@ -27,6 +27,11 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { McpFailureDiagnosticPopover } from "./McpFailureDiagnosticPopover";
@@ -54,7 +59,7 @@ export function McpToolsListPanel({ serverId, tools }: McpToolsListPanelProps) {
           {t("extensions.mcp.toolsListEmpty")}
         </p>
       ) : (
-        <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1">
+        <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
           {tools.map((tool) => (
             <li
               key={tool.name}
@@ -211,45 +216,73 @@ function ExternalMcpRowActions({
       )}
 
       {isUserPamu && onEdit && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          disabled={disabledActions}
-          aria-label={t("extensions.mcp.editServer")}
-          data-testid={`mcp-edit-btn-${server.id}`}
-          onClick={() => onEdit(server)}
-        >
-          <Pencil className="size-3.5 text-muted-foreground" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={disabledActions}
+                aria-label={t("extensions.mcp.editServer")}
+                data-testid={`mcp-edit-btn-${server.id}`}
+                onClick={() => onEdit(server)}
+              />
+            }
+          >
+            <Pencil className="size-3.5 text-muted-foreground" />
+          </TooltipTrigger>
+          <AppTooltipContent>
+            {t("extensions.mcp.editServer")}
+          </AppTooltipContent>
+        </Tooltip>
       )}
 
       {isUserPamu && onClone && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          disabled={disabledActions}
-          aria-label={t("extensions.mcp.cloneServer")}
-          data-testid={`mcp-clone-btn-${server.id}`}
-          onClick={() => onClone(server)}
-        >
-          <Copy className="size-3.5 text-muted-foreground" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={disabledActions}
+                aria-label={t("extensions.mcp.cloneServer")}
+                data-testid={`mcp-clone-btn-${server.id}`}
+                onClick={() => onClone(server)}
+              />
+            }
+          >
+            <Copy className="size-3.5 text-muted-foreground" />
+          </TooltipTrigger>
+          <AppTooltipContent>
+            {t("extensions.mcp.cloneServer")}
+          </AppTooltipContent>
+        </Tooltip>
       )}
 
       {isUserPamu && onDelete && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          disabled={disabledActions}
-          aria-label={t("extensions.mcp.deleteServer")}
-          data-testid={`mcp-delete-btn-${server.id}`}
-          onClick={() => onDelete(server)}
-        >
-          <Trash2 className="size-3.5 text-muted-foreground" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={disabledActions}
+                aria-label={t("extensions.mcp.deleteServer")}
+                data-testid={`mcp-delete-btn-${server.id}`}
+                onClick={() => onDelete(server)}
+                className="text-muted-foreground hover:text-destructive-surface-foreground"
+              />
+            }
+          >
+            <Trash2 className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent>
+            {t("extensions.mcp.deleteServer")}
+          </AppTooltipContent>
+        </Tooltip>
       )}
 
       {canToggle && onToggleEnabled && (

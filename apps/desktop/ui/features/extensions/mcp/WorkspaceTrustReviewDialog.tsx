@@ -18,20 +18,25 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog } from "@/components/ui/dialog";
+import { localizeBackendNotice } from "@/i18n";
 
 export interface WorkspaceTrustReviewDialogBodyProps {
   servers: readonly McpServerState[];
   isManagedWorktree: boolean;
   nativeConfigNotices: readonly WorkspaceNativeConfigNotice[];
   submitting?: boolean;
+  omitHeader?: boolean;
+  omitFooter?: boolean;
   onApproveServer: (server: McpServerState) => void;
   onApproveAll: (servers: readonly McpServerState[]) => void;
   onRevokeServer: (server: McpServerState) => void;
@@ -50,6 +55,8 @@ export function WorkspaceTrustReviewDialogBody({
   isManagedWorktree,
   nativeConfigNotices,
   submitting = false,
+  omitHeader = false,
+  omitFooter = false,
   onApproveServer,
   onApproveAll,
   onRevokeServer,
@@ -73,19 +80,23 @@ export function WorkspaceTrustReviewDialogBody({
       data-testid="workspace-trust-review-body"
       className="flex flex-col gap-4"
     >
-      <div className="flex items-start gap-3">
-        <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-warning-surface text-warning-surface-foreground">
-          <ShieldAlert className="size-4.5" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <AppDialogTitle>
-            {t("extensions.mcp.reviewDialog.title")}
-          </AppDialogTitle>
-          <AppDialogDescription>
-            {t("extensions.mcp.reviewDialog.description")}
-          </AppDialogDescription>
-        </div>
-      </div>
+      {!omitHeader && (
+        <AppDialogHeader>
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-warning-surface text-warning-surface-foreground">
+              <ShieldAlert className="size-4.5" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <AppDialogTitle>
+                {t("extensions.mcp.reviewDialog.title")}
+              </AppDialogTitle>
+              <AppDialogDescription>
+                {t("extensions.mcp.reviewDialog.description")}
+              </AppDialogDescription>
+            </div>
+          </div>
+        </AppDialogHeader>
+      )}
 
       {isManagedWorktree && (
         <StatusAlert
@@ -117,7 +128,8 @@ export function WorkspaceTrustReviewDialogBody({
                     <span className="font-mono font-medium">
                       {notice.relativePath}
                     </span>{" "}
-                    ({notice.provider}): {notice.summary}
+                    ({notice.provider}):{" "}
+                    {localizeBackendNotice(notice.summary, t)}
                   </li>
                 ))}
               </ul>
@@ -127,7 +139,7 @@ export function WorkspaceTrustReviewDialogBody({
         />
       )}
 
-      <div className="flex max-h-80 flex-col gap-3 overflow-y-auto pr-0.5">
+      <div className="flex max-h-80 flex-col gap-3 overflow-y-auto pr-0.5 [scrollbar-gutter:stable]">
         {servers.map((server) => {
           const isStale = server.trustStatus === "stale_digest";
           const isTrusted = server.trustStatus === "trusted";
@@ -156,7 +168,7 @@ export function WorkspaceTrustReviewDialogBody({
                   {isTrusted && (
                     <StatusBadge tone="success" className="gap-1">
                       <ShieldCheck className="size-3" />
-                      {t("extensions.mcp.statusLabel.connected")}
+                      {t("extensions.mcp.reviewDialog.approvedBadge")}
                     </StatusBadge>
                   )}
                 </div>
@@ -221,7 +233,7 @@ export function WorkspaceTrustReviewDialogBody({
                   </span>
                   <pre
                     data-testid={`trust-review-json-${server.id}`}
-                    className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-panel p-2.5 font-mono text-xs text-foreground"
+                    className="max-h-40 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-border-subtle bg-surface p-2.5 font-mono text-xs text-foreground"
                   >
                     {server.redactedDeclarationJson}
                   </pre>
@@ -232,47 +244,49 @@ export function WorkspaceTrustReviewDialogBody({
         })}
       </div>
 
-      <AppDialogFooter className="flex-wrap items-center gap-2 sm:justify-between">
-        <div>
-          {trustedCount > 0 && (
+      {!omitFooter && (
+        <AppDialogFooter className="flex-wrap items-center gap-2 sm:justify-between">
+          <div>
+            {trustedCount > 0 && (
+              <Button
+                type="button"
+                variant="destructive-outline"
+                size="default"
+                disabled={submitting}
+                data-testid="trust-review-revoke-all"
+                onClick={onRevokeAll}
+              >
+                {t("extensions.mcp.reviewDialog.revokeAll")}
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
             <Button
               type="button"
-              variant="destructive-outline"
-              size="sm"
+              variant="outline"
+              size="default"
               disabled={submitting}
-              data-testid="trust-review-revoke-all"
-              onClick={onRevokeAll}
+              onClick={onClose}
             >
-              {t("extensions.mcp.reviewDialog.revokeAll")}
+              {t("extensions.mcp.reviewDialog.close")}
             </Button>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={submitting}
-            onClick={onClose}
-          >
-            {t("extensions.mcp.reviewDialog.close")}
-          </Button>
-          {approvable.length > 0 && (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              disabled={submitting}
-              data-testid="trust-review-approve-all"
-              onClick={() => onApproveAll(approvable)}
-            >
-              {t("extensions.mcp.reviewDialog.approveAll", {
-                count: approvable.length,
-              })}
-            </Button>
-          )}
-        </div>
-      </AppDialogFooter>
+            {approvable.length > 0 && (
+              <Button
+                type="button"
+                variant="default"
+                size="default"
+                disabled={submitting}
+                data-testid="trust-review-approve-all"
+                onClick={() => onApproveAll(approvable)}
+              >
+                {t("extensions.mcp.reviewDialog.approveAll", {
+                  count: approvable.length,
+                })}
+              </Button>
+            )}
+          </div>
+        </AppDialogFooter>
+      )}
     </div>
   );
 }
@@ -283,6 +297,18 @@ export function WorkspaceTrustReviewDialog({
   onClose,
   ...bodyProps
 }: WorkspaceTrustReviewDialogProps) {
+  const { t } = useTranslation();
+  const approvable = bodyProps.servers.filter(
+    (srv) =>
+      srv.declarationDigest &&
+      (srv.trustStatus === "untrusted" ||
+        srv.trustStatus === "stale_digest" ||
+        srv.trustStatus === "revoked"),
+  );
+  const trustedCount = bodyProps.servers.filter(
+    (srv) => srv.trustStatus === "trusted",
+  ).length;
+
   return (
     <Dialog
       open={open}
@@ -292,9 +318,72 @@ export function WorkspaceTrustReviewDialog({
     >
       <AppDialogContent
         showCloseButton={!bodyProps.submitting}
-        className="sm:max-w-2xl"
+        className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-2xl"
       >
-        <WorkspaceTrustReviewDialogBody {...bodyProps} onClose={onClose} />
+        <AppDialogHeader>
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-warning-surface text-warning-surface-foreground">
+              <ShieldAlert className="size-4.5" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <AppDialogTitle>
+                {t("extensions.mcp.reviewDialog.title")}
+              </AppDialogTitle>
+              <AppDialogDescription>
+                {t("extensions.mcp.reviewDialog.description")}
+              </AppDialogDescription>
+            </div>
+          </div>
+        </AppDialogHeader>
+        <AppDialogBody>
+          <WorkspaceTrustReviewDialogBody
+            {...bodyProps}
+            omitHeader
+            omitFooter
+            onClose={onClose}
+          />
+        </AppDialogBody>
+        <AppDialogFooter className="shrink-0 flex-wrap items-center gap-2 sm:justify-between">
+          <div>
+            {trustedCount > 0 && (
+              <Button
+                type="button"
+                variant="destructive-outline"
+                size="default"
+                disabled={bodyProps.submitting}
+                data-testid="trust-review-revoke-all"
+                onClick={bodyProps.onRevokeAll}
+              >
+                {t("extensions.mcp.reviewDialog.revokeAll")}
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="default"
+              disabled={bodyProps.submitting}
+              onClick={onClose}
+            >
+              {t("extensions.mcp.reviewDialog.close")}
+            </Button>
+            {approvable.length > 0 && (
+              <Button
+                type="button"
+                variant="default"
+                size="default"
+                disabled={bodyProps.submitting}
+                data-testid="trust-review-approve-all"
+                onClick={() => bodyProps.onApproveAll(approvable)}
+              >
+                {t("extensions.mcp.reviewDialog.approveAll", {
+                  count: approvable.length,
+                })}
+              </Button>
+            )}
+          </div>
+        </AppDialogFooter>
       </AppDialogContent>
     </Dialog>
   );

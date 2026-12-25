@@ -71,7 +71,7 @@ export function SettingsView({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8">
-      <SettingsPageContainer>
+      <SettingsPageContainer className="gap-6">
         {section === "general" && <GeneralSettingsSection />}
 
         {section === "appearance" && <AppearanceSettingsSection />}

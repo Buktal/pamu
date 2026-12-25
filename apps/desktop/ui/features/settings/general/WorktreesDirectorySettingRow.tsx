@@ -7,7 +7,8 @@
 import { MAX_WORKTREE_DIRECTORY_CHARS } from "@pamu/contracts";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { useSettingsStore } from "@/state";
+import { matchesSettingsRowSearch } from "@/components/SettingsLayout";
+import { useNavigationStore, useSettingsStore } from "@/state";
 import { PathSettingField } from "./PathSettingField";
 import {
   createWorktreesDirectorySettingController,
@@ -16,6 +17,7 @@ import {
 
 export interface WorktreesDirectorySettingRowViewProps {
   state: WorktreesDirectorySettingState;
+  highlighted?: boolean;
   onDraftChange: (value: string) => void;
   onSave: () => Promise<boolean>;
   onBrowse: () => Promise<boolean>;
@@ -25,6 +27,7 @@ export interface WorktreesDirectorySettingRowViewProps {
 // Pure presentational row for the worktree copy folder inside Settings -> General (exported for SSR tests).
 export function WorktreesDirectorySettingRowView({
   state,
+  highlighted = false,
   onDraftChange,
   onSave,
   onBrowse,
@@ -67,6 +70,7 @@ export function WorktreesDirectorySettingRowView({
           ? t("settings.general.worktreesDirectory.savedNotice")
           : null
       }
+      highlighted={highlighted}
       onChange={onDraftChange}
       onSave={() => void onSave()}
       onReset={() => void onResetToDefault()}
@@ -77,6 +81,8 @@ export function WorktreesDirectorySettingRowView({
 
 // Stateful Settings -> General row bound to useSettingsStore and the desktop ShellTransport facade.
 export function WorktreesDirectorySettingRow() {
+  const { t } = useTranslation();
+  const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const savedDirectory = useSettingsStore(
     (state) => state.settings.worktreesDirectory,
   );
@@ -103,6 +109,15 @@ export function WorktreesDirectorySettingRow() {
   return (
     <WorktreesDirectorySettingRowView
       state={state}
+      highlighted={matchesSettingsRowSearch(settingsSearch, [
+        t("settings.general.worktreesDirectory.label"),
+        "worktree",
+        "worktrees",
+        "git",
+        "工作副本",
+        "受管",
+        "目录",
+      ])}
       onDraftChange={controller.setDraft}
       onSave={controller.save}
       onBrowse={controller.browse}

@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { ExtensionsToolbar } from "@/features/extensions/ExtensionsToolbar";
+import { localizeBackendNotice } from "@/i18n";
 import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 import { ExternalMcpRow } from "./ExternalMcpRow";
 import { groupMcpServers } from "./mcpHelpers";
@@ -176,7 +177,8 @@ function ExternalMcpStatusBanners({
                     <span className="font-mono font-medium">
                       {notice.relativePath}
                     </span>{" "}
-                    ({notice.provider}): {notice.summary}
+                    ({notice.provider}):{" "}
+                    {localizeBackendNotice(notice.summary, t)}
                   </li>
                 ))}
               </ul>
@@ -291,7 +293,7 @@ export function ExternalMcpSectionBody({
   });
 
   return (
-    <div data-testid="external-mcp-section" className="flex flex-col gap-5">
+    <div data-testid="external-mcp-section" className="flex flex-col gap-6">
       <SettingsPageHeader
         title={t("extensions.mcp.title")}
         description={t("extensions.mcp.description")}
@@ -343,7 +345,11 @@ export function ExternalMcpSectionBody({
       (!selectedWorkspaceId || grouped.workspaceDeclaration.length === 0) ? (
         <EmptyState
           data-testid="mcp-all-empty-state"
-          title={t("extensions.mcp.sectionUserEmpty")}
+          title={
+            searchQuery.trim().length > 0
+              ? t("extensions.noMatchingResults")
+              : t("extensions.mcp.sectionUserEmpty")
+          }
         />
       ) : (
         <>

@@ -5,7 +5,7 @@
 
 import { cn } from "cn";
 import type { ReactNode } from "react";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 
 export interface ProviderOverviewRowProps {
   label: ReactNode;
@@ -14,7 +14,7 @@ export interface ProviderOverviewRowProps {
   children: ReactNode;
 }
 
-// Renders one aligned `label | content | action` summary row.
+// Renders one aligned `label | content | action` summary row that wraps gracefully on narrow panes.
 export function ProviderOverviewRow({
   label,
   testId,
@@ -24,13 +24,19 @@ export function ProviderOverviewRow({
   return (
     <div
       data-testid={testId}
-      className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-start gap-3 px-4 py-3"
+      className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3 @lg:grid @lg:grid-cols-[4.5rem_minmax(0,1fr)_auto]"
     >
-      <span className="flex min-h-6 items-center text-sm text-muted-foreground">
+      <span className="flex min-h-6 shrink-0 items-center text-sm text-muted-foreground">
         {label}
       </span>
-      <div className="flex min-w-0 flex-col gap-2">{children}</div>
-      <div className="flex min-h-6 shrink-0 items-center gap-1.5">{action}</div>
+      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-2">
+        {children}
+      </div>
+      {action ? (
+        <div className="flex min-h-6 shrink-0 flex-wrap items-center gap-1.5">
+          {action}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -55,7 +61,7 @@ export function ProviderStateText({
       className="flex min-h-6 min-w-0 items-center gap-2 text-base text-foreground"
     >
       {spinning ? (
-        <Spinner className="size-3 shrink-0" />
+        <AppSpinner className="size-3 shrink-0" />
       ) : (
         <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
       )}

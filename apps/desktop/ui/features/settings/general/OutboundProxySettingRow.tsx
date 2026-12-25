@@ -5,6 +5,7 @@
  */
 
 import type { OutboundProxyMode } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertTriangle, Check } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,9 +17,11 @@ import {
   FormFieldLabel,
 } from "@/components/FormField";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { matchesSettingsRowSearch } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
-import { useSettingsStore } from "@/state";
+import { isImeComposing } from "@/lib/shortcuts";
+import { useNavigationStore, useSettingsStore } from "@/state";
 
 const ALLOWED_PROXY_SCHEMES = ["http:", "https:", "socks5:", "socks5h:"];
 
@@ -73,6 +76,7 @@ export function buildOutboundProxySavePayload(params: {
 // Settings row allowing immediate outbound proxy policy selection and custom proxy URL persistence.
 export function OutboundProxySettingRow() {
   const { t } = useTranslation();
+  const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const proxy = useSettingsStore((state) => state.settings.outboundProxy);
   const setOutboundProxy = useSettingsStore((state) => state.setOutboundProxy);
 
@@ -161,15 +165,29 @@ export function OutboundProxySettingRow() {
     },
   ];
 
+  const highlighted = matchesSettingsRowSearch(settingsSearch, [
+    t("settings.general.outboundProxy.label"),
+    "proxy",
+    "network",
+    "http",
+    "socks5",
+    "代理",
+    "网络",
+  ]);
+
   return (
     <FormField
       orientation="vertical"
       data-testid="outbound-proxy-setting-row"
-      className="gap-2.5 px-4 py-3"
+      data-highlighted={highlighted ? "true" : undefined}
+      className={cn(
+        "gap-2.5 px-4 py-3 transition-colors",
+        highlighted && "bg-selected",
+      )}
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
         <FieldContent>
-          <FormFieldLabel htmlFor={urlInputId}>
+          <FormFieldLabel htmlFor={mode === "custom" ? urlInputId : undefined}>
             {t("settings.general.outboundProxy.label")}
           </FormFieldLabel>
           <FormFieldDescription>
@@ -204,6 +222,13 @@ export function OutboundProxySettingRow() {
                   setError(null);
                   setSavedNotice(false);
                 }}
+                onKeyDown={(event) => {
+                  if (isImeComposing(event.nativeEvent)) return;
+                  if (event.key === "Enter" && isDirty && !saving) {
+                    event.preventDefault();
+                    void handleSaveCustom();
+                  }
+                }}
                 placeholder={t("settings.general.outboundProxy.urlPlaceholder")}
                 className="h-8 bg-input font-mono text-sm"
               />
@@ -224,6 +249,13 @@ export function OutboundProxySettingRow() {
                   setNoProxy(event.target.value);
                   setSavedNotice(false);
                 }}
+                onKeyDown={(event) => {
+                  if (isImeComposing(event.nativeEvent)) return;
+                  if (event.key === "Enter" && isDirty && !saving) {
+                    event.preventDefault();
+                    void handleSaveCustom();
+                  }
+                }}
                 placeholder={t(
                   "settings.general.outboundProxy.noProxyPlaceholder",
                 )}
@@ -232,16 +264,18 @@ export function OutboundProxySettingRow() {
             </div>
           </div>
 
-          <Button
-            type="button"
-            variant={isDirty ? "default" : "outline"}
-            size="lg"
-            data-testid="outbound-proxy-save-button"
-            disabled={saving || !isDirty}
-            onClick={() => void handleSaveCustom()}
-          >
-            {t("settings.general.outboundProxy.saveAction")}
-          </Button>
+          {isDirty && (
+            <Button
+              type="button"
+              variant="default"
+              size="default"
+              data-testid="outbound-proxy-save-button"
+              disabled={saving}
+              onClick={() => void handleSaveCustom()}
+            >
+              {t("settings.general.outboundProxy.saveAction")}
+            </Button>
+          )}
         </div>
       )}
 

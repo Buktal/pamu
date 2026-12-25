@@ -4,8 +4,5 @@
 
 export { RuntimeStatusBody } from "./RuntimeStatusBody";
 
-export {
-  shouldShowUsageTabLoading,
-  UsageStatsSection,
-} from "./UsageStatsSection";
+export { shouldShowUsageTabLoading } from "./UsageStatsSection";
 export { UsageTrendChartSlot } from "./UsageTrendChartSlot";

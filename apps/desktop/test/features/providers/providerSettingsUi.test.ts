@@ -935,8 +935,9 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
     );
     expect(formHtml).not.toContain("provider-advanced-config-toggle");
     expect(formHtml).not.toContain('data-slot="collapsible"');
-    expect(formHtml).toContain('data-testid="provider-path-input"');
-    expect(formHtml).toContain('data-testid="provider-home-path-input"');
+    expect(formHtml).not.toContain('data-testid="provider-path-input"');
+    expect(formHtml).toContain('data-testid="provider-custom-path-button"');
+    expect(formHtml).not.toContain('data-testid="provider-home-path-input"');
     expect(formHtml).not.toContain("(ANTHROPIC_API_KEY)");
     expect(formHtml).not.toContain("(CLAUDE_CONFIG_DIR)");
     const envEditorSlice =

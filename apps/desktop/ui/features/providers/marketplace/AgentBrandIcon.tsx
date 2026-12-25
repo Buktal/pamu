@@ -5,7 +5,6 @@
 import type { MarketplaceOrigin, ProviderKind } from "@pamu/contracts";
 import { cn } from "cn";
 import { useState } from "react";
-import { resolveAccentDotClass } from "@/features/providers";
 import {
   buildAgentMonogram,
   isAllowedMarketplaceIconUrl,
@@ -16,7 +15,7 @@ export interface AgentBrandIconProps {
   iconUrl: string | null | undefined;
   origin: MarketplaceOrigin;
   providerKind: ProviderKind;
-  size?: "md" | "lg";
+  size?: "sm" | "md" | "lg";
   className?: string;
 }
 
@@ -61,7 +60,7 @@ function resolveMonogramTint(
   return MONOGRAM_TINTS[hash % MONOGRAM_TINTS.length] ?? MONOGRAM_TINTS[0];
 }
 
-// Displays an allowlisted official CDN icon or falls back to a calm semantic monogram tile.
+// Displays an allowlisted official CDN icon (with dark-mode contrast backing) or a semantic monogram tile.
 export function AgentBrandIcon({
   name,
   iconUrl,
@@ -79,15 +78,21 @@ export function AgentBrandIcon({
       : buildAgentMonogram(name);
   const tintClass = resolveMonogramTint(name, origin, providerKind);
 
-  const boxClass = size === "lg" ? "size-12 rounded-xl" : "size-10 rounded-xl";
-  const imgClass = size === "lg" ? "size-7" : "size-6";
+  const boxClass =
+    size === "lg"
+      ? "size-12 rounded-xl"
+      : size === "sm"
+        ? "size-8 rounded-lg"
+        : "size-10 rounded-xl";
+  const imgClass =
+    size === "lg" ? "size-7" : size === "sm" ? "size-5" : "size-6";
 
   if (showImage && validIconUrl) {
     return (
       <div
         data-testid="marketplace-agent-icon-image"
         className={cn(
-          "relative flex shrink-0 items-center justify-center overflow-hidden border border-border-subtle bg-surface",
+          "relative flex shrink-0 items-center justify-center overflow-hidden border border-border-subtle bg-surface dark:bg-foreground/90",
           boxClass,
           className,
         )}
@@ -111,20 +116,12 @@ export function AgentBrandIcon({
       className={cn(
         "relative flex shrink-0 items-center justify-center border border-border-subtle font-semibold tracking-tight select-none",
         tintClass,
-        size === "lg" ? "text-base" : "text-sm",
+        size === "lg" ? "text-base" : size === "sm" ? "text-xs" : "text-sm",
         boxClass,
         className,
       )}
     >
       <span>{monogram}</span>
-      {origin === "builtin" && (
-        <span
-          className={cn(
-            "absolute right-1 bottom-1 size-2 rounded-full ring-2 ring-panel",
-            resolveAccentDotClass(null, providerKind),
-          )}
-        />
-      )}
     </div>
   );
 }

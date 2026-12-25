@@ -12,14 +12,24 @@ import type {
   NativeMcpKeyValueEntry,
   NativeMcpSecretFill,
 } from "@pamu/contracts";
-import { AlertTriangle, Download, KeyRound, ShieldAlert } from "lucide-react";
+import {
+  AlertTriangle,
+  Download,
+  Eye,
+  EyeOff,
+  KeyRound,
+  ShieldAlert,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppCheckbox, FormFieldLabel } from "@/components/FormField";
 import {
+  AppDialogBody,
   AppDialogContent,
+  AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
@@ -39,6 +49,8 @@ export interface NativeMcpImportDialogBodyProps {
   existingUserServers: readonly Pick<ExternalMcpServerConfig, "id" | "name">[];
   workspaceServers: readonly Pick<McpServerState, "name">[];
   submitting?: boolean;
+  omitHeader?: boolean;
+  omitFooter?: boolean;
   onSubmitImport: (request: ImportNativeMcpServerRequest) => void;
   onCancel: () => void;
 }
@@ -172,7 +184,7 @@ function PreservedKeyValueList({
   );
 }
 
-// Renders password fill inputs for one group of redacted env vars or HTTP headers.
+// Renders secret fill inputs with show/hide toggles (helpful when entering `${env:VAR}` refs).
 function RedactedSecretInputs({
   entries,
   idPrefix,
@@ -190,28 +202,65 @@ function RedactedSecretInputs({
   disabled: boolean;
   onChangeValue: (name: string, nextValue: string) => void;
 }) {
+  const { t } = useTranslation();
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const toggleReveal = (name: string) => {
+    setRevealed((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
   return (
     <>
-      {entries.map((entry) => (
-        <div key={entry.name} className="flex flex-col gap-1">
-          <FormFieldLabel
-            htmlFor={`${idPrefix}-${entry.name}`}
-            className="font-mono text-xs text-foreground"
-          >
-            {entry.name}
-          </FormFieldLabel>
-          <Input
-            id={`${idPrefix}-${entry.name}`}
-            type="password"
-            data-testid={`${testIdPrefix}-${entry.name}`}
-            value={values[entry.name] ?? ""}
-            disabled={disabled}
-            placeholder={placeholder}
-            onChange={(event) => onChangeValue(entry.name, event.target.value)}
-            className="font-mono text-xs"
-          />
-        </div>
-      ))}
+      {entries.map((entry) => {
+        const isShown = revealed.has(entry.name);
+        return (
+          <div key={entry.name} className="flex flex-col gap-1">
+            <FormFieldLabel
+              htmlFor={`${idPrefix}-${entry.name}`}
+              className="font-mono text-xs text-foreground"
+            >
+              {entry.name}
+            </FormFieldLabel>
+            <div className="flex items-center gap-1.5">
+              <Input
+                id={`${idPrefix}-${entry.name}`}
+                type={isShown ? "text" : "password"}
+                data-testid={`${testIdPrefix}-${entry.name}`}
+                value={values[entry.name] ?? ""}
+                disabled={disabled}
+                placeholder={placeholder}
+                onChange={(event) =>
+                  onChangeValue(entry.name, event.target.value)
+                }
+                className="min-w-0 flex-1 font-mono text-sm"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={disabled}
+                aria-label={
+                  isShown
+                    ? t("extensions.mcp.importDialog.secretHideValue")
+                    : t("extensions.mcp.importDialog.secretShowValue")
+                }
+                data-testid={`${testIdPrefix}-toggle-${entry.name}`}
+                onClick={() => toggleReveal(entry.name)}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                {isShown ? <EyeOff /> : <Eye />}
+              </Button>
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -251,7 +300,7 @@ function ExtractedConfigPreviewCard({
             <span className="shrink-0 font-medium text-muted-foreground">
               {t("extensions.mcp.form.commandLabel")}:
             </span>
-            <code className="min-w-0 break-all rounded-md bg-surface px-1.5 py-0.5 font-mono text-foreground">
+            <code className="min-w-0 break-words [overflow-wrap:anywhere] rounded-md bg-surface px-1.5 py-0.5 font-mono text-foreground">
               {[preview.command ?? "", ...preview.args]
                 .filter((part) => part.length > 0)
                 .join(" ")}
@@ -262,7 +311,7 @@ function ExtractedConfigPreviewCard({
               <span className="shrink-0 font-medium text-muted-foreground">
                 {t("extensions.mcp.form.cwdLabel")}:
               </span>
-              <code className="min-w-0 break-all font-mono text-foreground">
+              <code className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-foreground">
                 {preview.cwd}
               </code>
             </div>
@@ -273,7 +322,7 @@ function ExtractedConfigPreviewCard({
           <span className="shrink-0 font-medium text-muted-foreground">
             {t("extensions.mcp.form.urlLabel")}:
           </span>
-          <code className="min-w-0 break-all rounded-md bg-surface px-1.5 py-0.5 font-mono text-foreground">
+          <code className="min-w-0 break-words [overflow-wrap:anywhere] rounded-md bg-surface px-1.5 py-0.5 font-mono text-foreground">
             {preview.url ?? ""}
           </code>
         </div>
@@ -297,6 +346,8 @@ export function NativeMcpImportDialogBody({
   existingUserServers,
   workspaceServers,
   submitting = false,
+  omitHeader = false,
+  omitFooter = false,
   onSubmitImport,
   onCancel,
 }: NativeMcpImportDialogBodyProps) {
@@ -359,18 +410,20 @@ export function NativeMcpImportDialogBody({
   return (
     <div
       data-testid="native-mcp-import-dialog-body"
-      className="flex flex-col gap-4"
+      className="flex min-h-0 flex-1 flex-col gap-4"
     >
-      <div className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold text-foreground">
-          {t("extensions.mcp.importDialog.title")}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {t("extensions.mcp.importDialog.description")}
-        </p>
-      </div>
+      {!omitHeader && (
+        <AppDialogHeader>
+          <AppDialogTitle>
+            {t("extensions.mcp.importDialog.title")}
+          </AppDialogTitle>
+          <AppDialogDescription>
+            {t("extensions.mcp.importDialog.description")}
+          </AppDialogDescription>
+        </AppDialogHeader>
+      )}
 
-      <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto pr-1">
+      <AppDialogBody className="-mx-5 flex flex-col gap-4 px-5 py-1">
         <ExtractedConfigPreviewCard preview={preview} />
 
         <div className="flex flex-col gap-2">
@@ -499,7 +552,7 @@ export function NativeMcpImportDialogBody({
 
             {hasUrlRedaction && (
               <div className="flex items-start gap-2 rounded-lg bg-surface px-2.5 py-2 text-xs text-muted-foreground">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning-surface-foreground" />
                 <span>
                   {t("extensions.mcp.importDialog.redactedUrlOrArgsHint")}
                 </span>
@@ -534,36 +587,38 @@ export function NativeMcpImportDialogBody({
             />
           </div>
         )}
-      </div>
+      </AppDialogBody>
 
-      <AppDialogFooter className="gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={submitting}
-          data-testid="native-import-cancel-btn"
-          onClick={onCancel}
-        >
-          {t("extensions.mcp.form.cancel")}
-        </Button>
-        <Button
-          type="button"
-          variant={canSubmit ? "default" : "outline"}
-          size="sm"
-          disabled={!canSubmit}
-          data-testid="native-import-submit-btn"
-          onClick={handleConfirm}
-          className="gap-1.5"
-        >
-          <Download className="size-3.5" />
-          <span>
-            {conflict.matchingUserServer && overwriteExisting
-              ? t("extensions.mcp.importDialog.confirmOverwriteAction")
-              : t("extensions.mcp.importDialog.confirmImportAction")}
-          </span>
-        </Button>
-      </AppDialogFooter>
+      {!omitFooter && (
+        <AppDialogFooter className="gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="default"
+            disabled={submitting}
+            data-testid="native-import-cancel-btn"
+            onClick={onCancel}
+          >
+            {t("extensions.mcp.form.cancel")}
+          </Button>
+          <Button
+            type="button"
+            variant={canSubmit ? "default" : "outline"}
+            size="default"
+            disabled={!canSubmit}
+            data-testid="native-import-submit-btn"
+            onClick={handleConfirm}
+            className="gap-1.5"
+          >
+            <Download className="size-3.5" />
+            <span>
+              {conflict.matchingUserServer && overwriteExisting
+                ? t("extensions.mcp.importDialog.confirmOverwriteAction")
+                : t("extensions.mcp.importDialog.confirmImportAction")}
+            </span>
+          </Button>
+        </AppDialogFooter>
+      )}
     </div>
   );
 }
@@ -589,10 +644,15 @@ export function NativeMcpImportDialog({
         }
       }}
     >
-      <AppDialogContent className="sm:max-w-xl">
-        <AppDialogTitle className="sr-only">
-          {t("extensions.mcp.importDialog.title")}
-        </AppDialogTitle>
+      <AppDialogContent className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-xl">
+        <AppDialogHeader>
+          <AppDialogTitle>
+            {t("extensions.mcp.importDialog.title")}
+          </AppDialogTitle>
+          <AppDialogDescription>
+            {t("extensions.mcp.importDialog.description")}
+          </AppDialogDescription>
+        </AppDialogHeader>
         {preview && (
           <NativeMcpImportDialogBody
             key={`${preview.provider}:${preview.sourceName}`}
@@ -600,6 +660,7 @@ export function NativeMcpImportDialog({
             existingUserServers={existingUserServers}
             workspaceServers={workspaceServers}
             submitting={submitting}
+            omitHeader
             onSubmitImport={(req) => void onSubmitImport(req)}
             onCancel={onClose}
           />

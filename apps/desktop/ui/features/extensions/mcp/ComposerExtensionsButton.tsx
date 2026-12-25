@@ -173,7 +173,7 @@ export function ComposerExtensionsPopoverBody({
             {t("extensions.mcp.composer.mcpEmpty")}
           </p>
         ) : (
-          <div className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+          <div className="flex max-h-48 flex-col gap-1 overflow-y-auto [scrollbar-gutter:stable]">
             {snapshot.mcpServers.map((server) => {
               const canQuickToggle =
                 server.source !== "provider_native" &&
@@ -223,7 +223,7 @@ export function ComposerExtensionsPopoverBody({
                   {server.status === "failed" && server.lastDiagnostic && (
                     <p
                       data-testid={`composer-ext-error-${server.id}`}
-                      className="truncate text-xs text-destructive"
+                      className="truncate text-xs text-destructive-surface-foreground"
                     >
                       {server.lastDiagnostic.summary}
                     </p>
@@ -268,7 +268,7 @@ export function ComposerExtensionsPopoverBody({
             disabled={busy}
             data-testid="composer-ext-revoke-all"
             onClick={onRevokeAllWorkspace}
-            className="h-7 gap-1 px-2 text-xs text-destructive"
+            className="h-7 gap-1 px-2 text-xs text-destructive-surface-foreground"
           >
             <ShieldOff className="size-3" />
             <span>{t("extensions.mcp.composer.revokeWorkspaceTrust")}</span>
@@ -377,7 +377,7 @@ export function ComposerExtensionsButton({
               indicator.showUnreadDot && "text-warning-surface-foreground",
               !indicator.showUnreadDot &&
                 indicator.showErrorDot &&
-                "text-destructive",
+                "text-destructive-surface-foreground",
             )}
           />
         }

@@ -13,9 +13,9 @@ import {
   FormFieldDescription,
   FormFieldLabel,
 } from "@/components/FormField";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
 
 export interface PathSettingFieldProps {
@@ -35,6 +35,7 @@ export interface PathSettingFieldProps {
   browseLabel?: string;
   errorMessage: string | null;
   savedMessage: string | null;
+  highlighted?: boolean;
   onChange: (value: string) => void;
   onSave: () => void;
   onReset: () => void;
@@ -59,6 +60,7 @@ export function PathSettingField({
   browseLabel,
   errorMessage,
   savedMessage,
+  highlighted = false,
   onChange,
   onSave,
   onReset,
@@ -74,7 +76,11 @@ export function PathSettingField({
     <FormField
       data-testid={testId}
       data-invalid={errorMessage !== null}
-      className="gap-2.5 px-4 py-3"
+      data-highlighted={highlighted ? "true" : undefined}
+      className={cn(
+        "gap-2.5 px-4 py-3 transition-colors",
+        highlighted && "bg-selected",
+      )}
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <FieldContent className="min-w-0">
@@ -133,17 +139,19 @@ export function PathSettingField({
             {browseLabel}
           </Button>
         )}
-        <Button
-          type="button"
-          variant={isDirty ? "default" : "outline"}
-          size="lg"
-          data-testid={`${testIdPrefix}-save`}
-          disabled={busy || !isDirty}
-          onClick={onSave}
-        >
-          {saving && <Spinner data-icon="inline-start" />}
-          {saveLabel}
-        </Button>
+        {isDirty && (
+          <Button
+            type="button"
+            variant="default"
+            size="default"
+            data-testid={`${testIdPrefix}-save`}
+            disabled={busy}
+            onClick={onSave}
+          >
+            {saving && <AppSpinner data-icon="inline-start" />}
+            {saveLabel}
+          </Button>
+        )}
       </div>
 
       {children}

@@ -75,7 +75,7 @@ export const usageLocale = defineLocaleBundle({
       resetButton: "重置本地用量统计",
       resetDialogTitle: "确认重置本地用量统计？",
       resetDialogDescription:
-        "此操作将永久清空本地原始用量记录与历史日用量滚存，不影响已有对话内容。",
+        "此操作将永久清空本地用量记录与按日汇总，不影响已有对话内容。",
       resetConfirm: "确认重置",
       resetCancel: "取消",
       resetting: "重置中…",
@@ -84,7 +84,7 @@ export const usageLocale = defineLocaleBundle({
       actionError: "操作失败，请稍后重试。",
       retry: "重试",
       storageStatsFooter:
-        "已记录 {{raw}} 条明细（90 天前自动归档为按日统计，共 {{rollups}} 天）",
+        "已记录 {{raw}} 条明细（90 天前自动汇总为按日统计，共 {{rollups}} 天）",
       runtimeTitle: "智能体运行状态",
       runtimeDescription:
         "查看已配置智能体的最近检测状态、最新模型与失败记录（不会主动轮询远端额度）。",
@@ -197,7 +197,7 @@ export const usageLocale = defineLocaleBundle({
       resetButton: "Reset local usage stats",
       resetDialogTitle: "Reset local usage statistics?",
       resetDialogDescription:
-        "This permanently clears local raw usage records and daily rollups. Existing chats are untouched.",
+        "This permanently clears saved usage records and daily summaries. Existing chats are untouched.",
       resetConfirm: "Reset stats",
       resetCancel: "Cancel",
       resetting: "Resetting…",
@@ -206,7 +206,7 @@ export const usageLocale = defineLocaleBundle({
       actionError: "Operation failed. Please retry.",
       retry: "Retry",
       storageStatsFooter:
-        "{{raw}} recent entries (entries older than 90 days roll up into {{rollups}} daily summaries)",
+        "{{raw}} recent records (older than 90 days are summarized into {{rollups}} days)",
       runtimeTitle: "Agent Runtime Status",
       runtimeDescription:
         "Inspect latest check status, observed model, and recent failures per agent without background quota polling.",
@@ -220,8 +220,8 @@ export const usageLocale = defineLocaleBundle({
       runtimeLatestModel: "Latest model: {{model}}",
       runtimeLastProbe: "Last check: {{time}}",
       runtimeNotProbed: "Not checked yet",
-      runtimeReprobe: "Re-probe",
-      runtimeReprobing: "Probing…",
+      runtimeReprobe: "Re-check",
+      runtimeReprobing: "Checking…",
       runtimeOpenMarketplace: "Open Agent Marketplace",
       runtimeErrorIdLabel: "Pamu Error ID",
       runtimeResetIn: "Resets in ~{{countdown}}",
@@ -242,7 +242,7 @@ export const usageLocale = defineLocaleBundle({
       recoveryAuthTitle: "Agent authentication failed",
       recoveryRetry: "Retry",
       recoverySwitchProvider: "Switch Agent",
-      recoveryReprobe: "Re-probe Connection",
+      recoveryReprobe: "Re-check connection",
       recoveryOpenMarketplace: "Go to Agent Marketplace",
       recoveryDismiss: "Dismiss",
       recoveryReprobeOk: "Connection check succeeded. Ready to retry.",

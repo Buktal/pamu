@@ -9,7 +9,9 @@ import type {
   ProviderInstanceConfig,
 } from "@pamu/contracts";
 import {
+  AlertCircle,
   AlertTriangle,
+  CheckCircle2,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -26,8 +28,8 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { TranslationKey } from "@/i18n";
 import { MarketplaceCard } from "./MarketplaceCard";
@@ -131,8 +133,8 @@ export function MarketplaceStoreView({
     [entries],
   );
   const filteredEntries = useMemo(
-    () => filterMarketplaceEntries(entries, activeFilter, searchQuery),
-    [entries, activeFilter, searchQuery],
+    () => filterMarketplaceEntries(entries, activeFilter, searchQuery, t),
+    [entries, activeFilter, searchQuery, t],
   );
   const grouped = useMemo(
     () => groupMarketplaceEntries(filteredEntries),
@@ -152,7 +154,6 @@ export function MarketplaceStoreView({
       data-testid="marketplace-store-view"
       className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
-      {viewSwitcher}
       {/* Marketplace header */}
       <SettingsPageHeader
         title={t("marketplace.title")}
@@ -168,7 +169,7 @@ export function MarketplaceStoreView({
               onClick={onCheckUpdates}
             >
               {isCheckingUpdates ? (
-                <Spinner data-icon="inline-start" />
+                <AppSpinner data-icon="inline-start" />
               ) : (
                 <RefreshCw data-icon="inline-start" />
               )}
@@ -194,6 +195,8 @@ export function MarketplaceStoreView({
           </>
         }
       />
+
+      {viewSwitcher}
 
       {/* Offline cache / unreachable registry notice */}
       {showOfflineBanner && (
@@ -236,7 +239,15 @@ export function MarketplaceStoreView({
           }
           role="status"
           data-testid="marketplace-status-banner"
-          icon={<AlertTriangle />}
+          icon={
+            statusBanner.tone === "warning" ? (
+              <AlertTriangle />
+            ) : statusBanner.tone === "error" ? (
+              <AlertCircle />
+            ) : (
+              <CheckCircle2 />
+            )
+          }
           title={statusBanner.title}
           description={statusBanner.description}
           action={
@@ -331,7 +342,7 @@ export function MarketplaceStoreView({
           testId="marketplace-loading"
           className="items-center justify-center gap-3 py-16 text-muted-foreground"
         >
-          <Spinner className="size-5" />
+          <AppSpinner className="size-5" />
           <span className="text-sm">{t("marketplace.loadingCatalog")}</span>
         </SettingsCard>
       ) : isError && entries.length === 0 ? (
@@ -386,6 +397,7 @@ export function MarketplaceStoreView({
                       configuredInstances,
                     )}
                     busy={busyAgentIds.has(entry.id)}
+                    showOriginBadge={false}
                     onOpenDetail={onOpenDetail}
                     onPrimaryAction={onCardPrimaryAction}
                   />
@@ -418,6 +430,7 @@ export function MarketplaceStoreView({
                       configuredInstances,
                     )}
                     busy={busyAgentIds.has(entry.id)}
+                    showOriginBadge={false}
                     onOpenDetail={onOpenDetail}
                     onPrimaryAction={onCardPrimaryAction}
                   />

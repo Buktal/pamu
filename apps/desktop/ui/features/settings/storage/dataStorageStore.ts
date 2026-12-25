@@ -1,9 +1,11 @@
 /** Owns snapshot, credential vault reset, and local-history reset actions with confirmation. */
-import type { RuntimeExitSummary } from "@pamu/contracts";
+import type { LocalStorageInfo, RuntimeExitSummary } from "@pamu/contracts";
 import { createStore } from "zustand/vanilla";
 import {
   exportDatabaseSnapshot,
+  getLocalStorageInfo,
   getPendingExitSummary,
+  openLocalDataDir,
   pickDatabaseSnapshot,
   resetCredentialsVault,
   resetLocalData,
@@ -22,9 +24,12 @@ export type DataStorageNotice =
 
 export interface DataStorageState {
   busy: boolean;
+  storageInfo: LocalStorageInfo | null;
   pending: PendingDataAction | null;
   notice: DataStorageNotice | null;
   error: unknown;
+  loadStorageInfo: () => Promise<void>;
+  openDataDir: () => Promise<void>;
   exportSnapshot: () => Promise<void>;
   prepareRestore: () => Promise<void>;
   prepareReset: () => Promise<void>;
@@ -56,9 +61,22 @@ export function createDataStorageStore(
 
     return {
       busy: false,
+      storageInfo: null,
       pending: null,
       notice: null,
       error: null,
+      loadStorageInfo: async () => {
+        try {
+          const storageInfo = await getLocalStorageInfo();
+          set({ storageInfo });
+        } catch {
+          // Leave summary hidden when host metadata is unavailable.
+        }
+      },
+      openDataDir: () =>
+        runAction(async () => {
+          await openLocalDataDir();
+        }),
       exportSnapshot: () =>
         runAction(async () => {
           const result = await exportDatabaseSnapshot();
@@ -66,6 +84,12 @@ export function createDataStorageStore(
             set({
               notice: { kind: "exported", bytesWritten: result.bytesWritten },
             });
+            try {
+              const storageInfo = await getLocalStorageInfo();
+              set({ storageInfo });
+            } catch {
+              // Keep the prior storage summary if refreshing size fails.
+            }
           }
         }),
       prepareRestore: () =>

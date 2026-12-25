@@ -566,7 +566,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       ...emptyDraft,
       name: "fs",
       command: "npx",
-      argsText: "-y\n@modelcontextprotocol/server-filesystem\n.",
+      args: ["-y", "  ", "@modelcontextprotocol/server-filesystem", "."],
     });
     expect(validStdio.transport).toEqual({
       type: "stdio",
@@ -794,13 +794,17 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     // Dialog renders extracted config, preserved `${env:VAR}`, conflict warning, rename suggestion, overwrite checkbox, and secret input.
     await i18n.changeLanguage("zh-CN");
     const zhDialogHtml = renderHtml(
-      createElement(NativeMcpImportDialogBody, {
-        preview,
-        existingUserServers: [{ id: "user-gh", name: "github" }],
-        workspaceServers: [{ name: "github" }],
-        onSubmitImport: NOOP,
-        onCancel: NOOP,
-      }),
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(NativeMcpImportDialogBody, {
+          preview,
+          existingUserServers: [{ id: "user-gh", name: "github" }],
+          workspaceServers: [{ name: "github" }],
+          onSubmitImport: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
     );
     expect(zhDialogHtml).toContain(
       'data-testid="native-mcp-import-dialog-body"',
@@ -828,13 +832,17 @@ describe("Settings -> Extensions -> External MCP UI", () => {
 
     await i18n.changeLanguage("en-US");
     const enDialogHtml = renderHtml(
-      createElement(NativeMcpImportDialogBody, {
-        preview,
-        existingUserServers: [{ id: "user-gh", name: "github" }],
-        workspaceServers: [],
-        onSubmitImport: NOOP,
-        onCancel: NOOP,
-      }),
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(NativeMcpImportDialogBody, {
+          preview,
+          existingUserServers: [{ id: "user-gh", name: "github" }],
+          workspaceServers: [],
+          onSubmitImport: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
     );
     expect(enDialogHtml).toContain("Import MCP server");
     expect(enDialogHtml).toContain("Keys in the original file were cleared");
@@ -875,7 +883,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(html).not.toContain('data-testid="mcp-workspace-section"');
   });
 
-  test("gates ExternalMcpFormDialogBody primary submit on validity and renders flush AppDialogFooter", () => {
+  test("keeps create submit clickable for inline validation, disables clean edit submit, and renders flush AppDialogFooter", () => {
     const emptyCreateHtml = renderHtml(
       createElement(
         Dialog,
@@ -889,12 +897,36 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       ),
     );
     expect(emptyCreateHtml).toContain('data-slot="dialog-footer"');
-    const disabledSubmitTag =
+    const createSubmitTag =
       emptyCreateHtml.match(
         /<button[^>]*data-testid="mcp-form-submit"[^>]*>/,
       )?.[0] ?? "";
-    expect(disabledSubmitTag).toContain('data-variant="outline"');
-    expect(disabledSubmitTag).toContain('disabled=""');
+    expect(createSubmitTag).toContain('data-variant="default"');
+    expect(createSubmitTag).not.toContain('disabled=""');
+
+    const cleanEditHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "edit",
+          editingServerId: "srv-1",
+          initialDraft: {
+            ...createEmptyExternalMcpDraft(),
+            name: "github",
+            command: "npx",
+          },
+          onSubmitUpdate: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    const cleanEditSubmitTag =
+      cleanEditHtml.match(
+        /<button[^>]*data-testid="mcp-form-submit"[^>]*>/,
+      )?.[0] ?? "";
+    expect(cleanEditSubmitTag).toContain('data-variant="outline"');
+    expect(cleanEditSubmitTag).toContain('disabled=""');
 
     const validCreateHtml = renderHtml(
       createElement(

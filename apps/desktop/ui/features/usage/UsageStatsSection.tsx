@@ -102,105 +102,112 @@ function UsageStatsHeader({
 
   return (
     <div className="flex flex-col gap-2">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground lg:text-3xl">
-            {t("usage.pageTitle")}
-          </h1>
-          <SegmentedControl<UsageSettingsTab>
-            value={activeTab}
-            onValueChange={onTabChange}
-            ariaLabel={t("usage.pageTitle")}
-            testId="usage-tabs-control"
-            options={USAGE_TABS.map((tab) => ({
-              value: tab.value,
-              label: t(tab.labelKey),
-            }))}
-          />
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground lg:text-3xl">
+              {t("usage.pageTitle")}
+            </h1>
+            <SegmentedControl<UsageSettingsTab>
+              value={activeTab}
+              onValueChange={onTabChange}
+              ariaLabel={t("usage.pageTitle")}
+              testId="usage-tabs-control"
+              options={USAGE_TABS.map((tab) => ({
+                value: tab.value,
+                label: t(tab.labelKey),
+              }))}
+            />
+          </div>
+          <p className="text-sm text-muted-foreground">
+            {t("usage.pageDescription")}
+          </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {activeTab === "app-usage" && workspaces.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="lg"
-                    data-testid="usage-workspace-filter"
-                    aria-label={t("usage.workspaceFilterLabel")}
-                    className="font-normal"
-                  />
-                }
-              >
-                {selectedWorkspace ? (
-                  <Folder data-icon="inline-start" />
-                ) : (
-                  <Globe data-icon="inline-start" />
-                )}
-                <span className="max-w-44 truncate">
-                  {selectedWorkspace
-                    ? selectedWorkspace.name
-                    : t("usage.workspaceAll")}
-                </span>
-                <ChevronDown data-icon="inline-end" />
-              </DropdownMenuTrigger>
-              <AppDropdownMenuContent align="end" className="min-w-48">
-                <DropdownMenuGroup>
-                  <AppDropdownMenuItem
-                    onClick={() => onSelectWorkspace(null)}
-                    className="justify-between gap-2"
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <Globe className="size-3.5 text-muted-foreground" />
-                      {t("usage.workspaceAll")}
-                    </span>
-                    {selectedWorkspaceId === null && (
-                      <Check className="size-3.5 text-foreground" />
-                    )}
-                  </AppDropdownMenuItem>
-                  {workspaces.map((ws) => (
+        {activeTab === "app-usage" && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {workspaces.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      data-testid="usage-workspace-filter"
+                      aria-label={t("usage.workspaceFilterLabel")}
+                      className="font-normal"
+                    />
+                  }
+                >
+                  {selectedWorkspace ? (
+                    <Folder data-icon="inline-start" />
+                  ) : (
+                    <Globe data-icon="inline-start" />
+                  )}
+                  <span className="max-w-44 truncate">
+                    {selectedWorkspace
+                      ? selectedWorkspace.name
+                      : t("usage.workspaceAll")}
+                  </span>
+                  <ChevronDown data-icon="inline-end" />
+                </DropdownMenuTrigger>
+                <AppDropdownMenuContent align="end" className="min-w-48">
+                  <DropdownMenuGroup>
                     <AppDropdownMenuItem
-                      key={ws.id}
-                      onClick={() => onSelectWorkspace(ws.id)}
+                      onClick={() => onSelectWorkspace(null)}
                       className="justify-between gap-2"
                     >
                       <span className="flex items-center gap-2 truncate">
-                        <Folder className="size-3.5 text-muted-foreground" />
-                        <span className="truncate">{ws.name}</span>
+                        <Globe className="size-3.5 text-muted-foreground" />
+                        {t("usage.workspaceAll")}
                       </span>
-                      {selectedWorkspaceId === ws.id && (
+                      {selectedWorkspaceId === null && (
                         <Check className="size-3.5 text-foreground" />
                       )}
                     </AppDropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
-              </AppDropdownMenuContent>
-            </DropdownMenu>
-          )}
+                    {workspaces.map((ws) => (
+                      <AppDropdownMenuItem
+                        key={ws.id}
+                        onClick={() => onSelectWorkspace(ws.id)}
+                        className="justify-between gap-2"
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <Folder className="size-3.5 text-muted-foreground" />
+                          <span className="truncate">{ws.name}</span>
+                        </span>
+                        {selectedWorkspaceId === ws.id && (
+                          <Check className="size-3.5 text-foreground" />
+                        )}
+                      </AppDropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                </AppDropdownMenuContent>
+              </DropdownMenu>
+            )}
 
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            disabled={syncingPricing}
-            onClick={onSyncPricing}
-          >
-            <RefreshCw
-              data-icon="inline-start"
-              className={cn(syncingPricing && "animate-spin")}
-            />
-            {syncingPricing
-              ? t("usage.syncingPricing")
-              : t("usage.syncPricing")}
-          </Button>
-        </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              disabled={syncingPricing}
+              onClick={onSyncPricing}
+            >
+              <RefreshCw
+                data-icon="inline-start"
+                className={cn(syncingPricing && "animate-spin")}
+              />
+              {syncingPricing
+                ? t("usage.syncingPricing")
+                : t("usage.syncPricing")}
+            </Button>
+          </div>
+        )}
       </header>
 
-      {pricingStatus && (
+      {activeTab === "app-usage" && pricingStatus && (
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge tone="neutral" className="font-normal">
+          <StatusBadge tone="neutral" className="font-normal tabular-nums">
             {pricingStatus.modelCount > 0
               ? t("usage.pricingSyncedModels", {
                   count: pricingStatus.modelCount.toLocaleString(),
@@ -359,7 +366,7 @@ export function UsageStatsSection() {
   const loading = activeQuery.isLoading;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <UsageStatsHeader
         activeTab={activeTab}
         onTabChange={setUsageSettingsTab}
@@ -433,6 +440,7 @@ export function UsageStatsSection() {
             <Button
               type="button"
               variant="outline"
+              size="default"
               disabled={resetting}
               onClick={() => setResetDialogOpen(false)}
             >
@@ -441,6 +449,7 @@ export function UsageStatsSection() {
             <Button
               type="button"
               variant="destructive"
+              size="default"
               disabled={resetting}
               onClick={() => void handleConfirmReset()}
             >

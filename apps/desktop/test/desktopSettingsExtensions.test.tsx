@@ -116,12 +116,7 @@ describe("desktop settings extensions", () => {
     expect(generalHtml).toContain("outbound-proxy-setting-row");
     expect(generalHtml).toContain("external-editor-setting-row");
     expect(generalHtml).toContain("close-to-tray-setting-row");
-    const editorSaveTag =
-      generalHtml.match(
-        /<button[^>]*data-testid="external-editor-save"[^>]*>/,
-      )?.[0] ?? "";
-    expect(editorSaveTag).toContain('data-variant="outline"');
-    expect(editorSaveTag).toContain('disabled=""');
+    expect(generalHtml).not.toContain('data-testid="external-editor-save"');
 
     const appearanceHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>

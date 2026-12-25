@@ -50,7 +50,7 @@ export interface ExternalMcpFormDraft {
   enabled: boolean;
   transportKind: ExternalMcpTransportKind;
   command: string;
-  argsText: string;
+  args: string[];
   cwd: string;
   envRows: EditableKeyValueRow[];
   url: string;
@@ -86,7 +86,7 @@ export function createEmptyExternalMcpDraft(): ExternalMcpFormDraft {
     enabled: true,
     transportKind: "stdio",
     command: "",
-    argsText: "",
+    args: [],
     cwd: "",
     envRows: [],
     url: "",
@@ -108,7 +108,7 @@ export function draftFromExternalMcpConfig(
       enabled: config.enabled,
       transportKind: "stdio",
       command: config.transport.command,
-      argsText: config.transport.args.join("\n"),
+      args: [...config.transport.args],
       cwd: config.transport.cwd ?? "",
       envRows: config.transport.env.map((entry, idx) => ({
         rowId: `env-${idx}-${entry.name}`,
@@ -142,7 +142,7 @@ export function draftFromExternalMcpConfig(
     enabled: config.enabled,
     transportKind: config.transport.type,
     command: "",
-    argsText: "",
+    args: [],
     cwd: "",
     envRows: [],
     url: config.transport.url,
@@ -184,8 +184,7 @@ function buildTransportInput(
   draft: ExternalMcpFormDraft,
 ): ExternalMcpTransportInput {
   if (draft.transportKind === "stdio") {
-    const args = draft.argsText
-      .split(/\r?\n/)
+    const args = draft.args
       .map((line) => line.trim())
       .filter((line) => line.length > 0);
     const env: ProviderEnvVarPatch[] = draft.envRows

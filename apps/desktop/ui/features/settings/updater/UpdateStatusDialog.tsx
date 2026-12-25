@@ -19,11 +19,14 @@ import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { BrandBadge } from "@/components/shell-chrome";
@@ -32,9 +35,8 @@ import {
   type TaskConfirmationBodyProps,
   TaskConfirmationDialog,
 } from "@/components/task-confirmation";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
-import { Spinner } from "@/components/ui/spinner";
 import { appToast, openBugReport } from "@/state";
 import { UpdaterErrorBanner } from "./UpdaterErrorBanner";
 import {
@@ -131,7 +133,7 @@ function UpdateDialogPrimaryAction({
         onClick={onRequestInstall}
       >
         {actionPending ? (
-          <Spinner className="size-3.5" />
+          <AppSpinner className="size-3.5" />
         ) : (
           <RotateCcw data-icon="inline-start" />
         )}
@@ -148,7 +150,7 @@ function UpdateDialogPrimaryAction({
         onClick={onDownloadUpdate}
       >
         {actionPending ? (
-          <Spinner className="size-3.5" />
+          <AppSpinner className="size-3.5" />
         ) : (
           <Download data-icon="inline-start" />
         )}
@@ -165,7 +167,7 @@ function UpdateDialogPrimaryAction({
         onClick={onCheckForUpdates}
       >
         {actionPending ? (
-          <Spinner className="size-3.5" />
+          <AppSpinner className="size-3.5" />
         ) : (
           <RefreshCw data-icon="inline-start" />
         )}
@@ -233,7 +235,7 @@ function UpdateDialogHeaderSection({
   const releaseDateLabel = formatReleaseDate(state.releaseDate, i18n.language);
 
   return (
-    <DialogHeader>
+    <AppDialogHeader>
       <div className="flex items-start gap-3">
         {viewModel.headerTone === "warning" ? (
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-warning/30 bg-warning-surface text-warning-surface-foreground">
@@ -241,7 +243,7 @@ function UpdateDialogHeaderSection({
           </div>
         ) : viewModel.headerTone === "info" ? (
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-info/30 bg-info-surface text-info-surface-foreground">
-            <Spinner className="size-4" />
+            <AppSpinner className="size-4" />
           </div>
         ) : (
           <BrandBadge className="mt-0.5 shrink-0" />
@@ -275,7 +277,7 @@ function UpdateDialogHeaderSection({
         </div>
       </div>
       <AppDialogDescription>{t(viewModel.descriptionKey)}</AppDialogDescription>
-    </DialogHeader>
+    </AppDialogHeader>
   );
 }
 
@@ -337,7 +339,7 @@ function UpdateDialogMainContent({
           <span className="text-xs font-medium text-muted-foreground">
             {t("updater.releaseNotesHeading")}
           </span>
-          <div className="max-h-56 overflow-y-auto rounded-xl border border-border-subtle bg-card px-4 py-3">
+          <div className="max-h-56 overflow-y-auto rounded-xl border border-border-subtle bg-card px-4 py-3 [scrollbar-gutter:stable]">
             {(() => {
               const dialogNotes = extractUpdateDialogReleaseNotes(
                 state.releaseNotes,
@@ -400,16 +402,18 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
           data-testid="update-dialog-settling"
           className="flex items-center gap-2.5 rounded-xl border border-border-subtle bg-card px-4 py-3 text-sm text-card-foreground"
         >
-          <Spinner className="size-4 shrink-0" />
+          <AppSpinner className="size-4 shrink-0" />
           <span>{t(viewModel.settlingStatusKey)}</span>
         </div>
       ) : (
-        <UpdateDialogMainContent
-          state={state}
-          viewModel={viewModel}
-          packagingLabel={packagingLabel}
-          onReportUpdateError={props.onReportUpdateError}
-        />
+        <AppDialogBody>
+          <UpdateDialogMainContent
+            state={state}
+            viewModel={viewModel}
+            packagingLabel={packagingLabel}
+            onReportUpdateError={props.onReportUpdateError}
+          />
+        </AppDialogBody>
       )}
 
       <UpdateDialogFooter
@@ -475,7 +479,7 @@ export function UpdateStatusDialog() {
     <Dialog open={open} onOpenChange={setDialogOpen}>
       <AppDialogContent
         showCloseButton={!viewModel.locked}
-        className="sm:max-w-lg"
+        className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-lg"
       >
         <UpdateStatusDialogBody
           state={state}

@@ -4,7 +4,7 @@
  */
 import type { ProviderInstanceConfig, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { RefreshCw, Search } from "lucide-react";
+import { RefreshCw, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -12,6 +12,7 @@ import {
   AppInputGroup,
   AppInputGroupInput,
   InputGroupAddon,
+  InputGroupButton,
 } from "@/components/FormField";
 import { ExtensionsProviderSelector } from "./ExtensionsProviderSelector";
 import { ExtensionsScopeSelector } from "./ExtensionsScopeSelector";
@@ -88,6 +89,17 @@ export function ExtensionsToolbar({
             placeholder={searchPlaceholder}
             aria-label={searchAriaLabel}
           />
+          {searchQuery.trim().length > 0 && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                size="icon-xs"
+                aria-label={t("extensions.clearSearch")}
+                onClick={() => onSearchQueryChange("")}
+              >
+                <X className="size-3" />
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
         </AppInputGroup>
 
         <Button

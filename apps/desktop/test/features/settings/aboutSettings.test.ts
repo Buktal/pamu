@@ -181,7 +181,7 @@ describe("AboutSettingsSectionView rendering across updater states", () => {
     expect(html).toContain("v0.1.0");
     expect(html).toContain("about-settings-copy-version-button");
     expect(html).not.toContain("Early Preview");
-    expect(html).toContain("NSIS");
+    expect(html).not.toContain(">NSIS<");
     expect(html).toContain("当前已是最新版本");
     expect(html).toContain("查看 GitHub Releases");
     expect(html).toContain("about-report-bug-button");
@@ -214,7 +214,7 @@ describe("AboutSettingsSectionView rendering across updater states", () => {
         onOpenLogDir: noop,
       }),
     );
-    expect(checkingHtml).toContain("DMG");
+    expect(checkingHtml).not.toContain(">DMG<");
     expect(checkingHtml).toContain("Checking…");
     expect(checkingHtml).toContain('aria-checked="false"');
 
@@ -363,7 +363,7 @@ describe("SettingsView integrated About acceptance & SettingsSidebar About keywo
     expect(enHtml).toContain("Open log folder");
   });
 
-  test("TitleBar Help AboutDialog renders Export Diagnostic Bundle alongside Open Log Directory and Go to Settings", async () => {
+  test("TitleBar Help AboutDialog renders version copy, update check, links, and More settings", async () => {
     const html = await renderInLocale(
       "zh-CN",
       createElement(
@@ -371,21 +371,24 @@ describe("SettingsView integrated About acceptance & SettingsSidebar About keywo
         { open: true },
         createElement(AboutDialogBody, {
           hostInfo: makeHostInfo(),
-          onOpenLogDir: () => {},
-          onExportDiagnosticBundle: () => {},
+          updateState: makeUpdateState({ status: "up-to-date" }),
+          onCheckForUpdates: () => {},
+          onOpenUpdateDialog: () => {},
+          onOpenReleases: () => {},
           onReportBug: () => {},
-          onGoToSettings: () => {},
+          onClose: () => {},
+          onMoreSettings: () => {},
         }),
       ),
     );
     expect(html).toContain("about-dialog-copy-version-button");
+    expect(html).toContain("about-dialog-check-updates-button");
+    expect(html).toContain("about-dialog-releases-button");
     expect(html).toContain("about-dialog-report-bug-button");
     expect(html).toContain("反馈问题");
     expect(html).not.toContain("Early Preview");
-    expect(html).toContain("about-dialog-export-diagnostic-bundle-button");
-    expect(html).toContain("导出诊断包");
-    expect(html).toContain("打开日志目录");
-    expect(html).toContain("前往设置");
+    expect(html).toContain("about-dialog-more-settings-button");
+    expect(html).not.toContain("about-dialog-export-diagnostic-bundle-button");
   });
 
   test("matches update and diagnostic bundle keywords to the about settings section", async () => {

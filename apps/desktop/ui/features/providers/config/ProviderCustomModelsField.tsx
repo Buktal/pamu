@@ -86,7 +86,7 @@ export function ProviderCustomModelsField({
                 onClick={() =>
                   onChange(models.filter((item) => item !== model))
                 }
-                className="rounded-sm text-muted-foreground hover:text-destructive"
+                className="rounded-sm text-muted-foreground hover:text-destructive-surface-foreground"
               >
                 <X className="size-3" />
               </Pressable>

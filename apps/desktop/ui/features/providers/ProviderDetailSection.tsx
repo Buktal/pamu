@@ -1,7 +1,8 @@
 /**
  * Detail panel for the selected agent instance (Settings -> Agent Marketplace).
- * Composes the compact identity header, a two-row summary card (program status and sign-in),
- * and the flat settings form, delegating edit-form lifecycle state to `useProviderInstanceForm`.
+ * Uses the flat two-card layout: Card 1 ("Status & connection") owns status, connection mode
+ * toggle (Account sign-in vs API key, or Antigravity 4-way picker), and login flows; Card 2
+ * ("Runtime options") delegates flat runtime fields and the sticky dirty-only Save/Reset bar.
  */
 
 import type {
@@ -9,9 +10,17 @@ import type {
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { Info } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import type { TerminalExecutionRootRef } from "@/state";
+import { AntigravityAuthFields } from "./config/AntigravityAuthFields";
+import { ProviderApiCredentialsPanel } from "./config/ProviderApiCredentialsPanel";
 import { ProviderConfigForm } from "./config/ProviderConfigForm";
+import {
+  hasAnyManagedApiCredential,
+  PROVIDER_API_CREDENTIAL_BINDINGS,
+} from "./config/providerPresets";
 import { useProviderInstanceForm } from "./config/useProviderInstanceForm";
 import { ProviderDetailHeader } from "./ProviderDetailHeader";
 import {
@@ -32,6 +41,7 @@ export interface ProviderDetailSectionProps {
   active: ProviderInstanceState;
   hostActionsAvailable: boolean;
   terminalRoot?: TerminalExecutionRootRef | null;
+  onDirtyChange?: (dirty: boolean) => void;
   onRecheck: (instanceId: string) => Promise<void>;
   onUpdate: (
     input: UpdateProviderInstanceInput,
@@ -44,11 +54,12 @@ export interface ProviderDetailSectionProps {
   onOpenDocs: (providerId: string) => Promise<void>;
 }
 
-// Renders the header, status/sign-in summary, and flat settings for the selected instance.
+// Renders the header, Card 1 ("Status & connection"), and Card 2 ("Runtime options").
 export function ProviderDetailSection({
   active,
   hostActionsAvailable,
   terminalRoot = null,
+  onDirtyChange,
   onRecheck,
   onUpdate,
   onToggleEnabled,
@@ -61,6 +72,21 @@ export function ProviderDetailSection({
   const { t } = useTranslation();
   const { instance, readiness } = active;
   const form = useProviderInstanceForm({ instance, onUpdate, onRecheck });
+  const supportsApiKeySwitch = Boolean(
+    PROVIDER_API_CREDENTIAL_BINDINGS[instance.providerKind],
+  );
+  const [connectionMode, setConnectionMode] = useState<"account" | "api-key">(
+    () =>
+      hasAnyManagedApiCredential(instance.providerKind, form.draft.environment)
+        ? "api-key"
+        : "account",
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(form.isDirty);
+    return () => onDirtyChange?.(false);
+  }, [form.isDirty, onDirtyChange]);
+
   const guidance = useProviderCliGuidance({
     providerKind: instance.providerKind,
     readiness,
@@ -107,7 +133,35 @@ export function ProviderDetailSection({
         onRequestDelete={() => onRequestDelete(instance)}
       />
 
-      <div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-surface">
+      <div
+        data-testid="provider-status-connection-card"
+        className="@container flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-surface"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+          <h3 className="text-base font-medium text-foreground">
+            {t("provider.statusConnectionTitle")}
+          </h3>
+          {supportsApiKeySwitch && (
+            <SegmentedControl
+              value={connectionMode}
+              onValueChange={setConnectionMode}
+              ariaLabel={t("provider.connectionModeLabel")}
+              testId="provider-connection-mode-control"
+              options={[
+                {
+                  value: "account",
+                  label: t("provider.connectionModeAccount"),
+                  testId: "provider-connection-mode-account",
+                },
+                {
+                  value: "api-key",
+                  label: t("provider.connectionModeApiKey"),
+                  testId: "provider-connection-mode-api-key",
+                },
+              ]}
+            />
+          )}
+        </div>
         <ProviderStatusLine
           active={active}
           hostActionsAvailable={hostActionsAvailable}
@@ -117,7 +171,19 @@ export function ProviderDetailSection({
           onRecheck={() => void onRecheck(instance.id)}
           onOpenDocs={() => void onOpenDocs(instance.providerKind)}
         />
-        {showLogin && (
+        {supportsApiKeySwitch && connectionMode === "api-key" ? (
+          <div className="px-4 py-3">
+            <ProviderApiCredentialsPanel
+              key={instance.id}
+              providerKind={instance.providerKind}
+              rows={form.draft.environment}
+              disabled={form.saving}
+              onChange={(nextEnv) =>
+                form.setDraft((prev) => ({ ...prev, environment: nextEnv }))
+              }
+            />
+          </div>
+        ) : showLogin ? (
           <ProviderLoginLine
             active={active}
             action={
@@ -145,6 +211,15 @@ export function ProviderDetailSection({
               />
             ) : undefined}
           </ProviderLoginLine>
+        ) : null}
+        {isAntigravity && (
+          <div className="flex flex-col gap-3 px-4 py-3">
+            <AntigravityAuthFields
+              draft={form.draft}
+              disabled={form.saving}
+              onDraftChange={form.setDraft}
+            />
+          </div>
         )}
         {!active.capabilities.externalMcp && (
           <p
@@ -163,6 +238,7 @@ export function ProviderDetailSection({
         isDirty={form.isDirty}
         hostActionsAvailable={hostActionsAvailable}
         saving={form.saving}
+        showConnectionFields={false}
         onDraftChange={form.setDraft}
         onBrowseExecutable={onBrowseExecutable}
         onBrowseDirectory={onBrowseDirectory}

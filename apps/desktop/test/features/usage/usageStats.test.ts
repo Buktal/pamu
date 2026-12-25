@@ -515,7 +515,7 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
     expect(html).not.toContain(">Ready<");
     expect(html).toContain("runtime-quota-windows");
     expect(html).toContain("82% used");
-    expect(html).toContain("Re-probe");
+    expect(html).toContain("Re-check");
     expect(html).toContain("Agent Marketplace");
   });
 
@@ -680,7 +680,7 @@ describe("Settings navigation and sidebar search for Usage Stats", () => {
         nowMs: 1_765_000_000_000,
       }),
     );
-    expect(html.match(/Probing…/g)).toHaveLength(2);
+    expect(html.match(/Checking…/g)).toHaveLength(2);
     expect(html.match(/animate-spin/g)).toHaveLength(2);
   });
 });

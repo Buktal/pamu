@@ -11,6 +11,7 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { DataStorageSection } from "@/features/settings/storage";
+import { LocalStorageSummaryCard } from "@/features/settings/storage/DataStorageSection";
 import { createDataStorageStore } from "@/features/settings/storage/dataStorageStore";
 import i18n from "@/i18n";
 
@@ -218,5 +219,46 @@ describe("Data and storage", () => {
       kind: "credentials_reset",
       clearedSecretRefs: 3,
     });
+  });
+
+  test("loads O(1) local storage info, opens the data directory, and renders the summary card", async () => {
+    let opened = 0;
+    const sample = {
+      dataDir: "/home/demo/.local/share/win.buktal.pamu",
+      databasePath: "/home/demo/.local/share/win.buktal.pamu/agent.sqlite3",
+      databaseBytes: 2 * 1024 * 1024,
+    };
+    installTestTransports({
+      shell: {
+        getLocalStorageInfo: async () => sample,
+        openLocalDataDir: async () => {
+          opened += 1;
+        },
+      },
+    });
+    const store = createDataStorageStore();
+    await store.getState().loadStorageInfo();
+    expect(store.getState().storageInfo).toEqual(sample);
+
+    await store.getState().openDataDir();
+    expect(opened).toBe(1);
+
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(LocalStorageSummaryCard, {
+          storageInfo: sample,
+          busy: false,
+          onOpenDataDir: () => {},
+        }),
+      ),
+    );
+    expect(html).toContain('data-testid="local-storage-summary-card"');
+    expect(html).toContain('data-testid="local-storage-database-size"');
+    expect(html).toContain("2.0 MB");
+    expect(html).toContain('data-testid="open-data-dir-button"');
+    expect(html).toContain('data-testid="copy-data-dir-button"');
+    expect(html).not.toContain("storage-bucket-");
   });
 });

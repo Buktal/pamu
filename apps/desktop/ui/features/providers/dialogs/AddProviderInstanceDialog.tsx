@@ -10,7 +10,7 @@ import type {
   ProviderKind,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { AlertCircle } from "lucide-react";
+import { AlertCircle, Check, FolderOpen, FolderSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
@@ -20,15 +20,17 @@ import {
   FormFieldLabel,
 } from "@/components/FormField";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { AcpCommandArgsEditor } from "@/features/providers/config/AcpCommandArgsEditor";
 import {
   type AddInstanceDraft,
@@ -50,7 +52,11 @@ import { isImeComposing } from "@/lib/shortcuts";
 
 export interface AddProviderInstanceDialogProps {
   open: boolean;
+  initialProviderKind?: ProviderKind;
   existingInstanceCount: number;
+  hostActionsAvailable?: boolean;
+  onBrowseExecutable?: () => Promise<string | null>;
+  onBrowseDirectory?: () => Promise<string | null>;
   onClose: () => void;
   onCreate: (input: CreateProviderInstanceInput) => Promise<boolean>;
 }
@@ -61,12 +67,15 @@ export interface AddProviderInstanceDialogBodyProps {
   argRowIds?: readonly string[];
   submitting: boolean;
   visibleError: TranslationKey | null;
+  omitFooter?: boolean;
   onSelectProvider: (providerKind: ProviderKind) => void;
   onDraftChange: (
     updater: (prev: AddInstanceDraft) => AddInstanceDraft,
   ) => void;
   onAddArg?: () => void;
   onRemoveArg?: (index: number) => void;
+  onBrowseExecutable?: () => Promise<string | null>;
+  onBrowseDirectory?: () => Promise<string | null>;
   onClose: () => void;
   onSubmit: () => void;
 }
@@ -114,10 +123,13 @@ export function AddProviderInstanceDialogBody({
   argRowIds,
   submitting,
   visibleError,
+  omitFooter = false,
   onSelectProvider,
   onDraftChange,
   onAddArg,
   onRemoveArg,
+  onBrowseExecutable,
+  onBrowseDirectory,
   onClose,
   onSubmit,
 }: AddProviderInstanceDialogBodyProps) {
@@ -148,7 +160,7 @@ export function AddProviderInstanceDialogBody({
 
       {/* Provider selection grid: 5 built-ins + Generic ACP (Local Command) */}
       <FormField>
-        <FormFieldLabel className="text-xs text-muted-foreground">
+        <FormFieldLabel className="text-sm text-muted-foreground">
           {t("provider.addSelectProvider")}
         </FormFieldLabel>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -164,34 +176,35 @@ export function AddProviderInstanceDialogBody({
                 disabled={atLimit || submitting}
                 onClick={() => onSelectProvider(providerId)}
                 className={cn(
-                  "flex flex-col gap-1 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                  "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
                   selected
-                    ? "border-border-hover bg-selected text-foreground"
+                    ? "border-primary bg-selected text-foreground"
                     : "border-border-subtle bg-panel text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                 )}
               >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={cn(
-                      "size-2 shrink-0 rounded-full",
-                      PROVIDER_ACCENT_DOT_CLASS[meta.defaultAccentColor],
-                    )}
-                  />
-                  <span className="truncate text-sm font-medium text-foreground">
-                    {t(meta.shortNameKey)}
-                  </span>
-                </div>
+                <span
+                  className={cn(
+                    "h-3.5 w-1 shrink-0 rounded-full",
+                    PROVIDER_ACCENT_DOT_CLASS[meta.defaultAccentColor],
+                  )}
+                />
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                  {t(meta.shortNameKey)}
+                </span>
+                {selected && (
+                  <Check className="size-3.5 shrink-0 text-primary-surface-foreground" />
+                )}
               </Pressable>
             );
           })}
         </div>
       </FormField>
 
-      {/* Display name & semantic accent color swatch picker */}
+      {/* Display name & compact accent swatch strip */}
       <FormField>
         <FormFieldLabel
           htmlFor="add-instance-display-name"
-          className="text-xs text-muted-foreground"
+          className="text-sm text-muted-foreground"
         >
           {t("provider.displayNameLabel")}
         </FormFieldLabel>
@@ -220,10 +233,10 @@ export function AddProviderInstanceDialogBody({
       </FormField>
 
       <FormField>
-        <FormFieldLabel className="text-xs text-muted-foreground">
+        <FormFieldLabel className="text-sm text-muted-foreground">
           {t("provider.accentColorLabel")}
         </FormFieldLabel>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {PROVIDER_ACCENT_COLORS.map((color: ProviderAccentColor) => {
             const selected = draft.accentColor === color;
             return (
@@ -238,15 +251,15 @@ export function AddProviderInstanceDialogBody({
                   onDraftChange((prev) => ({ ...prev, accentColor: color }))
                 }
                 className={cn(
-                  "inline-flex size-6 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex size-5 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   selected
                     ? "border-foreground bg-selected"
-                    : "border-border-subtle bg-panel hover:border-border-hover",
+                    : "border-transparent hover:border-border-hover",
                 )}
               >
                 <span
                   className={cn(
-                    "size-3.5 rounded-full",
+                    "size-3 rounded-full",
                     PROVIDER_ACCENT_DOT_CLASS[color],
                   )}
                 />
@@ -285,30 +298,64 @@ export function AddProviderInstanceDialogBody({
               );
             }
 
+            const browseHandler =
+              field.id === "commandPath"
+                ? onBrowseExecutable
+                : field.id === "homePath"
+                  ? onBrowseDirectory
+                  : undefined;
+
             return (
               <FormField key={field.id} className="gap-1">
                 <FormFieldLabel
                   htmlFor={field.addInputId}
-                  className="text-xs text-muted-foreground"
+                  className="text-sm text-muted-foreground"
                 >
                   {t(field.labelKey)}
                 </FormFieldLabel>
-                <Input
-                  id={field.addInputId}
-                  data-testid={field.addTestId}
-                  type="text"
-                  disabled={atLimit || submitting}
-                  value={readAddFieldValue(draft, field.id)}
-                  onChange={(event) =>
-                    onDraftChange(
-                      updateAddFieldValue(field.id, event.target.value),
-                    )
-                  }
-                  placeholder={
-                    field.placeholderKey ? t(field.placeholderKey) : undefined
-                  }
-                  className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    id={field.addInputId}
+                    data-testid={field.addTestId}
+                    type="text"
+                    disabled={atLimit || submitting}
+                    value={readAddFieldValue(draft, field.id)}
+                    onChange={(event) =>
+                      onDraftChange(
+                        updateAddFieldValue(field.id, event.target.value),
+                      )
+                    }
+                    placeholder={
+                      field.placeholderKey ? t(field.placeholderKey) : undefined
+                    }
+                    className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
+                  />
+                  {browseHandler && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      disabled={atLimit || submitting}
+                      onClick={() => {
+                        void browseHandler().then((picked) => {
+                          if (picked) {
+                            onDraftChange(
+                              updateAddFieldValue(field.id, picked),
+                            );
+                          }
+                        });
+                      }}
+                      className="shrink-0"
+                    >
+                      {field.id === "commandPath" ? (
+                        <FolderSearch data-icon="inline-start" />
+                      ) : (
+                        <FolderOpen data-icon="inline-start" />
+                      )}
+                      {t("provider.browse")}
+                    </Button>
+                  )}
+                </div>
               </FormField>
             );
           })}
@@ -321,28 +368,30 @@ export function AddProviderInstanceDialogBody({
         </FormFieldError>
       )}
 
-      <AppDialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={submitting}
-          onClick={onClose}
-        >
-          {t("deleteThreadDialog.cancel")}
-        </Button>
-        <Button
-          type="button"
-          variant={canSubmit ? "default" : "outline"}
-          size="sm"
-          data-testid="add-instance-submit-button"
-          disabled={!canSubmit}
-          onClick={onSubmit}
-        >
-          {submitting && <Spinner data-icon="inline-start" />}
-          {t("provider.addInstanceSubmit")}
-        </Button>
-      </AppDialogFooter>
+      {!omitFooter && (
+        <AppDialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            size="default"
+            disabled={submitting}
+            onClick={onClose}
+          >
+            {t("deleteThreadDialog.cancel")}
+          </Button>
+          <Button
+            type="button"
+            variant={canSubmit ? "default" : "outline"}
+            size="default"
+            data-testid="add-instance-submit-button"
+            disabled={!canSubmit}
+            onClick={onSubmit}
+          >
+            {submitting && <AppSpinner data-icon="inline-start" />}
+            {t("provider.addInstanceSubmit")}
+          </Button>
+        </AppDialogFooter>
+      )}
     </div>
   );
 }
@@ -350,13 +399,17 @@ export function AddProviderInstanceDialogBody({
 // Renders the Add Provider Instance dialog covering 5 built-ins + Generic ACP (local command).
 export function AddProviderInstanceDialog({
   open,
+  initialProviderKind = "claude",
   existingInstanceCount,
+  hostActionsAvailable = false,
+  onBrowseExecutable,
+  onBrowseDirectory,
   onClose,
   onCreate,
 }: AddProviderInstanceDialogProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<AddInstanceDraft>(() =>
-    createInitialAddDraft("claude"),
+    createInitialAddDraft(initialProviderKind),
   );
   const [argRowIds, setArgRowIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -364,12 +417,12 @@ export function AddProviderInstanceDialog({
 
   useEffect(() => {
     if (open) {
-      setDraft(createInitialAddDraft("claude"));
+      setDraft(createInitialAddDraft(initialProviderKind));
       setArgRowIds([]);
       setSubmittedOnce(false);
       setSubmitting(false);
     }
-  }, [open]);
+  }, [initialProviderKind, open]);
 
   const atLimit = existingInstanceCount >= MAX_PROVIDER_INSTANCES;
   const validationError = validateAddInstanceDraft(
@@ -414,48 +467,82 @@ export function AddProviderInstanceDialog({
       <AppDialogContent
         showCloseButton={!submitting}
         data-testid="add-provider-instance-dialog"
-        className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
+        className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-lg"
       >
-        <DialogHeader>
-          <AppDialogTitle className="text-lg">
-            {t("provider.addInstanceTitle")}
-          </AppDialogTitle>
+        <AppDialogHeader>
+          <AppDialogTitle>{t("provider.addInstanceTitle")}</AppDialogTitle>
           <AppDialogDescription>
             {t("provider.addInstanceDescription", {
               count: existingInstanceCount,
               max: MAX_PROVIDER_INSTANCES,
             })}
           </AppDialogDescription>
-        </DialogHeader>
+        </AppDialogHeader>
 
-        <AddProviderInstanceDialogBody
-          existingInstanceCount={existingInstanceCount}
-          draft={draft}
-          argRowIds={argRowIds}
-          submitting={submitting}
-          visibleError={visibleError}
-          onSelectProvider={handleSelectProvider}
-          onDraftChange={setDraft}
-          onAddArg={() => {
-            setArgRowIds((prev) => [
-              ...prev,
-              `new-arg-${Date.now()}-${prev.length}`,
-            ]);
-            setDraft((prev) => ({
-              ...prev,
-              commandArgs: [...prev.commandArgs, ""],
-            }));
-          }}
-          onRemoveArg={(index) => {
-            setArgRowIds((prev) => prev.filter((_, idx) => idx !== index));
-            setDraft((prev) => ({
-              ...prev,
-              commandArgs: prev.commandArgs.filter((_, idx) => idx !== index),
-            }));
-          }}
-          onClose={onClose}
-          onSubmit={() => void handleSubmit()}
-        />
+        <AppDialogBody>
+          <AddProviderInstanceDialogBody
+            existingInstanceCount={existingInstanceCount}
+            draft={draft}
+            argRowIds={argRowIds}
+            submitting={submitting}
+            visibleError={visibleError}
+            omitFooter
+            onSelectProvider={handleSelectProvider}
+            onDraftChange={setDraft}
+            onBrowseExecutable={
+              hostActionsAvailable ? onBrowseExecutable : undefined
+            }
+            onBrowseDirectory={
+              hostActionsAvailable ? onBrowseDirectory : undefined
+            }
+            onAddArg={() => {
+              setArgRowIds((prev) => [
+                ...prev,
+                `new-arg-${Date.now()}-${prev.length}`,
+              ]);
+              setDraft((prev) => ({
+                ...prev,
+                commandArgs: [...prev.commandArgs, ""],
+              }));
+            }}
+            onRemoveArg={(index) => {
+              setArgRowIds((prev) => prev.filter((_, idx) => idx !== index));
+              setDraft((prev) => ({
+                ...prev,
+                commandArgs: prev.commandArgs.filter((_, idx) => idx !== index),
+              }));
+            }}
+            onClose={onClose}
+            onSubmit={() => void handleSubmit()}
+          />
+        </AppDialogBody>
+
+        <AppDialogFooter className="shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="default"
+            disabled={submitting}
+            onClick={onClose}
+          >
+            {t("deleteThreadDialog.cancel")}
+          </Button>
+          <Button
+            type="button"
+            variant={
+              !atLimit && !submitting && !validationError
+                ? "default"
+                : "outline"
+            }
+            size="default"
+            data-testid="add-instance-submit-button"
+            disabled={atLimit || submitting || validationError !== null}
+            onClick={() => void handleSubmit()}
+          >
+            {submitting && <AppSpinner data-icon="inline-start" />}
+            {t("provider.addInstanceSubmit")}
+          </Button>
+        </AppDialogFooter>
       </AppDialogContent>
     </Dialog>
   );

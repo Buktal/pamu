@@ -387,9 +387,11 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
     expect(html).toContain('data-testid="marketplace-offline-banner"');
     expect(html).toContain("当前处于离线缓存模式");
 
-    // 5 built-in native badges
+    // Built-in section omits redundant per-card "built-in" tags
     for (const id of ["claude", "codex", "antigravity", "opencode", "pi"]) {
-      expect(html).toContain(`data-testid="marketplace-native-badge-${id}"`);
+      expect(html).not.toContain(
+        `data-testid="marketplace-native-badge-${id}"`,
+      );
     }
 
     // All 5 version states represented honestly

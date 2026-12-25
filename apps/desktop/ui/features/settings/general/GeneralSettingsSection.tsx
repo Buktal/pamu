@@ -7,12 +7,13 @@ import type { LanguagePreference } from "@pamu/contracts";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import {
+  matchesSettingsRowSearch,
   SettingsCard,
   SettingsPageHeader,
   SettingsRow,
 } from "@/components/SettingsLayout";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { useSettingsStore } from "@/state";
+import { useNavigationStore, useSettingsStore } from "@/state";
 import { ExternalEditorSettingRow } from "./ExternalEditorSettingRow";
 import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
@@ -21,6 +22,7 @@ import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
 // Renders the General settings section (language, tray, proxy, editor, terminal shell, worktrees).
 export function GeneralSettingsSection() {
   const { t } = useTranslation();
+  const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const language = useSettingsStore((state) => state.settings.language);
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
@@ -40,47 +42,68 @@ export function GeneralSettingsSection() {
         description={t("settings.generalDescription")}
       />
 
-      <div className="flex flex-col gap-4">
-        <SettingsCard>
-          <SettingsRow
-            label={t("settings.languageLabel")}
-            controlWidth="auto"
-            control={
-              <SegmentedControl
-                value={language}
-                onValueChange={(next) => void setLanguage(next)}
-                options={languageOptions}
-                ariaLabel={t("settings.languageLabel")}
-                testId="language-setting-control"
-              />
-            }
-          />
-
-          {platform !== "macos" && (
+      <div className="flex flex-col gap-6">
+        <section className="flex flex-col gap-2">
+          <h2 className="px-1 text-base font-medium text-foreground">
+            {t("settings.general.sectionGeneralHeading")}
+          </h2>
+          <SettingsCard>
             <SettingsRow
-              testId="close-to-tray-setting-row"
-              label={t("settings.general.closeToTray.label")}
-              description={t("settings.general.closeToTray.description")}
+              label={t("settings.languageLabel")}
               controlWidth="auto"
+              highlighted={matchesSettingsRowSearch(settingsSearch, [
+                t("settings.languageLabel"),
+                "language",
+                "locale",
+                "语言",
+              ])}
               control={
-                <ToggleSwitch
-                  checked={closeToTray}
-                  onCheckedChange={(checked) => void setCloseToTray(checked)}
-                  ariaLabel={t("settings.general.closeToTray.label")}
-                  testId="close-to-tray-toggle"
+                <SegmentedControl
+                  value={language}
+                  onValueChange={(next) => void setLanguage(next)}
+                  options={languageOptions}
+                  ariaLabel={t("settings.languageLabel")}
+                  testId="language-setting-control"
                 />
               }
             />
-          )}
 
-          <OutboundProxySettingRow />
-        </SettingsCard>
+            {platform !== "macos" && (
+              <SettingsRow
+                testId="close-to-tray-setting-row"
+                label={t("settings.general.closeToTray.label")}
+                description={t("settings.general.closeToTray.description")}
+                controlWidth="auto"
+                highlighted={matchesSettingsRowSearch(settingsSearch, [
+                  t("settings.general.closeToTray.label"),
+                  "tray",
+                  "托盘",
+                ])}
+                control={
+                  <ToggleSwitch
+                    checked={closeToTray}
+                    onCheckedChange={(checked) => void setCloseToTray(checked)}
+                    ariaLabel={t("settings.general.closeToTray.label")}
+                    testId="close-to-tray-toggle"
+                  />
+                }
+              />
+            )}
 
-        <SettingsCard>
-          <ExternalEditorSettingRow />
-          <TerminalShellSettingRow />
-          <WorktreesDirectorySettingRow />
-        </SettingsCard>
+            <OutboundProxySettingRow />
+          </SettingsCard>
+        </section>
+
+        <section className="flex flex-col gap-2">
+          <h2 className="px-1 text-base font-medium text-foreground">
+            {t("settings.general.sectionToolsHeading")}
+          </h2>
+          <SettingsCard>
+            <ExternalEditorSettingRow />
+            <TerminalShellSettingRow />
+            <WorktreesDirectorySettingRow />
+          </SettingsCard>
+        </section>
       </div>
     </>
   );

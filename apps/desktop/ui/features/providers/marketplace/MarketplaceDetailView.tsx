@@ -31,18 +31,19 @@ import {
   AppDropdownMenuItem,
 } from "@/components/Overlays";
 import { SettingsCard } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import {
   PROVIDER_UI_CATALOG,
   type ProviderInstanceState,
   readinessBadgeSpec,
   resolveAccentDotClass,
 } from "@/features/providers";
+import { localizeCliBrokenReason } from "@/i18n";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { appToast } from "@/state";
 import { AgentBrandIcon } from "./AgentBrandIcon";
@@ -147,6 +148,15 @@ function MarketplaceDetailHeaderCard({
             >
               {versionSummary}
             </p>
+            {entry.brokenReason &&
+              entry.versionState === "installed_but_broken" && (
+                <p
+                  data-testid="marketplace-detail-broken-reason"
+                  className="text-sm text-destructive-surface-foreground"
+                >
+                  {localizeCliBrokenReason(entry.brokenReason, t)}
+                </p>
+              )}
             {(safeWebsite || safeRepository) && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 {safeWebsite && (
@@ -267,7 +277,7 @@ function MarketplaceDetailHeaderCard({
                 <AppDropdownMenuItem
                   data-testid="marketplace-detail-uninstall-cli"
                   onClick={() => onTriggerCliAction(entry, "uninstall")}
-                  className="gap-2 text-destructive focus:text-destructive"
+                  className="gap-2 text-destructive-surface-foreground focus:text-destructive-surface-foreground"
                 >
                   <Trash2 className="size-3.5" />
                   <span>{t("marketplace.detailUninstallCliAction")}</span>
@@ -302,7 +312,7 @@ function ConfiguredAccountSummaryRow({
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <span
           className={cn(
-            "size-2 shrink-0 rounded-full",
+            "h-4 w-1 shrink-0 rounded-full",
             resolveAccentDotClass(
               item.instance.accentColor,
               item.instance.providerKind,
@@ -416,7 +426,7 @@ export function MarketplaceDetailView({
   return (
     <div
       data-testid={`marketplace-detail-view-${entry.id}`}
-      className="mx-auto flex w-full max-w-4xl flex-col gap-5"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button
@@ -439,7 +449,7 @@ export function MarketplaceDetailView({
           onClick={() => onRefreshAgent(entry.id)}
         >
           {busy ? (
-            <Spinner data-icon="inline-start" />
+            <AppSpinner data-icon="inline-start" />
           ) : (
             <RefreshCw data-icon="inline-start" />
           )}

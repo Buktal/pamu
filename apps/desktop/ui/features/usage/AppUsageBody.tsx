@@ -8,7 +8,6 @@ import type {
   UsageSummary,
 } from "@pamu/contracts";
 import { BarChart3, Trash2 } from "lucide-react";
-import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
@@ -121,20 +120,15 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
   ];
 
   return (
-    <section
-      data-testid="usage-summary-strip"
-      className="flex flex-col overflow-hidden rounded-xl bg-surface sm:flex-row sm:items-center"
-    >
-      {items.map((item, index) => (
-        <Fragment key={item.key}>
-          {index > 0 && (
-            <div
-              aria-hidden="true"
-              className="mx-4 h-px bg-border sm:mx-0 sm:h-7 sm:w-px"
-            />
-          )}
+    <div className="@container w-full">
+      <section
+        data-testid="usage-summary-strip"
+        className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-border-subtle @lg:grid-cols-3 @2xl:grid-cols-5"
+      >
+        {items.map((item) => (
           <div
-            className="min-w-0 flex-1 px-4 py-3.5 text-center"
+            key={item.key}
+            className="min-w-0 bg-surface px-4 py-3.5 text-center"
             title={item.title}
           >
             <div
@@ -148,14 +142,14 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
               {item.badge}
             </div>
             {item.subLabel && (
-              <div className="mt-0.5 truncate text-sm text-subtle-foreground">
+              <div className="mt-0.5 truncate text-sm text-subtle-foreground tabular-nums">
                 {item.subLabel}
               </div>
             )}
           </div>
-        </Fragment>
-      ))}
-    </section>
+        ))}
+      </section>
+    </div>
   );
 }
 
@@ -216,7 +210,7 @@ export function AppUsageBody({
 
   if (isEmpty) {
     return (
-      <div className="flex flex-col gap-5" data-testid="app-usage-body">
+      <div className="flex flex-col gap-6" data-testid="app-usage-body">
         <div className="rounded-xl bg-surface">
           <EmptyState
             data-testid="app-usage-empty-state"
@@ -243,7 +237,7 @@ export function AppUsageBody({
   }
 
   return (
-    <div className="flex flex-col gap-5" data-testid="app-usage-body">
+    <div className="flex flex-col gap-6" data-testid="app-usage-body">
       <UsageSummaryStrip summary={snapshot.summary} />
 
       <ActivityHeatmap days={snapshot.heatmapDays} anchorDate={anchorDate} />
