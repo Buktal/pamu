@@ -14,11 +14,30 @@ import {
   NATIVE_SESSION_IMPORT_MAX_BYTES,
   NATIVE_SESSION_IMPORT_MAX_TURNS,
 } from "@pamu/contracts";
+import { z } from "zod";
 
 // Reserve headroom inside the 4 MiB NDJSON bridge stdout limit (`core/adapters/support/src/stdio.rs`)
 // for the JSON response envelope and field escaping so oversized sessions truncate cleanly in-process.
 const HISTORY_WIRE_ENVELOPE_RESERVE_BYTES = 16 * 1024;
+// Mirrors `MAX_IMPORTED_TOOLS_PER_TURN` in `core/provider-api/src/session_ops.rs`.
 const MAX_BRIDGE_TOOL_SUMMARIES_PER_TURN = 64;
+
+const jsonObjectSchema = z.record(z.string(), z.unknown());
+const toolUseBlockSchema = z.object({
+  type: z.literal("tool_use"),
+  name: z.unknown().optional(),
+  input: z.unknown().optional(),
+});
+const textBlockSchema = z.object({
+  type: z.literal("text"),
+  text: z.string(),
+});
+const toolResultBlockSchema = z.object({
+  type: z.literal("tool_result"),
+});
+export const messagePayloadSchema = z.object({
+  content: z.unknown().optional(),
+});
 
 export type ClaudeListSessionsInput = {
   dir?: string | null;
@@ -100,12 +119,10 @@ function extractTextFromContent(content: unknown): string {
   }
   const chunks: string[] = [];
   for (const block of content) {
-    if (!block || typeof block !== "object") continue;
-    const record = block as Record<string, unknown>;
-    if (record.type === "text" && typeof record.text === "string") {
-      const trimmed = record.text.trim();
-      if (trimmed) chunks.push(trimmed);
-    }
+    const parsed = textBlockSchema.safeParse(block);
+    if (!parsed.success) continue;
+    const trimmed = parsed.data.text.trim();
+    if (trimmed) chunks.push(trimmed);
   }
   return chunks.join("\n").trim();
 }
@@ -115,17 +132,14 @@ function extractToolSummaries(content: unknown): ClaudeImportedToolSummary[] {
   if (!Array.isArray(content)) return [];
   const results: ClaudeImportedToolSummary[] = [];
   for (const block of content) {
-    if (!block || typeof block !== "object") continue;
-    const record = block as Record<string, unknown>;
-    if (record.type !== "tool_use") continue;
+    const parsed = toolUseBlockSchema.safeParse(block);
+    if (!parsed.success) continue;
     const toolName =
-      typeof record.name === "string" && record.name.trim()
-        ? record.name.trim()
+      typeof parsed.data.name === "string" && parsed.data.name.trim()
+        ? parsed.data.name.trim()
         : "tool";
-    const input =
-      record.input && typeof record.input === "object"
-        ? (record.input as Record<string, unknown>)
-        : null;
+    const parsedInput = jsonObjectSchema.safeParse(parsed.data.input);
+    const input = parsedInput.success ? parsedInput.data : null;
     const detailCandidate =
       (typeof input?.command === "string" && input.command) ||
       (typeof input?.file_path === "string" && input.file_path) ||
@@ -148,10 +162,7 @@ function extractToolSummaries(content: unknown): ClaudeImportedToolSummary[] {
 export function isToolResultOnlyUserMessage(content: unknown): boolean {
   if (!Array.isArray(content) || content.length === 0) return false;
   return content.every(
-    (block) =>
-      block &&
-      typeof block === "object" &&
-      (block as Record<string, unknown>).type === "tool_result",
+    (block) => toolResultBlockSchema.safeParse(block).success,
   );
 }
 
@@ -171,11 +182,10 @@ export function normalizeClaudeSessionMessages(
     ) {
       continue;
     }
-    const payload =
-      entry.message && typeof entry.message === "object"
-        ? (entry.message as Record<string, unknown>)
-        : null;
-    const content = payload?.content;
+    const parsedPayload = messagePayloadSchema.safeParse(entry.message);
+    const content = parsedPayload.success
+      ? parsedPayload.data.content
+      : undefined;
 
     if (entry.type === "user") {
       if (isToolResultOnlyUserMessage(content)) {
@@ -325,7 +335,7 @@ function clampSingleTurnToWireBudget(
     completedAt: turn.completedAt,
   };
   const available = Math.max(0, maxBytes - serializedTurnBytes(base));
-  // Binary search shrinks text safely even when JSON escaping expands characters (e.g. quotes/newlines).
+  // Shrinks text geometrically (0.8x per step) so JSON-escaped characters still fit inside `budget`.
   const fitField = (text: string, budget: number): string => {
     let candidate = truncateUtf8Bytes(text, budget);
     while (

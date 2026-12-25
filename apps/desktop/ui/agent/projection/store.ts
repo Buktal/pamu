@@ -16,16 +16,16 @@ import {
   type ProjectionHistoryActions,
 } from "./historyActions";
 import {
-  type ActiveMutatingExecutionRoot,
-  reconcileActiveMutatingExecutionRoots,
-} from "./mutatingRoots";
-import {
   MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   MAX_CACHED_THREAD_PROJECTIONS,
   type ThreadProjection,
   type TurnItemDetailEntry,
   turnItemDetailKey,
-} from "./reducer";
+} from "./historyMerge";
+import {
+  type ActiveMutatingExecutionRoot,
+  reconcileActiveMutatingExecutionRoots,
+} from "./mutatingRoots";
 import {
   commitStreamDeltaBatch,
   fetchAndCommitMonotonicSnapshot,

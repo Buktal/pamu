@@ -248,5 +248,105 @@ describe("Claude bridge native session discovery & history", () => {
     expect(
       Buffer.byteLength(JSON.stringify(singleHuge.turns[0]), "utf8"),
     ).toBeLessThanOrEqual(512);
+
+    // Tool-summary cap: exact 64 stays untruncated; 70 trims to 64 and flags truncated.
+    const makeTools = (count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        toolName: "Read",
+        title: `Read: file-${idx}`,
+        summary: `file-${idx}`,
+      }));
+    const exactTools = applyClaudeHistoryBudget(
+      [
+        {
+          prompt: "p",
+          response: "r",
+          toolSummaries: makeTools(64),
+          nativeTurnRef: "t-exact",
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+      10,
+      65_536,
+    );
+    expect(exactTools.truncated).toBe(false);
+    expect(exactTools.turns[0]?.toolSummaries).toHaveLength(64);
+
+    const overTools = applyClaudeHistoryBudget(
+      [
+        {
+          prompt: "p",
+          response: "r",
+          toolSummaries: makeTools(70),
+          nativeTurnRef: "t-over",
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+      10,
+      65_536,
+    );
+    expect(overTools.truncated).toBe(true);
+    expect(overTools.turns[0]?.toolSummaries).toHaveLength(64);
+
+    // Exact serialized byte budget stays untruncated.
+    const sampleTurn = {
+      prompt: "hello",
+      response: "world",
+      toolSummaries: [],
+      nativeTurnRef: "t-byte",
+      startedAt: null,
+      completedAt: null,
+    };
+    const exactWireBytes =
+      Buffer.byteLength(JSON.stringify(sampleTurn), "utf8") + 1;
+    const exactBytes = applyClaudeHistoryBudget(
+      [sampleTurn],
+      10,
+      exactWireBytes,
+    );
+    expect(exactBytes.truncated).toBe(false);
+    expect(exactBytes.omittedTurns).toBe(0);
+    expect(exactBytes.turns).toHaveLength(1);
+
+    const oneByteUnder = applyClaudeHistoryBudget(
+      [sampleTurn],
+      10,
+      exactWireBytes - 1,
+    );
+    expect(oneByteUnder.truncated).toBe(true);
+    expect(oneByteUnder.omittedTurns).toBe(0);
+
+    // Malformed tool_use blocks (null name/input) must retain fallback tool summaries instead of dropping.
+    const malformedTurns = normalizeClaudeSessionMessages([
+      {
+        type: "user",
+        uuid: "u-m",
+        session_id: "sess-mal",
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+        message: { role: "user", content: "run tools" },
+      },
+      {
+        type: "assistant",
+        uuid: "a-m",
+        session_id: "sess-mal",
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "tool_use", name: null, input: null },
+            { type: "tool_use", name: "Bash", input: "not-an-object" },
+          ],
+        },
+      },
+    ]);
+    expect(malformedTurns).toHaveLength(1);
+    expect(malformedTurns[0]?.toolSummaries).toEqual([
+      { toolName: "tool", title: "tool", summary: null },
+      { toolName: "Bash", title: "Bash", summary: null },
+    ]);
   });
 });

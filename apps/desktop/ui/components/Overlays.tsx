@@ -1,7 +1,7 @@
 /**
- * Pamu overlay surface wrappers over CLI-owned Dialog, AlertDialog, Popover, DropdownMenu, and ContextMenu primitives.
- * Centralizes DESIGN.md popover/dialog border, radius, and typography contracts (`border-border bg-popover ring-0`)
- * so feature overlays do not duplicate surface overrides.
+ * Pamu overlay surface wrappers over CLI-owned Dialog, AlertDialog, Popover, HoverCard, Tooltip,
+ * DropdownMenu, and ContextMenu primitives. Centralizes DESIGN.md popover/dialog border, radius,
+ * and typography contracts (`border-border bg-popover ring-0`) so feature overlays do not duplicate surface overrides.
  */
 
 import { cn } from "cn";
@@ -22,7 +22,11 @@ import {
   DropdownMenuSubContent as UiDropdownMenuSubContent,
   DropdownMenuSubTrigger as UiDropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
-import { HoverCardContent as UiHoverCardContent } from "@/components/ui/hover-card";
+import {
+  HoverCard,
+  HoverCardTrigger,
+  HoverCardContent as UiHoverCardContent,
+} from "@/components/ui/hover-card";
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
 import {
   Tooltip,
@@ -32,7 +36,13 @@ import {
 } from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
 
-export { Tooltip, TooltipProvider, TooltipTrigger };
+export {
+  HoverCard,
+  HoverCardTrigger,
+  Tooltip,
+  TooltipProvider,
+  TooltipTrigger,
+};
 
 // Registers an active modal scope strictly while mounted inside an open Base UI dialog portal.
 function OverlayModalScope() {

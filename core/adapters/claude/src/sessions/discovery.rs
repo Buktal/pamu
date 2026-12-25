@@ -160,10 +160,15 @@ pub(crate) async fn run_read_native_session_history(
         )));
     };
     let trimmed_for_parse = trimmed.clone();
+    let deadline = std::time::Instant::now() + CLAUDE_HISTORY_READ_TIMEOUT;
     match tokio::time::timeout(
         CLAUDE_HISTORY_READ_TIMEOUT,
         tokio::task::spawn_blocking(move || {
-            local_scan::parse_local_claude_jsonl_history(&path, &trimmed_for_parse)
+            local_scan::parse_local_claude_jsonl_history_with_deadline(
+                &path,
+                &trimmed_for_parse,
+                Some(deadline),
+            )
         }),
     )
     .await

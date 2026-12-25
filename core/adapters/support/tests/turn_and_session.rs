@@ -802,3 +802,122 @@ fn turn_driver_enforces_lru_bounds_on_blocks_reasoning_and_requests() {
     assert!(driver.take_request(first_req.unwrap()).is_none());
     assert_eq!(driver.take_request(overflow_req), Some(999));
 }
+
+/// Verifies completed tool calls do not promote to MRU so they evict before active calls past 512.
+#[test]
+fn completed_tools_evict_before_active_calls() {
+    use pamu_adapter_support::turn::MAX_TRACKED_TOOL_CALLS;
+
+    let mut driver = TurnDriver::<()>::new(Uuid::new_v4());
+    // Insert `done-first`, complete it (must stay LRU via `peek_mut`), then insert active calls to overflow.
+    assert!(
+        driver
+            .start_tool(sample_start("done-first", "echo first"))
+            .is_some()
+    );
+    for idx in 1..MAX_TRACKED_TOOL_CALLS {
+        assert!(
+            driver
+                .start_tool(sample_start(&format!("active-{idx}"), "work"))
+                .is_some()
+        );
+    }
+    assert!(
+        driver
+            .complete_tool(ToolCallCompletion {
+                call_id: "done-first".into(),
+                status: ToolCallStatus::Completed,
+                output: None,
+                result: None,
+                exit_code: Some(0),
+                error: None,
+            })
+            .is_some()
+    );
+    assert!(
+        driver
+            .start_tool(sample_start("active-overflow", "work"))
+            .is_some()
+    );
+    assert!(
+        driver.tracked_tool("done-first").is_none(),
+        "completing a call must not promote it over active calls in the LRU"
+    );
+    assert!(driver.tracked_tool("active-1").is_some());
+    assert!(driver.tracked_tool("active-overflow").is_some());
+}
+
+/// Verifies `completed` deduplicates up to exact `MAX_COMPLETED_TOOL_CALLS` (2048) before evicting at 2049.
+#[test]
+fn completed_tool_dedup_cap_exact_boundaries() {
+    use pamu_adapter_support::turn::MAX_COMPLETED_TOOL_CALLS;
+
+    let mut cap_driver = TurnDriver::<()>::new(Uuid::new_v4());
+    for idx in 0..MAX_COMPLETED_TOOL_CALLS {
+        assert!(
+            cap_driver
+                .complete_tool(ToolCallCompletion {
+                    call_id: format!("done-{idx}"),
+                    status: ToolCallStatus::Completed,
+                    output: None,
+                    result: None,
+                    exit_code: Some(0),
+                    error: None,
+                })
+                .is_some()
+        );
+    }
+    assert_eq!(cap_driver.tools().completed_len(), MAX_COMPLETED_TOOL_CALLS);
+    assert!(
+        cap_driver
+            .complete_tool(ToolCallCompletion {
+                call_id: "done-0".into(),
+                status: ToolCallStatus::Completed,
+                output: None,
+                result: None,
+                exit_code: Some(0),
+                error: None,
+            })
+            .is_none(),
+        "done-0 must still be deduplicated at exact MAX_COMPLETED_TOOL_CALLS"
+    );
+    assert!(
+        cap_driver
+            .complete_tool(ToolCallCompletion {
+                call_id: format!("done-{MAX_COMPLETED_TOOL_CALLS}"),
+                status: ToolCallStatus::Completed,
+                output: None,
+                result: None,
+                exit_code: Some(0),
+                error: None,
+            })
+            .is_some()
+    );
+    assert_eq!(cap_driver.tools().completed_len(), MAX_COMPLETED_TOOL_CALLS);
+    assert!(
+        cap_driver
+            .complete_tool(ToolCallCompletion {
+                call_id: "done-1".into(),
+                status: ToolCallStatus::Completed,
+                output: None,
+                result: None,
+                exit_code: Some(0),
+                error: None,
+            })
+            .is_none(),
+        "second-oldest completed ID must remain deduplicated after one overflow"
+    );
+    assert!(
+        cap_driver
+            .complete_tool(ToolCallCompletion {
+                call_id: "done-0".into(),
+                status: ToolCallStatus::Completed,
+                output: None,
+                result: None,
+                exit_code: Some(0),
+                error: None,
+            })
+            .is_some(),
+        "oldest unaccessed completed ID must be evicted after overflowing past MAX_COMPLETED_TOOL_CALLS"
+    );
+}

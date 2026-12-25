@@ -12,7 +12,7 @@ use pamu_adapter_support::{
 };
 use pamu_provider_api::{ProviderEvent, ToolCallStatus, ToolKind, classify_tool_kind_with_hint};
 
-use super::turn::{Turn, emit_acp_subagent_extension_update};
+use super::state::{Turn, emit_acp_subagent_extension_update};
 
 /// Maps an ACP `tool_call` update onto `ToolCallStarted` (plus optional output/completion).
 pub(super) fn handle_tool_call(turn: &mut Turn, tc: ToolCall, out: &mut Vec<ProviderEvent>) {

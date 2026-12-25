@@ -56,7 +56,7 @@ export interface WorkspaceChangesToolbarProps {
   mutating: boolean;
   refreshing: boolean;
   displayedMutationError: string | null;
-  onSourceChange: (nextValues: string[]) => void;
+  onSourceChange: (next: GitDiffScope) => void;
   onBatchStageAction: () => void;
   onOpenCommitDialog: () => void;
   onOpenPushDialog: () => void;
@@ -214,16 +214,16 @@ function ChangesSourceToggle({
   activeSource: GitDiffScope;
   unstagedCount: number;
   stagedCount: number;
-  onSourceChange: (nextValues: string[]) => void;
+  onSourceChange: (next: GitDiffScope) => void;
 }) {
   const { t } = useTranslation();
 
   return (
     <SegmentedControl
       value={activeSource}
-      onValueChange={(next) => onSourceChange([next])}
+      onValueChange={onSourceChange}
       size="xs"
-      ariaLabel={t("git.sourceUnstaged")}
+      ariaLabel={t("git.sourceScopeAriaLabel")}
       options={[
         {
           value: "unstaged",

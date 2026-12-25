@@ -279,3 +279,11 @@ export async function resolveClaudeQueryPolicy(
     effort,
   };
 }
+
+// Reads the optional temporary restricted settings file path injected by the Rust adapter.
+export function resolveBridgeRestrictedSettingsPath(
+  raw: string | undefined = process.env.PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE,
+): string | undefined {
+  const trimmed = raw?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}

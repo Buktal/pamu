@@ -47,7 +47,7 @@ flowchart TD
 ## 快捷键、生命周期与退出边界
 
 - **快捷键中枢**：`ui/lib/shortcuts.ts` 为全应用唯一 `window` `keydown` 注册与分发入口（优先级 `composer > thread > global`、LIFO 派发、IME 让位与模态门控）。
-- **壳层生命周期**：`features/shell/lifecycle/shellRuntime.ts` 托管启动水合与事件订阅，保持 `App.tsx` 仅作布局装配。
+- **壳层生命周期**：`features/shell/lifecycle/shellRuntime.ts` 托管启动水合与事件订阅，保持 `DesktopShell.tsx` 仅作布局装配。
 - **退出与开库故障边界**：`components/task-confirmation/` 统一渲染退出、更新重启、快照恢复与重置确认（消费 `RuntimeExitSummary`，零导入业务域）。开库故障在创建 WebView 前由宿主原生弹窗处置，前端不设启动排障态。
 
 ## 目录职责

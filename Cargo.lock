@@ -3527,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "pamu"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arc-swap",
  "chacha20poly1305",
@@ -3597,6 +3597,7 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "dunce",
+ "log",
  "pamu-adapter-acp",
  "pamu-adapter-support",
  "pamu-agent-runtime",

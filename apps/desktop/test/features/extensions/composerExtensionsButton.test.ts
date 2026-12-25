@@ -297,4 +297,99 @@ describe("Composer Extensions compact button & popover", () => {
       "extensions-rules-skills",
     );
   });
+
+  test("toggleComposerMcpServer invalidates flat workspace prefix and user configs only on user_pamu toggles", async () => {
+    const { QueryClient } = await import("@tanstack/react-query");
+    const { installTestTransports, resetTestTransports } = await import(
+      "#test/support/transportHarness"
+    );
+    const { toggleComposerMcpServer } = await import(
+      "@/features/extensions/mcp/mcpHelpers"
+    );
+    const { EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, workspaceExtensionsQueryKey } =
+      await import("@/state");
+
+    const calls: string[] = [];
+    const baseServer = BASE_SNAPSHOT.mcpServers[0];
+    if (!baseServer) {
+      throw new Error("BASE_SNAPSHOT must include at least one MCP server");
+    }
+    installTestTransports({
+      shell: {
+        updateExternalMcpServer: async (input) => {
+          calls.push("update_user");
+          return {
+            id: input.id,
+            name: input.name ?? "docs-mcp",
+            enabled: input.enabled ?? true,
+            transport: {
+              type: "stdio",
+              command: "npx",
+              args: [],
+              cwd: null,
+              env: [],
+            },
+          };
+        },
+      },
+      agent: {
+        setWorkspaceExtensionOverride: async (req) => {
+          calls.push("set_override");
+          return {
+            workspaceId: req.workspaceId,
+            extensionKind: req.extensionKind,
+            itemKey: req.itemKey,
+            enabled: req.enabled,
+            updatedAt: 1000,
+          };
+        },
+      },
+    });
+    try {
+      const client = new QueryClient();
+      const key = workspaceExtensionsQueryKey("ws-1", null, "claude");
+      const refresh = async () => BASE_SNAPSHOT;
+
+      // Toggling a user_pamu server invalidates both flat workspace prefix and user configs.
+      client.setQueryData(key, BASE_SNAPSHOT);
+      client.setQueryData(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, []);
+      await toggleComposerMcpServer({
+        server: baseServer,
+        nextEnabled: false,
+        workspaceId: "ws-1",
+        queryClient: client,
+        refresh,
+      });
+      expect(calls).toEqual(["update_user"]);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(
+        client.getQueryState(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY)
+          ?.isInvalidated,
+      ).toBe(true);
+
+      // Toggling a workspace_declaration server invalidates workspace extensions without touching user configs.
+      client.setQueryData(key, BASE_SNAPSHOT);
+      client.setQueryData(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, []);
+      await toggleComposerMcpServer({
+        server: {
+          ...baseServer,
+          id: "workspace:repo-mcp",
+          name: "repo-mcp",
+          source: "workspace_declaration",
+        },
+        nextEnabled: false,
+        workspaceId: "ws-1",
+        queryClient: client,
+        refresh,
+      });
+      expect(calls).toEqual(["update_user", "set_override"]);
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      expect(
+        client.getQueryState(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY)
+          ?.isInvalidated,
+      ).toBe(false);
+    } finally {
+      resetTestTransports();
+    }
+  });
 });

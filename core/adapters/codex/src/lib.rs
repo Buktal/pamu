@@ -88,6 +88,7 @@ impl ProviderAdapter for CodexAdapter {
         Some(home::continuation_identity(launch))
     }
 
+    /// Reports that Codex overrides native MCP declarations matching configured server names.
     fn overrides_native_mcp_by_name(&self) -> bool {
         true
     }

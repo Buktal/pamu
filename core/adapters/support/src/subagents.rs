@@ -94,11 +94,6 @@ impl<E> SubagentRegistry<E> {
         }
     }
 
-    /// Returns the configured hard upper bound on total tracked subagent entries.
-    pub fn max_total(&self) -> usize {
-        self.max_total
-    }
-
     /// Returns the number of tracked subagent entries currently retained in memory.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -141,24 +136,25 @@ impl<E> SubagentRegistry<E> {
             .expect("inserted subagent entry must exist")
     }
 
-    /// Evicts oldest settled entries when at `max_history`, falling back to hard oldest-entry
-    /// eviction when `max_total` is reached so leaked remote subagents cannot grow unbounded.
+    /// Evicts oldest settled entries past `max_history`, then oldest entries past `max_total`.
     fn evict_for_insert(&mut self) {
-        if self.entries.len() >= self.max_history {
+        while self.entries.len() >= self.max_history {
             let settled_victim = self
                 .entries
                 .iter()
                 .rev()
                 .find(|(_, entry)| !entry.status.is_active())
                 .map(|(id, _)| id.clone());
-            if let Some(victim) = settled_victim {
-                self.entries.pop(&victim);
-                self.purge_interactions_for(&victim);
-            }
+            let Some(victim) = settled_victim else {
+                break;
+            };
+            self.entries.pop(&victim);
+            self.purge_interactions_for(&victim);
         }
-        if self.entries.len() >= self.max_total
-            && let Some((evicted_id, _)) = self.entries.pop_lru()
-        {
+        while self.entries.len() >= self.max_total {
+            let Some((evicted_id, _)) = self.entries.pop_lru() else {
+                break;
+            };
             self.purge_interactions_for(&evicted_id);
         }
     }

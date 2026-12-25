@@ -1,7 +1,7 @@
 /**
  * Orchestrates top-level desktop shell state: first-launch onboarding gating, workspace/thread
  * selection, pane visibility, runtime side-effect bridges, and active thread projection sync.
- * Keeps `App.tsx` focused strictly on layout composition and view mounting.
+ * Keeps `DesktopShell.tsx` focused strictly on layout composition and view mounting.
  */
 
 import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";

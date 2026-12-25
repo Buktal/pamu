@@ -16,7 +16,7 @@ use crate::{
     launch_args::pi_config,
 };
 
-use super::runner::Session;
+use super::state::Session;
 
 /// Timeout for startup `get_state` verification and in-session control RPCs (`set_model`, `set_thinking_level`).
 const CONTROL_RPC_TIMEOUT: Duration = Duration::from_secs(15);

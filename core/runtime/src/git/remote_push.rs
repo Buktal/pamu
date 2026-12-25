@@ -548,8 +548,8 @@ fn push_bounded_tail(tail: &mut VecDeque<u8>, bytes: &[u8], cap: usize) {
     tail.extend(slice.iter().copied());
 }
 
-/// Awaits stdout/stderr capture tasks up to `drain_timeout`, aborting hung readers via
-/// `AbortOnDropHandle` if a detached hook descendant keeps pipe descriptors open after exit.
+/// Awaits stdout/stderr capture tasks independently up to `drain_timeout`, aborting hung readers via
+/// `AbortOnDropHandle` while preserving any sibling stream that completed before expiry.
 pub(super) async fn drain_push_streams_bounded(
     stdout_task: AbortOnDropHandle<BoundedStreamResult>,
     stderr_task: AbortOnDropHandle<BoundedStreamResult>,
@@ -559,15 +559,11 @@ pub(super) async fn drain_push_streams_bounded(
         text: String::new(),
         truncated: false,
     };
-    let joined = tokio::time::timeout(drain_timeout, async {
-        let (out, err) = tokio::join!(stdout_task, stderr_task);
-        (
-            out.unwrap_or_else(|_| empty()),
-            err.unwrap_or_else(|_| empty()),
-        )
-    })
-    .await;
-    joined.unwrap_or_else(|_| (empty(), empty()))
+    let (out, err) = tokio::join!(
+        pamu_platform::process::drain_pipe_task_within(stdout_task, drain_timeout),
+        pamu_platform::process::drain_pipe_task_within(stderr_task, drain_timeout),
+    );
+    (out.unwrap_or_else(empty), err.unwrap_or_else(empty))
 }
 
 /// Builds a cancelled `ControlledPushOutcome`.

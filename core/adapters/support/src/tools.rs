@@ -45,51 +45,27 @@ fn first_non_empty_str<'a>(obj: &'a Map<String, Value>, keys: &[&str]) -> Option
     })
 }
 
+/// Common JSON field names carrying a shell command string across providers.
+const COMMAND_INPUT_KEYS: &[&str] = &[
+    "command",
+    "CommandLine",
+    "command_line",
+    "commandLine",
+    "cmd",
+];
+
 /// Extracts a shell command line from common JSON argument field names across providers.
 pub fn extract_command_from_input(input: &Value) -> Option<String> {
     let obj = input.as_object()?;
-    first_non_empty_str(
-        obj,
-        &[
-            "command",
-            "CommandLine",
-            "command_line",
-            "commandLine",
-            "cmd",
-        ],
-    )
-    .map(ToOwned::to_owned)
+    first_non_empty_str(obj, COMMAND_INPUT_KEYS).map(ToOwned::to_owned)
 }
 
 /// Derives a concise display title for a tool invocation from its name, classified kind, and input.
 pub fn extract_tool_title(tool_name: &str, kind: ToolKind, input: Option<&Value>) -> String {
-    extract_tool_title_with_command(tool_name, kind, None, input)
-}
-
-/// Derives a concise display title for a tool invocation, honoring an already-extracted command
-/// before falling back to kind-aware JSON argument keys and finally `tool_name`.
-pub fn extract_tool_title_with_command(
-    tool_name: &str,
-    kind: ToolKind,
-    command: Option<&str>,
-    input: Option<&Value>,
-) -> String {
-    if let Some(cmd) = command.map(str::trim).filter(|cmd| !cmd.is_empty()) {
-        return compact_title(cmd);
-    }
     let obj = input.and_then(Value::as_object);
     let candidate = obj.and_then(|map| match kind {
-        ToolKind::Command => first_non_empty_str(
-            map,
-            &[
-                "command",
-                "CommandLine",
-                "command_line",
-                "commandLine",
-                "cmd",
-                "description",
-            ],
-        ),
+        ToolKind::Command => first_non_empty_str(map, COMMAND_INPUT_KEYS)
+            .or_else(|| first_non_empty_str(map, &["description"])),
         ToolKind::FileRead | ToolKind::FileChange => first_non_empty_str(
             map,
             &[

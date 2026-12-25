@@ -1,10 +1,10 @@
 //! Provider availability probing and local workspace registration, listing, relocation, and removal.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use pamu_provider_api::{
-    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderLaunchSpec,
-    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
+    ProviderLaunchSpec, ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch,
 };
 use uuid::Uuid;
 
@@ -24,6 +24,33 @@ use crate::runtime::{
 };
 
 impl AgentRuntime {
+    /// Lists all registered provider descriptions.
+    pub fn providers(&self) -> Vec<ProviderDescription> {
+        self.inner
+            .providers
+            .values()
+            .map(|provider| provider.description())
+            .collect()
+    }
+
+    /// Hydrates runtime secrets and `data_dir` via `instance_resolver` whenever an instance ID is present.
+    pub(in crate::runtime) fn hydrate_launch_if_resolved(
+        &self,
+        spec: ProviderLaunchSpec,
+    ) -> Result<ResolvedProviderLaunch, RuntimeError> {
+        self.inner.instance_resolver.hydrate_launch(spec)
+    }
+
+    /// Resolves a registered provider adapter by identifier.
+    pub(in crate::runtime) fn provider(
+        &self,
+        id: &str,
+    ) -> Result<Arc<dyn ProviderAdapter>, RuntimeError> {
+        self.inner.providers.get(id).cloned().ok_or_else(|| {
+            RuntimeError::Core(crate::error::RuntimeCoreError::UnknownProvider(id.into()))
+        })
+    }
+
     /// Resolves `instance_id` via the runtime instance resolver and probes its availability, auth, and capabilities.
     pub async fn probe_instance(&self, instance_id: &str) -> Result<ProviderStatus, RuntimeError> {
         let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;

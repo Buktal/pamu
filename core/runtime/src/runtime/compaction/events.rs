@@ -107,11 +107,7 @@ impl State {
         if self.compactions.is_timed_out(thread_id, turn_id) {
             return;
         }
-        let secret_values = self
-            .connections
-            .get(&thread_id)
-            .map(|conn| conn.active_secret_values.as_slice())
-            .unwrap_or(&[]);
+        let secret_values = self.active_secret_values(thread_id);
         let summary = summary.map(|raw| {
             let scrubbed = crate::redaction::redact_secrets_with_values(&raw, secret_values);
             crate::turn::truncate_utf8_head_str(&scrubbed, crate::turn::MAX_FAILURE_SUMMARY_BYTES).0
@@ -183,11 +179,7 @@ impl State {
         if self.compactions.is_timed_out(thread_id, turn.id) {
             return;
         }
-        let secret_values = self
-            .connections
-            .get(&thread_id)
-            .map(|conn| conn.active_secret_values.as_slice())
-            .unwrap_or(&[]);
+        let secret_values = self.active_secret_values(thread_id);
         let scrubbed = crate::redaction::redact_secrets_with_values(&message, secret_values);
         let (message, _) =
             crate::turn::truncate_utf8_head_str(&scrubbed, crate::turn::MAX_FAILURE_SUMMARY_BYTES);

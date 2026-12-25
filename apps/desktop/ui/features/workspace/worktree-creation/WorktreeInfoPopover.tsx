@@ -24,8 +24,11 @@ import { useTranslation } from "react-i18next";
 import { revealWorkspacePath } from "@/agent/shell";
 import { Button, Pressable } from "@/components/Button";
 import {
+  AppHoverCardContent,
   AppPopoverContent,
   AppTooltipContent,
+  HoverCard,
+  HoverCardTrigger,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
@@ -77,7 +80,7 @@ export function WorktreeHoverCardBody({ thread }: { thread: Thread }) {
   );
 }
 
-// Renders a single restrained `GitBranch` icon in a sidebar thread row with a detailed hover tooltip card.
+// Renders a single restrained `GitBranch` icon in a sidebar thread row with a detailed hover card.
 export function SidebarWorktreeIndicator({
   thread,
   className,
@@ -91,8 +94,10 @@ export function SidebarWorktreeIndicator({
 
   const missing = !thread.executionRootAvailable;
   return (
-    <Tooltip>
-      <TooltipTrigger
+    <HoverCard>
+      <HoverCardTrigger
+        delay={120}
+        closeDelay={80}
         render={
           <Pressable
             type="button"
@@ -112,11 +117,15 @@ export function SidebarWorktreeIndicator({
         }
       >
         <GitBranch className="size-3" />
-      </TooltipTrigger>
-      <AppTooltipContent side="right" sideOffset={8}>
+      </HoverCardTrigger>
+      <AppHoverCardContent
+        side="right"
+        sideOffset={8}
+        className="w-auto max-w-72 p-2.5"
+      >
         <WorktreeHoverCardBody thread={thread} />
-      </AppTooltipContent>
-    </Tooltip>
+      </AppHoverCardContent>
+    </HoverCard>
   );
 }
 

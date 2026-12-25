@@ -92,10 +92,12 @@ impl ProviderAdapter for OpenCodeAdapter {
         }
     }
 
+    /// Reports that OpenCode overrides native MCP declarations matching configured server names.
     fn overrides_native_mcp_by_name(&self) -> bool {
         true
     }
 
+    /// Returns native workspace config notice rules when connected to a remote OpenCode server.
     fn native_workspace_config_notice_rules(
         &self,
         spec: &ProviderLaunchSpec,

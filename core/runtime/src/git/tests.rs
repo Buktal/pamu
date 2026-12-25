@@ -1826,8 +1826,8 @@ mod remote_push_tests {
         ));
     }
 
-    /// Verifies `drain_push_streams_bounded` aborts hung stdout/stderr readers within the timeout
-    /// so inherited hook FDs on a completed push never stall indefinitely.
+    /// Verifies `drain_push_streams_bounded` aborts a hung stdout reader within the timeout while
+    /// preserving completed stderr diagnostics so failure classification stays accurate.
     #[tokio::test]
     async fn drain_push_streams_bounded_aborts_hung_streams_within_timeout() {
         use std::time::{Duration, Instant};
@@ -1855,6 +1855,6 @@ mod remote_push_tests {
             "hung push pipe must abort within bounded drain timeout"
         );
         assert!(out.text.is_empty());
-        assert!(err.text.is_empty());
+        assert_eq!(err.text, "done");
     }
 }

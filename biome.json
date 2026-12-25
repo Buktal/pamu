@@ -236,7 +236,7 @@
       }
     },
     {
-      "includes": ["apps/desktop/ui/components/**", "apps/desktop/ui/agent/**"],
+      "includes": ["apps/desktop/ui/agent/**"],
       "linter": {
         "rules": {
           "style": {
@@ -268,7 +268,7 @@
                       "@/App",
                       "@/App.tsx"
                     ],
-                    "message": "Shared ui/components and ui/agent modules must not reverse-import ui/features or App.tsx."
+                    "message": "Shared ui/agent modules must not reverse-import ui/features or App.tsx."
                   }
                 ]
               }
@@ -312,7 +312,114 @@
       }
     },
     {
-      "includes": ["apps/desktop/ui/features/**", "apps/desktop/ui/App.tsx"],
+      "includes": ["apps/desktop/ui/components/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@/components/ui/dialog": {
+                    "importNames": [
+                      "DialogContent",
+                      "DialogTitle",
+                      "DialogDescription",
+                      "DialogFooter"
+                    ],
+                    "message": "Import AppDialogContent, AppDialogTitle, AppDialogDescription, or AppDialogFooter from @/components/Overlays instead of raw dialog surface primitives."
+                  },
+                  "@/components/ui/popover": {
+                    "importNames": ["PopoverContent"],
+                    "message": "Import AppPopoverContent from @/components/Overlays instead of raw PopoverContent."
+                  },
+                  "@/components/ui/hover-card": {
+                    "importNames": ["HoverCardContent"],
+                    "message": "Import AppHoverCardContent from @/components/Overlays instead of raw HoverCardContent."
+                  },
+                  "@/components/ui/context-menu": {
+                    "importNames": ["ContextMenuContent"],
+                    "message": "Import AppContextMenuContent from @/components/Overlays instead of raw ContextMenuContent."
+                  },
+                  "@/components/ui/dropdown-menu": {
+                    "importNames": [
+                      "DropdownMenuContent",
+                      "DropdownMenuItem",
+                      "DropdownMenuLabel",
+                      "DropdownMenuRadioItem",
+                      "DropdownMenuSubContent",
+                      "DropdownMenuSubTrigger"
+                    ],
+                    "message": "Import AppDropdownMenu* wrappers from @/components/Overlays instead of raw dropdown-menu surface/item primitives."
+                  }
+                },
+                "patterns": [
+                  {
+                    "group": ["..", "../*", "../**"],
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
+                  },
+                  {
+                    "group": ["#test", "#test/*", "#test/**"],
+                    "message": "Production source files must not import test helpers (#test/*)."
+                  },
+                  {
+                    "group": [
+                      "@tauri-apps/api",
+                      "@tauri-apps/api/*",
+                      "@tauri-apps/api/**"
+                    ],
+                    "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  },
+                  {
+                    "group": [
+                      "@/features",
+                      "@/features/*",
+                      "@/features/**",
+                      "@/App",
+                      "@/App.tsx"
+                    ],
+                    "message": "Shared ui/components modules must not reverse-import ui/features or App.tsx."
+                  },
+                  {
+                    "group": [
+                      "@/components/ui/alert",
+                      "@/components/ui/alert-dialog",
+                      "@/components/ui/badge",
+                      "@/components/ui/button",
+                      "@/components/ui/checkbox",
+                      "@/components/ui/collapsible",
+                      "@/components/ui/empty",
+                      "@/components/ui/field",
+                      "@/components/ui/input-group",
+                      "@/components/ui/kbd",
+                      "@/components/ui/label",
+                      "@/components/ui/switch",
+                      "@/components/ui/textarea",
+                      "@/components/ui/toggle",
+                      "@/components/ui/toggle-group",
+                      "@/components/ui/tooltip"
+                    ],
+                    "message": "Import Pamu shared wrappers instead of wrapped @/components/ui/* primitives."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "apps/desktop/ui/components/ClosableTabs.tsx",
+        "apps/desktop/ui/components/ConfirmDialog.tsx",
+        "apps/desktop/ui/components/EmptyState.tsx",
+        "apps/desktop/ui/components/FormField.tsx",
+        "apps/desktop/ui/components/Overlays.tsx",
+        "apps/desktop/ui/components/SegmentedControl.tsx",
+        "apps/desktop/ui/components/StatusAlert.tsx",
+        "apps/desktop/ui/components/StatusBadge.tsx",
+        "apps/desktop/ui/components/motion/SmoothCollapsible.tsx"
+      ],
       "linter": {
         "rules": {
           "style": {
@@ -338,13 +445,100 @@
                   },
                   {
                     "group": [
-                      "@/components/ui/toggle-group",
-                      "@/components/ui/tooltip",
-                      "@/components/ui/collapsible",
-                      "@/components/ui/badge",
-                      "@/components/ui/label"
+                      "@/features",
+                      "@/features/*",
+                      "@/features/**",
+                      "@/App",
+                      "@/App.tsx"
                     ],
-                    "message": "Import Pamu shared wrappers instead of wrapped @/components/ui/* primitives (SegmentedControl, Overlays, motion, StatusBadge, FormFieldLabel)."
+                    "message": "Shared ui/components modules must not reverse-import ui/features or App.tsx."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/desktop/ui/features/**", "apps/desktop/ui/App.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "@/components/ui/dialog": {
+                    "importNames": [
+                      "DialogContent",
+                      "DialogTitle",
+                      "DialogDescription",
+                      "DialogFooter"
+                    ],
+                    "message": "Import AppDialogContent, AppDialogTitle, AppDialogDescription, or AppDialogFooter from @/components/Overlays instead of raw dialog surface primitives."
+                  },
+                  "@/components/ui/popover": {
+                    "importNames": ["PopoverContent"],
+                    "message": "Import AppPopoverContent from @/components/Overlays instead of raw PopoverContent."
+                  },
+                  "@/components/ui/hover-card": {
+                    "importNames": ["HoverCardContent"],
+                    "message": "Import AppHoverCardContent from @/components/Overlays instead of raw HoverCardContent."
+                  },
+                  "@/components/ui/context-menu": {
+                    "importNames": ["ContextMenuContent"],
+                    "message": "Import AppContextMenuContent from @/components/Overlays instead of raw ContextMenuContent."
+                  },
+                  "@/components/ui/dropdown-menu": {
+                    "importNames": [
+                      "DropdownMenuContent",
+                      "DropdownMenuItem",
+                      "DropdownMenuLabel",
+                      "DropdownMenuRadioItem",
+                      "DropdownMenuSubContent",
+                      "DropdownMenuSubTrigger"
+                    ],
+                    "message": "Import AppDropdownMenu* wrappers from @/components/Overlays instead of raw dropdown-menu surface/item primitives."
+                  }
+                },
+                "patterns": [
+                  {
+                    "group": ["..", "../*", "../**"],
+                    "message": "Do not use parent relative imports (../). Use ./ for same directory, @/* or #scripts/* within the package, or @pamu/* across packages."
+                  },
+                  {
+                    "group": ["#test", "#test/*", "#test/**"],
+                    "message": "Production source files must not import test helpers (#test/*)."
+                  },
+                  {
+                    "group": [
+                      "@tauri-apps/api",
+                      "@tauri-apps/api/*",
+                      "@tauri-apps/api/**"
+                    ],
+                    "message": "Within apps/desktop/ui/, only ui/agent/bridge.ts may import @tauri-apps/api/*."
+                  },
+                  {
+                    "group": [
+                      "@/components/ui/alert",
+                      "@/components/ui/alert-dialog",
+                      "@/components/ui/badge",
+                      "@/components/ui/button",
+                      "@/components/ui/checkbox",
+                      "@/components/ui/collapsible",
+                      "@/components/ui/empty",
+                      "@/components/ui/field",
+                      "@/components/ui/input-group",
+                      "@/components/ui/kbd",
+                      "@/components/ui/label",
+                      "@/components/ui/switch",
+                      "@/components/ui/textarea",
+                      "@/components/ui/toggle",
+                      "@/components/ui/toggle-group",
+                      "@/components/ui/tooltip"
+                    ],
+                    "message": "Import Pamu shared wrappers instead of wrapped @/components/ui/* primitives."
                   }
                 ]
               }

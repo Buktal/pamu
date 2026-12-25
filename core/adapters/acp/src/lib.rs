@@ -148,6 +148,7 @@ impl ProviderAdapter for AcpAdapter {
         }
     }
 
+    /// Returns the active ACP flavor's native workspace config notice rules.
     fn native_workspace_config_notice_rules(
         &self,
         _spec: &ProviderLaunchSpec,

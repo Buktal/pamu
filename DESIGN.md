@@ -94,5 +94,5 @@ First five rules (semantic tokens, type scale, single token source, zero raw `<b
 
 - **Shortcuts & CJK IME**: register global shortcuts in [shortcuts.ts](apps/desktop/ui/lib/shortcuts.ts); yield on `event.isComposing || event.keyCode === 229`.
 - **Contrast & i18n**: `>= 4.5:1` contrast across both themes (`>= 3:1` for interactive switch tracks and non-text boundaries); `zh` + `en` via `i18next` with `~1.3×` text-expansion headroom.
-- **Mass-market UX writing**: write consumer-facing UI copy (`apps/desktop/ui/**/i18n.ts`) in plain, everyday language using the Layer B mapping in [GLOSSARY.md](GLOSSARY.md) (`对话`/`Chat`, `智能体`, `工作副本` etc.); reserve internal engineering terms (Layer A) for code and ADRs; never surface them in UI copy.
+- **Mass-market UX writing**: write consumer-facing UI copy (`apps/desktop/ui/**/i18n.ts` and `apps/desktop/ui/i18n/errors.ts`) in plain, everyday language using the Layer B mapping in [GLOSSARY.md](GLOSSARY.md) (`对话`/`Chat`, `智能体`, `工作副本` etc.); reserve internal engineering terms (Layer A) for code and ADRs; never surface them in UI copy.
 - **Gate**: pass `bun run check:fast`, `bun run build`, and `bun run check:all`; verify Light/Dark at `1200×800`, `1120×740`, and `800×560` with keyboard nav, CJK IME, and `prefers-reduced-motion: reduce`.

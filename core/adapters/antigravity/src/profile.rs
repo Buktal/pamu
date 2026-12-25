@@ -68,6 +68,29 @@ pub(crate) const ANTIGRAVITY_OAUTH_CREDENTIAL_FILES: &[&str] = &[
 #[derive(Debug)]
 pub struct RunTempGuard {
     path: PathBuf,
+    cleaned: bool,
+}
+
+/// Removes `path` from the active run-temp registry, failing fast on lock poison unless unwinding.
+pub(crate) fn remove_active_run_temp(registry: &Mutex<HashSet<PathBuf>>, path: &Path) {
+    match registry.lock() {
+        Ok(mut active) => {
+            active.remove(path);
+        }
+        // Avoid double-panicking if the process is already unwinding; non-unwinding poison fails fast.
+        Err(_) if std::thread::panicking() => {
+            log::warn!("antigravity active run temp lock poisoned during unwind");
+        }
+        Err(_) => panic!("antigravity active run temp lock poisoned"),
+    }
+}
+
+/// Snapshots currently active run-temp paths, failing fast on lock poison instead of sweeping live dirs.
+pub(crate) fn snapshot_active_run_temps(registry: &Mutex<HashSet<PathBuf>>) -> HashSet<PathBuf> {
+    registry
+        .lock()
+        .expect("antigravity active run temp lock poisoned")
+        .clone()
 }
 
 impl RunTempGuard {
@@ -83,25 +106,39 @@ impl RunTempGuard {
             .lock()
             .expect("antigravity active run temp lock poisoned")
             .insert(path.clone());
-        Ok(Self { path })
+        Ok(Self {
+            path,
+            cleaned: false,
+        })
     }
 
     /// Returns the path of this run's temporary directory.
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Removes the temp directory on Tokio's blocking pool so async callers never stall runtime workers.
+    pub async fn cleanup_async(mut self) {
+        if self.cleaned {
+            return;
+        }
+        self.cleaned = true;
+        let path = self.path.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = fs::remove_dir_all(&path);
+            remove_active_run_temp(&ACTIVE_RUN_TEMPS, &path);
+        })
+        .await;
+    }
 }
 
 impl Drop for RunTempGuard {
     fn drop(&mut self) {
-        match ACTIVE_RUN_TEMPS.lock() {
-            Ok(mut active) => {
-                active.remove(&self.path);
-            }
-            // Avoid double-panicking if the process is already unwinding; non-unwinding poison fails fast.
-            Err(_) if std::thread::panicking() => {}
-            Err(_) => panic!("antigravity active run temp lock poisoned"),
+        if self.cleaned {
+            return;
         }
+        self.cleaned = true;
+        remove_active_run_temp(&ACTIVE_RUN_TEMPS, &self.path);
         let _ = fs::remove_dir_all(&self.path);
     }
 }
@@ -120,10 +157,7 @@ pub fn sweep_stale_run_temp_dirs(data_dir: &Path) -> usize {
     let Ok(buckets) = fs::read_dir(&root) else {
         return 0;
     };
-    let active_snapshot: HashSet<PathBuf> = ACTIVE_RUN_TEMPS
-        .lock()
-        .expect("antigravity active run temp lock poisoned")
-        .clone();
+    let active_snapshot = snapshot_active_run_temps(&ACTIVE_RUN_TEMPS);
     let mut removed = 0usize;
     for bucket in buckets.flatten() {
         let bucket_path = bucket.path();

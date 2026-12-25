@@ -201,6 +201,7 @@ export function DesktopShell() {
         showOnboarding={stage.showOnboarding}
         showTerminalDrawer={stage.showTerminalDrawer}
         activeExecutionRoot={stage.activeExecutionRoot}
+        providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
         stageContent={workspaceStageContent}
       />
     </main>

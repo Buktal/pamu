@@ -117,6 +117,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreReasonUnavailableFallback: "当前文件状态不支持自动恢复",
       restoreInlineDiffExpand: "展开对比差异",
       restoreInlineDiffCollapse: "收起对比差异",
+      restoreDiffModeAriaLabel: "对比范围",
       restoreDiffModeImpact: "恢复影响（当前 → 检查点前）",
       restoreDiffModeTurn: "本次改动（检查点前 → 后）",
       restoreOverwriteConfirmLabel:
@@ -270,6 +271,7 @@ export const checkpointsLocale = defineLocaleBundle({
         "This file cannot be restored automatically",
       restoreInlineDiffExpand: "Inspect diff",
       restoreInlineDiffCollapse: "Hide diff",
+      restoreDiffModeAriaLabel: "Comparison scope",
       restoreDiffModeImpact: "Restore impact (disk → before)",
       restoreDiffModeTurn: "Reply changes (before → after)",
       restoreOverwriteConfirmLabel:

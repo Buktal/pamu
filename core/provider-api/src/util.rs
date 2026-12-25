@@ -2,75 +2,8 @@
 //! and desktop shell: serde patch helpers, RFC 4648 base64 encoding/decoding, SHA-256 hex
 //! digesting, and native inline image MIME detection.
 
-use std::collections::HashSet;
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
-
-use crate::{ProviderEnvVarEntry, is_valid_env_var_name, is_valid_secret_ref};
-
-/// Maximum UTF-8 byte length permitted for one non-sensitive environment variable or HTTP header value.
-pub const MAX_ENV_VAR_VALUE_BYTES: usize = 8192;
-
-/// Validates a slice of persisted `ProviderEnvVarEntry` records against count, identifier,
-/// case-insensitive uniqueness, secret-safety, and value-byte limits.
-pub fn validate_provider_env_entries(
-    entries: &[ProviderEnvVarEntry],
-    max_entries: usize,
-    subject: &str,
-) -> Result<(), String> {
-    if entries.len() > max_entries {
-        return Err(format!(
-            "{subject} environment variable count cannot exceed {max_entries}"
-        ));
-    }
-    let mut seen_names = HashSet::with_capacity(entries.len());
-    for entry in entries {
-        if !is_valid_env_var_name(&entry.name) {
-            return Err(format!("Invalid environment variable name: {}", entry.name));
-        }
-        if !seen_names.insert(entry.name.to_ascii_uppercase()) {
-            return Err(format!(
-                "Duplicate environment variable name: {}",
-                entry.name
-            ));
-        }
-        if entry.sensitive {
-            if entry.value.is_some() {
-                return Err(format!(
-                    "Sensitive environment variable {} must not store plaintext value",
-                    entry.name
-                ));
-            }
-            if let Some(secret_ref) = entry.secret_ref.as_deref()
-                && !is_valid_secret_ref(secret_ref)
-            {
-                return Err(format!(
-                    "Invalid secret reference on sensitive environment variable {}",
-                    entry.name
-                ));
-            }
-        } else {
-            if entry.secret_ref.is_some() {
-                return Err(format!(
-                    "Non-sensitive environment variable {} must not carry a secret reference",
-                    entry.name
-                ));
-            }
-            if entry
-                .value
-                .as_deref()
-                .is_some_and(|v| v.contains('\0') || v.len() > MAX_ENV_VAR_VALUE_BYTES)
-            {
-                return Err(format!(
-                    "Environment variable {} contains NUL byte or exceeds max length",
-                    entry.name
-                ));
-            }
-        }
-    }
-    Ok(())
-}
 
 /// Serde module distinguishing omitted JSON keys (`None`), explicit `null` (`Some(None)`),
 /// and concrete values (`Some(Some(T))`) across patch DTOs.

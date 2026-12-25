@@ -4,7 +4,14 @@ use tauri::AppHandle;
 
 use crate::host_store::settings::WindowState;
 
-use super::builder::{DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH};
+/// Default window width in logical pixels on first launch.
+pub const DEFAULT_WIDTH: u32 = 1200;
+/// Default window height in logical pixels on first launch.
+pub const DEFAULT_HEIGHT: u32 = 800;
+/// Minimum allowed window width in logical pixels.
+pub const MIN_WIDTH: u32 = 800;
+/// Minimum allowed window height in logical pixels.
+pub const MIN_HEIGHT: u32 = 560;
 
 // Require a reachable titlebar strip inside an available monitor before reusing saved coordinates.
 const TITLEBAR_PROBE_WIDTH: i32 = 100;

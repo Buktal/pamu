@@ -168,6 +168,10 @@ async fn quota_cache_shutdown_cancels_trailing_timer_and_blocks_post_shutdown_wr
     );
 
     tracker.flush_on_shutdown().await;
+    assert!(
+        !shutdown.is_cancelled(),
+        "QuotaWindowTracker shutdown must cancel only its child token, not the root runtime token"
+    );
     tracker_tasks.close();
     tokio::time::timeout(Duration::from_secs(1), tracker_tasks.wait())
         .await

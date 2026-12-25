@@ -6,10 +6,10 @@
 import type { Thread } from "@pamu/contracts";
 import { useEffect, useMemo, useState } from "react";
 import {
+  CONTEXT_COMPACTION_REMINDER_THRESHOLD,
   type ComposerCompactionState,
   deriveContextCompactionReminder,
 } from "@/features/threads/composer";
-import { CONTEXT_COMPACTION_REMINDER_THRESHOLD } from "@/features/threads/composer/context/ContextUsageButton";
 import { upsertLruRecord } from "@/lib/utils";
 
 /** Maximum dismissed failure turn IDs retained per mounted thread dock before evicting oldest entries. */

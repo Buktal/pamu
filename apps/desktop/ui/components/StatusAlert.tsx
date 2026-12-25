@@ -116,7 +116,9 @@ export function StatusAlert({
             </AlertTitle>
           ) : null}
           {description ? (
-            <AlertDescription className="text-current">
+            <AlertDescription
+              className={cn("text-current", density === "compact" && "text-xs")}
+            >
               {description}
             </AlertDescription>
           ) : null}

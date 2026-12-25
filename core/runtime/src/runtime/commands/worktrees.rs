@@ -5,7 +5,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use uuid::Uuid;
@@ -79,6 +80,23 @@ fn build_execution_root_blockers(
 }
 
 impl AgentRuntime {
+    /// Returns the currently recognized managed worktree root directories from the active provider.
+    pub fn managed_worktree_roots(&self) -> Vec<PathBuf> {
+        self.inner.worktree_roots_provider.managed_worktree_roots()
+    }
+
+    /// Returns the active root directory where newly created managed worktrees should be placed.
+    pub fn active_worktree_root(&self) -> Option<PathBuf> {
+        self.inner.worktree_roots_provider.active_worktree_root()
+    }
+
+    /// Returns a cloned handle to the immutable synchronous worktree removal gate.
+    pub(in crate::runtime) fn worktree_removal_gate(
+        &self,
+    ) -> Arc<crate::worktrees::WorktreeRemovalGate> {
+        Arc::clone(&self.inner.worktree_removal_gate)
+    }
+
     /// Collects execution-root blocking thread activity using a brief `State` lock followed by
     /// one off-lock batched SQLite read.
     async fn collect_execution_root_thread_activity(

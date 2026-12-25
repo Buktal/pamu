@@ -452,13 +452,19 @@ pub async fn read_version(command: Command, name: &str) -> Result<String, Proces
 /// Bounded post-exit pipe drain timeout preventing orphaned grandchildren from hanging callers.
 pub const DEFAULT_PIPE_DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Awaits an `AbortOnDropHandle` pipe task within `drain_timeout`, returning `None`
+/// (and aborting the task on drop) if an inherited descriptor stays open past child exit.
+pub async fn drain_pipe_task_within<T>(
+    task: tokio_util::task::AbortOnDropHandle<T>,
+    drain_timeout: Duration,
+) -> Option<T> {
+    timeout(drain_timeout, task).await.ok().and_then(Result::ok)
+}
+
 /// Awaits an `AbortOnDropHandle` pipe task within `DEFAULT_PIPE_DRAIN_TIMEOUT`, returning `None`
 /// (and aborting the task on drop) if an inherited descriptor stays open past child exit.
 pub async fn drain_pipe_task<T>(task: tokio_util::task::AbortOnDropHandle<T>) -> Option<T> {
-    timeout(DEFAULT_PIPE_DRAIN_TIMEOUT, task)
-        .await
-        .ok()
-        .and_then(Result::ok)
+    drain_pipe_task_within(task, DEFAULT_PIPE_DRAIN_TIMEOUT).await
 }
 
 /// Reads up to `limit` bytes from `reader`, draining any remainder to EOF to avoid EPIPE or pipe stalls.

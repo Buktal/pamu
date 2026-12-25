@@ -12,7 +12,8 @@ import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
-import { hasActiveTurn, type ThreadProjection } from "./reducer";
+import type { ThreadProjection } from "./historyMerge";
+import { hasActiveTurn } from "./reducer";
 
 /** Pre-normalized execution-root occupancy record for one thread holding an active mutating turn. */
 export interface ActiveMutatingExecutionRoot {

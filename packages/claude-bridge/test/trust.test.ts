@@ -11,10 +11,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { handleBridgeCommand, parseBridgeControlCommand } from "@/commands";
 import {
+  resolveBridgeRestrictedSettingsPath,
   resolveBridgeSettingSources,
   resolveClaudeBypassAvailability,
 } from "@/policy";
-import { resolveBridgeRestrictedSettingsPath } from "@/query";
 import { requireClaudeExecutable, runtime } from "@/state";
 
 // Reads live runtime settings through a call so assertions are not narrowed by earlier assignments.

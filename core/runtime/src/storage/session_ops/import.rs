@@ -5,7 +5,7 @@
 
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, ProviderAccentColor, ToolCallStatus, TurnStatus,
-    classify_tool_kind,
+    apply_history_import_budget, classify_tool_kind,
 };
 use rusqlite::{OptionalExtension, Transaction, params};
 use uuid::Uuid;
@@ -54,18 +54,6 @@ pub(crate) enum PersistImportedThreadOutcome {
     },
 }
 
-/// Computes the cumulative UTF-8 byte footprint of one `ImportedTurnRecord`.
-fn turn_utf8_bytes(turn: &ImportedTurnRecord) -> usize {
-    let tool_bytes: usize = turn
-        .tool_summaries
-        .iter()
-        .map(|tool| {
-            tool.tool_name.len() + tool.title.len() + tool.summary.as_deref().map_or(0, str::len)
-        })
-        .sum();
-    turn.prompt.len() + turn.response.len() + tool_bytes
-}
-
 /// Sanitizes an `ImportedToolSummary` so no imported tool record retains oversized raw payloads.
 fn compact_tool_summary(tool: ImportedToolSummary) -> ImportedToolSummary {
     let (tool_name, _) =
@@ -89,21 +77,6 @@ fn compact_tool_summary(tool: ImportedToolSummary) -> ImportedToolSummary {
     }
 }
 
-/// Clamps a single oversized turn in place so its cumulative UTF-8 text fits within `max_bytes`.
-fn clamp_single_turn_to_bytes(
-    mut turn: ImportedTurnRecord,
-    max_bytes: usize,
-) -> ImportedTurnRecord {
-    turn.tool_summaries.clear();
-    let prompt_budget = max_bytes / 2;
-    let (prompt, _) = truncate_utf8_head_str(&turn.prompt, prompt_budget);
-    let remaining = max_bytes.saturating_sub(prompt.len());
-    let (response, _) = truncate_utf8_head_str(&turn.response, remaining);
-    turn.prompt = prompt;
-    turn.response = response;
-    turn
-}
-
 /// Truncates imported history to the most recent `max_turns` turns and at most `max_bytes` UTF-8 bytes,
 /// dropping earliest turns first and returning `(kept_chronological, truncated)`.
 pub(crate) fn truncate_imported_turns(
@@ -117,35 +90,22 @@ pub(crate) fn truncate_imported_turns(
     if max_turns == 0 || max_bytes == 0 {
         return (Vec::new(), true);
     }
-
-    let mut kept_rev: Vec<ImportedTurnRecord> = Vec::new();
-    let mut used_bytes = 0usize;
-    let mut truncated = false;
-
-    for mut turn in turns.into_iter().rev() {
-        turn.tool_summaries = turn
-            .tool_summaries
-            .into_iter()
-            .map(compact_tool_summary)
-            .collect();
-        if kept_rev.len() >= max_turns {
-            truncated = true;
-            break;
-        }
-        let cost = turn_utf8_bytes(&turn);
-        if used_bytes.saturating_add(cost) > max_bytes {
-            if kept_rev.is_empty() {
-                kept_rev.push(clamp_single_turn_to_bytes(turn, max_bytes));
-            }
-            truncated = true;
-            break;
-        }
-        used_bytes = used_bytes.saturating_add(cost);
-        kept_rev.push(turn);
-    }
-
-    kept_rev.reverse();
-    (kept_rev, truncated)
+    let dropped_by_turns = turns.len() > max_turns;
+    let skip = turns.len().saturating_sub(max_turns);
+    let compacted = turns
+        .into_iter()
+        .skip(skip)
+        .map(|mut turn| {
+            turn.tool_summaries = turn
+                .tool_summaries
+                .into_iter()
+                .map(compact_tool_summary)
+                .collect();
+            turn
+        })
+        .collect();
+    let (kept, truncated, _) = apply_history_import_budget(compacted, max_turns, max_bytes);
+    (kept, dropped_by_turns || truncated)
 }
 
 /// Converts one normalized imported turn into ordered read-only `TurnItem`s (compact tool calls

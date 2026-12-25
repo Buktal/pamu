@@ -104,7 +104,7 @@ pub(super) fn install_system_tray(app: &AppHandle) {
         .services()
         .map(|services| services.settings.current().language)
         .unwrap_or_default();
-    let english = super::window::resolve_is_english(language);
+    let english = crate::host_store::settings::resolve_is_english(language);
     let (show_label, quit_label) = tray_menu_labels(english);
 
     let build = || -> tauri::Result<TrayMenuItems> {

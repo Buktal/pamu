@@ -35,7 +35,7 @@ use super::{
         format_native_numbered_message, handle_storage_open_failure, show_issue,
     },
     run_marker::RunMarker,
-    window::{MAIN_WINDOW, attach_window_state_listener, build_main_window, resolve_is_english},
+    window::{MAIN_WINDOW, attach_window_state_listener, build_main_window},
 };
 use crate::{
     commands::{HostCommandError, HostResult},
@@ -43,7 +43,7 @@ use crate::{
     host_store::{
         external_mcp::DesktopExternalMcpResolver,
         secrets::InstanceSecretStore,
-        settings::{PendingSettings, SettingsStore},
+        settings::{PendingSettings, SettingsStore, resolve_is_english},
     },
     ipc::events::NotificationClickedPushEvent,
     providers::{

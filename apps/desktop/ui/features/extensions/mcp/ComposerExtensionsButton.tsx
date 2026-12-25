@@ -20,11 +20,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  revokeWorkspaceExtensionTrust,
-  setWorkspaceExtensionOverride,
-  updateExternalMcpServer,
-} from "@/agent/extensions";
+import { revokeWorkspaceExtensionTrust } from "@/agent/extensions";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
@@ -37,6 +33,7 @@ import { useExtensionUnreadStore } from "./extensionUnreadStore";
 import {
   computeComposerExtensionIndicator,
   runMcpBusyMutation,
+  toggleComposerMcpServer,
 } from "./mcpHelpers";
 
 export interface ComposerExtensionsPopoverBodyProps {
@@ -311,13 +308,6 @@ export function ComposerExtensionsButton({
     (state) => state.openExtensionsSettings,
   );
 
-  const syncExtensionsCache = async () => {
-    await refresh();
-    await queryClient.invalidateQueries({
-      queryKey: [WORKSPACE_EXTENSIONS_QUERY_PREFIX],
-    });
-  };
-
   const indicator = computeComposerExtensionIndicator(
     snapshot,
     dismissedDigest,
@@ -338,22 +328,15 @@ export function ComposerExtensionsButton({
     runMcpBusyMutation(setBusy, operation);
 
   const handleToggleServer = (server: McpServerState, nextEnabled: boolean) =>
-    runBusyMutation(async () => {
-      if (server.source === "user_pamu") {
-        await updateExternalMcpServer({ id: server.id, enabled: nextEnabled });
-      } else if (server.source === "workspace_declaration" && workspaceId) {
-        const itemKey = server.id.startsWith("workspace:")
-          ? server.id.slice("workspace:".length)
-          : server.name;
-        await setWorkspaceExtensionOverride({
-          workspaceId,
-          extensionKind: "mcp_server",
-          itemKey,
-          enabled: nextEnabled,
-        });
-      }
-      await syncExtensionsCache();
-    });
+    runBusyMutation(() =>
+      toggleComposerMcpServer({
+        server,
+        nextEnabled,
+        workspaceId,
+        queryClient,
+        refresh,
+      }),
+    );
 
   const handleRevokeAll = async () => {
     if (!workspaceId) return;
@@ -363,7 +346,10 @@ export function ComposerExtensionsButton({
         extensionKind: "mcp_server",
         itemKey: null,
       });
-      await syncExtensionsCache();
+      await refresh();
+      await queryClient.invalidateQueries({
+        queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+      });
     });
   };
 

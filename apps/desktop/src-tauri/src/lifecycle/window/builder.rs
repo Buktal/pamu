@@ -14,18 +14,10 @@ use crate::{
     lifecycle::exit::{WindowCloseBehavior, classify_window_close, request_exit},
 };
 
-use super::placement::WindowPlacement;
+use super::placement::{DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, WindowPlacement};
 
 /// Label identifying the desktop host's primary WebView window.
 pub(crate) const MAIN_WINDOW: &str = "main";
-/// Default window width in logical pixels on first launch.
-pub const DEFAULT_WIDTH: u32 = 1200;
-/// Default window height in logical pixels on first launch.
-pub const DEFAULT_HEIGHT: u32 = 800;
-/// Minimum allowed window width in logical pixels.
-pub const MIN_WIDTH: u32 = 800;
-/// Minimum allowed window height in logical pixels.
-pub const MIN_HEIGHT: u32 = 560;
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 // Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #212121 dark) for zero-flash window creation.

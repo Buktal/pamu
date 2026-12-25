@@ -6,7 +6,6 @@
  */
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { SkillEntry } from "@pamu/contracts";
-import { useQuery } from "@tanstack/react-query";
 import {
   $getSelection,
   $isRangeSelection,
@@ -17,14 +16,12 @@ import {
 import { Sparkles } from "lucide-react";
 import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { getWorkspaceExtensions } from "@/agent/extensions";
-import { useSafeQueryClient } from "@/lib/queryClient";
 import {
   filterEnabledSkills,
   formatInsertedSkillToken,
   rankComposerSkills,
 } from "@/lib/skillUtils";
-import { useSettingsStore, workspaceExtensionsQueryKey } from "@/state";
+import { useSettingsStore, useWorkspaceExtensionsQuery } from "@/state";
 import {
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,
@@ -84,7 +81,6 @@ export function SkillMentionPlugin({
 }: SkillMentionPluginProps) {
   const [editor] = useLexicalComposerContext();
   const { t } = useTranslation();
-  const queryClient = useSafeQueryClient();
   const commitCandidateRef = useRef<(index: number) => void>(() => {});
   const rankedSkillsRef = useRef<SkillEntry[]>([]);
 
@@ -127,20 +123,11 @@ export function SkillMentionPlugin({
   });
 
   // Lazily loads skills via shared React Query cache when the `$` popover opens.
-  const skillsQuery = useQuery(
-    {
-      queryKey: workspaceExtensionsQueryKey(workspaceId, worktreePath, null),
-      enabled: popover.isOpen,
-      staleTime: 15_000,
-      queryFn: () =>
-        getWorkspaceExtensions({
-          workspaceId,
-          worktreePath,
-          forceRefresh: false,
-        }),
-    },
-    queryClient,
-  );
+  const { query: skillsQuery } = useWorkspaceExtensionsQuery({
+    workspaceId,
+    worktreePath,
+    enabled: popover.isOpen,
+  });
   const skills = skillsQuery.data?.skills ?? EMPTY_SKILLS;
   const isLoading = skillsQuery.isFetching;
 

@@ -490,12 +490,11 @@ fn apply_claude_history_record(
     }
 }
 
-/// Parses one local Claude `.jsonl` transcript (bounded to the trailing 32 MiB / 50k lines,
-/// 64 KiB per assistant response, and ADR 0014 200-turn / 4 MiB read-side budget)
-/// into read-only `NativeSessionHistory`.
-pub(crate) fn parse_local_claude_jsonl_history(
+/// Parses one local Claude `.jsonl` transcript with 32 MiB/50k-line/4 MiB bounds and an optional cooperative `deadline`.
+pub(crate) fn parse_local_claude_jsonl_history_with_deadline(
     path: &Path,
     native_session: &str,
+    deadline: Option<std::time::Instant>,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let header_permission = detect_local_permission_mode(path);
     let (reader, mut truncated) = sessions::open_bounded_jsonl_tail(path).map_err(|err| {
@@ -508,6 +507,14 @@ pub(crate) fn parse_local_claude_jsonl_history(
     let mut acc = TurnPairAccumulator::with_max_response_bytes(DEFAULT_IMPORT_FIELD_MAX_BYTES);
 
     for (line_count, line_res) in reader.lines().enumerate() {
+        if let Some(limit) = deadline
+            && line_count % 64 == 0
+            && std::time::Instant::now() >= limit
+        {
+            return Err(NativeSessionOpError::Timeout(
+                "Timed out reading local Claude native session history".into(),
+            ));
+        }
         let Ok(line) = line_res else {
             break;
         };

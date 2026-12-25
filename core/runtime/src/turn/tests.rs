@@ -758,4 +758,56 @@ mod subagent_trace_bounds_tests {
             other => panic!("expected ToolCall detail, got {other:?}"),
         }
     }
+
+    /// Verifies `LiveTurnState::complete_tool_call` redacts custom non-prefixed active session secrets.
+    #[test]
+    fn complete_tool_call_redacts_custom_active_session_secrets() {
+        let secret = "OpaqueCustomCredentialValue54321";
+        let turn = crate::model::Turn {
+            id: Uuid::new_v4(),
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: Some("codex".into()),
+            provider: Some("codex".into()),
+            model_id: None,
+            prompt: "run".into(),
+            response: String::new(),
+            status: pamu_provider_api::TurnStatus::Running,
+            permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: 100,
+            completed_at: None,
+        };
+        let mut live = crate::turn::live::LiveTurnState::new(&turn);
+        live.start_tool_call(
+            "call-sec".into(),
+            ToolKind::Command,
+            "bash".into(),
+            "Run".into(),
+            None,
+            None,
+            110,
+        );
+        let item = live
+            .complete_tool_call(
+                "call-sec",
+                pamu_provider_api::ToolCallStatus::Failed,
+                None,
+                None,
+                Some(1),
+                Some(format!("rejected token {secret} in stderr")),
+                &[secret.to_string()],
+                120,
+            )
+            .expect("completed tool item");
+        let serialized = serde_json::to_string(&item).unwrap();
+        assert!(!serialized.contains(secret));
+        assert!(serialized.contains("[REDACTED]"));
+    }
 }

@@ -42,10 +42,15 @@ pub(crate) async fn probe_antigravity_catalog(
     )
     .await?;
 
-    if !probed.observed_modes.is_empty() {
-        let _ = save_runtime_modes(&profile_dir, auth_method, &probed.observed_modes);
-    }
-    let _ = save_model_catalog_cache(&profile_dir, auth_method, &probed.catalog);
+    let observed_modes = probed.observed_modes;
+    let catalog_snapshot = probed.catalog.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        if !observed_modes.is_empty() {
+            let _ = save_runtime_modes(&profile_dir, auth_method, &observed_modes);
+        }
+        let _ = save_model_catalog_cache(&profile_dir, auth_method, &catalog_snapshot);
+    })
+    .await;
     merge_custom_models(&mut probed.catalog.models, &custom_models);
     Ok(probed.catalog)
 }

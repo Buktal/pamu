@@ -5381,4 +5381,95 @@ mod runtime_lifecycle_and_guard_hardening {
 
         runtime.shutdown().await;
     }
+
+    /// Verifies `resolve_extension_provider_policy` preserves static `external_mcp: false` fallback
+    /// for a disabled custom Pi instance when `resolve_instance` returns `Err(Disabled)`.
+    #[tokio::test]
+    async fn disabled_custom_pi_instance_keeps_static_external_mcp_false_fallback() {
+        struct DisabledCustomPiResolver;
+        impl pamu_provider_api::ProviderInstanceResolver for DisabledCustomPiResolver {
+            fn resolve(
+                &self,
+                _instance_id: &str,
+            ) -> Result<
+                pamu_provider_api::ResolvedProviderInstance,
+                pamu_provider_api::InstanceResolveError,
+            > {
+                Err(pamu_provider_api::InstanceResolveError::Disabled(
+                    "custom-pi-team".into(),
+                ))
+            }
+
+            fn list_descriptors(&self) -> Vec<pamu_provider_api::ProviderInstanceDescriptor> {
+                vec![pamu_provider_api::ProviderInstanceDescriptor {
+                    instance_id: "custom-pi-team".into(),
+                    display_name: "Team Pi".into(),
+                    provider: "pi".into(),
+                    enabled: false,
+                }]
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+        let runtime = crate::RuntimeBuilder::new(&db_path, [])
+            .instance_resolver(std::sync::Arc::new(DisabledCustomPiResolver))
+            .build()
+            .unwrap();
+        let (policy, _) = runtime.resolve_extension_provider_policy(Some("custom-pi-team"));
+        assert_eq!(policy.active_provider.as_deref(), Some("pi"));
+        assert!(!policy.provider_supports_external_mcp);
+        runtime.shutdown().await;
+    }
+
+    /// Verifies runtime shutdown cancels active usage/quota background tasks and drains `task_tracker`.
+    #[tokio::test]
+    async fn usage_coordinator_tracks_and_drains_shutdown_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+        let runtime = crate::RuntimeBuilder::new(&db_path, [])
+            .build()
+            .expect("build runtime");
+        let tracker_tasks = runtime.inner.task_tracker.clone();
+        assert!(!tracker_tasks.is_closed());
+
+        // Trigger two distinct quota updates inside the 2s throttle window so a trailing timer task is tracked.
+        runtime.inner.usage.record_instance_quota_windows(
+            "inst-shutdown",
+            vec![crate::usage::QuotaWindowSlot {
+                window_id: "5h".into(),
+                label: "5h".into(),
+                used_percent: Some(15.0),
+                reset_at_ms: Some(1_700_000_000_000),
+            }],
+            false,
+        );
+        runtime.inner.usage.record_instance_quota_windows(
+            "inst-shutdown",
+            vec![crate::usage::QuotaWindowSlot {
+                window_id: "5h".into(),
+                label: "5h".into(),
+                used_percent: Some(35.0),
+                reset_at_ms: Some(1_700_000_000_000),
+            }],
+            false,
+        );
+        assert!(
+            !tracker_tasks.is_empty(),
+            "trailing quota throttle timer must be tracked on runtime task_tracker"
+        );
+
+        runtime.shutdown().await;
+        assert!(
+            tracker_tasks.is_closed(),
+            "runtime shutdown must close task_tracker before dropping storage handles"
+        );
+        assert!(
+            tracker_tasks.is_empty(),
+            "all tracked quota/usage background tasks must finish before shutdown returns"
+        );
+        tokio::time::timeout(Duration::from_secs(1), tracker_tasks.wait())
+            .await
+            .expect("all usage/pricing/quota background tasks must drain during shutdown");
+    }
 }

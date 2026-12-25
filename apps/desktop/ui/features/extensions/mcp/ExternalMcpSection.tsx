@@ -7,6 +7,7 @@ import type {
   ExternalMcpServerConfig,
   ImportNativeMcpServerRequest,
   McpServerState,
+  ProviderCapabilities,
   UpdateExternalMcpServerInput,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
@@ -193,8 +194,16 @@ function ExternalMcpDialogs({
   );
 }
 
+export interface ExternalMcpSectionProps {
+  providerCapabilitiesByInstance?: Readonly<
+    Record<string, ProviderCapabilities | undefined>
+  >;
+}
+
 // Stateful container wiring IPC CRUD, native import, probing, redacted trust review, and live refresh.
-export function ExternalMcpSection() {
+export function ExternalMcpSection({
+  providerCapabilitiesByInstance,
+}: ExternalMcpSectionProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const {
@@ -391,6 +400,9 @@ export function ExternalMcpSection() {
         selectedProviderInstanceId={effectiveProviderId}
         defaultProviderInstanceId={defaultProviderId}
         onSelectProviderInstance={setSelectedProviderId}
+        externalMcpSupported={
+          providerCapabilitiesByInstance?.[effectiveProviderId]?.externalMcp
+        }
         snapshot={snapshot}
         isFetching={isFetching}
         probingServerIds={probingIds}

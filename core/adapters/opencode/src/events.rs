@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use pamu_adapter_support::{
     failure::{build_provider_failure_with_hint, extract_rate_limit_timing},
-    tools::{extract_command_from_input, extract_tool_title_with_command, format_json_payload},
+    tools::{extract_command_from_input, extract_tool_title, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
@@ -36,8 +36,7 @@ pub(crate) fn parse_tool_descriptor(
     } else {
         None
     };
-    let title =
-        extract_tool_title_with_command(&tool_name, kind, command.as_deref(), Some(raw_input));
+    let title = extract_tool_title(&tool_name, kind, Some(raw_input));
     let input = format_json_payload(raw_input);
     Some(ToolCallStart {
         call_id,

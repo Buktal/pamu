@@ -3,7 +3,7 @@
  * - `ShellWorkspaceBody`: routes between Settings, first-launch Onboarding, and the workspace stage + terminal drawer.
  * - `ShellHorizontalCanvas`: pairs the floating main sheet beside the sibling `WorkspaceSidePane`.
  */
-import type { Workspace } from "@pamu/contracts";
+import type { ProviderCapabilities, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -77,6 +77,9 @@ export interface ShellWorkspaceBodyProps {
   showOnboarding: boolean;
   showTerminalDrawer: boolean;
   activeExecutionRoot: ExecutionRootContext | null;
+  providerCapabilitiesByInstance?: Readonly<
+    Record<string, ProviderCapabilities | undefined>
+  >;
   stageContent: ReactNode;
 }
 
@@ -113,6 +116,7 @@ export function ShellWorkspaceBody({
   showOnboarding,
   showTerminalDrawer,
   activeExecutionRoot,
+  providerCapabilitiesByInstance,
   stageContent,
 }: ShellWorkspaceBodyProps) {
   const { t } = useTranslation();
@@ -190,7 +194,11 @@ export function ShellWorkspaceBody({
             onOpenNativeSessionImport={openNativeSessionImportDialog}
           />
         }
-        extensionsMcpSlot={<ExternalMcpSection />}
+        extensionsMcpSlot={
+          <ExternalMcpSection
+            providerCapabilitiesByInstance={providerCapabilitiesByInstance}
+          />
+        }
         extensionsRulesSkillsSlot={<RulesAndSkillsSection />}
         usageSlot={<UsageStatsSection />}
         onRestoreArchivedThread={restoreWorkspaceThread}

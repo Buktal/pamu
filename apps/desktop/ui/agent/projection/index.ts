@@ -3,26 +3,29 @@
  * Exposes pure projection reducers, bounded LRU store, and React selectors while hiding
  * internal history-paging and frame-batching implementation details (`historyActions.ts`, `streamBatcher.ts`).
  */
+
+export {
+  appendHistoryPage,
+  isTurnStatusActive,
+  MAX_CACHED_THREAD_PROJECTIONS,
+  prependHistoryPage,
+  reconcileIncomingSnapshot,
+  type ThreadProjection,
+  type TurnItemDetailEntry,
+  turnItemDetailKey,
+} from "./historyMerge";
 export {
   type ActiveMutatingExecutionRoot,
   deriveAllActiveMutatingExecutionRoots,
   matchesActiveMutatingExecutionRoot,
 } from "./mutatingRoots";
 export {
-  appendHistoryPage,
   applyStreamMessage,
   getActiveCompactionTurn,
   getActiveStandardTurn,
   getActiveTurn,
   hasActiveCompaction,
-  isTurnStatusActive,
-  MAX_CACHED_THREAD_PROJECTIONS,
-  prependHistoryPage,
   providerNoticeKey,
-  reconcileIncomingSnapshot,
-  type ThreadProjection,
-  type TurnItemDetailEntry,
-  turnItemDetailKey,
 } from "./reducer";
 export {
   createThreadProjectionStore,

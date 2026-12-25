@@ -1,7 +1,7 @@
 //! Secret-safe instance patch DTOs, runtime hydration context, validation helpers,
 //! and deterministic non-secret configuration fingerprinting.
 
-use std::{fmt, path::PathBuf};
+use std::{collections::HashSet, fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,7 +12,69 @@ use super::{
     ProviderAccentColor, ProviderConfig, ProviderInstanceConfig, ProviderKind, SECRET_REF_PREFIX,
     default_true,
 };
-use crate::{ProviderLaunchSpec, ResolvedProviderLaunch, util::validate_provider_env_entries};
+use crate::{ProviderLaunchSpec, ResolvedProviderLaunch};
+
+/// Maximum UTF-8 byte length permitted for one non-sensitive environment variable value.
+pub const MAX_ENV_VAR_VALUE_BYTES: usize = 8192;
+
+/// Validates `ProviderEnvVarEntry` records against count, naming, uniqueness, secret-safety, and byte caps.
+pub fn validate_provider_env_entries(
+    entries: &[ProviderEnvVarEntry],
+    max_entries: usize,
+    subject: &str,
+) -> Result<(), String> {
+    if entries.len() > max_entries {
+        return Err(format!(
+            "{subject} environment variable count cannot exceed {max_entries}"
+        ));
+    }
+    let mut seen_names = HashSet::with_capacity(entries.len());
+    for entry in entries {
+        if !is_valid_env_var_name(&entry.name) {
+            return Err(format!("Invalid environment variable name: {}", entry.name));
+        }
+        if !seen_names.insert(entry.name.to_ascii_uppercase()) {
+            return Err(format!(
+                "Duplicate environment variable name: {}",
+                entry.name
+            ));
+        }
+        if entry.sensitive {
+            if entry.value.is_some() {
+                return Err(format!(
+                    "Sensitive environment variable {} must not store plaintext value",
+                    entry.name
+                ));
+            }
+            if let Some(secret_ref) = entry.secret_ref.as_deref()
+                && !is_valid_secret_ref(secret_ref)
+            {
+                return Err(format!(
+                    "Invalid secret reference on sensitive environment variable {}",
+                    entry.name
+                ));
+            }
+        } else {
+            if entry.secret_ref.is_some() {
+                return Err(format!(
+                    "Non-sensitive environment variable {} must not carry a secret reference",
+                    entry.name
+                ));
+            }
+            if entry
+                .value
+                .as_deref()
+                .is_some_and(|v| v.contains('\0') || v.len() > MAX_ENV_VAR_VALUE_BYTES)
+            {
+                return Err(format!(
+                    "Environment variable {} contains NUL byte or exceeds max length",
+                    entry.name
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 
 /// One persisted environment variable binding on a provider instance.
 /// Sensitive entries NEVER store plaintext `value`; they carry only an opaque `secret_ref`.

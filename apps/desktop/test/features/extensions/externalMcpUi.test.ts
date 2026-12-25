@@ -919,4 +919,31 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(readySubmitTag).toContain('data-variant="default"');
     expect(readySubmitTag).not.toContain('disabled=""');
   });
+
+  test("prefers live externalMcpSupported=false prop over stale snapshot.providerSupportsExternalMcp=true", () => {
+    const html = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        externalMcpSupported: false,
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          providerSupportsExternalMcp: true,
+        },
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
+    );
+
+    expect(html).toContain('data-testid="external-mcp-unsupported-notice"');
+  });
 });

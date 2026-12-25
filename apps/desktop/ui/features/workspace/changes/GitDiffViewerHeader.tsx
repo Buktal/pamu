@@ -134,19 +134,17 @@ export function GitDiffViewerHeader({
             value={diffStyle}
             onValueChange={onDiffStyleChange}
             size="xs"
-            ariaLabel={t("git.diffStyleUnified")}
+            ariaLabel={t("git.diffStyleAriaLabel")}
             options={[
               {
                 value: "unified",
                 label: t("git.diffStyleUnified"),
-                ariaLabel: t("git.diffStyleUnified"),
                 icon: <Rows3 />,
                 testId: "git-diff-style-unified",
               },
               {
                 value: "split",
                 label: t("git.diffStyleSplit"),
-                ariaLabel: t("git.diffStyleSplit"),
                 icon: <Columns2 />,
                 testId: "git-diff-style-split",
               },

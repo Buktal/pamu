@@ -68,6 +68,7 @@ export {
   usageQueryKey,
   useArchivedThreadsQuery,
   useThreadsQuery,
+  useWorkspaceExtensionsQuery,
   useWorkspacesQuery,
   WORKSPACE_EXTENSIONS_QUERY_PREFIX,
   WORKSPACES_QUERY_KEY,
