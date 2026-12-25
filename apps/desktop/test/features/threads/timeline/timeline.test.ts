@@ -22,6 +22,7 @@ import {
   TOP_AUTOLOAD_THRESHOLD_PX,
 } from "@/features/threads/timeline/scrollAnchor";
 import { shouldShowSearchScopeNotice } from "@/features/threads/timeline/ThreadSearchBar";
+import { createDomTimelineViewportPort } from "@/features/threads/timeline/timelineDomPort";
 import {
   buildTimelineRows,
   findTimelineMatches,
@@ -487,6 +488,20 @@ describe("TimelineRowHeightCache", () => {
     expect(cache.estimate("row-1")).toBe(DEFAULT_ROW_HEIGHT_ESTIMATE_PX);
     expect(cache.estimate("row-overflow")).toBe(95);
   });
+
+  test("syncTypographyKey initializes without clearing and clears cached heights only on typography changes", () => {
+    const cache = new TimelineRowHeightCache();
+    cache.set("row-a", 120);
+    expect(cache.syncTypographyKey("14:13")).toBe(false);
+    expect(cache.get("row-a")).toBe(120);
+    expect(cache.syncTypographyKey("14:13")).toBe(false);
+    expect(cache.get("row-a")).toBe(120);
+    expect(cache.syncTypographyKey("16:13")).toBe(true);
+    expect(cache.size).toBe(0);
+    cache.set("row-b", 150);
+    expect(cache.syncTypographyKey("16:15")).toBe(true);
+    expect(cache.size).toBe(0);
+  });
 });
 
 describe("scrollAnchor and ThreadScrollMemory", () => {
@@ -826,5 +841,42 @@ describe("history pagination scroll compensation and Mod+F scope notice", () => 
         totalTurnCount: 200,
       }),
     ).toBe(false);
+  });
+
+  test("remeasureFrozenRows seeds local heightCache before measure() and resizes mounted rows after", () => {
+    const events: string[] = [];
+    const resized: Array<{ index: number; size: number }> = [];
+    const localCache = new TimelineRowHeightCache();
+    const rowElement = {
+      getAttribute: (name: string) => {
+        if (name === "data-index") return "2";
+        if (name === "data-row-key") return "row-remeasure-test";
+        return null;
+      },
+      getBoundingClientRect: () => ({ height: 342 }),
+    };
+    const fakeContainer = {
+      querySelectorAll: () => [rowElement],
+    } as unknown as HTMLDivElement;
+    const fakeVirtualizer = {
+      measure: () => {
+        events.push(`measure:cached=${localCache.get("row-remeasure-test")}`);
+      },
+      resizeItem: (index: number, size: number) => {
+        events.push(`resize:${index}:${size}`);
+        resized.push({ index, size });
+      },
+    };
+    const port = createDomTimelineViewportPort(
+      { current: null },
+      { current: fakeContainer },
+      { current: fakeVirtualizer as never },
+      localCache,
+    );
+    port.remeasureFrozenRows();
+
+    expect(events).toEqual(["measure:cached=342", "resize:2:342"]);
+    expect(resized).toEqual([{ index: 2, size: 342 }]);
+    expect(localCache.get("row-remeasure-test")).toBe(342);
   });
 });

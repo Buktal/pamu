@@ -205,6 +205,7 @@ export function ConversationTimeline({
 
   const {
     scrollContainerRef,
+    setFrozenHistoryElement,
     liveTailRef,
     pinnedToBottom,
     frozenRows,
@@ -213,10 +214,10 @@ export function ConversationTimeline({
     showTurnNavigator,
     activeNavIndex,
     virtualizer,
-    totalSize,
     virtualItems,
     showMarkdownFallbackRing,
     scrollToBottom,
+    handlePointerDown,
     handleWheel,
     handleScroll,
     handleSelectNavTurn,
@@ -251,6 +252,7 @@ export function ConversationTimeline({
 
       <div
         ref={scrollContainerRef}
+        onPointerDown={handlePointerDown}
         onScroll={handleScroll}
         onWheel={handleWheel}
         data-testid="conversation-timeline"
@@ -277,9 +279,9 @@ export function ConversationTimeline({
 
           {frozenRows.length > 0 && (
             <div
+              ref={setFrozenHistoryElement}
               data-testid="timeline-frozen-history"
               className="relative mx-auto w-full max-w-4xl"
-              style={{ height: `${totalSize}px` }}
             >
               {virtualItems.map((virtualRow) => {
                 const row = frozenRows[virtualRow.index];
@@ -297,7 +299,6 @@ export function ConversationTimeline({
                       "absolute top-0 left-0 w-full",
                       isAnchored && "rounded-xl ring-2 ring-ring",
                     )}
-                    style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >
                     <TimelineTurnRow
                       threadId={threadId}

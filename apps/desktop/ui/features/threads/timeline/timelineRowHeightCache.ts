@@ -16,9 +16,22 @@ export const MAX_ROW_HEIGHT_CACHE_ENTRIES = 4000;
  */
 export class TimelineRowHeightCache {
   private readonly sizes: LRUCache<string, number>;
+  private typographyKey: string | null = null;
 
   constructor(maxEntries: number = MAX_ROW_HEIGHT_CACHE_ENTRIES) {
     this.sizes = new LRUCache({ max: Math.max(1, maxEntries) });
+  }
+
+  // Tracks the active UI/code typography key, clearing cached row heights when typography changes.
+  syncTypographyKey(key: string): boolean {
+    if (this.typographyKey === null) {
+      this.typographyKey = key;
+      return false;
+    }
+    if (this.typographyKey === key) return false;
+    this.typographyKey = key;
+    this.sizes.clear();
+    return true;
   }
 
   // Returns the current number of cached row height measurements.
