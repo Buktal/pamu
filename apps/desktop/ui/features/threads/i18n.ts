@@ -102,7 +102,7 @@ export const threadsLocale = defineLocaleBundle({
       historyJumpToLatestAction: "回到最新消息",
       historyLoadError: "加载历史分页失败",
       historyRetryLoadAction: "重试",
-      draftTruncatedNotice: "草稿已超过 256 KiB 上限，超出部分已自动截断。",
+      draftTruncatedNotice: "草稿已超过 256 KB 上限，超出部分已自动截断。",
       scrollToBottom: "回到底部",
       scrollToBottomStreaming: "有新输出 · 回到底部",
       connectingStream: "正在连接对话…",
@@ -144,6 +144,7 @@ export const threadsLocale = defineLocaleBundle({
       statusQueuedHint: "正在等待当前文件夹的文件修改完成…",
       statusStartingHint: "正在启动对话并等待响应…",
       statusRunningHint: "正在接收响应…",
+      statusCompletedHint: "回复已完成。",
       emptyResponse: "本次未返回文本内容。",
       turnFailedTitle: "执行失败",
       turnFailedFallback: "智能体未能完成本次回复，请查看本地诊断日志。",
@@ -187,8 +188,8 @@ export const threadsLocale = defineLocaleBundle({
       interactionSubmitting: "正在提交响应…",
       interactionExpiredNotice:
         "该交互请求已过期或已关闭，已自动同步最新状态。",
-      workedSeconds: "已工作 {{seconds}} 秒",
-      workedMinutesSeconds: "已工作 {{minutes}} 分 {{seconds}} 秒",
+      workedSeconds: "用时 {{seconds}} 秒",
+      workedMinutesSeconds: "用时 {{minutes}} 分 {{seconds}} 秒",
       workFoldToggle: "展开或收起中间工作记录（共 {{count}} 项）",
       reasoningLabel: "思考过程",
       reasoningRunning: "正在思考",
@@ -226,8 +227,8 @@ export const threadsLocale = defineLocaleBundle({
       toolDetailLoading: "正在加载完整详情…",
       toolDetailLoadFailed: "加载详情失败",
       toolDetailRetry: "重试加载",
-      toolOutputTruncatedNotice: "早期输出已截断，仅保留尾部 64 KiB",
-      toolStructuredTruncatedNotice: "内容超出 32 KiB 上限，已截断保留头部",
+      toolOutputTruncatedNotice: "早期输出已截断，仅保留尾部 64 KB",
+      toolStructuredTruncatedNotice: "内容超出 32 KB 上限，已截断保留头部",
       toolEmptyDetail: "无额外详情。",
       planCapsuleRunning: "处理中",
       planCapsuleCompleted: "已完成",
@@ -248,8 +249,7 @@ export const threadsLocale = defineLocaleBundle({
       failureRetryAction: "重试",
       failureModalTitle: "失败详情",
       failureModalDescription: "以下为经凭据脱敏后的原始错误上下文。",
-      failureDetailTruncatedNotice:
-        "原始详情超出 32 KiB 上限，已截断保留头部。",
+      failureDetailTruncatedNotice: "原始详情超出 32 KB 上限，已截断保留头部。",
       failureDiagnosticsHeading: "Pamu 任务失败诊断信息",
       failureDiagnosticsCategory: "错误分类",
       failureDiagnosticsCode: "错误码",
@@ -318,7 +318,7 @@ export const threadsLocale = defineLocaleBundle({
         "当前智能体仅上报子智能体状态与摘要，未提供细粒度执行轨迹。",
       detailTraceOmittedNotice:
         "已省略较早的 {{count}} 条执行轨迹以保持记录精简。",
-      detailTruncatedNotice: "单条内容超出 4 KiB 上限，已截断保留头部。",
+      detailTruncatedNotice: "单条内容超出 4 KB 上限，已截断保留头部。",
       detailTraceSectionTitle: "执行轨迹",
       detailEmptyTraceHint: "正在等待子智能体输出或暂无轨迹记录。",
       detailUnavailableTitle: "子智能体记录已不可用",
@@ -372,7 +372,7 @@ export const threadsLocale = defineLocaleBundle({
       queuedFollowupsHeading: "Queued follow-ups ({{count}} / {{max}})",
       followupQueueFull: "Follow-up queue is full (up to {{max}} messages)",
       followupAttachmentsBlocked:
-        "Wait for attachments to finish staging or remove failed/oversized items first.",
+        "Wait for attachments to finish adding or remove failed/oversized items first.",
       followupProviderSwitchBlocked:
         "Confirm or cancel the pending agent switch before queuing a follow-up.",
       removeQueuedFollowupAria: "Remove queued follow-up",
@@ -429,7 +429,7 @@ export const threadsLocale = defineLocaleBundle({
       historyLoadError: "Could not load history page",
       historyRetryLoadAction: "Retry",
       draftTruncatedNotice:
-        "Draft exceeded the 256 KiB limit and was truncated.",
+        "Draft exceeded the 256 KB limit and was truncated.",
       scrollToBottom: "Jump to bottom",
       scrollToBottomStreaming: "New output · Jump to bottom",
       connectingStream: "Connecting to chat…",
@@ -478,6 +478,7 @@ export const threadsLocale = defineLocaleBundle({
         "Waiting for another file edit in this folder to finish…",
       statusStartingHint: "Starting chat and waiting for response…",
       statusRunningHint: "Receiving response…",
+      statusCompletedHint: "Reply completed.",
       emptyResponse: "No text response was returned for this reply.",
       turnFailedTitle: "Reply failed",
       turnFailedFallback:
@@ -492,8 +493,8 @@ export const threadsLocale = defineLocaleBundle({
       approvalImpactTool: "Tool call",
       approvalTargetLabel: "Target",
       approvalReasonLabel: "Reason",
-      approvalDetailsShow: "Show raw payload",
-      approvalDetailsHide: "Hide raw payload",
+      approvalDetailsShow: "Show raw details",
+      approvalDetailsHide: "Hide raw details",
       approvalDismissAction: "Cancel request",
       approvalKeyboardHint: "Use arrow keys + Enter to select, Esc to cancel",
       questionCardTitle: "Additional input needed",
@@ -562,9 +563,9 @@ export const threadsLocale = defineLocaleBundle({
       toolDetailLoadFailed: "Could not load full detail",
       toolDetailRetry: "Retry",
       toolOutputTruncatedNotice:
-        "Earlier output truncated — showing latest 64 KiB",
+        "Earlier output truncated — showing latest 64 KB",
       toolStructuredTruncatedNotice:
-        "Content exceeded 32 KiB limit — showing leading portion",
+        "Content exceeded 32 KB limit — showing leading portion",
       toolEmptyDetail: "No additional details.",
       planCapsuleRunning: "In progress",
       planCapsuleCompleted: "Completed",
@@ -587,7 +588,7 @@ export const threadsLocale = defineLocaleBundle({
       failureModalDescription:
         "Redacted diagnostic context captured for this failed reply.",
       failureDetailTruncatedNotice:
-        "Raw detail exceeded 32 KiB limit — showing leading portion.",
+        "Raw detail exceeded 32 KB limit — showing leading portion.",
       failureDiagnosticsHeading: "Pamu Failure Diagnostics",
       failureDiagnosticsCategory: "Category",
       failureDiagnosticsCode: "Code",
@@ -661,7 +662,7 @@ export const threadsLocale = defineLocaleBundle({
       detailTraceOmittedNotice:
         "{{count}} earlier trace entries were omitted to stay within retention bounds.",
       detailTruncatedNotice:
-        "This entry exceeded the 4 KiB field limit and was truncated.",
+        "This entry exceeded the 4 KB field limit and was truncated.",
       detailTraceSectionTitle: "Execution Trace",
       detailEmptyTraceHint:
         "Waiting for subagent output or no trace entries yet.",

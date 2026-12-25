@@ -492,7 +492,7 @@ describe("Running tool progress bar and 32px frosted plan capsule", () => {
     const html = renderHtml(<ExecutionPlanCapsule plan={plan} inline />);
     expect(html).toContain('data-testid="execution-plan-capsule"');
     expect(html).toContain("h-8");
-    expect(html).toContain("backdrop-blur-md");
+    expect(html).not.toContain("backdrop-blur-md");
   });
 });
 
@@ -577,8 +577,6 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
         showExecutionPlanCapsule={false}
         showComposerGitPill={false}
         activeTurn={null}
-        pendingSwitchDraft={null}
-        sourceProviderLabel="Codex"
         composerProps={baseComposerProps}
       />,
     );
@@ -588,7 +586,7 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
     expect(interactionHtml).toContain('data-dock-mode="interaction"');
     expect(interactionHtml).toContain('data-interaction-dock="true"');
     expect(interactionHtml).toContain("max-h-[min(72dvh,42rem)]");
-    expect(interactionHtml).toContain("max-w-6xl");
+    expect(interactionHtml).toContain("max-w-4xl");
 
     const composerHtml = renderHtml(
       <ThreadBottomDock
@@ -599,8 +597,6 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
         showExecutionPlanCapsule={false}
         showComposerGitPill={false}
         activeTurn={null}
-        pendingSwitchDraft={null}
-        sourceProviderLabel="Codex"
         composerProps={{
           ...baseComposerProps,
           // Active non-archived threads always have showInteractionDock=true even when no blocking request is pending.

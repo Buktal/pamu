@@ -305,14 +305,13 @@ function useTurnNavigatorState({
   const handleSelectNavTurn = useCallback(
     (item: TurnNavigatorItem, navIndex: number) => {
       setActiveNavIndex(navIndex);
-      const behavior: ScrollBehavior = prefersReducedMotion()
-        ? "instant"
-        : "smooth";
+      const isFrozen = item.rowIndex < frozenCount;
+      const useSmooth = !isFrozen && !prefersReducedMotion();
       controller.runManualNavigationScroll(() => {
-        if (item.rowIndex < frozenCount) {
+        if (isFrozen) {
           virtualizer.scrollToIndex(item.rowIndex, {
             align: "start",
-            behavior: behavior === "smooth" ? "smooth" : "auto",
+            behavior: "auto",
           });
           return;
         }
@@ -320,8 +319,11 @@ function useTurnNavigatorState({
           ?.querySelector<HTMLElement>(
             `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
           )
-          ?.scrollIntoView({ block: "start", behavior });
-      }, behavior === "smooth");
+          ?.scrollIntoView({
+            block: "start",
+            behavior: useSmooth ? "smooth" : "instant",
+          });
+      }, useSmooth);
     },
     [controller, frozenCount, scrollContainerRef, virtualizer],
   );
@@ -362,6 +364,46 @@ function useFrozenTimelineVirtualizer(
       return measured;
     },
   });
+}
+
+// Throttles scroll notifications with requestAnimationFrame and cancels any pending frame on unmount.
+function useRafTimelineScrollHandler(params: {
+  controller: TimelineViewportController;
+  syncActiveNavFromViewport: () => void;
+  hasMoreHistory: boolean;
+  loadingOlder: boolean;
+  hasAnchoredTurn: boolean;
+}) {
+  const scrollRafRef = useRef<number | null>(null);
+  const latestScrollParamsRef = useRef({
+    hasMoreHistory: params.hasMoreHistory,
+    loadingOlder: params.loadingOlder,
+    hasAnchoredTurn: params.hasAnchoredTurn,
+  });
+  latestScrollParamsRef.current = {
+    hasMoreHistory: params.hasMoreHistory,
+    loadingOlder: params.loadingOlder,
+    hasAnchoredTurn: params.hasAnchoredTurn,
+  };
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    },
+    [],
+  );
+
+  return useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      params.controller.handleScroll(latestScrollParamsRef.current);
+      params.syncActiveNavFromViewport();
+    });
+  }, [params.controller, params.syncActiveNavFromViewport]);
 }
 
 // Coordinates partitioned timeline virtualization, scroll pinning, anchoring, search sync, and turn navigation.
@@ -446,6 +488,14 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
       scrollContainerRef,
     });
 
+  const handleScroll = useRafTimelineScrollHandler({
+    controller,
+    syncActiveNavFromViewport,
+    hasMoreHistory: params.hasMoreHistory,
+    loadingOlder: params.loadingOlder,
+    hasAnchoredTurn: params.anchoredTurnId !== null,
+  });
+
   return {
     scrollContainerRef,
     liveTailRef,
@@ -465,14 +515,7 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     ),
     handleWheel: (event: React.WheelEvent<HTMLDivElement>) =>
       controller.handleWheel(event.deltaY),
-    handleScroll: () => {
-      controller.handleScroll({
-        hasMoreHistory: params.hasMoreHistory,
-        loadingOlder: params.loadingOlder,
-        hasAnchoredTurn: params.anchoredTurnId !== null,
-      });
-      syncActiveNavFromViewport();
-    },
+    handleScroll,
     handleSelectNavTurn,
   };
 }

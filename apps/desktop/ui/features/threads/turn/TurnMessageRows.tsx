@@ -9,20 +9,12 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import {
-  Ban,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  FileText,
-  Folder,
-  Pencil,
-} from "lucide-react";
+import { Ban, Check, ChevronDown, ChevronUp, Copy, Pencil } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
@@ -32,7 +24,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import {
   type CheckpointRestoreContext,
   TurnCheckpointCard,
@@ -58,7 +50,10 @@ import {
   resolveTurnCompactionItem,
 } from "./CompactionDivider";
 import type { SubagentRowControls } from "./SubagentSummaryRow";
-import { TurnFailureCard } from "./TurnFailureCard";
+import {
+  TurnFailureCard,
+  type TurnFailureRecoveryActions,
+} from "./TurnFailureCard";
 import { CompletedWorkFoldRow, TurnSegmentsList } from "./TurnWorkSection";
 import { resolveTurnFailure } from "./turnFailureModel";
 import {
@@ -344,13 +339,13 @@ export function UserMessageRow({
                       title={ref.relativePath}
                       data-testid="user-message-reference-chip"
                       data-workspace-ref={ref.relativePath}
-                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-panel px-1.5 py-0.5 text-xs font-medium text-foreground"
+                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-ref-file-foreground/20 bg-ref-file px-1.5 py-0.5 text-xs font-medium text-ref-file-foreground"
                     >
-                      {ref.kind === "directory" ? (
-                        <Folder className="size-3 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <FileText className="size-3 shrink-0 text-muted-foreground" />
-                      )}
+                      <WorkspaceFileIcon
+                        name={ref.label}
+                        kind={ref.kind}
+                        className="size-3.5 shrink-0"
+                      />
                       <span className="truncate">
                         <HighlightedText
                           text={ref.label}
@@ -386,11 +381,6 @@ export function UserMessageRow({
                 data-testid="user-bubble-collapse-toggle"
                 aria-expanded={effectiveExpanded}
                 aria-label={
-                  effectiveExpanded
-                    ? t("thread.collapseUserMessage")
-                    : t("thread.expandUserMessage")
-                }
-                title={
                   effectiveExpanded
                     ? t("thread.collapseUserMessage")
                     : t("thread.expandUserMessage")
@@ -465,6 +455,7 @@ interface AssistantMessageRowProps {
   canRetry: boolean;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  failureRecovery?: TurnFailureRecoveryActions;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
   showRowHighlightRing?: boolean;
@@ -484,6 +475,7 @@ export function AssistantMessageRow({
   canRetry,
   retryDisabled,
   onRetryTurn,
+  failureRecovery,
   matches,
   activeMatchIndex,
   showRowHighlightRing = true,
@@ -603,7 +595,7 @@ export function AssistantMessageRow({
 
       {active && (
         <div className="flex items-center gap-2 pt-1 text-base text-muted-foreground">
-          <Spinner className="size-4 shrink-0 text-muted-foreground" />
+          <AppSpinner className="size-4 shrink-0 text-muted-foreground" />
           <span
             className={cn(
               turn.status !== "stopping" &&
@@ -624,6 +616,8 @@ export function AssistantMessageRow({
           canRetry={canRetry}
           retryDisabled={retryDisabled}
           onRetry={() => onRetryTurn(turn.id, turn.prompt)}
+          recovery={failureRecovery}
+          turnTimestampMs={turn.completedAt ?? turn.startedAt}
           targetId={failureTarget}
           searchHighlight={resolveSearchTargetHighlight(
             matches,

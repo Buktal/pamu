@@ -17,12 +17,12 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import {
   DropdownMenu,
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import type { ForkAvailability } from "./forkModel";
 
 export interface ForkDestinationMenuProps {
@@ -62,7 +62,7 @@ export function ForkDestinationMenu({
   const triggerContent = (
     <>
       {isForking ? (
-        <Spinner className="size-3 shrink-0" />
+        <AppSpinner className="size-3 shrink-0" />
       ) : (
         <GitFork className="size-3 shrink-0" />
       )}

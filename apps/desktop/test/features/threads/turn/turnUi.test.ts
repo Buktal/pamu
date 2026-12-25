@@ -342,7 +342,7 @@ describe("Plan Capsule & Turn Failure UI", () => {
       }),
     );
     expect(latestHtml).toContain('data-testid="turn-failure-card"');
-    expect(latestHtml).toContain("12345678-1234-1234-1234-1234567890ab");
+    expect(latestHtml).not.toContain("12345678-1234-1234-1234-1234567890ab");
     expect(latestHtml).toContain('data-testid="turn-failure-details-button"');
     expect(latestHtml).toContain('data-testid="turn-failure-copy-button"');
     expect(latestHtml).toContain(

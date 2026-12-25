@@ -63,10 +63,43 @@ export interface ModelPickerContentProps {
   modelCatalogDisabled?: boolean;
 }
 
+// Checks whether a pointer coordinate stays inside the submenu trigger, panel, or connecting hover corridor.
+function isPointInSubmenuCorridor(
+  x: number,
+  y: number,
+  triggerRect: DOMRect,
+  submenuRect: DOMRect,
+  submenuSide: "left" | "right",
+): boolean {
+  const isPointInRect = (rect: DOMRect, pad = 4): boolean =>
+    x >= rect.left - pad &&
+    x <= rect.right + pad &&
+    y >= rect.top - pad &&
+    y <= rect.bottom + pad;
+  if (isPointInRect(triggerRect) || isPointInRect(submenuRect)) {
+    return true;
+  }
+  const corridorLeft = Math.min(triggerRect.right, submenuRect.left) - 4;
+  const corridorRight = Math.max(triggerRect.left, submenuRect.right) + 4;
+  const corridorTop = Math.min(triggerRect.top, submenuRect.top) - 6;
+  const corridorBottom = Math.max(triggerRect.bottom, submenuRect.bottom) + 6;
+  const inHorizontalBridge =
+    submenuSide === "right"
+      ? x >= triggerRect.left && x <= submenuRect.right
+      : x >= submenuRect.left && x <= triggerRect.right;
+  return (
+    inHorizontalBridge &&
+    x >= corridorLeft &&
+    x <= corridorRight &&
+    y >= corridorTop &&
+    y <= corridorBottom
+  );
+}
+
 // Renders the interactive popover interior composing header, search, error banner, option list, and effort slider.
 export function ModelPickerContent({
   providerLabel,
-  providerDotClass = "bg-success",
+  providerDotClass = "bg-subtle-foreground",
   snapshot,
   isLoading,
   isRefreshing,
@@ -105,43 +138,18 @@ export function ModelPickerContent({
   // Keeps the cascading provider submenu open while pointer moves within trigger, submenu, or connecting corridor.
   useEffect(() => {
     if (!submenuOpen || typeof window === "undefined") return;
-    const isPointInRect = (
-      x: number,
-      y: number,
-      rect: DOMRect,
-      pad = 4,
-    ): boolean =>
-      x >= rect.left - pad &&
-      x <= rect.right + pad &&
-      y >= rect.top - pad &&
-      y <= rect.bottom + pad;
-
     const handlePointerMove = (event: PointerEvent) => {
       const triggerRect = providerTriggerRef.current?.getBoundingClientRect();
       const submenuRect = submenuRef.current?.getBoundingClientRect();
       if (!triggerRect || !submenuRect) return;
-      const { clientX: x, clientY: y } = event;
       if (
-        isPointInRect(x, y, triggerRect) ||
-        isPointInRect(x, y, submenuRect)
-      ) {
-        return;
-      }
-      const corridorLeft = Math.min(triggerRect.right, submenuRect.left) - 4;
-      const corridorRight = Math.max(triggerRect.left, submenuRect.right) + 4;
-      const corridorTop = Math.min(triggerRect.top, submenuRect.top) - 6;
-      const corridorBottom =
-        Math.max(triggerRect.bottom, submenuRect.bottom) + 6;
-      const inHorizontalBridge =
-        submenuSide === "right"
-          ? x >= triggerRect.left && x <= submenuRect.right
-          : x >= submenuRect.left && x <= triggerRect.right;
-      if (
-        inHorizontalBridge &&
-        x >= corridorLeft &&
-        x <= corridorRight &&
-        y >= corridorTop &&
-        y <= corridorBottom
+        isPointInSubmenuCorridor(
+          event.clientX,
+          event.clientY,
+          triggerRect,
+          submenuRect,
+          submenuSide,
+        )
       ) {
         return;
       }
@@ -152,6 +160,21 @@ export function ModelPickerContent({
     });
     return () => window.removeEventListener("pointermove", handlePointerMove);
   }, [submenuOpen, submenuSide]);
+
+  // Closes only the floating provider submenu on Escape so the outer picker popover stays open.
+  useEffect(() => {
+    if (!submenuOpen || typeof window === "undefined") return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSubmenuOpen(false);
+      providerTriggerRef.current?.focus();
+    };
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
+  }, [submenuOpen]);
 
   const handleHeaderHoverOpenSubmenu = useCallback(() => {
     if (
@@ -277,7 +300,7 @@ export function ModelPickerContent({
               : "absolute top-0 right-full z-30 pr-1.5"
           }
         >
-          <div className="w-60 overflow-hidden rounded-lg border border-border bg-menu p-1 shadow-md">
+          <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md [scrollbar-gutter:stable]">
             <ModelPickerInstanceList
               switcher={providerSwitcher}
               compactSubmenu
@@ -352,6 +375,8 @@ export interface ModelPickerPopoverProps {
   providerSwitcher?: ProviderInstanceSwitchControl;
   /** Disables model/effort selection when the active provider has no catalog while still allowing provider switching. */
   modelCatalogDisabled?: boolean;
+  /** Preferred popover placement relative to the composer trigger. */
+  side?: "top" | "bottom";
 }
 
 // Cycles reasoning effort synchronously when the selected model is loaded, or lazily loads the catalog once on demand.
@@ -442,25 +467,16 @@ export function ModelPickerPopover({
   onCatalogChange,
   providerSwitcher,
   modelCatalogDisabled = false,
+  side = "top",
 }: ModelPickerPopoverProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const [internalOpen, setInternalOpen] = useState(false);
-  const [lockedTriggerWidth, setLockedTriggerWidth] = useState<number | null>(
-    null,
-  );
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const isOpen = controlledOpen ?? internalOpen;
 
   const setOpen = useCallback(
     (next: boolean) => {
-      if (next && triggerRef.current) {
-        setLockedTriggerWidth(
-          Math.ceil(triggerRef.current.getBoundingClientRect().width),
-        );
-      } else if (!next) {
-        setLockedTriggerWidth(null);
-      }
       if (controlledOpen === undefined) {
         setInternalOpen(next);
       }
@@ -570,8 +586,6 @@ export function ModelPickerPopover({
     ? `${triggerLabel} · ${activeEffortLabel}`
     : triggerLabel;
 
-  const showOpenPromptLabel = isOpen && modelId !== null;
-
   return (
     <Popover open={isOpen} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -588,11 +602,6 @@ export function ModelPickerPopover({
             data-composer-model-control=""
             aria-label={`${t("composer.modelPickerTriggerLabel")}: ${triggerTitle}`}
             title={triggerTitle}
-            style={
-              showOpenPromptLabel && lockedTriggerWidth !== null
-                ? { minWidth: `${lockedTriggerWidth}px` }
-                : undefined
-            }
             className="group/model inline-flex h-7 max-w-52 shrink-0 items-center justify-center gap-1 rounded-lg pr-1.5 pl-2 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0"
           />
         }
@@ -601,37 +610,29 @@ export function ModelPickerPopover({
           aria-hidden="true"
           className="hidden size-4 shrink-0 text-foreground group-data-[composer-compact=true]/model:inline-block"
         />
-        {showOpenPromptLabel ? (
-          <span className="truncate text-base font-normal text-muted-foreground group-data-[composer-compact=true]/model:hidden">
-            {t("composer.modelPickerTriggerLabel")}
-          </span>
-        ) : (
-          <>
+        <RollingTriggerLabel
+          labelKey={modelId ?? "default"}
+          label={triggerLabel}
+          className="font-normal text-foreground group-data-[composer-compact=true]/model:hidden"
+        />
+        {activeEffortLabel && (
+          <span
+            data-testid="model-picker-trigger-effort"
+            data-composer-collapse-priority="1"
+            className="shrink-0 whitespace-nowrap text-base text-muted-foreground data-[composer-compact=true]:hidden group-data-[composer-compact=true]/model:hidden"
+          >
             <RollingTriggerLabel
-              labelKey={modelId ?? "default"}
-              label={triggerLabel}
-              className="font-normal text-foreground group-data-[composer-compact=true]/model:hidden"
+              labelKey={`${modelId ?? "default"}:${activeEffort ?? ""}`}
+              label={activeEffortLabel}
             />
-            {activeEffortLabel && (
-              <span
-                data-testid="model-picker-trigger-effort"
-                data-composer-collapse-priority="1"
-                className="shrink-0 whitespace-nowrap text-base text-muted-foreground data-[composer-compact=true]:hidden group-data-[composer-compact=true]/model:hidden"
-              >
-                <RollingTriggerLabel
-                  labelKey={`${modelId ?? "default"}:${activeEffort ?? ""}`}
-                  label={activeEffortLabel}
-                />
-              </span>
-            )}
-            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[composer-compact=true]/model:hidden" />
-          </>
+          </span>
         )}
+        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[composer-compact=true]/model:hidden" />
       </PopoverTrigger>
 
       <AppPopoverContent
         align="end"
-        side="top"
+        side={side}
         sideOffset={4}
         data-testid="model-picker-popover"
         className="w-auto rounded-lg bg-menu p-0 shadow-md"

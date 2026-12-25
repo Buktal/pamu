@@ -28,7 +28,7 @@ export function EmptyThreadOverview({
   const FolderIcon = hasWorktree ? FolderGit2 : FolderOpen;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8 [scrollbar-gutter:stable]">
       <div className="flex w-full max-w-xl min-w-0 flex-col items-center gap-4">
         <div className="flex flex-col items-center gap-1.5 text-center">
           <h2 className="text-xl font-semibold text-foreground">

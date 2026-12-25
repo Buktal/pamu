@@ -1,7 +1,7 @@
 /**
  * Composer `+` quick action menu shared by HomeView and ThreadComposerArea.
  * Consolidates native multi-file attachment picking, `@` workspace reference insertion,
- * `/` slash command insertion, and a compact bottom shortcut hint strip (`@` / `/`).
+ * `/` slash command insertion, and a compact bottom shortcut hint strip (`@` / `$` / `/`).
  */
 import { AtSign, Paperclip, Plus, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
@@ -11,6 +11,9 @@ import { ShortcutKbd } from "@/components/FormField";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import {
   DropdownMenu,
@@ -122,6 +125,10 @@ export function ComposerActionMenuBody({
           <span>{t("composer.plusHintMention")}</span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1.5">
+          <ShortcutKbd className="size-4 p-0 text-foreground">$</ShortcutKbd>
+          <span>{t("composer.plusHintSkill")}</span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1.5">
           <ShortcutKbd className="size-4 p-0 text-foreground">/</ShortcutKbd>
           <span>{t("composer.plusHintSlash")}</span>
         </span>
@@ -154,23 +161,31 @@ export function ComposerActionMenu({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger
-        disabled={disabled}
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled={disabled}
-            data-testid={triggerTestId}
-            aria-label={t("composer.plusMenuLabel")}
-            title={t("composer.plusMenuLabel")}
-            className="shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
-          />
-        }
-      >
-        <Plus className="size-4" />
-      </DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              disabled={disabled}
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  disabled={disabled}
+                  data-testid={triggerTestId}
+                  aria-label={t("composer.plusMenuLabel")}
+                  className="shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+                />
+              }
+            />
+          }
+        >
+          <Plus className="size-4" />
+        </TooltipTrigger>
+        <AppTooltipContent side="top">
+          <span className="text-sm">{t("composer.plusMenuLabel")}</span>
+        </AppTooltipContent>
+      </Tooltip>
       <AppDropdownMenuContent
         align="start"
         side="top"

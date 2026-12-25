@@ -24,6 +24,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TurnItemDetailEntry } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import {
   AppTooltipContent,
@@ -249,7 +250,7 @@ export function ToolCallRow({
             kind={item.toolKind}
             className={cn(
               "text-subtle-foreground transition-colors group-hover/tool-row:text-foreground",
-              isFailed && "text-destructive",
+              isFailed && "text-destructive-surface-foreground",
             )}
           />
           <span
@@ -302,7 +303,7 @@ export function ToolCallRow({
                     onClick={() => {
                       if (hasExpandableDetail) toggleExpanded();
                     }}
-                    className="cursor-help border-b border-dashed border-destructive bg-transparent p-0 text-xs font-medium text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="cursor-help border-b border-dashed border-destructive bg-transparent p-0 text-xs font-medium text-destructive-surface-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   />
                 }
               >
@@ -315,24 +316,34 @@ export function ToolCallRow({
                 {errorPreview.slice(0, 320)}
               </AppTooltipContent>
             </Tooltip>
-            <Pressable
-              type="button"
-              aria-label={t("thread.toolCopyError")}
-              title={
-                copiedError ? t("markdown.copied") : t("thread.toolCopyError")
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                void copyError(errorPreview);
-              }}
-              className="inline-flex size-5 items-center justify-center rounded-sm text-destructive transition-colors hover:bg-destructive-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            >
-              {copiedError ? (
-                <Check className="size-3" />
-              ) : (
-                <Copy className="size-3" />
-              )}
-            </Pressable>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Pressable
+                    type="button"
+                    aria-label={t("thread.toolCopyError")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void copyError(errorPreview);
+                    }}
+                    className="inline-flex size-6 items-center justify-center rounded-sm text-destructive-surface-foreground transition-colors hover:bg-destructive-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  />
+                }
+              >
+                {copiedError ? (
+                  <Check className="size-3.5" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <AppTooltipContent side="top">
+                <span className="text-sm">
+                  {copiedError
+                    ? t("markdown.copied")
+                    : t("thread.toolCopyError")}
+                </span>
+              </AppTooltipContent>
+            </Tooltip>
           </div>
         )}
       </div>
@@ -496,19 +507,29 @@ function ToolCallDetailPanel({
             {t("thread.toolKindFileChange")}
           </span>
           <ul className="m-0 flex list-none flex-col gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 p-0">
-            {nonCommandSummary.fileChanges.map((entry) => (
-              <li
-                key={`${entry.action ?? "edit"}-${entry.path}`}
-                className="flex items-center justify-between gap-2 px-2 py-0.5 font-mono text-xs text-foreground"
-              >
-                <span className="min-w-0 truncate">{entry.path}</span>
-                {entry.action && (
-                  <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0.5 text-xs text-muted-foreground">
-                    {entry.action}
+            {nonCommandSummary.fileChanges.map((entry) => {
+              const fileName = entry.path.split(/[\\/]/).pop() ?? entry.path;
+              return (
+                <li
+                  key={`${entry.action ?? "edit"}-${entry.path}`}
+                  className="flex items-center justify-between gap-2 px-2 py-0.5 font-mono text-xs text-foreground"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <WorkspaceFileIcon
+                      name={fileName}
+                      kind="file"
+                      className="size-3.5 shrink-0"
+                    />
+                    <span className="min-w-0 truncate">{entry.path}</span>
                   </span>
-                )}
-              </li>
-            ))}
+                  {entry.action && (
+                    <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0.5 text-xs text-muted-foreground">
+                      {entry.action}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -562,7 +583,7 @@ function ToolCallDetailPanel({
       {effectiveError && (
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-destructive">
+            <span className="text-xs font-medium text-destructive-surface-foreground">
               {t("thread.toolSectionError")}
             </span>
             {item.toolKind !== "command" && item.exitCode !== null && (
@@ -613,7 +634,7 @@ function StructuredDetailBlock({
       <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
         {truncated && (
           <div className="flex items-center gap-1.5 border-b border-border-subtle bg-warning-surface px-2.5 py-1 text-xs text-warning-surface-foreground">
-            <AlertTriangle className="size-3 shrink-0 text-warning" />
+            <AlertTriangle className="size-3 shrink-0 text-warning-surface-foreground" />
             <span>{truncatedNotice}</span>
           </div>
         )}

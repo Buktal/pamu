@@ -7,6 +7,7 @@
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { SkillEntry } from "@pamu/contracts";
 import {
+  $createTextNode,
   $getSelection,
   $isRangeSelection,
   $isTextNode,
@@ -16,16 +17,13 @@ import {
 import { Sparkles } from "lucide-react";
 import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  filterEnabledSkills,
-  formatInsertedSkillToken,
-  rankComposerSkills,
-} from "@/lib/skillUtils";
+import { filterEnabledSkills, rankComposerSkills } from "@/lib/skillUtils";
 import { useSettingsStore, useWorkspaceExtensionsQuery } from "@/state";
 import {
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,
 } from "./ComposerTokenPopover";
+import { $createSkillMentionNode } from "./SkillMentionNode";
 import {
   type ActiveComposerTokenSnapshot,
   type ComposerTextSelectionSnapshot,
@@ -160,12 +158,18 @@ export function SkillMentionPlugin({
         const { textNode, snapshot: sel } = current;
         const before = sel.text.slice(0, range.start);
         const after = sel.text.slice(range.end);
-        const token = formatInsertedSkillToken(skill.name);
-        const spacer = after.startsWith(" ") ? "" : " ";
-        const nextText = `${before}${token}${spacer}${after}`;
-        const nextCaret = before.length + token.length + spacer.length;
-        textNode.setTextContent(nextText);
-        textNode.select(nextCaret, nextCaret);
+        const skillNode = $createSkillMentionNode({ name: skill.name });
+        const trailingText = after.startsWith(" ") ? after : ` ${after}`;
+        const trailingNode = $createTextNode(trailingText);
+
+        if (before.length > 0) {
+          textNode.setTextContent(before);
+          textNode.insertAfter(skillNode);
+        } else {
+          textNode.replace(skillNode);
+        }
+        skillNode.insertAfter(trailingNode);
+        trailingNode.select(1, 1);
       });
 
       popover.clearActiveToken();

@@ -690,9 +690,9 @@ describe("Native Session Import dialog store lifecycle", () => {
 });
 
 describe("Native Session Import entry points & wizard UI rendering", () => {
-  test("wires global entry in Sidebar top area, Agent Marketplace Manage view, and workspace overflow menu", () => {
+  test("wires entry points in Agent Marketplace Manage view and workspace overflow menu without top Sidebar button", () => {
     const sidebarHtml = renderMarkup(createElement(Sidebar));
-    expect(sidebarHtml).toContain(
+    expect(sidebarHtml).not.toContain(
       'data-testid="sidebar-import-native-sessions"',
     );
 
@@ -716,7 +716,6 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
         locale: "zh-CN",
         hostActionsAvailable: true,
         onToggleCollapse: () => {},
-        onSelectWorkspace: () => {},
         onSelectThread: () => {},
         onQuickNewThread: () => {},
         onImportNativeSessions: () => {},
@@ -822,7 +821,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(htmlZh).toContain("PID 7742");
     expect(htmlZh).toContain("克隆副本导入");
     expect(htmlZh).toContain("已达到单次扫描上限或扫描超时");
-    expect(htmlZh).toContain("导入已选对话 (1)");
+    expect(htmlZh).toContain("导入已选对话（1）");
 
     await i18n.changeLanguage("en-US");
     const htmlEn = renderMarkup(
@@ -933,6 +932,8 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     expect(html).toContain('data-testid="import-outcome-open-sess-ok-1"');
     expect(html).toContain('data-testid="import-outcome-open-sess-dup-2"');
     expect(html).toContain("跳转到已有对话");
-    expect(html).toContain("目标原生会话正在被外部 CLI 进程占用");
+    expect(html).toContain(
+      "该外部对话正在被其他命令行工具占用，请先关闭后再导入。",
+    );
   });
 });

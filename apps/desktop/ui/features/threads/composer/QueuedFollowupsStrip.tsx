@@ -9,6 +9,11 @@ import { ChevronDown, ChevronUp, Paperclip, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import {
   MAX_QUEUED_FOLLOWUPS,
   type ThreadFollowupQueueControls,
 } from "@/features/threads/submission/followupQueueStore";
@@ -34,7 +39,7 @@ export function QueuedFollowupsStrip({
   return (
     <div
       data-testid="queued-followups-strip"
-      className="mx-auto mb-2 flex w-full max-w-6xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel px-3.5 py-2"
+      className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel px-3.5 py-2"
     >
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
         <span>
@@ -122,59 +127,99 @@ export function QueuedFollowupsStrip({
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-0.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={disabled || idx === 0}
-                  data-testid={`queued-followup-up-${item.id}`}
-                  aria-label={t("thread.moveQueuedFollowupUpAria")}
-                  title={t("thread.moveQueuedFollowupUpAria")}
-                  onClick={() => controls.onReorder(item.id, "up")}
-                  className="size-6 rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                >
-                  <ChevronUp className="size-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={disabled || idx === items.length - 1}
-                  data-testid={`queued-followup-down-${item.id}`}
-                  aria-label={t("thread.moveQueuedFollowupDownAria")}
-                  title={t("thread.moveQueuedFollowupDownAria")}
-                  onClick={() => controls.onReorder(item.id, "down")}
-                  className="size-6 rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                >
-                  <ChevronDown className="size-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={disabled}
-                  data-testid={`queued-followup-edit-${item.id}`}
-                  aria-label={t("thread.editQueuedFollowupAria")}
-                  title={t("thread.editQueuedFollowupAria")}
-                  onClick={() => controls.onEdit(item.id)}
-                  className="size-6 rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                >
-                  <Pencil className="size-3" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={disabled}
-                  data-testid={`queued-followup-remove-${item.id}`}
-                  aria-label={t("thread.removeQueuedFollowupAria")}
-                  title={t("thread.removeQueuedFollowupAria")}
-                  onClick={() => controls.onRemove(item.id)}
-                  className="size-6 rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                >
-                  <X className="size-3" />
-                </Button>
+              <div className="flex shrink-0 items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={disabled || idx === 0}
+                        data-testid={`queued-followup-up-${item.id}`}
+                        aria-label={t("thread.moveQueuedFollowupUpAria")}
+                        onClick={() => controls.onReorder(item.id, "up")}
+                        className="rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                      />
+                    }
+                  >
+                    <ChevronUp className="size-3.5" />
+                  </TooltipTrigger>
+                  <AppTooltipContent side="top">
+                    <span className="text-sm">
+                      {t("thread.moveQueuedFollowupUpAria")}
+                    </span>
+                  </AppTooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={disabled || idx === items.length - 1}
+                        data-testid={`queued-followup-down-${item.id}`}
+                        aria-label={t("thread.moveQueuedFollowupDownAria")}
+                        onClick={() => controls.onReorder(item.id, "down")}
+                        className="rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                      />
+                    }
+                  >
+                    <ChevronDown className="size-3.5" />
+                  </TooltipTrigger>
+                  <AppTooltipContent side="top">
+                    <span className="text-sm">
+                      {t("thread.moveQueuedFollowupDownAria")}
+                    </span>
+                  </AppTooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={disabled}
+                        data-testid={`queued-followup-edit-${item.id}`}
+                        aria-label={t("thread.editQueuedFollowupAria")}
+                        onClick={() => controls.onEdit(item.id)}
+                        className="rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                      />
+                    }
+                  >
+                    <Pencil className="size-3.5" />
+                  </TooltipTrigger>
+                  <AppTooltipContent side="top">
+                    <span className="text-sm">
+                      {t("thread.editQueuedFollowupAria")}
+                    </span>
+                  </AppTooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={disabled}
+                        data-testid={`queued-followup-remove-${item.id}`}
+                        aria-label={t("thread.removeQueuedFollowupAria")}
+                        onClick={() => controls.onRemove(item.id)}
+                        className="rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                      />
+                    }
+                  >
+                    <X className="size-3.5" />
+                  </TooltipTrigger>
+                  <AppTooltipContent side="top">
+                    <span className="text-sm">
+                      {t("thread.removeQueuedFollowupAria")}
+                    </span>
+                  </AppTooltipContent>
+                </Tooltip>
               </div>
             </div>
           );

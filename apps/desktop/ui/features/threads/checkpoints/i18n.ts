@@ -70,7 +70,7 @@ export const checkpointsLocale = defineLocaleBundle({
       diffBinaryTitle: "二进制文件变更",
       diffBinaryDescription:
         "检测到二进制文件「{{name}}」变更，不支持文本差异对比。",
-      diffTruncatedTitle: "差异内容超出 8 MiB 预览上限，已截断显示",
+      diffTruncatedTitle: "差异内容超出 8 MB 预览上限，已截断显示",
       diffTruncatedDescription:
         "完整差异大小 {{size}}（上限 {{limit}}），以下展示安全截断后的纯文本内容。",
       diffEmptyTitle: "无文本差异内容",
@@ -212,7 +212,7 @@ export const checkpointsLocale = defineLocaleBundle({
       diffBinaryDescription:
         '"{{name}}" is a binary file; textual diff review is unavailable.',
       diffTruncatedTitle:
-        "Diff exceeds the 8 MiB preview limit and was truncated",
+        "Diff exceeds the 8 MB preview limit and was truncated",
       diffTruncatedDescription:
         "Full diff size is {{size}} (limit {{limit}}). Showing the truncated plain-text output below.",
       diffEmptyTitle: "No textual diff",
@@ -220,7 +220,7 @@ export const checkpointsLocale = defineLocaleBundle({
         "No displayable text diff was produced for this file in this checkpoint.",
       restoreDialogTitle: "Preview & restore workspace files",
       restoreDialogDescription:
-        "Restores only the selected workspace files to their pre-checkpoint state without altering chat history or the Git staging area.",
+        "Restores only the selected workspace files to their pre-checkpoint state without altering chat history or staged Git changes.",
       restoreDialogAriaLabel: "Workspace checkpoint restore preview",
       restoreScopeLabel: "Restore scope",
       restoreScopeTurn: "This reply only",

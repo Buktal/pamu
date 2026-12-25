@@ -14,8 +14,8 @@ import {
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 
@@ -39,9 +39,9 @@ export function ThreadRecoveryBanner({
 
   return (
     <div className="shrink-0 px-6 pb-3">
-      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+      <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-2xl border border-border-subtle bg-surface px-3.5 py-2.5">
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
-          <History className="mt-0.5 size-4 shrink-0 text-warning" />
+          <History className="mt-0.5 size-4 shrink-0 text-warning-surface-foreground" />
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-sm font-medium text-foreground">
               {t("recovery.bannerTitle")}
@@ -73,7 +73,7 @@ export function ThreadRecoveryBanner({
           >
             {isConfirming ? (
               <>
-                <Spinner />
+                <AppSpinner />
                 <span>{t("recovery.confirmingAction")}</span>
               </>
             ) : (
@@ -108,7 +108,7 @@ export function ImportedThreadOriginBanner({
       data-testid="imported-thread-origin-banner"
       className="shrink-0 border-b border-border-subtle bg-surface px-6 py-2 text-xs text-muted-foreground"
     >
-      <div className="mx-auto flex w-full max-w-6xl items-center gap-2">
+      <div className="mx-auto flex w-full max-w-4xl items-center gap-2">
         <Download className="size-3.5 shrink-0 text-subtle-foreground" />
         <span>
           {t("sessionImport.threadOriginBanner", {
@@ -177,7 +177,7 @@ export function ThreadTopStatusAlerts({
                 </Button>
               ) : undefined
             }
-            className="rounded-xl px-4 py-3"
+            className="rounded-2xl px-4 py-3"
           />
         </div>
       )}
@@ -191,7 +191,7 @@ export function ThreadTopStatusAlerts({
             description={t("thread.workspaceMissingDescription", {
               path: workspace.path,
             })}
-            className="rounded-xl px-4 py-3"
+            className="rounded-2xl px-4 py-3"
             action={
               <Button
                 type="button"
@@ -217,7 +217,7 @@ export function ThreadTopStatusAlerts({
             icon={<AlertCircle />}
             title={t("thread.streamErrorTitle")}
             description={streamError.length > 0 ? streamError : undefined}
-            className="rounded-xl px-4 py-3"
+            className="rounded-2xl px-4 py-3"
             action={
               <Button
                 type="button"

@@ -46,6 +46,7 @@ export interface PermissionModeSelectorProps {
   shortcutEnabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  side?: "top" | "bottom";
   onChange: (nextMode: PermissionMode) => void;
 }
 
@@ -78,6 +79,7 @@ export function PermissionModeSelector({
   shortcutEnabled = true,
   open,
   onOpenChange,
+  side = "top",
   onChange,
 }: PermissionModeSelectorProps) {
   const { t } = useTranslation();
@@ -170,7 +172,6 @@ export function PermissionModeSelector({
               data-permission-mode={value ?? ""}
               data-composer-collapse-priority="0"
               aria-label={`${t("permission.selectorLabel")}: ${triggerLabel}`}
-              title={triggerLabel}
               className={cn(
                 "group/perm inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-base font-normal transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
                 activeSpec
@@ -195,7 +196,7 @@ export function PermissionModeSelector({
 
         <AppDropdownMenuContent
           align="start"
-          side="top"
+          side={side}
           sideOffset={4}
           data-testid="permission-mode-popover"
           className="w-72 rounded-lg p-1"

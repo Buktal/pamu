@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { searchWorkspaceFiles } from "@/agent/client";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import { extractErrorMessage } from "@/i18n";
 import {
   ComposerTokenPopover,
@@ -255,6 +256,13 @@ export function WorkspaceMentionPlugin({
         secondary:
           entry.relativePath !== entry.label ? entry.relativePath : undefined,
         kind: entry.kind,
+        icon: (
+          <WorkspaceFileIcon
+            name={entry.label}
+            kind={entry.kind}
+            className="size-4 shrink-0"
+          />
+        ),
       })),
     [entries],
   );

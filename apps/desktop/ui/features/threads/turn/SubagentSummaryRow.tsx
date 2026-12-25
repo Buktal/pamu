@@ -9,7 +9,7 @@ import { cn } from "cn";
 import { Check, CircleStop } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import type { TranslationKey } from "@/i18n";
 import { useLayoutStore } from "@/state";
 
@@ -127,19 +127,25 @@ export function SubagentStatusAvatar({
       {badgeKind && (
         <span
           className={cn(
-            "absolute -bottom-0.5 -left-0.5 flex size-2.5 items-center justify-center rounded-full ring-[1.5px]",
+            "absolute -bottom-0.5 -left-0.5 flex size-3 items-center justify-center rounded-full ring-[1.5px]",
             ringClassName,
             badgeKind === "completed"
-              ? "bg-success text-destructive-foreground"
+              ? "bg-success text-background"
               : badgeKind === "failed"
-                ? "bg-destructive text-destructive-foreground"
+                ? "bg-destructive-solid text-destructive-foreground"
                 : "bg-subtle-foreground text-background",
           )}
         >
           {badgeKind === "completed" ? (
-            <Check className="size-1.5 stroke-[3]" />
+            <Check className="size-2 stroke-[3]" />
           ) : badgeKind === "failed" ? (
-            <span className="text-xs leading-none font-bold">!</span>
+            <span
+              aria-hidden="true"
+              className="flex flex-col items-center justify-center gap-[1px]"
+            >
+              <span className="h-[4px] w-[1.5px] rounded-full bg-current" />
+              <span className="size-[1.5px] rounded-full bg-current" />
+            </span>
           ) : (
             <span className="size-1 rounded-[1px] bg-current" />
           )}
@@ -222,7 +228,7 @@ export function SubagentSummaryRow({
             className={cn(
               "shrink-0 text-sm transition-colors",
               item.status === "failed"
-                ? "text-destructive"
+                ? "text-destructive-surface-foreground"
                 : "text-subtle-foreground group-hover/subagent:text-foreground",
             )}
           >
@@ -240,10 +246,10 @@ export function SubagentSummaryRow({
           aria-label={t("subagents.stopActionAria", { name: item.name })}
           disabled={cancelling}
           onClick={onCancel}
-          className="h-6 shrink-0 gap-1 px-1.5 text-sm text-muted-foreground hover:text-destructive"
+          className="h-6 shrink-0 gap-1 px-1.5 text-sm text-muted-foreground hover:text-destructive-surface-foreground"
         >
           {cancelling ? (
-            <Spinner className="size-3" />
+            <AppSpinner className="size-3" />
           ) : (
             <CircleStop className="size-3.5" />
           )}

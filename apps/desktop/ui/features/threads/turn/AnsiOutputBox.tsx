@@ -161,7 +161,7 @@ export function AnsiOutputBox({
           data-testid="ansi-output-truncated"
           className="flex items-center gap-1.5 border-b border-border-subtle bg-warning-surface px-2.5 py-1 text-xs text-warning-surface-foreground"
         >
-          <AlertTriangle className="size-3 shrink-0 text-warning" />
+          <AlertTriangle className="size-3 shrink-0 text-warning-surface-foreground" />
           <span>{t("thread.toolOutputTruncatedNotice")}</span>
         </div>
       )}

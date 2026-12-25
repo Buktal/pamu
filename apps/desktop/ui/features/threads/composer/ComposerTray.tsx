@@ -234,7 +234,7 @@ export function ComposerTray({
         <div
           data-testid={errorTestId}
           className={cn(
-            "flex items-start justify-between gap-2 border-b border-border-subtle text-xs text-destructive",
+            "flex items-start justify-between gap-2 border-b border-border-subtle text-xs text-destructive-surface-foreground",
             errorPaddingClassName,
           )}
         >
@@ -246,9 +246,9 @@ export function ComposerTray({
               type="button"
               aria-label={t("errors.dismiss")}
               onClick={onDismissError}
-              className="shrink-0 rounded-sm p-0.5 text-destructive hover:bg-surface-hover"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground hover:bg-surface-hover"
             >
-              <X className="size-3" />
+              <X className="size-3.5" />
             </Pressable>
           )}
         </div>

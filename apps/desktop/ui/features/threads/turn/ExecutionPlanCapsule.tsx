@@ -99,7 +99,7 @@ export function ExecutionPlanCapsule({
               completed: summary.completedCount,
               total: summary.totalCount,
             })}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
@@ -121,7 +121,7 @@ export function ExecutionPlanCapsule({
         align="center"
         sideOffset={8}
         data-testid="execution-plan-popover"
-        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-1 overflow-y-auto rounded-xl p-2 shadow-lg"
+        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-1 overflow-y-auto rounded-xl p-2 shadow-lg [scrollbar-gutter:stable]"
       >
         {plan.explanation && (
           <p className="m-0 px-2 pb-1 text-sm text-muted-foreground">
@@ -151,7 +151,7 @@ export function ExecutionPlanCapsule({
                 )}
                 <span
                   className={cn(
-                    "min-w-0 flex-1 leading-5 break-words",
+                    "min-w-0 flex-1 leading-snug break-words",
                     step.status === "completed"
                       ? "text-subtle-foreground line-through"
                       : "text-foreground",
@@ -176,7 +176,7 @@ export function ExecutionPlanCapsule({
       data-testid="execution-plan-dock"
       className="@container/plan-dock shrink-0 px-6 pb-2"
     >
-      <div className="mx-auto flex w-full max-w-6xl justify-center">
+      <div className="mx-auto flex w-full max-w-4xl justify-center">
         {capsulePopover}
       </div>
     </div>

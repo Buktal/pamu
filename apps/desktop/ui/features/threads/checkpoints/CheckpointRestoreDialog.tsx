@@ -26,9 +26,9 @@ import {
   AppDialogTitle,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
 import {
   RestoreFileGroupSection,
   RestorePreviewFileRow,
@@ -256,7 +256,7 @@ function RestoreDialogFooter({
           >
             {submitting ? (
               <>
-                <Spinner className="size-3.5" />
+                <AppSpinner className="size-3.5" />
                 <span>{t("checkpoints.restoreSubmittingAction")}</span>
               </>
             ) : (
@@ -425,7 +425,7 @@ function RestoreDialogPreviewContent(props: {
         data-testid="checkpoint-restore-loading"
         className="flex min-h-40 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
       >
-        <Spinner className="size-4" />
+        <AppSpinner className="size-4" />
         <span>{t("checkpoints.restoreLoadingPreview")}</span>
       </div>
     );
@@ -518,7 +518,7 @@ export function CheckpointRestoreDialogBody(
         onScopeChange={props.onScopeChange}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]">
         <RestoreDialogAlerts
           toctouRefreshed={props.toctouRefreshed}
           preview={preview}

@@ -10,9 +10,9 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { useStatusCapsuleOpen } from "@/components/status-capsule";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { Spinner } from "@/components/ui/spinner";
 import { useLayoutStore } from "@/state";
 import {
   isSubagentActiveStatus,
@@ -130,7 +130,7 @@ export function ActiveSubagentsCapsule({
             aria-label={t("subagents.activeCapsuleAria", {
               count: entries.length,
             })}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-input-border bg-input bg-clip-border pr-2.5 pl-2 text-base text-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
@@ -164,7 +164,7 @@ export function ActiveSubagentsCapsule({
         align="center"
         sideOffset={8}
         data-testid="active-subagents-popover"
-        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg"
+        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg [scrollbar-gutter:stable]"
       >
         <ul className="m-0 flex list-none flex-col gap-0 p-0">
           {entries.map((entry) => {
@@ -218,7 +218,7 @@ export function ActiveSubagentsCapsule({
                   />
                 </span>
                 <div className="pointer-events-none relative z-[1] flex min-w-0 flex-1 flex-col gap-1.5">
-                  <span className="line-clamp-2 text-base leading-5 text-foreground">
+                  <span className="line-clamp-2 text-base leading-snug text-foreground">
                     {rowTitle}
                   </span>
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -241,10 +241,10 @@ export function ActiveSubagentsCapsule({
                             controls?.onCancel(item.nativeSubagentId);
                           }
                         }}
-                        className="pointer-events-auto relative z-[2] ml-auto h-6 shrink-0 gap-1 px-1.5 text-base text-foreground hover:text-destructive"
+                        className="pointer-events-auto relative z-[2] ml-auto h-6 shrink-0 gap-1 px-1.5 text-base text-foreground hover:text-destructive-surface-foreground"
                       >
                         {cancelling ? (
-                          <Spinner className="size-3" />
+                          <AppSpinner className="size-3" />
                         ) : (
                           <CircleStop className="size-3.5" />
                         )}

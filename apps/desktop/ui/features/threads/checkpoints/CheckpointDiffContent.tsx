@@ -15,8 +15,8 @@ import { Button } from "@/components/Button";
 import { CodeView } from "@/components/code-view/CodeView";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import { formatByteSize } from "@/lib/format";
 import { classifyCheckpointDiff } from "./checkpointModel";
 
@@ -179,7 +179,7 @@ export function CheckpointDiffContent({
             : "flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground"
         }
       >
-        <Spinner className={isDialog ? "size-4" : "size-3.5"} />
+        <AppSpinner className={isDialog ? "size-4" : "size-3.5"} />
         <span>{t("checkpoints.diffLoading")}</span>
       </div>
     );
@@ -190,7 +190,9 @@ export function CheckpointDiffContent({
       <EmptyState
         compact
         data-testid={`${testIdPrefix}-error`}
-        icon={<AlertCircle className="size-4 text-destructive" />}
+        icon={
+          <AlertCircle className="size-4 text-destructive-surface-foreground" />
+        }
         title={t("checkpoints.diffErrorTitle")}
         description={error}
         action={

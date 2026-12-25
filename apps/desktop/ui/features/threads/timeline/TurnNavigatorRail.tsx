@@ -22,7 +22,7 @@ export const TURN_NAVIGATOR_MIN_TURNS = 2;
 /** Minimum conversation container width in pixels required to show the turn navigator rail. */
 export const TURN_NAVIGATOR_MIN_WIDTH_PX = 800;
 
-const TICK_PITCH_PX = 10;
+const TICK_PITCH_PX = 24;
 
 export interface TurnNavigatorItem {
   /** 1-based real user turn index shown in accessible labels. */
@@ -131,6 +131,34 @@ export function TurnNavigatorRail({
     overscan: 6,
   });
 
+  // Moves roving focus across navigator ticks with ArrowUp, ArrowDown, Home, and End keys.
+  const handleTickKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const rail = railScrollRef.current;
+    if (!rail) return;
+    const buttons = Array.from(
+      rail.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="turn-navigator-tick"]',
+      ),
+    );
+    if (buttons.length === 0) return;
+    const currentIdx = buttons.indexOf(event.currentTarget);
+    let nextIdx: number | null = null;
+    if (event.key === "ArrowDown") {
+      nextIdx =
+        currentIdx < 0 ? 0 : Math.min(buttons.length - 1, currentIdx + 1);
+    } else if (event.key === "ArrowUp") {
+      nextIdx =
+        currentIdx < 0 ? buttons.length - 1 : Math.max(0, currentIdx - 1);
+    } else if (event.key === "Home") {
+      nextIdx = 0;
+    } else if (event.key === "End") {
+      nextIdx = buttons.length - 1;
+    }
+    if (nextIdx === null) return;
+    event.preventDefault();
+    buttons[nextIdx]?.focus();
+  };
+
   if (items.length < TURN_NAVIGATOR_MIN_TURNS) {
     return null;
   }
@@ -186,16 +214,17 @@ export function TurnNavigatorRail({
             return (
               <div
                 key={item.turnId}
-                className="absolute top-0 left-0 h-2.5 w-6"
+                className="absolute top-0 left-0 h-6 w-6"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 <HoverCard>
                   <HoverCardTrigger
-                    delay={120}
+                    delay={0}
                     closeDelay={80}
                     render={
                       <Pressable
                         type="button"
+                        tabIndex={isActive ? 0 : -1}
                         data-testid="turn-navigator-tick"
                         data-turn-id={item.turnId}
                         data-active={isActive ? "true" : undefined}
@@ -211,8 +240,9 @@ export function TurnNavigatorRail({
                             current === navIndex ? null : current,
                           )
                         }
+                        onKeyDown={handleTickKeyDown}
                         onClick={() => onSelectTurn(item, navIndex)}
-                        className="relative flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm after:absolute after:-inset-x-1 after:-inset-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="relative flex h-6 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     }
                   >
@@ -248,12 +278,12 @@ export function TurnNavigatorRail({
                     className="w-80 max-w-[calc(100vw-2rem)] border border-border bg-popover p-3 text-popover-foreground shadow-lg"
                   >
                     <div className="space-y-2">
-                      <p className="m-0 line-clamp-2 whitespace-pre-line text-base font-medium leading-5 text-foreground">
+                      <p className="m-0 line-clamp-2 whitespace-pre-line text-base font-medium leading-snug text-foreground">
                         {userPreview}
                       </p>
                       <p
                         className={cn(
-                          "m-0 line-clamp-3 whitespace-pre-line text-base leading-5",
+                          "m-0 line-clamp-3 whitespace-pre-line text-base leading-snug",
                           item.assistantPreviewKind === "text"
                             ? "text-popover-foreground/80"
                             : "text-muted-foreground",

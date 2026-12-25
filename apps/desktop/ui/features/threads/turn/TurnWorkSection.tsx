@@ -209,7 +209,7 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
             </span>
           )}
           {detailEntry?.status === "error" && (
-            <div className="flex items-center justify-between gap-2 text-xs text-destructive">
+            <div className="flex items-center justify-between gap-2 text-xs text-destructive-surface-foreground">
               <span>
                 {detailEntry.error || t("thread.toolDetailLoadFailed")}
               </span>
@@ -227,11 +227,11 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
           )}
           {effectiveTruncated && (
             <div className="flex items-center gap-1.5 rounded-md bg-warning-surface px-2 py-1 text-xs text-warning-surface-foreground">
-              <AlertTriangle className="size-3 shrink-0 text-warning" />
+              <AlertTriangle className="size-3 shrink-0 text-warning-surface-foreground" />
               <span>{t("thread.toolStructuredTruncatedNotice")}</span>
             </div>
           )}
-          <div className="max-h-56 overflow-y-auto text-sm whitespace-pre-wrap break-words text-muted-foreground">
+          <div className="max-h-56 overflow-y-auto text-sm whitespace-pre-wrap break-words text-muted-foreground [scrollbar-gutter:stable]">
             {effectiveText || t("thread.toolEmptyDetail")}
           </div>
         </div>

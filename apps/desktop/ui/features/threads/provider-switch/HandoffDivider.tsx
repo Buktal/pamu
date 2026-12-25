@@ -15,9 +15,10 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadContextHandoff } from "@/agent/client";
 import { Pressable } from "@/components/Button";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import { extractErrorMessage } from "@/i18n";
-import type { PendingProviderSwitchDraft } from "./providerSwitchStore";
+import { providerDisplayLabel } from "@/lib/providerDescriptors";
+import { useSettingsStore } from "@/state";
 
 export type HandoffTurnItem = Extract<TurnItem, { kind: "handoff" }>;
 
@@ -33,59 +34,20 @@ function strategyLabelKey(strategy: ContextHandoffStrategy) {
   }
 }
 
-export interface PendingHandoffPreviewDividerProps {
-  sourceLabel: string;
-  draft: PendingProviderSwitchDraft;
-}
-
-// Renders a centered horizontal preview divider at the bottom of the timeline before the switched turn sends.
-export function PendingHandoffPreviewDivider({
-  sourceLabel,
-  draft,
-}: PendingHandoffPreviewDividerProps) {
-  const { t } = useTranslation();
-  const preview = draft.preview;
-
-  let summaryText: string;
-  if (preview?.sameContinuationIdentity) {
-    summaryText = t("providerSwitch.pendingPreviewSameIdentity");
-  } else if (!draft.carryContext || preview?.strategy === "fresh_start") {
-    summaryText = t("providerSwitch.pendingPreviewFresh");
-  } else if (preview && preview.estimatedOmittedTurns > 0) {
-    summaryText = t("providerSwitch.pendingPreviewCarriedOmitted", {
-      count: preview.estimatedCarriedTurns,
-      omitted: preview.estimatedOmittedTurns,
-    });
-  } else {
-    summaryText = t("providerSwitch.pendingPreviewCarried", {
-      count: preview?.estimatedCarriedTurns ?? 0,
-    });
-  }
-
-  return (
-    <div
-      data-testid="handoff-pending-preview"
-      className="mx-auto my-2 flex w-full max-w-6xl items-center gap-3 px-6 text-xs text-muted-foreground"
-    >
-      <div className="h-px flex-1 bg-border-subtle" />
-      <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-dashed border-border px-2.5 py-0.5">
-        <ArrowRightLeft className="size-3 shrink-0 text-info" />
-        <span className="truncate font-medium text-foreground">
-          {t("providerSwitch.pendingPreviewDivider", {
-            from: sourceLabel,
-            to: draft.targetDisplayName,
-          })}
-        </span>
-        <span className="shrink-0 text-subtle-foreground">·</span>
-        <span className="shrink-0 text-muted-foreground">{summaryText}</span>
-      </div>
-      <div className="h-px flex-1 bg-border-subtle" />
-    </div>
-  );
+// Resolves a friendly provider instance label while falling back gracefully when an instance was removed.
+function resolveInstanceLabel(
+  instanceId: string,
+  instances: Readonly<Record<string, { displayName: string }>>,
+): string {
+  const configured = instances[instanceId]?.displayName?.trim();
+  if (configured) return configured;
+  return providerDisplayLabel(instanceId);
 }
 
 export interface HandoffDividerBodyProps {
   item: HandoffTurnItem;
+  fromLabel?: string;
+  toLabel?: string;
   expanded: boolean;
   loading: boolean;
   error: string | null;
@@ -96,6 +58,8 @@ export interface HandoffDividerBodyProps {
 // Pure presentational body for one committed `TurnItem::Handoff` divider and its expandable audit panel.
 export function HandoffDividerBody({
   item,
+  fromLabel,
+  toLabel,
   expanded,
   loading,
   error,
@@ -123,8 +87,8 @@ export function HandoffDividerBody({
           <ArrowRightLeft className="size-3 shrink-0 text-subtle-foreground transition-colors group-hover/handoff:text-foreground" />
           <span className="truncate font-medium text-foreground">
             {t("providerSwitch.dividerRoute", {
-              from: item.fromInstanceId,
-              to: item.toInstanceId,
+              from: fromLabel ?? providerDisplayLabel(item.fromInstanceId),
+              to: toLabel ?? providerDisplayLabel(item.toInstanceId),
             })}
           </span>
           <span className="shrink-0 text-subtle-foreground">·</span>
@@ -165,17 +129,17 @@ export function HandoffDividerBody({
         >
           {loading && (
             <div className="flex items-center gap-2 text-muted-foreground">
-              <Spinner className="size-3" />
+              <AppSpinner className="size-3" />
               <span>{t("providerSwitch.dividerLoadingText")}</span>
             </div>
           )}
           {error && (
-            <div className="text-destructive">
+            <div className="text-destructive-surface-foreground">
               {error || t("providerSwitch.dividerLoadError")}
             </div>
           )}
           {!loading && !error && (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground [scrollbar-gutter:stable]">
               {record?.carriedText?.trim()
                 ? record.carriedText
                 : t("providerSwitch.dividerEmptyText")}
@@ -199,6 +163,9 @@ export function HandoffDivider({
   item,
   initialRecord = null,
 }: HandoffDividerProps) {
+  const providerInstances = useSettingsStore(
+    (state) => state.settings.providerInstances,
+  );
   const targetKey = `${threadId}:${item.handoffId}`;
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -251,6 +218,8 @@ export function HandoffDivider({
   return (
     <HandoffDividerBody
       item={item}
+      fromLabel={resolveInstanceLabel(item.fromInstanceId, providerInstances)}
+      toLabel={resolveInstanceLabel(item.toInstanceId, providerInstances)}
       expanded={expanded}
       loading={loading}
       error={error}

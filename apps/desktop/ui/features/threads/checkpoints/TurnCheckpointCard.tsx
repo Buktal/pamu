@@ -79,7 +79,7 @@ function CheckpointFileRowActions({
       }
       data-testid={`turn-checkpoint-review-${file.path}`}
       onClick={() => onReview(file)}
-      className="h-6 shrink-0 rounded-md px-2 text-xs"
+      className="h-6 shrink-0 rounded-md px-2 text-sm"
     >
       {t("checkpoints.reviewAction")}
     </Button>
@@ -300,7 +300,7 @@ function CheckpointExpandedBody({
           })}
         </div>
       )}
-      <div className="max-h-72 divide-y divide-border-subtle overflow-y-auto">
+      <div className="max-h-72 divide-y divide-border-subtle overflow-y-auto [scrollbar-gutter:stable]">
         {checkpoint.files.map((file) => (
           <CheckpointFileRow
             key={file.path}

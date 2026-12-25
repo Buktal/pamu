@@ -45,18 +45,18 @@ export const composerLocale = defineLocaleBundle({
     attachments: {
       addAction: "添加附件",
       dropOverlayTitle: "松开以添加附件",
-      dropOverlayHint: "单次最多 8 个文件，合计不超过 50 MiB",
+      dropOverlayHint: "单次最多 8 个文件，合计不超过 50 MB",
       stagingStatus: "正在添加…",
       stageFailedShort: "接入失败",
       removeAction: "移除 {{name}}",
       retryAction: "重试接入 {{name}}",
       countLimitExceeded: "单次提交最多可附带 8 个附件，请先移除多余文件。",
       sizeLimitExceeded:
-        "单次提交附件合计体积超过 50 MiB 上限，请移除部分附件后再发送。",
+        "单次提交附件合计体积超过 50 MB 上限，请移除部分附件后再发送。",
       pickFailed: "无法打开系统文件选择对话框，请重试。",
       pasteReadFailed: "无法读取剪贴板中的文件或图片，请重试。",
       warningInlineLimitLower:
-        "{{provider}} 原生内联上限为 {{limit}}（低于 50 MiB）；超出内联上限的附件将自动降级为本地路径传递。",
+        "{{provider}} 原生内联上限为 {{limit}}（低于 50 MB）；超出内联上限的附件将自动降级为本地路径传递。",
       warningOversizedInlineFallback:
         "当前附件超出 {{provider}} 原生内联上限（{{limit}}），超出部分将自动降级为本地路径传递。",
       warningPdfPathFallback:
@@ -134,6 +134,7 @@ export const composerLocale = defineLocaleBundle({
       plusInsertMention: "插入 @ 工作区引用",
       plusInsertSlash: "插入 / 斜杠命令",
       plusHintMention: "工作区引用",
+      plusHintSkill: "技能",
       plusHintSlash: "斜杠命令",
     },
   },
@@ -181,7 +182,7 @@ export const composerLocale = defineLocaleBundle({
     attachments: {
       addAction: "Add attachments",
       dropOverlayTitle: "Drop files to attach",
-      dropOverlayHint: "Up to 8 files and 50 MiB total per message",
+      dropOverlayHint: "Up to 8 files and 50 MB total per message",
       stagingStatus: "Adding…",
       stageFailedShort: "Failed",
       removeAction: "Remove {{name}}",
@@ -189,12 +190,12 @@ export const composerLocale = defineLocaleBundle({
       countLimitExceeded:
         "You can attach up to 8 files per message. Remove extra items before sending.",
       sizeLimitExceeded:
-        "Total attachment size exceeds the 50 MiB per-message limit. Remove items before sending.",
+        "Total attachment size exceeds the 50 MB per-message limit. Remove items before sending.",
       pickFailed: "Could not open the native file picker. Please try again.",
       pasteReadFailed:
         "Could not read the pasted file or image from the clipboard.",
       warningInlineLimitLower:
-        "{{provider}} supports native inline uploads up to {{limit}} (below 50 MiB); larger items fall back to local file paths.",
+        "{{provider}} supports native inline uploads up to {{limit}} (below 50 MB); larger items fall back to local file paths.",
       warningOversizedInlineFallback:
         "Attachments exceed {{provider}}'s native inline cap ({{limit}}); over-cap items will be passed as local file paths.",
       warningPdfPathFallback:
@@ -280,6 +281,7 @@ export const composerLocale = defineLocaleBundle({
       plusInsertMention: "Insert @ workspace reference",
       plusInsertSlash: "Insert / slash command",
       plusHintMention: "Context",
+      plusHintSkill: "Skills",
       plusHintSlash: "Commands",
     },
   },

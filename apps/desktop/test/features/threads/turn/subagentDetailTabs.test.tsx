@@ -222,7 +222,7 @@ describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and Wo
     );
     expect(html).toContain('data-testid="active-subagents-capsule"');
     expect(html).toContain("h-8");
-    expect(html).toContain("backdrop-blur-md");
+    expect(html).not.toContain("backdrop-blur-md");
   });
 
   test("renders SubagentDetailPaneContent with detailed trace + omission notice and honest summary-only fallback", () => {

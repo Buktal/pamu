@@ -45,12 +45,14 @@ import {
   useState,
 } from "react";
 import { stepPromptHistory } from "@/features/threads/submission/followupQueueStore";
+import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
 import {
   buildInvalidReferenceIssueMap,
   PROGRAMMATIC_UPDATE_TAG,
 } from "./referenceMarkdown";
+import { SkillMentionNode } from "./SkillMentionNode";
 import { SkillMentionPlugin } from "./SkillMentionPlugin";
 import { shouldSubmitComposerEnter } from "./tokenTriggers";
 import { WorkspaceMentionPlugin } from "./WorkspaceMentionPlugin";
@@ -350,6 +352,7 @@ function ComposerInnerBridge({
 }: ComposerInnerBridgeProps) {
   const [editor] = useLexicalComposerContext();
   const composingRef = useRef(false);
+  const imeGuardRef = useRef(createImeCompositionGuard());
   const lastEmittedTextRef = useRef<string>(value);
   const lastHydratedKeyRef = useRef<string | null>(null);
   const historyCursorRef = useRef<number | null>(null);
@@ -364,12 +367,13 @@ function ComposerInnerBridge({
     editor.setEditable(!disabled);
   }, [disabled, editor]);
 
-  // Tracks Lexical composition events for CJK IME Enter protection.
+  // Tracks Lexical composition events for CJK IME Enter protection with post-composition grace window.
   useEffect(() => {
     const unregisterStart = editor.registerCommand(
       COMPOSITION_START_COMMAND,
       () => {
         composingRef.current = true;
+        imeGuardRef.current.onCompositionStart();
         return false;
       },
       COMMAND_PRIORITY_LOW,
@@ -378,6 +382,7 @@ function ComposerInnerBridge({
       COMPOSITION_END_COMMAND,
       () => {
         composingRef.current = false;
+        imeGuardRef.current.onCompositionEnd();
         return false;
       },
       COMMAND_PRIORITY_LOW,
@@ -494,7 +499,8 @@ function ComposerInnerBridge({
         const composing =
           composingRef.current ||
           editor.isComposing() ||
-          Boolean(event && isImeComposing(event));
+          imeGuardRef.current.isComposingOrRecentlyEnded() ||
+          Boolean(event && isSubmitEnterBlocked(event, imeGuardRef.current));
         const snapshot = readEditorSnapshot(editor);
         const shouldSubmit = shouldSubmitComposerEnter({
           shiftKey: event?.shiftKey,
@@ -568,12 +574,12 @@ export const ComposerEditor = forwardRef<
   const [initialConfig] = useState(() => ({
     namespace: "pamu-composer",
     editable: !disabled,
-    nodes: [WorkspaceReferenceNode, ...extraNodes],
+    nodes: [WorkspaceReferenceNode, SkillMentionNode, ...extraNodes],
     onError: (error: Error) => {
       throw error;
     },
     theme: {
-      paragraph: "m-0 leading-6",
+      paragraph: "m-0 leading-[1.6]",
     },
   }));
 

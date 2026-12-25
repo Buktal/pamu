@@ -141,7 +141,7 @@ export function ProviderNoticeBanner({
       className="flex shrink-0 flex-col px-6 pt-3"
       data-testid="provider-notice-banner"
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-2">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
         {visibleNotices.map((notice) => {
           const key = providerNoticeKey(notice);
           const { title, description } = formatProviderNotice(notice, t);

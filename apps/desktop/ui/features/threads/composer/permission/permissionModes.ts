@@ -38,7 +38,7 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     id: "auto_edit",
     titleKey: "permission.modeAutoEditTitle",
     descriptionKey: "permission.modeAutoEditDescription",
-    triggerClassName: "text-warning",
+    triggerClassName: "text-warning-surface-foreground",
     iconClassName: "text-foreground",
     titleClassName: "text-foreground",
   },
@@ -46,9 +46,9 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     id: "full_access",
     titleKey: "permission.modeFullAccessTitle",
     descriptionKey: "permission.modeFullAccessDescription",
-    triggerClassName: "text-destructive",
-    iconClassName: "text-destructive",
-    titleClassName: "text-destructive",
+    triggerClassName: "text-destructive-surface-foreground",
+    iconClassName: "text-destructive-surface-foreground",
+    titleClassName: "text-destructive-surface-foreground",
   },
 ];
 

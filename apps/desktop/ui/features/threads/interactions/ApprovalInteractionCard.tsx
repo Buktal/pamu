@@ -21,7 +21,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -29,9 +29,9 @@ import {
   CollapsibleTrigger,
   SmoothCollapsibleContent,
 } from "@/components/motion";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
@@ -102,7 +102,13 @@ export function ApprovalInteractionCard({
   const { t } = useTranslation();
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [showRawDetail, setShowRawDetail] = useState(false);
+  const cardRef = useRef<HTMLElement | null>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // Focuses the approval card on mount so keyboard navigation and 1/2/3 shortcuts work immediately.
+  useEffect(() => {
+    cardRef.current?.focus();
+  }, []);
 
   const summary = summarizeApprovalRequest(request.title, request.detail);
   const impactMeta = IMPACT_META[summary.impactKind];
@@ -124,9 +130,30 @@ export function ApprovalInteractionCard({
     onRespond({ type: "choose", optionId: option.id });
   };
 
-  // Supports ArrowUp/ArrowDown/Escape navigation with synchronized DOM focus while yielding to IME composition.
-  const handleCardKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+  // Supports ArrowUp/ArrowDown, 1/2/3 digit shortcuts, and Escape navigation while yielding to IME composition and text inputs.
+  const handleCardKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (isImeComposing(event.nativeEvent) || submitting) return;
+    const target = event.target as HTMLElement | null;
+    const inTextField =
+      target !== null &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable);
+    if (
+      !inTextField &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      /^[1-9]$/.test(event.key)
+    ) {
+      const idx = Number.parseInt(event.key, 10) - 1;
+      const matched = request.options[idx];
+      if (matched) {
+        event.preventDefault();
+        submitOption(matched);
+        return;
+      }
+    }
     if (event.key === "ArrowDown" && request.options.length > 0) {
       event.preventDefault();
       focusOptionAt((boundedSelectedIndex + 1) % request.options.length);
@@ -145,14 +172,16 @@ export function ApprovalInteractionCard({
 
   return (
     <section
+      ref={cardRef}
+      tabIndex={-1}
       aria-label={t("thread.approvalCardTitle")}
       onKeyDown={handleCardKeyDown}
-      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 shadow-xs"
+      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <ShieldAlert className="size-4 shrink-0 text-warning" />
+            <ShieldAlert className="size-4 shrink-0 text-warning-surface-foreground" />
             <span className="text-base font-medium text-foreground">
               {t("thread.approvalCardTitle")}
             </span>
@@ -207,7 +236,7 @@ export function ApprovalInteractionCard({
                 <span className="text-xs font-medium text-muted-foreground">
                   {t("thread.approvalTargetLabel")}
                 </span>
-                <code className="block overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 font-mono text-xs text-foreground">
+                <code className="block overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 font-mono text-xs text-foreground">
                   {summary.targetSummary}
                 </code>
               </div>
@@ -239,7 +268,7 @@ export function ApprovalInteractionCard({
                   </span>
                 </CollapsibleTrigger>
                 <SmoothCollapsibleContent>
-                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-xs text-muted-foreground">
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-xs text-muted-foreground">
                     {summary.rawDetail}
                   </pre>
                 </SmoothCollapsibleContent>
@@ -292,7 +321,7 @@ export function ApprovalInteractionCard({
       <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-muted-foreground">
         {submitting ? (
           <span className="inline-flex items-center gap-1.5 text-foreground">
-            <Spinner className="size-3" />
+            <AppSpinner className="size-3" />
             <span>{t("thread.interactionSubmitting")}</span>
           </span>
         ) : (

@@ -2,11 +2,7 @@
  * Public facade for same-thread provider switching and deterministic handoff UI.
  */
 
-export {
-  HandoffDivider,
-  HandoffDividerBody,
-  PendingHandoffPreviewDivider,
-} from "./HandoffDivider";
+export { HandoffDivider, HandoffDividerBody } from "./HandoffDivider";
 
 export {
   type PendingProviderSwitchDraft,

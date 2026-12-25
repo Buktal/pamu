@@ -171,7 +171,9 @@ function RestoreFileRowSummaryButton({
           className={cn(
             "text-xs",
             !unavailable && "pl-5",
-            conflict ? "text-warning" : "text-muted-foreground",
+            conflict
+              ? "text-warning-surface-foreground"
+              : "text-muted-foreground",
           )}
         >
           {t(reasonKey)}
@@ -270,7 +272,7 @@ export function RestoreFileGroupSection({
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex items-center gap-1.5">
             {tone === "warning" && (
-              <AlertTriangle className="size-3.5 shrink-0 text-warning" />
+              <AlertTriangle className="size-3.5 shrink-0 text-warning-surface-foreground" />
             )}
             <h3 className="text-sm font-medium text-foreground">{title}</h3>
           </div>
