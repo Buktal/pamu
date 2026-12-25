@@ -309,5 +309,44 @@ describe("Claude bridge native session discovery & history", () => {
     expect(exactBytes.truncated).toBe(false);
     expect(exactBytes.omittedTurns).toBe(0);
     expect(exactBytes.turns).toHaveLength(1);
+
+    const oneByteUnder = applyClaudeHistoryBudget(
+      [sampleTurn],
+      10,
+      exactWireBytes - 1,
+    );
+    expect(oneByteUnder.truncated).toBe(true);
+    expect(oneByteUnder.omittedTurns).toBe(0);
+
+    // Malformed tool_use blocks (null name/input) must retain fallback tool summaries instead of dropping.
+    const malformedTurns = normalizeClaudeSessionMessages([
+      {
+        type: "user",
+        uuid: "u-m",
+        session_id: "sess-mal",
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+        message: { role: "user", content: "run tools" },
+      },
+      {
+        type: "assistant",
+        uuid: "a-m",
+        session_id: "sess-mal",
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+        message: {
+          role: "assistant",
+          content: [
+            { type: "tool_use", name: null, input: null },
+            { type: "tool_use", name: "Bash", input: "not-an-object" },
+          ],
+        },
+      },
+    ]);
+    expect(malformedTurns).toHaveLength(1);
+    expect(malformedTurns[0]?.toolSummaries).toEqual([
+      { toolName: "tool", title: "tool", summary: null },
+      { toolName: "Bash", title: "Bash", summary: null },
+    ]);
   });
 });

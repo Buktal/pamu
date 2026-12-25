@@ -25,8 +25,8 @@ const MAX_BRIDGE_TOOL_SUMMARIES_PER_TURN = 64;
 const jsonObjectSchema = z.record(z.string(), z.unknown());
 const toolUseBlockSchema = z.object({
   type: z.literal("tool_use"),
-  name: z.string().optional(),
-  input: jsonObjectSchema.optional(),
+  name: z.unknown().optional(),
+  input: z.unknown().optional(),
 });
 const textBlockSchema = z.object({
   type: z.literal("text"),
@@ -35,7 +35,7 @@ const textBlockSchema = z.object({
 const toolResultBlockSchema = z.object({
   type: z.literal("tool_result"),
 });
-const messagePayloadSchema = z.object({
+export const messagePayloadSchema = z.object({
   content: z.unknown().optional(),
 });
 
@@ -134,8 +134,12 @@ function extractToolSummaries(content: unknown): ClaudeImportedToolSummary[] {
   for (const block of content) {
     const parsed = toolUseBlockSchema.safeParse(block);
     if (!parsed.success) continue;
-    const toolName = parsed.data.name?.trim() || "tool";
-    const input = parsed.data.input ?? null;
+    const toolName =
+      typeof parsed.data.name === "string" && parsed.data.name.trim()
+        ? parsed.data.name.trim()
+        : "tool";
+    const parsedInput = jsonObjectSchema.safeParse(parsed.data.input);
+    const input = parsedInput.success ? parsedInput.data : null;
     const detailCandidate =
       (typeof input?.command === "string" && input.command) ||
       (typeof input?.file_path === "string" && input.file_path) ||
