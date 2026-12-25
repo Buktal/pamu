@@ -136,7 +136,7 @@ export const pullRequestsLocale = defineLocaleBundle({
       unavailableNoRemoteTitle: "未配置 Git 远端",
       unavailableNoRemoteDescription:
         "当前仓库尚未添加任何远端地址，无法创建或查询 PR。",
-      unavailableDetachedHeadTitle: "当前处于分离头指针状态",
+      unavailableDetachedHeadTitle: "当前处于分离 HEAD 状态",
       unavailableDetachedHeadDescription:
         "请先切换或新建本地分支，再发起拉取请求。",
       unavailableNotRepositoryTitle: "当前目录不是 Git 仓库",

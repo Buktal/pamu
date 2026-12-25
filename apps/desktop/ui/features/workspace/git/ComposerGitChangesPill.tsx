@@ -70,7 +70,7 @@ function ComposerGitPillTriggerContent({
     return (
       <>
         <FileDiff className="size-4 shrink-0 text-muted-foreground" />
-        <span className="font-normal">
+        <span className="font-normal @max-[560px]/plan-dock:hidden">
           {t("git.composerPillChangedFiles", { count: fileCount })}
         </span>
         <span className="inline-flex items-center gap-1 text-sm tabular-nums">
@@ -98,7 +98,7 @@ function ComposerGitPillTriggerContent({
     return (
       <>
         <CloudUpload className="size-4 shrink-0 text-muted-foreground" />
-        <span className="font-normal">
+        <span className="font-normal @max-[560px]/plan-dock:hidden">
           {t("git.composerPillCommitsToPush", { count: aheadCount })}
         </span>
         {openPr && (
@@ -122,7 +122,7 @@ function ComposerGitPillTriggerContent({
         {t("git.composerPillPrBadge", { number: openPr.number })}
       </span>
       <ComposerPrStatusIndicators pullRequest={openPr} />
-      <span className="max-w-32 truncate text-sm text-muted-foreground">
+      <span className="max-w-44 truncate text-sm text-muted-foreground @max-[560px]/plan-dock:hidden">
         {branchDisplay}
       </span>
     </>
@@ -243,7 +243,7 @@ export function ComposerGitChangesPill() {
         align="center"
         sideOffset={8}
         data-testid="composer-git-changes-popover"
-        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg"
+        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg [scrollbar-gutter:stable]"
       >
         {view === "branches" ? (
           <GitBranchListPanel

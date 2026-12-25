@@ -46,7 +46,7 @@ import {
   MAX_WATCHED_EXPANDED_DIRS,
   revealPathInTreeState,
 } from "@/features/workspace/file-tree/fileTreeModel";
-import { classifyGitDiffView } from "@/features/workspace/git/gitModel";
+import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { isGitWorkflowAvailable } from "@/features/workspace/git-workflow/gitWorkflowModel";

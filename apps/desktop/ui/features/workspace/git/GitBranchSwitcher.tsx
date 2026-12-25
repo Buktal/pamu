@@ -14,8 +14,8 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { Spinner } from "@/components/ui/spinner";
 import {
   countUniqueChangedFiles,
   isGitWorkflowAvailable,
@@ -31,12 +31,14 @@ import { useWriteLeaseBusy } from "./writeLeaseStore";
 
 export interface GitBranchSwitcherProps {
   variant?: "titlebar" | "home" | "dialog";
+  side?: "top" | "bottom";
   className?: string;
 }
 
 // Renders a compact branch switcher trigger and searchable local branch popover for an active Git workspace.
 export function GitBranchSwitcher({
   variant = "titlebar",
+  side,
   className,
 }: GitBranchSwitcherProps) {
   const { t } = useTranslation();
@@ -146,7 +148,7 @@ export function GitBranchSwitcher({
             </span>
           )}
           {mutationPending ? (
-            <Spinner className="size-3 shrink-0" />
+            <AppSpinner className="size-3 shrink-0" />
           ) : (
             <ChevronDown
               className={cn(
@@ -159,7 +161,7 @@ export function GitBranchSwitcher({
       )}
 
       <AppPopoverContent
-        side={variant === "home" ? "top" : "bottom"}
+        side={side ?? (variant === "home" ? "top" : "bottom")}
         align={variant === "home" ? "start" : "end"}
         sideOffset={6}
         data-testid="git-branch-switcher-popover"

@@ -25,7 +25,6 @@ export { GitBranchSwitcher } from "./GitBranchSwitcher";
 export {
   buildStagedChangeRows,
   buildUnstagedChangeRows,
-  classifyGitDiffView,
   type GitChangeSectionKind,
   type GitChangeVirtualRow,
   getGitChangeBadgeMeta,

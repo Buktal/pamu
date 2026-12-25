@@ -91,7 +91,7 @@ function ComposerPrReviewIcon({
           aria-hidden="true"
           data-testid="composer-git-pr-review-icon"
           data-review-decision="changes_requested"
-          className="size-3 shrink-0 text-destructive"
+          className="size-3 shrink-0 text-destructive-surface-foreground"
         />
       );
     case "review_required":
@@ -100,7 +100,7 @@ function ComposerPrReviewIcon({
           aria-hidden="true"
           data-testid="composer-git-pr-review-icon"
           data-review-decision="review_required"
-          className="size-3 shrink-0 text-warning"
+          className="size-3 shrink-0 text-warning-surface-foreground"
         />
       );
     default:
@@ -260,7 +260,7 @@ function ComposerGitFilesSummary({
 
   if (combinedFiles.length > 0) {
     return (
-      <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto">
+      <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]">
         {combinedFiles.map((entry) => (
           <ComposerGitFileRow
             key={entry.path}

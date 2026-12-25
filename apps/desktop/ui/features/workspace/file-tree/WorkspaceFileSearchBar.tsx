@@ -26,9 +26,10 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { createImeCompositionGuard } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 
 const SEARCH_DEBOUNCE_MS = 140;
@@ -48,6 +49,91 @@ function parentDirectoryLabel(relativePath: string): string | null {
   return slashIndex === -1 ? null : relativePath.slice(0, slashIndex);
 }
 
+// Renders the body of the file-search combobox listbox popover.
+function WorkspaceFileSearchResults({
+  listboxId,
+  loading,
+  searchError,
+  results,
+  activeIndex,
+  onHoverIndex,
+  onSelectEntry,
+}: {
+  listboxId: string;
+  loading: boolean;
+  searchError: string | null;
+  results: WorkspaceFileEntry[];
+  activeIndex: number;
+  onHoverIndex: (index: number) => void;
+  onSelectEntry: (entry: WorkspaceFileEntry) => void;
+}) {
+  const { t } = useTranslation();
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-sm text-muted-foreground">
+        <AppSpinner className="size-3.5" />
+        <span>{t("files.searching")}</span>
+      </div>
+    );
+  }
+  if (searchError) {
+    return (
+      <div
+        data-testid="workspace-files-search-error"
+        className="px-2.5 py-3 text-center text-sm text-destructive-surface-foreground"
+      >
+        {searchError}
+      </div>
+    );
+  }
+  if (results.length === 0) {
+    return (
+      <div className="px-2.5 py-3 text-center text-sm text-muted-foreground">
+        {t("files.searchNoMatches")}
+      </div>
+    );
+  }
+  return results.map((entry, index) => {
+    const parentDir = parentDirectoryLabel(entry.relativePath);
+    const isActive = index === activeIndex;
+    return (
+      <Pressable
+        key={entry.relativePath}
+        id={`${listboxId}-option-${index}`}
+        type="button"
+        role="option"
+        aria-selected={isActive}
+        data-testid="workspace-files-search-hit"
+        onMouseEnter={() => onHoverIndex(index)}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          onSelectEntry(entry);
+        }}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
+          isActive
+            ? "bg-selected text-foreground"
+            : "text-foreground hover:bg-surface-hover",
+        )}
+      >
+        <WorkspaceFileIcon
+          name={entry.label}
+          kind={entry.kind}
+          className="size-3.5"
+        />
+        <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className="truncate text-sm font-medium">{entry.label}</span>
+          {parentDir && (
+            <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
+              {parentDir}
+            </span>
+          )}
+        </div>
+      </Pressable>
+    );
+  });
+}
+
 // Renders a compact path-search input with keyboard-navigable results popover anchored above the file tree.
 export function WorkspaceFileSearchBar({
   executionRoot,
@@ -61,10 +147,12 @@ export function WorkspaceFileSearchBar({
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [composing, setComposing] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestIdRef = useRef(0);
+  const imeGuardRef = useRef(createImeCompositionGuard());
 
   const debouncedSearch = useMemo(
     () =>
@@ -103,8 +191,12 @@ export function WorkspaceFileSearchBar({
   // Cancels any pending debounced workspace file search on unmount.
   useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
-  // Runs debounced execution-root file search whenever the user edits the query.
+  // Runs debounced execution-root file search whenever the query changes outside active IME composition.
   useEffect(() => {
+    if (composing) {
+      debouncedSearch.cancel();
+      return;
+    }
     const trimmed = query.trim();
     if (!trimmed) {
       debouncedSearch.cancel();
@@ -128,6 +220,7 @@ export function WorkspaceFileSearchBar({
       reqId,
     });
   }, [
+    composing,
     debouncedSearch,
     executionRoot.workspaceId,
     executionRoot.worktreePath,
@@ -147,7 +240,12 @@ export function WorkspaceFileSearchBar({
 
   // Handles Up/Down/Enter/Escape keyboard navigation while yielding to active CJK IME composition.
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (isImeComposing(event.nativeEvent)) return;
+    if (
+      isImeComposing(event.nativeEvent) ||
+      imeGuardRef.current.isComposingOrRecentlyEnded()
+    ) {
+      return;
+    }
 
     if (event.key === "Escape") {
       event.preventDefault();
@@ -200,6 +298,11 @@ export function WorkspaceFileSearchBar({
             role="combobox"
             aria-expanded={open}
             aria-controls={open ? listboxId : undefined}
+            aria-activedescendant={
+              open && results[activeIndex]
+                ? `${listboxId}-option-${activeIndex}`
+                : undefined
+            }
             aria-autocomplete="list"
             value={query}
             data-testid="workspace-files-search-input"
@@ -207,6 +310,15 @@ export function WorkspaceFileSearchBar({
             placeholder={t("files.searchPlaceholder")}
             onFocus={() => {
               if (query.trim().length > 0) setOpen(true);
+            }}
+            onCompositionStart={() => {
+              imeGuardRef.current.onCompositionStart();
+              setComposing(true);
+            }}
+            onCompositionEnd={(event) => {
+              imeGuardRef.current.onCompositionEnd();
+              setQuery(event.currentTarget.value);
+              setComposing(false);
             }}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={handleKeyDown}
@@ -223,9 +335,9 @@ export function WorkspaceFileSearchBar({
                   setOpen(false);
                   inputRef.current?.focus();
                 }}
-                className="size-5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                className="size-6 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               >
-                <X className="size-3" />
+                <X className="size-3.5" />
               </InputGroupButton>
             </InputGroupAddon>
           )}
@@ -246,66 +358,17 @@ export function WorkspaceFileSearchBar({
               role="listbox"
               data-testid="workspace-files-search-results"
               aria-label={t("files.searchResultsLabel")}
-              className="max-h-72 w-[var(--anchor-width)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none"
+              className="max-h-72 w-[var(--anchor-width)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none [scrollbar-gutter:stable]"
             >
-              {loading ? (
-                <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-sm text-muted-foreground">
-                  <Spinner className="size-3.5" />
-                  <span>{t("files.searching")}</span>
-                </div>
-              ) : searchError ? (
-                <div
-                  data-testid="workspace-files-search-error"
-                  className="px-2.5 py-3 text-center text-sm text-destructive"
-                >
-                  {searchError}
-                </div>
-              ) : results.length === 0 ? (
-                <div className="px-2.5 py-3 text-center text-sm text-muted-foreground">
-                  {t("files.searchNoMatches")}
-                </div>
-              ) : (
-                results.map((entry, index) => {
-                  const parentDir = parentDirectoryLabel(entry.relativePath);
-                  const isActive = index === activeIndex;
-                  return (
-                    <Pressable
-                      key={entry.relativePath}
-                      type="button"
-                      role="option"
-                      aria-selected={isActive}
-                      data-testid="workspace-files-search-hit"
-                      onMouseEnter={() => setActiveIndex(index)}
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                        handleSelectEntry(entry);
-                      }}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
-                        isActive
-                          ? "bg-selected text-foreground"
-                          : "text-foreground hover:bg-surface-hover",
-                      )}
-                    >
-                      <WorkspaceFileIcon
-                        name={entry.label}
-                        kind={entry.kind}
-                        className="size-3.5"
-                      />
-                      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                        <span className="truncate text-sm font-medium">
-                          {entry.label}
-                        </span>
-                        {parentDir && (
-                          <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
-                            {parentDir}
-                          </span>
-                        )}
-                      </div>
-                    </Pressable>
-                  );
-                })
-              )}
+              <WorkspaceFileSearchResults
+                listboxId={listboxId}
+                loading={loading}
+                searchError={searchError}
+                results={results}
+                activeIndex={activeIndex}
+                onHoverIndex={setActiveIndex}
+                onSelectEntry={handleSelectEntry}
+              />
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>

@@ -29,16 +29,18 @@ import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { AppContextMenuContent } from "@/components/Overlays";
+import {
+  AppContextMenuContent,
+  AppContextMenuItem,
+} from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   ContextMenu,
-  ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   dispatchTreeRowClick,
@@ -188,7 +190,7 @@ function WorkspaceFileTreeRow({
             className="mr-1 flex size-4 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:text-foreground"
           >
             {node.isLoading ? (
-              <Spinner className="size-3" />
+              <AppSpinner className="size-3" />
             ) : (
               <ChevronRight
                 className={cn(
@@ -234,7 +236,10 @@ function WorkspaceFileTreeRow({
         )}
 
         {node.error && (
-          <span title={node.error} className="ml-1 shrink-0 text-destructive">
+          <span
+            title={node.error}
+            className="ml-1 shrink-0 text-destructive-surface-foreground"
+          >
             <AlertCircle className="size-3" />
           </span>
         )}
@@ -251,6 +256,66 @@ function WorkspaceFileTreeRow({
         )}
       </div>
     </div>
+  );
+}
+
+// Renders the hoisted context menu actions for a workspace tree entry.
+function WorkspaceFileTreeContextMenu({
+  entry,
+  onCopyRelativePath,
+  onCopyAbsolutePath,
+  onRevealInFileManager,
+  onOpenExternal,
+  onInsertMention,
+}: {
+  entry: WorkspaceDirectoryEntry;
+  onCopyRelativePath: (entry: WorkspaceDirectoryEntry) => void;
+  onCopyAbsolutePath: (entry: WorkspaceDirectoryEntry) => void;
+  onRevealInFileManager: (entry: WorkspaceDirectoryEntry) => void;
+  onOpenExternal: (entry: WorkspaceDirectoryEntry) => void;
+  onInsertMention: (entry: WorkspaceDirectoryEntry) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <AppContextMenuContent className="w-52">
+      <AppContextMenuItem
+        onClick={() => onCopyRelativePath(entry)}
+        className="text-sm"
+      >
+        <Copy className="size-3.5" />
+        <span>{t("files.copyRelativePath")}</span>
+      </AppContextMenuItem>
+      <AppContextMenuItem
+        onClick={() => onCopyAbsolutePath(entry)}
+        className="text-sm"
+      >
+        <Copy className="size-3.5" />
+        <span>{t("files.copyAbsolutePath")}</span>
+      </AppContextMenuItem>
+      <ContextMenuSeparator />
+      <AppContextMenuItem
+        onClick={() => onRevealInFileManager(entry)}
+        className="text-sm"
+      >
+        <FolderOpen className="size-3.5" />
+        <span>{t("files.revealInFileManager")}</span>
+      </AppContextMenuItem>
+      <AppContextMenuItem
+        onClick={() => onOpenExternal(entry)}
+        className="text-sm"
+      >
+        <ExternalLink className="size-3.5" />
+        <span>{t("files.openExternal")}</span>
+      </AppContextMenuItem>
+      <ContextMenuSeparator />
+      <AppContextMenuItem
+        onClick={() => onInsertMention(entry)}
+        className="text-sm"
+      >
+        <AtSign className="size-3.5" />
+        <span>{t("files.insertMention")}</span>
+      </AppContextMenuItem>
+    </AppContextMenuContent>
   );
 }
 
@@ -403,7 +468,7 @@ export function WorkspaceFileTree({
         data-testid="workspace-file-tree-loading"
         className="flex min-h-0 flex-1 items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground"
       >
-        <Spinner className="size-4" />
+        <AppSpinner className="size-4" />
         <span>{t("files.loadingDirectory")}</span>
       </div>
     );
@@ -414,7 +479,9 @@ export function WorkspaceFileTree({
       <EmptyState
         compact
         data-testid="workspace-file-tree-error"
-        icon={<AlertCircle className="size-4 text-destructive" />}
+        icon={
+          <AlertCircle className="size-4 text-destructive-surface-foreground" />
+        }
         title={rootError}
         action={
           <Button
@@ -487,7 +554,7 @@ export function WorkspaceFileTree({
             aria-activedescendant={activeDescendantId}
             data-testid="workspace-file-tree"
             onKeyDown={handleKeyDown}
-            className="min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+            className="min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [scrollbar-gutter:stable]"
           >
             <div
               className="relative w-full"
@@ -518,45 +585,14 @@ export function WorkspaceFileTree({
         </ContextMenuTrigger>
 
         {contextEntry && (
-          <AppContextMenuContent className="w-52">
-            <ContextMenuItem
-              onClick={() => onCopyRelativePath(contextEntry)}
-              className="text-sm"
-            >
-              <Copy className="size-3.5" />
-              <span>{t("files.copyRelativePath")}</span>
-            </ContextMenuItem>
-            <ContextMenuItem
-              onClick={() => onCopyAbsolutePath(contextEntry)}
-              className="text-sm"
-            >
-              <Copy className="size-3.5" />
-              <span>{t("files.copyAbsolutePath")}</span>
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              onClick={() => onRevealInFileManager(contextEntry)}
-              className="text-sm"
-            >
-              <FolderOpen className="size-3.5" />
-              <span>{t("files.revealInFileManager")}</span>
-            </ContextMenuItem>
-            <ContextMenuItem
-              onClick={() => onOpenExternal(contextEntry)}
-              className="text-sm"
-            >
-              <ExternalLink className="size-3.5" />
-              <span>{t("files.openExternal")}</span>
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              onClick={() => onInsertMention(contextEntry)}
-              className="text-sm"
-            >
-              <AtSign className="size-3.5" />
-              <span>{t("files.insertMention")}</span>
-            </ContextMenuItem>
-          </AppContextMenuContent>
+          <WorkspaceFileTreeContextMenu
+            entry={contextEntry}
+            onCopyRelativePath={onCopyRelativePath}
+            onCopyAbsolutePath={onCopyAbsolutePath}
+            onRevealInFileManager={onRevealInFileManager}
+            onOpenExternal={onOpenExternal}
+            onInsertMention={onInsertMention}
+          />
         )}
       </ContextMenu>
     </div>

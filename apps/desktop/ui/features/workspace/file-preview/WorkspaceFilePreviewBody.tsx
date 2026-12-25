@@ -18,8 +18,8 @@ import { CodeView } from "@/components/code-view";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { MarkdownContent } from "@/components/markdown";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import {
   type ClassifiedFilePreview,
   formatFileByteSize,
@@ -103,7 +103,7 @@ export function WorkspaceFilePreviewBody({
   if (loading) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-        <Spinner className="size-4" />
+        <AppSpinner className="size-4" />
         <span>{t("files.loadingPreview")}</span>
       </div>
     );
@@ -113,7 +113,9 @@ export function WorkspaceFilePreviewBody({
     return (
       <EmptyState
         compact
-        icon={<AlertCircle className="size-4 text-destructive" />}
+        icon={
+          <AlertCircle className="size-4 text-destructive-surface-foreground" />
+        }
         title={t("files.previewErrorTitle")}
         description={error}
         action={
@@ -161,7 +163,7 @@ export function WorkspaceFilePreviewBody({
           icon={
             <WorkspaceFileIcon name={fileName} kind="file" className="size-5" />
           }
-          title={<span className="break-all">{fileName}</span>}
+          title={<span className="break-words">{fileName}</span>}
           description={
             classified.kind === "too_large_image"
               ? t("files.tooLargeImageDescription", {
@@ -271,7 +273,7 @@ export function WorkspaceFilePreviewBody({
       {classified.kind === "markdown" && viewMode === "rendered" ? (
         <div
           data-testid="workspace-file-preview-markdown"
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]"
         >
           <MarkdownContent content={classified.content} />
         </div>

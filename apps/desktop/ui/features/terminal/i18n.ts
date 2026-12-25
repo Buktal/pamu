@@ -16,6 +16,7 @@ export const terminalLocale = defineLocaleBundle({
       noWorkspaceTitle: "尚未选择工作区",
       noWorkspaceDescription:
         "选择或打开一个本地工作区后，即可在此启动集成终端会话。",
+      blankWorkspaceHint: "在当前工作区目录中启动一个新的终端会话。",
       creatingSession: "正在启动终端会话…",
       startFailedTitle: "终端启动失败",
       retryStart: "重试启动",
@@ -35,7 +36,7 @@ export const terminalLocale = defineLocaleBundle({
       globalLimitNotice:
         "最多同时运行 {{limit}} 个活跃终端，请先停止或关闭其他目录中的终端。",
       writeTooLargeNotice:
-        "单次终端输入不能超过 {{limitKiB}} KiB，请分段粘贴或通过脚本文件执行。",
+        "单次终端输入不能超过 {{limitKiB}} KB，请分段粘贴或通过脚本文件执行。",
       actionFailedNotice: "终端操作失败：{{message}}",
       dismissNotice: "关闭提示",
       stop: "停止",
@@ -82,6 +83,8 @@ export const terminalLocale = defineLocaleBundle({
       noWorkspaceTitle: "No workspace selected",
       noWorkspaceDescription:
         "Select or open a local workspace to launch an integrated terminal session here.",
+      blankWorkspaceHint:
+        "Open a shell session in the active workspace folder.",
       creatingSession: "Starting terminal session…",
       startFailedTitle: "Failed to start terminal",
       retryStart: "Retry",
@@ -104,7 +107,7 @@ export const terminalLocale = defineLocaleBundle({
       globalLimitNotice:
         "Reached the global limit of {{limit}} active terminals. Stop or close a terminal in another folder first.",
       writeTooLargeNotice:
-        "Single terminal input cannot exceed {{limitKiB}} KiB. Paste in smaller chunks or run from a script file.",
+        "Single terminal input cannot exceed {{limitKiB}} KB. Paste in smaller chunks or run from a script file.",
       actionFailedNotice: "Terminal action failed: {{message}}",
       dismissNotice: "Dismiss notice",
       stop: "Stop",

@@ -76,7 +76,7 @@ export function WorkspaceTrustDialogBody({
         </span>
         <div
           data-testid="workspace-trust-path"
-          className="max-h-24 overflow-auto rounded-md border border-border-subtle bg-surface px-3 py-2 font-mono text-xs break-all text-foreground select-all"
+          className="max-h-24 overflow-auto rounded-md border border-border-subtle bg-surface px-3 py-2 font-mono text-xs break-words [overflow-wrap:anywhere] text-foreground select-all"
         >
           {workspacePath}
         </div>

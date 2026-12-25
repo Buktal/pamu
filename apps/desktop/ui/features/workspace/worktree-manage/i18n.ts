@@ -25,7 +25,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       badgeDirty: "未提交改动（{{count}}）",
       dirtyBreakdown:
         "已暂存 {{staged}} · 未暂存 {{unstaged}} · 未跟踪 {{untracked}}",
-      detachedHead: "游离 HEAD（{{sha}}）",
+      detachedHead: "分离 HEAD（{{sha}}）",
       noThreads: "无关联对话",
       untitledThread: "未命名对话",
       archivedTag: "已归档",

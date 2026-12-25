@@ -8,8 +8,8 @@ import type { Thread } from "@pamu/contracts";
 import { AlertCircle, AlertTriangle, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import { resolveThreadExecutionPath } from "@/lib/executionRoot";
 import { canRebuildMissingWorktree } from "./worktreeCreationModel";
 
@@ -33,58 +33,57 @@ export function MissingWorktreeBanner({
   const branch = thread.worktreeBranch?.trim() || null;
 
   return (
-    <div
-      data-testid="missing-worktree-banner"
-      className="flex shrink-0 flex-col gap-2 px-6 pt-4"
-    >
-      <StatusAlert
-        tone="warning"
-        icon={<AlertTriangle />}
-        title={t("worktreeFlow.missingBannerTitle")}
-        description={
-          branch
-            ? t("worktreeFlow.missingBannerDescriptionWithBranch", {
-                path: missingPath,
-                branch,
-              })
-            : t("worktreeFlow.missingBannerDescriptionNoBranch", {
-                path: missingPath,
-              })
-        }
-        className="rounded-xl px-4 py-3"
-        action={
-          canRebuild ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-testid="rebuild-worktree-button"
-              disabled={rebuilding}
-              onClick={onRebuild}
-              className="gap-1.5"
-            >
-              {rebuilding ? <Spinner /> : <RotateCcw />}
-              <span>
-                {rebuilding
-                  ? t("worktreeFlow.rebuildingAction")
-                  : t("worktreeFlow.rebuildAction")}
-              </span>
-            </Button>
-          ) : undefined
-        }
-      />
+    <div data-testid="missing-worktree-banner" className="shrink-0 px-6 pt-4">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
+        <StatusAlert
+          tone="warning"
+          icon={<AlertTriangle />}
+          title={t("worktreeFlow.missingBannerTitle")}
+          description={
+            branch
+              ? t("worktreeFlow.missingBannerDescriptionWithBranch", {
+                  path: missingPath,
+                  branch,
+                })
+              : t("worktreeFlow.missingBannerDescriptionNoBranch", {
+                  path: missingPath,
+                })
+          }
+          className="rounded-xl px-4 py-3"
+          action={
+            canRebuild ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="rebuild-worktree-button"
+                disabled={rebuilding}
+                onClick={onRebuild}
+                className="gap-1.5"
+              >
+                {rebuilding ? <AppSpinner /> : <RotateCcw />}
+                <span>
+                  {rebuilding
+                    ? t("worktreeFlow.rebuildingAction")
+                    : t("worktreeFlow.rebuildAction")}
+                </span>
+              </Button>
+            ) : undefined
+          }
+        />
 
-      {rebuildError && (
-        <div data-testid="rebuild-worktree-error">
-          <StatusAlert
-            tone="destructive"
-            icon={<AlertCircle />}
-            title={t("worktreeFlow.rebuildFailedTitle")}
-            description={rebuildError}
-            className="rounded-xl px-4 py-2.5"
-          />
-        </div>
-      )}
+        {rebuildError && (
+          <div data-testid="rebuild-worktree-error">
+            <StatusAlert
+              tone="destructive"
+              icon={<AlertCircle />}
+              title={t("worktreeFlow.rebuildFailedTitle")}
+              description={rebuildError}
+              className="rounded-xl px-4 py-2.5"
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

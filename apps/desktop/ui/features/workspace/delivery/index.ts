@@ -3,7 +3,6 @@
  * local Git status, Git workflow, and Pull Request delivery flows.
  */
 
-export { ExecutionRootDeliveryHost } from "./ExecutionRootDeliveryHost";
 export {
   bindExecutionRootDelivery,
   getActiveBranchPullRequest,
@@ -14,5 +13,4 @@ export {
   submitPushAndRefreshPullRequest,
   subscribeExecutionRootDeliverySync,
   syncDeliveryFromGitSnapshot,
-  useActiveBranchPullRequest,
 } from "./executionRootDelivery";

@@ -566,11 +566,22 @@ describe("TerminalViewportController", () => {
       }),
     ).toEqual({ allowXterm: true, preventDefault: false, action: "none" });
 
-    // Mod+J bubbles out of xterm to toggle the terminal drawer.
+    // Win/Linux keep Ctrl+J for TTY apps; macOS Cmd+J bubbles out to toggle the terminal drawer.
     expect(
       evaluateTerminalKeyEvent({
         event: keyEvent({ key: "j", ctrlKey: true }),
         platform: "windows",
+        hasSelection: false,
+      }),
+    ).toEqual({
+      allowXterm: true,
+      preventDefault: false,
+      action: "none",
+    });
+    expect(
+      evaluateTerminalKeyEvent({
+        event: keyEvent({ key: "j", metaKey: true }),
+        platform: "macos",
         hasSelection: false,
       }),
     ).toEqual({

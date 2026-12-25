@@ -39,6 +39,7 @@ import { useCopyFeedback } from "@/lib/clipboard";
 import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
+  truncatePathMiddle,
 } from "@/lib/executionRoot";
 import { appToast, useWorkbenchSyncStore } from "@/state";
 
@@ -60,7 +61,7 @@ export function WorktreeHoverCardBody({ thread }: { thread: Thread }) {
           </span>
         </span>
         {missing && (
-          <span className="shrink-0 text-xs text-warning">
+          <span className="shrink-0 text-xs text-warning-surface-foreground">
             {t("worktreeFlow.popoverMissingBadge")}
           </span>
         )}
@@ -73,8 +74,11 @@ export function WorktreeHoverCardBody({ thread }: { thread: Thread }) {
         </div>
       )}
 
-      <span className="font-mono text-xs break-all opacity-80">
-        {executionPath}
+      <span
+        title={executionPath}
+        className="truncate font-mono text-xs opacity-80"
+      >
+        {truncatePathMiddle(executionPath, 50)}
       </span>
     </div>
   );
@@ -109,8 +113,10 @@ export function SidebarWorktreeIndicator({
             }
             onClick={(event) => event.stopPropagation()}
             className={cn(
-              "inline-flex size-4 shrink-0 cursor-default items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-              missing ? "text-warning" : "text-subtle-foreground",
+              "relative inline-flex size-4 shrink-0 cursor-default items-center justify-center rounded-sm after:absolute after:-inset-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              missing
+                ? "text-warning-surface-foreground"
+                : "text-subtle-foreground",
               className,
             )}
           />
@@ -167,48 +173,61 @@ function WorktreeInfoPopoverActions({
 >) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap items-center gap-1.5 border-t border-border-subtle pt-2.5">
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        data-testid="worktree-popover-copy"
-        onClick={onCopyPath}
-        className="gap-1.5"
-      >
-        {copied ? <Check /> : <Copy />}
-        <span>
-          {copied
-            ? t("worktreeFlow.popoverPathCopied")
-            : t("worktreeFlow.popoverCopyPath")}
-        </span>
-      </Button>
-
-      <Button
-        type="button"
-        size="xs"
-        variant="outline"
-        data-testid="worktree-popover-reveal"
-        disabled={!available || !hostActionsAvailable || !workspaceId}
-        onClick={onRevealPath}
-        className="gap-1.5"
-      >
-        <FolderOpen />
-        <span>{t("worktreeFlow.popoverRevealInManager")}</span>
-      </Button>
-
-      {isGitRepo && workspaceId && (
+    <div className="flex items-center justify-between gap-1.5 border-t border-border-subtle pt-2.5">
+      <div className="flex shrink-0 items-center gap-1.5">
         <Button
           type="button"
-          size="xs"
-          variant="ghost"
-          data-testid="worktree-popover-manage"
-          onClick={onManageWorktrees}
+          size="sm"
+          variant="outline"
+          data-testid="worktree-popover-copy"
+          onClick={onCopyPath}
           className="gap-1.5"
         >
-          <Settings2 />
-          <span>{t("worktreeFlow.popoverManageWorktrees")}</span>
+          {copied ? <Check /> : <Copy />}
+          <span>
+            {copied
+              ? t("worktreeFlow.popoverPathCopied")
+              : t("worktreeFlow.popoverCopyPath")}
+          </span>
         </Button>
+
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-testid="worktree-popover-reveal"
+          disabled={!available || !hostActionsAvailable || !workspaceId}
+          onClick={onRevealPath}
+          className="gap-1.5"
+        >
+          <FolderOpen />
+          <span>{t("worktreeFlow.popoverRevealInManager")}</span>
+        </Button>
+      </div>
+
+      {isGitRepo && workspaceId && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                data-testid="worktree-popover-manage"
+                aria-label={t("worktreeFlow.popoverManageWorktrees")}
+                onClick={onManageWorktrees}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <Settings2 />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">
+              {t("worktreeFlow.popoverManageWorktrees")}
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
       )}
     </div>
   );
@@ -255,8 +274,11 @@ export function WorktreeInfoPopoverBody(props: WorktreeInfoPopoverBodyProps) {
         <span className="text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.popoverPathLabel")}
         </span>
-        <div className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs break-all text-foreground select-text">
-          {props.executionPath}
+        <div
+          title={props.executionPath}
+          className="truncate rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground select-text"
+        >
+          {truncatePathMiddle(props.executionPath, 54)}
         </div>
       </div>
 
@@ -343,12 +365,12 @@ function TitleBarWorkspaceTrigger({
               ) : (
                 <Folder className="size-3 shrink-0 text-subtle-foreground" />
               )}
-              <span className="max-w-32 truncate">{workspaceName}</span>
+              <span className="max-w-44 truncate">{workspaceName}</span>
               {showFallbackBranch && gitBranch && (
                 <>
                   <span className="text-subtle-foreground">/</span>
                   <GitBranch className="size-3 shrink-0" />
-                  <span className="max-w-28 truncate font-mono">
+                  <span className="max-w-40 truncate font-mono">
                     {gitBranch}
                   </span>
                 </>

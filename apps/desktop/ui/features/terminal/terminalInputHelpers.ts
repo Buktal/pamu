@@ -35,7 +35,7 @@ export function evaluateTerminalKeyEvent(params: {
   const matchedAppShortcut = matchAppShortcut(event, platform);
   if (
     matchedAppShortcut &&
-    getTerminalBubbledShortcuts().has(matchedAppShortcut)
+    getTerminalBubbledShortcuts(platform).has(matchedAppShortcut)
   ) {
     return {
       allowXterm: false,

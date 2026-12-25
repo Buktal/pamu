@@ -2,9 +2,10 @@
  * Unit tests for workspace file tree lazy state transitions, bounded watch directory selection,
  * watcher event deduplication, sequential search-reveal ancestor expansion, and Material icon matching.
  */
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import type { WorkspaceDirectoryListing } from "@pamu/contracts";
 import {
+  ensureMaterialIconsLoaded,
   resolveMaterialIconKey,
   resolveMaterialIconSvgFile,
 } from "@/components/file-icon";
@@ -33,6 +34,10 @@ import {
 } from "@/features/workspace/file-tree/fileTreeModel";
 
 describe("fileTreeModel", () => {
+  beforeAll(async () => {
+    await ensureMaterialIconsLoaded();
+  });
+
   test("computes ordered ancestor directories from workspace root to parent", () => {
     expect(getAncestorDirs("README.md")).toEqual([""]);
     expect(getAncestorDirs("src/main.rs")).toEqual(["", "src"]);

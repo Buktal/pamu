@@ -11,16 +11,37 @@ import type {
   WorktreeStartRefsResult,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Check, ChevronDown, FolderGit2, GitBranch, Plus } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  FolderGit2,
+  GitBranch,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { AppCheckbox, FormFieldLabel } from "@/components/FormField";
-import { AppPopoverContent } from "@/components/Overlays";
+import {
+  AppCheckbox,
+  AppInputGroup,
+  AppInputGroupInput,
+  FormFieldLabel,
+  InputGroupAddon,
+  InputGroupButton,
+} from "@/components/FormField";
+import {
+  AppPopoverContent,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { Spinner } from "@/components/ui/spinner";
 import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
 import { useHomeWorktreeOptions } from "./useHomeWorktreeOptions";
 import {
@@ -51,26 +72,33 @@ export function HomeWorktreeToggle({
 }: HomeWorktreeToggleProps) {
   const { t } = useTranslation();
   return (
-    <label
-      htmlFor="home-worktree-toggle-checkbox"
-      title={t("worktreeFlow.toggleTooltip")}
-      className={cn(
-        "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-full px-3 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
-        checked && "text-foreground",
-        disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
-        className,
-      )}
-    >
-      <AppCheckbox
-        id="home-worktree-toggle-checkbox"
-        data-testid="home-worktree-toggle"
-        checked={checked}
-        disabled={disabled}
-        onCheckedChange={(value) => onCheckedChange(Boolean(value))}
-        className="border-input-border bg-input"
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <label
+            htmlFor="home-worktree-toggle-checkbox"
+            className={cn(
+              "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-full px-3 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
+              checked && "text-foreground",
+              disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
+              className,
+            )}
+          >
+            <AppCheckbox
+              id="home-worktree-toggle-checkbox"
+              data-testid="home-worktree-toggle"
+              checked={checked}
+              disabled={disabled}
+              onCheckedChange={(value) => onCheckedChange(Boolean(value))}
+            />
+            <span>{t("worktreeFlow.toggleLabel")}</span>
+          </label>
+        }
       />
-      <span>{t("worktreeFlow.toggleLabel")}</span>
-    </label>
+      <AppTooltipContent side="top">
+        <span className="text-sm">{t("worktreeFlow.toggleTooltip")}</span>
+      </AppTooltipContent>
+    </Tooltip>
   );
 }
 
@@ -86,7 +114,7 @@ export interface HomeWorktreePickerPanelProps {
   onClose: () => void;
 }
 
-// Renders the New / Reuse mode switcher header inside the Home Worktree picker popover.
+// Renders the New / Reuse mode switcher header using the shared SegmentedControl primitive.
 function WorktreeModeTabs({
   mode,
   reusableWorktrees,
@@ -97,41 +125,40 @@ function WorktreeModeTabs({
   onChangeSelection: (next: EnabledWorktreeSelection) => void;
 }) {
   const { t } = useTranslation();
-  const tabClass = (active: boolean) =>
-    cn(
-      "flex h-7 cursor-pointer items-center justify-center rounded-md px-2 text-xs font-medium transition-colors",
-      active
-        ? "bg-selected text-foreground"
-        : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-    );
-
   return (
-    <div className="grid grid-cols-2 gap-1 border-b border-border-subtle p-1.5">
-      <Pressable
-        type="button"
-        data-testid="worktree-mode-new"
-        aria-pressed={mode === "new"}
-        onClick={() => {
-          if (mode !== "new") {
+    <div className="border-b border-border-subtle p-1.5">
+      <SegmentedControl
+        value={mode}
+        ariaLabel={t("worktreeFlow.pickerAria")}
+        size="sm"
+        fullWidth
+        options={[
+          {
+            value: "new",
+            label: t("worktreeFlow.modeNew"),
+            testId: "worktree-mode-new",
+          },
+          {
+            value: "existing",
+            label:
+              reusableWorktrees.length > 0
+                ? t("worktreeFlow.modeExistingCount", {
+                    count: reusableWorktrees.length,
+                  })
+                : t("worktreeFlow.modeExisting"),
+            testId: "worktree-mode-existing",
+          },
+        ]}
+        onValueChange={(nextMode) => {
+          if (nextMode === mode) return;
+          if (nextMode === "new") {
             onChangeSelection({
               enabled: true,
               mode: "new",
               startRef: null,
               branchName: "",
             });
-          }
-        }}
-        className={tabClass(mode === "new")}
-      >
-        {t("worktreeFlow.modeNew")}
-      </Pressable>
-
-      <Pressable
-        type="button"
-        data-testid="worktree-mode-existing"
-        aria-pressed={mode === "existing"}
-        onClick={() => {
-          if (mode !== "existing") {
+          } else {
             onChangeSelection({
               enabled: true,
               mode: "existing",
@@ -139,14 +166,7 @@ function WorktreeModeTabs({
             });
           }
         }}
-        className={tabClass(mode === "existing")}
-      >
-        {reusableWorktrees.length > 0
-          ? t("worktreeFlow.modeExistingCount", {
-              count: reusableWorktrees.length,
-            })
-          : t("worktreeFlow.modeExisting")}
-      </Pressable>
+      />
     </div>
   );
 }
@@ -227,7 +247,7 @@ export function HomeWorktreePickerPanel({
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
-          <Spinner className="size-3.5" />
+          <AppSpinner className="size-3.5" />
           <span>{t("worktreeFlow.loadingOptions")}</span>
         </div>
       ) : selection.mode === "new" ? (
@@ -313,7 +333,7 @@ function CustomBranchInputFooter({
         aria-invalid={branchErrorText !== null}
         onChange={(event) => onChangeBranchName(event.target.value)}
         className={cn(
-          "h-7 w-full min-w-0 rounded-md border bg-input px-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground md:text-xs focus-visible:ring-1",
+          "h-7 w-full min-w-0 rounded-md border bg-input px-2 font-mono text-sm text-foreground placeholder:text-subtle-foreground md:text-sm focus-visible:ring-1",
           branchErrorText
             ? "border-destructive focus-visible:ring-destructive"
             : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
@@ -322,7 +342,7 @@ function CustomBranchInputFooter({
       {branchErrorText && (
         <span
           data-testid="worktree-custom-branch-error"
-          className="text-xs text-destructive"
+          className="text-xs text-destructive-surface-foreground"
         >
           {branchErrorText}
         </span>
@@ -351,30 +371,76 @@ function NewWorktreeSection({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const localBranches = (startRefs?.localBranches ?? []).slice(
-    0,
-    MAX_LISTED_REFS,
+  const [branchFilter, setBranchFilter] = useState("");
+  const needle = branchFilter.trim().toLowerCase();
+  const localBranches = useMemo(
+    () =>
+      (startRefs?.localBranches ?? [])
+        .filter((branch) => !needle || branch.toLowerCase().includes(needle))
+        .slice(0, MAX_LISTED_REFS),
+    [needle, startRefs?.localBranches],
   );
-  const remoteBranches = (startRefs?.remoteBranches ?? []).slice(
-    0,
-    MAX_LISTED_REFS,
+  const remoteBranches = useMemo(
+    () =>
+      (startRefs?.remoteBranches ?? [])
+        .filter((branch) => !needle || branch.toLowerCase().includes(needle))
+        .slice(0, MAX_LISTED_REFS),
+    [needle, startRefs?.remoteBranches],
   );
   const selectStartRef = (startRef: string | null) => {
     onChangeSelection({ ...selection, startRef });
     onClose();
   };
+  const hasAnyMatches =
+    !needle || localBranches.length > 0 || remoteBranches.length > 0;
 
   return (
     <div className="flex flex-col">
-      <div className="max-h-56 overflow-y-auto p-1.5">
+      <div className="border-b border-border-subtle px-2 py-1.5">
+        <AppInputGroup className="h-7 rounded-md">
+          <InputGroupAddon align="inline-start">
+            <Search
+              aria-hidden="true"
+              className="size-3.5 text-subtle-foreground"
+            />
+          </InputGroupAddon>
+          <AppInputGroupInput
+            type="text"
+            value={branchFilter}
+            data-testid="worktree-start-ref-filter"
+            aria-label={t("worktreeFlow.branchFilterPlaceholder")}
+            placeholder={t("worktreeFlow.branchFilterPlaceholder")}
+            onChange={(event) => setBranchFilter(event.target.value)}
+            className="text-sm"
+          />
+          {branchFilter.length > 0 && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("worktreeFlow.branchFilterClear")}
+                onClick={() => setBranchFilter("")}
+                className="size-6 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
+        </AppInputGroup>
+      </div>
+
+      <div className="max-h-56 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
         <div className="px-2 py-1 text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.startRefHeading")}
         </div>
-        <StartRefOptionRow
-          label={t("worktreeFlow.currentHeadOption", { ref: headRefLabel })}
-          selected={selection.startRef === null}
-          onSelect={() => selectStartRef(null)}
-        />
+        {!needle && (
+          <StartRefOptionRow
+            label={t("worktreeFlow.currentHeadOption", { ref: headRefLabel })}
+            selected={selection.startRef === null}
+            onSelect={() => selectStartRef(null)}
+          />
+        )}
         <StartRefBranchGroup
           heading={t("worktreeFlow.localBranchesHeading")}
           keyPrefix="local"
@@ -389,6 +455,13 @@ function NewWorktreeSection({
           selectedRef={selection.startRef}
           onSelect={selectStartRef}
         />
+        {!hasAnyMatches && (
+          <div className="px-2 py-3 text-center text-sm text-muted-foreground">
+            {t("worktreeFlow.branchFilterEmpty", {
+              query: branchFilter.trim(),
+            })}
+          </div>
+        )}
       </div>
 
       <CustomBranchInputFooter
@@ -525,7 +598,7 @@ function ExistingWorktreeSection({
 
   return (
     <div className="flex flex-col">
-      <div className="max-h-60 overflow-y-auto p-1.5">
+      <div className="max-h-60 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
         <div className="px-2 py-1 text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.existingWorktreesHeading")}
         </div>
@@ -560,6 +633,7 @@ export interface HomeWorktreePickerProps {
   currentBranchLabel: string;
   selection: EnabledWorktreeSelection;
   disabled?: boolean;
+  side?: "top" | "bottom";
   onChangeSelection: (next: EnabledWorktreeSelection) => void;
   className?: string;
 }
@@ -570,6 +644,7 @@ export function HomeWorktreePicker({
   currentBranchLabel,
   selection,
   disabled = false,
+  side = "top",
   onChangeSelection,
   className,
 }: HomeWorktreePickerProps) {
@@ -610,7 +685,7 @@ export function HomeWorktreePicker({
             aria-label={t("worktreeFlow.pickerAria")}
             className={cn(
               "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-full pr-2 pl-3 text-base text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
-              branchInvalid && "text-destructive",
+              branchInvalid && "text-destructive-surface-foreground",
               className,
             )}
           />
@@ -626,7 +701,7 @@ export function HomeWorktreePicker({
       </PopoverTrigger>
 
       <AppPopoverContent
-        side="top"
+        side={side}
         align="start"
         sideOffset={6}
         data-testid="home-worktree-picker-popover"

@@ -15,13 +15,13 @@ import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   AppContextMenuContent,
+  AppContextMenuItem,
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
 import {
   ContextMenu,
-  ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
@@ -146,7 +146,7 @@ function GitChangeRow({
         >
           <span
             className={cn(
-              "shrink-0 truncate text-base font-normal",
+              "min-w-0 truncate text-base font-normal",
               entry.kind === "deleted"
                 ? "text-muted-foreground line-through"
                 : "text-foreground",
@@ -185,75 +185,78 @@ function GitChangeRow({
           </span>
         </div>
 
-        {!isStagedScope && onDiscardEntry && (
+        <div
+          className={cn(
+            "shrink-0 items-center gap-0.5",
+            isSelected || writeLeaseBusy
+              ? "flex"
+              : "hidden group-hover:flex group-focus-within:flex",
+          )}
+        >
+          {!isStagedScope && onDiscardEntry && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    data-testid={`git-row-discard-action-${entry.path}`}
+                    aria-label={`${t("git.discardFile")}: ${displayPath}`}
+                    disabled={stageDisabled}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onDiscardEntry(entry);
+                    }}
+                    className="shrink-0 text-muted-foreground hover:bg-surface hover:text-destructive-surface-foreground"
+                  />
+                }
+              >
+                <Undo2 className="size-3.5" />
+              </TooltipTrigger>
+              <AppTooltipContent side="left">
+                <span className="text-sm">
+                  {writeLeaseBusy
+                    ? t("git.writeLeaseBlockedTooltip")
+                    : t("git.discardFileTooltip")}
+                </span>
+              </AppTooltipContent>
+            </Tooltip>
+          )}
+
           <Tooltip>
             <TooltipTrigger
               render={
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
-                  data-testid={`git-row-discard-action-${entry.path}`}
-                  aria-label={`${t("git.discardFile")}: ${displayPath}`}
+                  size="icon-sm"
+                  data-testid={`git-row-stage-action-${entry.path}`}
+                  aria-label={`${stageActionLabel}: ${displayPath}`}
                   disabled={stageDisabled}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onDiscardEntry(entry);
+                    onToggleStageEntry(entry);
                   }}
-                  className={cn(
-                    "shrink-0 text-muted-foreground transition-opacity hover:bg-surface hover:text-destructive",
-                    !isSelected &&
-                      !writeLeaseBusy &&
-                      "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-                  )}
+                  className="shrink-0 text-muted-foreground hover:bg-surface"
                 />
               }
             >
-              <Undo2 />
+              {isStagedScope ? (
+                <Minus className="size-3.5" />
+              ) : (
+                <Plus className="size-3.5" />
+              )}
             </TooltipTrigger>
             <AppTooltipContent side="left">
-              <span className="text-sm">
-                {writeLeaseBusy
-                  ? t("git.writeLeaseBlockedTooltip")
-                  : t("git.discardFileTooltip")}
-              </span>
+              <span className="text-sm">{stageTooltip}</span>
             </AppTooltipContent>
           </Tooltip>
-        )}
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                data-testid={`git-row-stage-action-${entry.path}`}
-                aria-label={`${stageActionLabel}: ${displayPath}`}
-                disabled={stageDisabled}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleStageEntry(entry);
-                }}
-                className={cn(
-                  "shrink-0 text-muted-foreground transition-opacity hover:bg-surface",
-                  !isSelected &&
-                    !writeLeaseBusy &&
-                    "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
-                )}
-              />
-            }
-          >
-            {isStagedScope ? <Minus /> : <Plus />}
-          </TooltipTrigger>
-          <AppTooltipContent side="left">
-            <span className="text-sm">{stageTooltip}</span>
-          </AppTooltipContent>
-        </Tooltip>
+        </div>
       </ContextMenuTrigger>
 
       <AppContextMenuContent className="w-52">
-        <ContextMenuItem
+        <AppContextMenuItem
           disabled={stageDisabled}
           onClick={() => onToggleStageEntry(entry)}
           className="text-sm"
@@ -264,49 +267,49 @@ function GitChangeRow({
             <Plus className="size-3.5" />
           )}
           <span>{stageActionLabel}</span>
-        </ContextMenuItem>
+        </AppContextMenuItem>
         {!isStagedScope && onDiscardEntry && (
-          <ContextMenuItem
+          <AppContextMenuItem
             disabled={stageDisabled}
             onClick={() => onDiscardEntry(entry)}
-            className="text-sm text-destructive focus:text-destructive"
+            className="text-sm text-destructive-surface-foreground focus:text-destructive-surface-foreground"
           >
             <Undo2 className="size-3.5" />
             <span>{t("git.discardFile")}</span>
-          </ContextMenuItem>
+          </AppContextMenuItem>
         )}
         <ContextMenuSeparator />
-        <ContextMenuItem
+        <AppContextMenuItem
           disabled={!canRevealInWorkspace}
           onClick={() => onRevealInTree(entry)}
           className="text-sm"
         >
           <FolderTree className="size-3.5" />
           <span>{t("git.revealInFileTree")}</span>
-        </ContextMenuItem>
-        <ContextMenuItem
+        </AppContextMenuItem>
+        <AppContextMenuItem
           disabled={!canRevealInWorkspace}
           onClick={() => onRevealInFileManager(entry)}
           className="text-sm"
         >
           <FolderOpen className="size-3.5" />
           <span>{t("files.revealInFileManager")}</span>
-        </ContextMenuItem>
+        </AppContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem
+        <AppContextMenuItem
           onClick={() => onCopyRelativePath(entry)}
           className="text-sm"
         >
           <Copy className="size-3.5" />
           <span>{t("files.copyRelativePath")}</span>
-        </ContextMenuItem>
-        <ContextMenuItem
+        </AppContextMenuItem>
+        <AppContextMenuItem
           onClick={() => onCopyAbsolutePath(entry)}
           className="text-sm"
         >
           <Copy className="size-3.5" />
           <span>{t("files.copyAbsolutePath")}</span>
-        </ContextMenuItem>
+        </AppContextMenuItem>
       </AppContextMenuContent>
     </ContextMenu>
   );
@@ -350,7 +353,7 @@ export function GitChangeList({
     <div
       ref={scrollRef}
       data-testid="git-change-list"
-      className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1"
+      className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1 [scrollbar-gutter:stable]"
     >
       <div
         className="relative w-full"

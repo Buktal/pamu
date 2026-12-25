@@ -201,40 +201,6 @@ export function WorkspaceChangesPane({
 
   const listSection = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      <WorkspaceChangesToolbar
-        activeSource={vm.activeSource}
-        unstagedCount={vm.unstagedEntries.length}
-        stagedCount={vm.stagedEntries.length}
-        visibleCount={vm.visibleEntries.length}
-        totalChangeCount={totalChangeCount}
-        aheadCount={vm.status?.summary.aheadCount ?? 0}
-        currentBranch={vm.status?.summary.currentBranch ?? null}
-        upstreamBranch={vm.status?.summary.upstreamBranch ?? null}
-        remotes={vm.status?.summary.remotes ?? []}
-        hasRemotes={(vm.status?.summary.remotes.length ?? 0) > 0}
-        detachedHead={Boolean(vm.status?.summary.detachedHead)}
-        branchPullRequest={vm.branchPullRequest}
-        writeLeaseBusy={vm.writeLeaseBusy}
-        mutating={vm.mutating}
-        refreshing={vm.refreshing}
-        displayedMutationError={displayedMutationError}
-        onSourceChange={vm.handleSourceChange}
-        onBatchStageAction={vm.handleBatchStageAction}
-        onOpenCommitDialog={openCommitDialog}
-        onOpenPushDialog={() => void openPushDialog()}
-        onOpenCreatePullRequest={() =>
-          void openPullRequestAction({ preferStatusPopover: false })
-        }
-        onFetchRemote={vm.handleFetchRemote}
-        onPullRemote={vm.handlePullRemote}
-        onStashPush={vm.handleStashPush}
-        onStashPop={vm.handleStashPop}
-        onManualRefresh={vm.handleManualRefresh}
-        onDismissMutationError={() =>
-          workspaceGitStore.getState().dismissMutationError()
-        }
-      />
-
       {totalChangeCount === 0 ? (
         <ChangesCleanTreeState
           currentBranch={vm.status?.summary.currentBranch ?? null}
@@ -300,6 +266,39 @@ export function WorkspaceChangesPane({
       data-testid="workspace-changes-pane"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
+      <WorkspaceChangesToolbar
+        activeSource={vm.activeSource}
+        unstagedCount={vm.unstagedEntries.length}
+        stagedCount={vm.stagedEntries.length}
+        visibleCount={vm.visibleEntries.length}
+        totalChangeCount={totalChangeCount}
+        aheadCount={vm.status?.summary.aheadCount ?? 0}
+        currentBranch={vm.status?.summary.currentBranch ?? null}
+        upstreamBranch={vm.status?.summary.upstreamBranch ?? null}
+        remotes={vm.status?.summary.remotes ?? []}
+        hasRemotes={(vm.status?.summary.remotes.length ?? 0) > 0}
+        detachedHead={Boolean(vm.status?.summary.detachedHead)}
+        branchPullRequest={vm.branchPullRequest}
+        writeLeaseBusy={vm.writeLeaseBusy}
+        mutating={vm.mutating}
+        refreshing={vm.refreshing}
+        displayedMutationError={displayedMutationError}
+        onSourceChange={vm.handleSourceChange}
+        onBatchStageAction={vm.handleBatchStageAction}
+        onOpenCommitDialog={openCommitDialog}
+        onOpenPushDialog={() => void openPushDialog()}
+        onOpenCreatePullRequest={() =>
+          void openPullRequestAction({ preferStatusPopover: false })
+        }
+        onFetchRemote={vm.handleFetchRemote}
+        onPullRemote={vm.handlePullRemote}
+        onStashPush={vm.handleStashPush}
+        onStashPop={vm.handleStashPop}
+        onManualRefresh={vm.handleManualRefresh}
+        onDismissMutationError={() =>
+          workspaceGitStore.getState().dismissMutationError()
+        }
+      />
       <ChangesSplitLayout
         isWideLayout={vm.isWideLayout}
         totalChangeCount={totalChangeCount}

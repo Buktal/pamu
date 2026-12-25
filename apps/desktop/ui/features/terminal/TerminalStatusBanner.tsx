@@ -16,8 +16,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import {
   formatExitedBannerText,
   formatTerminalNoticeText,
@@ -84,7 +84,7 @@ export function TerminalReconnectingBanner() {
     <StatusAlert
       data-testid="terminal-reconnecting-banner"
       tone="info"
-      icon={<Spinner />}
+      icon={<AppSpinner />}
       description={t("terminal.reconnectingBanner")}
       className="shrink-0 items-center rounded-none border-0 border-b border-border-subtle px-3 py-1.5"
     />
@@ -124,7 +124,7 @@ export function TerminalEmptyBody({
         data-testid="terminal-creating-state"
         className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
       >
-        <Spinner className="size-4" />
+        <AppSpinner className="size-4" />
         <span>{t("terminal.creatingSession")}</span>
       </div>
     );
@@ -135,7 +135,9 @@ export function TerminalEmptyBody({
       <EmptyState
         compact
         data-testid="terminal-creation-error"
-        icon={<AlertCircle className="size-4 text-destructive" />}
+        icon={
+          <AlertCircle className="size-4 text-destructive-surface-foreground" />
+        }
         title={t("terminal.startFailedTitle")}
         description={creationError}
         action={
@@ -161,6 +163,7 @@ export function TerminalEmptyBody({
       data-testid="terminal-workspace-no-tabs"
       icon={<SquareTerminal className="size-4" />}
       title={t("terminal.drawerLabel")}
+      description={t("terminal.blankWorkspaceHint")}
       action={
         <Button
           type="button"

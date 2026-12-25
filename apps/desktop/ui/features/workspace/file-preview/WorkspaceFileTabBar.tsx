@@ -58,7 +58,7 @@ export function WorkspaceFileTabBar({
                   <AlertCircle
                     aria-label={t("files.previewErrorTitle")}
                     data-testid="file-tab-error-indicator"
-                    className="size-3 shrink-0 text-destructive"
+                    className="size-3 shrink-0 text-destructive-surface-foreground"
                   />
                 ) : undefined
               }

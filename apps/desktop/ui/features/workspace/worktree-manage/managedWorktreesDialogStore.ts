@@ -19,13 +19,13 @@ import {
   removeManagedWorktree,
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   resolveWorktreeRemovalFailureMessage,
   THREADS_QUERY_KEY,
   WORKSPACES_QUERY_KEY,
-} from "@/features/workspace";
-import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
+} from "@/features/workspace/workspaceCommands";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";

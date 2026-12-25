@@ -102,6 +102,7 @@ export function useTerminalSearch(params: {
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [composing, setComposing] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regex, setRegex] = useState(false);
   const [focusNonce, setFocusNonce] = useState(0);
@@ -207,11 +208,11 @@ export function useTerminalSearch(params: {
     setResult({ index: -1, count: 0 });
   }, [searchAddonRef]);
 
-  // Re-runs incremental search when the query or search toggles change while open.
+  // Re-runs incremental search when the query or search toggles change outside active IME composition.
   useEffect(() => {
-    if (!open) return;
+    if (!open || composing) return;
     runSearch("next", query, caseSensitive, regex, true);
-  }, [caseSensitive, open, query, regex, runSearch]);
+  }, [caseSensitive, composing, open, query, regex, runSearch]);
 
   // Opens search only when `searchRequestNonce` advances strictly past the last handled value.
   useEffect(() => {
@@ -229,6 +230,7 @@ export function useTerminalSearch(params: {
     focusNonce,
     result,
     setQuery,
+    setComposing,
     toggleCaseSensitive: () => setCaseSensitive((prev) => !prev),
     toggleRegex: () => setRegex((prev) => !prev),
     clearQuery,

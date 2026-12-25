@@ -228,13 +228,19 @@ describe("terminal collaboration enhancements", () => {
     });
     expect(modalFind.action).toBe("none");
 
-    // Global bubbled shortcuts keep higher priority.
-    const toggleTerminal = evaluateTerminalKeyEvent({
+    // Win/Linux keep Ctrl+J for TTY apps instead of bubbling toggle-terminal; macOS Cmd+J bubbles out.
+    const winToggleTerminal = evaluateTerminalKeyEvent({
       event: makeKeyEvent({ key: "j", ctrlKey: true }),
       platform: "windows",
       hasSelection: false,
     });
-    expect(toggleTerminal.action).toBe("bubble-app-shortcut");
+    expect(winToggleTerminal.action).toBe("none");
+    const macToggleTerminal = evaluateTerminalKeyEvent({
+      event: makeKeyEvent({ key: "j", metaKey: true }),
+      platform: "macos",
+      hasSelection: false,
+    });
+    expect(macToggleTerminal.action).toBe("bubble-app-shortcut");
   });
 
   test("TerminalSearchBar validates regex and renders match counts, options, and clear control in zh-CN and en-US", async () => {
@@ -651,7 +657,9 @@ describe("terminal collaboration enhancements", () => {
     expect(html).toContain('data-testid="terminal-split-vertical-button"');
     expect(html).toContain('data-testid="terminal-unsplit-button"');
     expect(html).toContain('data-testid="terminal-search-button"');
-    expect(html).toContain('data-testid="terminal-quote-selection-button"');
+    expect(html).not.toContain('data-testid="terminal-quote-selection-button"');
+    expect(html).toContain('data-testid="terminal-tab-split-indicator-t-1"');
+    expect(html).toContain('data-testid="terminal-tab-split-indicator-t-4"');
     expect(html).toContain("当前目录");
     expect(html).not.toContain("执行根目录");
     expect(html).not.toContain("当前工作区最多打开");

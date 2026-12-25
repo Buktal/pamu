@@ -34,17 +34,19 @@ import {
   FormFieldLabel,
 } from "@/components/FormField";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
+import { Dialog } from "@/components/ui/dialog";
 import {
   retryCommitPushAndRefreshPullRequest,
   submitCommitAndPushAndRefreshPullRequest,
@@ -163,7 +165,7 @@ function GitCommitCancelPushButton({
       disabled={cancellingPush}
       onClick={onCancelActivePush}
     >
-      {cancellingPush && <Spinner />}
+      {cancellingPush && <AppSpinner />}
       <span>
         {cancellingPush
           ? t("git.pushCancellingAction")
@@ -183,7 +185,7 @@ function GitCommitScopeCard({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5">
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="text-sm font-medium text-foreground">
           {includeUnstaged
@@ -233,8 +235,11 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
   );
 
   return (
-    <div data-testid="git-commit-push-partial-banner" className="flex flex-col">
-      <div className="flex flex-col gap-3.5 px-6 pb-5">
+    <div
+      data-testid="git-commit-push-partial-banner"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 pb-5">
         <StatusAlert
           tone="warning"
           icon={<AlertTriangle />}
@@ -254,11 +259,9 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
         />
 
         {details && (
-          <AppTextarea
-            readOnly
-            value={details}
-            className="field-sizing-fixed max-h-32 min-h-20 w-full rounded-lg border-input-border bg-input font-mono text-xs whitespace-pre-wrap break-words text-foreground"
-          />
+          <pre className="m-0 max-h-32 overflow-y-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground [scrollbar-gutter:stable]">
+            {details}
+          </pre>
         )}
 
         {props.writeLeaseBusy && (
@@ -269,9 +272,12 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
             className="rounded-xl py-2.5"
           />
         )}
-      </div>
+      </AppDialogBody>
 
-      <AppDialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-end gap-2 px-6 py-3.5">
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 flex-row flex-wrap items-center justify-end gap-2"
+      >
         {props.pushing ? (
           <GitCommitCancelPushButton
             cancellingPush={props.cancellingPush}
@@ -303,7 +309,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
           disabled={props.busy || props.writeLeaseBusy}
           onClick={props.onRetryCommitPush}
         >
-          {props.busy ? <Spinner /> : <RefreshCw />}
+          {props.busy ? <AppSpinner /> : <RefreshCw />}
           <span>{t("git.commitAndPushRetryAction")}</span>
         </Button>
       </AppDialogFooter>
@@ -313,7 +319,6 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
 
 // Renders the Commit dialog footer with Cancel (or Cancel push while pushing), Commit, and Commit & Push actions.
 function GitCommitFooterActions({
-  shortcutHint,
   canSubmit,
   canPush,
   pushDisabledTooltip,
@@ -324,7 +329,6 @@ function GitCommitFooterActions({
   onCancelActivePush,
   onSubmitAndPush,
 }: {
-  shortcutHint: string;
   canSubmit: boolean;
   canPush: boolean;
   pushDisabledTooltip: string | null;
@@ -346,16 +350,16 @@ function GitCommitFooterActions({
       disabled={commitAndPushDisabled}
       onClick={onSubmitAndPush}
     >
-      {pushing ? <Spinner /> : <CloudUpload />}
+      {pushing ? <AppSpinner /> : <CloudUpload />}
       <span>{t("git.commitAndPushAction")}</span>
     </Button>
   );
 
   return (
-    <AppDialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-between gap-2 px-6 py-3.5 sm:justify-between">
-      <span className="font-mono text-xs text-subtle-foreground">
-        {t("git.commitShortcutHint", { shortcut: shortcutHint })}
-      </span>
+    <AppDialogFooter
+      flush={false}
+      className="shrink-0 flex-row flex-wrap items-center justify-end gap-2"
+    >
       <div className="flex items-center gap-2">
         {pushing ? (
           <GitCommitCancelPushButton
@@ -391,7 +395,7 @@ function GitCommitFooterActions({
           data-testid="git-commit-submit"
           disabled={!canSubmit}
         >
-          {busy && !pushing && <Spinner />}
+          {busy && !pushing && <AppSpinner />}
           <span>{t("git.commitConfirmAction")}</span>
         </Button>
       </div>
@@ -403,6 +407,7 @@ function GitCommitFooterActions({
 function GitCommitFormInputs({
   includeUnstaged,
   message,
+  shortcutHint,
   busy,
   scope,
   localizedError,
@@ -412,6 +417,7 @@ function GitCommitFormInputs({
 }: {
   includeUnstaged: boolean;
   message: string;
+  shortcutHint: string;
   busy: boolean;
   scope: ReturnType<typeof computeCommitScopeSummary>;
   localizedError: string | null;
@@ -438,6 +444,9 @@ function GitCommitFormInputs({
           onChange={(event) => onMessageChange(event.target.value)}
           className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-sm text-foreground placeholder:text-subtle-foreground"
         />
+        <span className="font-mono text-xs text-subtle-foreground">
+          {t("git.commitShortcutHint", { shortcut: shortcutHint })}
+        </span>
       </FormField>
 
       <label
@@ -556,8 +565,11 @@ function GitCommitDialogForm(props: {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col">
-      <div className="flex flex-col gap-4 px-6 pb-5">
+    <form
+      onSubmit={handleSubmit}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
         <GitCommitScopeCard
           includeUnstaged={dialogProps.includeUnstaged}
           scope={scope}
@@ -571,6 +583,7 @@ function GitCommitDialogForm(props: {
         <GitCommitFormInputs
           includeUnstaged={dialogProps.includeUnstaged}
           message={dialogProps.message}
+          shortcutHint={shortcutHint}
           busy={busy}
           scope={scope}
           localizedError={localizedError}
@@ -578,9 +591,8 @@ function GitCommitDialogForm(props: {
           onMessageChange={dialogProps.onMessageChange}
           onIncludeUnstagedChange={dialogProps.onIncludeUnstagedChange}
         />
-      </div>
+      </AppDialogBody>
       <GitCommitFooterActions
-        shortcutHint={shortcutHint}
         canSubmit={guard.canSubmit}
         canPush={canPush}
         pushDisabledTooltip={pushDisabledTooltip}
@@ -605,8 +617,8 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
 
   return (
     <>
-      <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
             <GitCommitHorizontal className="size-4 text-muted-foreground" />
             <span>{t("git.commitDialogTitle")}</span>
@@ -616,7 +628,7 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
         <AppDialogDescription>
           {t("git.commitDialogDescription")}
         </AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
       {commitPushPartial ? (
         <GitCommitPartialPushPanel
@@ -675,7 +687,7 @@ export function GitCommitDialog() {
       <AppDialogContent
         data-testid="git-commit-dialog"
         showCloseButton={!locked}
-        className="max-w-lg gap-0 overflow-hidden p-0"
+        className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
         <GitCommitDialogBody
           status={status}

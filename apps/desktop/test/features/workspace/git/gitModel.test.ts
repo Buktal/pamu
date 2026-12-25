@@ -14,10 +14,10 @@ import type {
 } from "@pamu/contracts";
 import { CommandFailure } from "@/agent/errors";
 import type { ThreadProjection } from "@/agent/projection";
+import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier";
 import {
   buildStagedChangeRows,
   buildUnstagedChangeRows,
-  classifyGitDiffView,
   getGitChangeBadgeMeta,
   hasActiveMutatingTurnForExecutionRoot,
   isWriteLeaseBusyError,

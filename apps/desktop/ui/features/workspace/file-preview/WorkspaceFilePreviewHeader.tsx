@@ -92,7 +92,7 @@ export function WorkspaceFilePreviewHeader(
   const { t } = useTranslation();
   return (
     <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-2.5">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-1">
+      <div className="pamu-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-1">
         <FileTreeToggleButton
           collapsed={props.fileTreeCollapsed}
           onToggle={props.onToggleFileTree}
