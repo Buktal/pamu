@@ -111,7 +111,9 @@ pub(crate) async fn run(
     } else {
         base_reason
     };
-    drop(temp_guard);
+    if let Some(guard) = temp_guard {
+        let _ = tokio::task::spawn_blocking(move || drop(guard)).await;
+    }
 
     let _ = events.send(ProviderEvent::Disconnected { reason }).await;
 }

@@ -10,9 +10,12 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ProviderEnvVarEntry, is_valid_secret_ref,
-    util::{MAX_ENV_VAR_VALUE_BYTES, validate_provider_env_entries},
+    MAX_ENV_VAR_VALUE_BYTES, ProviderEnvVarEntry, is_valid_secret_ref,
+    validate_provider_env_entries,
 };
+
+/// Maximum UTF-8 byte length permitted for one non-sensitive HTTP header value.
+pub const MAX_HTTP_HEADER_VALUE_BYTES: usize = MAX_ENV_VAR_VALUE_BYTES;
 
 /// Upper bound on user-level external MCP server definitions persisted in `settings.json`.
 pub const MAX_USER_EXTERNAL_MCP_SERVERS: usize = 64;
@@ -445,7 +448,7 @@ fn validate_remote_transport(
                 )));
             }
             if entry.value.as_deref().is_some_and(|v| {
-                v.len() > MAX_ENV_VAR_VALUE_BYTES
+                v.len() > MAX_HTTP_HEADER_VALUE_BYTES
                     || v.contains('\r')
                     || v.contains('\n')
                     || v.contains('\0')

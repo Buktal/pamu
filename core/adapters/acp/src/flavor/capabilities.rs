@@ -48,8 +48,7 @@ pub struct ResolvedAcpCommand {
 }
 
 /// Extension hook allowing vendor flavors (e.g. Antigravity) to customize discovery, probing,
-/// environment isolation, catalog refresh, runtime mode memory, and capability refinement while
-/// sharing the ACP v1 session engine.
+/// environment isolation, catalog refresh, and runtime mode memory while sharing the ACP v1 session engine.
 pub trait AcpFlavor: Send + Sync {
     /// Returns the registered provider identifier (e.g. `"acp"` or `"antigravity"`).
     fn id(&self) -> &'static str;

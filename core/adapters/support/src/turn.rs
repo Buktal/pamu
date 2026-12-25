@@ -452,7 +452,7 @@ impl ToolCallTrack {
             return None;
         }
         self.completed.put(completion.call_id.clone(), ());
-        if let Some(tracked) = self.calls.get_mut(&completion.call_id) {
+        if let Some(tracked) = self.calls.peek_mut(&completion.call_id) {
             tracked.completed = true;
             // Release heap capacity immediately once no further snapshot diffing can occur.
             tracked.emitted_output_prefix = String::new();

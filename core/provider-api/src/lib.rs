@@ -49,13 +49,14 @@ pub use instances::{
     BUILTIN_PROVIDER_KINDS, ClaudeInstanceConfig, CodexInstanceConfig, CreateProviderInstanceInput,
     InstanceResolveError, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN,
     MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN,
-    MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN, MAX_PROVIDER_INSTANCES, OpenCodeInstanceConfig,
-    PiInstanceConfig, ProviderAccentColor, ProviderConfig, ProviderConfigValidationError,
-    ProviderEnvVarEntry, ProviderEnvVarPatch, ProviderInstanceConfig, ProviderInstanceDescriptor,
-    ProviderInstanceResolver, ProviderKind, ResolvedProviderInstance, ResolvedRuntimeContext,
-    SECRET_REF_PREFIX, SecretFieldPatch, UpdateProviderInstanceInput, compute_config_fingerprint,
-    default_builtin_instances, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-    lookup_env, lookup_env_non_empty, validate_provider_instance_config,
+    MAX_ENV_VAR_VALUE_BYTES, MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN,
+    MAX_PROVIDER_INSTANCES, OpenCodeInstanceConfig, PiInstanceConfig, ProviderAccentColor,
+    ProviderConfig, ProviderConfigValidationError, ProviderEnvVarEntry, ProviderEnvVarPatch,
+    ProviderInstanceConfig, ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderKind,
+    ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX, SecretFieldPatch,
+    UpdateProviderInstanceInput, compute_config_fingerprint, default_builtin_instances,
+    is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref, lookup_env,
+    lookup_env_non_empty, validate_provider_env_entries, validate_provider_instance_config,
 };
 pub use interactions::{
     Interaction, InteractionOption, InteractionReply, InteractionRequest, Question, QuestionAnswer,
@@ -64,13 +65,14 @@ pub use interactions::{
 pub use protocol::{ProviderCommand, ProviderEvent, ProviderNotice};
 pub use session_ops::{
     CompactionTrigger, ContextUsage, ExternalSessionLockStatus, ForkNativeSessionRequest,
-    ForkNativeSessionResult, ImportedToolSummary, ImportedTurnRecord,
+    ForkNativeSessionResult, ImportedToolSummary, ImportedTurnRecord, MAX_IMPORTED_TOOLS_PER_TURN,
     NATIVE_SESSION_FILE_TIMEOUT_MS, NATIVE_SESSION_IMPORT_MAX_BYTES,
     NATIVE_SESSION_IMPORT_MAX_TURNS, NATIVE_SESSION_META_MAX_BYTES, NATIVE_SESSION_META_MAX_LINES,
     NATIVE_SESSION_SCAN_MAX_TOTAL, NATIVE_SESSION_SCAN_PAGE_SIZE, NATIVE_SESSION_SCAN_TIMEOUT_MS,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
     NativeSessionSummary, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate,
-    SubagentOrigin, SubagentStatus,
+    SubagentOrigin, SubagentStatus, apply_history_import_budget, clamp_imported_turn_to_bytes,
+    imported_turn_utf8_bytes,
 };
 pub use tools::{classify_tool_kind, classify_tool_kind_with_hint};
 pub use turn::{

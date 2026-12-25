@@ -800,4 +800,65 @@ mod shared_deep_modules {
             Some(pamu_provider_api::ProviderEvent::TextDelta { text, .. }) if text == "tail-after-cap"
         ));
     }
+
+    /// Verifies `SubagentRegistry` evicts bursts of settled entries down to `max_history` on insert
+    /// and enforces the 256-entry `MAX_SUBAGENT_INTERACTIONS` cap cleanly at and over the limit.
+    #[test]
+    fn subagent_registry_evicts_settled_burst_and_caps_interactions() {
+        use crate::subagents::MAX_SUBAGENT_INTERACTIONS;
+
+        let mut registry: SubagentRegistry<()> = SubagentRegistry::with_limits(2, 6);
+        let turn_id = Uuid::new_v4();
+        let make = |native_id: &str| SubagentEntry {
+            native_subagent_id: native_id.to_string(),
+            parent_tool_call_id: None,
+            name: native_id.to_string(),
+            role: None,
+            task_title: None,
+            prompt_preview: None,
+            status: SubagentStatus::Running,
+            has_detailed_stream: false,
+            current_step_summary: None,
+            error: None,
+            extra: (),
+        };
+
+        // Insert 5 active entries, then settle 4 of them; the next insert must drain all excess settled slots.
+        for idx in 1..=5 {
+            registry.get_or_insert_with(format!("b-{idx}"), make);
+        }
+        for idx in 1..=4 {
+            registry.get_mut(&format!("b-{idx}")).unwrap().status = SubagentStatus::Completed;
+        }
+        registry.get_or_insert_with("b-6".into(), make);
+        assert_eq!(registry.len(), 2);
+        assert!(registry.contains("b-5"));
+        assert!(registry.contains("b-6"));
+
+        // At and over `MAX_SUBAGENT_INTERACTIONS`, the oldest interaction link is evicted cleanly.
+        let mut inter_reg: SubagentRegistry<()> = SubagentRegistry::with_limits(2, 4);
+        inter_reg.get_or_insert_with("sub-a".into(), make);
+        let first_req = Uuid::new_v4();
+        assert!(
+            inter_reg
+                .begin_interaction(turn_id, "sub-a", first_req)
+                .is_some()
+        );
+        for _ in 1..MAX_SUBAGENT_INTERACTIONS {
+            let req = Uuid::new_v4();
+            assert!(inter_reg.begin_interaction(turn_id, "sub-a", req).is_some());
+        }
+        // Still at exact limit (256): `first_req` remains present until one more interaction pushes over.
+        let last_req = Uuid::new_v4();
+        assert!(
+            inter_reg
+                .begin_interaction(turn_id, "sub-a", last_req)
+                .is_some()
+        );
+        assert!(
+            inter_reg.end_interaction(turn_id, first_req).is_none(),
+            "overflowing MAX_SUBAGENT_INTERACTIONS must evict oldest request link"
+        );
+        assert!(inter_reg.end_interaction(turn_id, last_req).is_some());
+    }
 }

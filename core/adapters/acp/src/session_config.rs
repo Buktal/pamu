@@ -60,19 +60,24 @@ enum ConfigSyncOutcome {
 }
 
 impl AcpConversation {
-    /// Opens or resumes the underlying ACP session on first use and captures initial config defaults.
-    pub(crate) async fn ensure_session_open(&mut self) -> Result<(), agent_client_protocol::Error> {
-        if self.session.is_some() {
-            return Ok(());
-        }
-        let built = if self.negotiated.external_mcp {
+    /// Translates authorized external MCP servers when the peer supports external MCP.
+    fn build_gated_mcp_servers(&self) -> BuiltAcpMcpServers {
+        if self.negotiated.external_mcp {
             build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities)
         } else {
             BuiltAcpMcpServers {
                 servers: Vec::new(),
                 notices: Vec::new(),
             }
-        };
+        }
+    }
+
+    /// Opens or resumes the underlying ACP session on first use and captures initial config defaults.
+    pub(crate) async fn ensure_session_open(&mut self) -> Result<(), agent_client_protocol::Error> {
+        if self.session.is_some() {
+            return Ok(());
+        }
+        let built = self.build_gated_mcp_servers();
         let opened = match self.context.native_session.as_deref() {
             Some(native) => {
                 restore(
@@ -235,14 +240,7 @@ impl AcpConversation {
             .ok_or_else(|| {
                 "ACP session is not open; cannot reset default configuration".to_string()
             })?;
-        let built = if self.negotiated.external_mcp {
-            build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities)
-        } else {
-            BuiltAcpMcpServers {
-                servers: Vec::new(),
-                notices: Vec::new(),
-            }
-        };
+        let built = self.build_gated_mcp_servers();
         let reopened = restore(
             &self.cx,
             &native_id,

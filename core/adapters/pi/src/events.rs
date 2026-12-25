@@ -7,10 +7,7 @@ use serde_json::{Value, json};
 use pamu_adapter_support::{
     attachments::prepare_prompt_attachments_async,
     failure::build_provider_failure,
-    tools::{
-        compact_title, extract_command_from_input, extract_tool_title_with_command,
-        format_json_payload,
-    },
+    tools::{compact_title, extract_command_from_input, extract_tool_title, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
@@ -79,7 +76,7 @@ pub(crate) fn parse_started_tool(event: &Value) -> Option<ToolCallStart> {
     } else {
         None
     };
-    let title = extract_tool_title_with_command(&tool_name, kind, command.as_deref(), Some(args));
+    let title = extract_tool_title(&tool_name, kind, Some(args));
     let input = format_json_payload(args);
     Some(ToolCallStart {
         call_id,

@@ -3597,6 +3597,7 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "dunce",
+ "log",
  "pamu-adapter-acp",
  "pamu-adapter-support",
  "pamu-agent-runtime",

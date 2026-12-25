@@ -75,6 +75,7 @@ impl AcpFlavor for AntigravityFlavor {
         ANTIGRAVITY_CAPABILITIES
     }
 
+    /// Returns the provider-specific native workspace config notice rules for Antigravity.
     fn native_workspace_config_notice_rules(&self) -> &'static [NativeWorkspaceConfigNoticeRule] {
         ANTIGRAVITY_NATIVE_CONFIG_NOTICE_RULES
     }
@@ -282,31 +283,36 @@ async fn probe_usage_windows(
     .ok()?;
     let profile_dir = resolve_profile_dir(launch);
     let (env_remove, env_set) = env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
-    let mut command = process::cli_command(&executable).ok()?;
-    command
-        .args(["usage", "--json", "--gemini-dir"])
-        .arg(&profile_dir);
-    for key in &env_remove {
-        command.env_remove(key);
+    let result = async {
+        let mut command = process::cli_command(&executable).ok()?;
+        command
+            .args(["usage", "--json", "--gemini-dir"])
+            .arg(&profile_dir);
+        for key in &env_remove {
+            command.env_remove(key);
+        }
+        for (key, value) in &env_set {
+            command.env(key, value);
+        }
+        let (stdout_bytes, _, status) = process::read_bounded_output_within(
+            command,
+            "Antigravity CLI",
+            ANTIGRAVITY_USAGE_TIMEOUT,
+            ANTIGRAVITY_USAGE_MAX_BYTES + 1,
+            false,
+        )
+        .await
+        .ok()?;
+        if !status.success() || stdout_bytes.len() as u64 > ANTIGRAVITY_USAGE_MAX_BYTES {
+            return None;
+        }
+        let parsed: serde_json::Value = serde_json::from_slice(&stdout_bytes).ok()?;
+        let windows = parse_antigravity_usage_json(&parsed);
+        (!windows.is_empty()).then_some(windows)
     }
-    for (key, value) in &env_set {
-        command.env(key, value);
-    }
-    let (stdout_bytes, _, status) = process::read_bounded_output_within(
-        command,
-        "Antigravity CLI",
-        ANTIGRAVITY_USAGE_TIMEOUT,
-        ANTIGRAVITY_USAGE_MAX_BYTES + 1,
-        false,
-    )
-    .await
-    .ok()?;
-    if !status.success() || stdout_bytes.len() as u64 > ANTIGRAVITY_USAGE_MAX_BYTES {
-        return None;
-    }
-    let parsed: serde_json::Value = serde_json::from_slice(&stdout_bytes).ok()?;
-    let windows = parse_antigravity_usage_json(&parsed);
-    (!windows.is_empty()).then_some(windows)
+    .await;
+    temp_guard.cleanup_async().await;
+    result
 }
 
 /// Parses `agy usage --json` output into normalized `QuotaWindowSlot` entries.
@@ -404,14 +410,19 @@ async fn probe_version_cold(
     )?;
     let profile_dir = resolve_profile_dir(launch);
     let (env_remove, env_set) = env::build_antigravity_env(launch, &profile_dir, temp_guard.path());
-    let mut command = process::cli_command(executable)?;
-    for key in &env_remove {
-        command.env_remove(key);
+    let result = async {
+        let mut command = process::cli_command(executable)?;
+        for key in &env_remove {
+            command.env_remove(key);
+        }
+        for (key, value) in &env_set {
+            command.env(key, value);
+        }
+        process::read_version_within(command, "Google Antigravity", ANTIGRAVITY_VERSION_TIMEOUT)
+            .await
+            .map_err(CliProbeError::from)
     }
-    for (key, value) in &env_set {
-        command.env(key, value);
-    }
-    process::read_version_within(command, "Google Antigravity", ANTIGRAVITY_VERSION_TIMEOUT)
-        .await
-        .map_err(CliProbeError::from)
+    .await;
+    temp_guard.cleanup_async().await;
+    result
 }

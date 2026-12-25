@@ -12,7 +12,7 @@ use pamu_adapter_support::{
 };
 use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnInput};
 
-use super::Session;
+use super::state::Session;
 use crate::{
     OPENCODE_MAX_INLINE_IMAGE_BYTES, OPENCODE_MAX_INLINE_TOTAL_BYTES, catalog, events,
     http::{self, Endpoint},

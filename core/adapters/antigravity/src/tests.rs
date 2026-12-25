@@ -265,6 +265,40 @@ mod profile {
         );
     }
 
+    /// Verifies lock-poison helpers fail fast without clearing or sweeping active run-temp entries.
+    #[test]
+    fn active_run_temp_lock_poison_fails_fast() {
+        use std::{
+            collections::HashSet,
+            path::PathBuf,
+            sync::{Arc, Mutex},
+        };
+
+        let registry = Arc::new(Mutex::new(HashSet::from([PathBuf::from("run-active")])));
+        let poisoner = Arc::clone(&registry);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("intentional poison");
+        })
+        .join();
+
+        let snap_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            snapshot_active_run_temps(&registry)
+        }));
+        assert!(
+            snap_res.is_err(),
+            "snapshot must panic on poisoned lock instead of sweeping active temp dirs"
+        );
+
+        let remove_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            remove_active_run_temp(&registry, PathBuf::from("run-active").as_path())
+        }));
+        assert!(
+            remove_res.is_err(),
+            "remove outside unwind must panic on poisoned lock"
+        );
+    }
+
     /// Verifies user skills linking exposes `~/.gemini/skills` files inside an isolated profile dir.
     #[test]
     fn links_user_skills_into_isolated_profile() {

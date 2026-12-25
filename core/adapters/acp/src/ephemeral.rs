@@ -69,7 +69,7 @@ impl<'a> AcpEphemeralClient<'a> {
     where
         F: AsyncFnOnce(v1::ConnectionTo<Agent>) -> Result<R, agent_client_protocol::Error>,
     {
-        let _temp_guard = self.resolved.temp_guard.clone();
+        let temp_guard = self.resolved.temp_guard.clone();
         let command = build_spawn_command(self.resolved, self.cwd)?;
         let (mut child, stdin, stdout, stderr) = spawn_piped(command)?;
         let peer = transport::bridge(stdin, stdout);
@@ -82,6 +82,9 @@ impl<'a> AcpEphemeralClient<'a> {
 
         if timeout(CHILD_REAP_GRACE, child.wait()).await.is_err() {
             let _ = child.kill_tree().await;
+        }
+        if let Some(guard) = temp_guard {
+            let _ = tokio::task::spawn_blocking(move || drop(guard)).await;
         }
         Ok((outcome, stderr))
     }

@@ -9,7 +9,7 @@ use pamu_adapter_support::turn::{
 };
 use pamu_provider_api::{CompactionTrigger, Interaction, InteractionRequest, ProviderEvent};
 
-use super::{Session, dispatch::parse_opencode_context_usage};
+use super::{dispatch::parse_opencode_context_usage, state::Session};
 use crate::interaction::PendingRequest;
 
 impl Session {

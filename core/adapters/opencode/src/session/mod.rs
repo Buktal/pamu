@@ -7,6 +7,6 @@ pub(crate) mod mcp;
 mod open;
 pub(crate) mod reconnect;
 mod runner;
+mod state;
 
 pub(crate) use self::open::open;
-pub(crate) use self::runner::Session;

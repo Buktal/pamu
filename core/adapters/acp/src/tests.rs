@@ -1266,13 +1266,46 @@ mod replay_history_budget {
             assert!(turn.response.len() <= 40);
             assert!(turn.tool_summaries.len() <= 64);
         }
+
+        // Unmasked 70-tool cap test with generous byte budget verifies MAX_IMPORTED_TOOLS_PER_TURN = 64.
+        let mut unmasked_tools = ReplayHistoryCollector::with_limits(10, 1024, 65_536);
+        for idx in 0..70 {
+            unmasked_tools.push_update(SessionUpdate::ToolCall(ToolCall::new(
+                ToolCallId::new(format!("u-tc-{idx}")),
+                format!("tool-{idx}"),
+            )));
+        }
+        let tool_capped = unmasked_tools.finish();
+        assert!(tool_capped.truncated);
+        assert_eq!(tool_capped.turns.len(), 1);
+        assert_eq!(tool_capped.turns[0].tool_summaries.len(), 64);
+
+        // Exact at-limit boundaries (64 tools, exact field bytes, exact total bytes) remain untruncated.
+        let mut exact_tools = ReplayHistoryCollector::with_limits(10, 1024, 65_536);
+        for idx in 0..64 {
+            exact_tools.push_update(SessionUpdate::ToolCall(ToolCall::new(
+                ToolCallId::new(format!("e-tc-{idx}")),
+                format!("t-{idx}"),
+            )));
+        }
+        let exact_tool_res = exact_tools.finish();
+        assert!(!exact_tool_res.truncated);
+        assert_eq!(exact_tool_res.turns[0].tool_summaries.len(), 64);
+
+        let mut exact_bytes = ReplayHistoryCollector::with_limits(10, 5, 10);
+        push_turn(&mut exact_bytes, "12345", "67890");
+        let exact_byte_res = exact_bytes.finish();
+        assert!(!exact_byte_res.truncated);
+        assert_eq!(exact_byte_res.turns.len(), 1);
+        assert_eq!(exact_byte_res.turns[0].prompt.len(), 5);
+        assert_eq!(exact_byte_res.turns[0].response.len(), 5);
     }
 
     /// Verifies `PendingInteractionMap` enforces `MAX_PENDING_ACP_INTERACTIONS` and frees capacity
     /// on removal or turn drain so pending ACP responders cannot grow unbounded.
     #[test]
     fn pending_interaction_map_enforces_hard_cap_and_releases_on_remove() {
-        use crate::session::interactions::{MAX_PENDING_ACP_INTERACTIONS, PendingInteractionMap};
+        use crate::session::responder::{MAX_PENDING_ACP_INTERACTIONS, PendingInteractionMap};
         use uuid::Uuid;
 
         let mut map: PendingInteractionMap<usize> = PendingInteractionMap::new();

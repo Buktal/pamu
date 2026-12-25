@@ -1,6 +1,4 @@
-//! Bounded interactive permission and elicitation responder tracking for active ACP turns.
-
-use std::collections::HashMap;
+//! Interactive permission and elicitation responder handlers for active ACP turns.
 
 use agent_client_protocol::v1::schema::{
     CancelNotification, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
@@ -8,13 +6,12 @@ use agent_client_protocol::v1::schema::{
 };
 use uuid::Uuid;
 
-use pamu_adapter_support::{session, turn::MAX_PENDING_INTERACTION_REQUESTS};
+use pamu_adapter_support::session;
 use pamu_provider_api::{InteractionReply, InteractionRequest, ProviderEvent};
 
 use crate::{
     elicitation::{
-        ElicitationFormSpec, build_elicitation_response, cancelled_elicitation_response,
-        parse_elicitation_form,
+        build_elicitation_response, cancelled_elicitation_response, parse_elicitation_form,
     },
     policy::{
         GateDecision, build_acp_interaction, build_permission_response,
@@ -22,64 +19,8 @@ use crate::{
     },
 };
 
-use super::runner::AcpConversation;
-
-/// Maximum concurrent unresolved ACP permission/elicitation responders retained per turn.
-pub(crate) const MAX_PENDING_ACP_INTERACTIONS: usize = MAX_PENDING_INTERACTION_REQUESTS;
-
-/// Open interactive responder awaiting user approval, single-select choice, or structured form input.
-pub(super) enum PendingInteraction {
-    Permission(agent_client_protocol::Responder<RequestPermissionResponse>),
-    Elicitation {
-        spec: ElicitationFormSpec,
-        responder: agent_client_protocol::Responder<CreateElicitationResponse>,
-    },
-}
-
-impl PendingInteraction {
-    /// Delivers a cancellation response matching the underlying ACP request channel.
-    pub(super) fn cancel(self) -> Result<(), agent_client_protocol::Error> {
-        match self {
-            Self::Permission(responder) => responder.respond(cancelled_permission_response()),
-            Self::Elicitation { responder, .. } => {
-                responder.respond(cancelled_elicitation_response())
-            }
-        }
-    }
-}
-
-/// Bounded map of pending ACP interaction responders rejecting overflow beyond `MAX_PENDING_ACP_INTERACTIONS`.
-pub(crate) struct PendingInteractionMap<T> {
-    entries: HashMap<Uuid, T>,
-}
-
-impl<T> PendingInteractionMap<T> {
-    /// Creates an empty bounded interaction responder map.
-    pub(crate) fn new() -> Self {
-        Self {
-            entries: HashMap::new(),
-        }
-    }
-
-    /// Inserts a pending interaction responder if below capacity, returning `Err(value)` on overflow.
-    pub(crate) fn try_insert(&mut self, id: Uuid, value: T) -> Result<(), T> {
-        if !self.entries.contains_key(&id) && self.entries.len() >= MAX_PENDING_ACP_INTERACTIONS {
-            return Err(value);
-        }
-        self.entries.insert(id, value);
-        Ok(())
-    }
-
-    /// Removes and returns the pending responder for `id` when present.
-    pub(crate) fn remove(&mut self, id: &Uuid) -> Option<T> {
-        self.entries.remove(id)
-    }
-
-    /// Drains all pending responders for turn settlement or interrupt cancellation.
-    pub(crate) fn drain(&mut self) -> std::collections::hash_map::Drain<'_, Uuid, T> {
-        self.entries.drain()
-    }
-}
+use super::responder::MAX_PENDING_ACP_INTERACTIONS;
+use super::{responder::PendingInteraction, state::AcpConversation};
 
 impl AcpConversation {
     /// Delivers a user interaction reply (approval choice or form question answer) to a waiting ACP responder.

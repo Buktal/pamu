@@ -21,11 +21,12 @@ pub use configs::{
 };
 pub use patch::{
     AcpRegistryLaunchHint, CreateProviderInstanceInput, InstanceResolveError,
-    ProviderConfigValidationError, ProviderEnvVarEntry, ProviderEnvVarPatch,
-    ProviderInstanceDescriptor, ProviderInstanceResolver, ResolvedProviderInstance,
-    ResolvedRuntimeContext, SecretFieldPatch, UpdateProviderInstanceInput,
-    compute_config_fingerprint, is_valid_env_var_name, is_valid_instance_id, is_valid_secret_ref,
-    lookup_env, lookup_env_non_empty, validate_provider_instance_config,
+    MAX_ENV_VAR_VALUE_BYTES, ProviderConfigValidationError, ProviderEnvVarEntry,
+    ProviderEnvVarPatch, ProviderInstanceDescriptor, ProviderInstanceResolver,
+    ResolvedProviderInstance, ResolvedRuntimeContext, SecretFieldPatch,
+    UpdateProviderInstanceInput, compute_config_fingerprint, is_valid_env_var_name,
+    is_valid_instance_id, is_valid_secret_ref, lookup_env, lookup_env_non_empty,
+    validate_provider_env_entries, validate_provider_instance_config,
 };
 
 /// Upper bound on total persisted provider instances across built-in and generic ACP drivers.

@@ -781,9 +781,12 @@ mod sessions {
         }
         drop(out);
 
-        let history =
-            crate::sessions::local_scan::parse_local_claude_jsonl_history(&file, "sess-bounded")
-                .expect("local fallback parse must succeed");
+        let history = crate::sessions::local_scan::parse_local_claude_jsonl_history_with_deadline(
+            &file,
+            "sess-bounded",
+            None,
+        )
+        .expect("local fallback parse must succeed");
         assert!(history.truncated);
         assert_eq!(history.omitted_turns, 4);
         assert_eq!(history.turns.len(), DEFAULT_IMPORT_MAX_TURNS);
@@ -832,7 +835,19 @@ mod sessions {
                 .unwrap()
                 .is_some()
         );
-        // After completion removal, a late summary-only update without tracked entry still stays bounded.
+        // After completion removal, a late update even with changed rawInput must emit nothing.
+        let done_update = translator
+            .translate(serde_json::json!({
+                "type": "toolCallUpdated",
+                "turnId": turn_id,
+                "callId": "c-done",
+                "rawInput": { "command": "echo changed" }
+            }))
+            .unwrap();
+        assert!(
+            done_update.is_none(),
+            "completed call must be removed from active translator map"
+        );
         for idx in 0..(MAX_TRACKED_TOOL_CALLS + 16) {
             assert!(
                 translator
@@ -842,17 +857,85 @@ mod sessions {
             );
         }
         // Evicted earliest entry no longer carries tracked metadata; newest remains intact.
-        let late_update = translator
+        let evicted_update = translator
             .translate(serde_json::json!({
                 "type": "toolCallUpdated",
                 "turnId": turn_id,
                 "callId": "c-0",
-                "rawInput": { "command": "echo ok" }
+                "rawInput": { "command": "echo changed" }
             }))
             .unwrap();
         assert!(
-            late_update.is_none(),
+            evicted_update.is_none(),
             "evicted call without rawToolName must emit no spurious update"
         );
+        let newest_id = format!("c-{}", MAX_TRACKED_TOOL_CALLS + 15);
+        let retained_update = translator
+            .translate(serde_json::json!({
+                "type": "toolCallUpdated",
+                "turnId": turn_id,
+                "callId": newest_id,
+                "rawInput": { "command": "echo changed" }
+            }))
+            .unwrap();
+        assert!(
+            matches!(
+                retained_update,
+                Some(pamu_provider_api::ProviderEvent::ToolCallUpdated { .. })
+            ),
+            "newest retained call must still emit ToolCallUpdated on changed rawInput"
+        );
+    }
+
+    /// Verifies local Claude JSONL history enforces the 4 MiB cumulative UTF-8 byte budget
+    /// and reports accurate truncation and omission counts when fewer than 200 turns exceed 4 MiB.
+    #[test]
+    fn local_jsonl_history_fallback_enforces_4mib_cumulative_byte_budget() {
+        use std::io::Write;
+
+        use pamu_adapter_support::sessions::{
+            DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES, imported_turn_utf8_bytes,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sess-bytes.jsonl");
+        let mut out = std::fs::File::create(&file).unwrap();
+        let body = "z".repeat(DEFAULT_IMPORT_FIELD_MAX_BYTES);
+        let turn_count = (DEFAULT_IMPORT_MAX_BYTES / DEFAULT_IMPORT_FIELD_MAX_BYTES) + 6;
+        for idx in 1..=turn_count {
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "type": "user",
+                    "uuid": format!("u-{idx}"),
+                    "cwd": dir.path().to_string_lossy(),
+                    "message": { "role": "user", "content": format!("p-{idx}") }
+                })
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "type": "assistant",
+                    "uuid": format!("a-{idx}"),
+                    "message": { "role": "assistant", "content": body }
+                })
+            )
+            .unwrap();
+        }
+        drop(out);
+
+        let history = crate::sessions::local_scan::parse_local_claude_jsonl_history_with_deadline(
+            &file,
+            "sess-bytes",
+            None,
+        )
+        .expect("4 MiB byte-budget parse must succeed");
+        assert!(history.truncated);
+        assert!(history.omitted_turns >= 1);
+        let total_bytes: usize = history.turns.iter().map(imported_turn_utf8_bytes).sum();
+        assert!(total_bytes <= DEFAULT_IMPORT_MAX_BYTES);
     }
 }

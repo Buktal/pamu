@@ -258,7 +258,7 @@ pub fn extract_and_validate_oauth_url(line: &str) -> Option<String> {
 /// Single-instance-locked controller managing in-app Antigravity OAuth login, cancellation, and logout.
 #[derive(Clone, Default)]
 pub struct AntigravityAuthController {
-    in_flight: Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+    in_flight: Arc<Mutex<HashMap<String, (uuid::Uuid, oneshot::Sender<()>)>>>,
 }
 
 impl AntigravityAuthController {
@@ -321,6 +321,7 @@ impl AntigravityAuthController {
             command.env(key, value);
         }
 
+        let run_id = uuid::Uuid::new_v4();
         let (cancel_tx, cancel_rx) = oneshot::channel();
         {
             let mut active = self.in_flight.lock().expect("lock poisoned");
@@ -329,16 +330,19 @@ impl AntigravityAuthController {
                     "An Antigravity login flow is already in progress for this instance".into(),
                 );
             }
-            active.insert(instance_id.clone(), cancel_tx);
+            active.insert(instance_id.clone(), (run_id, cancel_tx));
         }
 
         let child = match ManagedChild::spawn(command) {
             Ok(child) => child,
             Err(error) => {
-                self.in_flight
-                    .lock()
-                    .expect("lock poisoned")
-                    .remove(&instance_id);
+                let mut active = self.in_flight.lock().expect("lock poisoned");
+                if active
+                    .get(&instance_id)
+                    .is_some_and(|(id, _)| *id == run_id)
+                {
+                    active.remove(&instance_id);
+                }
                 return Err(error);
             }
         };
@@ -346,7 +350,6 @@ impl AntigravityAuthController {
         let (tx, rx) = mpsc::channel(32);
         let in_flight = self.in_flight.clone();
         tokio::spawn(async move {
-            let _guard = temp_guard;
             run_login_task(
                 instance_id.clone(),
                 launch,
@@ -357,10 +360,16 @@ impl AntigravityAuthController {
                 tx,
             )
             .await;
-            in_flight
-                .lock()
-                .expect("lock poisoned")
-                .remove(&instance_id);
+            {
+                let mut active = in_flight.lock().expect("lock poisoned");
+                if active
+                    .get(&instance_id)
+                    .is_some_and(|(id, _)| *id == run_id)
+                {
+                    active.remove(&instance_id);
+                }
+            }
+            temp_guard.cleanup_async().await;
         });
         Ok(rx)
     }
@@ -372,7 +381,7 @@ impl AntigravityAuthController {
             .lock()
             .expect("lock poisoned")
             .remove(instance_id);
-        if let Some(tx) = sender {
+        if let Some((_, tx)) = sender {
             let _ = tx.send(());
             true
         } else {
@@ -383,7 +392,7 @@ impl AntigravityAuthController {
     /// Cancels all active Antigravity login flows (called during desktop host shutdown).
     pub fn cancel_all(&self) {
         let mut active = self.in_flight.lock().expect("lock poisoned");
-        for (_, tx) in active.drain() {
+        for (_, (_, tx)) in active.drain() {
             let _ = tx.send(());
         }
     }

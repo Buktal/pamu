@@ -19,7 +19,7 @@ use crate::{
     session_config::reject_compact_turn,
 };
 
-use super::runner::AcpConversation;
+use super::state::AcpConversation;
 
 impl AcpConversation {
     /// Handles `ProviderCommand::Start`; returns `Ok(false)` when the subprocess is already dead.

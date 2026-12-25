@@ -12,7 +12,7 @@ use pamu_provider_api::{ProviderEvent, SessionContext};
 use super::dispatch::apply_session_model;
 use super::mcp::sync_external_mcp_servers;
 use super::reconnect::SseReconnectPolicy;
-use super::runner::Session;
+use super::state::Session;
 use crate::{
     RemoteMcpRegistry, catalog,
     http::{self, Endpoint},

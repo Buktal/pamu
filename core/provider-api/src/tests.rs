@@ -546,3 +546,56 @@ fn hydrated_remote_mcp_headers_dedup_authorization_with_bearer() {
     assert_eq!(blank_bearer.effective_bearer_token(), None);
     assert_eq!(blank_bearer.resolved_http_headers().len(), 2);
 }
+
+/// Verifies `apply_history_import_budget` preserves exact turn/byte caps without truncation and
+/// trims oldest turns (or clamps a single oversized turn on UTF-8 boundaries) when over cap.
+#[test]
+fn apply_history_import_budget_enforces_exact_and_over_limits() {
+    use crate::{ImportedToolSummary, ImportedTurnRecord, apply_history_import_budget};
+
+    let make = |prompt: &str, response: &str| ImportedTurnRecord {
+        prompt: prompt.into(),
+        response: response.into(),
+        tool_summaries: vec![ImportedToolSummary {
+            tool_name: "read".into(),
+            title: "t".into(),
+            summary: Some("s".into()),
+        }],
+        native_turn_ref: None,
+        started_at: None,
+        completed_at: None,
+    };
+
+    // Exact turn count and exact byte cost stay untruncated.
+    let turns = vec![make("aa", "bb"), make("cc", "dd")];
+    let exact_bytes = turns.iter().map(crate::imported_turn_utf8_bytes).sum();
+    let (kept, truncated, omitted) = apply_history_import_budget(turns.clone(), 2, exact_bytes);
+    assert_eq!(kept.len(), 2);
+    assert!(!truncated);
+    assert_eq!(omitted, 0);
+
+    // One byte under drops the oldest turn.
+    let (kept_byte, truncated_byte, omitted_byte) =
+        apply_history_import_budget(turns.clone(), 2, exact_bytes - 1);
+    assert_eq!(kept_byte.len(), 1);
+    assert_eq!(kept_byte[0].prompt, "cc");
+    assert!(truncated_byte);
+    assert_eq!(omitted_byte, 1);
+
+    // One turn over drops the oldest turn.
+    let (kept_turn, truncated_turn, omitted_turn) =
+        apply_history_import_budget(turns, 1, exact_bytes);
+    assert_eq!(kept_turn.len(), 1);
+    assert_eq!(kept_turn[0].prompt, "cc");
+    assert!(truncated_turn);
+    assert_eq!(omitted_turn, 1);
+
+    // Single oversized multi-byte turn clamps on valid UTF-8 boundaries and clears tool summaries.
+    let huge = vec![make(&"甲".repeat(20), &"乙".repeat(20))];
+    let (clamped, clamped_trunc, clamped_omitted) = apply_history_import_budget(huge, 5, 16);
+    assert!(clamped_trunc);
+    assert_eq!(clamped_omitted, 0);
+    assert_eq!(clamped.len(), 1);
+    assert!(clamped[0].tool_summaries.is_empty());
+    assert!(crate::imported_turn_utf8_bytes(&clamped[0]) <= 16);
+}

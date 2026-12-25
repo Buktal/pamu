@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    session::{self, NdjsonChannel},
+    session::NdjsonChannel,
     stdio::JsonProcess,
     turn::{NativeOutcome, TurnDriver},
 };
@@ -16,13 +16,13 @@ use pamu_provider_api::{
 };
 
 use crate::{
-    catalog::{ReportedModel, parse_compact_command},
+    catalog::parse_compact_command,
     events::{build_pi_failure, build_prompt_payload, parse_pi_context_usage},
     interaction,
     turn::Turn,
 };
 
-use super::init::initialize_session;
+use super::{init::initialize_session, state::Session};
 
 /// Opens a live Pi session, runs its event loop until shutdown or EOF, and emits `Disconnected`.
 pub(crate) async fn run(
@@ -59,20 +59,7 @@ pub(crate) async fn run(
     let _ = events.send(ProviderEvent::Disconnected { reason }).await;
 }
 
-/// Active Pi RPC session multiplexing runtime commands against Pi stdout events.
-pub(super) struct Session {
-    pub(super) channel: NdjsonChannel,
-    native_session: String,
-    pub(super) custom_models: Vec<String>,
-    pub(super) reported_models: Vec<ReportedModel>,
-    pub(super) baseline_model: Option<(String, String)>,
-    pub(super) baseline_thinking: Option<String>,
-    pub(super) applied_model: Option<String>,
-    pub(super) applied_thinking: Option<String>,
-    events: mpsc::Sender<ProviderEvent>,
-    turn: Option<Turn>,
-}
-
+/// Active Pi RPC session loop implementation.
 impl Session {
     /// Runs the bidirectional command and RPC event loop until `Shutdown` or EOF.
     async fn run(&mut self, mut input: mpsc::Receiver<ProviderCommand>) -> Result<(), String> {
@@ -459,11 +446,6 @@ impl Session {
             self.emit(turn.finish(outcome, failure)).await?;
         }
         Ok(())
-    }
-
-    /// Forwards one `ProviderEvent` to the runtime channel.
-    pub(super) async fn emit(&self, event: ProviderEvent) -> Result<(), String> {
-        session::emit(&self.events, "Pi", event).await
     }
 }
 
