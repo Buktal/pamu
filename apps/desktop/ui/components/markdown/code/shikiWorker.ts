@@ -5,12 +5,14 @@
 import { createHighlighterCore, type HighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import {
-  bundledLanguages,
   type CuratedLanguageId,
   type CuratedThemeName,
   isCuratedLanguageId,
+} from "@/components/code-view/shikiCatalog";
+import {
+  bundledLanguages,
   SHIKI_THEME_LOADERS,
-} from "@/components/code-view";
+} from "@/components/code-view/shikiSubset";
 
 export interface ShikiWorkerRequest {
   id: number;

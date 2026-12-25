@@ -297,4 +297,32 @@ describe("Composer Extensions compact button & popover", () => {
       "extensions-rules-skills",
     );
   });
+
+  test("uses flat WORKSPACE_EXTENSIONS_QUERY_PREFIX when matching React Query cache keys", async () => {
+    const { QueryClient } = await import("@tanstack/react-query");
+    const {
+      EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+      WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+      workspaceExtensionsQueryKey,
+    } = await import("@/state");
+    const client = new QueryClient();
+    const key = workspaceExtensionsQueryKey("ws-1", null, "claude");
+    client.setQueryData(key, BASE_SNAPSHOT);
+    client.setQueryData(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY, []);
+
+    await client.invalidateQueries({
+      queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+    });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(
+      client.getQueryState(EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY)?.isInvalidated,
+    ).toBe(false);
+
+    // Double-nested key (regression check) fails to match flat prefix.
+    client.setQueryData(key, BASE_SNAPSHOT);
+    await client.invalidateQueries({
+      queryKey: [WORKSPACE_EXTENSIONS_QUERY_PREFIX],
+    });
+    expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+  });
 });

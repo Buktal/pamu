@@ -317,9 +317,7 @@ function WorktreeRowIconButton({
       >
         {icon}
       </TooltipTrigger>
-      <AppTooltipContent side="bottom">
-        <span className="text-xs">{label}</span>
-      </AppTooltipContent>
+      <AppTooltipContent side="bottom">{label}</AppTooltipContent>
     </Tooltip>
   );
 }
@@ -377,9 +375,7 @@ function WorktreeRowActions({
             <span>{t("worktreeManage.newThreadInWorktree")}</span>
           </TooltipTrigger>
           <AppTooltipContent side="bottom">
-            <span className="text-xs">
-              {t("worktreeManage.newThreadInWorktreeTooltip")}
-            </span>
+            {t("worktreeManage.newThreadInWorktreeTooltip")}
           </AppTooltipContent>
         </Tooltip>
       )}

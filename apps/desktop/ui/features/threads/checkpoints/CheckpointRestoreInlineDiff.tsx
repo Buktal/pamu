@@ -39,7 +39,7 @@ function InlineDiffModeToolbar({
         onValueChange={onModeChange}
         size="xs"
         testId="checkpoint-restore-inline-diff-mode"
-        ariaLabel={t("checkpoints.restoreDiffModeImpact")}
+        ariaLabel={t("checkpoints.restoreDiffModeAriaLabel")}
         options={[
           {
             value: "restore_preview",

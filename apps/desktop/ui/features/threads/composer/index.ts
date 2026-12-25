@@ -29,6 +29,7 @@ export {
   type ComposerTrayAttachments,
 } from "./ComposerTray";
 export {
+  CONTEXT_COMPACTION_REMINDER_THRESHOLD,
   type ComposerCompactionState,
   ContextCompactionReminderBanner,
   ContextUsageButton,

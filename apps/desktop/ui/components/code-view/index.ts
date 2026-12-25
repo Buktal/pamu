@@ -1,20 +1,7 @@
 /**
- * Public entry point for the unified `@pierre/diffs` `<CodeView>` component, worker pool provider,
- * and shared curated Shiki language/theme catalogs.
+ * Public entry point for the unified `@pierre/diffs` `<CodeView>` component and worker pool provider.
+ * Shiki catalog and grammar loaders stay imported via their direct submodules so `shikiWorker.ts`
+ * never pulls React or `@pierre/diffs` into its worker chunk.
  */
 export { CodeView } from "./CodeView";
 export { DiffWorkerPoolProvider } from "./DiffWorkerPoolProvider";
-export {
-  CURATED_SHIKI_LANGUAGE_IDS,
-  CURATED_SHIKI_LANGUAGES,
-  type CuratedLanguageId,
-  type CuratedThemeName,
-  isCuratedLanguageId,
-  SHARED_CODE_THEMES,
-  SHIKI_LANGUAGE_ALIASES,
-} from "./shikiCatalog";
-export {
-  bundledLanguages,
-  bundledThemes,
-  SHIKI_THEME_LOADERS,
-} from "./shikiSubset";

@@ -2,7 +2,7 @@
  * App-shell runtime controller coordinating startup hydration, host event subscriptions
  * (auto-updater, exit lifecycle, native menu, OS theme sync), turn-metadata query invalidation,
  * unified modal-predicate registration, and global shell shortcut bindings.
- * Keeps `App.tsx` strictly focused on layout composition and view mounting.
+ * Keeps `DesktopShell.tsx` strictly focused on layout composition and view mounting.
  */
 
 import type { Thread } from "@pamu/contracts";

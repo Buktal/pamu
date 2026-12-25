@@ -310,7 +310,7 @@ export function ToolCallRow({
               </TooltipTrigger>
               <AppTooltipContent
                 side="top"
-                className="max-w-sm border border-border bg-popover text-xs whitespace-pre-wrap break-words text-popover-foreground"
+                className="max-w-sm whitespace-pre-wrap break-words"
               >
                 {errorPreview.slice(0, 320)}
               </AppTooltipContent>

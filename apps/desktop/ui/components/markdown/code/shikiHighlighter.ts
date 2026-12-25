@@ -13,7 +13,7 @@ import {
   isCuratedLanguageId,
   SHARED_CODE_THEMES,
   SHIKI_LANGUAGE_ALIASES,
-} from "@/components/code-view";
+} from "@/components/code-view/shikiCatalog";
 import type { ShikiWorkerRequest, ShikiWorkerResponse } from "./shikiWorker";
 
 export type CodeThemeMode = "light" | "dark";
@@ -201,7 +201,7 @@ function getFallbackHighlighter(): Promise<HighlighterCore> {
     fallbackHighlighterPromise = Promise.all([
       import("shiki/core"),
       import("shiki/engine/javascript"),
-      import("@/components/code-view"),
+      import("@/components/code-view/shikiSubset"),
     ])
       .then(
         ([
@@ -233,7 +233,9 @@ async function ensureFallbackLanguage(
   epoch: number,
 ): Promise<boolean> {
   if (fallbackLoadedLanguages.has(language)) return true;
-  const { bundledLanguages } = await import("@/components/code-view");
+  const { bundledLanguages } = await import(
+    "@/components/code-view/shikiSubset"
+  );
   if (epoch !== cacheEpoch) return false;
   const loader = bundledLanguages[language];
 

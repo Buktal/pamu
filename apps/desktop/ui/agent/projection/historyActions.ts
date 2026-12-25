@@ -16,7 +16,7 @@ import {
   prependHistoryPage,
   pruneTurnItemDetailsForSnapshot,
   type ThreadProjection,
-} from "./reducer";
+} from "./historyMerge";
 
 export interface ProjectionEntryFields {
   snapshot?: ThreadSnapshot | null;

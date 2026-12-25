@@ -32,7 +32,11 @@ import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useWorkspaceExtensions } from "@/features/extensions/useWorkspaceExtensions";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { useNavigationStore, WORKSPACE_EXTENSIONS_QUERY_PREFIX } from "@/state";
+import {
+  EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+  useNavigationStore,
+  WORKSPACE_EXTENSIONS_QUERY_PREFIX,
+} from "@/state";
 import { useExtensionUnreadStore } from "./extensionUnreadStore";
 import {
   computeComposerExtensionIndicator,
@@ -311,11 +315,16 @@ export function ComposerExtensionsButton({
     (state) => state.openExtensionsSettings,
   );
 
-  const syncExtensionsCache = async () => {
+  const syncExtensionsCache = async (invalidateUserConfigs = false) => {
     await refresh();
     await queryClient.invalidateQueries({
-      queryKey: [WORKSPACE_EXTENSIONS_QUERY_PREFIX],
+      queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
     });
+    if (invalidateUserConfigs) {
+      await queryClient.invalidateQueries({
+        queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
+      });
+    }
   };
 
   const indicator = computeComposerExtensionIndicator(
@@ -339,7 +348,8 @@ export function ComposerExtensionsButton({
 
   const handleToggleServer = (server: McpServerState, nextEnabled: boolean) =>
     runBusyMutation(async () => {
-      if (server.source === "user_pamu") {
+      const isUserServer = server.source === "user_pamu";
+      if (isUserServer) {
         await updateExternalMcpServer({ id: server.id, enabled: nextEnabled });
       } else if (server.source === "workspace_declaration" && workspaceId) {
         const itemKey = server.id.startsWith("workspace:")
@@ -352,7 +362,7 @@ export function ComposerExtensionsButton({
           enabled: nextEnabled,
         });
       }
-      await syncExtensionsCache();
+      await syncExtensionsCache(isUserServer);
     });
 
   const handleRevokeAll = async () => {

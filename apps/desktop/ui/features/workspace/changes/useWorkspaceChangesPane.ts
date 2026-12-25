@@ -130,11 +130,8 @@ function useChangesGitActions(
 ) {
   const { t } = useTranslation();
 
-  const handleSourceChange = useCallback((nextValues: string[]) => {
-    const next = nextValues[0];
-    if (next === "unstaged" || next === "staged") {
-      void workspaceGitStore.getState().setActiveSource(next);
-    }
+  const handleSourceChange = useCallback((next: GitDiffScope) => {
+    void workspaceGitStore.getState().setActiveSource(next);
   }, []);
 
   const handleSelectEntry = useCallback(

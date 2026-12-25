@@ -19,20 +19,6 @@ import {
   reconcileIncomingSnapshot,
 } from "./historyMerge";
 
-export {
-  appendHistoryPage,
-  applyAnchoredHistoryPage,
-  isTurnStatusActive,
-  isTurnStatusTerminal,
-  MAX_CACHED_ITEM_DETAILS_PER_THREAD,
-  MAX_CACHED_THREAD_PROJECTIONS,
-  prependHistoryPage,
-  pruneTurnItemDetailsForSnapshot,
-  reconcileIncomingSnapshot,
-  type ThreadProjection,
-  type TurnItemDetailEntry,
-  turnItemDetailKey,
-} from "./historyMerge";
 export { AUTO_THREAD_TITLE_MAX_CHARS };
 
 export interface ApplyStreamOptions {

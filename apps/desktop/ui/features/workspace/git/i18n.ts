@@ -7,6 +7,7 @@ import { defineLocaleBundle } from "@/i18n/bundle";
 export const gitLocale = defineLocaleBundle({
   "zh-CN": {
     git: {
+      sourceScopeAriaLabel: "变更范围",
       sourceUnstaged: "未暂存",
       sourceStaged: "已暂存",
       sectionConflicted: "冲突",
@@ -72,6 +73,7 @@ export const gitLocale = defineLocaleBundle({
       diffSelectFileDescription:
         "从变更列表中选择任一文件，即可在此对比修改细节并按文件暂存。",
       diffViewerAriaLabel: "文件 {{path}} 的 Git 差异对比",
+      diffStyleAriaLabel: "差异布局",
       diffStyleUnified: "统一",
       diffStyleSplit: "分栏",
       closeDiff: "关闭差异视图",
@@ -293,6 +295,7 @@ export const gitLocale = defineLocaleBundle({
   },
   "en-US": {
     git: {
+      sourceScopeAriaLabel: "Change scope",
       sourceUnstaged: "Unstaged",
       sourceStaged: "Staged",
       sectionConflicted: "Conflicted",
@@ -359,6 +362,7 @@ export const gitLocale = defineLocaleBundle({
       diffSelectFileDescription:
         "Choose any file from the change list to review its diff and stage or unstage it.",
       diffViewerAriaLabel: "Git diff for {{path}}",
+      diffStyleAriaLabel: "Diff layout",
       diffStyleUnified: "Unified",
       diffStyleSplit: "Split",
       closeDiff: "Close diff viewer",

@@ -1,6 +1,6 @@
 /**
  * Single authoritative registry of TanStack React Query cache keys and shared read-only
- * workspace/thread collection hooks across the desktop renderer.
+ * workspace/thread/extension collection hooks across the desktop renderer.
  */
 import type {
   ArchivedThreadSort,
@@ -15,6 +15,8 @@ import {
   listThreads,
   listWorkspaces,
 } from "@/agent/client";
+import { getWorkspaceExtensions } from "@/agent/extensions";
+import { useSafeQueryClient } from "@/lib/queryClient";
 
 export const WORKSPACES_QUERY_KEY = ["workspaces"] as const;
 export const THREADS_QUERY_KEY = ["threads"] as const;
@@ -119,6 +121,43 @@ export function workspaceExtensionsQueryKey(
     worktreePath ?? "",
     providerInstanceId ?? "",
   ] as const;
+}
+
+// Loads a passive workspace extensions snapshot via the shared React Query cache key and staleness policy.
+export function useWorkspaceExtensionsQuery(params: {
+  workspaceId: string | null;
+  worktreePath?: string | null;
+  providerInstanceId?: string | null;
+  enabled?: boolean;
+}) {
+  const {
+    workspaceId,
+    worktreePath = null,
+    providerInstanceId = null,
+    enabled = true,
+  } = params;
+  const queryClient = useSafeQueryClient();
+  const queryKey = workspaceExtensionsQueryKey(
+    workspaceId,
+    worktreePath,
+    providerInstanceId,
+  );
+  const query = useQuery(
+    {
+      queryKey,
+      enabled,
+      staleTime: 15_000,
+      queryFn: () =>
+        getWorkspaceExtensions({
+          workspaceId,
+          worktreePath,
+          providerInstanceId,
+          forceRefresh: false,
+        }),
+    },
+    queryClient,
+  );
+  return { query, queryClient, queryKey };
 }
 
 // Builds the React Query key for usage dashboard aggregation queries, or the root usage prefix when omitted.

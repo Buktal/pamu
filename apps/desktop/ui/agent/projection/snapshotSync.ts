@@ -17,14 +17,13 @@ import {
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildProjectionEntry } from "./historyActions";
 import {
-  applyStreamMessage,
-  changeAffectsThreadMetadata,
   isTurnStatusTerminal,
   reconcileIncomingSnapshot,
   type ThreadProjection,
   type TurnItemDetailEntry,
   turnItemDetailKey,
-} from "./reducer";
+} from "./historyMerge";
+import { applyStreamMessage, changeAffectsThreadMetadata } from "./reducer";
 import {
   applyStreamDeltaBatch,
   isBatchableDeltaMessage,

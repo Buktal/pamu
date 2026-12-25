@@ -18,10 +18,10 @@ import {
   setThreadExecutionSettings,
 } from "@/agent/client";
 import {
-  applyStreamMessage,
   isTurnStatusActive,
   isTurnStatusTerminal,
-} from "@/agent/projection/reducer";
+} from "@/agent/projection/historyMerge";
+import { applyStreamMessage } from "@/agent/projection/reducer";
 import { FullAccessConfirmDialog } from "@/features/threads/composer/permission/FullAccessConfirmDialog";
 import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
 import {
