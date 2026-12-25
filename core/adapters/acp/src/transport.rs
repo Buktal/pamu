@@ -111,11 +111,18 @@ pub(crate) async fn run(
     } else {
         base_reason
     };
+    drop_temp_guard_blocking(temp_guard).await;
+
+    let _ = events.send(ProviderEvent::Disconnected { reason }).await;
+}
+
+/// Drops an optional subprocess temp-directory guard on Tokio's blocking pool.
+pub(crate) async fn drop_temp_guard_blocking(
+    temp_guard: Option<Arc<dyn std::any::Any + Send + Sync>>,
+) {
     if let Some(guard) = temp_guard {
         let _ = tokio::task::spawn_blocking(move || drop(guard)).await;
     }
-
-    let _ = events.send(ProviderEvent::Disconnected { reason }).await;
 }
 
 /// Bridges `stdin`/`stdout` into the ACP line transport without EOF tracking.

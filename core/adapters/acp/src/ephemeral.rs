@@ -83,9 +83,7 @@ impl<'a> AcpEphemeralClient<'a> {
         if timeout(CHILD_REAP_GRACE, child.wait()).await.is_err() {
             let _ = child.kill_tree().await;
         }
-        if let Some(guard) = temp_guard {
-            let _ = tokio::task::spawn_blocking(move || drop(guard)).await;
-        }
+        transport::drop_temp_guard_blocking(temp_guard).await;
         Ok((outcome, stderr))
     }
 

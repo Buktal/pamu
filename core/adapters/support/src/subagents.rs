@@ -136,8 +136,7 @@ impl<E> SubagentRegistry<E> {
             .expect("inserted subagent entry must exist")
     }
 
-    /// Evicts oldest settled entries while at or above `max_history`, falling back to hard
-    /// oldest-entry eviction while at or above `max_total` so leaked remote subagents stay bounded.
+    /// Evicts oldest settled entries past `max_history`, then oldest entries past `max_total`.
     fn evict_for_insert(&mut self) {
         while self.entries.len() >= self.max_history {
             let settled_victim = self

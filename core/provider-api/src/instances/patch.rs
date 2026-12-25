@@ -14,11 +14,10 @@ use super::{
 };
 use crate::{ProviderLaunchSpec, ResolvedProviderLaunch};
 
-/// Maximum UTF-8 byte length permitted for one non-sensitive environment variable or HTTP header value.
+/// Maximum UTF-8 byte length permitted for one non-sensitive environment variable value.
 pub const MAX_ENV_VAR_VALUE_BYTES: usize = 8192;
 
-/// Validates a slice of persisted `ProviderEnvVarEntry` records against count, identifier,
-/// case-insensitive uniqueness, secret-safety, and value-byte limits.
+/// Validates `ProviderEnvVarEntry` records against count, naming, uniqueness, secret-safety, and byte caps.
 pub fn validate_provider_env_entries(
     entries: &[ProviderEnvVarEntry],
     max_entries: usize,

@@ -835,7 +835,28 @@ mod shared_deep_modules {
         assert!(registry.contains("b-5"));
         assert!(registry.contains("b-6"));
 
-        // At and over `MAX_SUBAGENT_INTERACTIONS`, the oldest interaction link is evicted cleanly.
+        // Verify exact MAX_SUBAGENT_INTERACTIONS (256) retains `first_req` before overflowing at 257.
+        let mut exact_reg: SubagentRegistry<()> = SubagentRegistry::with_limits(2, 4);
+        exact_reg.get_or_insert_with("sub-a".into(), make);
+        let exact_first = Uuid::new_v4();
+        assert!(
+            exact_reg
+                .begin_interaction(turn_id, "sub-a", exact_first)
+                .is_some()
+        );
+        for _ in 1..MAX_SUBAGENT_INTERACTIONS {
+            assert!(
+                exact_reg
+                    .begin_interaction(turn_id, "sub-a", Uuid::new_v4())
+                    .is_some()
+            );
+        }
+        assert!(
+            exact_reg.end_interaction(turn_id, exact_first).is_some(),
+            "exact MAX_SUBAGENT_INTERACTIONS capacity must retain the oldest interaction link"
+        );
+
+        // Overflowing past 256 evicts the oldest interaction link.
         let mut inter_reg: SubagentRegistry<()> = SubagentRegistry::with_limits(2, 4);
         inter_reg.get_or_insert_with("sub-a".into(), make);
         let first_req = Uuid::new_v4();
@@ -845,10 +866,12 @@ mod shared_deep_modules {
                 .is_some()
         );
         for _ in 1..MAX_SUBAGENT_INTERACTIONS {
-            let req = Uuid::new_v4();
-            assert!(inter_reg.begin_interaction(turn_id, "sub-a", req).is_some());
+            assert!(
+                inter_reg
+                    .begin_interaction(turn_id, "sub-a", Uuid::new_v4())
+                    .is_some()
+            );
         }
-        // Still at exact limit (256): `first_req` remains present until one more interaction pushes over.
         let last_req = Uuid::new_v4();
         assert!(
             inter_reg

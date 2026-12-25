@@ -1305,7 +1305,7 @@ mod replay_history_budget {
     /// on removal or turn drain so pending ACP responders cannot grow unbounded.
     #[test]
     fn pending_interaction_map_enforces_hard_cap_and_releases_on_remove() {
-        use crate::session::responder::{MAX_PENDING_ACP_INTERACTIONS, PendingInteractionMap};
+        use crate::session::{MAX_PENDING_ACP_INTERACTIONS, PendingInteractionMap};
         use uuid::Uuid;
 
         let mut map: PendingInteractionMap<usize> = PendingInteractionMap::new();

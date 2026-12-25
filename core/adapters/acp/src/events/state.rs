@@ -74,30 +74,27 @@ pub(crate) struct Turn {
 }
 
 impl Turn {
-    /// Creates fresh per-turn tracking state for a newly submitted prompt.
-    pub(crate) fn new(id: Uuid) -> Self {
+    /// Creates fresh per-turn tracking state with the requested compaction mode.
+    fn with_compaction(id: Uuid, is_compaction: bool) -> Self {
         Self {
             driver: TurnDriver::new(id),
             active_reasoning_id: None,
             reasoning_seq: 0,
-            is_compaction: false,
+            is_compaction,
             compaction_summary: String::new(),
             observed_cumulative_cost_usd: None,
             observed_token_usage: AccumulatedTokenUsage::default(),
         }
     }
 
+    /// Creates fresh per-turn tracking state for a newly submitted prompt.
+    pub(crate) fn new(id: Uuid) -> Self {
+        Self::with_compaction(id, false)
+    }
+
     /// Creates fresh per-turn tracking state for a native `/compact` compaction turn.
     pub(crate) fn new_compaction(id: Uuid) -> Self {
-        Self {
-            driver: TurnDriver::new(id),
-            active_reasoning_id: None,
-            reasoning_seq: 0,
-            is_compaction: true,
-            compaction_summary: String::new(),
-            observed_cumulative_cost_usd: None,
-            observed_token_usage: AccumulatedTokenUsage::default(),
-        }
+        Self::with_compaction(id, true)
     }
 
     /// Emits `TurnStarted` once on the first meaningful event from the agent.
@@ -119,8 +116,8 @@ impl Turn {
 }
 
 /// Splits an ACP `Usage` payload into non-overlapping `(input, output, cache_read, cache_write, reasoning)`.
-/// Per the ACP schema contract, `cachedReadTokens` and `cachedWriteTokens` are subsets of `inputTokens`,
-/// and `thoughtTokens` is a subset of `outputTokens`.
+// Per the ACP schema contract, `cachedReadTokens` and `cachedWriteTokens` are subsets of `inputTokens`,
+// and `thoughtTokens` is a subset of `outputTokens`.
 fn split_non_overlapping_usage(u: &schema::Usage) -> (u64, u64, u64, u64, u64) {
     let cache_read = u.cached_read_tokens.unwrap_or(0);
     let cache_write = u.cached_write_tokens.unwrap_or(0);

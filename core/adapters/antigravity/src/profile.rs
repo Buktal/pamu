@@ -123,10 +123,10 @@ impl RunTempGuard {
             return;
         }
         self.cleaned = true;
-        remove_active_run_temp(&ACTIVE_RUN_TEMPS, &self.path);
         let path = self.path.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = fs::remove_dir_all(path);
+            let _ = fs::remove_dir_all(&path);
+            remove_active_run_temp(&ACTIVE_RUN_TEMPS, &path);
         })
         .await;
     }

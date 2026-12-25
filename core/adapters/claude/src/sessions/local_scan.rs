@@ -490,9 +490,7 @@ fn apply_claude_history_record(
     }
 }
 
-/// Parses one local Claude `.jsonl` transcript (bounded to the trailing 32 MiB / 50k lines,
-/// 64 KiB per assistant response, and ADR 0014 200-turn / 4 MiB read-side budget)
-/// cooperatively checking an optional wall-clock `deadline`.
+/// Parses one local Claude `.jsonl` transcript with 32 MiB/50k-line/4 MiB bounds and an optional cooperative `deadline`.
 pub(crate) fn parse_local_claude_jsonl_history_with_deadline(
     path: &Path,
     native_session: &str,

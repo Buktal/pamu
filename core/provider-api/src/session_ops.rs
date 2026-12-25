@@ -393,8 +393,7 @@ pub fn clamp_imported_turn_to_bytes(
     turn
 }
 
-/// Retains the most recent `max_turns` and at most `max_bytes` UTF-8 bytes of imported turns,
-/// dropping earliest turns first and returning `(kept_chronological, truncated, omitted_turns)`.
+/// Retains the newest `max_turns` within `max_bytes` UTF-8 bytes, returning `(kept, truncated, omitted_turns)`.
 pub fn apply_history_import_budget(
     turns: Vec<ImportedTurnRecord>,
     max_turns: usize,
