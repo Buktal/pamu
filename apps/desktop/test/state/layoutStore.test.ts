@@ -15,6 +15,7 @@ import {
   resolvePlatformShellChrome,
   SIDEBAR_KEYBOARD_STEP,
   useLayoutStore,
+  WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
 
 afterEach(() => {
@@ -115,5 +116,17 @@ describe("layoutStore shell geometry and responsive collapse", () => {
 
     useLayoutStore.getState().applyNarrowViewportCollapse(600);
     expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+  });
+
+  test("aligns resizeHandleSize to 4px and clamps sidebarWidth on viewport shrink", () => {
+    expect(WORKSPACE_LAYOUT_CONSTRAINTS.resizeHandleSize).toBe(4);
+    useLayoutStore.setState({
+      sidebarOpen: true,
+      sidebarWidth: 500,
+      sidePaneOpen: false,
+      sidePaneSize: 44,
+    });
+    useLayoutStore.getState().applyNarrowViewportCollapse(800);
+    expect(useLayoutStore.getState().sidebarWidth).toBe(400);
   });
 });

@@ -103,7 +103,7 @@ export function WindowControls() {
               });
             });
         }}
-        className="text-foreground hover:bg-destructive hover:text-destructive-foreground"
+        className="text-foreground hover:bg-destructive-solid hover:text-destructive-foreground"
       >
         <X className="size-4" />
       </Button>

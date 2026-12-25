@@ -123,7 +123,7 @@ export function SecretField({
           data-testid={clearTestId}
           disabled={disabled}
           onClick={handleClear}
-          className="text-destructive hover:text-destructive"
+          className="text-destructive-surface-foreground hover:text-destructive-surface-foreground"
         >
           {t("provider.secretClear")}
         </Button>

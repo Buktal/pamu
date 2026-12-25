@@ -3,7 +3,6 @@
  * KaTeX math with dollar guards, styled tables and Shiki 4 code blocks, and raw-HTML neutralization.
  */
 import { cjk } from "@streamdown/cjk";
-import { createMathPlugin } from "@streamdown/math";
 import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
 import {
@@ -13,6 +12,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import remarkBreaks from "remark-breaks";
@@ -46,6 +46,9 @@ import {
 } from "./markdownSafety";
 import {
   ensureKatexStylesheetLoaded,
+  ensureMarkdownMathPluginLoaded,
+  getLoadedMarkdownMathPlugin,
+  type MarkdownMathPlugin,
   normalizeMarkdownMath,
 } from "./math/markdownMath";
 import { useStreamingRevealRehypePlugins } from "./useStreamingTextReveal";
@@ -101,15 +104,8 @@ const pamuCjkPlugin = {
   remarkPluginsAfter: pamuCjkRemarkPluginsAfter,
 };
 
-// Enables display ($$...$$) and guarded inline ($...$) KaTeX rendering using semantic error color.
-const pamuMathPlugin = createMathPlugin({
-  singleDollarTextMath: true,
-  errorColor: "var(--muted-foreground)",
-});
-
-const STREAMDOWN_PLUGINS = {
+const STREAMDOWN_PLUGINS_BASE = {
   cjk: pamuCjkPlugin,
-  math: pamuMathPlugin,
 };
 
 const REMARK_PLUGINS: PluginList = [
@@ -240,10 +236,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   p: ({ className: c, node: _node, ...props }) => (
     <p
-      className={cn(
-        "my-3.5 text-base leading-[1.75] tracking-wide text-foreground",
-        c,
-      )}
+      className={cn("my-3.5 text-base leading-[1.75] text-foreground", c)}
       {...props}
     />
   ),
@@ -270,10 +263,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   li: ({ className: c, node: _node, ...props }) => (
     <li
-      className={cn(
-        "pl-1 text-base leading-[1.75] tracking-wide [&>p]:my-0 [&>p]:inline",
-        c,
-      )}
+      className={cn("pl-1 text-base leading-[1.75] [&>p]:my-0 [&>p]:inline", c)}
       {...props}
     />
   ),
@@ -325,10 +315,39 @@ export const MarkdownContent = memo(function MarkdownContent({
     [content],
   );
 
+  const [mathPlugin, setMathPlugin] = useState<MarkdownMathPlugin | null>(() =>
+    hasMath ? getLoadedMarkdownMathPlugin() : null,
+  );
+
   useEffect(() => {
     if (!hasMath) return;
+    let cancelled = false;
     void ensureKatexStylesheetLoaded().catch(() => {});
+    const cached = getLoadedMarkdownMathPlugin();
+    if (cached) {
+      setMathPlugin(cached);
+      return;
+    }
+    void ensureMarkdownMathPluginLoaded()
+      .then((loaded) => {
+        if (!cancelled) setMathPlugin(loaded);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [hasMath]);
+
+  const activeMathPlugin = hasMath
+    ? (mathPlugin ?? getLoadedMarkdownMathPlugin())
+    : null;
+  const streamdownPlugins = useMemo(
+    () =>
+      activeMathPlugin
+        ? { cjk: pamuCjkPlugin, math: activeMathPlugin }
+        : STREAMDOWN_PLUGINS_BASE,
+    [activeMathPlugin],
+  );
   const renderContext = useMemo<MarkdownRenderContextValue>(
     () => ({ streaming, themeMode }),
     [streaming, themeMode],
@@ -359,7 +378,7 @@ export const MarkdownContent = memo(function MarkdownContent({
           ref={containerRef}
           data-markdown-content=""
           className={cn(
-            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] tracking-wide text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
             className,
           )}
         >
@@ -371,7 +390,7 @@ export const MarkdownContent = memo(function MarkdownContent({
             isAnimating={streaming}
             controls={false}
             linkSafety={LINK_SAFETY_CONFIG}
-            plugins={STREAMDOWN_PLUGINS}
+            plugins={streamdownPlugins}
             remarkPlugins={REMARK_PLUGINS}
             rehypePlugins={rehypePlugins}
             remarkRehypeOptions={REMARK_REHYPE_OPTIONS}

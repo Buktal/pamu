@@ -4,6 +4,7 @@
  */
 
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
+import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { Check } from "lucide-react";
 import type * as React from "react";
@@ -15,12 +16,9 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import {
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
-} from "@/components/ui/input-group";
+import { InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
+import { Button, type ButtonProps } from "./Button";
 
 // Renders a FieldGroup with consistent vertical spacing for forms and settings sections.
 export function FormFieldGroup({
@@ -64,14 +62,14 @@ export function FormFieldDescription({
   );
 }
 
-// Renders an accessible FieldError sized with DESIGN.md small error typography.
+// Renders an accessible FieldError sized with DESIGN.md small error typography and AA foreground contrast.
 export function FormFieldError({
   className,
   ...props
 }: React.ComponentProps<typeof FieldError>) {
   return (
     <FieldError
-      className={cn("text-xs text-destructive", className)}
+      className={cn("text-xs text-destructive-surface-foreground", className)}
       {...props}
     />
   );
@@ -110,7 +108,51 @@ export function AppInputGroupInput({
   );
 }
 
-// Renders a compact monospace keycap indicator using DESIGN.md border and surface tokens.
+const inputGroupButtonVariants = cva(
+  "flex items-center gap-2 rounded-md text-sm shadow-none",
+  {
+    variants: {
+      size: {
+        xs: "min-h-6 gap-1 px-1.5 py-0.5 [&>svg:not([class*='size-'])]:size-3.5",
+        sm: "px-2 py-0.5",
+        "icon-xs": "size-6 p-0 has-[>svg]:p-0",
+        "icon-sm": "size-8 p-0 has-[>svg]:p-0",
+      },
+    },
+    defaultVariants: {
+      size: "xs",
+    },
+  },
+);
+
+export type InputGroupButtonProps = Omit<ButtonProps, "size" | "type"> &
+  VariantProps<typeof inputGroupButtonVariants> & {
+    type?: "button" | "submit" | "reset";
+  };
+
+// Renders an InputGroupButton over Pamu's Button primitive with explicit rounded-md corners and fixed geometry.
+export function InputGroupButton({
+  className,
+  type = "button",
+  variant = "ghost",
+  size = "xs",
+  ...props
+}: InputGroupButtonProps) {
+  const buttonSize =
+    size === "icon-xs" ? "icon-sm" : size === "icon-sm" ? "icon-lg" : "sm";
+  return (
+    <Button
+      type={type}
+      data-size={size}
+      variant={variant}
+      size={buttonSize}
+      className={cn(inputGroupButtonVariants({ size }), className)}
+      {...props}
+    />
+  );
+}
+
+// Renders a compact monospace keycap indicator with readable contrast inside both surfaces and same-theme tooltips.
 export function ShortcutKbd({
   className,
   ...props
@@ -118,7 +160,7 @@ export function ShortcutKbd({
   return (
     <Kbd
       className={cn(
-        "border border-border-subtle bg-surface font-mono text-sm text-muted-foreground",
+        "border border-border-subtle bg-surface font-mono text-sm text-muted-foreground in-data-[slot=tooltip-content]:bg-surface in-data-[slot=tooltip-content]:text-tooltip-foreground dark:in-data-[slot=tooltip-content]:bg-surface",
         className,
       )}
       {...props}
@@ -167,4 +209,4 @@ export function AppTextarea({
   );
 }
 
-export { FieldContent, InputGroupAddon, InputGroupButton };
+export { FieldContent, InputGroupAddon };

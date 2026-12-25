@@ -23,7 +23,7 @@ export function SettingsPageContainer({
   return (
     <div
       data-testid={testId}
-      className={cn("mx-auto flex w-full max-w-4xl flex-col gap-8", className)}
+      className={cn("mx-auto flex w-full max-w-4xl flex-col gap-6", className)}
     >
       {children}
     </div>
@@ -56,7 +56,9 @@ export function SettingsPageHeader({
           {title}
         </h1>
         {description && (
-          <p className="m-0 text-base text-muted-foreground">{description}</p>
+          <p className="m-0 text-base text-pretty text-muted-foreground">
+            {description}
+          </p>
         )}
       </div>
       {actions && (
@@ -107,6 +109,16 @@ export interface SettingsRowProps {
   testId?: string;
 }
 
+// Returns true when a non-empty settings search query matches any row keyword term.
+export function matchesSettingsRowSearch(
+  query: string,
+  terms: readonly string[],
+): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return false;
+  return terms.some((term) => term.toLowerCase().includes(normalized));
+}
+
 // Responsive `px-4 py-3` setting row with deterministic 2-column grid alignment on `sm+`.
 export function SettingsRow({
   label,
@@ -140,7 +152,7 @@ export function SettingsRow({
         <div className="min-w-0">
           <div className="text-base font-medium text-foreground">{label}</div>
           {description && (
-            <div className="mt-1 text-base leading-6 text-muted-foreground">
+            <div className="mt-1 text-sm leading-normal text-pretty text-muted-foreground">
               {description}
             </div>
           )}

@@ -62,7 +62,49 @@ export function normalizeCodeFontSize(value: number): number {
   return clamp(Math.round(value), MIN_CODE_FONT_SIZE, MAX_CODE_FONT_SIZE);
 }
 
-// Applies UI and code typography CSS custom properties on <html> without modifying root rem geometry.
+/** Event dispatched on `window` whenever code/terminal font metrics change at runtime. */
+export const TERMINAL_TYPOGRAPHY_EVENT = "pamu:terminal-typography-change";
+
+export interface TerminalTypography {
+  fontSize: number;
+  lineHeight: number;
+}
+
+const terminalTypographyListeners = new Set<
+  (typography: TerminalTypography) => void
+>();
+
+// Notifies registered listeners and dispatches the window event after updating terminal font CSS variables.
+function notifyTerminalTypographyListeners(
+  typography: TerminalTypography,
+): void {
+  for (const listener of terminalTypographyListeners) {
+    listener(typography);
+  }
+  if (
+    typeof window !== "undefined" &&
+    typeof window.dispatchEvent === "function" &&
+    typeof CustomEvent === "function"
+  ) {
+    window.dispatchEvent(
+      new CustomEvent<TerminalTypography>(TERMINAL_TYPOGRAPHY_EVENT, {
+        detail: typography,
+      }),
+    );
+  }
+}
+
+// Subscribes to live code-to-terminal typography updates triggered by `applyTypographyPreferences`.
+export function subscribeTerminalTypography(
+  listener: (typography: TerminalTypography) => void,
+): () => void {
+  terminalTypographyListeners.add(listener);
+  return () => {
+    terminalTypographyListeners.delete(listener);
+  };
+}
+
+// Applies UI, code, and synchronized terminal typography CSS custom properties on <html> without modifying root rem geometry.
 export function applyTypographyPreferences(params: {
   uiFontSize: number;
   codeFontSize: number;
@@ -70,10 +112,17 @@ export function applyTypographyPreferences(params: {
   if (typeof document === "undefined") return;
   const uiPx = normalizeUiFontSize(params.uiFontSize);
   const codePx = normalizeCodeFontSize(params.codeFontSize);
+  const codeLineHeight = codePx + 7;
   const rootStyle = document.documentElement.style;
   rootStyle.setProperty("--ui-font-size", `${uiPx}px`);
   rootStyle.setProperty("--code-font-size", `${codePx}px`);
-  rootStyle.setProperty("--code-line-height", `${codePx + 7}px`);
+  rootStyle.setProperty("--code-line-height", `${codeLineHeight}px`);
+  rootStyle.setProperty("--terminal-font-size", `${codePx}px`);
+  rootStyle.setProperty("--terminal-line-height", `${codeLineHeight}px`);
+  notifyTerminalTypographyListeners({
+    fontSize: codePx,
+    lineHeight: codeLineHeight,
+  });
 }
 
 // Subscribes to OS color-scheme changes while the user has "system" selected.

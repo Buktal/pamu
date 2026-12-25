@@ -9,11 +9,15 @@ import { cn } from "cn";
 import { Laptop, Monitor, Moon, Settings, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { ShortcutKbd } from "@/components/FormField";
 import {
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import type { TranslationKey } from "@/i18n";
+import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
+import { useSettingsStore } from "@/state";
 
 export interface ShellSidebarFooterProps {
   theme: ThemePreference;
@@ -21,6 +25,12 @@ export interface ShellSidebarFooterProps {
   settingsActive: boolean;
   onOpenSettings: () => void;
 }
+
+const THEME_MODE_LABEL_KEY: Record<ThemePreference, TranslationKey> = {
+  system: "settings.themeSystem",
+  light: "settings.themeLight",
+  dark: "settings.themeDark",
+};
 
 // Selects the icon representing the currently active theme preference.
 function ThemeIcon({ theme }: { theme: ThemePreference }) {
@@ -37,19 +47,23 @@ export function ShellSidebarFooter({
   onOpenSettings,
 }: ShellSidebarFooterProps) {
   const { t } = useTranslation();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const settingsShortcut = formatShortcutLabel(
+    getShortcutSpec("open-settings"),
+    platform,
+  );
+  const themeTooltip = `${t("sidebar.quickTheme")} · ${t(THEME_MODE_LABEL_KEY[theme])}`;
 
   return (
     <div
       data-testid="shell-sidebar-footer"
-      className="flex items-center justify-between gap-2 px-4 pt-2 pb-4 pr-3"
+      className="flex items-center justify-between gap-2 pt-2 pr-3 pb-4 pl-2"
     >
-      <div className="flex min-w-0 items-center gap-2.5">
-        <span
+      <div className="flex min-w-0 items-center gap-2 px-2.5">
+        <Laptop
           aria-hidden="true"
-          className="flex size-6 shrink-0 items-center justify-center text-muted-foreground"
-        >
-          <Laptop className="size-4" />
-        </span>
+          className="size-4 shrink-0 text-muted-foreground"
+        />
         <span className="truncate text-base font-medium text-sidebar-foreground">
           {t("sidebar.localLabel")}
         </span>
@@ -73,7 +87,7 @@ export function ShellSidebarFooter({
             <ThemeIcon theme={theme} />
           </TooltipTrigger>
           <AppTooltipContent side="top">
-            <span className="text-sm">{t("sidebar.quickTheme")}</span>
+            <span className="text-sm">{themeTooltip}</span>
           </AppTooltipContent>
         </Tooltip>
 
@@ -88,12 +102,13 @@ export function ShellSidebarFooter({
                 aria-label={t("sidebar.settings")}
                 aria-current={settingsActive ? "page" : undefined}
                 data-active={settingsActive ? "true" : undefined}
-                disabled={settingsActive}
-                onClick={onOpenSettings}
+                onClick={() => {
+                  if (!settingsActive) onOpenSettings();
+                }}
                 className={cn(
                   "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                   settingsActive &&
-                    "bg-selected text-foreground disabled:opacity-100",
+                    "bg-selected text-foreground hover:bg-selected",
                 )}
               />
             }
@@ -101,7 +116,10 @@ export function ShellSidebarFooter({
             <Settings />
           </TooltipTrigger>
           <AppTooltipContent side="top">
-            <span className="text-sm">{t("sidebar.settings")}</span>
+            <span className="flex items-center gap-2 text-sm">
+              <span>{t("sidebar.settings")}</span>
+              <ShortcutKbd className="text-xs">{settingsShortcut}</ShortcutKbd>
+            </span>
           </AppTooltipContent>
         </Tooltip>
       </div>

@@ -9,8 +9,8 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
 import { appToast } from "@/state";
 
@@ -135,7 +135,7 @@ export function BatchThreadDeleteDialog({
           >
             {deleting ? (
               <>
-                <Spinner className="size-3.5" />
+                <AppSpinner className="size-3.5" />
                 <span>{t("deleteThreadDialog.deleting")}</span>
               </>
             ) : (
@@ -149,18 +149,20 @@ export function BatchThreadDeleteDialog({
     >
       {target && (
         <div className="flex flex-col gap-3 py-1">
-          <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5">
+          <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2.5">
             <span className="text-sm font-medium text-card-foreground">
               {target.title}
             </span>
 
             {loadingPreview ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner className="size-3.5" />
+                <AppSpinner className="size-3.5" />
                 <span>{t("deleteThreadDialog.loading")}</span>
               </div>
             ) : previewError ? (
-              <p className="text-sm text-destructive">{previewError}</p>
+              <p className="text-sm text-destructive-surface-foreground">
+                {previewError}
+              </p>
             ) : preview ? (
               <div className="flex flex-col gap-0.5 text-sm text-muted-foreground">
                 <span>

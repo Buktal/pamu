@@ -3,6 +3,11 @@
  * and localized IPC command failure formatting.
  */
 export {
+  localizeBackendNotice,
+  localizeCliBrokenReason,
+  localizeElicitationOption,
+} from "./backendCopy";
+export {
   extractErrorMessage,
   formatCommandFailureParts,
   resolveCommandFailureMessage,

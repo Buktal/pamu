@@ -12,7 +12,7 @@ function TaskRow({ row }: { row: WorkRow }) {
   return (
     <div
       data-testid={row.testId}
-      className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-card px-3 py-2"
+      className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface px-3 py-2"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
         <span
@@ -47,7 +47,7 @@ export function TaskWorkSummary({ summary }: { summary: RuntimeExitSummary }) {
   return (
     <div
       data-testid="task-work-summary"
-      className="flex max-h-64 flex-col gap-3 overflow-y-auto py-1"
+      className="flex max-h-64 flex-col gap-3 overflow-y-auto py-1 [scrollbar-gutter:stable]"
     >
       {sections.map((section, index) => {
         const Icon = section.icon;
@@ -63,7 +63,9 @@ export function TaskWorkSummary({ summary }: { summary: RuntimeExitSummary }) {
                   <Icon
                     className={cn(
                       "size-3.5",
-                      section.tone === "info" ? "text-info" : "text-warning",
+                      section.tone === "info"
+                        ? "text-info-surface-foreground"
+                        : "text-warning-surface-foreground",
                     )}
                   />
                 )}

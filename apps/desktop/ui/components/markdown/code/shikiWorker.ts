@@ -1,28 +1,33 @@
 /**
- * Dedicated lightweight Web Worker running `shiki/core` with the pure-JS regex engine
- * and Pamu's curated language/theme subset so Markdown syntax highlighting never blocks the UI thread.
+ * Dedicated lightweight Web Worker running `shiki/core` with the pure-JS regex engine.
+ * Grammar and theme JSON registrations are loaded lazily on the main thread from the shared
+ * curated subset chunk and structured-cloned on first use so the worker never emits duplicate chunks.
  */
-import { createHighlighterCore, type HighlighterCore } from "shiki/core";
+import {
+  createHighlighterCore,
+  type HighlighterCore,
+  type LanguageInput,
+  type ThemeInput,
+} from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
-import {
-  type CuratedLanguageId,
-  type CuratedThemeName,
-  isCuratedLanguageId,
+import type {
+  CuratedLanguageId,
+  CuratedThemeName,
 } from "@/components/code-view/shikiCatalog";
-import {
-  bundledLanguages,
-  SHIKI_THEME_LOADERS,
-} from "@/components/code-view/shikiSubset";
 
 export interface ShikiWorkerRequest {
   id: number;
   code: string;
   language: CuratedLanguageId;
   theme: CuratedThemeName;
+  themes?: ThemeInput[];
+  languageRegistration?: LanguageInput;
 }
 
 export interface ShikiWorkerResponse {
   id: number;
+  themesReady?: boolean;
+  languageReady?: boolean;
   lines: Array<{
     lineNumber: number;
     tokens: Array<{
@@ -38,14 +43,16 @@ let highlighterPromise: Promise<HighlighterCore> | null = null;
 const loadedLanguages = new Set<string>();
 const pendingLanguages = new Map<string, Promise<boolean>>();
 
-// Lazily initializes one Shiki core instance inside this worker with Pamu's dual light/dark themes.
-function getWorkerHighlighter(): Promise<HighlighterCore> {
+// Lazily initializes one Shiki core instance inside this worker from caller-supplied theme JSON.
+function getWorkerHighlighter(
+  themes?: ThemeInput[],
+): Promise<HighlighterCore> | null {
   if (!highlighterPromise) {
+    if (!themes || themes.length === 0) {
+      return null;
+    }
     highlighterPromise = createHighlighterCore({
-      themes: [
-        SHIKI_THEME_LOADERS["github-light"](),
-        SHIKI_THEME_LOADERS["github-dark"](),
-      ],
+      themes,
       langs: [],
       engine: createJavaScriptRegexEngine(),
     }).catch((error) => {
@@ -56,20 +63,20 @@ function getWorkerHighlighter(): Promise<HighlighterCore> {
   return highlighterPromise;
 }
 
-// Loads a single curated grammar on demand inside the worker, returning false when unsupported.
+// Loads a single caller-supplied curated grammar registration once inside the worker.
 async function ensureWorkerLanguage(
   highlighter: HighlighterCore,
   language: string,
+  languageRegistration?: LanguageInput,
 ): Promise<boolean> {
   if (loadedLanguages.has(language)) return true;
-  if (!isCuratedLanguageId(language)) return false;
-  const loader = bundledLanguages[language];
 
   const inflight = pendingLanguages.get(language);
   if (inflight) return inflight;
+  if (!languageRegistration) return false;
 
   const task = highlighter
-    .loadLanguage(loader())
+    .loadLanguage(languageRegistration)
     .then(() => {
       loadedLanguages.add(language);
       pendingLanguages.delete(language);
@@ -86,12 +93,32 @@ async function ensureWorkerLanguage(
 self.addEventListener(
   "message",
   async (event: MessageEvent<ShikiWorkerRequest>) => {
-    const { id, code, language, theme } = event.data;
+    const { id, code, language, theme, themes, languageRegistration } =
+      event.data;
     try {
-      const highlighter = await getWorkerHighlighter();
-      const ready = await ensureWorkerLanguage(highlighter, language);
+      const pendingHighlighter = getWorkerHighlighter(themes);
+      if (!pendingHighlighter) {
+        self.postMessage({
+          id,
+          themesReady: false,
+          languageReady: false,
+          lines: null,
+        } satisfies ShikiWorkerResponse);
+        return;
+      }
+      const highlighter = await pendingHighlighter;
+      const ready = await ensureWorkerLanguage(
+        highlighter,
+        language,
+        languageRegistration,
+      );
       if (!ready) {
-        self.postMessage({ id, lines: null } satisfies ShikiWorkerResponse);
+        self.postMessage({
+          id,
+          themesReady: true,
+          languageReady: false,
+          lines: null,
+        } satisfies ShikiWorkerResponse);
         return;
       }
       const tokensResult = highlighter.codeToTokens(code, {
@@ -107,9 +134,19 @@ self.addEventListener(
           fontStyle: token.fontStyle,
         })),
       }));
-      self.postMessage({ id, lines } satisfies ShikiWorkerResponse);
+      self.postMessage({
+        id,
+        themesReady: true,
+        languageReady: true,
+        lines,
+      } satisfies ShikiWorkerResponse);
     } catch {
-      self.postMessage({ id, lines: null } satisfies ShikiWorkerResponse);
+      self.postMessage({
+        id,
+        themesReady: highlighterPromise !== null,
+        languageReady: loadedLanguages.has(language),
+        lines: null,
+      } satisfies ShikiWorkerResponse);
     }
   },
 );

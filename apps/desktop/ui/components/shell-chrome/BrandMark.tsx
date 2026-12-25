@@ -4,6 +4,7 @@
  * reuses the exact same open-ribbon `P` SVG path recolored through semantic theme tokens.
  */
 import { cn } from "cn";
+import { useId } from "react";
 
 // Canonical open-ribbon `P` vector geometry mirrored verbatim from `apps/desktop/public/pamu.svg`.
 const PAMU_RIBBON_PATH =
@@ -28,6 +29,7 @@ export function BrandBadge({ className }: { className?: string }) {
 
 // Large home canvas watermark sharing the exact open-ribbon `P` silhouette from `public/pamu.svg`.
 export function BrandWatermark({ className }: { className?: string }) {
+  const blurFilterId = `pamu-watermark-blur-${useId().replace(/:/g, "")}`;
   return (
     <svg
       aria-hidden="true"
@@ -40,26 +42,16 @@ export function BrandWatermark({ className }: { className?: string }) {
       )}
     >
       <defs>
-        <filter
-          id="pamu-watermark-blur"
-          x="-5%"
-          y="-5%"
-          width="110%"
-          height="110%"
-        >
+        <filter id={blurFilterId} x="-5%" y="-5%" width="110%" height="110%">
           <feGaussianBlur stdDeviation="1.4" />
         </filter>
       </defs>
       <g
-        filter="url(#pamu-watermark-blur)"
+        filter={`url(#${blurFilterId})`}
         className="hidden fill-current opacity-15 dark:block"
       >
         <path d={PAMU_RIBBON_PATH} />
       </g>
-      <path
-        d={PAMU_RIBBON_PATH}
-        className="fill-current opacity-[0.06] dark:opacity-[0.08]"
-      />
       <path
         d={PAMU_RIBBON_PATH}
         stroke="currentColor"

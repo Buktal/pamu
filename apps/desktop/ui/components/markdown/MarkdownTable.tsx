@@ -11,13 +11,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppDialogBody,
   AppDialogContent,
+  AppDialogHeader,
   AppDialogTitle,
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 
@@ -106,6 +108,134 @@ const IDLE_THUMB: ScrollThumbMetrics = {
   thumbOffsetPct: 0,
 };
 
+// Renders an interactive horizontal virtual scrollbar synced with the table scroll container.
+function MarkdownTableScrollbar({
+  scrollRef,
+  thumb,
+}: {
+  scrollRef: React.RefObject<HTMLDivElement | null>;
+  thumb: ScrollThumbMetrics;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startScrollLeft: number;
+  } | null>(null);
+  const [draggingThumb, setDraggingThumb] = useState(false);
+
+  // Scrolls the table horizontally when clicking along the scrollbar track.
+  const handleTrackPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) return;
+      const scrollNode = scrollRef.current;
+      const trackNode = trackRef.current;
+      if (!scrollNode || !trackNode) return;
+      const rect = trackNode.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const maxScroll = Math.max(
+        0,
+        scrollNode.scrollWidth - scrollNode.clientWidth,
+      );
+      const ratio = Math.min(
+        1,
+        Math.max(0, (event.clientX - rect.left) / rect.width),
+      );
+      scrollNode.scrollLeft = ratio * maxScroll;
+    },
+    [scrollRef],
+  );
+
+  // Begins pointer-captured horizontal dragging on the virtual scrollbar thumb.
+  const handleThumbPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const scrollNode = scrollRef.current;
+      if (!scrollNode) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      dragStateRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startScrollLeft: scrollNode.scrollLeft,
+      };
+      setDraggingThumb(true);
+    },
+    [scrollRef],
+  );
+
+  // Maps pointer movement onto horizontal table scroll offset during thumb dragging.
+  const handleThumbPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      const drag = dragStateRef.current;
+      const scrollNode = scrollRef.current;
+      const trackNode = trackRef.current;
+      if (
+        !drag ||
+        drag.pointerId !== event.pointerId ||
+        !scrollNode ||
+        !trackNode
+      ) {
+        return;
+      }
+      const trackWidth = trackNode.getBoundingClientRect().width;
+      const maxScroll = Math.max(
+        0,
+        scrollNode.scrollWidth - scrollNode.clientWidth,
+      );
+      const thumbPx = (thumb.thumbWidthPct / 100) * trackWidth;
+      const usableTrack = Math.max(1, trackWidth - thumbPx);
+      const deltaScroll =
+        ((event.clientX - drag.startX) / usableTrack) * maxScroll;
+      scrollNode.scrollLeft = Math.min(
+        maxScroll,
+        Math.max(0, drag.startScrollLeft + deltaScroll),
+      );
+    },
+    [scrollRef, thumb.thumbWidthPct],
+  );
+
+  // Releases thumb drag state on pointer up or cancellation.
+  const handleThumbPointerEnd = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (dragStateRef.current?.pointerId === event.pointerId) {
+        dragStateRef.current = null;
+        setDraggingThumb(false);
+      }
+    },
+    [],
+  );
+
+  return (
+    <div
+      ref={trackRef}
+      aria-hidden="true"
+      data-table-scrollbar-track=""
+      onPointerDown={handleTrackPointerDown}
+      className={cn(
+        "relative mt-1 h-3.5 w-full cursor-pointer touch-none select-none overflow-hidden rounded-full bg-foreground/8 opacity-60 transition-opacity group-hover/table:opacity-100",
+        draggingThumb && "opacity-100",
+      )}
+    >
+      <div
+        data-table-scrollbar-thumb=""
+        onPointerDown={handleThumbPointerDown}
+        onPointerMove={handleThumbPointerMove}
+        onPointerUp={handleThumbPointerEnd}
+        onPointerCancel={handleThumbPointerEnd}
+        className={cn(
+          "absolute top-0.5 h-2.5 cursor-grab rounded-full bg-foreground/30 transition-colors hover:bg-foreground/45",
+          draggingThumb && "cursor-grabbing bg-foreground/50",
+        )}
+        style={{
+          width: `${thumb.thumbWidthPct}%`,
+          left: `${thumb.thumbOffsetPct}%`,
+        }}
+      />
+    </div>
+  );
+}
+
 // Renders a rounded GFM table container with horizontal scroll shadows, virtual scrollbar, and export actions.
 export function MarkdownTable({
   className,
@@ -185,6 +315,7 @@ export function MarkdownTable({
   const copyLabel = copied
     ? t("markdown.copied")
     : t("markdown.copyTableMarkdown");
+  const csvLabel = t("markdown.downloadCsv");
   const showLeftShadow = edgeShadow === "left" || edgeShadow === "both";
   const showRightShadow = edgeShadow === "right" || edgeShadow === "both";
 
@@ -205,8 +336,8 @@ export function MarkdownTable({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
-                aria-label="CSV"
+                size="icon-sm"
+                aria-label={csvLabel}
                 onClick={handleDownloadCsv}
                 className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               />
@@ -215,7 +346,7 @@ export function MarkdownTable({
             <Download className="size-3.5" />
           </TooltipTrigger>
           <AppTooltipContent side="top">
-            <span className="text-sm">CSV</span>
+            <span className="text-sm">{csvLabel}</span>
           </AppTooltipContent>
         </Tooltip>
         <Tooltip>
@@ -224,7 +355,7 @@ export function MarkdownTable({
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-xs"
+                size="icon-sm"
                 aria-label={t("markdown.expandTable")}
                 onClick={() => setFullscreenOpen(true)}
                 className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
@@ -274,32 +405,21 @@ export function MarkdownTable({
       </div>
 
       {thumb.overflowing && (
-        <div
-          aria-hidden="true"
-          className="relative mt-1 h-3.5 w-full overflow-hidden rounded-full bg-foreground/5 opacity-0 transition-opacity group-hover/table:opacity-100"
-        >
-          <div
-            className="absolute top-0.25 h-3 rounded-full bg-foreground/20 transition-colors hover:bg-foreground/40"
-            style={{
-              width: `${thumb.thumbWidthPct}%`,
-              left: `${thumb.thumbOffsetPct}%`,
-            }}
-          />
-        </div>
+        <MarkdownTableScrollbar scrollRef={scrollRef} thumb={thumb} />
       )}
 
       <Dialog open={fullscreenOpen} onOpenChange={setFullscreenOpen}>
-        <AppDialogContent className="max-h-[85dvh] max-w-[min(92vw,72rem)] overflow-hidden p-4 sm:max-w-[min(92vw,72rem)]">
-          <DialogHeader className="pb-2">
+        <AppDialogContent className="flex max-h-[85dvh] max-w-[min(92vw,72rem)] flex-col gap-0 overflow-hidden p-5 sm:max-w-[min(92vw,72rem)]">
+          <AppDialogHeader className="shrink-0 pb-3">
             <AppDialogTitle className="text-base font-medium">
               {t("markdown.expandTable")}
             </AppDialogTitle>
-          </DialogHeader>
-          <div className="max-h-[72dvh] overflow-auto rounded-xl border border-border">
-            <table className="w-max min-w-full border-separate border-spacing-0 text-base">
+          </AppDialogHeader>
+          <AppDialogBody className="max-h-[72dvh] overflow-auto rounded-xl border border-border">
+            <table className="w-max min-w-full border-separate border-spacing-0 text-base [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-background">
               {children}
             </table>
-          </div>
+          </AppDialogBody>
         </AppDialogContent>
       </Dialog>
     </div>

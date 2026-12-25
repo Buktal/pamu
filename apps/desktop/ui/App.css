@@ -4,7 +4,6 @@
  */
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@xterm/xterm/css/xterm.css";
 @import "./motion.css";
 
 /* Bind Tailwind dark: utilities to the explicit .dark class toggled by host and theme store. */
@@ -35,7 +34,7 @@
 
   --background: #f8f8f8;
   --foreground: #171717;
-  --panel: #ffffff;
+  --panel: #fcfcfc;
   --composer-tray: rgb(13 13 13 / 3%);
   --shadow-composer: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
   --card: #ffffff;
@@ -68,7 +67,7 @@
   --secondary-foreground: #171717;
   --muted: rgb(13 13 13 / 4%);
   --muted-foreground: rgb(23 23 23 / 70%);
-  --subtle-foreground: rgb(23 23 23 / 55%);
+  --subtle-foreground: rgb(23 23 23 / 64%);
   --accent: #ebf4ff;
   --accent-foreground: #0d0d0d;
 
@@ -77,9 +76,9 @@
   --border-subtle: rgb(13 13 13 / 6%);
   --border-hover: rgb(13 13 13 / 15%);
   --input: #ffffff;
-  --input-border: rgb(13 13 13 / 10%);
-  --input-border-hover: rgb(13 13 13 / 16%);
-  --input-border-focused: rgb(13 13 13 / 24%);
+  --input-border: rgb(13 13 13 / 18%);
+  --input-border-hover: rgb(13 13 13 / 26%);
+  --input-border-focused: rgb(13 13 13 / 38%);
   --control-border: rgb(13 13 13 / 45%);
   --ring: #2f6bc8;
   --switch-track-off: rgb(13 13 13 / 45%);
@@ -107,20 +106,20 @@
   /* Semantic 6-color chart series & 5-step blue activity heatmap (Light) */
   --chart-1: #0b7fff;
   --chart-2: #1e8a3e;
-  --chart-3: #9e77ed;
+  --chart-3: #7c4dff;
   --chart-4: #e03131;
-  --chart-5: #e07b00;
-  --chart-6: #0aa7a7;
-  --usage-heatmap-0: color-mix(in oklab, #0b7fff 0%, var(--surface));
-  --usage-heatmap-1: color-mix(in oklab, #0b7fff 18%, var(--surface));
-  --usage-heatmap-2: color-mix(in oklab, #0b7fff 36%, var(--surface));
-  --usage-heatmap-3: color-mix(in oklab, #0b7fff 58%, var(--surface));
-  --usage-heatmap-4: color-mix(in oklab, #0066dd 82%, var(--surface));
+  --chart-5: #c46200;
+  --chart-6: #00838f;
+  --usage-heatmap-0: rgb(13 13 13 / 7%);
+  --usage-heatmap-1: color-mix(in oklab, #0b7fff 22%, var(--surface));
+  --usage-heatmap-2: color-mix(in oklab, #0b7fff 42%, var(--surface));
+  --usage-heatmap-3: color-mix(in oklab, #0b7fff 66%, var(--surface));
+  --usage-heatmap-4: color-mix(in oklab, #0066dd 90%, var(--surface));
 
   /* Inline reference token tones (Light) */
   --ref-file: rgb(26 112 184 / 10%);
   --ref-file-hover: rgb(26 112 184 / 16%);
-  --ref-file-foreground: #1a70b8;
+  --ref-file-foreground: #1662a3;
   --ref-skill: rgb(116 83 176 / 10%);
   --ref-skill-hover: rgb(116 83 176 / 16%);
   --ref-skill-foreground: #7453b0;
@@ -129,22 +128,22 @@
   --ref-command-foreground: #566270;
   --ref-subagent: rgb(111 122 47 / 10%);
   --ref-subagent-hover: rgb(111 122 47 / 16%);
-  --ref-subagent-foreground: #6f7a2f;
+  --ref-subagent-foreground: #55601c;
 
   /* Curated semantic provider instance accent presets (Light) */
   --provider-accent-blue: #2563eb;
-  --provider-accent-emerald: #059669;
-  --provider-accent-amber: #d97706;
-  --provider-accent-rose: #e11d48;
+  --provider-accent-emerald: #047857;
+  --provider-accent-amber: #b45309;
+  --provider-accent-rose: #be123c;
   --provider-accent-violet: #7c3aed;
-  --provider-accent-cyan: #0891b2;
-  --provider-accent-orange: #ea580c;
+  --provider-accent-cyan: #0e7490;
+  --provider-accent-orange: #c2410c;
   --provider-accent-slate: #475569;
 
   /* Conversation & developer content tokens */
   --message-user: rgb(13 13 13 / 5%);
   --message-user-foreground: #171717;
-  --find-highlight: #fff4eb;
+  --find-highlight: #fde68a;
   --find-highlight-active: #ffb26b;
   --find-highlight-active-foreground: #171717;
   --diff-added: #daf2e2;
@@ -205,9 +204,9 @@
 
   --background: #161616;
   --foreground: #f5f5f5;
-  --panel: #202020;
+  --panel: #1c1c1c;
   --composer-tray: rgb(255 255 255 / 5%);
-  --shadow-composer: none;
+  --shadow-composer: 0 2px 8px rgb(0 0 0 / 35%);
   --card: #222222;
   --card-foreground: #f5f5f5;
   --popover: #2b2b2b;
@@ -238,7 +237,7 @@
   --secondary-foreground: #f5f5f5;
   --muted: rgb(255 255 255 / 5%);
   --muted-foreground: rgb(212 212 212 / 75%);
-  --subtle-foreground: rgb(212 212 212 / 52%);
+  --subtle-foreground: rgb(212 212 212 / 64%);
   --accent: #001d3d;
   --accent-foreground: #ffffff;
 
@@ -247,12 +246,12 @@
   --border-subtle: rgb(255 255 255 / 6%);
   --border-hover: rgb(255 255 255 / 15%);
   --input: #2b2b2b;
-  --input-border: rgb(255 255 255 / 10%);
-  --input-border-hover: rgb(255 255 255 / 16%);
-  --input-border-focused: rgb(255 255 255 / 24%);
+  --input-border: rgb(255 255 255 / 18%);
+  --input-border-hover: rgb(255 255 255 / 26%);
+  --input-border-focused: rgb(255 255 255 / 38%);
   --control-border: rgb(255 255 255 / 40%);
   --ring: #6a9be8;
-  --switch-track-off: rgb(255 255 255 / 34%);
+  --switch-track-off: rgb(255 255 255 / 40%);
   --switch-track-on: #3a72cf;
   --switch-thumb: #f5f5f5;
 
@@ -281,11 +280,11 @@
   --chart-4: #ff5c5c;
   --chart-5: #ff8a30;
   --chart-6: #42c8c8;
-  --usage-heatmap-0: color-mix(in oklab, #4099ff 0%, var(--surface));
-  --usage-heatmap-1: color-mix(in oklab, #4099ff 24%, var(--surface));
-  --usage-heatmap-2: color-mix(in oklab, #4099ff 42%, var(--surface));
-  --usage-heatmap-3: color-mix(in oklab, #4099ff 62%, var(--surface));
-  --usage-heatmap-4: color-mix(in oklab, #80beff 78%, var(--surface));
+  --usage-heatmap-0: rgb(255 255 255 / 9%);
+  --usage-heatmap-1: color-mix(in oklab, #4099ff 26%, var(--surface));
+  --usage-heatmap-2: color-mix(in oklab, #4099ff 46%, var(--surface));
+  --usage-heatmap-3: color-mix(in oklab, #4099ff 68%, var(--surface));
+  --usage-heatmap-4: color-mix(in oklab, #80beff 88%, var(--surface));
 
   /* Inline reference token tones (Dark) */
   --ref-file: rgb(112 174 224 / 16%);
@@ -333,7 +332,7 @@
   --terminal-search-match-border: #ca8a04;
   --terminal-search-active-bg: #9a3412;
   --terminal-search-active-border: #f59e0b;
-  --terminal-ansi-black: #525252;
+  --terminal-ansi-black: #737373;
   --terminal-ansi-red: #ff5c5c;
   --terminal-ansi-green: #46bf72;
   --terminal-ansi-yellow: #ff8a30;
@@ -346,7 +345,7 @@
   --terminal-ansi-bright-green: #87d9a4;
   --terminal-ansi-bright-yellow: #ffb26b;
   --terminal-ansi-bright-blue: #80beff;
-  --terminal-ansi-bright-magenta: #a888f2;
+  --terminal-ansi-bright-magenta: #c4b5fd;
   --terminal-ansi-bright-cyan: #8ee5e5;
   --terminal-ansi-bright-white: #f8f8f8;
   --markdown-inline-code: var(--tag);
@@ -492,14 +491,14 @@
     "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco,
     Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei UI",
     "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace;
-  --font-serif: "Source Serif 4 Variable", Georgia, serif;
+  --font-serif: Georgia, serif;
 }
 
 @theme static {
-  --text-xs: calc(var(--ui-font-size) - 4px);
-  --text-xs--line-height: calc(var(--ui-font-size) + 1px);
-  --text-sm: calc(var(--ui-font-size) - 2px);
-  --text-sm--line-height: calc(var(--ui-font-size) + 4px);
+  --text-xs: max(11px, calc(var(--ui-font-size) - 4px));
+  --text-xs--line-height: max(16px, calc(var(--ui-font-size) + 2px));
+  --text-sm: max(11px, calc(var(--ui-font-size) - 2px));
+  --text-sm--line-height: max(16px, calc(var(--ui-font-size) + 4px));
   --text-base: var(--ui-font-size);
   --text-base--line-height: calc(var(--ui-font-size) + 7px);
   --text-lg: calc(var(--ui-font-size) + 2px);
@@ -587,7 +586,7 @@ body {
   --diffs-font-size: var(--code-font-size);
   --diffs-line-height: var(--code-line-height);
   --code-header-font-size: calc(var(--ui-font-size) - 2px);
-  --code-separator-font-size: calc(var(--ui-font-size) - 3px);
+  --code-separator-font-size: max(11px, calc(var(--ui-font-size) - 3px));
   --diffs-bg: var(--background);
   --diffs-light-bg: var(--background);
   --diffs-dark-bg: var(--background);
@@ -624,8 +623,8 @@ body {
 }
 
 .dark .pamu-brand-badge {
-  filter: drop-shadow(0 0 0.5px rgb(255 255 255 / 22%))
-    drop-shadow(0 1px 2px rgb(0 0 0 / 35%));
+  filter: drop-shadow(0 0 0.75px rgb(255 255 255 / 38%))
+    drop-shadow(0 1px 2px rgb(0 0 0 / 42%));
 }
 
 /* Home canvas large watermark vertical fade preserving the open-ribbon stem above the greeting. */

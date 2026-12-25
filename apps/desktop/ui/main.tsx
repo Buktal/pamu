@@ -9,9 +9,8 @@ import { isDesktopHost } from "./agent/bridge";
 import { reportUiFailure, watchUiFailures } from "./agent/startup";
 import "./i18n";
 import { appQueryClient } from "./lib/queryClient";
-// Local variable fonts for monospace code and brand wordmark; UI sans uses OS native sans-serif stack.
+// Local variable font for monospace code; UI sans uses OS native sans-serif stack.
 import "@fontsource-variable/jetbrains-mono";
-import "@fontsource-variable/source-serif-4";
 
 const root = document.getElementById("root");
 if (!root) {

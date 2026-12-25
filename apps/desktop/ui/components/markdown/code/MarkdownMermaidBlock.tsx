@@ -4,12 +4,23 @@
  * offers Diagram / Source toggle and copy actions, and falls back cleanly to raw source on errors.
  */
 import { Mutex } from "es-toolkit";
-import { Code2, Workflow } from "lucide-react";
+import { Code2, Maximize2, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import { MarkdownCopyIconButton } from "@/components/markdown/MarkdownCopyIconButton";
 import { trimTrailingSingleNewline } from "@/components/markdown/markdownSafety";
+import {
+  AppDialogBody,
+  AppDialogContent,
+  AppDialogHeader,
+  AppDialogTitle,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { Dialog } from "@/components/ui/dialog";
 import { useCopyFeedback } from "@/lib/clipboard";
 import type { CodeThemeMode } from "./shikiHighlighter";
 
@@ -67,6 +78,7 @@ export function MarkdownMermaidBlock({
   const normalizedCode = trimTrailingSingleNewline(code);
   const [copied, copyCode] = useCopyFeedback();
   const [showSource, setShowSource] = useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [svg, setSvg] = useState<string | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
 
@@ -94,37 +106,70 @@ export function MarkdownMermaidBlock({
   }, [isIncomplete, normalizedCode, showSource, themeMode]);
 
   const showingDiagram = !showSource && !isIncomplete && svg !== null;
+  const toggleLabel = showSource
+    ? t("markdown.viewDiagram")
+    : t("markdown.viewCode");
 
   return (
     <div
       data-testid="markdown-mermaid-block"
-      className="my-3 overflow-hidden rounded-xl border border-border-subtle bg-panel"
+      className="my-4 overflow-hidden rounded-xl border border-border bg-card text-foreground"
     >
-      <div className="flex h-8 items-center justify-between gap-2 border-b border-border-subtle px-3">
-        <span className="font-mono text-xs text-subtle-foreground">
-          mermaid
+      <div className="flex items-center justify-between gap-2 px-3 py-2 text-base text-muted-foreground">
+        <span className="inline-flex min-w-0 items-center gap-1.5 select-none">
+          <WorkspaceFileIcon
+            name="diagram.mmd"
+            kind="file"
+            className="size-4 shrink-0"
+          />
+          <span className="truncate font-mono text-sm lowercase">mermaid</span>
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
+          {showingDiagram && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t("markdown.expandDiagram")}
+                    onClick={() => setFullscreenOpen(true)}
+                    className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                  />
+                }
+              >
+                <Maximize2 className="size-3.5" />
+              </TooltipTrigger>
+              <AppTooltipContent side="top">
+                <span className="text-sm">{t("markdown.expandDiagram")}</span>
+              </AppTooltipContent>
+            </Tooltip>
+          )}
           {!isIncomplete && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={
-                showSource ? t("markdown.viewDiagram") : t("markdown.viewCode")
-              }
-              title={
-                showSource ? t("markdown.viewDiagram") : t("markdown.viewCode")
-              }
-              onClick={() => setShowSource((prev) => !prev)}
-              className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-            >
-              {showSource ? (
-                <Workflow className="size-3.5" />
-              ) : (
-                <Code2 className="size-3.5" />
-              )}
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={toggleLabel}
+                    onClick={() => setShowSource((prev) => !prev)}
+                    className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                  />
+                }
+              >
+                {showSource ? (
+                  <Workflow className="size-3.5" />
+                ) : (
+                  <Code2 className="size-3.5" />
+                )}
+              </TooltipTrigger>
+              <AppTooltipContent side="top">
+                <span className="text-sm">{toggleLabel}</span>
+              </AppTooltipContent>
+            </Tooltip>
           )}
           <MarkdownCopyIconButton
             copied={copied}
@@ -156,6 +201,26 @@ export function MarkdownMermaidBlock({
           </pre>
         </div>
       )}
+
+      <Dialog open={fullscreenOpen} onOpenChange={setFullscreenOpen}>
+        <AppDialogContent className="flex max-h-[85dvh] max-w-[min(92vw,72rem)] flex-col gap-0 overflow-hidden p-5 sm:max-w-[min(92vw,72rem)]">
+          <AppDialogHeader className="shrink-0 pb-3">
+            <AppDialogTitle className="text-base font-medium">
+              {t("markdown.expandDiagram")}
+            </AppDialogTitle>
+          </AppDialogHeader>
+          <AppDialogBody className="rounded-xl border border-border bg-background p-6">
+            {svg && (
+              <div
+                className="overflow-auto [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:min-w-[min(100%,40rem)]"
+                // Mermaid renders sanitized SVG under `securityLevel: "strict"`.
+                // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid strict-mode SVG output is explicitly sandboxed by Mermaid's built-in DOMPurify sanitizer.
+                dangerouslySetInnerHTML={{ __html: svg }}
+              />
+            )}
+          </AppDialogBody>
+        </AppDialogContent>
+      </Dialog>
     </div>
   );
 }

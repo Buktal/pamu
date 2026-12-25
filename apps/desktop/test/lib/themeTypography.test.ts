@@ -22,6 +22,8 @@ import {
   applyTypographyPreferences,
   normalizeCodeFontSize,
   normalizeUiFontSize,
+  subscribeTerminalTypography,
+  type TerminalTypography,
 } from "@/lib/theme";
 import { appToast, useSettingsStore } from "@/state";
 import {
@@ -37,6 +39,8 @@ afterEach(() => {
     document.documentElement.style.removeProperty("--ui-font-size");
     document.documentElement.style.removeProperty("--code-font-size");
     document.documentElement.style.removeProperty("--code-line-height");
+    document.documentElement.style.removeProperty("--terminal-font-size");
+    document.documentElement.style.removeProperty("--terminal-line-height");
     document.documentElement.style.removeProperty("font-size");
   }
 });
@@ -58,9 +62,13 @@ describe("dual-track typography helpers", () => {
     );
   });
 
-  test("writes --ui-font-size, --code-font-size, and --code-line-height without changing root font-size", () => {
+  test("writes UI, code, and synchronized terminal typography variables and notifies subscribers without changing root font-size", () => {
     const previousDocument = globalThis.document;
     const setProps = new Map<string, string>();
+    const received: TerminalTypography[] = [];
+    const unsubscribe = subscribeTerminalTypography((next) => {
+      received.push(next);
+    });
     const fakeDocument = {
       documentElement: {
         style: {
@@ -86,8 +94,16 @@ describe("dual-track typography helpers", () => {
       expect(setProps.get("--ui-font-size")).toBe("16px");
       expect(setProps.get("--code-font-size")).toBe("15px");
       expect(setProps.get("--code-line-height")).toBe("22px");
+      expect(setProps.get("--terminal-font-size")).toBe("15px");
+      expect(setProps.get("--terminal-line-height")).toBe("22px");
       expect(setProps.has("font-size")).toBe(false);
+      expect(received).toEqual([{ fontSize: 15, lineHeight: 22 }]);
+
+      unsubscribe();
+      applyTypographyPreferences({ uiFontSize: 14, codeFontSize: 13 });
+      expect(received).toHaveLength(1);
     } finally {
+      unsubscribe();
       Object.defineProperty(globalThis, "document", {
         value: previousDocument,
         configurable: true,

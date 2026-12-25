@@ -20,17 +20,14 @@ const PANEL_FRAME: IconNode[number] = [
 /** Dedicated desktop window maximize icon inheriting `currentColor` and provider stroke width. */
 export const WindowMaximizeIcon = createLucideIcon("WindowMaximize", [
   [
-    "path",
-    {
-      d: "M17.4444 5H6.55556C5.69645 5 5 5.69645 5 6.55556V17.4444C5 18.3036 5.69645 19 6.55556 19H17.4444C18.3036 19 19 18.3036 19 17.4444V6.55556C19 5.69645 18.3036 5 17.4444 5Z",
-      key: "frame",
-    },
+    "rect",
+    { x: "5", y: "5", width: "14", height: "14", rx: "2", key: "frame" },
   ],
 ]);
 
 /** Dedicated desktop window restore icon inheriting `currentColor` and provider stroke width. */
 export const WindowRestoreIcon = createLucideIcon("WindowRestore", [
-  ["path", { d: "M9 5H13C16.3137 5 19 7.68629 19 11V15", key: "back" }],
+  ["path", { d: "M9 5H17A2 2 0 0 1 19 7V15", key: "back" }],
   [
     "rect",
     { x: "5", y: "9", width: "10", height: "10", rx: "2", key: "front" },

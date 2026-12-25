@@ -152,7 +152,7 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
   {
     id: "open-model-picker",
     labelKey: "settings.shortcutOpenModelPicker",
-    key: "m",
+    key: "/",
     requiresMod: true,
     scope: "composer",
   },
@@ -220,15 +220,51 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
   },
 ];
 
-const TERMINAL_BUBBLED_SHORTCUTS: ReadonlySet<ShortcutId> = new Set(
-  APP_SHORTCUTS.filter((spec) => spec.bubbleFromTerminal).map(
-    (spec) => spec.id,
-  ),
-);
+// Platform-gated terminal bubbling: macOS Cmd avoids TTY Ctrl sequences; Win/Linux keep Ctrl+B/J for TTY apps and drop Ctrl+Q.
+const MACOS_ONLY_TERMINAL_BUBBLED_SHORTCUTS: ReadonlySet<ShortcutId> = new Set([
+  "toggle-sidebar",
+  "toggle-terminal",
+  "quit-app",
+]);
 
-// Returns the set of application shortcuts that bubble out of integrated xterm.js viewports.
-export function getTerminalBubbledShortcuts(): ReadonlySet<ShortcutId> {
-  return TERMINAL_BUBBLED_SHORTCUTS;
+const TERMINAL_BUBBLED_BY_PLATFORM: Record<
+  HostPlatform,
+  ReadonlySet<ShortcutId>
+> = {
+  macos: new Set(
+    APP_SHORTCUTS.filter((spec) => spec.bubbleFromTerminal).map(
+      (spec) => spec.id,
+    ),
+  ),
+  windows: new Set(
+    APP_SHORTCUTS.filter(
+      (spec) =>
+        spec.bubbleFromTerminal &&
+        !MACOS_ONLY_TERMINAL_BUBBLED_SHORTCUTS.has(spec.id),
+    ).map((spec) => spec.id),
+  ),
+  linux: new Set(
+    APP_SHORTCUTS.filter(
+      (spec) =>
+        spec.bubbleFromTerminal &&
+        !MACOS_ONLY_TERMINAL_BUBBLED_SHORTCUTS.has(spec.id),
+    ).map((spec) => spec.id),
+  ),
+};
+
+// Returns whether a shortcut chord bubbles out of integrated xterm.js viewports on the given platform.
+export function shouldBubbleShortcutFromTerminal(
+  id: ShortcutId,
+  platform: HostPlatform,
+): boolean {
+  return TERMINAL_BUBBLED_BY_PLATFORM[platform].has(id);
+}
+
+// Returns the set of application shortcuts that bubble out of integrated xterm.js viewports on `platform`.
+export function getTerminalBubbledShortcuts(
+  platform: HostPlatform = "linux",
+): ReadonlySet<ShortcutId> {
+  return TERMINAL_BUBBLED_BY_PLATFORM[platform];
 }
 
 // Finds a registered shortcut specification by identifier.
@@ -285,6 +321,15 @@ export function formatShortcutKeys(
   return keys;
 }
 
+// Formats a shortcut spec into a single platform-conventional display string (no separator on macOS, `+` elsewhere).
+export function formatShortcutLabel(
+  spec: ShortcutSpec,
+  platform: HostPlatform,
+): string {
+  const keys = formatShortcutKeys(spec, platform);
+  return platform === "macos" ? keys.join("") : keys.join("+");
+}
+
 // Matches a keyboard event against the registered application shortcuts.
 export function matchAppShortcut(
   event: KeyboardEvent,
@@ -297,11 +342,20 @@ export function matchAppShortcut(
 
   for (const spec of APP_SHORTCUTS) {
     if (spec.requiresMod !== modPressed) continue;
+    // Windows relies on Alt+F4 instead of Ctrl+Q to close or exit the window.
+    if (spec.id === "quit-app" && platform === "windows") continue;
+    if (event.repeat && spec.id !== "zoom-in" && spec.id !== "zoom-out") {
+      continue;
+    }
     // Allow Shift+`=` (`+`) to match `zoom-in` on layouts where `+` requires Shift.
     if (
       spec.id === "zoom-in" &&
       (normalizedKey === "=" || normalizedKey === "+")
     ) {
+      return spec.id;
+    }
+    // Allow Shift+`/` on non-US keyboard layouts where `/` requires Shift.
+    if (spec.id === "open-model-picker" && normalizedKey === "/") {
       return spec.id;
     }
     if (Boolean(spec.requiresShift) !== event.shiftKey) continue;

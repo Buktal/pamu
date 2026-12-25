@@ -6,7 +6,7 @@
  */
 
 import { LRUCache } from "lru-cache";
-import type { HighlighterCore } from "shiki/core";
+import type { HighlighterCore, LanguageInput, ThemeInput } from "shiki/core";
 import {
   type CuratedLanguageId,
   type CuratedThemeName,
@@ -54,14 +54,68 @@ const fallbackPendingLoads = new Map<string, Promise<boolean>>();
 
 // Shared idle-terminated Web Worker client for browser/Tauri highlighting off the main thread.
 let sharedWorker: Worker | null = null;
+let workerThemesSent = false;
+const workerLoadedLanguages = new Set<string>();
+let cachedThemeRegistrations: Promise<ThemeInput[]> | null = null;
+const cachedLanguageRegistrations = new Map<string, Promise<LanguageInput>>();
 let workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let nextRequestId = 1;
 interface PendingWorkerRequest {
+  language: CuratedLanguageId;
   resolve: (result: HighlightedCodeResult | null) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
 const pendingWorkerRequests = new Map<number, PendingWorkerRequest>();
+
+// Unwraps an ES module default export so plain JSON registrations survive `postMessage` cloning.
+function unwrapModuleDefault<T>(moduleOrValue: T): T {
+  if (
+    moduleOrValue &&
+    typeof moduleOrValue === "object" &&
+    "default" in moduleOrValue
+  ) {
+    return (moduleOrValue as { default: T }).default;
+  }
+  return moduleOrValue;
+}
+
+// Loads dual light/dark theme JSON once on the main thread from the shared curated subset chunk.
+function loadThemeRegistrations(): Promise<ThemeInput[]> {
+  if (!cachedThemeRegistrations) {
+    cachedThemeRegistrations = import("@/components/code-view/shikiSubset")
+      .then(async ({ SHIKI_THEME_LOADERS }) => {
+        const [light, dark] = await Promise.all([
+          SHIKI_THEME_LOADERS["github-light"](),
+          SHIKI_THEME_LOADERS["github-dark"](),
+        ]);
+        return [unwrapModuleDefault(light), unwrapModuleDefault(dark)];
+      })
+      .catch((error) => {
+        cachedThemeRegistrations = null;
+        throw error;
+      });
+  }
+  return cachedThemeRegistrations;
+}
+
+// Loads one curated grammar JSON once on the main thread so worker highlighting shares `@pierre/diffs` chunks.
+function loadLanguageRegistration(
+  language: CuratedLanguageId,
+): Promise<LanguageInput> {
+  const cached = cachedLanguageRegistrations.get(language);
+  if (cached) return cached;
+  const task = import("@/components/code-view/shikiSubset")
+    .then(async ({ bundledLanguages }) =>
+      unwrapModuleDefault(await bundledLanguages[language]()),
+    )
+    .catch((error) => {
+      cachedLanguageRegistrations.delete(language);
+      throw error;
+    });
+  cachedLanguageRegistrations.set(language, task);
+  return task;
+}
 
 // Clears the idle timer, terminates any live worker, and cancels pending highlight promises.
 function terminateSharedWorker(): void {
@@ -73,6 +127,8 @@ function terminateSharedWorker(): void {
     sharedWorker.terminate();
     sharedWorker = null;
   }
+  workerThemesSent = false;
+  workerLoadedLanguages.clear();
   for (const entry of pendingWorkerRequests.values()) {
     clearTimeout(entry.timer);
     entry.resolve(null);
@@ -123,6 +179,8 @@ function scheduleWorkerIdleTeardown(): void {
     if (pendingWorkerRequests.size > 0 || !sharedWorker) return;
     sharedWorker.terminate();
     sharedWorker = null;
+    workerThemesSent = false;
+    workerLoadedLanguages.clear();
   }, WORKER_IDLE_TTL_MS);
 }
 
@@ -147,11 +205,21 @@ function getSharedWorker(): Worker | null {
     sharedWorker.addEventListener(
       "message",
       (event: MessageEvent<ShikiWorkerResponse>) => {
-        const { id, lines } = event.data;
+        const { id, lines, themesReady, languageReady } = event.data;
         const entry = pendingWorkerRequests.get(id);
         if (!entry) return;
         clearTimeout(entry.timer);
         pendingWorkerRequests.delete(id);
+        if (themesReady === false) {
+          workerThemesSent = false;
+        } else if (themesReady === true) {
+          workerThemesSent = true;
+        }
+        if (languageReady === false) {
+          workerLoadedLanguages.delete(entry.language);
+        } else if (languageReady === true) {
+          workerLoadedLanguages.add(entry.language);
+        }
         entry.resolve(lines ? { lines } : null);
         scheduleWorkerIdleTeardown();
       },
@@ -167,12 +235,28 @@ function getSharedWorker(): Worker | null {
 }
 
 // Runs syntax highlighting inside the shared Web Worker with timeout and postMessage error safety.
-function highlightInWorker(
+async function highlightInWorker(
   worker: Worker,
   code: string,
   language: CuratedLanguageId,
   theme: CuratedThemeName,
 ): Promise<HighlightedCodeResult | null> {
+  const needsThemes = !workerThemesSent;
+  const needsLanguage = !workerLoadedLanguages.has(language);
+  let themes: ThemeInput[] | undefined;
+  let languageRegistration: LanguageInput | undefined;
+  try {
+    [themes, languageRegistration] = await Promise.all([
+      needsThemes ? loadThemeRegistrations() : Promise.resolve(undefined),
+      needsLanguage
+        ? loadLanguageRegistration(language)
+        : Promise.resolve(undefined),
+    ]);
+  } catch {
+    return null;
+  }
+  if (worker !== sharedWorker) return null;
+
   const id = nextRequestId;
   nextRequestId += 1;
   return new Promise((resolve) => {
@@ -181,8 +265,19 @@ function highlightInWorker(
       resolve(null);
       scheduleWorkerIdleTeardown();
     }, WORKER_REQUEST_TIMEOUT_MS);
-    pendingWorkerRequests.set(id, { resolve, timer });
-    const request: ShikiWorkerRequest = { id, code, language, theme };
+    pendingWorkerRequests.set(id, { language, resolve, timer });
+    const sendThemes = !workerThemesSent && themes !== undefined;
+    const sendLanguage =
+      !workerLoadedLanguages.has(language) &&
+      languageRegistration !== undefined;
+    const request: ShikiWorkerRequest = {
+      id,
+      code,
+      language,
+      theme,
+      ...(sendThemes ? { themes } : {}),
+      ...(sendLanguage ? { languageRegistration } : {}),
+    };
     try {
       worker.postMessage(request);
     } catch {

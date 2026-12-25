@@ -6,9 +6,9 @@
       <stop offset="0.5" stop-color="#0c0d0f" />
       <stop offset="1" stop-color="#030304" />
     </linearGradient>
-    <linearGradient id="rim" x1="256" y1="0" x2="256" y2="224" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.08" />
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0" />
+    <linearGradient id="rim" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16" />
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.04" />
     </linearGradient>
   </defs>
   <path d="M 128,0 H 384 C 467,0 512,45 512,128 V 384 C 512,467 467,512 384,512 H 128 C 45,512 0,467 0,384 V 128 C 0,45 45,0 128,0 Z" fill="url(#tile)" />

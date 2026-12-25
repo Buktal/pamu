@@ -21,7 +21,12 @@ import { getUpdaterMessageCodeKey } from "@/features/settings/updater/updaterFor
 import i18n, {
   DOMAIN_LOCALE_BUNDLES,
   isTranslationKey,
+  localizeBackendNotice,
+  localizeCliBrokenReason,
+  localizeElicitationOption,
   resolveLocale,
+  type TranslationKey,
+  type TranslationParams,
 } from "@/i18n";
 import { APP_SHORTCUTS } from "@/lib/shortcuts";
 
@@ -130,7 +135,7 @@ describe("i18n domain locality, parity, and terminology", () => {
     expect(isTranslationKey("errors.codes.not_a_real_code")).toBe(false);
   });
 
-  test("uses 线程 consistently in zh-CN user-facing copy without leaking 会话 outside 终端会话 or 原生会话", () => {
+  test("uses consistent zh-CN user-facing copy without leaking 会话 outside 终端会话 or 原生会话", () => {
     const leakedKeys = Object.entries(zhBundle)
       .filter(([, value]) => {
         const stripped = value.replace(/终端会话|原生会话/g, "");
@@ -138,6 +143,104 @@ describe("i18n domain locality, parity, and terminology", () => {
       })
       .map(([key, value]) => `${key}: ${value}`);
     expect(leakedKeys).toEqual([]);
+  });
+
+  test("keeps the errors bundle strictly in Layer-B copy with updated navigation paths and units", () => {
+    const errorsZh = flattenBundle(DOMAIN_LOCALE_BUNDLES.errors["zh-CN"]);
+    const errorsEn = flattenBundle(DOMAIN_LOCALE_BUNDLES.errors["en-US"]);
+
+    const bannedZh =
+      /线程|轮次|Provider|原生会话|执行根目录|受管 Worktree|系统宿主|桌面宿主|KiB|MiB|GiB|游离 HEAD|->|\.\.\.|将在后续版本接入|将在后续步骤接入|数据与存储|重置凭据库|Providers（智能体市场）|子 Agent/;
+    const bannedEn =
+      /\b(thread|threads|turn|turns|provider|providers|native session|execution root|managed worktree|desktop host|fail-closed|redacted stderr|schema version|subprocess tree|pagination cursor|KiB|MiB|GiB)\b|->|\.\.\.|Data & Storage|Reset credential vault|Providers \(Agent Marketplace\)/i;
+
+    const zhViolations = Object.entries(errorsZh)
+      .filter(([, value]) => bannedZh.test(value))
+      .map(([key, value]) => `${key}: ${value}`);
+    const enViolations = Object.entries(errorsEn)
+      .filter(([, value]) => bannedEn.test(value))
+      .map(([key, value]) => `${key}: ${value}`);
+
+    expect(zhViolations).toEqual([]);
+    expect(enViolations).toEqual([]);
+    expect(errorsZh["errors.codes.credential_vault_unreadable"]).toContain(
+      "设置 → 备份与重置 → 清除密钥",
+    );
+    expect(errorsEn["errors.codes.credential_vault_unreadable"]).toContain(
+      "Settings → Backup & reset → Clear keys",
+    );
+    expect(errorsZh["errors.codes.marketplace_agent_not_found"]).toContain(
+      "设置 → 智能体市场",
+    );
+    expect(errorsEn["errors.codes.marketplace_agent_not_found"]).toContain(
+      "Settings → Agent Marketplace",
+    );
+  });
+
+  test("localizes known backend CLI reasons, adapter notices, and elicitation options with safe fallback", () => {
+    const translate = (locale: "zh-CN" | "en-US") => {
+      const fixed = i18n.getFixedT(locale);
+      return (key: TranslationKey, params?: TranslationParams) =>
+        params ? String(fixed(key, params)) : String(fixed(key));
+    };
+    const tZh = translate("zh-CN");
+    const tEn = translate("en-US");
+
+    expect(localizeCliBrokenReason("CLI version check timed out", tZh)).toBe(
+      "检测命令行版本超时，请检查该工具能否正常运行。",
+    );
+    expect(
+      localizeCliBrokenReason("CLI version check failed (exit status: 1)", tZh),
+    ).toBe("检测命令行版本失败（exit status: 1）。");
+    expect(
+      localizeCliBrokenReason(
+        "CLI version check failed: permission denied",
+        tZh,
+      ),
+    ).toBe("检测命令行版本失败：permission denied");
+    expect(
+      localizeCliBrokenReason("Failed to launch CLI: not found", tZh),
+    ).toBe("无法启动该命令行工具：not found");
+    expect(localizeCliBrokenReason("Could not find node on PATH", tZh)).toBe(
+      "未在 PATH 中找到 Node.js，请先安装 Node.js。",
+    );
+    expect(localizeCliBrokenReason("CLI is missing stdout", tZh)).toBe(
+      "无法读取命令行工具的输出。",
+    );
+    expect(
+      localizeCliBrokenReason("Managed subprocess limit reached", tZh),
+    ).toBe("同时运行的后台工具数量已达上限，请稍后再试。");
+    expect(localizeCliBrokenReason("Some custom tool error", tZh)).toBe(
+      "Some custom tool error",
+    );
+
+    expect(
+      localizeBackendNotice(
+        "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly without a client disable flag.",
+        tZh,
+      ),
+    ).toContain(".mcp.json");
+    expect(
+      localizeBackendNotice(
+        "Workspace contains .gemini/settings.json; Antigravity ACP has no protocol switch to block native workspace config auto-loading.",
+        tEn,
+      ),
+    ).toContain(".gemini/settings.json");
+    expect(
+      localizeBackendNotice(
+        "Remote OpenCode server controls project config loading; Pamu cannot enforce local OPENCODE_DISABLE_PROJECT_CONFIG on remote instances.",
+        tZh,
+      ),
+    ).toContain("OpenCode");
+    expect(localizeBackendNotice("Unknown future notice", tZh)).toBe(
+      "Unknown future notice",
+    );
+
+    expect(localizeElicitationOption("Yes", tZh)).toBe("是");
+    expect(localizeElicitationOption("No", tZh)).toBe("否");
+    expect(localizeElicitationOption("Yes", tEn)).toBe("Yes");
+    expect(localizeElicitationOption("No", tEn)).toBe("No");
+    expect(localizeElicitationOption("Maybe", tZh)).toBe("Maybe");
   });
 
   test("registers all application shortcuts without key-combo conflicts", () => {

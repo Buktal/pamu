@@ -1,6 +1,7 @@
 /**
  * Pure motion keyframes, interactive micro-transition utilities, and reduced-motion fallbacks.
- * Declares zero custom CSS variables (`--*`); all design tokens live exclusively in `App.css`.
+ * Declares zero theme color/size tokens; all design tokens live exclusively in `App.css`
+ * (this file registers only the animatable `@property --conversation-inset`).
  */
 
 /* Animated 4s linear shimmer sweep for active tool calls, reasoning summaries, and live status labels. */
@@ -34,7 +35,6 @@
   color: transparent;
   -webkit-text-fill-color: transparent;
   animation: pamu-shimmer 4s linear infinite;
-  will-change: background-position;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
@@ -61,17 +61,18 @@
   );
 }
 
-/* Indeterminate thin tool-progress bar sweep. */
+/* Indeterminate thin tool-progress bar sweep (GPU-composited translateX). */
 @keyframes pamu-tool-progress-indeterminate {
   0% {
-    left: -33%;
+    transform: translateX(-100%);
   }
   100% {
-    left: 100%;
+    transform: translateX(300%);
   }
 }
 
 .pamu-tool-progress-indeterminate {
+  left: 0;
   animation: pamu-tool-progress-indeterminate 1.2s ease-in-out infinite;
 }
 
@@ -135,10 +136,10 @@
   }
 }
 
-/* Smooth collapsible height and direct-child opacity transitions backed by Base UI panel height variables. */
+/* Asymmetric collapsible height and direct-child opacity transitions backed by Base UI panel height variables. */
 .pamu-collapsible-panel {
   overflow: hidden;
-  transition: height 300ms ease-in-out;
+  transition: height 220ms ease-out;
   height: var(--collapsible-panel-height);
 }
 
@@ -147,14 +148,22 @@
   height: 0;
 }
 
+.pamu-collapsible-panel[data-ending-style] {
+  transition: height 160ms ease-in;
+}
+
 .pamu-collapsible-panel > .pamu-collapsible-inner {
-  transition: opacity 300ms ease-in-out;
+  transition: opacity 220ms ease-out;
   opacity: 1;
 }
 
 .pamu-collapsible-panel[data-starting-style] > .pamu-collapsible-inner,
 .pamu-collapsible-panel[data-ending-style] > .pamu-collapsible-inner {
   opacity: 0;
+}
+
+.pamu-collapsible-panel[data-ending-style] > .pamu-collapsible-inner {
+  transition: opacity 160ms ease-in;
 }
 
 /* Long user prompt bubble soft bottom fade mask when collapsed to 120px. */
@@ -309,7 +318,6 @@
 
 .pamu-effort-particle {
   opacity: 0;
-  will-change: transform, opacity;
   animation: pamu-effort-particle-flow linear infinite;
 }
 
@@ -362,6 +370,7 @@
   .pamu-tool-progress-indeterminate {
     animation: none;
     left: 0;
+    transform: none;
     width: 100%;
   }
 

@@ -231,6 +231,7 @@ function createSessionStageActions(
         activeView,
         searchOpen: activeView === "settings" ? false : state.searchOpen,
         primedSearch: activeView === "settings" ? null : state.primedSearch,
+        settingsSearch: activeView === "settings" ? state.settingsSearch : "",
       }));
       syncProjectionForViewTransition(
         prev.activeView,
