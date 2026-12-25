@@ -15,10 +15,7 @@ import {
 } from "#test/support/transportHarness";
 import { exportDiagnosticBundle } from "@/agent/shell";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
-import {
-  DIAGNOSTIC_INCLUDED_FILES,
-  DiagnosticBundleDialogBody,
-} from "@/features/shell/diagnostics/DiagnosticBundleDialog";
+import { DiagnosticBundleDialogBody } from "@/features/shell/diagnostics/DiagnosticBundleDialog";
 import {
   createDiagnosticBundleController,
   type DiagnosticBundleDialogState,
@@ -164,11 +161,20 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
       },
       "zh-CN",
     );
-    for (const file of DIAGNOSTIC_INCLUDED_FILES) {
-      expect(zhHtml).toContain(file);
+    for (const label of [
+      "清单与截断说明",
+      "运行环境摘要",
+      "脱敏设置",
+      "脱敏智能体配置",
+      "脱敏扩展服务配置",
+      "近期运行日志",
+    ]) {
+      expect(zhHtml).toContain(label);
     }
-    expect(zhHtml).toContain("secrets.enc");
-    expect(zhHtml).toContain("agent.sqlite3*");
+    expect(zhHtml).toContain("保存的凭据");
+    expect(zhHtml).toContain("本地对话数据库");
+    expect(zhHtml).not.toContain("secrets.enc");
+    expect(zhHtml).not.toContain("agent.sqlite3*");
     expect(zhHtml).toContain("项目源码");
     expect(zhHtml).toContain("终端输出");
     expect(zhHtml).not.toContain("workspace source code");
@@ -199,8 +205,8 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
     expect(enSavedHtml).toContain("diagnostic-bundle-report-issue-button");
     expect(enSavedHtml).toContain("Report issue on GitHub");
     for (const store of [
-      "secrets.enc",
-      "agent.sqlite3*",
+      "saved credentials",
+      "local chat database",
       "workspace source code",
       "terminal scrollback",
     ]) {

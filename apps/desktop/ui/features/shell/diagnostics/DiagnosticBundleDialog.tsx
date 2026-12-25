@@ -17,32 +17,25 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
+import { Dialog } from "@/components/ui/dialog";
 import { formatStorageBytes } from "@/features/settings/storage";
+import { truncatePathMiddle } from "@/lib/executionRoot";
 import { openBugReport, useDialogStore } from "@/state";
 import {
   createDiagnosticBundleController,
   createInitialDiagnosticBundleState,
   type DiagnosticBundleDialogState,
 } from "./diagnosticBundleModel";
-
-/** Strict whitelist entries bundled into every exported diagnostic `.zip`. */
-export const DIAGNOSTIC_INCLUDED_FILES: readonly string[] = [
-  "manifest.json",
-  "environment.json",
-  "settings.redacted.json",
-  "providers.redacted.json",
-  "external_mcp.redacted.json",
-  "logs/*.jsonl",
-];
 
 // Renders export-saved confirmation with path, size, optional truncation notice, and GitHub bug-report CTA.
 function DiagnosticBundleSavedCard({
@@ -81,10 +74,13 @@ function DiagnosticBundleSavedCard({
         }
         className="rounded-xl px-3.5 py-2.5"
       >
-        <span className="break-all font-mono text-xs">
+        <span
+          title={result.filePath ?? undefined}
+          className="break-words font-mono text-xs"
+        >
           {result.filePath
             ? t("diagnostics.exportSavedDetail", {
-                path: result.filePath,
+                path: truncatePathMiddle(result.filePath, 52),
                 size: formatStorageBytes(result.bytesWritten),
               })
             : t("diagnostics.exportSavedGeneric", {
@@ -172,14 +168,14 @@ export function DiagnosticBundleDialogBody({
   const { t } = useTranslation();
 
   return (
-    <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto pr-0.5">
+    <AppDialogBody className="flex flex-col gap-3.5 pr-0.5">
       <section
         aria-label={t("diagnostics.privacyTitle")}
-        className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-panel p-4"
+        className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-surface p-4"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-foreground">
-            <ShieldCheck className="size-4 shrink-0 text-success" />
+            <ShieldCheck className="size-4 shrink-0 text-success-surface-foreground" />
             <h2 className="text-sm font-semibold">
               {t("diagnostics.privacyTitle")}
             </h2>
@@ -200,20 +196,24 @@ export function DiagnosticBundleDialogBody({
         </ul>
       </section>
 
-      <section className="flex flex-col overflow-hidden rounded-xl border border-border-subtle bg-panel">
+      <section className="flex flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface">
         <div className="border-b border-border-subtle px-4 py-2.5">
           <span className="text-sm font-medium text-foreground">
             {t("diagnostics.includedListTitle")}
           </span>
         </div>
         <ul className="flex flex-wrap gap-1.5 px-4 py-3">
-          {DIAGNOSTIC_INCLUDED_FILES.map((file) => (
-            <li key={file}>
-              <StatusBadge
-                tone="neutral"
-                className="font-mono text-xs text-foreground"
-              >
-                {file}
+          {[
+            t("diagnostics.includedManifest"),
+            t("diagnostics.includedEnvironment"),
+            t("diagnostics.includedRedactedSettings"),
+            t("diagnostics.includedRedactedProviders"),
+            t("diagnostics.includedRedactedMcp"),
+            t("diagnostics.includedLogs"),
+          ].map((item) => (
+            <li key={item}>
+              <StatusBadge tone="neutral" className="text-xs text-foreground">
+                {item}
               </StatusBadge>
             </li>
           ))}
@@ -221,8 +221,8 @@ export function DiagnosticBundleDialogBody({
         <div className="border-t border-border-subtle px-4 py-2.5 text-xs text-muted-foreground">
           {t("diagnostics.guaranteeExcludedStores", {
             stores: [
-              "secrets.enc",
-              "agent.sqlite3*",
+              t("diagnostics.excludedCredentials"),
+              t("diagnostics.excludedChatHistoryDb"),
               t("diagnostics.excludedWorkspaceSource"),
               t("diagnostics.excludedTerminalOutput"),
             ].join(", "),
@@ -234,7 +234,7 @@ export function DiagnosticBundleDialogBody({
         exportPhase={state.exportPhase}
         onReportIssue={onReportIssue}
       />
-    </div>
+    </AppDialogBody>
   );
 }
 
@@ -273,17 +273,17 @@ export function DiagnosticBundleDialog() {
     >
       <AppDialogContent
         showCloseButton={!exporting}
-        className="flex max-h-[85vh] flex-col sm:max-w-lg"
+        className="flex max-h-[85dvh] flex-col overflow-hidden sm:max-w-lg"
       >
-        <DialogHeader className="shrink-0">
-          <div className="flex items-center gap-2 pr-9">
+        <AppDialogHeader className="shrink-0">
+          <div className="flex items-center gap-2">
             <FileArchive className="size-5 shrink-0 text-foreground" />
             <AppDialogTitle>{t("diagnostics.dialogTitle")}</AppDialogTitle>
           </div>
           <AppDialogDescription>
             {t("diagnostics.dialogDescription")}
           </AppDialogDescription>
-        </DialogHeader>
+        </AppDialogHeader>
 
         <DiagnosticBundleDialogBody
           state={dialogState}
@@ -305,7 +305,7 @@ export function DiagnosticBundleDialog() {
             onClick={() => void controller.confirmExport()}
           >
             {exporting ? (
-              <Spinner data-icon="inline-start" />
+              <AppSpinner data-icon="inline-start" />
             ) : (
               <Download data-icon="inline-start" />
             )}

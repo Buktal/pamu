@@ -11,17 +11,17 @@ import {
   isInitialOnboardingProbing,
   shouldShowFirstLaunchOnboarding,
   useProviderInstances,
-} from "@/features/providers";
-import { useTerminalStore } from "@/features/terminal";
+} from "@/features/providers/status";
+import { useTerminalStore } from "@/features/terminal/terminalStore";
+import { useWorkspaceFileExternalSync } from "@/features/workspace/file-preview";
+import { useWorkspaceGitSync } from "@/features/workspace/git";
 import {
   useActiveThread,
   useActiveWorkspaceSync,
   useArchivedThreadsQuery,
   useThreadsQuery,
   useWorkspacesQuery,
-} from "@/features/workspace";
-import { useWorkspaceGitSync } from "@/features/workspace/git";
-import { useWorkspaceFileExternalSync } from "@/features/workspace/pane";
+} from "@/features/workspace/useWorkspaces";
 import {
   deriveExecutionRootContext,
   normalizeExecutionRootPathKey,
@@ -32,7 +32,7 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { useShellRuntime } from "./lifecycle";
+import { useShellRuntime } from "./lifecycle/shellRuntime";
 import { useNarrowViewportAutoCollapse } from "./useNarrowViewportAutoCollapse";
 
 // Indexes provider capabilities by instance identifier for quick stage lookup.

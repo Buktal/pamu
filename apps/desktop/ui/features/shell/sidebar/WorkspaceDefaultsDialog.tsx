@@ -15,6 +15,7 @@ import {
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -29,7 +30,7 @@ import {
 import {
   type ProviderInstanceState,
   useProviderInstances,
-} from "@/features/providers";
+} from "@/features/providers/status";
 import {
   ModelPickerPopover,
   PermissionModeSelector,
@@ -113,12 +114,12 @@ export function WorkspaceDefaultsDialogBody({
       data-testid="workspace-defaults-dialog-body"
       className="flex flex-col gap-4"
     >
-      <div className="flex flex-col gap-1 pr-9">
+      <AppDialogHeader>
         <AppDialogTitle>{t("sidebar.workspaceDefaultsTitle")}</AppDialogTitle>
         <AppDialogDescription>
           {t("sidebar.workspaceDefaultsDescription", { name: workspace.name })}
         </AppDialogDescription>
-      </div>
+      </AppDialogHeader>
 
       <FormField>
         <FormFieldLabel>
@@ -198,7 +199,7 @@ export function WorkspaceDefaultsDialogBody({
         <FormFieldLabel>
           {t("sidebar.workspaceDefaultsModelLabel")}
         </FormFieldLabel>
-        <div className="flex min-h-8 items-center justify-between gap-2 rounded-lg border border-input-border bg-input px-2.5 py-0.5">
+        <div className="flex min-h-8 items-center justify-between gap-2">
           {providerLaunchSpec && effectiveModelInstance ? (
             <ModelPickerPopover
               providerSettings={providerLaunchSpec}
@@ -208,6 +209,7 @@ export function WorkspaceDefaultsDialogBody({
               reasoningEffort={null}
               disabled={saving}
               shortcutEnabled={false}
+              side="bottom"
               onChange={(next) =>
                 onDraftChange({ ...draft, defaultModelId: next.modelId })
               }
@@ -237,12 +239,13 @@ export function WorkspaceDefaultsDialogBody({
         <FormFieldLabel>
           {t("sidebar.workspaceDefaultsPermissionLabel")}
         </FormFieldLabel>
-        <div className="flex min-h-8 items-center justify-between gap-2 rounded-lg border border-input-border bg-input px-2.5 py-0.5">
+        <div className="flex min-h-8 items-center justify-between gap-2">
           <PermissionModeSelector
             value={draft.defaultPermissionMode}
             placeholderLabel={t("sidebar.workspaceDefaultsFollowGlobal")}
             disabled={saving}
             shortcutEnabled={false}
+            side="bottom"
             onChange={(nextMode: PermissionMode) =>
               onDraftChange({ ...draft, defaultPermissionMode: nextMode })
             }
@@ -269,7 +272,6 @@ export function WorkspaceDefaultsDialogBody({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
           disabled={saving || !hasAnyOverride}
           data-testid="workspace-defaults-reset-all"
           onClick={() => onDraftChange(createClearedWorkspaceDefaultsDraft())}
@@ -281,7 +283,6 @@ export function WorkspaceDefaultsDialogBody({
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={saving}
             onClick={onCancel}
           >
@@ -290,7 +291,6 @@ export function WorkspaceDefaultsDialogBody({
           <Button
             type="button"
             variant={isDirty ? "default" : "outline"}
-            size="sm"
             disabled={saving || !isDirty}
             data-testid="workspace-defaults-save"
             onClick={onSave}
@@ -355,7 +355,7 @@ export function WorkspaceDefaultsDialog({
     >
       <AppDialogContent
         data-testid="workspace-defaults-dialog"
-        className="max-w-md"
+        className="sm:max-w-md"
       >
         {workspace && (
           <WorkspaceDefaultsDialogBody

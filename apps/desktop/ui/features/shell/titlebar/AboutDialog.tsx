@@ -1,96 +1,142 @@
 /**
- * Renders the compact About and Diagnostics dialog reachable from the title bar Help menu or macOS menu.
- * Follows DESIGN.md's registered rounded-2xl exception for top-level dialog shells.
+ * Renders the compact About dialog reachable from the title bar Help menu or macOS menu.
+ * Surfaces version copy, update check/status, release notes/feedback links, and a jump to Settings -> About.
  */
 
-import type { HostInfo } from "@pamu/contracts";
-import { Bug, FileArchive, FolderOpen, Settings } from "lucide-react";
+import {
+  DEFAULT_RELEASES_PAGE_URL,
+  type DesktopUpdateState,
+  type HostInfo,
+} from "@pamu/contracts";
+import { Bug, ExternalLink, RefreshCw, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { BrandBadge } from "@/components/shell-chrome";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { VersionCopyButton } from "@/components/VersionCopyButton";
 import {
+  resolveTargetUpdateVersion,
+  useUpdaterStore,
+} from "@/features/settings/updater";
+import {
+  appToast,
   openBugReport,
   useDialogStore,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
 
-// Renders the footer action row inside AboutDialogBody (Open Log Directory, Export Bundle, Go to Settings).
-function AboutDialogFooterActions({
-  hasLogDir,
-  onOpenLogDir,
-  onExportDiagnosticBundle,
-  onGoToSettings,
+// Renders the concise update status label and primary action trigger inside AboutDialogBody.
+function AboutUpdateActionRow({
+  updateState,
+  actionPending,
+  onCheckForUpdates,
+  onOpenUpdateDialog,
 }: {
-  hasLogDir: boolean;
-  onOpenLogDir: () => void;
-  onExportDiagnosticBundle: () => void;
-  onGoToSettings: () => void;
+  updateState: DesktopUpdateState;
+  actionPending: boolean;
+  onCheckForUpdates: () => void;
+  onOpenUpdateDialog: () => void;
 }) {
   const { t } = useTranslation();
+  const targetVersion = resolveTargetUpdateVersion(updateState);
+  const hasActiveUpdate =
+    updateState.status === "available" ||
+    updateState.status === "downloading" ||
+    updateState.status === "downloaded";
+  const checking = updateState.status === "checking" || actionPending;
 
   return (
-    <AppDialogFooter className="gap-2">
-      <Button
-        type="button"
-        variant="outline"
-        disabled={!hasLogDir}
-        onClick={onOpenLogDir}
-      >
-        <FolderOpen data-icon="inline-start" />
-        {t("settings.openLogDir")}
-      </Button>
-      <Button
-        type="button"
-        variant="outline"
-        data-testid="about-dialog-export-diagnostic-bundle-button"
-        onClick={onExportDiagnosticBundle}
-      >
-        <FileArchive data-icon="inline-start" />
-        {t("about.exportDiagnosticBundle")}
-      </Button>
-      <Button type="button" variant="outline" onClick={onGoToSettings}>
-        <Settings data-icon="inline-start" />
-        {t("about.goToSettings")}
-      </Button>
-    </AppDialogFooter>
+    <div className="flex items-center justify-between gap-4">
+      <span className="text-sm text-muted-foreground">
+        {t("about.updatesLabel")}
+      </span>
+      <div className="flex items-center gap-2">
+        {updateState.status === "up-to-date" && (
+          <span className="text-sm text-subtle-foreground">
+            {t("about.upToDate")}
+          </span>
+        )}
+        {updateState.status === "error" && (
+          <span className="text-sm text-destructive-surface-foreground">
+            {t("about.updateCheckFailed")}
+          </span>
+        )}
+        {hasActiveUpdate && targetVersion ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="about-dialog-view-update-button"
+            onClick={onOpenUpdateDialog}
+          >
+            {t("about.viewUpdateAction", { version: targetVersion })}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={checking || updateState.status === "disabled"}
+            data-testid="about-dialog-check-updates-button"
+            onClick={onCheckForUpdates}
+          >
+            {checking ? (
+              <AppSpinner data-icon="inline-start" />
+            ) : (
+              <RefreshCw data-icon="inline-start" />
+            )}
+            {checking ? t("about.checkingUpdates") : t("about.checkForUpdates")}
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 
 // Pure dialog body shared between AboutDialog and static-markup tests.
 export function AboutDialogBody({
   hostInfo,
-  onOpenLogDir,
-  onExportDiagnosticBundle,
+  updateState,
+  actionPending = false,
+  onCheckForUpdates,
+  onOpenUpdateDialog,
+  onOpenReleases,
   onReportBug,
-  onGoToSettings,
+  onClose,
+  onMoreSettings,
 }: {
   hostInfo: HostInfo;
-  onOpenLogDir: () => void;
-  onExportDiagnosticBundle: () => void;
+  updateState: DesktopUpdateState;
+  actionPending?: boolean;
+  onCheckForUpdates: () => void;
+  onOpenUpdateDialog: () => void;
+  onOpenReleases: () => void;
   onReportBug: () => void;
-  onGoToSettings: () => void;
+  onClose: () => void;
+  onMoreSettings: () => void;
 }) {
   const { t } = useTranslation();
 
   return (
     <>
-      <DialogHeader>
-        <AppDialogTitle className="flex items-center gap-2.5 pr-9">
+      <AppDialogHeader>
+        <AppDialogTitle className="flex items-center gap-2.5">
           <BrandBadge className="size-6" />
           <span>{t("about.title")}</span>
         </AppDialogTitle>
         <AppDialogDescription>{t("about.description")}</AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
       <div className="flex flex-col gap-3 py-1">
         <div className="flex items-center justify-between gap-4">
@@ -105,72 +151,97 @@ export function AboutDialogBody({
 
         <Separator />
 
-        <div className="flex flex-col gap-1">
-          <span className="text-sm text-muted-foreground">
-            {t("settings.logDirLabel")}
-          </span>
-          <span
-            title={hostInfo.logDir ?? undefined}
-            className="truncate font-mono text-sm text-foreground"
-          >
-            {hostInfo.logDir ?? t("settings.logDirUnavailable")}
-          </span>
-        </div>
+        <AboutUpdateActionRow
+          updateState={updateState}
+          actionPending={actionPending}
+          onCheckForUpdates={onCheckForUpdates}
+          onOpenUpdateDialog={onOpenUpdateDialog}
+        />
 
         <Separator />
 
         <div className="flex items-center justify-between gap-4">
           <span className="text-sm text-muted-foreground">
-            {t("settings.feedbackLabel")}
+            {t("about.linksLabel")}
           </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid="about-dialog-report-bug-button"
-            onClick={onReportBug}
-          >
-            <Bug data-icon="inline-start" />
-            {t("about.reportBugAction")}
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="about-dialog-releases-button"
+              onClick={onOpenReleases}
+            >
+              <ExternalLink data-icon="inline-start" />
+              {t("about.releasesAction")}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="about-dialog-report-bug-button"
+              onClick={onReportBug}
+            >
+              <Bug data-icon="inline-start" />
+              {t("about.reportBugAction")}
+            </Button>
+          </div>
         </div>
       </div>
 
-      <AboutDialogFooterActions
-        hasLogDir={Boolean(hostInfo.logDir)}
-        onOpenLogDir={onOpenLogDir}
-        onExportDiagnosticBundle={onExportDiagnosticBundle}
-        onGoToSettings={onGoToSettings}
-      />
+      <AppDialogFooter className="gap-2 sm:justify-between">
+        <Button type="button" variant="outline" onClick={onClose}>
+          {t("about.close")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="about-dialog-more-settings-button"
+          onClick={onMoreSettings}
+        >
+          <Settings data-icon="inline-start" />
+          {t("about.moreSettings")}
+        </Button>
+      </AppDialogFooter>
     </>
   );
 }
 
-// Modal presenting version info, feedback access, and direct access to the local diagnostic log directory.
+// Slim modal presenting version info, update checks, release/feedback links, and Settings -> About navigation.
 export function AboutDialog() {
   const open = useDialogStore((state) => state.aboutOpen);
   const setAboutOpen = useDialogStore((state) => state.setAboutOpen);
-  const setDiagnosticBundleOpen = useDialogStore(
-    (state) => state.setDiagnosticBundleOpen,
+  const setSettingsSection = useNavigationStore(
+    (state) => state.setSettingsSection,
   );
-  const setActiveView = useNavigationStore((state) => state.setActiveView);
   const hostInfo = useSettingsStore((state) => state.hostInfo);
-  const openLogDir = useSettingsStore((state) => state.openLogDir);
+  const updateState = useUpdaterStore((state) => state.state);
+  const actionPending = useUpdaterStore((state) => state.actionPending);
+  const checkForUpdates = useUpdaterStore((state) => state.checkForUpdates);
+  const setUpdateDialogOpen = useUpdaterStore((state) => state.setDialogOpen);
 
   return (
     <Dialog open={open} onOpenChange={setAboutOpen}>
       <AppDialogContent className="sm:max-w-md">
         <AboutDialogBody
           hostInfo={hostInfo}
-          onOpenLogDir={() => void openLogDir()}
-          onExportDiagnosticBundle={() => {
+          updateState={updateState}
+          actionPending={actionPending}
+          onCheckForUpdates={() => void checkForUpdates()}
+          onOpenUpdateDialog={() => {
             setAboutOpen(false);
-            setDiagnosticBundleOpen(true);
+            setUpdateDialogOpen(true);
           }}
+          onOpenReleases={() =>
+            void openExternalUrl(DEFAULT_RELEASES_PAGE_URL).catch((error) => {
+              appToast.errorFromUnknown(error, "errors.openDocsFailed");
+            })
+          }
           onReportBug={() => openBugReport()}
-          onGoToSettings={() => {
+          onClose={() => setAboutOpen(false)}
+          onMoreSettings={() => {
             setAboutOpen(false);
-            setActiveView("settings");
+            setSettingsSection("about");
           }}
         />
       </AppDialogContent>

@@ -215,9 +215,9 @@ describe("registerGlobalShellShortcuts", () => {
       ).toBeNull();
       expect(homeEsc.prevented).toBe(false);
 
-      // Mod+Q flushes drafts and triggers host exit request.
+      // Mod+Q flushes drafts and triggers host exit request on Linux/macOS (Windows uses Alt+F4).
       registry.dispatch(keyEvent({ key: "q", ctrlKey: true }), {
-        platform: "windows",
+        platform: "linux",
         modalOpen: false,
       });
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -406,8 +406,24 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
     menuChannel.emit("open-about");
     expect(useDialogStore.getState().aboutOpen).toBe(true);
 
+    // Blocking modal scopes (including open About dialog) suppress native menu actions.
+    menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().sidebarOpen).toBe(true);
+    useDialogStore.setState({ aboutOpen: false });
+
     menuChannel.emit("toggle-sidebar");
     expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+
+    const releaseModal = activateModalScope("overlay-dialog:menu-guard");
+    menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+    useNavigationStore.setState({ activeView: "home" });
+    menuChannel.emit("open-settings");
+    expect(useNavigationStore.getState().activeView).toBe("home");
+    useDialogStore.setState({ aboutOpen: false });
+    menuChannel.emit("open-about");
+    expect(useDialogStore.getState().aboutOpen).toBe(false);
+    releaseModal();
 
     dispose();
     menuChannel.emit("toggle-sidebar");

@@ -139,9 +139,11 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
       ),
       "utf8",
     );
-    expect(shellSource).toContain(
-      "showSidePaneToggle={stage.canShowSidePane && !stage.showRightSidePane}",
-    );
+    expect(shellSource).toContain("ShellTopLeftChrome");
+    expect(shellSource).toContain("ShellTopRightChrome");
+    expect(shellSource).toContain("showSidePaneToggle={false}");
+    expect(shellSource).toContain("hideCollapsedBrandControls");
+    expect(shellSource).toContain("hideWindowControls");
 
     const titleBarSource = readFileSync(
       resolve(
@@ -150,12 +152,12 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
       ),
       "utf8",
     );
+    expect(titleBarSource).toContain("@container/titlebar");
     expect(titleBarSource).toContain(
       'showCollapsedBrandControls && isWindows && "pl-1.5"',
     );
-    expect(titleBarSource).toContain(
-      'showCollapsedBrandControls && isMac && "pl-17"',
-    );
+    expect(titleBarSource).toContain("pl-34");
+    expect(titleBarSource).toContain("pl-18");
   });
 
   test("WorkspaceSidePaneView keeps full-width header, icon-md active close toggle, body-only width lock, and platform sheet radii", () => {
@@ -215,7 +217,9 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
     expect(canvasSource).not.toContain(
       "w-[var(--pamu-pane-locked-width,100%)]",
     );
-    expect(canvasSource).toContain("showCloseButton={showRightSidePane}");
+    expect(canvasSource).toContain("showCloseButton={false}");
+    expect(canvasSource).toContain("showWindowControls={false}");
+    expect(canvasSource).toContain("suppressSidePaneAnimation");
   });
 
   test("CommandPaletteEntryRow renders 32px compact height and unified ShortcutKbd keycaps", () => {

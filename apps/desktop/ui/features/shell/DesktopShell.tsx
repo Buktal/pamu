@@ -2,18 +2,28 @@
  * Unified desktop application composition root assembling sidebar, title bar,
  * floating workspace canvas, Thread/Home stage slots, Git/PR/extensions bindings, and global dialogs.
  */
-import type { Thread, Workspace } from "@pamu/contracts";
+import type { HostPlatform, Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { useState } from "react";
+import { PlusCircle } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ComposerExtensionsButton } from "@/features/extensions";
-import { SettingsSidebar } from "@/features/settings";
-import { ThreadExportMenu, ThreadView } from "@/features/threads";
+import { isDesktopHost } from "@/agent/shell";
+import { Button } from "@/components/Button";
 import {
-  relocateWorkspaceWithPicker,
-  restoreWorkspaceThread,
-} from "@/features/workspace";
-import { useActiveBranchPullRequest } from "@/features/workspace/delivery";
+  PanelRightCollapsedIcon,
+  PanelRightExpandedIcon,
+} from "@/components/icons";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
+import { BrandBadge, WindowControls } from "@/components/shell-chrome";
+import { ComposerExtensionsButton } from "@/features/extensions/mcp/ComposerExtensionsButton";
+import { SettingsSidebar } from "@/features/settings/SettingsSidebar";
+import { ThreadExportMenu } from "@/features/threads/export";
+import { useActiveBranchPullRequest } from "@/features/workspace/delivery/executionRootDelivery";
 import {
   ComposerGitChangesPill,
   GitBranchSwitcher,
@@ -22,6 +32,10 @@ import {
   useWriteLeaseBusy,
 } from "@/features/workspace/git";
 import { ThreadPullRequestsPanel } from "@/features/workspace/pull-requests";
+import {
+  relocateWorkspaceWithPicker,
+  restoreWorkspaceThread,
+} from "@/features/workspace/workspaceCommands";
 import {
   MissingWorktreeBanner,
   rebuildMissingThreadWorktree,
@@ -32,15 +46,206 @@ import {
   type ExecutionRootContext,
   truncatePathMiddle,
 } from "@/lib/executionRoot";
-import { resolvePlatformShellChrome } from "@/state";
+import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
+import {
+  resolvePlatformShellChrome,
+  useLayoutStore,
+  useNavigationStore,
+} from "@/state";
 import { HomeView } from "./home";
-import { UncleanExitRecoveryBanner } from "./lifecycle";
+import { UncleanExitRecoveryBanner } from "./lifecycle/UncleanExitRecoveryBanner";
 import { ShellHorizontalCanvas, ShellWorkspaceBody } from "./ShellCanvasLayout";
 import { ShellDialogsHost } from "./ShellDialogsHost";
 import { ResizableSidebarFrame } from "./ShellSidebarFrame";
-import { Sidebar } from "./sidebar";
-import { TitleBar, type TitleBarThreadChrome } from "./titlebar";
+import { Sidebar } from "./sidebar/Sidebar";
+import {
+  BrandSidebarToggleButton,
+  type HeaderReservedLeftSlot,
+  type HeaderReservedRightSlot,
+  TitleBar,
+  type TitleBarThreadChrome,
+} from "./titlebar/TitleBar";
 import { useAppShellStage } from "./useAppShellStage";
+
+const NEW_THREAD_SPEC = getShortcutSpec("new-thread");
+const TOGGLE_SIDEBAR_SPEC = getShortcutSpec("toggle-sidebar");
+const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
+
+const ThreadView = lazy(() =>
+  import("@/features/threads/ThreadView").then((m) => ({
+    default: m.ThreadView,
+  })),
+);
+
+// Lightweight spinner shown briefly while the lazy ThreadView chunk loads on first navigation.
+function ThreadStageFallback() {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
+      <AppSpinner className="size-5" />
+    </div>
+  );
+}
+
+// Resolves trailing header clearance matching the pinned top-right chrome cluster.
+function resolveHeaderRightSlot(
+  canShowSidePane: boolean,
+  hasWindowControls: boolean,
+): HeaderReservedRightSlot {
+  if (canShowSidePane && hasWindowControls) return "both";
+  if (hasWindowControls) return "window-controls";
+  if (canShowSidePane) return "toggle";
+  return "none";
+}
+
+// Pinned non-sliding top-left brand badge / sidebar toggle aligned to exact ShellSidebarHeader coordinates.
+function ShellTopLeftChrome({
+  platform,
+  isSettingsView,
+  showOnboarding,
+  sidebarOpen,
+  effectiveSidebarOpen,
+  onToggleSidebar,
+  onStartNewThread,
+}: {
+  platform: HostPlatform;
+  isSettingsView: boolean;
+  showOnboarding: boolean;
+  sidebarOpen: boolean;
+  effectiveSidebarOpen: boolean;
+  onToggleSidebar: () => void;
+  onStartNewThread: () => void;
+}) {
+  const { t } = useTranslation();
+  const isMac = platform === "macos";
+  const isWindows = platform === "windows";
+  const showStaticBadge = isSettingsView || showOnboarding;
+  const sidebarShortcutLabel = formatShortcutLabel(
+    TOGGLE_SIDEBAR_SPEC,
+    platform,
+  );
+  const newThreadShortcutLabel = formatShortcutLabel(NEW_THREAD_SPEC, platform);
+
+  return (
+    <div
+      data-testid="shell-top-left-chrome"
+      data-platform={platform}
+      className={cn(
+        "pointer-events-auto absolute z-30 flex h-12 items-center gap-0.5 select-none",
+        isWindows ? "top-1.5" : "top-1",
+        isMac ? "left-20" : "left-3",
+      )}
+    >
+      {showStaticBadge ? (
+        <span className="flex size-7 items-center justify-center">
+          <BrandBadge />
+        </span>
+      ) : (
+        <>
+          <BrandSidebarToggleButton
+            sidebarOpen={sidebarOpen}
+            shortcutLabel={sidebarShortcutLabel}
+            isMac={isMac}
+            onToggle={onToggleSidebar}
+          />
+          {!effectiveSidebarOpen && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-md"
+                    data-testid="collapsed-new-thread"
+                    aria-label={t("sidebar.newThread")}
+                    onClick={onStartNewThread}
+                    className="text-foreground hover:bg-hover hover:text-foreground"
+                  />
+                }
+              >
+                <PlusCircle />
+              </TooltipTrigger>
+              <AppTooltipContent side="bottom">
+                <span className="text-sm">
+                  {t("sidebar.newThread")} ({newThreadShortcutLabel})
+                </span>
+              </AppTooltipContent>
+            </Tooltip>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// Pinned non-sliding top-right side-pane toggle and Win/Linux window caption buttons.
+function ShellTopRightChrome({
+  platform,
+  canShowSidePane,
+  sidePaneOpen,
+  onToggleSidePane,
+}: {
+  platform: HostPlatform;
+  canShowSidePane: boolean;
+  sidePaneOpen: boolean;
+  onToggleSidePane: () => void;
+}) {
+  const { t } = useTranslation();
+  const isWindows = platform === "windows";
+  const sidePaneShortcutLabel = formatShortcutLabel(
+    TOGGLE_SIDE_PANE_SPEC,
+    platform,
+  );
+  const toggleLabel = sidePaneOpen
+    ? t("sidePane.close")
+    : t("titlebar.toggleSidePane");
+
+  return (
+    <div
+      data-testid="shell-top-right-chrome"
+      data-platform={platform}
+      className={cn(
+        "pointer-events-auto absolute z-30 flex h-12 items-center gap-0.5 select-none",
+        isWindows ? "top-1.5 right-3.5" : "top-1 right-3",
+      )}
+    >
+      {canShowSidePane && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-md"
+                data-testid={
+                  sidePaneOpen ? "side-pane-close" : "titlebar-toggle-side-pane"
+                }
+                aria-label={toggleLabel}
+                aria-pressed={sidePaneOpen}
+                onClick={onToggleSidePane}
+                className={cn(
+                  "text-foreground hover:bg-hover hover:text-foreground",
+                  sidePaneOpen && "bg-selected text-foreground",
+                )}
+              />
+            }
+          >
+            {sidePaneOpen ? (
+              <PanelRightExpandedIcon />
+            ) : (
+              <PanelRightCollapsedIcon />
+            )}
+          </TooltipTrigger>
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">
+              {toggleLabel} ({sidePaneShortcutLabel})
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
+      )}
+      <WindowControls />
+    </div>
+  );
+}
 
 // Builds title-bar thread chrome props when an active thread stage is visible.
 function buildTitleBarThreadChrome(params: {
@@ -115,6 +320,10 @@ export function DesktopShell() {
   const stage = useAppShellStage();
   const gitStatus = useWorkspaceGitStore((state) => state.status);
   const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
+  const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
+  const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
+  const toggleSidePane = useLayoutStore((state) => state.toggleSidePane);
+  const startNewThread = useNavigationStore((state) => state.startNewThread);
   const activeBranchPullRequest = useActiveBranchPullRequest();
   const writeLeaseBusy = useWriteLeaseBusy();
   const activeRootKey = stage.activeExecutionRoot
@@ -142,41 +351,58 @@ export function DesktopShell() {
   });
 
   const workspaceStageContent = stage.activeThread ? (
-    <ThreadView
-      key={stage.activeThread.id}
-      thread={stage.activeThread}
-      workspace={stage.activeThreadWorkspace}
-      providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
-      onRelocateWorkspace={relocateWorkspaceWithPicker}
-      onRestoreThread={restoreWorkspaceThread}
-      onRequestDeleteThread={setPendingBannerDelete}
-      writeLeaseBusy={writeLeaseBusy}
-      composerGitSlot={composerGitSlot}
-      threadPullRequestsSlot={
-        <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
-      }
-      renderComposerExtensions={(params) => (
-        <ComposerExtensionsButton {...params} />
-      )}
-      onRebuildWorktree={rebuildMissingThreadWorktree}
-      renderMissingWorktreeBanner={(params) => (
-        <MissingWorktreeBanner {...params} />
-      )}
-      archivedBannerExtraActions={
-        <ThreadExportMenu
-          thread={stage.projectedActiveThread ?? stage.activeThread}
-          buttonVariant="outline"
-          testId="archived-banner-export"
-        />
-      }
-    />
+    <Suspense fallback={<ThreadStageFallback />}>
+      <ThreadView
+        key={stage.activeThread.id}
+        thread={stage.activeThread}
+        workspace={stage.activeThreadWorkspace}
+        providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
+        onRelocateWorkspace={relocateWorkspaceWithPicker}
+        onRestoreThread={restoreWorkspaceThread}
+        onRequestDeleteThread={setPendingBannerDelete}
+        writeLeaseBusy={writeLeaseBusy}
+        composerGitSlot={composerGitSlot}
+        threadPullRequestsSlot={
+          <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
+        }
+        renderComposerExtensions={(params) => (
+          <ComposerExtensionsButton {...params} />
+        )}
+        onRebuildWorktree={rebuildMissingThreadWorktree}
+        renderMissingWorktreeBanner={(params) => (
+          <MissingWorktreeBanner {...params} />
+        )}
+        archivedBannerExtraActions={
+          <ThreadExportMenu
+            thread={stage.projectedActiveThread ?? stage.activeThread}
+            buttonVariant="outline"
+            testId="archived-banner-export"
+          />
+        }
+      />
+    </Suspense>
   ) : (
     <HomeView />
   );
 
   const shellChrome = resolvePlatformShellChrome(stage.platform);
-  const effectiveSidebarOpen =
-    stage.activeView === "settings" ? true : stage.sidebarOpen;
+  const isSettingsView = stage.activeView === "settings";
+  const effectiveSidebarOpen = isSettingsView
+    ? true
+    : stage.showOnboarding
+      ? false
+      : stage.sidebarOpen;
+  const hasWindowControls = isDesktopHost() && stage.platform !== "macos";
+  const reservedRightSlot = resolveHeaderRightSlot(
+    stage.canShowSidePane,
+    hasWindowControls,
+  );
+  const reservedLeftSlot: HeaderReservedLeftSlot =
+    !effectiveSidebarOpen && !isSettingsView
+      ? stage.showOnboarding
+        ? "toggle"
+        : "toggle-and-new"
+      : "none";
 
   const mainWorkspaceSheet = (
     <main
@@ -187,11 +413,14 @@ export function DesktopShell() {
     >
       <TitleBar
         threadChrome={titleBarThreadChrome}
-        showSidePaneToggle={stage.canShowSidePane && !stage.showRightSidePane}
+        showSidePaneToggle={false}
         showTerminalToggle={stage.canShowSidePane}
         terminalOpen={stage.showTerminalDrawer}
         onToggleTerminal={stage.handleToggleTerminal}
-        hideWindowControls={stage.showRightSidePane}
+        hideWindowControls
+        hideCollapsedBrandControls
+        reservedLeftSlot={reservedLeftSlot}
+        reservedRightSlot={stage.showRightSidePane ? "none" : reservedRightSlot}
       />
       <UncleanExitRecoveryBanner />
       <ShellWorkspaceBody
@@ -208,13 +437,34 @@ export function DesktopShell() {
   );
 
   return (
-    <div className="flex h-dvh w-screen overflow-hidden bg-sidebar text-foreground">
+    <div className="relative flex h-dvh w-screen overflow-hidden bg-sidebar text-foreground">
+      <ShellTopLeftChrome
+        platform={stage.platform}
+        isSettingsView={isSettingsView}
+        showOnboarding={stage.showOnboarding}
+        sidebarOpen={stage.sidebarOpen}
+        effectiveSidebarOpen={effectiveSidebarOpen}
+        onToggleSidebar={toggleSidebar}
+        onStartNewThread={() => startNewThread()}
+      />
+
+      <ShellTopRightChrome
+        platform={stage.platform}
+        canShowSidePane={stage.canShowSidePane}
+        sidePaneOpen={sidePaneOpen}
+        onToggleSidePane={toggleSidePane}
+      />
+
       <ResizableSidebarFrame
         open={effectiveSidebarOpen}
-        resizable={stage.activeView !== "settings"}
+        resizable={!isSettingsView}
         platform={stage.platform}
       >
-        {stage.activeView === "settings" ? <SettingsSidebar /> : <Sidebar />}
+        {isSettingsView ? (
+          <SettingsSidebar hideBrandBadge />
+        ) : (
+          <Sidebar showHeaderToggle={false} />
+        )}
       </ResizableSidebarFrame>
 
       <div
@@ -226,6 +476,8 @@ export function DesktopShell() {
       >
         <ShellHorizontalCanvas
           showRightSidePane={stage.showRightSidePane}
+          suppressSidePaneAnimation={isSettingsView}
+          sidePaneReservedRightSlot={reservedRightSlot}
           activeExecutionRoot={stage.activeExecutionRoot}
           gitStatusByPath={stage.gitStatusByPath}
           mainSheet={mainWorkspaceSheet}

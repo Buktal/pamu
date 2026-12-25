@@ -4,7 +4,7 @@
  */
 import { cn } from "cn";
 import { Bug, FileText, Layers, Sparkles } from "lucide-react";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 
@@ -37,12 +37,34 @@ export function HomeStarterChips({
   className,
 }: HomeStarterChipsProps) {
   const { t } = useTranslation();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [overflowRight, setOverflowRight] = useState(false);
+
+  // Shows a soft right-edge fade cue whenever starter chips overflow horizontally on narrow viewports.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const update = () => {
+      setOverflowRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, []);
 
   return (
     <div
+      ref={scrollRef}
       data-testid="home-starter-chips"
       className={cn(
         "pamu-scrollbar-hidden w-full min-w-0 overflow-x-auto",
+        overflowRight && "pamu-sidebar-fade-mask",
         className,
       )}
     >

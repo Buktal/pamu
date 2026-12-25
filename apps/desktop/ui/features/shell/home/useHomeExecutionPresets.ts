@@ -12,15 +12,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { updateWorkspaceDefaults } from "@/agent/client";
 import {
   buildInstanceProviderSettings,
-  readinessBadgeSpec,
   resolveInstanceSwitcherLabel,
+} from "@/features/providers/providerDescriptorUi";
+import {
+  readinessBadgeSpec,
   useProviderInstances,
-} from "@/features/providers";
+} from "@/features/providers/status";
 import {
   type ProviderInstanceSwitchControl,
   resolveProviderSeedExecutionSettings,
 } from "@/features/threads/composer";
-import { WORKSPACES_QUERY_KEY } from "@/features/workspace";
+import { WORKSPACES_QUERY_KEY } from "@/features/workspace/workspaceCommands";
 import { appToast, useSettingsStore } from "@/state";
 
 type HomeTranslator = TFunction;

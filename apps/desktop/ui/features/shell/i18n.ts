@@ -14,8 +14,8 @@ export const shellLocale = defineLocaleBundle({
       eyebrow: "仅限桌面端",
       title: "请在 Pamu 桌面应用中运行",
       description:
-        "Pamu 需要本地桌面宿主访问文件系统、Git 仓库、集成终端与本机 Agent CLI，不支持在普通浏览器标签页中运行。",
-      devHint: "本地开发请使用桌面宿主命令启动：",
+        "Pamu 需要本地桌面应用访问文件系统、Git 仓库、集成终端与本机智能体 CLI，不支持在普通浏览器标签页中运行。",
+      devHint: "本地开发请使用以下命令启动桌面应用：",
     },
     renderError: {
       eyebrow: "界面异常",
@@ -68,7 +68,7 @@ export const shellLocale = defineLocaleBundle({
       workspaceDefaultsCancel: "取消",
       workspaceDefaultsSave: "保存",
       workspaceDefaultsSaved: "已保存工作区默认预设",
-      manageWorktrees: "管理 Worktrees",
+      manageWorktrees: "管理工作副本",
       relocateWorkspace: "重新定位目录",
       removeWorkspace: "移除空工作区",
       workspaceMissing: "目录已移走",
@@ -115,7 +115,7 @@ export const shellLocale = defineLocaleBundle({
       greetingNoon: "中午好，接下来要做什么？",
       greetingAfternoon: "下午好，准备做点什么？",
       greetingEvening: "晚上好，还有什么要处理？",
-      greetingLateNight: "夜深了，早点休息。",
+      greetingLateNight: "夜深了，专注收尾吧。",
       workspacePlaceholder: "选择工作区",
       openWorkspaceMenuAction: "打开本地目录…",
       recentWorkspacesLabel: "最近工作区",
@@ -155,8 +155,15 @@ export const shellLocale = defineLocaleBundle({
       title: "关于 Pamu",
       description: "你的本地 AI 智能体工作台。",
       close: "关闭",
-      goToSettings: "前往设置",
-      exportDiagnosticBundle: "导出诊断包",
+      moreSettings: "更多设置…",
+      updatesLabel: "更新",
+      upToDate: "已是最新版本",
+      updateCheckFailed: "检查更新失败",
+      checkingUpdates: "正在检查…",
+      checkForUpdates: "检查更新",
+      viewUpdateAction: "查看更新 v{{version}}",
+      linksLabel: "相关链接",
+      releasesAction: "发行说明",
       copyVersionAria: "复制版本号 v{{version}}",
       copyVersionTooltip: "点击复制版本号",
       versionCopied: "已复制版本号",
@@ -165,7 +172,7 @@ export const shellLocale = defineLocaleBundle({
     diagnostics: {
       dialogTitle: "导出离线诊断包",
       dialogDescription:
-        "在本地打包脱敏排障日志（≤ 10 MiB），绝不自动上传。导出后会在文件管理器中打开所在位置。",
+        "在本地打包脱敏排障日志（≤ 10 MB），绝不自动上传。导出后会在文件管理器中打开所在位置。",
       privacyTitle: "隐私与脱敏保障",
       offlineOnlyBadge: "纯离线本地保存",
       guaranteeSecrets:
@@ -173,14 +180,22 @@ export const shellLocale = defineLocaleBundle({
       guaranteePaths:
         "将用户主目录归一为 ~，将已登记工作区路径归一为 <workspace-N>。",
       guaranteeSizeLimit:
-        "归档严格限制在 {{limit}} 以内，超限时按时间顺序截断较旧日志并在 manifest.json 标注。",
-      includedListTitle: "包含文件（严格白名单）",
+        "归档严格限制在 {{limit}} 以内，超限时按时间顺序截断较旧日志并在包内说明。",
+      includedListTitle: "包含内容",
+      includedManifest: "清单与截断说明",
+      includedEnvironment: "运行环境摘要",
+      includedRedactedSettings: "脱敏设置",
+      includedRedactedProviders: "脱敏智能体配置",
+      includedRedactedMcp: "脱敏扩展服务配置",
+      includedLogs: "近期运行日志",
+      excludedCredentials: "保存的凭据",
+      excludedChatHistoryDb: "本地对话数据库",
       excludedWorkspaceSource: "项目源码",
       excludedTerminalOutput: "终端输出",
       guaranteeExcludedStores: "绝不包含：{{stores}}。",
-      truncatedTitle: "已达到 10 MiB 上限，已截断较旧日志",
+      truncatedTitle: "已达到 10 MB 上限，已截断较旧日志",
       truncatedDescription:
-        "已按时间顺序省略 {{omitted}} 条较旧日志事件，确保归档不超过 {{limit}}（详见 manifest.json）。",
+        "已按时间顺序省略 {{omitted}} 条较旧日志事件，确保归档不超过 {{limit}}（详见包内清单）。",
       exportSavedTitle: "诊断包已离线保存并定位",
       exportSavedDetail: "{{path}}（{{size}}）",
       exportSavedGeneric: "已写入本地 .zip 归档（{{size}}）。",
@@ -234,7 +249,7 @@ export const shellLocale = defineLocaleBundle({
       emptyRecent: "当前范围内暂无活跃对话。",
       emptyMatches: "未找到与「{{query}}」匹配的活跃对话或正文。",
       emptyHint:
-        "提示：可开启上方「含已归档」开关或在「设置 → 归档管理」中查找已归档对话。",
+        "提示：可开启上方「含已归档」开关或在「设置 → 归档对话」中查找已归档对话。",
       includeArchived: "含已归档",
       switchToAllWorkspaces: "改为搜索全部工作区",
       shortQueryNotice:
@@ -254,8 +269,8 @@ export const shellLocale = defineLocaleBundle({
       settlingDescription: "正在安全结束运行中的任务，最长等待 15 秒。",
       activeTurnsHeading: "运行中的任务（{{count}}）",
       pendingInteractionsHeading: "待处理审批与问答（{{count}}）",
-      activeWorktreeCreationsHeading: "正在创建的 Worktree（{{count}}）",
-      worktreeCreationFallback: "工作副本（Worktree）",
+      activeWorktreeCreationsHeading: "正在创建的工作副本（{{count}}）",
+      worktreeCreationFallback: "工作副本",
       worktreeCreationStatus: "创建中",
       activeCheckpointRestoresHeading: "正在恢复的检查点（{{count}}）",
       checkpointRestoreFilesCount: "{{count}} 个文件",
@@ -311,7 +326,7 @@ export const shellLocale = defineLocaleBundle({
       cancel: "取消",
       confirm: "永久删除",
       deleting: "正在删除…",
-      worktreeRemoveLabel: "同时移除关联的工作副本（Worktree）",
+      worktreeRemoveLabel: "同时移除关联的工作副本",
       worktreePreservesBranch: "不会删除 Git 本地分支，可随时重新检出。",
       worktreeCleanBadge: "无未提交改动",
       worktreeDirtyBadge: "未提交改动（{{count}}）",
@@ -325,13 +340,13 @@ export const shellLocale = defineLocaleBundle({
         "已勾选强制移除：删除对话后将同时丢弃上述未提交改动并永久删除该工作副本目录。",
       worktreeBlockedHeading: "当前被以下占用项阻塞，暂不可联动移除：",
       worktreeMissingNote:
-        "该工作副本目录在磁盘上已不存在，可在「管理 Worktrees」中清理失效记录。",
+        "该工作副本目录在磁盘上已不存在，可在「管理工作副本」中清理失效记录。",
       worktreeKeptBlocked:
-        "对话已删除，但关联工作副本因仍有活动任务（如终端或运行中回复）而保留在磁盘上；请在「管理 Worktrees」中查看或稍后移除。",
+        "对话已删除，但关联工作副本因仍有活动任务（如终端或运行中回复）而保留在磁盘上；请在「管理工作副本」中查看或稍后移除。",
       worktreeKeptRequiresForce:
-        "对话已删除，但关联工作副本包含未提交改动、锁定状态或子模块，已保留在磁盘上；如需彻底清理请前往「管理 Worktrees」强制移除。",
+        "对话已删除，但关联工作副本包含未提交改动、锁定状态或子模块，已保留在磁盘上；如需彻底清理请前往「管理工作副本」强制移除。",
       worktreeKeptFailed:
-        "对话已删除，但未能移除关联工作副本（{{reason}}）；该目录仍保留在磁盘上，请在「管理 Worktrees」中重试。",
+        "对话已删除，但未能移除关联工作副本（{{reason}}）；该目录仍保留在磁盘上，请在「管理工作副本」中重试。",
     },
     batchDeleteDialog: {
       title: "批量永久删除已归档对话？",
@@ -347,11 +362,11 @@ export const shellLocale = defineLocaleBundle({
       tagline: "Your local AI agent workspace",
     },
     desktopHost: {
-      eyebrow: "Desktop Only",
-      title: "Desktop App Required",
+      eyebrow: "Desktop only",
+      title: "Desktop app required",
       description:
-        "Pamu relies on the native desktop host to access local workspaces, Git repositories, integrated terminals, and local Agent CLIs. Plain browser tabs are not supported.",
-      devHint: "For local development, launch the desktop host with:",
+        "Pamu relies on the desktop app to access local workspaces, Git repositories, integrated terminals, and local Agent CLIs. Plain browser tabs are not supported.",
+      devHint: "For local development, launch the desktop app with:",
     },
     renderError: {
       eyebrow: "Render Error",
@@ -391,8 +406,8 @@ export const shellLocale = defineLocaleBundle({
       openWorkspace: "Open local folder",
       newThreadInWorkspace: "New chat in {{name}}",
       workspaceMoreActions: "More workspace actions",
-      workspaceDefaults: "Workspace Defaults",
-      workspaceDefaultsTitle: "Workspace Default Presets",
+      workspaceDefaults: "Workspace defaults",
+      workspaceDefaultsTitle: "Workspace default presets",
       workspaceDefaultsDescription:
         'Configure the default agent, model, and permission mode for new chats in "{{name}}". Unset fields inherit global defaults.',
       workspaceDefaultsInstanceLabel: "Default agent",
@@ -404,7 +419,7 @@ export const shellLocale = defineLocaleBundle({
       workspaceDefaultsCancel: "Cancel",
       workspaceDefaultsSave: "Save",
       workspaceDefaultsSaved: "Workspace default presets saved",
-      manageWorktrees: "Manage Worktrees",
+      manageWorktrees: "Manage worktrees",
       relocateWorkspace: "Relocate folder",
       removeWorkspace: "Remove empty workspace",
       workspaceMissing: "Moved",
@@ -495,32 +510,47 @@ export const shellLocale = defineLocaleBundle({
       title: "About Pamu",
       description: "Local desktop workbench for AI agents.",
       close: "Close",
-      goToSettings: "Open settings",
-      exportDiagnosticBundle: "Export diagnostic bundle",
+      moreSettings: "More settings…",
+      updatesLabel: "Updates",
+      upToDate: "Up to date",
+      updateCheckFailed: "Update check failed",
+      checkingUpdates: "Checking…",
+      checkForUpdates: "Check for updates",
+      viewUpdateAction: "View update v{{version}}",
+      linksLabel: "Links",
+      releasesAction: "Release notes",
       copyVersionAria: "Copy version v{{version}}",
       copyVersionTooltip: "Click to copy version",
       versionCopied: "Version copied",
       reportBugAction: "Report a bug",
     },
     diagnostics: {
-      dialogTitle: "Export Offline Diagnostic Bundle",
+      dialogTitle: "Export offline diagnostic bundle",
       dialogDescription:
-        "Creates a redacted troubleshooting archive locally (≤ 10 MiB) with zero uploads, then reveals it in your file manager.",
-      privacyTitle: "Privacy & Redaction Guarantees",
+        "Creates a redacted troubleshooting archive locally (≤ 10 MB) with zero uploads, then reveals it in your file manager.",
+      privacyTitle: "Privacy and redaction",
       offlineOnlyBadge: "Offline local export",
       guaranteeSecrets:
         "Scrubs stored instance secrets, Bearer/JWT/API keys, URL credentials, and sensitive keys while preserving safe diagnostic counts like max_tokens.",
       guaranteePaths:
         "Normalizes user home paths to ~ and registered workspace roots to <workspace-N>.",
       guaranteeSizeLimit:
-        "Strictly capped at {{limit}}; older log entries are trimmed chronologically and recorded in manifest.json when over budget.",
-      includedListTitle: "Included Files (Strict Whitelist)",
+        "Strictly capped at {{limit}}; older log entries are trimmed chronologically and noted in the archive manifest when over budget.",
+      includedListTitle: "Included contents",
+      includedManifest: "Manifest and trim notes",
+      includedEnvironment: "Environment summary",
+      includedRedactedSettings: "Redacted settings",
+      includedRedactedProviders: "Redacted agent config",
+      includedRedactedMcp: "Redacted extension config",
+      includedLogs: "Recent logs",
+      excludedCredentials: "saved credentials",
+      excludedChatHistoryDb: "local chat database",
       excludedWorkspaceSource: "workspace source code",
       excludedTerminalOutput: "terminal scrollback",
       guaranteeExcludedStores: "Never included: {{stores}}.",
-      truncatedTitle: "10 MiB limit reached — older logs trimmed",
+      truncatedTitle: "10 MB limit reached — older logs trimmed",
       truncatedDescription:
-        "Omitted {{omitted}} older log events chronologically to stay within {{limit}} (details recorded in manifest.json).",
+        "Omitted {{omitted}} older log events chronologically to stay within {{limit}} (details recorded in the archive manifest).",
       exportSavedTitle: "Diagnostic bundle saved offline",
       exportSavedDetail: "{{path}} ({{size}})",
       exportSavedGeneric: "Saved local .zip archive ({{size}}).",
@@ -532,7 +562,7 @@ export const shellLocale = defineLocaleBundle({
       exportFailedFallback:
         "Could not write to the selected location. Check folder permissions and try again.",
       close: "Close",
-      saveBundleAction: "Export Diagnostic Bundle (.zip)",
+      saveBundleAction: "Export diagnostic bundle (.zip)",
       savingAction: "Exporting…",
     },
     threadSearch: {
@@ -540,7 +570,7 @@ export const shellLocale = defineLocaleBundle({
       description:
         "Run quick commands, switch workspaces, jump to settings sections, or search active chats and messages.",
       inputPlaceholder:
-        "Search chats, commands, workspaces, or settings… (type > for commands)",
+        "Search chats, files, commands, workspaces, or settings… (type > for commands)",
       inputLabel: "Search chats and commands",
       clearQuery: "Clear query",
       scopeLabel: "Search scope",
@@ -673,13 +703,13 @@ export const shellLocale = defineLocaleBundle({
       worktreeBlockedHeading:
         "Coupled removal is disabled while the following resources are active:",
       worktreeMissingNote:
-        "This worktree folder is already missing on disk. You can prune stale records in Manage Worktrees.",
+        "This worktree folder is already missing on disk. You can prune stale records in Manage worktrees.",
       worktreeKeptBlocked:
-        "Chat deleted, but its worktree copy was kept on disk because active resources are still using it. Open Manage Worktrees to inspect blockers or remove it later.",
+        "Chat deleted, but its worktree copy was kept on disk because active resources are still using it. Open Manage worktrees to inspect blockers or remove it later.",
       worktreeKeptRequiresForce:
-        "Chat deleted, but its worktree copy was kept on disk because it has uncommitted changes, a lock, or submodules. Open Manage Worktrees to force-remove it.",
+        "Chat deleted, but its worktree copy was kept on disk because it has uncommitted changes, a lock, or submodules. Open Manage worktrees to force-remove it.",
       worktreeKeptFailed:
-        "Chat deleted, but removing its worktree copy failed ({{reason}}). The directory remains on disk; retry in Manage Worktrees.",
+        "Chat deleted, but removing its worktree copy failed ({{reason}}). The directory remains on disk; retry in Manage worktrees.",
     },
     batchDeleteDialog: {
       title: "Delete archived chats permanently?",

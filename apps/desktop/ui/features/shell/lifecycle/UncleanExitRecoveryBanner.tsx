@@ -5,7 +5,7 @@
  */
 
 import type { UncleanExitInfo } from "@pamu/contracts";
-import { FileArchive, Info, X } from "lucide-react";
+import { AlertTriangle, FileArchive, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { useDialogStore, useLifecycleStore } from "@/state";
@@ -29,8 +29,14 @@ export function UncleanExitRecoveryBannerView({
       className="shrink-0 px-4 pt-2"
     >
       <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border-subtle bg-surface py-1 pr-1 pl-3 text-sm text-muted-foreground">
-        <Info aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
-        <span className="min-w-0 flex-1 truncate">
+        <AlertTriangle
+          aria-hidden="true"
+          className="size-3.5 shrink-0 text-warning-surface-foreground"
+        />
+        <span
+          title={t("uncleanExit.message")}
+          className="min-w-0 flex-1 truncate"
+        >
           {t("uncleanExit.message")}
         </span>
         <Button

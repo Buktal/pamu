@@ -27,9 +27,9 @@ import {
   AppDialogTitle,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
 import { CommandPaletteResultsList } from "./CommandPaletteRows";
 import type { GroupedCommandPaletteEntries } from "./commandPaletteModel";
 import type {
@@ -63,21 +63,25 @@ function ThreadSearchScopeBar({
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-1.5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <SegmentedControl<ThreadSearchScope>
           value={effectiveScope}
           onValueChange={onScopeChange}
           ariaLabel={t("threadSearch.scopeLabel")}
           size="xs"
-          className="bg-popover"
+          className="max-w-full bg-popover"
           options={[
             {
               value: "current",
-              label: activeWorkspace
-                ? t("threadSearch.scopeCurrentWorkspaceNamed", {
+              label: activeWorkspace ? (
+                <span className="inline-block max-w-36 truncate align-bottom">
+                  {t("threadSearch.scopeCurrentWorkspaceNamed", {
                     name: activeWorkspace.name,
-                  })
-                : t("threadSearch.scopeCurrentWorkspace"),
+                  })}
+                </span>
+              ) : (
+                t("threadSearch.scopeCurrentWorkspace")
+              ),
               disabled: activeWorkspaceId === null,
               testId: "thread-search-scope-current",
             },
@@ -112,17 +116,20 @@ function ThreadSearchScopeBar({
         </Button>
       </div>
 
-      {shouldSearchThreads && response && !loading && (
-        <span className="font-mono text-xs tabular-nums text-subtle-foreground">
-          {response.truncated
+      <span
+        aria-live="polite"
+        className="font-mono text-xs tabular-nums text-subtle-foreground"
+      >
+        {shouldSearchThreads && response && !loading
+          ? response.truncated
             ? t("threadSearch.resultCountTruncated", {
                 count: response.hits.length,
               })
             : t("threadSearch.resultCount", {
                 count: response.hits.length,
-              })}
-        </span>
-      )}
+              })
+          : ""}
+      </span>
     </div>
   );
 }
@@ -167,7 +174,7 @@ export function ThreadSearchResultsBody({
   if (loading && unifiedRowCount === 0) {
     return (
       <div className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
-        <Spinner className="size-4" />
+        <AppSpinner className="size-4" />
         <span>{t("threadSearch.loading")}</span>
       </div>
     );
@@ -245,7 +252,10 @@ export function CommandPaletteDialog() {
     response,
     loading,
     searchError,
-    setSelectedIndex,
+    handleCompositionStart,
+    handleCompositionEnd,
+    handleHoverRow,
+    handleListMouseMove,
     inputRef,
     listRef,
     effectiveScope,
@@ -271,7 +281,7 @@ export function CommandPaletteDialog() {
       <AppDialogContent
         showCloseButton={false}
         data-testid="thread-search-dialog"
-        className="top-16 max-w-lg translate-y-0 gap-0 overflow-hidden border-border p-0 shadow-lg sm:top-20 sm:max-w-lg"
+        className="top-10 flex max-h-[calc(100dvh-5rem)] max-w-lg translate-y-0 flex-col gap-0 overflow-hidden border-border p-0 shadow-lg sm:top-16 sm:max-w-lg"
       >
         <AppDialogTitle className="sr-only">
           {t("threadSearch.title")}
@@ -280,7 +290,7 @@ export function CommandPaletteDialog() {
           {t("threadSearch.description")}
         </AppDialogDescription>
 
-        <div className="border-b border-border px-2 py-1.5">
+        <div className="shrink-0 border-b border-border px-2 py-1.5">
           <AppInputGroup className="h-8 border-0 bg-transparent px-1.5 shadow-none hover:border-transparent focus-within:border-transparent has-[[data-slot=input-group-control]:focus-visible]:border-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-0">
             <InputGroupAddon align="inline-start" className="pl-0">
               <Search className="size-4 text-subtle-foreground" />
@@ -295,6 +305,8 @@ export function CommandPaletteDialog() {
               aria-activedescendant={activeOptionId}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              onCompositionStart={handleCompositionStart}
+              onCompositionEnd={handleCompositionEnd}
               onKeyDown={handleInputKeyDown}
               placeholder={t("threadSearch.inputPlaceholder")}
               aria-label={t("threadSearch.inputLabel")}
@@ -304,7 +316,7 @@ export function CommandPaletteDialog() {
             {(loading || hasAnyQueryText) && (
               <InputGroupAddon align="inline-end" className="pr-0">
                 {loading && (
-                  <Spinner className="size-3.5 shrink-0 text-muted-foreground" />
+                  <AppSpinner className="size-3.5 shrink-0 text-muted-foreground" />
                 )}
                 {hasAnyQueryText && (
                   <InputGroupButton
@@ -366,7 +378,8 @@ export function CommandPaletteDialog() {
           role="listbox"
           aria-label={t("threadSearch.title")}
           data-testid="thread-search-results"
-          className="max-h-[min(440px,calc(100dvh-240px))] min-h-36 overflow-y-auto px-2 py-2 [scrollbar-gutter:stable]"
+          onMouseMove={handleListMouseMove}
+          className="min-h-0 flex-1 overflow-y-auto px-2 py-2 [scrollbar-gutter:stable]"
         >
           <ThreadSearchResultsBody
             listboxId={listboxId}
@@ -382,13 +395,13 @@ export function CommandPaletteDialog() {
             fileHits={visibleFileHits}
             activeSelectedIndex={activeSelectedIndex}
             onSwitchToAllWorkspaces={() => setScope("all")}
-            onHover={setSelectedIndex}
+            onHover={handleHoverRow}
             onSelectHit={handleSelectHit}
             onSelectFile={handleSelectFile}
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface px-3 py-2 text-sm text-subtle-foreground">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle bg-surface px-3 py-2 text-sm text-subtle-foreground">
           <span>{t("threadSearch.keyboardHint")}</span>
         </div>
       </AppDialogContent>

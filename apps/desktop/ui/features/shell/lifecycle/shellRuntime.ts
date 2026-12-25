@@ -20,7 +20,7 @@ import {
   type TerminalExecutionRootRef,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { THREADS_QUERY_KEY } from "@/features/workspace";
+import { THREADS_QUERY_KEY } from "@/features/workspace/workspaceCommands";
 import { applyLanguagePreference } from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
@@ -117,7 +117,7 @@ export function registerGlobalShellShortcuts(
 export function subscribeHostMenuActions(): () => void {
   return attachAsyncSubscription((isActive) =>
     subscribeMenuActions((action) => {
-      if (!isActive()) return;
+      if (!isActive() || isBlockingModalOpen()) return;
       if (action === "open-settings") {
         useNavigationStore.getState().setActiveView("settings");
       } else if (action === "open-about") {

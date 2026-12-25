@@ -10,19 +10,30 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
-  FileText,
-  Folder,
+  ExternalLink,
   FolderGit2,
+  FolderTree,
+  GitCompareArrows,
+  Info,
   MessageSquareText,
+  PanelLeft,
+  PanelRight,
+  PlusCircle,
+  RotateCcw,
   Settings,
   Sparkles,
+  SquareTerminal,
+  SunMoon,
   Terminal,
   User,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { ShortcutKbd } from "@/components/FormField";
+import { WorkspaceFileIcon } from "@/components/file-icon/WorkspaceFileIcon";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatRelativeTime } from "@/lib/format";
@@ -93,6 +104,22 @@ function MatchKindBadge({ kind }: { kind: ThreadSearchMatchKind }) {
   );
 }
 
+const ACTION_ICON_BY_ID: Readonly<Record<string, typeof Terminal>> = {
+  "action:new-thread": PlusCircle,
+  "action:toggle-sidebar": PanelLeft,
+  "action:toggle-side-pane": PanelRight,
+  "action:toggle-terminal": SquareTerminal,
+  "action:open-settings": Settings,
+  "action:open-external-editor": ExternalLink,
+  "action:open-files-pane": FolderTree,
+  "action:open-changes-pane": GitCompareArrows,
+  "action:cycle-theme": SunMoon,
+  "action:zoom-in": ZoomIn,
+  "action:zoom-out": ZoomOut,
+  "action:zoom-reset": RotateCcw,
+  "action:open-about": Info,
+};
+
 // Renders one selectable command, workspace switch, or settings jump row.
 export function CommandPaletteEntryRow({
   entry,
@@ -115,7 +142,7 @@ export function CommandPaletteEntryRow({
       ? FolderGit2
       : entry.kind === "settings"
         ? Settings
-        : Terminal;
+        : (ACTION_ICON_BY_ID[entry.id] ?? Terminal);
   const primaryLabel = entry.kind === "workspace" ? entry.name : entry.label;
 
   return (
@@ -258,7 +285,6 @@ export function WorkspaceFileHitRow({
   onHover: (index: number) => void;
   onSelect: (entry: WorkspaceFileEntry) => void;
 }) {
-  const Icon = entry.kind === "directory" ? Folder : FileText;
   return (
     <Pressable
       id={`${listboxId}-option-${linearIndex}`}
@@ -278,7 +304,11 @@ export function WorkspaceFileHitRow({
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon className="size-4 shrink-0 text-subtle-foreground" />
+        <WorkspaceFileIcon
+          name={entry.label}
+          kind={entry.kind}
+          className="size-4 shrink-0"
+        />
         <span className="min-w-0 truncate text-base font-normal text-foreground">
           <HighlightedSnippet text={entry.label} query={trimmedQuery} />
         </span>

@@ -13,6 +13,7 @@ export function useNarrowViewportAutoCollapse(): void {
   );
   useEffect(() => {
     if (typeof window === "undefined") return;
+    applyNarrowViewportCollapse(window.innerWidth);
     const schedule = debounce(() => {
       applyNarrowViewportCollapse(window.innerWidth);
     }, 300);

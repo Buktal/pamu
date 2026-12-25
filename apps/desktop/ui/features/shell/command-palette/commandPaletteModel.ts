@@ -75,11 +75,11 @@ export interface CommandPaletteActionLabels {
 
 export interface CommandPaletteActionHandlers {
   onNewThread: () => void;
-  onToggleSidebar: () => void;
+  onToggleSidebar?: () => void;
   onToggleSidePane: () => void;
   onOpenFilesPane: () => void;
   onOpenChangesPane: () => void;
-  onToggleTerminal: () => void;
+  onToggleTerminal?: () => void;
   onOpenInExternalEditor?: () => void;
   onCycleTheme: () => void;
   onZoomIn: () => void;

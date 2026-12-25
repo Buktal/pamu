@@ -12,12 +12,6 @@ import type { TFunction } from "i18next";
 import { type MutableRefObject, type RefObject, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  handoffFailedHomeSubmission,
-  readComposerSubmissionSnapshot,
-  submitComposerTurn,
-  type TurnSubmitGuard,
-} from "@/features/threads";
-import {
   type ComposerEditorHandle,
   type ComposerRichDraftPayload,
   HOME_ATTACHMENT_SCOPE,
@@ -26,10 +20,16 @@ import {
 } from "@/features/threads/composer";
 import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import {
+  handoffFailedHomeSubmission,
+  readComposerSubmissionSnapshot,
+  submitComposerTurn,
+  type TurnSubmitGuard,
+} from "@/features/threads/submission";
+import {
   createWorkspaceThread,
   openWorkspaceWithPicker,
   refreshWorkspaces,
-} from "@/features/workspace";
+} from "@/features/workspace/workspaceCommands";
 import {
   type HomeWorktreeSelection,
   type StartNewWorktreeCreationRequest,

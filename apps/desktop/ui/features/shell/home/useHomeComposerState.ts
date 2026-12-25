@@ -8,11 +8,7 @@ import type { TFunction } from "i18next";
 import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
-import type { useProviderInstances } from "@/features/providers";
-import {
-  handoffFailedHomeSubmission,
-  TurnSubmitGuard,
-} from "@/features/threads";
+import type { useProviderInstances } from "@/features/providers/status";
 import {
   type ComposerEditorHandle,
   type ComposerRichDraftPayload,
@@ -20,10 +16,14 @@ import {
   useComposerAttachments,
 } from "@/features/threads/composer";
 import {
+  handoffFailedHomeSubmission,
+  TurnSubmitGuard,
+} from "@/features/threads/submission";
+import {
   useActiveWorkspace,
   useWorkspaceCommandBusy,
   useWorkspacesQuery,
-} from "@/features/workspace";
+} from "@/features/workspace/useWorkspaces";
 import { useHomeWorktreeState } from "@/features/workspace/worktree-creation";
 import { useNavigationStore } from "@/state";
 import { greetingKeyForHour, useAdaptiveGreeting } from "./useAdaptiveGreeting";

@@ -10,14 +10,8 @@ import type {
   ThreadExportFormat,
   Workspace,
 } from "@pamu/contracts";
-import {
-  Download,
-  FolderOpen,
-  FolderPlus,
-  PlusCircle,
-  Search,
-} from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { FolderOpen, FolderPlus, PlusCircle, Search } from "lucide-react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewThreadDelete } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
@@ -32,31 +26,34 @@ import {
   ShellSidebarFooter,
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
-import { ThreadDeleteDialog } from "@/components/thread-dialogs";
-import { useProviderInstances } from "@/features/providers";
-import { openNativeSessionImportDialog } from "@/features/providers/session-import";
+import { openNativeSessionImportDialog } from "@/features/providers/session-import/sessionImportDialogStore";
+import { useProviderInstances } from "@/features/providers/status";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
+import { useThreadExport } from "@/features/threads/export";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
-  useThreadExport,
-} from "@/features/threads";
+} from "@/features/threads/fork";
+import {
+  useArchivedThreadsQuery,
+  useThreadsQuery,
+  useWorkspacesQuery,
+} from "@/features/workspace/useWorkspaces";
 import {
   archiveWorkspaceThread,
-  collectArchivedWorkspaceIds,
   createWorkspaceThread,
   deleteWorkspaceThread,
-  groupThreadsByWorkspace,
   openWorkspaceWithPicker,
   relocateWorkspaceWithPicker,
   removeEmptyWorkspace,
   renameWorkspaceThread,
   toggleThreadPinned,
-  useArchivedThreadsQuery,
-  useThreadsQuery,
-  useWorkspacesQuery,
-} from "@/features/workspace";
-import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
+} from "@/features/workspace/workspaceCommands";
+import {
+  collectArchivedWorkspaceIds,
+  groupThreadsByWorkspace,
+} from "@/features/workspace/workspaceUtils";
+import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import {
   useDialogStore,
@@ -64,60 +61,45 @@ import {
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { WorkspaceDefaultsDialog } from "./WorkspaceDefaultsDialog";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 import { resolveWorkspaceQuickThreadOptions } from "./workspaceDefaultsModel";
 
-// Renders the primary New Thread and Native Session Import action row at the top of the sidebar.
+const ThreadDeleteDialog = lazy(() =>
+  import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
+    default: m.ThreadDeleteDialog,
+  })),
+);
+const WorkspaceDefaultsDialog = lazy(() =>
+  import("./WorkspaceDefaultsDialog").then((m) => ({
+    default: m.WorkspaceDefaultsDialog,
+  })),
+);
+
+// Renders the primary New Thread action row at the top of the sidebar.
 function SidebarPrimaryActions({
   newThreadShortcut,
   onStartNewThread,
-  onImportNativeSessions,
 }: {
   newThreadShortcut: string;
   onStartNewThread: () => void;
-  onImportNativeSessions: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-1 px-2 py-3">
-      <div className="flex items-center gap-1">
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={onStartNewThread}
-          className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <PlusCircle className="size-4 shrink-0 text-sidebar-foreground" />
-            <span className="truncate">{t("sidebar.newThread")}</span>
-          </span>
-          <span className="font-sans text-xs font-normal text-subtle-foreground">
-            {newThreadShortcut}
-          </span>
-        </Button>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-testid="sidebar-import-native-sessions"
-                aria-label={t("sessionImport.entryActionShort")}
-                onClick={onImportNativeSessions}
-                className="shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              />
-            }
-          >
-            <Download className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("sessionImport.entryAction")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        onClick={onStartNewThread}
+        className="h-8 w-full min-w-0 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <PlusCircle className="size-4 shrink-0 text-sidebar-foreground" />
+          <span className="truncate">{t("sidebar.newThread")}</span>
+        </span>
+        <span className="font-sans text-xs font-normal text-subtle-foreground">
+          {newThreadShortcut}
+        </span>
+      </Button>
     </div>
   );
 }
@@ -240,7 +222,6 @@ function SidebarWorkspaceList({
   locale,
   hostActionsAvailable,
   onToggleCollapse,
-  onSelectWorkspace,
   onSelectThread,
   onQuickNewThread,
   onEditDefaults,
@@ -261,7 +242,6 @@ function SidebarWorkspaceList({
   locale: string;
   hostActionsAvailable: boolean;
   onToggleCollapse: (workspaceId: string) => void;
-  onSelectWorkspace: (workspaceId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onEditDefaults: (workspace: Workspace) => void;
@@ -288,7 +268,6 @@ function SidebarWorkspaceList({
           locale={locale}
           hostActionsAvailable={hostActionsAvailable}
           onToggleCollapse={() => onToggleCollapse(workspace.id)}
-          onSelectWorkspace={() => onSelectWorkspace(workspace.id)}
           onSelectThread={(thread) => onSelectThread(thread.id, workspace.id)}
           onQuickNewThread={() => onQuickNewThread(workspace)}
           onEditDefaults={() => onEditDefaults(workspace)}
@@ -324,7 +303,11 @@ function SidebarWorkspaceList({
 }
 
 // Left navigation rail shown in workspace mode across light and dark themes.
-export function Sidebar() {
+export function Sidebar({
+  showHeaderToggle = true,
+}: {
+  showHeaderToggle?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const activeWorkspaceId = useNavigationStore(
@@ -485,26 +468,21 @@ export function Sidebar() {
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
       <ShellSidebarHeader platform={platform}>
-        <BrandSidebarToggleButton
-          sidebarOpen={sidebarOpen}
-          shortcutLabel={sidebarToggleShortcut}
-          isMac={isMac}
-          onToggle={toggleSidebar}
-        />
+        {showHeaderToggle ? (
+          <BrandSidebarToggleButton
+            sidebarOpen={sidebarOpen}
+            shortcutLabel={sidebarToggleShortcut}
+            isMac={isMac}
+            onToggle={toggleSidebar}
+          />
+        ) : (
+          <span aria-hidden="true" className="size-7 shrink-0" />
+        )}
       </ShellSidebarHeader>
 
       <SidebarPrimaryActions
         newThreadShortcut={newThreadShortcut}
         onStartNewThread={() => startNewThread()}
-        onImportNativeSessions={() => {
-          const activeWorkspace =
-            workspaces.find((ws) => ws.id === activeWorkspaceId) ?? null;
-          openNativeSessionImportDialog({
-            workspaceId: activeWorkspace?.id ?? null,
-            workspacePath: activeWorkspace?.path ?? null,
-            defaultScope: "all",
-          });
-        }}
       />
 
       <div className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3">
@@ -534,7 +512,6 @@ export function Sidebar() {
               locale={i18n.language}
               hostActionsAvailable={hostActionsAvailable}
               onToggleCollapse={toggleWorkspaceCollapsed}
-              onSelectWorkspace={startNewThread}
               onSelectThread={selectThread}
               onQuickNewThread={handleQuickNewThread}
               onEditDefaults={setPendingDefaultsWorkspace}
@@ -556,17 +533,23 @@ export function Sidebar() {
         onOpenSettings={() => setActiveView("settings")}
       />
 
-      <ThreadDeleteDialog
-        thread={pendingDeleteThread}
-        onInspectImpact={previewThreadDelete}
-        onConfirmDelete={handleConfirmDeleteThread}
-        onClose={() => setPendingDeleteThread(null)}
-      />
+      <Suspense fallback={null}>
+        {pendingDeleteThread !== null && (
+          <ThreadDeleteDialog
+            thread={pendingDeleteThread}
+            onInspectImpact={previewThreadDelete}
+            onConfirmDelete={handleConfirmDeleteThread}
+            onClose={() => setPendingDeleteThread(null)}
+          />
+        )}
 
-      <WorkspaceDefaultsDialog
-        workspace={pendingDefaultsWorkspace}
-        onClose={() => setPendingDefaultsWorkspace(null)}
-      />
+        {pendingDefaultsWorkspace !== null && (
+          <WorkspaceDefaultsDialog
+            workspace={pendingDefaultsWorkspace}
+            onClose={() => setPendingDefaultsWorkspace(null)}
+          />
+        )}
+      </Suspense>
     </aside>
   );
 }
