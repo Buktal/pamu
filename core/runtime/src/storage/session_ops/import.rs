@@ -84,8 +84,17 @@ pub(crate) fn truncate_imported_turns(
     max_turns: usize,
     max_bytes: usize,
 ) -> (Vec<ImportedTurnRecord>, bool) {
+    if turns.is_empty() {
+        return (Vec::new(), false);
+    }
+    if max_turns == 0 || max_bytes == 0 {
+        return (Vec::new(), true);
+    }
+    let dropped_by_turns = turns.len() > max_turns;
+    let skip = turns.len().saturating_sub(max_turns);
     let compacted = turns
         .into_iter()
+        .skip(skip)
         .map(|mut turn| {
             turn.tool_summaries = turn
                 .tool_summaries
@@ -96,7 +105,7 @@ pub(crate) fn truncate_imported_turns(
         })
         .collect();
     let (kept, truncated, _) = apply_history_import_budget(compacted, max_turns, max_bytes);
-    (kept, truncated)
+    (kept, dropped_by_turns || truncated)
 }
 
 /// Converts one normalized imported turn into ordered read-only `TurnItem`s (compact tool calls

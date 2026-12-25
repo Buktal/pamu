@@ -171,7 +171,10 @@ impl QuotaWindowTracker {
         }
         let updated_slots = {
             let mut quotas = self.windows.write().expect("lock poisoned");
-            if let Some(entry) = quotas.get_mut(key) {
+            if self.shutdown_token.is_cancelled() {
+                return;
+            }
+            let updated = if let Some(entry) = quotas.get_mut(key) {
                 let previous = entry.clone();
                 merge_instance_quota_windows(entry, incoming);
                 if *entry == previous {
@@ -186,10 +189,11 @@ impl QuotaWindowTracker {
                 }
                 quotas.put(key.to_string(), next.clone());
                 next
-            }
+            };
+            self.cache_dirty.store(true, Ordering::Release);
+            updated
         };
 
-        self.cache_dirty.store(true, Ordering::Release);
         self.dispatch_update_event(key, updated_slots, immediate_push);
     }
 

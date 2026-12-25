@@ -14,7 +14,7 @@ use crate::{
 
 use super::{
     index::{DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, DOC_KIND_TITLE},
-    scoring::{
+    matching::{
         CandidateDocRow, SearchPolicy, ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode,
         ThreadSearchResponse, finalize_hits, match_and_build_snippet, read_candidate_doc_row,
         record_turn_hit,

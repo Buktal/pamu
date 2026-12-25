@@ -658,8 +658,15 @@ async fn finish_stream_tasks_aborts_hung_pipe_readers_within_drain_timeout() {
     }));
 
     tokio::time::sleep(Duration::from_millis(20)).await;
+    let started = tokio::time::Instant::now();
     let collected =
         crate::worktrees::creation::finish_stream_tasks(Some(stdout_task), None, stream_task).await;
+    let elapsed = started.elapsed();
+    let drain_bound = pamu_platform::process::DEFAULT_PIPE_DRAIN_TIMEOUT;
+    assert!(
+        elapsed >= drain_bound && elapsed <= drain_bound + Duration::from_millis(50),
+        "expected bounded drain near {drain_bound:?}, got {elapsed:?}"
+    );
     assert!(
         collected.contains("partial worktree output"),
         "expected captured prefix before hang, got: {collected:?}"

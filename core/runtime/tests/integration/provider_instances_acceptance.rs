@@ -306,6 +306,10 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                         .first()
                                         .and_then(|srv| srv.secret_values.first().cloned())
                                         .unwrap_or_default();
+                                    assert!(
+                                        !mcp_tok.is_empty(),
+                                        "external MCP secret must hydrate"
+                                    );
                                     let _ = tx
                                         .send(ProviderEvent::ToolCallStarted {
                                             turn_id,
@@ -367,6 +371,27 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                                 input_preview: None,
                                                 output_delta: None,
                                                 error: None,
+                                                completed: true,
+                                            },
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::SubagentItemDelta {
+                                            turn_id,
+                                            delta: SubagentItemDelta {
+                                                native_subagent_id: "sa-fail-err".into(),
+                                                item_id: "fail-live-err".into(),
+                                                kind: SubagentItemKind::Failure,
+                                                title: None,
+                                                tool_name: None,
+                                                tool_kind: None,
+                                                status: Some(ToolCallStatus::Failed),
+                                                text_delta: None,
+                                                input_preview: None,
+                                                output_delta: None,
+                                                error: Some(format!(
+                                                    "live failure err {env_tok} and {mcp_tok}"
+                                                )),
                                                 completed: true,
                                             },
                                         })
@@ -1083,9 +1108,13 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
     let mut saw_tool_broadcast = false;
     let mut saw_live_life_broadcast = false;
     let mut saw_live_fail_text_broadcast = false;
+    let mut saw_live_fail_err_broadcast = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline
-        && !(saw_tool_broadcast && saw_live_life_broadcast && saw_live_fail_text_broadcast)
+        && !(saw_tool_broadcast
+            && saw_live_life_broadcast
+            && saw_live_fail_text_broadcast
+            && saw_live_fail_err_broadcast)
     {
         if let Ok(Ok(ev)) =
             tokio::time::timeout(Duration::from_millis(200), sub.events.recv()).await
@@ -1106,7 +1135,7 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
                     error: Some(err),
                     ..
                 } if call_id == "call-sec" => {
-                    assert!(err.contains("[REDACTED]"));
+                    assert!(err.contains("env [REDACTED]") && err.contains("mcp [REDACTED]"));
                     saw_tool_broadcast = true;
                 }
                 TurnItem::SubagentSummary {
@@ -1130,6 +1159,19 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
                     );
                     saw_live_fail_text_broadcast = true;
                 }
+                TurnItem::SubagentSummary {
+                    native_subagent_id,
+                    trace_items,
+                    ..
+                } if native_subagent_id == "sa-fail-err" && !trace_items.is_empty() => {
+                    assert!(
+                        trace_items[0]
+                            .error
+                            .as_deref()
+                            .is_some_and(|e| e.contains("[REDACTED]"))
+                    );
+                    saw_live_fail_err_broadcast = true;
+                }
                 _ => {}
             }
         }
@@ -1143,6 +1185,10 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
         saw_live_fail_text_broadcast,
         "missing redacted failure-text broadcast"
     );
+    assert!(
+        saw_live_fail_err_broadcast,
+        "missing redacted failure-err broadcast"
+    );
 
     // Wait for detached post-turn subagent delta persistence to land in the snapshot.
     let mut saw_detached = false;
@@ -1152,7 +1198,12 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
             matches!(
                 item,
                 TurnItem::SubagentSummary { native_subagent_id, trace_items, .. }
-                    if native_subagent_id == "sa-detached" && !trace_items.is_empty()
+                    if native_subagent_id == "sa-detached"
+                        && trace_items.first().and_then(|entry| entry.text.as_deref()).is_some_and(|t| {
+                            t.contains("[REDACTED]")
+                                && !t.contains(custom_secret)
+                                && !t.contains(mcp_secret)
+                        })
             )
         }) {
             saw_detached = true;

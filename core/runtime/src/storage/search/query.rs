@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    scoring::{
+    matching::{
         CandidateDocRow, SEARCH_FTS_MIN_CHARS, SearchPolicy, ThreadSearchHit, ThreadSearchMode,
         ThreadSearchQuery, ThreadSearchResponse, build_fts5_match_expr, finalize_hits,
         normalize_search_query, read_candidate_doc_row,

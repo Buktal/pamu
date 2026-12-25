@@ -1,5 +1,5 @@
-//! Shared full-text search DTOs, policy constants, query normalization, snippet construction,
-//! hit deduplication, and ranking helpers reused by FTS5 trigram queries and short-query scans.
+//! Shared full-text search DTOs, policy constants, query normalization, FTS5 literal quoting,
+//! snippet matching, hit deduplication, and ordering helpers reused by FTS5 and short-query scans.
 
 use std::collections::HashMap;
 

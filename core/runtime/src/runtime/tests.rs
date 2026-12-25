@@ -5422,7 +5422,7 @@ mod runtime_lifecycle_and_guard_hardening {
         runtime.shutdown().await;
     }
 
-    /// Verifies runtime shutdown closes `task_tracker` and drains usage/pricing/quota background tasks.
+    /// Verifies runtime shutdown cancels active usage/quota background tasks and drains `task_tracker`.
     #[tokio::test]
     async fn usage_coordinator_tracks_and_drains_shutdown_tasks() {
         let dir = tempfile::tempdir().unwrap();
@@ -5433,10 +5433,40 @@ mod runtime_lifecycle_and_guard_hardening {
         let tracker_tasks = runtime.inner.task_tracker.clone();
         assert!(!tracker_tasks.is_closed());
 
+        // Trigger two distinct quota updates inside the 2s throttle window so a trailing timer task is tracked.
+        runtime.inner.usage.record_instance_quota_windows(
+            "inst-shutdown",
+            vec![crate::usage::QuotaWindowSlot {
+                window_id: "5h".into(),
+                label: "5h".into(),
+                used_percent: Some(15.0),
+                reset_at_ms: Some(1_700_000_000_000),
+            }],
+            false,
+        );
+        runtime.inner.usage.record_instance_quota_windows(
+            "inst-shutdown",
+            vec![crate::usage::QuotaWindowSlot {
+                window_id: "5h".into(),
+                label: "5h".into(),
+                used_percent: Some(35.0),
+                reset_at_ms: Some(1_700_000_000_000),
+            }],
+            false,
+        );
+        assert!(
+            !tracker_tasks.is_empty(),
+            "trailing quota throttle timer must be tracked on runtime task_tracker"
+        );
+
         runtime.shutdown().await;
         assert!(
             tracker_tasks.is_closed(),
             "runtime shutdown must close task_tracker before dropping storage handles"
+        );
+        assert!(
+            tracker_tasks.is_empty(),
+            "all tracked quota/usage background tasks must finish before shutdown returns"
         );
         tokio::time::timeout(Duration::from_secs(1), tracker_tasks.wait())
             .await

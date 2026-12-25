@@ -11,9 +11,7 @@ use std::{
     time::Duration,
 };
 
-use pamu_platform::process::{
-    DEFAULT_PIPE_DRAIN_TIMEOUT, ManagedChild, command as build_tokio_process_command,
-};
+use pamu_platform::process::{ManagedChild, command as build_tokio_process_command};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -570,13 +568,11 @@ pub(super) async fn finish_stream_tasks(
 ) -> String {
     let drain_opt = |task: Option<AbortOnDropHandle<()>>| async {
         if let Some(handle) = task {
-            let _ =
-                pamu_platform::process::drain_pipe_task_within(handle, DEFAULT_PIPE_DRAIN_TIMEOUT)
-                    .await;
+            let _ = pamu_platform::process::drain_pipe_task(handle).await;
         }
     };
     tokio::join!(drain_opt(stdout_task), drain_opt(stderr_task));
-    pamu_platform::process::drain_pipe_task_within(stream_task, DEFAULT_PIPE_DRAIN_TIMEOUT)
+    pamu_platform::process::drain_pipe_task(stream_task)
         .await
         .unwrap_or_default()
 }

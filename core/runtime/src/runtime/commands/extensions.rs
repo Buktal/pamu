@@ -198,8 +198,7 @@ impl AgentRuntime {
             .await
     }
 
-    /// Resolves adapter-declared extension capabilities, native notice rules, and sanitized launch
-    /// spec for `provider_instance_id`, falling back to secret-free descriptor metadata when offline.
+    /// Resolves extension capabilities, notice rules, and launch spec for `provider_instance_id`, using descriptor metadata when disabled or invalid.
     pub(in crate::runtime) fn resolve_extension_provider_policy(
         &self,
         provider_instance_id: Option<&str>,
@@ -234,7 +233,10 @@ impl AgentRuntime {
                     let spec = resolved.sanitized_spec;
                     (spec.provider.clone(), cached, Some(spec.clone()), spec)
                 }
-                Err(_) => {
+                Err(crate::RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ProviderInstanceDisabled(_)
+                    | crate::error::RuntimeCoreError::ProviderAuthFailed(_),
+                )) => {
                     let fallback_provider = self
                         .inner
                         .instance_resolver
@@ -245,6 +247,10 @@ impl AgentRuntime {
                         .unwrap_or_else(|| instance_id.to_string());
                     let spec = ProviderLaunchSpec::new(&fallback_provider);
                     (fallback_provider, None, None, spec)
+                }
+                Err(_) => {
+                    let spec = ProviderLaunchSpec::new(instance_id);
+                    (instance_id.to_string(), None, None, spec)
                 }
             };
         let adapter = self.inner.providers.get(provider_id.as_str());
