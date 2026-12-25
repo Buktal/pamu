@@ -803,11 +803,10 @@ fn turn_driver_enforces_lru_bounds_on_blocks_reasoning_and_requests() {
     assert_eq!(driver.take_request(overflow_req), Some(999));
 }
 
-/// Verifies completed tool calls do not promote to MRU (so they evict before active calls past 512)
-/// and `completed` deduplicates up to exact `MAX_COMPLETED_TOOL_CALLS` (2048) before evicting at 2049.
+/// Verifies completed tool calls do not promote to MRU so they evict before active calls past 512.
 #[test]
-fn completed_tools_evict_before_active_and_completed_cap_exact_boundaries() {
-    use pamu_adapter_support::turn::{MAX_COMPLETED_TOOL_CALLS, MAX_TRACKED_TOOL_CALLS};
+fn completed_tools_evict_before_active_calls() {
+    use pamu_adapter_support::turn::MAX_TRACKED_TOOL_CALLS;
 
     let mut driver = TurnDriver::<()>::new(Uuid::new_v4());
     // Insert `done-first`, complete it (must stay LRU via `peek_mut`), then insert active calls to overflow.
@@ -846,8 +845,13 @@ fn completed_tools_evict_before_active_and_completed_cap_exact_boundaries() {
     );
     assert!(driver.tracked_tool("active-1").is_some());
     assert!(driver.tracked_tool("active-overflow").is_some());
+}
 
-    // Exact-limit `MAX_COMPLETED_TOOL_CALLS`: `done-0` remains deduplicated at 2048 and evicts at 2049.
+/// Verifies `completed` deduplicates up to exact `MAX_COMPLETED_TOOL_CALLS` (2048) before evicting at 2049.
+#[test]
+fn completed_tool_dedup_cap_exact_boundaries() {
+    use pamu_adapter_support::turn::MAX_COMPLETED_TOOL_CALLS;
+
     let mut cap_driver = TurnDriver::<()>::new(Uuid::new_v4());
     for idx in 0..MAX_COMPLETED_TOOL_CALLS {
         assert!(
