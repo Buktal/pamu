@@ -13,7 +13,7 @@
 ### SQLite 一致性快照与冷替换
 
 - 统一 `rusqlite::backup::Backup`（仅含 `agent.sqlite3`，不混 `settings.json`/`secrets.enc`），写 `.pamu-backup-*.tmp` 经 `PRAGMA integrity_check` 后原子发布。导出目标须在数据目录之外（按 `realpath` 拦应用目录、运行中主库、symlink 与大小写别名）；句柄释放后拒导；导出/恢复/重置单飞互斥（`DataActionInProgress`）。`backups/` 上限 `5` 份且 `<= 1 GiB`（永不淘汰最新与当前恢复源，超预算报 `SnapshotRetentionExceeded` 并撤回新建安全点）；启动清 `> 24 h` `.tmp`。恢复前校验体积（含 WAL `<= 2 GiB`）、魔数、`integrity_check`、15 必需表与 `user_version = CURRENT`。
-- 设置页仅保留「导出快照 / 从快照恢复 / 重置凭据库 / 重置本地数据」（均二次确认；恢复与重置本地数据保留设置与凭据；重置凭据库仅删 `secrets.enc` 并清悬空 `sec_*`）。运行中恢复/重置严格走 `退出屏障 → 句柄释放 → 冷替换 → app.restart() / app.exit(0)`。
+- 设置页仅保留「导出快照 / 从快照恢复 / 重置凭据库 / 重置本地数据」（均二次确认；恢复与重置本地数据保留设置与凭据；重置凭据库仅删 `secrets.enc` 并清悬空 `sec_*`），并附带 O(1) 只读 `agent.sqlite3`（含 `-wal`/`-shm`）体积与 `<data_dir>` 路径摘要及「打开目录」快捷入口。运行中恢复/重置严格走 `退出屏障 → 句柄释放 → 冷替换 → app.restart() / app.exit(0)`。
 
 ### 启动故障处置与卸载边界
 
