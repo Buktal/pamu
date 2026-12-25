@@ -15,8 +15,10 @@ import type {
   ProviderCatalog,
   SlashCommandInfo,
 } from "@pamu/contracts";
-import { resolveBridgeSettingSources } from "@/policy";
-import { resolveBridgeRestrictedSettingsPath } from "@/query";
+import {
+  resolveBridgeRestrictedSettingsPath,
+  resolveBridgeSettingSources,
+} from "@/policy";
 import { requireClaudeExecutable } from "@/state";
 
 const STANDALONE_CATALOG_TIMEOUT_MS = 10_000;

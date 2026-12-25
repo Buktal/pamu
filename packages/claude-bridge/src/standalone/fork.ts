@@ -10,7 +10,12 @@ import {
   type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import { z } from "zod";
 import { isToolResultOnlyUserMessage } from "./sessions";
+
+const forkMessagePayloadSchema = z.object({
+  content: z.unknown().optional(),
+});
 
 export type ClaudeForkInput = {
   sourceNativeSession: string;
@@ -71,10 +76,8 @@ export function resolveClaudeTurnCutoffMessageId(
     ) {
       continue;
     }
-    const messageRecord =
-      entry.message && typeof entry.message === "object"
-        ? (entry.message as Record<string, unknown>)
-        : null;
+    const parsedMessage = forkMessagePayloadSchema.safeParse(entry.message);
+    const messageRecord = parsedMessage.success ? parsedMessage.data : null;
     if (entry.type === "user") {
       if (isToolResultOnlyUserMessage(messageRecord?.content)) {
         if (currentTurn === upToTurnOrdinal && entry.uuid.trim().length > 0) {

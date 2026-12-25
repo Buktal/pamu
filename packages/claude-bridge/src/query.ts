@@ -29,7 +29,11 @@ import {
   type Turn,
   writeText,
 } from "@/turn/turns";
-import { type ClaudeQueryPolicy, resolveBridgeSettingSources } from "./policy";
+import {
+  type ClaudeQueryPolicy,
+  resolveBridgeRestrictedSettingsPath,
+  resolveBridgeSettingSources,
+} from "./policy";
 import {
   bindSession,
   emit,
@@ -264,14 +268,6 @@ async function consume(run: QueryRun) {
         : outcome,
     );
   }
-}
-
-// Reads the optional temporary restricted settings file path injected by the Rust adapter.
-export function resolveBridgeRestrictedSettingsPath(
-  raw: string | undefined = process.env.PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE,
-): string | undefined {
-  const trimmed = raw?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : undefined;
 }
 
 // Opens a resumable SDK query configured with the resolved permission/model policy and registers it in runtime.
