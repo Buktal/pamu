@@ -61,7 +61,7 @@ pub use host_contracts::updater::{
 };
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
-    DatabaseRestoreRequest, DatabaseRestoreResult, NOTIFICATION_CLICKED_EVENT,
+    DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageInfo, NOTIFICATION_CLICKED_EVENT,
     NotificationClickedEvent, RUNTIME_THREAD_ACTIVITY_EVENT,
 };
 pub use marketplace::{

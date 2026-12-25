@@ -752,10 +752,10 @@ mod window_tests {
             first_frame_appearance_script(ThemePreference::Light, 16, 14)
                 .contains("--ui-font-size','16px'")
         );
-        assert!(
-            first_frame_appearance_script(ThemePreference::System, 14, 15)
-                .contains("--code-font-size','15px'")
-        );
+        let system_script = first_frame_appearance_script(ThemePreference::System, 14, 15);
+        assert!(system_script.contains("--code-font-size','15px'"));
+        assert!(system_script.contains("--terminal-font-size','15px'"));
+        assert!(system_script.contains("--terminal-line-height','22px'"));
     }
 
     /// Ignores zero-sized monitor entries and avoids signed clamp overflow on extreme dimensions.

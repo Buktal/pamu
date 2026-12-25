@@ -32,6 +32,12 @@ export const commands = {
 	/** Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs. */
 	shellGetPendingExitSummary: (options?: InvokeOptions) =>
 		typedError<RuntimeExitSummary, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_pending_exit_summary", undefined, options)),
+	/** Returns the O(1) read-only local database size and data-directory path summary. */
+	shellGetStorageInfo: (options?: InvokeOptions) =>
+		typedError<LocalStorageInfo, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_storage_info", undefined, options)),
+	/** Opens Pamu's host-owned local data directory in the system file manager. */
+	shellOpenDataDir: (options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_open_data_dir", undefined, options)),
 	/** Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`. */
 	shellExportDatabaseSnapshot: (options?: InvokeOptions) =>
 		typedError<DataExportResult, CommandFailureEnvelope>(__TAURI_INVOKE("shell_export_database_snapshot", undefined, options)),
@@ -1718,6 +1724,16 @@ export type ListNativeSessionsResult = {
 
 /**  Discriminates local mutating Git operations reported before confirming desktop exit. */
 export type LocalGitWriteKind = "stage" | "unstage" | "commit" | "switch_branch" | "create_branch" | "discard" | "stash" | "fetch" | "pull";
+
+/**
+ *  Read-only local database size and data-directory summary for Settings -> Backup & Reset.
+ *  Computed in O(1) from `agent.sqlite3` (including WAL/SHM sidecars) without recursive scanning.
+ */
+export type LocalStorageInfo = {
+	dataDir: string,
+	databasePath: string,
+	databaseBytes: number,
+};
 
 /**  Lifecycle health classification for one managed worktree entry. */
 export type ManagedWorktreeHealth = "ready" | "creating" | "crash_leftover" | "orphan" | "missing";

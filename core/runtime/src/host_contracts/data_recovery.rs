@@ -35,3 +35,13 @@ pub struct CredentialsVaultResetResult {
     pub removed_vault_file: bool,
     pub cleared_secret_refs: usize,
 }
+
+/// Read-only local database size and data-directory summary for Settings -> Backup & Reset.
+/// Computed in O(1) from `agent.sqlite3` (including WAL/SHM sidecars) without recursive scanning.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalStorageInfo {
+    pub data_dir: String,
+    pub database_path: String,
+    pub database_bytes: u64,
+}

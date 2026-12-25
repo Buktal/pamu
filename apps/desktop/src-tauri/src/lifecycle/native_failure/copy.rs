@@ -217,7 +217,7 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
             "The selected snapshot file is empty or truncated."
         }
         CommandFailureCode::BackupFileTooLarge => {
-            "The selected snapshot exceeds the 2 GiB restore limit."
+            "The selected snapshot exceeds the 2 GB restore limit."
         }
         CommandFailureCode::BackupInvalidMagic => {
             "The selected snapshot does not have a valid SQLite database header."
@@ -226,13 +226,13 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
             "Could not open the selected snapshot as a SQLite database."
         }
         CommandFailureCode::BackupIncompatibleVersion => {
-            "The selected snapshot schema version does not match the current database baseline."
+            "The selected snapshot version does not match the current database version."
         }
         CommandFailureCode::BackupIntegrityCheckFailed => {
             "The selected snapshot failed SQLite integrity verification."
         }
         CommandFailureCode::BackupMissingBaselineTables => {
-            "The selected snapshot is missing required baseline tables."
+            "The selected snapshot is missing required tables."
         }
         CommandFailureCode::SnapshotRetentionExceeded => {
             "Protected snapshots exceed the backup retention limit."
@@ -241,7 +241,7 @@ fn cold_data_failure_summary_en(code: CommandFailureCode) -> &'static str {
         CommandFailureCode::UnsupportedDataVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
-        CommandFailureCode::CorruptDatabase => "The thread database is corrupted or unreadable.",
+        CommandFailureCode::CorruptDatabase => "The chat database is corrupted or unreadable.",
         CommandFailureCode::DiskFull => {
             "Not enough disk space to complete the local data operation."
         }
@@ -256,14 +256,14 @@ fn cold_data_failure_summary_zh(code: CommandFailureCode, fallback: &str) -> &st
         CommandFailureCode::BackupFileUnreadable => "指定的快照文件不存在或无法读取。",
         CommandFailureCode::BackupPathNotRegularFile => "指定的路径不是有效的快照文件。",
         CommandFailureCode::BackupFileTruncated => "快照文件为空或已截断。",
-        CommandFailureCode::BackupFileTooLarge => "快照文件超过 2 GiB 恢复上限。",
+        CommandFailureCode::BackupFileTooLarge => "快照文件超过 2 GB 恢复上限。",
         CommandFailureCode::BackupInvalidMagic => {
             "快照文件头部校验失败，不是有效的 SQLite 数据库。"
         }
         CommandFailureCode::BackupSqliteOpenFailed => "无法以 SQLite 数据库打开该快照。",
-        CommandFailureCode::BackupIncompatibleVersion => "快照版本与当前数据库基线不一致。",
+        CommandFailureCode::BackupIncompatibleVersion => "快照版本与当前数据库版本不一致。",
         CommandFailureCode::BackupIntegrityCheckFailed => "快照数据库完整性校验失败。",
-        CommandFailureCode::BackupMissingBaselineTables => "快照数据库缺少必需的基础表。",
+        CommandFailureCode::BackupMissingBaselineTables => "快照数据库缺少必需的数据表。",
         CommandFailureCode::SnapshotRetentionExceeded => {
             "受保护快照超过备份保留上限，无法创建恢复安全点。"
         }
@@ -271,7 +271,7 @@ fn cold_data_failure_summary_zh(code: CommandFailureCode, fallback: &str) -> &st
         CommandFailureCode::UnsupportedDataVersion => {
             "本地数据来自更高版本的 Pamu，请升级 Pamu 后再打开。"
         }
-        CommandFailureCode::CorruptDatabase => "线程数据库已损坏或无法读取。",
+        CommandFailureCode::CorruptDatabase => "对话数据库已损坏或无法读取。",
         CommandFailureCode::DiskFull => "磁盘可用空间不足，无法完成本地数据操作。",
         _ => fallback,
     }
@@ -389,16 +389,12 @@ fn settings_error_summary_en(error: &SettingsError) -> &'static str {
         SettingsError::UnsupportedVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
-        SettingsError::InstanceLimitReached => {
-            "The maximum limit of 64 Provider instances has been reached."
-        }
+        SettingsError::InstanceLimitReached => "The maximum limit of 64 agents has been reached.",
         SettingsError::ExternalMcpLimitReached => {
             "The maximum limit of 64 external MCP servers has been reached."
         }
         SettingsError::InvalidSettings => "Pamu settings are invalid.",
-        SettingsError::InvalidWorktreeDirectory => {
-            "The managed worktree root directory is invalid."
-        }
+        SettingsError::InvalidWorktreeDirectory => "The worktree copy root folder is invalid.",
         SettingsError::Io => "Could not read or write the Pamu settings file.",
     }
 }
@@ -419,12 +415,12 @@ fn storage_failure_kind_summary_en(kind: StorageFailureKind) -> &'static str {
         StorageFailureKind::HigherSchemaVersion => {
             "Local data was created by a newer version of Pamu. Please upgrade Pamu before opening."
         }
-        StorageFailureKind::CorruptDatabase => "The thread database is corrupted or unreadable.",
-        StorageFailureKind::DiskFull => "Not enough disk space to open the thread database.",
+        StorageFailureKind::CorruptDatabase => "The chat database is corrupted or unreadable.",
+        StorageFailureKind::DiskFull => "Not enough disk space to open the chat database.",
         StorageFailureKind::DatabaseLocked => {
-            "The thread database is locked by another process or inaccessible."
+            "The chat database is locked by another process or inaccessible."
         }
-        StorageFailureKind::DatabaseError => "Could not open the thread database.",
+        StorageFailureKind::DatabaseError => "Could not open the chat database.",
     }
 }
 
@@ -432,10 +428,10 @@ fn storage_failure_kind_summary_en(kind: StorageFailureKind) -> &'static str {
 fn storage_failure_kind_summary_zh(kind: StorageFailureKind) -> &'static str {
     match kind {
         StorageFailureKind::HigherSchemaVersion => diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY,
-        StorageFailureKind::CorruptDatabase => "线程数据库已损坏或无法读取。",
-        StorageFailureKind::DiskFull => "磁盘空间不足，无法打开线程数据库。",
-        StorageFailureKind::DatabaseLocked => "线程数据库正被其他进程占用或无读写权限。",
-        StorageFailureKind::DatabaseError => "无法打开线程数据库。",
+        StorageFailureKind::CorruptDatabase => "对话数据库已损坏或无法读取。",
+        StorageFailureKind::DiskFull => "磁盘空间不足，无法打开对话数据库。",
+        StorageFailureKind::DatabaseLocked => "对话数据库正被其他进程占用或无读写权限。",
+        StorageFailureKind::DatabaseError => "无法打开对话数据库。",
     }
 }
 

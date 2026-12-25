@@ -321,6 +321,14 @@ export const getPendingExitSummary = bindCommand("getPendingExitSummary", () =>
   unwrapCommand(() => ipcCommands.shellGetPendingExitSummary()),
 );
 
+export const getLocalStorageInfo = bindCommand("getLocalStorageInfo", () =>
+  unwrapCommand(() => ipcCommands.shellGetStorageInfo()),
+);
+
+export const openLocalDataDir = bindCommand("openLocalDataDir", () =>
+  unwrapVoidCommand(() => ipcCommands.shellOpenDataDir()),
+);
+
 export const exportDatabaseSnapshot = bindCommand(
   "exportDatabaseSnapshot",
   () => unwrapCommand(() => ipcCommands.shellExportDatabaseSnapshot()),

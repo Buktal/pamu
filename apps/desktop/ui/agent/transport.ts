@@ -67,6 +67,7 @@ import type {
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
+  LocalStorageInfo,
   ManagedWorktreeListResult,
   ManagedWorktreeRootsInfo,
   MarketplaceAgentEntry,
@@ -610,6 +611,8 @@ export interface ShellTransport {
   notifyMainWindowReady(): Promise<void>;
 
   getPendingExitSummary(): Promise<RuntimeExitSummary>;
+  getLocalStorageInfo(): Promise<LocalStorageInfo>;
+  openLocalDataDir(): Promise<void>;
   exportDatabaseSnapshot(): Promise<DataExportResult>;
   resetLocalData(): Promise<void>;
   resetCredentialsVault(): Promise<CredentialsVaultResetResult>;

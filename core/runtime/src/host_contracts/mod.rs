@@ -17,6 +17,7 @@ mod tests;
 pub use antigravity::{AntigravityAuthEventPayload, AntigravityLoginStartResult};
 pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
+    LocalStorageInfo,
 };
 pub use errors::{CommandFailureCode, CommandFailureEnvelope};
 pub use marketplace::{

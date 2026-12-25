@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use pamu_agent_runtime::{
     CommandFailureCode, CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest,
-    DatabaseRestoreResult, StorageError,
+    DatabaseRestoreResult, LocalStorageInfo, StorageError,
     diagnostics::{self, stage},
     format_utc_compact_timestamp, prepare_database_restore,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use crate::{
@@ -23,6 +24,55 @@ use crate::{
 };
 
 use super::dialogs::{file_path_to_string, pick_save_file_path};
+
+/// Computes the combined on-disk byte size of `agent.sqlite3` and its WAL/SHM sidecars in O(1).
+pub(crate) fn compute_database_bytes(data_dir: &Path) -> u64 {
+    let mut total = 0u64;
+    for suffix in ["", "-wal", "-shm"] {
+        let file_name = format!("{DATABASE_FILE_NAME}{suffix}");
+        let size = std::fs::metadata(data_dir.join(file_name))
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        total = total.saturating_add(size);
+    }
+    total
+}
+
+/// Returns the O(1) read-only local database size and data-directory path summary.
+#[tauri::command]
+pub async fn shell_get_storage_info(main: MainWindow) -> HostResult<LocalStorageInfo> {
+    let data_dir = resolve_data_dir(main.app_handle())?;
+    let database_path = data_dir.join(DATABASE_FILE_NAME);
+    let stats_dir = data_dir.clone();
+    let database_bytes = run_blocking_command(
+        CommandFailureCode::IoError,
+        stage::STORAGE,
+        "无法读取本地数据库体积",
+        move || Ok(compute_database_bytes(&stats_dir)),
+    )
+    .await?;
+    Ok(LocalStorageInfo {
+        data_dir: data_dir.to_string_lossy().into_owned(),
+        database_path: database_path.to_string_lossy().into_owned(),
+        database_bytes,
+    })
+}
+
+/// Opens Pamu's host-owned local data directory in the system file manager.
+#[tauri::command]
+pub fn shell_open_data_dir(main: MainWindow) -> HostResult<()> {
+    let data_dir = resolve_data_dir(main.app_handle())?;
+    main.app_handle()
+        .opener()
+        .open_path(data_dir.to_string_lossy(), None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::STORAGE,
+                "无法打开本地数据目录",
+            )
+        })
+}
 
 /// Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`.
 #[tauri::command]

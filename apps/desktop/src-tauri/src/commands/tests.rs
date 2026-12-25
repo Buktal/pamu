@@ -1635,4 +1635,22 @@ mod ipc_glue_and_state_injection_tests {
 
         services.runtime.shutdown().await;
     }
+
+    /// Verifies `compute_database_bytes` sums `agent.sqlite3` plus optional WAL/SHM sidecars in O(1).
+    #[test]
+    fn compute_database_bytes_sums_main_db_and_sidecars_only() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        assert_eq!(
+            super::super::host::data_recovery::compute_database_bytes(temp.path()),
+            0
+        );
+        std::fs::write(temp.path().join("agent.sqlite3"), vec![0u8; 1024]).unwrap();
+        std::fs::write(temp.path().join("agent.sqlite3-wal"), vec![0u8; 256]).unwrap();
+        std::fs::write(temp.path().join("agent.sqlite3-shm"), vec![0u8; 64]).unwrap();
+        std::fs::write(temp.path().join("unrelated.bin"), vec![0u8; 4096]).unwrap();
+        assert_eq!(
+            super::super::host::data_recovery::compute_database_bytes(temp.path()),
+            1024 + 256 + 64
+        );
+    }
 }
