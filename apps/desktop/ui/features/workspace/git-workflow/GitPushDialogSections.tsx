@@ -80,7 +80,7 @@ function GitPushRemoteSelector({
         <span>{activeRemote}</span>
         <ChevronDown className="size-3 text-subtle-foreground" />
       </DropdownMenuTrigger>
-      <AppDropdownMenuContent align="end" sideOffset={4} className="w-44">
+      <AppDropdownMenuContent align="end" sideOffset={4}>
         <DropdownMenuRadioGroup
           value={activeRemote}
           onValueChange={(nextRemote) => {

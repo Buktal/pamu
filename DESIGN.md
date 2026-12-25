@@ -47,7 +47,7 @@ First five rules (semantic tokens, type scale, single token source, zero raw `<b
 
 - **Families**: `font-sans` (OS native system sans for crisp CJK/Latin baseline), `font-mono tabular-nums` (`JetBrains Mono Variable` + explicit platform CJK sans fallback before generic `monospace` so CJK glyphs never fall back to serif/Songti), `font-serif` (`Georgia, serif`, fallback only).
 - **Dual-track scaling**: Appearance settings own independent **UI font size** (`12–20px`, default `14px`, writes `--ui-font-size` without altering root `html` `rem` geometry or icon sizing) and **Code font size** (`12–20px`, default `13px`, writes `--code-font-size`, `--code-line-height`, `--terminal-font-size`, and `--terminal-line-height` so code, diffs, and integrated terminals stay synchronized); global `Mod+=` / `Mod+-` / `Mod+0` shortcuts own independent native WebView whole-window zoom (`80–150%`).
-- **Minimum readable floor**: `--text-xs`, `--text-sm`, and `--code-separator-font-size` enforce an `11px` floor (`16px` line-height floor for `--text-xs` / `--text-sm`) across all UI font sizes.
+- **Minimum readable floor**: `--text-xs` (`12px` floor, `18px` line-height floor), `--text-sm` (`13px` floor, `19px` line-height floor), and `--code-separator-font-size` (`12px` floor) clamp monotonically with `min(var(--ui-font-size), max(...))` across all UI font sizes so neither label utility shrinks below readable desktop thresholds or exceeds `text-base` at `12px`.
 - **Weights & code bodies**: `font-medium` (labels/headings), `font-semibold` (page/section titles); `.pamu-code-body` / `.pamu-terminal-body` for code, diff, and terminal bodies; `.pamu-home-greeting` reads container-measured `20–30px` single-line sizing.
 
 | Utility               | Scale (`14px` base) | Roles                                                                               |
@@ -56,8 +56,8 @@ First five rules (semantic tokens, type scale, single token source, zero raw `<b
 | `text-xl`             | `18px`              | Dialog titles, Markdown H1                                                          |
 | `text-lg`             | `16px`              | Card/section headings, Markdown H2, usage summary numbers                           |
 | `text-base`           | `14px`              | Conversation messages, composer textarea, Markdown body, buttons, inputs, form rows |
-| `text-sm`             | `12px` (`min 11px`) | Tooltips, timestamps, secondary metadata, descriptions, badges, inline code         |
-| `text-xs`             | `11px` (`min 11px`) | Micro eyebrows, compact counts, tight inline indicators                             |
+| `text-sm`             | `13px` (`min 13px`) | Tooltips, timestamps, secondary metadata, descriptions, badges, inline code         |
+| `text-xs`             | `12px` (`min 12px`) | Micro eyebrows, compact counts, tight inline indicators                             |
 
 ## Spacing, Sizing, Radius & Motion
 

@@ -255,7 +255,7 @@ function GitChangeRow({
         </div>
       </ContextMenuTrigger>
 
-      <AppContextMenuContent className="w-52">
+      <AppContextMenuContent className="min-w-52">
         <AppContextMenuItem
           disabled={stageDisabled}
           onClick={() => onToggleStageEntry(entry)}

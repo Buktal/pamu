@@ -181,7 +181,7 @@ function ArchiveFiltersToolbar({
             align="end"
             side="bottom"
             sideOffset={6}
-            className="w-40 rounded-lg p-1"
+            className="min-w-40"
           >
             <DropdownMenuGroup>
               {SORT_OPTIONS.map((option) => (
@@ -225,7 +225,7 @@ function ArchiveFiltersToolbar({
           align="end"
           side="bottom"
           sideOffset={6}
-          className="w-56 rounded-lg p-1"
+          className="min-w-56"
         >
           <DropdownMenuGroup>
             <AppDropdownMenuItem

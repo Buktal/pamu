@@ -495,10 +495,16 @@
 }
 
 @theme static {
-  --text-xs: max(11px, calc(var(--ui-font-size) - 4px));
-  --text-xs--line-height: max(16px, calc(var(--ui-font-size) + 2px));
-  --text-sm: max(11px, calc(var(--ui-font-size) - 2px));
-  --text-sm--line-height: max(16px, calc(var(--ui-font-size) + 4px));
+  --text-xs: min(
+    var(--ui-font-size),
+    max(12px, calc(var(--ui-font-size) - 4px))
+  );
+  --text-xs--line-height: max(18px, calc(var(--ui-font-size) + 2px));
+  --text-sm: min(
+    var(--ui-font-size),
+    max(13px, calc(var(--ui-font-size) - 2px))
+  );
+  --text-sm--line-height: max(19px, calc(var(--ui-font-size) + 4px));
   --text-base: var(--ui-font-size);
   --text-base--line-height: calc(var(--ui-font-size) + 7px);
   --text-lg: calc(var(--ui-font-size) + 2px);
@@ -586,7 +592,10 @@ body {
   --diffs-font-size: var(--code-font-size);
   --diffs-line-height: var(--code-line-height);
   --code-header-font-size: calc(var(--ui-font-size) - 2px);
-  --code-separator-font-size: max(11px, calc(var(--ui-font-size) - 3px));
+  --code-separator-font-size: min(
+    var(--ui-font-size),
+    max(12px, calc(var(--ui-font-size) - 2px))
+  );
   --diffs-bg: var(--background);
   --diffs-light-bg: var(--background);
   --diffs-dark-bg: var(--background);

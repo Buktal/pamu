@@ -88,10 +88,7 @@ function DropdownForkMenuItem({
           <GitFork className="size-3.5" />
           <span>{t("sidebar.forkThread")}</span>
         </AppDropdownMenuSubTrigger>
-        <AppDropdownMenuSubContent
-          data-testid="sidebar-fork-submenu"
-          className="w-60"
-        >
+        <AppDropdownMenuSubContent data-testid="sidebar-fork-submenu">
           <AppDropdownMenuItem
             data-testid="sidebar-fork-current-root"
             onClick={() => {
@@ -168,7 +165,7 @@ function ContextForkMenuItem({
           <GitFork className="size-3.5" />
           <span>{t("sidebar.forkThread")}</span>
         </AppContextMenuSubTrigger>
-        <AppContextMenuSubContent className="w-60">
+        <AppContextMenuSubContent>
           <AppContextMenuItem
             onClick={() => void onFork(thread, "current_root")}
             className="gap-2 px-2 py-1.5"
@@ -225,7 +222,7 @@ export function SidebarThreadContextMenuContent({
 }: SidebarThreadMenuHandlers) {
   const { t } = useTranslation();
   return (
-    <AppContextMenuContent className="w-48">
+    <AppContextMenuContent>
       <ContextMenuGroup>
         <AppContextMenuItem
           onClick={onBeginRename}
@@ -343,12 +340,7 @@ export function SidebarThreadActionMenu({
         <MoreHorizontal className="size-3.5" />
       </DropdownMenuTrigger>
 
-      <AppDropdownMenuContent
-        align="end"
-        side="bottom"
-        sideOffset={4}
-        className="w-48"
-      >
+      <AppDropdownMenuContent align="end" side="bottom" sideOffset={4}>
         <DropdownMenuGroup>
           <AppDropdownMenuItem
             onClick={onBeginRename}

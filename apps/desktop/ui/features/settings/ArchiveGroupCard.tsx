@@ -148,12 +148,7 @@ export function ArchiveGroupCard({
             >
               <MoreHorizontal className="size-4" />
             </DropdownMenuTrigger>
-            <AppDropdownMenuContent
-              align="end"
-              side="bottom"
-              sideOffset={4}
-              className="w-44"
-            >
+            <AppDropdownMenuContent align="end" side="bottom" sideOffset={4}>
               <DropdownMenuGroup>
                 <AppDropdownMenuItem
                   data-testid="archive-group-restore"

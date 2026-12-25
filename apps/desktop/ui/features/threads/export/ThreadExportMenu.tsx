@@ -94,12 +94,7 @@ export function ThreadExportMenu({
   return (
     <DropdownMenu>
       {triggerButton}
-      <AppDropdownMenuContent
-        align={align}
-        side="bottom"
-        sideOffset={4}
-        className="w-48"
-      >
+      <AppDropdownMenuContent align={align} side="bottom" sideOffset={4}>
         <DropdownMenuGroup>
           <AppDropdownMenuItem
             data-testid="export-format-markdown"

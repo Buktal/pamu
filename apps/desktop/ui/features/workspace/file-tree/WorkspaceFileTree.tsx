@@ -163,7 +163,7 @@ function WorkspaceFileTreeRow({
         });
       }}
       className={cn(
-        "group absolute inset-x-0 top-0 flex cursor-default items-center rounded-md pr-2 outline-none transition-colors select-none",
+        "group absolute inset-x-0 top-0 flex cursor-pointer items-center rounded-md pr-2 outline-none transition-colors select-none",
         isSelected ? "bg-selected text-foreground" : "hover:bg-surface-hover",
         isHighlighted && "bg-find-highlight",
       )}
@@ -277,7 +277,7 @@ function WorkspaceFileTreeContextMenu({
 }) {
   const { t } = useTranslation();
   return (
-    <AppContextMenuContent className="w-52">
+    <AppContextMenuContent className="min-w-52">
       <AppContextMenuItem
         onClick={() => onCopyRelativePath(entry)}
         className="text-sm"

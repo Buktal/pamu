@@ -231,7 +231,7 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
               <span>{t("thread.toolStructuredTruncatedNotice")}</span>
             </div>
           )}
-          <div className="max-h-56 overflow-y-auto text-sm whitespace-pre-wrap break-words text-muted-foreground [scrollbar-gutter:stable]">
+          <div className="max-h-56 overflow-y-auto text-base leading-relaxed whitespace-pre-wrap break-words text-muted-foreground [scrollbar-gutter:stable]">
             {effectiveText || t("thread.toolEmptyDetail")}
           </div>
         </div>

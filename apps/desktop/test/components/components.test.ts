@@ -56,6 +56,7 @@ import {
   AppAlertDialogContent,
   AppContextMenuContent,
   AppContextMenuItem,
+  AppContextMenuSubContent,
   AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
@@ -101,6 +102,8 @@ describe("components/ composition layer", () => {
       createElement(Button, { type: "button" }, "Save"),
     );
     expect(primary).toContain("text-base");
+    expect(primary).toContain("cursor-pointer");
+    expect(primary).toContain("disabled:cursor-default");
     expect(primary).toContain("min-h-7");
     expect(primary).toContain("bg-primary");
     expect(primary).toContain("disabled:bg-surface-hover");
@@ -166,6 +169,7 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(nativeHtml).toContain('data-slot="pressable"');
+    expect(nativeHtml).toContain("disabled:cursor-default");
     expect(nativeHtml).toContain('type="button"');
     expect(nativeHtml).toContain('title="Blocked while turn is running"');
     expect(nativeHtml).toContain("cursor-not-allowed");
@@ -184,6 +188,7 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(anchorHtml).toContain("<a ");
+    expect(anchorHtml).toContain("cursor-pointer");
     expect(anchorHtml).toContain('role="button"');
     expect(anchorHtml).not.toContain('type="button"');
   });
@@ -590,6 +595,9 @@ describe("components/ composition layer", () => {
     expect(
       AppDropdownMenuSubContent({ children: "Sub" }).props.className,
     ).toContain("bg-menu");
+    expect(
+      AppContextMenuSubContent({ children: "Sub" }).props.className,
+    ).toContain("w-max min-w-44 max-w-80");
     expect(
       AppContextMenuContent({ children: "Ctx" }).props.className,
     ).toContain("bg-menu");
