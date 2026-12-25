@@ -315,14 +315,33 @@ describe("Composer Extensions compact button & popover", () => {
       throw new Error("BASE_SNAPSHOT must include at least one MCP server");
     }
     installTestTransports({
-      agent: {
-        updateExternalMcpServer: async () => {
+      shell: {
+        updateExternalMcpServer: async (input) => {
           calls.push("update_user");
-          return {} as never;
+          return {
+            id: input.id,
+            name: input.name ?? "docs-mcp",
+            enabled: input.enabled ?? true,
+            transport: {
+              type: "stdio",
+              command: "npx",
+              args: [],
+              cwd: null,
+              env: [],
+            },
+          };
         },
-        setWorkspaceExtensionOverride: async () => {
+      },
+      agent: {
+        setWorkspaceExtensionOverride: async (req) => {
           calls.push("set_override");
-          return {} as never;
+          return {
+            workspaceId: req.workspaceId,
+            extensionKind: req.extensionKind,
+            itemKey: req.itemKey,
+            enabled: req.enabled,
+            updatedAt: 1000,
+          };
         },
       },
     });
