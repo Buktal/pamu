@@ -10,7 +10,7 @@ use super::external_editor::{
     resolve_allowlisted_user_extension_path, resolve_external_editor,
 };
 use crate::{
-    commands::{HostCommandError, HostResult, MainWindow},
+    commands::{HostCommandError, HostResult, MainWindow, entry::run_blocking_command},
     host::DesktopHost,
 };
 
@@ -72,7 +72,7 @@ pub async fn shell_open_in_external_editor(
                 "无法定位当前用户主目录",
             )
         })?;
-        crate::commands::entry::run_blocking_command(
+        run_blocking_command(
             CommandFailureCode::HostOpenFailed,
             stage::HOST,
             "无法解析用户扩展文件路径",
@@ -98,7 +98,7 @@ pub async fn shell_open_in_external_editor(
             .map(str::to_string)
     });
     let canonical_for_editor = canonical.clone();
-    let opened_in_editor = crate::commands::entry::run_blocking_command(
+    let opened_in_editor = run_blocking_command(
         CommandFailureCode::HostOpenFailed,
         stage::HOST,
         "无法启动外部编辑器",
