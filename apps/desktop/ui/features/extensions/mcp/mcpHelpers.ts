@@ -1,6 +1,5 @@
 /**
- * Pure form, grouping, and mutation helpers for External MCP management UI
- * and the non-blocking Composer Extensions compact status popover.
+ * Pure form, grouping, and mutation helpers for External MCP management UI.
  */
 import type {
   CreateExternalMcpServerInput,
@@ -13,23 +12,13 @@ import type {
   McpServerState,
   ProviderEnvVarPatch,
   UpdateExternalMcpServerInput,
-  WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
-import type { QueryClient } from "@tanstack/react-query";
-import {
-  setWorkspaceExtensionOverride,
-  updateExternalMcpServer,
-} from "@/agent/extensions";
 import {
   compileSecretFieldPatch,
   type SecretEditMode,
 } from "@/components/secret-field";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
-import {
-  appToast,
-  EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
-  WORKSPACE_EXTENSIONS_QUERY_PREFIX,
-} from "@/state";
+import { appToast } from "@/state";
 
 /** Three-state secret field editing mode for sensitive env vars, headers, and Bearer tokens. */
 export type SecretEditAction = SecretEditMode;
@@ -66,17 +55,6 @@ export interface GroupedExternalMcpServers {
   userPamu: McpServerState[];
   workspaceDeclaration: McpServerState[];
   providerNative: McpServerState[];
-}
-
-/** Visual state computed for the compact non-blocking composer toolbar extensions button. */
-export interface ComposerExtensionIndicator {
-  tone: "untrusted" | "error" | "neutral";
-  showUnreadDot: boolean;
-  showErrorDot: boolean;
-  untrustedCount: number;
-  failedMcpCount: number;
-  activeRulesCount: number;
-  activeSkillsCount: number;
 }
 
 // Creates a blank user external MCP form draft defaulting to local stdio transport.
@@ -285,15 +263,65 @@ export function buildUpdateExternalMcpInput(
   };
 }
 
+// Returns true when a workspace-declared MCP server requires review or re-approval.
+export function isMcpTrustActionRequired(
+  server: Pick<McpServerState, "source" | "status" | "trustStatus">,
+): boolean {
+  return (
+    server.source === "workspace_declaration" &&
+    (server.status === "untrusted" ||
+      server.trustStatus === "untrusted" ||
+      server.trustStatus === "stale_digest" ||
+      server.trustStatus === "revoked")
+  );
+}
+
+// Strips credentials, query parameters, and fragments before showing or indexing an MCP URL.
+export function redactMcpDisplayUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    parsed.username = "";
+    parsed.password = "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.toString();
+  } catch {
+    return trimmed.split(/[?#]/, 1)[0]?.replace(/\/\/[^/@]+@/, "//") ?? trimmed;
+  }
+}
+
+// Builds searchable text for one MCP server including transport and redacted config details.
+function buildMcpSearchText(
+  server: McpServerState,
+  userConfig?: ExternalMcpServerConfig,
+): string {
+  const parts = [
+    server.name,
+    server.sourceLabel,
+    server.sourcePath ?? "",
+    server.transportKind,
+    formatMcpTransportTag(server.transportKind),
+  ];
+  if (server.source === "user_pamu" && userConfig) {
+    if (userConfig.transport.type === "stdio") {
+      parts.push(userConfig.transport.command, ...userConfig.transport.args);
+    } else {
+      parts.push(redactMcpDisplayUrl(userConfig.transport.url));
+    }
+  }
+  return parts.filter(Boolean).join(" ");
+}
+
 // Groups and fuzzy-filters external MCP servers across Pamu User, Workspace `.mcp.json`, and Provider Native sections.
 export function groupMcpServers(
   servers: readonly McpServerState[],
   searchQuery: string,
+  userConfigById?: ReadonlyMap<string, ExternalMcpServerConfig>,
 ): GroupedExternalMcpServers {
-  const filtered = fuzzyFilter(
-    servers,
-    searchQuery,
-    (srv) => `${srv.name} ${srv.sourceLabel} ${srv.sourcePath ?? ""}`,
+  const filtered = fuzzyFilter(servers, searchQuery, (srv) =>
+    buildMcpSearchText(srv, userConfigById?.get(srv.id)),
   );
 
   const userPamu: McpServerState[] = [];
@@ -313,39 +341,6 @@ export function groupMcpServers(
   return { userPamu, workspaceDeclaration, providerNative };
 }
 
-// Computes the non-blocking badge tone and summary counts for the Composer Extensions toolbar button.
-export function computeComposerExtensionIndicator(
-  snapshot: WorkspaceExtensionsSnapshot,
-  dismissedDigest: string | null | undefined,
-): ComposerExtensionIndicator {
-  const hasActiveUntrusted =
-    snapshot.untrustedCount > 0 &&
-    (!snapshot.untrustedDigest || dismissedDigest !== snapshot.untrustedDigest);
-  const showErrorDot = snapshot.failedMcpCount > 0;
-  const tone: ComposerExtensionIndicator["tone"] = hasActiveUntrusted
-    ? "untrusted"
-    : showErrorDot
-      ? "error"
-      : "neutral";
-
-  const activeRulesCount = snapshot.rules.filter(
-    (rule) => rule.effectiveness === "active",
-  ).length;
-  const activeSkillsCount = snapshot.skills.filter(
-    (skill) => !skill.shadowedByWorkspace && !skill.disabledInWorkspace,
-  ).length;
-
-  return {
-    tone,
-    showUnreadDot: hasActiveUntrusted,
-    showErrorDot,
-    untrustedCount: snapshot.untrustedCount,
-    failedMcpCount: snapshot.failedMcpCount,
-    activeRulesCount,
-    activeSkillsCount,
-  };
-}
-
 // Returns the structured failure kind key guaranteed to match `extensions.mcp.failureHint.<kind>`.
 export function failureHintKeyForKind(
   kind: McpFailureKind,
@@ -361,38 +356,79 @@ export function buildExternalMcpFormKey(
   return `${open}:${editingConfig?.id ?? "new"}`;
 }
 
-// Toggles a composer MCP server and invalidates matching extension and user-config React Query caches.
-export async function toggleComposerMcpServer(params: {
+/** Single-line subtitle metadata rendered beneath an MCP server row title. */
+export interface McpServerSummary {
+  text: string;
+  mono: boolean;
+  title?: string;
+}
+
+// Formats an MCP transport kind into its compact programmer-facing protocol tag.
+function formatMcpTransportTag(kind: ExternalMcpTransportKind): string {
+  switch (kind) {
+    case "stdio":
+      return "stdio";
+    case "streamable_http":
+      return "HTTP";
+    case "sse":
+      return "SSE";
+  }
+}
+
+// Builds the concise single-line technical summary shown beneath a trusted MCP server row.
+export function formatMcpServerSummary(params: {
   server: McpServerState;
-  nextEnabled: boolean;
-  workspaceId: string | null;
-  queryClient: QueryClient;
-  refresh: () => Promise<unknown>;
-}): Promise<void> {
-  const { server, nextEnabled, workspaceId, queryClient, refresh } = params;
-  const isUserServer = server.source === "user_pamu";
-  if (isUserServer) {
-    await updateExternalMcpServer({ id: server.id, enabled: nextEnabled });
-  } else if (server.source === "workspace_declaration" && workspaceId) {
-    const itemKey = server.id.startsWith("workspace:")
-      ? server.id.slice("workspace:".length)
-      : server.name;
-    await setWorkspaceExtensionOverride({
-      workspaceId,
-      extensionKind: "mcp_server",
-      itemKey,
-      enabled: nextEnabled,
-    });
+  userConfig?: ExternalMcpServerConfig | null;
+  statusLabel: string;
+}): McpServerSummary {
+  const { server, userConfig, statusLabel } = params;
+  const tag = formatMcpTransportTag(server.transportKind);
+  if (server.source === "user_pamu") {
+    if (userConfig?.transport.type === "stdio") {
+      const cmdLine = [
+        userConfig.transport.command,
+        ...userConfig.transport.args,
+      ]
+        .filter(Boolean)
+        .join(" ");
+      return {
+        text: cmdLine ? `stdio · ${cmdLine}` : "stdio",
+        mono: true,
+        title: cmdLine || undefined,
+      };
+    }
+    if (userConfig) {
+      const redactedUrl = redactMcpDisplayUrl(userConfig.transport.url);
+      return {
+        text: redactedUrl
+          ? `${formatMcpTransportTag(userConfig.transport.type)} · ${redactedUrl}`
+          : formatMcpTransportTag(userConfig.transport.type),
+        mono: true,
+        title: redactedUrl || undefined,
+      };
+    }
+    return server.status === "disconnected"
+      ? { text: tag, mono: false }
+      : { text: `${tag} · ${statusLabel}`, mono: false };
   }
-  await refresh();
-  await queryClient.invalidateQueries({
-    queryKey: WORKSPACE_EXTENSIONS_QUERY_PREFIX,
-  });
-  if (isUserServer) {
-    await queryClient.invalidateQueries({
-      queryKey: EXTERNAL_MCP_USER_CONFIGS_QUERY_KEY,
-    });
+  if (server.source === "workspace_declaration") {
+    if (server.sourcePath && server.sourcePath !== ".mcp.json") {
+      return {
+        text: `${tag} · ${server.sourcePath}`,
+        mono: true,
+        title: server.sourcePath,
+      };
+    }
+    return server.status === "disconnected"
+      ? { text: tag, mono: false }
+      : { text: `${tag} · ${statusLabel}`, mono: false };
   }
+  const origin = server.sourceLabel || server.sourcePath || "";
+  return {
+    text: origin ? `${tag} · ${origin}` : tag,
+    mono: false,
+    title: server.sourcePath ?? (origin || undefined),
+  };
 }
 
 // Runs an external MCP mutation while managing busy state and surfacing error toasts on rejection.

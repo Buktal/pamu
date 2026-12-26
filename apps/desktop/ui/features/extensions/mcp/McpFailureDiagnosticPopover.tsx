@@ -38,10 +38,10 @@ export function McpFailureDiagnosticBody({
   return (
     <div
       data-testid="mcp-failure-diagnostic-body"
-      className="flex flex-col gap-3 p-3.5 text-xs"
+      className="flex flex-col gap-3 p-3.5 text-sm"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
-        <span className="font-medium text-foreground">
+        <span className="text-base font-medium text-foreground">
           {t("extensions.mcp.diagnosticTitle")}
         </span>
         <span
@@ -56,7 +56,7 @@ export function McpFailureDiagnosticBody({
         {cleanedSummary}
       </p>
 
-      <div className="flex items-baseline justify-between gap-2 rounded-lg bg-surface p-2.5">
+      <div className="flex items-baseline justify-between gap-2">
         <span className="text-muted-foreground">
           {t("extensions.mcp.diagnosticStageLabel")}
         </span>
@@ -163,7 +163,7 @@ export function McpFailureDiagnosticPopover({
   return (
     <div
       data-testid="mcp-inline-failure-row"
-      className="flex items-center gap-1.5 text-xs text-destructive-surface-foreground"
+      className="flex items-center gap-1.5 text-sm text-destructive-surface-foreground"
     >
       <span className="truncate">
         {stripWindowsVerbatimPrefix(diagnostic.summary)}

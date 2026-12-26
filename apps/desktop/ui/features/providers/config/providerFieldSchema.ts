@@ -7,6 +7,7 @@
 import type {
   AntigravityAuthMethod,
   CreateProviderInstanceInput,
+  CustomModelConfig,
   ProviderAccentColor,
   ProviderConfig,
   ProviderEnvVarEntry,
@@ -18,6 +19,7 @@ import {
   createSecretFieldDraft,
   type SecretFieldDraft,
 } from "@/components/secret-field";
+import { resolveCustomModelDefaultEffort } from "@/features/providers/models";
 import {
   createDefaultProviderConfig,
   MAX_PROVIDER_INSTANCES,
@@ -52,7 +54,7 @@ export interface ProviderInstanceFormDraft {
   commandPath: string;
   commandArgs: string[];
   authMethodId: string;
-  customModels: string[];
+  customModels: CustomModelConfig[];
   environment: EnvVarDraftRow[];
 }
 
@@ -383,9 +385,35 @@ export function isValidOptionalServerUrl(raw: string): boolean {
   }
 }
 
-// Normalizes and deduplicates a custom models string list while preserving user order.
-export function normalizeCustomModels(models: readonly string[]): string[] {
-  return uniq(models.map((raw) => raw.trim()).filter(Boolean));
+// Normalizes and deduplicates structured custom model entries while preserving user order.
+export function normalizeCustomModels(
+  models: readonly CustomModelConfig[],
+): CustomModelConfig[] {
+  const seen = new Set<string>();
+  const out: CustomModelConfig[] = [];
+  for (const raw of models) {
+    const id = raw.id.trim();
+    if (!id || id.toLowerCase() === "default") continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const displayName = raw.displayName?.trim() || null;
+    const effortLevels = uniq(
+      raw.effortLevels.map((lvl) => lvl.trim().toLowerCase()).filter(Boolean),
+    );
+    const defaultEffort = resolveCustomModelDefaultEffort(
+      effortLevels,
+      raw.defaultEffort,
+    );
+    out.push({
+      id,
+      displayName,
+      supportsVision: raw.supportsVision,
+      effortLevels,
+      defaultEffort,
+    });
+  }
+  return out;
 }
 
 // Filters blank lines out of literal ACP commandArgs while keeping every non-empty argument verbatim.
@@ -465,7 +493,10 @@ export function createInstanceFormDraft(
     commandArgs: config.providerKind === "acp" ? [...config.commandArgs] : [],
     authMethodId:
       config.providerKind === "acp" ? (config.authMethodId ?? "") : "",
-    customModels: [...config.customModels],
+    customModels: config.customModels.map((model) => ({
+      ...model,
+      effortLevels: [...model.effortLevels],
+    })),
     environment: createEnvVarDraftRows(instance.environment),
   };
 }

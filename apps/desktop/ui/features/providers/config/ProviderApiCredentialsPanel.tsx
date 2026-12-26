@@ -1,20 +1,15 @@
 /**
- * Flat API key, endpoint URL, and one-click service preset fields inside `ProviderConfigForm`.
- * Synchronizes directly with the instance's encrypted `environment` draft rows so API keys
- * remain exclusively in the host's restricted Instance Secret Store.
+ * Flat API key, endpoint URL, and preset selector rows synced directly onto the instance's
+ * encrypted `environment` draft rows so API keys stay exclusively in the Instance Secret Store.
  */
 
 import type { ProviderKind } from "@pamu/contracts";
-import { cn } from "cn";
 import { AlertTriangle } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import {
-  FormField,
-  FormFieldDescription,
-  FormFieldLabel,
-} from "@/components/FormField";
+import { AppSelect, type AppSelectOption } from "@/components/FormField";
+import { SettingsRow } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { SecretField } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
@@ -25,45 +20,50 @@ import {
   findOrphanedApiKeyEnvNames,
   inferProviderPresetFromEnv,
   PROVIDER_API_CREDENTIAL_BINDINGS,
-  type ProviderApiEndpointPreset,
   readPlainEnvVar,
   readSecretEnvVarDraft,
   upsertPlainEnvVar,
   upsertSecretEnvVar,
 } from "./providerPresets";
 
+const CUSTOM_PRESET_ID = "custom";
+
 export interface ProviderApiCredentialsPanelProps {
   providerKind: ProviderKind;
   rows: readonly EnvVarDraftRow[];
   disabled: boolean;
+  isDirty?: boolean;
   onChange: (nextRows: EnvVarDraftRow[]) => void;
 }
 
-// Renders curated endpoint preset chips plus first-class API Key (SecretField) and Base URL inputs.
+// Renders endpoint preset dropdown (always including Custom) plus aligned 320px API Key and Base URL rows.
 export function ProviderApiCredentialsPanel({
   providerKind,
   rows,
   disabled,
+  isDirty = false,
   onChange,
 }: ProviderApiCredentialsPanelProps) {
   const { t } = useTranslation();
   const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
-  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [customSelected, setCustomSelected] = useState(false);
+
+  useEffect(() => {
+    if (!isDirty) setCustomSelected(false);
+  }, [isDirty]);
 
   if (!binding) return null;
 
-  const manualPreset =
-    selectedPresetId === null
-      ? null
-      : (binding.presets.find((preset) => preset.id === selectedPresetId) ??
-        null);
-  const inferredPreset = inferProviderPresetFromEnv(providerKind, rows);
-  const activePreset = manualPreset ?? inferredPreset;
+  const inferredPreset = customSelected
+    ? null
+    : inferProviderPresetFromEnv(providerKind, rows);
+  const selectedPresetValue =
+    !customSelected && inferredPreset ? inferredPreset.id : CUSTOM_PRESET_ID;
 
   const activeApiKeyEnv =
-    activePreset?.apiKeyEnvName ?? binding.defaultApiKeyEnvName;
+    inferredPreset?.apiKeyEnvName ?? binding.defaultApiKeyEnvName;
   const activeBaseUrlEnv =
-    activePreset?.baseUrlEnvName ?? binding.defaultBaseUrlEnvName;
+    inferredPreset?.baseUrlEnvName ?? binding.defaultBaseUrlEnvName;
 
   const currentBaseUrl = readPlainEnvVar(rows, activeBaseUrlEnv);
   const currentApiKeyDraft = readSecretEnvVarDraft(rows, activeApiKeyEnv);
@@ -73,8 +73,28 @@ export function ProviderApiCredentialsPanel({
     activeApiKeyEnv,
   );
 
-  const handleSelectPreset = (preset: ProviderApiEndpointPreset) => {
-    setSelectedPresetId(preset.id);
+  const presetOptions: AppSelectOption<string>[] = [
+    ...binding.presets.map((preset) => ({
+      value: preset.id,
+      label: preset.label,
+      testId: `provider-preset-${preset.id}`,
+    })),
+    {
+      value: CUSTOM_PRESET_ID,
+      label: t("provider.apiPresetCustom"),
+      testId: "provider-preset-custom",
+    },
+  ];
+
+  // Switches endpoint preset or enables custom compatible endpoint editing without wiping drafts.
+  const handleSelectPreset = (presetId: string) => {
+    if (presetId === CUSTOM_PRESET_ID) {
+      setCustomSelected(true);
+      return;
+    }
+    const preset = binding.presets.find((item) => item.id === presetId);
+    if (!preset) return;
+    setCustomSelected(false);
     onChange(applyProviderPresetToEnv(rows, preset));
   };
 
@@ -82,123 +102,119 @@ export function ProviderApiCredentialsPanel({
     <div
       data-testid="provider-api-credentials-panel"
       data-api-key-env={activeApiKeyEnv}
-      className="flex flex-col gap-3"
+      data-selected-preset={selectedPresetValue}
+      className="divide-y divide-border"
     >
       {binding.presets.length > 0 && (
-        <FormField>
-          <FormFieldLabel>{t("provider.apiPresetsLabel")}</FormFieldLabel>
-          <div className="flex flex-wrap gap-1.5">
-            {binding.presets.map((preset) => {
-              const isMatched =
-                activePreset?.id === preset.id &&
-                readPlainEnvVar(rows, preset.baseUrlEnvName).trim() ===
-                  preset.baseUrl;
-              return (
-                <Button
-                  key={preset.id}
-                  type="button"
-                  variant="outline"
-                  size="default"
-                  disabled={disabled}
-                  aria-pressed={isMatched}
-                  data-testid={`provider-preset-${preset.id}`}
-                  onClick={() => handleSelectPreset(preset)}
-                  className={cn(
-                    "font-normal",
-                    isMatched && "border-ring bg-selected text-foreground",
-                  )}
-                >
-                  {preset.label}
-                </Button>
-              );
-            })}
-          </div>
-        </FormField>
+        <SettingsRow
+          label={t("provider.apiPresetsLabel")}
+          description={t("provider.apiPresetsHint")}
+          control={
+            <AppSelect
+              value={selectedPresetValue}
+              onValueChange={handleSelectPreset}
+              ariaLabel={t("provider.apiPresetsLabel")}
+              testId="provider-preset-select"
+              disabled={disabled}
+              triggerClassName="w-48"
+              options={presetOptions}
+            />
+          }
+        />
       )}
 
       {orphanedKeys.length > 0 && (
-        <StatusAlert
-          tone="warning"
-          density="compact"
-          data-testid="provider-orphaned-keys-warning"
-          icon={<AlertTriangle />}
-          description={t("provider.orphanedApiKeysWarning", {
-            keys: orphanedKeys.join(", "),
-          })}
-          action={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={disabled}
-              data-testid="provider-clear-orphaned-keys"
-              onClick={() => onChange(clearEnvVarSecrets(rows, orphanedKeys))}
-            >
-              {t("provider.clearOrphanedKeysAction")}
-            </Button>
-          }
-        />
+        <div className="px-4 py-3">
+          <StatusAlert
+            tone="warning"
+            density="compact"
+            data-testid="provider-orphaned-keys-warning"
+            icon={<AlertTriangle />}
+            description={t("provider.orphanedApiKeysWarning", {
+              keys: orphanedKeys.join(", "),
+            })}
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={disabled}
+                data-testid="provider-clear-orphaned-keys"
+                onClick={() => onChange(clearEnvVarSecrets(rows, orphanedKeys))}
+              >
+                {t("provider.clearOrphanedKeysAction")}
+              </Button>
+            }
+          />
+        </div>
       )}
 
-      <div className="flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <FormFieldLabel
-            htmlFor={`provider-firstclass-apikey-${providerKind}`}
-          >
+      <SettingsRow
+        controlWidth="input"
+        label={
+          <label htmlFor={`provider-firstclass-apikey-${providerKind}`}>
             {t("provider.apiKeyFieldLabel")}
-          </FormFieldLabel>
-          <code
+          </label>
+        }
+        description={
+          <span
             data-testid="provider-active-apikey-env"
-            className="rounded-sm bg-card px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
+            className="font-mono text-sm text-subtle-foreground"
           >
             {activeApiKeyEnv}
-          </code>
-        </div>
-        <SecretField
-          id={`provider-firstclass-apikey-${providerKind}`}
-          draft={currentApiKeyDraft}
-          disabled={disabled}
-          ariaLabel={`${t("provider.apiKeyFieldLabel")} (${activeApiKeyEnv})`}
-          placeholder={t("provider.secretEnterNewPlaceholder")}
-          inputTestId="provider-firstclass-apikey-input"
-          maskedBadgeTestId="provider-firstclass-apikey-masked"
-          replaceTestId="provider-firstclass-apikey-replace"
-          clearTestId="provider-firstclass-apikey-clear"
-          onChange={(nextSecret) =>
-            onChange(upsertSecretEnvVar(rows, activeApiKeyEnv, nextSecret))
-          }
-        />
-      </div>
+          </span>
+        }
+        control={
+          <SecretField
+            compact
+            className="w-full"
+            id={`provider-firstclass-apikey-${providerKind}`}
+            draft={currentApiKeyDraft}
+            disabled={disabled}
+            ariaLabel={`${t("provider.apiKeyFieldLabel")} (${activeApiKeyEnv})`}
+            placeholder={t("provider.secretEnterNewPlaceholder")}
+            inputTestId="provider-firstclass-apikey-input"
+            maskedBadgeTestId="provider-firstclass-apikey-masked"
+            replaceTestId="provider-firstclass-apikey-replace"
+            clearTestId="provider-firstclass-apikey-clear"
+            onChange={(nextSecret) =>
+              onChange(upsertSecretEnvVar(rows, activeApiKeyEnv, nextSecret))
+            }
+          />
+        }
+      />
 
-      <FormField>
-        <div className="flex flex-wrap items-center gap-2">
-          <FormFieldLabel
-            htmlFor={`provider-firstclass-baseurl-${providerKind}`}
-          >
+      <SettingsRow
+        controlWidth="input"
+        label={
+          <label htmlFor={`provider-firstclass-baseurl-${providerKind}`}>
             {t("provider.baseUrlFieldLabel")}
-          </FormFieldLabel>
-          <code className="rounded-sm bg-card px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-            {activeBaseUrlEnv}
-          </code>
-        </div>
-        <Input
-          id={`provider-firstclass-baseurl-${providerKind}`}
-          data-testid="provider-firstclass-baseurl-input"
-          type="text"
-          disabled={disabled}
-          value={currentBaseUrl}
-          onChange={(event) =>
-            onChange(
-              upsertPlainEnvVar(rows, activeBaseUrlEnv, event.target.value),
-            )
-          }
-          placeholder={binding.baseUrlPlaceholder}
-          className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-        />
-        <FormFieldDescription>
-          {t("provider.baseUrlFieldHint")}
-        </FormFieldDescription>
-      </FormField>
+          </label>
+        }
+        description={
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span>{t("provider.baseUrlFieldHint")}</span>
+            <span className="font-mono text-sm">{activeBaseUrlEnv}</span>
+          </span>
+        }
+        control={
+          <Input
+            id={`provider-firstclass-baseurl-${providerKind}`}
+            data-testid="provider-firstclass-baseurl-input"
+            type="text"
+            disabled={disabled}
+            value={currentBaseUrl}
+            onChange={(event) => {
+              setCustomSelected(false);
+              onChange(
+                upsertPlainEnvVar(rows, activeBaseUrlEnv, event.target.value),
+              );
+            }}
+            placeholder={binding.baseUrlPlaceholder}
+            className="h-8 w-full border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
+          />
+        }
+      />
     </div>
   );
 }

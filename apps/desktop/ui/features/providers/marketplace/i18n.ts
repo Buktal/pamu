@@ -9,7 +9,6 @@ export const marketplaceLocale = defineLocaleBundle({
   "zh-CN": {
     marketplace: {
       title: "智能体市场",
-      subtitle: "发现并添加 AI 智能体。",
       tabConfigured: "已配置",
       tabDiscover: "探索市场",
       sectionTabsAria: "智能体视图切换",
@@ -34,12 +33,10 @@ export const marketplaceLocale = defineLocaleBundle({
       clearSearch: "清除搜索",
       dismissBanner: "关闭提示",
       sectionBuiltinTitle: "内置智能体",
-      sectionBuiltinDescription: "深度适配，支持多账号隔离与对话续接。",
       sectionExternalTitle: "扩展生态",
-      sectionExternalDescription: "添加到 Pamu 后即可在对话中使用。",
-      emptyResultsTitle: "没有匹配的智能体",
+      emptyResultsTitle: "暂无匹配结果",
       emptyResultsDescription:
-        "换个筛选条件或关键词，或在「已配置」中添加自定义工具。",
+        "请尝试调整筛选条件或关键词，或在「已配置」中添加自定义工具。",
       badgeNative: "内置",
       versionUpToDate: "已是最新",
       versionUpdateAvailable: "可升级",
@@ -62,7 +59,6 @@ export const marketplaceLocale = defineLocaleBundle({
       goToManageInstances: "管理已配置",
       addedNotice: "已将「{{name}}」添加到 Pamu，现在可以在对话中选择。",
       manageTitle: "智能体管理",
-      manageDescription: "管理已添加的智能体、切换多账号或接入自定义本地工具。",
       addCustomAcpAction: "添加智能体",
       detailInstancesTitle: "已添加的账号（{{count}}）",
       detailInstancesEmpty:
@@ -87,10 +83,9 @@ export const marketplaceLocale = defineLocaleBundle({
       detailActionDialogManualCommandLabel: "在终端运行以下命令",
       acpAuthRunAgentAction: "登录",
       acpAuthAgentSuccess: "登录完成，正在刷新状态。",
-      acpAuthOpenTerminalAction: "在终端中登录",
-      acpAuthTerminalLaunchedHint: "已在内置终端发送登录命令，完成后点刷新。",
-      acpAuthTerminalCopyFallback: "复制以下命令到终端运行，完成后点刷新：",
-      acpAuthRefreshAfterLogin: "刷新状态",
+      acpAuthOpenTerminalAction: "查看登录命令",
+      acpAuthTerminalCopyFallback:
+        "在终端运行以下命令完成登录，随后点击「重新检测」：",
       acpAuthEnvVarPlaceholder: "输入 {{envVar}}",
       acpAuthEnvVarSaveAction: "保存",
       acpAuthEnvVarSaved: "已安全保存，正在刷新状态。",
@@ -105,7 +100,6 @@ export const marketplaceLocale = defineLocaleBundle({
   "en-US": {
     marketplace: {
       title: "Agent Marketplace",
-      subtitle: "Discover and add AI agents to Pamu.",
       tabConfigured: "Configured",
       tabDiscover: "Discover",
       sectionTabsAria: "Agent views",
@@ -131,14 +125,10 @@ export const marketplaceLocale = defineLocaleBundle({
       clearSearch: "Clear search",
       dismissBanner: "Dismiss notice",
       sectionBuiltinTitle: "Built-in Agents",
-      sectionBuiltinDescription:
-        "Deep integrations with multi-account isolation and chat resume.",
       sectionExternalTitle: "Ecosystem",
-      sectionExternalDescription:
-        "Add any compatible agent to Pamu to use it in chat.",
-      emptyResultsTitle: "No matching agents",
+      emptyResultsTitle: "No matching results",
       emptyResultsDescription:
-        "Try another filter or search term, or add a custom tool under Configured.",
+        "Adjust filters or search terms, or add a custom tool under Configured.",
       badgeNative: "Built-in",
       versionUpToDate: "Up to date",
       versionUpdateAvailable: "Update available",
@@ -161,8 +151,6 @@ export const marketplaceLocale = defineLocaleBundle({
       goToManageInstances: "Open Configured",
       addedNotice: '"{{name}}" added to Pamu. You can now select it in chat.',
       manageTitle: "Manage Agents",
-      manageDescription:
-        "Configure your agents, add extra accounts, or connect custom local tools.",
       addCustomAcpAction: "Add agent",
       detailInstancesTitle: "Configured accounts ({{count}})",
       detailInstancesEmpty:
@@ -187,12 +175,9 @@ export const marketplaceLocale = defineLocaleBundle({
       detailActionDialogManualCommandLabel: "Run this command in your terminal",
       acpAuthRunAgentAction: "Sign in",
       acpAuthAgentSuccess: "Signed in. Refreshing status.",
-      acpAuthOpenTerminalAction: "Sign in in terminal",
-      acpAuthTerminalLaunchedHint:
-        "Sent sign-in command to the built-in terminal. Refresh when done.",
+      acpAuthOpenTerminalAction: "View sign-in command",
       acpAuthTerminalCopyFallback:
-        "Copy this command into a terminal, sign in, then refresh:",
-      acpAuthRefreshAfterLogin: "Refresh status",
+        "Run this command in your terminal to sign in, then click Re-check:",
       acpAuthEnvVarPlaceholder: "Enter {{envVar}}",
       acpAuthEnvVarSaveAction: "Save",
       acpAuthEnvVarSaved: "Saved securely. Refreshing status.",

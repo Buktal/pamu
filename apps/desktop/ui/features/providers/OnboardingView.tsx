@@ -5,23 +5,13 @@
  * the workbench once any agent is ready.
  */
 
-import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { ArrowRight, Globe, Settings } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { registerWorkspace } from "@/agent/client";
-import { pickWorkspaceDirectory } from "@/agent/shell";
 import { Button, Pressable } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
-import { BrandWatermark } from "@/components/shell-chrome";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
-import {
-  type TerminalExecutionRootRef,
-  useNavigationStore,
-  useSettingsStore,
-  WORKSPACES_QUERY_KEY,
-} from "@/state";
+import { useNavigationStore, useSettingsStore } from "@/state";
 import { AgentBrandIcon } from "./marketplace/AgentBrandIcon";
 import {
   AntigravityLoginButtons,
@@ -35,16 +25,11 @@ import {
 } from "./status/providerReadiness";
 import { useAntigravityAuth } from "./status/useAntigravityAuth";
 import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
-import {
-  useProviderInstances,
-  useProviderTerminalRoot,
-} from "./status/useProviderInstances";
+import { useProviderInstances } from "./status/useProviderInstances";
 
 // Centered first-launch onboarding canvas covering all 5 built-in Coding Agents.
 export function OnboardingView() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const terminalRoot = useProviderTerminalRoot();
   const completeOnboarding = useSettingsStore(
     (state) => state.completeOnboarding,
   );
@@ -61,14 +46,12 @@ export function OnboardingView() {
     openDocs,
   } = useProviderInstances();
 
-  const builtinDefaults = grouped.builtin.filter(
-    (entry) => entry.instance.builtinDefault,
-  );
+  const builtinEntries = grouped.builtin;
   const [selectedId, setSelectedId] = useState<string>(activeInstanceId);
 
   const selectedEntry =
-    builtinDefaults.find((entry) => entry.instance.id === selectedId) ??
-    builtinDefaults[0];
+    builtinEntries.find((entry) => entry.instance.id === selectedId) ??
+    builtinEntries[0];
   const isAntigravity = selectedEntry?.instance.providerKind === "antigravity";
 
   const guidance = useProviderCliGuidance({
@@ -90,28 +73,17 @@ export function OnboardingView() {
   const agyAuthenticated =
     selectedEntry?.readiness.auth?.status === "authenticated";
   const agyController = {
-    ...agyAuth,
+    phase: agyAuth.phase,
+    isLoginInProgress: agyAuth.isLoginInProgress,
+    authUrl: agyAuth.authUrl,
+    hint: agyAuth.hint,
+    error: agyAuth.error,
+    isLoggingOut: agyAuth.isLoggingOut,
+    refreshedModelCount: agyAuth.refreshedModelCount,
     startLogin: () => void agyAuth.startLogin(),
     cancelLogin: () => void agyAuth.cancelLogin(),
     logout: () => void agyAuth.logout(),
-    refreshModels: () => void agyAuth.refreshModels(),
   };
-
-  // Prompts for a workspace folder when onboarding has none yet so CLI commands can still run in-app.
-  const handleResolveTerminalRoot =
-    async (): Promise<TerminalExecutionRootRef | null> => {
-      if (terminalRoot) return terminalRoot;
-      const picked = await pickWorkspaceDirectory();
-      if (!picked) return null;
-      const workspace = await registerWorkspace(picked);
-      await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
-      useNavigationStore.getState().selectWorkspace(workspace.id);
-      return {
-        workspaceId: workspace.id,
-        worktreePath: null,
-        rootKey: buildExecutionRootKey(workspace.id, null),
-      };
-    };
 
   // Atomically persists the chosen ready instance and dismisses onboarding in a single settings write.
   const handleEnterWorkbench = async () => {
@@ -130,12 +102,6 @@ export function OnboardingView() {
     >
       <div className="@container relative z-10 my-auto flex w-full max-w-3xl flex-col gap-6">
         <div className="relative flex flex-col gap-1.5 text-center">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-1/2 -mt-8 size-40 -translate-x-1/2 -translate-y-1/2"
-          >
-            <BrandWatermark className="size-full" />
-          </div>
           <h1 className="relative z-10 text-2xl font-semibold tracking-tight text-foreground">
             {t("onboarding.title")}
           </h1>
@@ -149,7 +115,7 @@ export function OnboardingView() {
           data-testid="onboarding-provider-grid"
           className="grid grid-cols-1 gap-2.5 @md:grid-cols-2 @2xl:grid-cols-5"
         >
-          {builtinDefaults.map((entry) => {
+          {builtinEntries.map((entry) => {
             const badge = readinessBadgeSpec(entry.readiness.kind);
             const isSelected = selectedEntry?.instance.id === entry.instance.id;
             return (
@@ -210,10 +176,6 @@ export function OnboardingView() {
                 hostActionsAvailable={hostActionsAvailable}
                 guidance={guidance.guidance}
                 latestVersion={guidance.latestVersion}
-                terminalRoot={terminalRoot}
-                onResolveTerminalRoot={
-                  hostActionsAvailable ? handleResolveTerminalRoot : undefined
-                }
                 onRecheck={() =>
                   void recheckInstance(selectedEntry.instance.id)
                 }
@@ -235,11 +197,7 @@ export function OnboardingView() {
                   }
                 >
                   {isAntigravity ? (
-                    <AntigravityLoginStatus
-                      authMethod={agyAuthMethod}
-                      authenticated={agyAuthenticated}
-                      controller={agyController}
-                    />
+                    <AntigravityLoginStatus controller={agyController} />
                   ) : undefined}
                 </ProviderLoginLine>
               )}

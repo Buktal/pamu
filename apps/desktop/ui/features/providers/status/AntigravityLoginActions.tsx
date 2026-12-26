@@ -1,12 +1,12 @@
 /**
- * Inline Google Antigravity sign-in controls split into two slots for `ProviderLoginLine`:
- * right-aligned action buttons (`AntigravityLoginButtons`) so signed-in/idle states stay one line,
- * and conditional follow-up details (`AntigravityLoginStatus`) for OAuth fallback URLs or outcomes.
+ * Inline Google Antigravity OAuth controls split into two slots for `ProviderLoginLine`:
+ * a single right-aligned OAuth button (`AntigravityLoginButtons`) and conditional follow-up
+ * details (`AntigravityLoginStatus`) for fallback OAuth URLs or outcomes.
  */
 
 import type { AntigravityAuthMethod } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { ExternalLink, LogIn, LogOut, RefreshCw, Square } from "lucide-react";
+import { ExternalLink, LogIn, LogOut, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
@@ -22,12 +22,10 @@ export interface AntigravityAuthControllerView {
   hint: string | null;
   error: string | null;
   isLoggingOut: boolean;
-  isRefreshingModels: boolean;
   refreshedModelCount: number | null;
   startLogin: () => void;
   cancelLogin: () => void;
   logout: () => void;
-  refreshModels: () => void;
 }
 
 export interface AntigravityLoginProps {
@@ -65,7 +63,7 @@ function resolveOutcomeMessage(
   return controller.hint ? { text: controller.hint } : null;
 }
 
-// Renders the right-aligned Antigravity sign-in, sign-out, and refresh-models actions on the login line.
+// Renders the single right-aligned OAuth sign-in, cancel, or sign-out button when using OAuth.
 export function AntigravityLoginButtons({
   authMethod,
   authenticated,
@@ -74,96 +72,75 @@ export function AntigravityLoginButtons({
   const { t } = useTranslation();
   const isOauth =
     authMethod === "oauth-personal" || authMethod === "oauth-business";
+  if (!isOauth) return null;
 
-  return (
-    <>
+  if (controller.isLoginInProgress) {
+    return (
       <Button
         type="button"
-        variant="ghost"
-        size="sm"
-        data-testid="agy-refresh-models-button"
-        disabled={controller.isRefreshingModels}
-        onClick={controller.refreshModels}
+        variant="outline"
+        size="lg"
+        data-testid="agy-cancel-login-button"
+        onClick={controller.cancelLogin}
       >
-        {controller.isRefreshingModels ? (
+        <Square data-icon="inline-start" className="fill-current" />
+        {t("provider.agyCancelLogin")}
+      </Button>
+    );
+  }
+
+  if (authenticated) {
+    return (
+      <Button
+        type="button"
+        variant="outline"
+        size="lg"
+        data-testid="agy-logout-button"
+        disabled={controller.isLoggingOut}
+        onClick={controller.logout}
+      >
+        {controller.isLoggingOut ? (
           <AppSpinner data-icon="inline-start" />
         ) : (
-          <RefreshCw data-icon="inline-start" />
+          <LogOut data-icon="inline-start" />
         )}
-        {t("provider.agyRefreshModels")}
+        {t("provider.agySignOut")}
       </Button>
-      {isOauth &&
-        (controller.isLoginInProgress ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="agy-cancel-login-button"
-            onClick={controller.cancelLogin}
-          >
-            <Square data-icon="inline-start" className="fill-current" />
-            {t("provider.agyCancelLogin")}
-          </Button>
-        ) : authenticated ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="agy-logout-button"
-            disabled={controller.isLoggingOut}
-            onClick={controller.logout}
-          >
-            {controller.isLoggingOut ? (
-              <AppSpinner data-icon="inline-start" />
-            ) : (
-              <LogOut data-icon="inline-start" />
-            )}
-            {t("provider.agySignOut")}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="agy-login-button"
-            onClick={controller.startLogin}
-          >
-            <LogIn data-icon="inline-start" />
-            {t("provider.agySignIn")}
-          </Button>
-        ))}
-    </>
+    );
+  }
+
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="lg"
+      data-testid="agy-login-button"
+      onClick={controller.startLogin}
+    >
+      <LogIn data-icon="inline-start" />
+      {t("provider.agySignIn")}
+    </Button>
   );
 }
 
-// Renders conditional Antigravity follow-ups (fallback OAuth URL, API key hint, or outcome message).
+// Renders conditional Antigravity follow-ups (fallback OAuth URL or outcome message).
 export function AntigravityLoginStatus({
-  authMethod,
-  authenticated,
   controller,
-}: AntigravityLoginProps) {
+}: Pick<AntigravityLoginProps, "controller">) {
   const { t } = useTranslation();
-  const isOauth =
-    authMethod === "oauth-personal" || authMethod === "oauth-business";
   const outcome = resolveOutcomeMessage(controller, t);
-  const showApiKeyHint = !isOauth && !authenticated;
 
-  if (!showApiKeyHint && !controller.authUrl && !outcome) return null;
+  if (!controller.authUrl && !outcome) return null;
 
   return (
-    <div className="flex flex-col gap-2">
-      {showApiKeyHint && (
-        <p className="text-sm text-muted-foreground">
-          {t("provider.agyApiKeyLoginHint")}
-        </p>
-      )}
+    <div className="flex flex-col gap-2 pt-0.5">
       {controller.authUrl && (
         <div data-testid="agy-auth-url-box" className="flex flex-col gap-1.5">
-          <span className="text-sm text-muted-foreground">
+          <span className="text-sm text-subtle-foreground">
             {t("provider.agyAuthUrlHint")}
           </span>
           <div className="flex items-center gap-1">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0">
               <ProviderCommandLine
                 command={controller.authUrl}
                 testIdPrefix="agy-auth-url"
@@ -194,7 +171,7 @@ export function AntigravityLoginStatus({
           className={
             outcome.error
               ? "text-sm text-destructive-surface-foreground"
-              : "text-sm text-muted-foreground"
+              : "text-sm text-subtle-foreground"
           }
         >
           {outcome.text}

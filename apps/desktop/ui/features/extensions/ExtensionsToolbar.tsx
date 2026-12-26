@@ -1,19 +1,18 @@
 /**
- * Shared toolbar for Settings -> Extensions views (Rules & Skills, MCP servers).
- * Aligns scope selector, provider selector, optional flat filter control, search input, and refresh.
+ * Shared toolbar for Settings -> Extensions views (MCP servers, Skills, Project rules).
+ * Aligns scope selector, provider selector, and search input with CJK IME-safe Escape clearing.
  */
 import type { ProviderInstanceConfig, Workspace } from "@pamu/contracts";
-import { cn } from "cn";
-import { RefreshCw, Search, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { Search, X } from "lucide-react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
+import { handleImeSafeSearchEscape } from "@/lib/ime";
 import { ExtensionsProviderSelector } from "./ExtensionsProviderSelector";
 import { ExtensionsScopeSelector } from "./ExtensionsScopeSelector";
 
@@ -26,17 +25,13 @@ export interface ExtensionsToolbarProps {
   selectedProviderInstanceId?: string;
   defaultProviderInstanceId?: string | null;
   onSelectProviderInstance?: (instanceId: string) => void;
-  filterSlot?: ReactNode;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
   searchPlaceholder: string;
   searchAriaLabel: string;
-  isFetching: boolean;
-  onRefresh: () => void;
-  refreshTestId?: string;
 }
 
-// Renders the shared scope/agent/filter/search/refresh toolbar across Extensions settings pages.
+// Renders the shared scope/agent/search toolbar across Extensions settings pages.
 export function ExtensionsToolbar({
   workspaces,
   selectedWorkspaceId,
@@ -46,16 +41,22 @@ export function ExtensionsToolbar({
   selectedProviderInstanceId,
   defaultProviderInstanceId = null,
   onSelectProviderInstance,
-  filterSlot,
   searchQuery,
   onSearchQueryChange,
   searchPlaceholder,
   searchAriaLabel,
-  isFetching,
-  onRefresh,
-  refreshTestId,
 }: ExtensionsToolbarProps) {
   const { t } = useTranslation();
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Clears the search text on non-composing unmodified Escape without closing Settings.
+  const handleSearchKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    handleImeSafeSearchEscape(event, searchQuery, () =>
+      onSearchQueryChange(""),
+    );
+  };
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -73,47 +74,40 @@ export function ExtensionsToolbar({
           defaultInstanceId={defaultProviderInstanceId}
           onSelectInstance={onSelectProviderInstance}
         />
-
-        {filterSlot}
       </div>
 
-      <div className="flex items-center gap-2">
-        <AppInputGroup className="h-8 w-64 rounded-lg border-input-border bg-input">
+      <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+        <AppInputGroup className="h-8 w-full rounded-lg border-input-border bg-input hover:border-input-border-hover sm:w-64">
           <InputGroupAddon align="inline-start">
             <Search className="size-4 text-subtle-foreground" />
           </InputGroupAddon>
           <AppInputGroupInput
+            ref={searchInputRef}
             type="text"
+            role="searchbox"
+            spellCheck={false}
+            autoComplete="off"
             value={searchQuery}
             onChange={(event) => onSearchQueryChange(event.target.value)}
+            onKeyDown={handleSearchKeyDown}
             placeholder={searchPlaceholder}
             aria-label={searchAriaLabel}
           />
-          {searchQuery.trim().length > 0 && (
+          {searchQuery.length > 0 && (
             <InputGroupAddon align="inline-end">
               <InputGroupButton
                 size="icon-xs"
                 aria-label={t("extensions.clearSearch")}
-                onClick={() => onSearchQueryChange("")}
+                onClick={() => {
+                  onSearchQueryChange("");
+                  searchInputRef.current?.focus();
+                }}
               >
                 <X className="size-3" />
               </InputGroupButton>
             </InputGroupAddon>
           )}
         </AppInputGroup>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          disabled={isFetching}
-          data-testid={refreshTestId}
-          onClick={onRefresh}
-          className="gap-1.5"
-        >
-          <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
-          <span>{t("extensions.refresh")}</span>
-        </Button>
       </div>
     </div>
   );

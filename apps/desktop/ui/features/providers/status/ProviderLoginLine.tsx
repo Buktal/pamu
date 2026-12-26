@@ -1,7 +1,6 @@
 /**
- * One-line sign-in state for an agent instance ("Signed in · account", "Not signed in", or "Unknown")
- * with the single next action: inline buttons in the action slot, a copyable login command only when
- * not signed in, or provider-specific sign-in details passed as children.
+ * Account sign-in state row for an agent instance ("Signed in · account", "Not signed in", or
+ * combined "Unknown · hint") with an optional right-aligned control and compact copyable login command.
  */
 
 import type { TFunction } from "i18next";
@@ -17,13 +16,15 @@ import type { ProviderInstanceState } from "./useProviderInstances";
 
 export interface ProviderLoginLineProps {
   active: ProviderInstanceState;
-  /** Optional inline actions placed on the right end of the single login row. */
+  /** Optional custom row label (defaults to `Account`). */
+  label?: ReactNode;
+  /** Optional right-aligned control or action buttons on the row. */
   action?: ReactNode;
   /** Optional provider-specific sign-in details replacing the default login command. */
   children?: ReactNode;
 }
 
-// Summarizes the sign-in headline, dot tone, and optional muted detail for the current probe.
+// Summarizes the sign-in headline, dot tone, and optional detail for the current probe.
 function summarizeLogin(
   active: ProviderInstanceState,
   t: TFunction,
@@ -41,32 +42,39 @@ function summarizeLogin(
       detail: null,
     };
   }
+  const backendDetail = localizeProviderAuthDetail(auth?.detail, t);
   if (auth?.status === "unauthenticated") {
     return {
       dotClass: "bg-warning",
       text: t("provider.authUnauthenticated"),
-      detail: localizeProviderAuthDetail(auth.detail, t),
+      detail: backendDetail,
+    };
+  }
+  if (!backendDetail) {
+    return {
+      dotClass: "bg-subtle-foreground",
+      text: `${t("provider.authUnknown")} · ${t(active.meta.authUnknownHintKey)}`,
+      detail: null,
     };
   }
   return {
     dotClass: "bg-subtle-foreground",
     text: t("provider.authUnknown"),
-    detail:
-      localizeProviderAuthDetail(auth?.detail, t) ??
-      t(active.meta.authUnknownHintKey),
+    detail: backendDetail,
   };
 }
 
-// Renders the login row headline, optional right-aligned actions, and the one relevant sign-in block.
+// Renders the 2-column login row headline, optional right control, and compact command or custom flow.
 export function ProviderLoginLine({
   active,
+  label,
   action,
   children,
 }: ProviderLoginLineProps) {
   const { t } = useTranslation();
   const summary = summarizeLogin(active, t);
   const loginCommand = active.meta.loginCommand;
-  const hasCustomFlow = Boolean(action || children);
+  const hasCustomFlow = Boolean(children);
   const showCommand =
     !hasCustomFlow &&
     loginCommand !== null &&
@@ -79,8 +87,9 @@ export function ProviderLoginLine({
 
   return (
     <ProviderOverviewRow
-      label={t("provider.loginRowLabel")}
+      label={label ?? t("provider.loginRowLabel")}
       testId="provider-auth-section"
+      align={showDetail || showCommand || children ? "start" : "center"}
       action={action}
     >
       <ProviderStateText
@@ -90,13 +99,10 @@ export function ProviderLoginLine({
         {summary.text}
       </ProviderStateText>
       {showDetail && (
-        <p className="text-sm text-muted-foreground">{summary.detail}</p>
+        <p className="text-sm text-subtle-foreground">{summary.detail}</p>
       )}
       {showCommand && loginCommand && (
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm text-muted-foreground">
-            {t(active.meta.loginHintKey)}
-          </span>
+        <div className="pt-0.5">
           <ProviderCommandLine
             command={loginCommand.command}
             testIdPrefix="provider-login"

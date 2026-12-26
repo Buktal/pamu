@@ -339,6 +339,8 @@ describe("providerFieldSchema — 6-provider completeness and Add/Edit parity", 
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const badAcpEdit = createInstanceFormDraft(acpBase);
     expect(validateEditInstanceDraft("acp", badAcpEdit)).toBe(
@@ -400,6 +402,8 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
         lastPermissionMode: null,
         lastModelId: null,
         lastReasoningEffort: null,
+        hiddenModels: [],
+        favoriteModels: [],
       },
     };
 

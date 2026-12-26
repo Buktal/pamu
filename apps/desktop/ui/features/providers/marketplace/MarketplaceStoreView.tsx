@@ -157,7 +157,6 @@ export function MarketplaceStoreView({
       {/* Marketplace header */}
       <SettingsPageHeader
         title={t("marketplace.title")}
-        description={t("marketplace.subtitle")}
         actions={
           <>
             <Button
@@ -376,66 +375,46 @@ export function MarketplaceStoreView({
           {grouped.builtin.length > 0 && (
             <section
               data-testid="marketplace-section-builtin"
-              className="flex flex-col"
+              aria-label={t("marketplace.sectionBuiltinTitle")}
+              className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2"
             >
-              <div className="flex flex-col gap-0.5 px-2 pb-2">
-                <h2 className="text-lg font-medium text-foreground">
-                  {t("marketplace.sectionBuiltinTitle")}
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  {t("marketplace.sectionBuiltinDescription")}
-                </p>
-              </div>
-              <div aria-hidden="true" className="h-px bg-surface" />
-              <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
-                {grouped.builtin.map((entry) => (
-                  <MarketplaceCard
-                    key={entry.id}
-                    entry={entry}
-                    configuredInstanceIds={resolveConfiguredInstanceIds(
-                      entry,
-                      configuredInstances,
-                    )}
-                    busy={busyAgentIds.has(entry.id)}
-                    showOriginBadge={false}
-                    onOpenDetail={onOpenDetail}
-                    onPrimaryAction={onCardPrimaryAction}
-                  />
-                ))}
-              </div>
+              {grouped.builtin.map((entry) => (
+                <MarketplaceCard
+                  key={entry.id}
+                  entry={entry}
+                  configuredInstanceIds={resolveConfiguredInstanceIds(
+                    entry,
+                    configuredInstances,
+                  )}
+                  busy={busyAgentIds.has(entry.id)}
+                  showOriginBadge={false}
+                  onOpenDetail={onOpenDetail}
+                  onPrimaryAction={onCardPrimaryAction}
+                />
+              ))}
             </section>
           )}
 
           {grouped.external.length > 0 && (
             <section
               data-testid="marketplace-section-external"
-              className="flex flex-col"
+              aria-label={t("marketplace.sectionExternalTitle")}
+              className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2"
             >
-              <div className="flex flex-col gap-0.5 px-2 pb-2">
-                <h2 className="text-lg font-medium text-foreground">
-                  {t("marketplace.sectionExternalTitle")}
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  {t("marketplace.sectionExternalDescription")}
-                </p>
-              </div>
-              <div aria-hidden="true" className="h-px bg-surface" />
-              <div className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
-                {grouped.external.map((entry) => (
-                  <MarketplaceCard
-                    key={entry.id}
-                    entry={entry}
-                    configuredInstanceIds={resolveConfiguredInstanceIds(
-                      entry,
-                      configuredInstances,
-                    )}
-                    busy={busyAgentIds.has(entry.id)}
-                    showOriginBadge={false}
-                    onOpenDetail={onOpenDetail}
-                    onPrimaryAction={onCardPrimaryAction}
-                  />
-                ))}
-              </div>
+              {grouped.external.map((entry) => (
+                <MarketplaceCard
+                  key={entry.id}
+                  entry={entry}
+                  configuredInstanceIds={resolveConfiguredInstanceIds(
+                    entry,
+                    configuredInstances,
+                  )}
+                  busy={busyAgentIds.has(entry.id)}
+                  showOriginBadge={false}
+                  onOpenDetail={onOpenDetail}
+                  onPrimaryAction={onCardPrimaryAction}
+                />
+              ))}
             </section>
           )}
         </div>

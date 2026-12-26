@@ -1,6 +1,6 @@
 /**
- * Shared one-line overview row grammar for the agent detail summary card:
- * a short muted label column, a state headline with optional follow-up lines, and a right action slot.
+ * Shared 2-column horizontal overview row aligned to Pamu's `px-4 py-3` SettingsCard rails:
+ * title and state/details on the left column, right-aligned control or action on the right.
  */
 
 import { cn } from "cn";
@@ -11,29 +11,32 @@ export interface ProviderOverviewRowProps {
   label: ReactNode;
   testId?: string;
   action?: ReactNode;
+  align?: "center" | "start";
   children: ReactNode;
 }
 
-// Renders one aligned `label | content | action` summary row that wraps gracefully on narrow panes.
+// Renders one `label + state/details | action` row aligned to the 16px horizontal card rails.
 export function ProviderOverviewRow({
   label,
   testId,
   action,
+  align = "center",
   children,
 }: ProviderOverviewRowProps) {
   return (
     <div
       data-testid={testId}
-      className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3 @lg:grid @lg:grid-cols-[4.5rem_minmax(0,1fr)_auto]"
+      className={cn(
+        "flex flex-wrap justify-between gap-x-4 gap-y-2 px-4 py-3",
+        align === "start" ? "items-start" : "items-center",
+      )}
     >
-      <span className="flex min-h-6 shrink-0 items-center text-sm text-muted-foreground">
-        {label}
-      </span>
-      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-2">
+      <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+        <div className="text-base font-medium text-foreground">{label}</div>
         {children}
       </div>
       {action ? (
-        <div className="flex min-h-6 shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
           {action}
         </div>
       ) : null}
@@ -48,7 +51,7 @@ export interface ProviderStateTextProps {
   children: ReactNode;
 }
 
-// Renders a semantic status dot (or spinner) followed by a single-line state headline.
+// Renders a semantic status dot (or spinner) followed by secondary status text.
 export function ProviderStateText({
   dotClass,
   spinning = false,
@@ -58,7 +61,7 @@ export function ProviderStateText({
   return (
     <span
       data-testid={testId}
-      className="flex min-h-6 min-w-0 items-center gap-2 text-base text-foreground"
+      className="flex min-h-5 min-w-0 items-center gap-2 text-sm text-subtle-foreground"
     >
       {spinning ? (
         <AppSpinner className="size-3 shrink-0" />

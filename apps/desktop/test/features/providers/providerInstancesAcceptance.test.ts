@@ -27,6 +27,7 @@ import {
   createCommandFailure,
   installTestTransports,
 } from "#test/support/transportHarness";
+import { AntigravityAuthFields } from "@/features/providers/config/AntigravityAuthFields";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
   compileCreateInstanceInput,
@@ -109,6 +110,8 @@ function installScopedCreateInstanceTransport(): void {
           lastPermissionMode: null,
           lastModelId: null,
           lastReasoningEffort: null,
+          hiddenModels: [],
+          favoriteModels: [],
         };
         store.set(id, created);
         return created;
@@ -276,7 +279,7 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
     );
   });
 
-  test("renders read-only official-channel CLI command guidance with copy and terminal actions without background installer buttons", () => {
+  test("renders read-only official-channel CLI command guidance with copy action without background installer buttons", () => {
     const claudeInst = createDefaultBuiltinInstances().claude;
     if (!claudeInst) throw new Error("expected default claude instance");
     const activeState = buildInstanceState(claudeInst);
@@ -297,12 +300,6 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
         hostActionsAvailable: true,
         guidance,
         latestVersion: null,
-        terminalRoot: {
-          workspaceId: "ws-1",
-          worktreePath: null,
-          rootKey: "ws-1::root",
-          workspaceName: "pamu",
-        },
         onRecheck: () => {},
         onOpenDocs: () => {},
       }),
@@ -310,7 +307,9 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
     expect(html).toContain('data-testid="provider-cli-guidance-card"');
     expect(html).toContain("curl -fsSL https://claude.ai/install.sh | bash");
     expect(html).toContain('data-testid="provider-cli-guidance-copy"');
-    expect(html).toContain('data-testid="provider-cli-guidance-run-terminal"');
+    expect(html).not.toContain(
+      'data-testid="provider-cli-guidance-run-terminal"',
+    );
     expect(html).not.toContain("installer-install-button");
     expect(html).not.toContain("installer-cancel-button");
   });
@@ -382,6 +381,13 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
 
     // 2. Rendered flat Config forms for both instances must show masked badges and ZERO plaintext.
     const agyDraft = createInstanceFormDraft(agyInst);
+    const agyAuthHtml = renderToStaticMarkup(
+      createElement(AntigravityAuthFields, {
+        draft: agyDraft,
+        disabled: false,
+        onDraftChange: () => {},
+      }),
+    );
     const agyFormHtml = renderToStaticMarkup(
       createElement(ProviderConfigForm, {
         active: buildInstanceState(agyInst),
@@ -409,8 +415,8 @@ describe("Provider Zero-Secret-Leakage Audit — Frontend Store & DOM Across All
       }),
     );
 
-    const combinedDom = `${agyFormHtml}\n${ocFormHtml}`;
-    expect(agyFormHtml).toContain("agy-apikey-masked-badge");
+    const combinedDom = `${agyAuthHtml}\n${agyFormHtml}\n${ocFormHtml}`;
+    expect(agyAuthHtml).toContain("agy-apikey-masked-badge");
     expect(agyFormHtml).toContain("env-masked-badge-0");
     expect(ocFormHtml).toContain("opencode-password-masked-badge");
     for (const secret of [apiSecret, pwSecret, envSecret]) {

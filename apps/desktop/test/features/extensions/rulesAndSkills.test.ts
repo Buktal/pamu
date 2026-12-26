@@ -1,7 +1,7 @@
 /**
- * Behavior and rendering tests for Rules & Skills discovery UI:
- * Settings -> Extensions -> Rules & Skills view, external-file opening,
- * Settings sidebar search indexing, and composer `$` skill trigger & ranking (currency-safe).
+ * Behavior and rendering tests for split Skills and Project rules discovery UI:
+ * Settings -> Skills and Settings -> Project rules views, domain-scoped diagnostics,
+ * external-file opening, Settings sidebar search indexing, and composer `$` skill trigger & ranking.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Workspace, WorkspaceExtensionsSnapshot } from "@pamu/contracts";
@@ -16,11 +16,19 @@ import {
   installTestTransports,
 } from "#test/support/transportHarness";
 import type { ShellTransport } from "@/agent/transport";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  filterRulesAndSkills,
+  filterMcpDiagnostics,
+  filterProjectRules,
+  filterRuleDiagnostics,
+  filterSkillDiagnostics,
+  filterSkills,
+  groupProjectRules,
+  groupSkills,
   openWorkspaceExtensionFile,
-  RulesAndSkillsSectionBody,
+  RulesSectionBody,
   resolveSelectedExtensionsProviderId,
+  SkillsSectionBody,
   summarizeDiagnostics,
 } from "@/features/extensions";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
@@ -96,6 +104,20 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       preview: "# Agents Rules",
       diagnostic: null,
     },
+    {
+      id: "user:.codex/AGENTS.md",
+      title: "AGENTS.md",
+      scope: "user_global",
+      effectiveness: "other_provider",
+      recognizedBy: ["codex"],
+      displayPath: "~/.codex/AGENTS.md",
+      relativePath: null,
+      workspaceId: null,
+      sizeBytes: 256,
+      truncated: false,
+      preview: "# Global Codex Rules",
+      diagnostic: null,
+    },
   ],
   rulesTruncated: false,
   skills: [
@@ -151,22 +173,57 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   nativeConfigNotices: [],
   diagnostics: [
     {
+      domain: "skill",
       code: "skill_frontmatter_invalid",
       severity: "warning",
       path: ".agents/skills/broken/SKILL.md",
       message: "Missing closing frontmatter delimiter",
     },
     {
+      domain: "rule",
       code: "rule_unreadable",
       severity: "error",
       path: ".claude/rules/locked.md",
       message: "permission denied (EACCES)",
+    },
+    {
+      domain: "rule",
+      code: "symlink_escape",
+      severity: "warning",
+      path: "packages/skills/AGENTS.md",
+      message: "Blocked rule symlink inside skills folder",
+    },
+    {
+      domain: "skill",
+      code: "symlink_escape",
+      severity: "warning",
+      path: ".agents/skills/escape",
+      message: "Blocked skill symlink escape",
+    },
+    {
+      domain: "mcp",
+      code: "symlink_escape",
+      severity: "warning",
+      path: ".mcp.json",
+      message: "Blocked MCP symlink escape",
     },
   ],
   untrustedCount: 0,
   failedMcpCount: 0,
   untrustedDigest: "",
 };
+
+function renderWithProviders(
+  element: ReturnType<typeof createElement>,
+): string {
+  return renderToStaticMarkup(
+    createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(TooltipProvider, { delay: 0 }, element),
+    ),
+  );
+}
 
 describe("composer $ skill trigger and ranking", () => {
   test("triggers on valid $ skill queries and rejects numeric currency or mid-word $", () => {
@@ -207,48 +264,266 @@ describe("composer $ skill trigger and ranking", () => {
   });
 });
 
-describe("Settings Rules & Skills view, diagnostics, and external-file opening", () => {
-  test("renders scope switcher, diagnostic banner, rule attribution, and skill shadowing without toggle switches", async () => {
-    await i18n.changeLanguage("zh-CN");
-    const html = renderToStaticMarkup(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(RulesAndSkillsSectionBody, {
-          workspaces: SAMPLE_WORKSPACES,
-          selectedWorkspaceId: "ws-1",
-          onSelectWorkspace: () => {},
-          snapshot: SAMPLE_SNAPSHOT,
-          onRefresh: () => {},
-          onOpenFile: () => {},
-        }),
-      ),
-    );
+describe("domain-scoped helpers for Skills and Project rules", () => {
+  test("filters diagnostics strictly by domain without cross-leaking rule, skill, or MCP errors", () => {
+    const skillDiags = filterSkillDiagnostics(SAMPLE_SNAPSHOT.diagnostics);
+    expect(skillDiags.map((d) => d.path)).toEqual([
+      ".agents/skills/broken/SKILL.md",
+      ".agents/skills/escape",
+    ]);
+    expect(summarizeDiagnostics(skillDiags)).toEqual({
+      errors: 0,
+      warnings: 2,
+      total: 2,
+    });
 
-    expect(html).toContain("规则与技能");
-    expect(html).toContain("pamu-demo");
-    expect(html).toContain("CLAUDE.md");
-    expect(html).toContain("当前生效");
-    expect(html).toContain("仅其他智能体使用");
-    expect(html).toContain("替代同名全局技能");
-    expect(html).toContain("被工作区同名技能替代");
-    expect(html).toContain("1 个错误，1 个警告");
-    // Per-skill disable switches are intentionally disallowed.
-    expect(html).not.toContain('role="switch"');
-
-    expect(summarizeDiagnostics(SAMPLE_SNAPSHOT.diagnostics)).toEqual({
+    const ruleDiags = filterRuleDiagnostics(SAMPLE_SNAPSHOT.diagnostics);
+    expect(ruleDiags.map((d) => d.path)).toEqual([
+      ".claude/rules/locked.md",
+      "packages/skills/AGENTS.md",
+    ]);
+    expect(summarizeDiagnostics(ruleDiags)).toEqual({
       errors: 1,
       warnings: 1,
       total: 2,
     });
-    const filtered = filterRulesAndSkills(
-      SAMPLE_SNAPSHOT.rules,
-      SAMPLE_SNAPSHOT.skills,
-      "tdd",
+
+    const mcpDiags = filterMcpDiagnostics(SAMPLE_SNAPSHOT.diagnostics);
+    expect(mcpDiags.map((d) => d.path)).toEqual([".mcp.json"]);
+    expect(summarizeDiagnostics(mcpDiags)).toEqual({
+      errors: 0,
+      warnings: 1,
+      total: 1,
+    });
+
+    expect(filterRuleDiagnostics([], true)).toEqual([
+      {
+        domain: "rule",
+        code: "rules_truncated",
+        severity: "warning",
+        path: null,
+        message: "",
+      },
+    ]);
+    expect(filterSkillDiagnostics([], true)).toEqual([
+      {
+        domain: "skill",
+        code: "skills_truncated",
+        severity: "warning",
+        path: null,
+        message: "",
+      },
+    ]);
+    const existingRuleTruncated = filterRuleDiagnostics(
+      [
+        {
+          domain: "rule",
+          code: "rules_truncated",
+          severity: "warning",
+          path: null,
+          message: "Existing warning",
+        },
+      ],
+      true,
     );
-    expect(filtered.rules).toHaveLength(0);
-    expect(filtered.skills.map((s) => s.name)).toEqual(["tdd"]);
+    expect(existingRuleTruncated).toHaveLength(1);
   });
+
+  test("filters and groups rules and skills independently", () => {
+    expect(
+      filterProjectRules(SAMPLE_SNAPSHOT.rules, "Claude Code").map((r) => r.id),
+    ).toEqual(["workspace:CLAUDE.md"]);
+    expect(
+      filterSkills(SAMPLE_SNAPSHOT.skills, "tdd").map((s) => s.name),
+    ).toEqual(["tdd"]);
+
+    const groupedRules = groupProjectRules(SAMPLE_SNAPSHOT.rules);
+    expect(groupedRules.workspace.map((r) => r.id)).toEqual([
+      "workspace:CLAUDE.md",
+      "workspace:AGENTS.md",
+    ]);
+    expect(groupedRules.userGlobal.map((r) => r.id)).toEqual([
+      "user:.codex/AGENTS.md",
+    ]);
+
+    const groupedSkills = groupSkills(SAMPLE_SNAPSHOT.skills);
+    expect(groupedSkills.workspace.map((s) => s.name)).toEqual([
+      "deploy",
+      "tdd",
+    ]);
+    expect(groupedSkills.userGlobal.map((s) => s.name)).toEqual(["deploy"]);
+    expect(groupedSkills.providerNative).toHaveLength(0);
+  });
+});
+
+describe("Settings Skills and Project rules views", () => {
+  test("renders dedicated Skills page with scoped diagnostics, shadowing badges, clean rows, and native skills", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const builtins = Object.values(createDefaultBuiltinInstances());
+    const nativeSnapshot: WorkspaceExtensionsSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      providerInstanceId: "codex",
+      skills: [
+        ...SAMPLE_SNAPSHOT.skills,
+        {
+          id: "native:codex:review",
+          name: "review",
+          description: "Native code review command",
+          descriptionTruncated: false,
+          scope: "provider_native",
+          sourceLabel: "Provider Built-in",
+          displayPath: null,
+          relativePath: null,
+          workspaceId: null,
+          shadowedByWorkspace: false,
+          shadowsUserGlobal: false,
+          disabledInWorkspace: false,
+          recognizedBy: ["codex"],
+        },
+      ],
+    };
+
+    const html = renderWithProviders(
+      createElement(SkillsSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: () => {},
+        providerInstances: builtins,
+        selectedProviderInstanceId: "codex",
+        defaultProviderInstanceId: "claude",
+        onSelectProviderInstance: () => {},
+        snapshot: nativeSnapshot,
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="skills-section"');
+    expect(html).toContain("技能");
+    expect(html).not.toContain("规则与技能");
+    expect(html).toContain('data-testid="skills-scope-selector"');
+    expect(html).toContain('data-testid="extensions-provider-selector"');
+    expect(html).toContain('data-testid="skills-refresh-btn"');
+    expect(html).toContain('data-testid="skills-workspace-section"');
+    expect(html).toContain('data-testid="skills-global-section"');
+    expect(html).toContain('data-testid="skills-native-section"');
+    expect(html).toContain("替代同名全局技能");
+    expect(html).toContain("被工作区同名技能替代");
+    expect(html).toContain("技能加载诊断：0 个错误，2 个警告");
+    expect(html).toContain('data-testid="extensions-diagnostics-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("Missing closing frontmatter delimiter");
+    expect(html).not.toContain("permission denied (EACCES)");
+    expect(html).not.toContain("CLAUDE.md");
+    expect(html).not.toContain('role="switch"');
+
+    const emptyGlobalHtml = renderWithProviders(
+      createElement(SkillsSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: null,
+        onSelectWorkspace: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          skills: [],
+          diagnostics: [],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+    expect(emptyGlobalHtml).toContain('data-testid="skills-global-empty"');
+    expect(emptyGlobalHtml).not.toContain(
+      'data-testid="extensions-diagnostics-banner"',
+    );
+  });
+
+  test("renders dedicated Project rules page with formatted providers, corner dot cutout, and scoped diagnostics", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const builtins = Object.values(createDefaultBuiltinInstances());
+    const html = renderWithProviders(
+      createElement(RulesSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: () => {},
+        providerInstances: builtins,
+        selectedProviderInstanceId: "claude",
+        defaultProviderInstanceId: "claude",
+        onSelectProviderInstance: () => {},
+        snapshot: SAMPLE_SNAPSHOT,
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="rules-section"');
+    expect(html).toContain(">规则<");
+    expect(html).not.toContain("项目规则");
+    expect(html).not.toContain("规则与技能");
+    expect(html).toContain('data-testid="rules-scope-selector"');
+    expect(html).toContain('data-testid="extensions-provider-selector"');
+    expect(html).toContain('data-testid="rules-refresh-btn"');
+    expect(html).toContain('data-testid="rules-workspace-section"');
+    expect(html).toContain('data-testid="rules-global-section"');
+    expect(html).toContain("CLAUDE.md");
+    expect(html).toContain('title="当前生效"');
+    expect(html).toContain("仅其他智能体使用");
+    expect(html).not.toContain('data-slot="badge"');
+    expect(html).toContain("bg-card");
+    expect(html).toContain("Claude Code");
+    expect(html).toContain("Codex, OpenCode, Pi");
+    expect(html).toContain("规则加载诊断：1 个错误，1 个警告");
+    expect(html).toContain('data-testid="extensions-diagnostics-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain("deploy");
+    expect(html).not.toContain("Blocked MCP symlink escape");
+    expect(html).toContain('data-testid="rule-open-workspace:CLAUDE.md"');
+    expect(html).toContain('data-testid="rule-open-user:.codex/AGENTS.md"');
+
+    // Truncation renders inside the single collapsible diagnostics alert (no duplicate StatusAlert).
+    const truncatedHtml = renderWithProviders(
+      createElement(RulesSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          rulesTruncated: true,
+          diagnostics: [
+            {
+              domain: "rule",
+              code: "rules_truncated",
+              severity: "warning",
+              path: null,
+              message: "Exceeded cap",
+            },
+          ],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+    expect(truncatedHtml.match(/role="alert"/g)?.length ?? 0).toBe(1);
+
+    const emptyGlobalHtml = renderWithProviders(
+      createElement(RulesSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: null,
+        onSelectWorkspace: () => {},
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          rules: [],
+          diagnostics: [],
+        },
+        onRefresh: () => {},
+        onOpenFile: () => {},
+      }),
+    );
+    expect(emptyGlobalHtml).toContain('data-testid="rules-global-empty"');
+    expect(emptyGlobalHtml).not.toContain(
+      'data-testid="extensions-diagnostics-banner"',
+    );
+  });
+
   test("opens workspace rules and skills through the external application boundary", async () => {
     const requested: Array<
       Parameters<ShellTransport["openInExternalEditor"]>[0]
@@ -260,7 +535,7 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
         },
       },
     });
-    useNavigationStore.getState().setSettingsSection("extensions-rules-skills");
+    useNavigationStore.getState().setSettingsSection("extensions-skills");
     await openWorkspaceExtensionFile({
       workspaceId: "ws-1",
       worktreePath: "/worktree",
@@ -314,25 +589,27 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     }
   });
 
-  test("indexes External MCP and Rules & Skills in Settings sidebar search", async () => {
+  test("indexes External MCP, Skills, and Project rules independently in Settings sidebar search", async () => {
     await i18n.changeLanguage("zh-CN");
     const mcpHits = filterSettingsNavItems("mcp", (key) => i18n.t(key));
     expect(mcpHits.some((item) => item.id === "extensions-mcp")).toBe(true);
-    const rulesHits = filterSettingsNavItems("技能", (key) => i18n.t(key));
-    expect(
-      rulesHits.some((item) => item.id === "extensions-rules-skills"),
-    ).toBe(true);
+    const skillsHits = filterSettingsNavItems("技能", (key) => i18n.t(key));
+    expect(skillsHits.map((item) => item.id)).toContain("extensions-skills");
+    const rulesHits = filterSettingsNavItems("规则", (key) => i18n.t(key));
+    expect(rulesHits.map((item) => item.id)).toContain("extensions-rules");
+    const claudeMdHits = filterSettingsNavItems("CLAUDE.md", (key) =>
+      i18n.t(key),
+    );
+    expect(claudeMdHits.map((item) => item.id)).toEqual(["extensions-rules"]);
   });
 
-  test("filters deleted workspace IDs from Rules & Skills workspace selection", () => {
+  test("filters deleted workspace IDs and routes provider selection cleanly", () => {
     expect(resolveExistingWorkspaceId(null, SAMPLE_WORKSPACES)).toBeNull();
     expect(resolveExistingWorkspaceId("ws-1", SAMPLE_WORKSPACES)).toBe("ws-1");
     expect(
       resolveExistingWorkspaceId("ws-deleted", SAMPLE_WORKSPACES),
     ).toBeNull();
-  });
 
-  test("resolves extensions provider instance selection, displays selector + native skills, and reconciles deleted instances", async () => {
     const builtins = createDefaultBuiltinInstances();
     const instances = Object.values(builtins);
     expect(
@@ -347,15 +624,6 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
 
     useNavigationStore
       .getState()
-      .openExtensionsSettings("rules-skills", "ws-1");
-    useNavigationStore
-      .getState()
-      .setSelectedExtensionsProviderInstanceId("codex");
-    expect(
-      useNavigationStore.getState().selectedExtensionsProviderInstanceId,
-    ).toBe("codex");
-    useNavigationStore
-      .getState()
       .setSelectedExtensionsProviderInstanceId("opencode");
     expect(
       useNavigationStore.getState().selectedExtensionsProviderInstanceId,
@@ -366,109 +634,6 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(
       useNavigationStore.getState().selectedExtensionsProviderInstanceId,
     ).toBeNull();
-
-    await i18n.changeLanguage("zh-CN");
-    const nativeSnapshot: WorkspaceExtensionsSnapshot = {
-      ...SAMPLE_SNAPSHOT,
-      providerInstanceId: "codex",
-      skills: [
-        ...SAMPLE_SNAPSHOT.skills,
-        {
-          id: "native:codex:review",
-          name: "review",
-          description: "Native code review command",
-          descriptionTruncated: false,
-          scope: "provider_native",
-          sourceLabel: "Provider Built-in",
-          displayPath: null,
-          relativePath: null,
-          workspaceId: null,
-          shadowedByWorkspace: false,
-          shadowsUserGlobal: false,
-          disabledInWorkspace: false,
-          recognizedBy: ["codex"],
-        },
-      ],
-    };
-
-    const html = renderToStaticMarkup(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(RulesAndSkillsSectionBody, {
-          workspaces: SAMPLE_WORKSPACES,
-          selectedWorkspaceId: "ws-1",
-          onSelectWorkspace: () => {},
-          providerInstances: instances,
-          selectedProviderInstanceId: "codex",
-          defaultProviderInstanceId: "claude",
-          onSelectProviderInstance: () => {},
-          snapshot: nativeSnapshot,
-          onRefresh: () => {},
-          onOpenFile: () => {},
-        }),
-      ),
-    );
-    expect(html).toContain('data-testid="extensions-provider-selector"');
-    expect(html).toContain("Codex");
-    expect(html).toContain("review");
-    expect(html).toContain("Native code review command");
-  });
-
-  test("renders diagnostics flat without a collapsible disclosure and shows a single empty state when empty", async () => {
-    await i18n.changeLanguage("zh-CN");
-    const withDiagHtml = renderToStaticMarkup(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(RulesAndSkillsSectionBody, {
-          workspaces: SAMPLE_WORKSPACES,
-          selectedWorkspaceId: "ws-1",
-          onSelectWorkspace: () => {},
-          snapshot: SAMPLE_SNAPSHOT,
-          onRefresh: () => {},
-          onOpenFile: () => {},
-        }),
-      ),
-    );
-    expect(withDiagHtml).toContain('data-testid="extensions-filter-tab-all"');
-    expect(withDiagHtml).toContain('data-testid="extensions-filter-tab-rules"');
-    expect(withDiagHtml).toContain(
-      'data-testid="extensions-filter-tab-skills"',
-    );
-    const bannerStart = withDiagHtml.indexOf(
-      'data-testid="extensions-diagnostics-banner"',
-    );
-    expect(bannerStart).toBeGreaterThan(-1);
-    expect(withDiagHtml).toContain(
-      'data-testid="extensions-diagnostics-toggle"',
-    );
-    expect(withDiagHtml).toContain('aria-expanded="false"');
-    expect(withDiagHtml).not.toContain("Missing closing frontmatter delimiter");
-    expect(withDiagHtml).not.toContain("permission denied (EACCES)");
-
-    const emptyHtml = renderToStaticMarkup(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(RulesAndSkillsSectionBody, {
-          workspaces: SAMPLE_WORKSPACES,
-          selectedWorkspaceId: null,
-          onSelectWorkspace: () => {},
-          snapshot: {
-            ...SAMPLE_SNAPSHOT,
-            rules: [],
-            skills: [],
-            diagnostics: [],
-          },
-          onRefresh: () => {},
-          onOpenFile: () => {},
-        }),
-      ),
-    );
-    expect(emptyHtml).toContain('data-testid="extensions-rules-skills-empty"');
-    expect(emptyHtml).not.toContain("rule-row-");
-    expect(emptyHtml).not.toContain("skill-row-");
   });
 
   test("SkillMentionNode serializes to verbatim $skill text and round-trips JSON", () => {

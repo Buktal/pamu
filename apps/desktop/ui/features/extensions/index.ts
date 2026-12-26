@@ -1,36 +1,40 @@
 /**
- * Public entry point for workspace extensions UI: Rules & Skills settings view,
- * workspace extensions query hook, editor opener, and skill ranking helpers.
+ * Public entry point for workspace extensions UI: Skills, Project rules, and
+ * External MCP settings views, editor opener, and discovery filtering helpers.
  */
 
+export { openWorkspaceExtensionFile } from "./extensionFileOpener";
 export {
   buildCreateExternalMcpInput,
   buildExternalMcpFormKey,
   buildNativeImportRequest,
   buildUpdateExternalMcpInput,
-  ComposerExtensionsPopoverBody,
-  computeComposerExtensionIndicator,
   createEmptyExternalMcpDraft,
   deriveNativeImportConflictContext,
   draftFromExternalMcpConfig,
   ExternalMcpFormDialogBody,
   ExternalMcpSectionBody,
+  formatMcpServerSummary,
   groupMcpServers,
   McpFailureDiagnosticBody,
   McpToolsListPanel,
   NativeMcpImportDialogBody,
+  redactMcpDisplayUrl,
   runMcpBusyMutation,
   suggestUniqueNativeImportName,
-  useExtensionUnreadStore,
   validateExternalMcpDraft,
   WorkspaceTrustReviewDialogBody,
 } from "./mcp";
+export { RulesSectionBody } from "./RulesSection";
+export { SkillsSectionBody } from "./SkillsSection";
 export {
-  openWorkspaceExtensionFile,
-  RulesAndSkillsSectionBody,
-} from "./RulesAndSkillsSection";
-export {
-  filterRulesAndSkills,
+  filterMcpDiagnostics,
+  filterProjectRules,
+  filterRuleDiagnostics,
+  filterSkillDiagnostics,
+  filterSkills,
+  groupProjectRules,
+  groupSkills,
   summarizeDiagnostics,
 } from "./skillHelpers";
 export { resolveSelectedExtensionsProviderId } from "./useWorkspaceExtensions";

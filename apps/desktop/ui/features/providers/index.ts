@@ -8,7 +8,6 @@ export { ProviderSetupPanel } from "./ProviderSetupPanel";
 export {
   createDefaultProviderConfig,
   PROVIDER_UI_CATALOG,
-  resolveAccentDotClass,
 } from "./providerDescriptorUi";
 export {
   AcpAuthMethodsPanel,

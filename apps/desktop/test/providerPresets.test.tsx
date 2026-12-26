@@ -10,6 +10,7 @@ import { ProviderApiCredentialsPanel } from "@/features/providers/config/Provide
 import type { EnvVarDraftRow } from "@/features/providers/config/providerFieldSchema";
 import {
   applyProviderPresetToEnv,
+  clearManagedApiCredentials,
   inferProviderPresetFromEnv,
   PROVIDER_API_CREDENTIAL_BINDINGS,
   readPlainEnvVar,
@@ -64,9 +65,11 @@ describe("first-class provider API Key, Base URL & presets", () => {
       </I18nextProvider>,
     );
     expect(html).toContain("provider-api-credentials-panel");
-    expect(html).toContain("provider-preset-claude-openrouter");
+    expect(html).toContain('data-selected-preset="anthropic-official"');
+    expect(html).toContain("provider-preset-select");
     expect(html).toContain("provider-firstclass-apikey-input");
     expect(html).toContain("provider-firstclass-baseurl-input");
+    expect(html).not.toContain("provider-preset-claude-openrouter");
 
     const acpHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -133,10 +136,96 @@ describe("first-class provider API Key, Base URL & presets", () => {
       </I18nextProvider>,
     );
     expect(html).toContain('data-api-key-env="OPENROUTER_API_KEY"');
-    expect(html).toMatch(
-      /aria-pressed="true"[^>]*data-testid="provider-preset-opencode-openrouter"|data-testid="provider-preset-opencode-openrouter"[^>]*aria-pressed="true"/,
-    );
+    expect(html).toContain('data-selected-preset="opencode-openrouter"');
+    expect(html).toContain('data-testid="provider-preset-select"');
     expect(html).toContain("provider-firstclass-apikey-masked");
     expect(html).not.toContain("(OPENROUTER_API_KEY)");
+
+    // Non-preset Base URL resolves to the explicit custom endpoint option.
+    const customRows = upsertPlainEnvVar(
+      [],
+      "ANTHROPIC_BASE_URL",
+      "https://proxy.internal.example/anthropic",
+    );
+    const customHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ProviderApiCredentialsPanel
+          providerKind="claude"
+          rows={customRows}
+          disabled={false}
+          onChange={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(customHtml).toContain('data-selected-preset="custom"');
+  });
+
+  test("clearManagedApiCredentials clears managed keys and URLs while preserving custom env vars", () => {
+    const rows: EnvVarDraftRow[] = [
+      {
+        rowId: "r-stored",
+        name: "ANTHROPIC_API_KEY",
+        sensitive: true,
+        value: "",
+        hasStoredSecret: true,
+        secretMode: "keep",
+      },
+      {
+        rowId: "r-url",
+        name: "ANTHROPIC_BASE_URL",
+        sensitive: false,
+        value: "https://api.deepseek.com/anthropic",
+        hasStoredSecret: false,
+        secretMode: "keep",
+      },
+      {
+        rowId: "r-custom",
+        name: "HTTP_PROXY",
+        sensitive: false,
+        value: "http://127.0.0.1:7890",
+        hasStoredSecret: false,
+        secretMode: "keep",
+      },
+      {
+        rowId: "r-unsaved-secret",
+        name: "OPENAI_API_KEY",
+        sensitive: true,
+        value: "sk-temp",
+        hasStoredSecret: false,
+        secretMode: "set",
+      },
+    ];
+
+    const claudeCleared = clearManagedApiCredentials("claude", rows);
+    expect(claudeCleared).toEqual([
+      {
+        rowId: "r-stored",
+        name: "ANTHROPIC_API_KEY",
+        sensitive: true,
+        value: "",
+        hasStoredSecret: true,
+        secretMode: "clear",
+      },
+      {
+        rowId: "r-custom",
+        name: "HTTP_PROXY",
+        sensitive: false,
+        value: "http://127.0.0.1:7890",
+        hasStoredSecret: false,
+        secretMode: "keep",
+      },
+      {
+        rowId: "r-unsaved-secret",
+        name: "OPENAI_API_KEY",
+        sensitive: true,
+        value: "sk-temp",
+        hasStoredSecret: false,
+        secretMode: "set",
+      },
+    ]);
+
+    const codexCleared = clearManagedApiCredentials("codex", rows);
+    expect(codexCleared.some((r) => r.name === "OPENAI_API_KEY")).toBe(false);
+    expect(codexCleared.some((r) => r.name === "HTTP_PROXY")).toBe(true);
   });
 });

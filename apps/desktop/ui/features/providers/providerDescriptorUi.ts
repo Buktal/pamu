@@ -7,7 +7,6 @@ import type {
   ProviderInstanceConfig,
   ProviderKind,
 } from "@pamu/contracts";
-import { partition } from "es-toolkit";
 import type { TranslationKey } from "@/i18n";
 import {
   ALL_PROVIDER_IDS,
@@ -19,7 +18,6 @@ import {
   MAX_PROVIDER_INSTANCES,
   PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
-  resolveAccentDotClass,
 } from "@/lib/providerDescriptors";
 
 export {
@@ -31,7 +29,6 @@ export {
   MAX_PROVIDER_INSTANCES,
   PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
-  resolveAccentDotClass,
 };
 
 export interface ProviderCommandHint {
@@ -51,6 +48,33 @@ export interface ProviderUiMeta {
   supportsDocs: boolean;
   loginCommand: ProviderCommandHint | null;
   loginHintKey: TranslationKey;
+}
+
+export const PROVIDER_ACCENT_LABEL_KEYS: Readonly<
+  Record<ProviderAccentColor, TranslationKey>
+> = {
+  amber: "provider.accentColorAmber",
+  rose: "provider.accentColorRose",
+  orange: "provider.accentColorOrange",
+  emerald: "provider.accentColorEmerald",
+  cyan: "provider.accentColorCyan",
+  blue: "provider.accentColorBlue",
+  indigo: "provider.accentColorIndigo",
+  violet: "provider.accentColorViolet",
+  pink: "provider.accentColorPink",
+  slate: "provider.accentColorSlate",
+};
+
+// Maps every accent preset to its localized accessible label using the provided translator.
+export function buildAccentColorLabels(
+  t: (key: TranslationKey) => string,
+): Record<ProviderAccentColor, string> {
+  return Object.fromEntries(
+    PROVIDER_ACCENT_COLORS.map((color) => [
+      color,
+      t(PROVIDER_ACCENT_LABEL_KEYS[color]),
+    ]),
+  ) as Record<ProviderAccentColor, string>;
 }
 
 export const PROVIDER_UI_CATALOG: Readonly<
@@ -151,22 +175,20 @@ export const PROVIDER_UI_CATALOG: Readonly<
   },
 };
 
-// Sorts and partitions configured instances into Built-in (5 providers + clones) and Generic ACP groups.
-export function groupProviderInstances(
-  instances: readonly ProviderInstanceConfig[],
-): {
-  builtin: ProviderInstanceConfig[];
-  acp: ProviderInstanceConfig[];
-} {
-  const providerRank = new Map<string, number>(
-    BUILTIN_PROVIDER_IDS.map((id, index) => [id, index]),
-  );
-  const [acp, builtin] = partition(
-    instances,
-    (instance) => instance.providerKind === "acp",
-  );
+export interface InstanceSwitcherLabel {
+  label: string;
+  showAccentDot: boolean;
+  showProviderTag: boolean;
+}
 
-  builtin.sort((a, b) => {
+// Orders all configured instances deterministically as one flat list without separating built-in vs ACP.
+export function orderProviderInstances(
+  instances: readonly ProviderInstanceConfig[],
+): ProviderInstanceConfig[] {
+  const providerRank = new Map<string, number>(
+    ALL_PROVIDER_IDS.map((id, index) => [id, index]),
+  );
+  return [...instances].sort((a, b) => {
     const rankDiff =
       (providerRank.get(a.providerKind) ?? 99) -
       (providerRank.get(b.providerKind) ?? 99);
@@ -176,19 +198,9 @@ export function groupProviderInstances(
     }
     return a.displayName.localeCompare(b.displayName);
   });
-
-  acp.sort((a, b) => a.displayName.localeCompare(b.displayName));
-
-  return { builtin, acp };
 }
 
-export interface InstanceSwitcherLabel {
-  label: string;
-  showAccentDot: boolean;
-  showProviderTag: boolean;
-}
-
-// Computes the concise switcher label: clean provider name for a single default instance,
+// Computes the concise switcher label: clean provider name for a single instance of a provider kind,
 // or custom displayName + semantic accent dot when multiple instances share a provider kind or for ACP.
 export function resolveInstanceSwitcherLabel(
   instance: ProviderInstanceConfig,
@@ -198,12 +210,9 @@ export function resolveInstanceSwitcherLabel(
   const sameKindCount = visibleInstances.filter(
     (entry) => entry.providerKind === instance.providerKind,
   ).length;
-  const isSingleDefault =
-    instance.builtinDefault &&
-    instance.providerKind !== "acp" &&
-    sameKindCount <= 1;
+  const isSingleOfKind = instance.providerKind !== "acp" && sameKindCount <= 1;
 
-  if (isSingleDefault) {
+  if (isSingleOfKind) {
     const trimmed = instance.displayName.trim();
     const isCustomized =
       trimmed.length > 0 &&

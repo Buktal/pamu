@@ -6,13 +6,13 @@
 
 import type {
   CreateProviderInstanceInput,
-  ProviderAccentColor,
   ProviderKind,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertCircle, Check, FolderOpen, FolderSearch } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AgentAvatar, AgentAvatarColorPicker } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
 import {
   FormField,
@@ -42,9 +42,8 @@ import {
 } from "@/features/providers/config/providerFieldSchema";
 import {
   ALL_PROVIDER_IDS,
+  buildAccentColorLabels,
   MAX_PROVIDER_INSTANCES,
-  PROVIDER_ACCENT_COLORS,
-  PROVIDER_ACCENT_DOT_CLASS,
   PROVIDER_UI_CATALOG,
 } from "@/features/providers/providerDescriptorUi";
 import type { TranslationKey } from "@/i18n";
@@ -182,11 +181,12 @@ export function AddProviderInstanceDialogBody({
                     : "border-border-subtle bg-panel text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                 )}
               >
-                <span
-                  className={cn(
-                    "h-3.5 w-1 shrink-0 rounded-full",
-                    PROVIDER_ACCENT_DOT_CLASS[meta.defaultAccentColor],
-                  )}
+                <AgentAvatar
+                  color={meta.defaultAccentColor}
+                  providerKind={providerId}
+                  state="idle"
+                  motionPaused={atLimit || submitting}
+                  className="size-5"
                 />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                   {t(meta.shortNameKey)}
@@ -236,37 +236,16 @@ export function AddProviderInstanceDialogBody({
         <FormFieldLabel className="text-sm text-muted-foreground">
           {t("provider.accentColorLabel")}
         </FormFieldLabel>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PROVIDER_ACCENT_COLORS.map((color: ProviderAccentColor) => {
-            const selected = draft.accentColor === color;
-            return (
-              <Pressable
-                key={color}
-                type="button"
-                data-testid={`add-accent-${color}`}
-                aria-label={color}
-                aria-pressed={selected}
-                disabled={atLimit || submitting}
-                onClick={() =>
-                  onDraftChange((prev) => ({ ...prev, accentColor: color }))
-                }
-                className={cn(
-                  "inline-flex size-5 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selected
-                    ? "border-foreground bg-selected"
-                    : "border-transparent hover:border-border-hover",
-                )}
-              >
-                <span
-                  className={cn(
-                    "size-3 rounded-full",
-                    PROVIDER_ACCENT_DOT_CLASS[color],
-                  )}
-                />
-              </Pressable>
-            );
-          })}
-        </div>
+        <AgentAvatarColorPicker
+          value={draft.accentColor}
+          disabled={atLimit || submitting}
+          ariaLabel={t("provider.accentColorLabel")}
+          colorLabels={buildAccentColorLabels(t)}
+          testIdPrefix="add-accent"
+          onChange={(color) =>
+            onDraftChange((prev) => ({ ...prev, accentColor: color }))
+          }
+        />
       </FormField>
 
       {/* Schema-driven provider-specific initial shortcut fields */}

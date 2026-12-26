@@ -58,7 +58,14 @@ export function MarketplaceManageView({
   onBackToStore: () => void;
 }) {
   const { t } = useTranslation();
-  const { anyProbing, recheckAll } = useProviderInstances();
+  const { instances, anyProbing, recheckAll } = useProviderInstances();
+  const editingInstanceId = useNavigationStore(
+    (state) => state.editingSettingsInstanceId,
+  );
+  const isEditingExisting = Boolean(
+    editingInstanceId &&
+      instances.some((entry) => entry.instance.id === editingInstanceId),
+  );
   const [addInstanceOpen, setAddInstanceOpen] = useState(false);
 
   return (
@@ -66,52 +73,55 @@ export function MarketplaceManageView({
       data-testid="marketplace-manage-view"
       className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
-      <SettingsPageHeader
-        title={t("marketplace.manageTitle")}
-        description={t("marketplace.manageDescription")}
-        actions={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              disabled={anyProbing}
-              data-testid="marketplace-recheck-all-button"
-              onClick={() => void recheckAll()}
-            >
-              {anyProbing ? (
-                <AppSpinner data-icon="inline-start" />
-              ) : (
-                <RefreshCw data-icon="inline-start" />
-              )}
-              {t("provider.recheckAll")}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              data-testid="marketplace-add-instance-button"
-              onClick={() => setAddInstanceOpen(true)}
-            >
-              <Plus data-icon="inline-start" />
-              {t("marketplace.addCustomAcpAction")}
-            </Button>
-          </>
-        }
-      />
+      {!isEditingExisting && (
+        <>
+          <SettingsPageHeader
+            title={t("marketplace.manageTitle")}
+            actions={
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={anyProbing}
+                  data-testid="marketplace-recheck-all-button"
+                  onClick={() => void recheckAll()}
+                >
+                  {anyProbing ? (
+                    <AppSpinner data-icon="inline-start" />
+                  ) : (
+                    <RefreshCw data-icon="inline-start" />
+                  )}
+                  {t("provider.recheckAll")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  data-testid="marketplace-add-instance-button"
+                  onClick={() => setAddInstanceOpen(true)}
+                >
+                  <Plus data-icon="inline-start" />
+                  {t("marketplace.addCustomAcpAction")}
+                </Button>
+              </>
+            }
+          />
 
-      {viewSwitcher ?? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="marketplace-manage-back"
-          onClick={onBackToStore}
-          className="w-fit"
-        >
-          <ArrowLeft data-icon="inline-start" />
-          {t("marketplace.backToStore")}
-        </Button>
+          {viewSwitcher ?? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="marketplace-manage-back"
+              onClick={onBackToStore}
+              className="w-fit"
+            >
+              <ArrowLeft data-icon="inline-start" />
+              {t("marketplace.backToStore")}
+            </Button>
+          )}
+        </>
       )}
 
       <ProviderSetupPanel
@@ -313,7 +323,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
     <div
       data-testid="marketplace-page"
       data-marketplace-view={activeView}
-      className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8"
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8"
     >
       {activeView === "store" && (
         <MarketplaceStoreView

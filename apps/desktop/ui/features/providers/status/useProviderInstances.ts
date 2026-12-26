@@ -9,7 +9,11 @@ import type {
 } from "@pamu/contracts";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
-import { listProviders, probeProviderInstance } from "@/agent/client";
+import {
+  listProviders,
+  listWorkspaces,
+  probeProviderInstance,
+} from "@/agent/client";
 import {
   isDesktopHost,
   openProviderDocs,
@@ -17,8 +21,8 @@ import {
   pickWorkspaceDirectory,
 } from "@/agent/shell";
 import {
-  groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
+  orderProviderInstances,
   PROVIDER_UI_CATALOG,
   type ProviderUiMeta,
 } from "@/features/providers/providerDescriptorUi";
@@ -31,10 +35,12 @@ import {
   PROVIDER_DESCRIPTIONS_QUERY_KEY,
   providerProbeQueryKey,
   type TerminalExecutionRootRef,
+  usageQueryKey,
   useNavigationStore,
   useSettingsStore,
   useThreadsQuery,
   useWorkspacesQuery,
+  WORKSPACES_QUERY_KEY,
 } from "@/state";
 import { resolveEffectiveCapabilities } from "./providerCapabilitiesModel";
 import {
@@ -216,9 +222,12 @@ function useProviderProbeSync(
       const index = orderedConfigs.findIndex((item) => item.id === instanceId);
       if (index >= 0 && probeQueries[index]) {
         await probeQueries[index].refetch();
+        void queryClient.invalidateQueries({
+          queryKey: usageQueryKey({ kind: "runtime-status" }),
+        });
       }
     },
-    [orderedConfigs, probeQueries],
+    [orderedConfigs, probeQueries, queryClient],
   );
 
   const recheckAll = useCallback(async () => {
@@ -229,7 +238,10 @@ function useProviderProbeSync(
           : Promise.resolve(),
       ),
     );
-  }, [orderedConfigs, probeQueries]);
+    void queryClient.invalidateQueries({
+      queryKey: usageQueryKey({ kind: "runtime-status" }),
+    });
+  }, [orderedConfigs, probeQueries, queryClient]);
 
   return { providerBaselines, probeQueries, recheckInstance, recheckAll };
 }
@@ -295,13 +307,9 @@ export function useProviderInstances() {
     (state) => state.deleteProviderInstance,
   );
 
-  const groupedConfigs = useMemo(
-    () => groupProviderInstances(Object.values(providerInstancesRecord)),
-    [providerInstancesRecord],
-  );
   const orderedConfigs = useMemo(
-    () => [...groupedConfigs.builtin, ...groupedConfigs.acp],
-    [groupedConfigs],
+    () => orderProviderInstances(Object.values(providerInstancesRecord)),
+    [providerInstancesRecord],
   );
   const { providerBaselines, probeQueries, recheckInstance, recheckAll } =
     useProviderProbeSync(orderedConfigs, hydrated, queryClient);
@@ -383,4 +391,29 @@ export function useProviderTerminalRoot(): TerminalExecutionRootRef | null {
     () => resolveWorkspaceMainExecutionRoot(workspaces, preferredWorkspaceId),
     [preferredWorkspaceId, workspaces],
   );
+}
+
+// Resolves the concrete workspace filesystem path matching the composer catalog cache key.
+export function useProviderWorkspacePath(
+  terminalRoot: TerminalExecutionRootRef | null,
+): string | null {
+  const queryClient = useSafeQueryClient();
+  const needsLookup = Boolean(terminalRoot && !terminalRoot.worktreePath);
+  const query = useQuery(
+    {
+      queryKey: WORKSPACES_QUERY_KEY,
+      queryFn: listWorkspaces,
+      staleTime: 15_000,
+      enabled: needsLookup,
+    },
+    queryClient,
+  );
+  return useMemo(() => {
+    if (!terminalRoot) return null;
+    if (terminalRoot.worktreePath) return terminalRoot.worktreePath;
+    return (
+      (query.data ?? []).find((ws) => ws.id === terminalRoot.workspaceId)
+        ?.path ?? null
+    );
+  }, [query.data, terminalRoot]);
 }

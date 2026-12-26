@@ -119,6 +119,8 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const multiPool = [...defaults, claudeWork];
     const workDisplay = resolveInstanceSwitcherLabel(
@@ -184,6 +186,8 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
       lastPermissionMode: "auto_edit",
       lastModelId: "claude-sonnet-4-5",
       lastReasoningEffort: "high",
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const personalClaude = createDefaultBuiltinInstances().claude;
     if (!personalClaude) throw new Error("expected default claude instance");
@@ -269,6 +273,8 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     });
 
     // When ACP baseline has modelCatalog: false and no customModels, model picker button is disabled

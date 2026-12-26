@@ -72,12 +72,12 @@ export function isMarketplaceEntryInstalled(
   return entry.versionState !== "not_installed";
 }
 
-// Resolves configured Pamu instance IDs associated with a catalog entry by merging backend IDs with live store configs.
+// Resolves configured Pamu instance IDs associated with a catalog entry strictly from live store configs.
 export function resolveConfiguredInstanceIds(
   entry: MarketplaceAgentEntry,
   configuredInstances: readonly ProviderInstanceConfig[],
 ): string[] {
-  const ids = new Set<string>(entry.configuredInstanceIds);
+  const ids = new Set<string>();
   for (const instance of configuredInstances) {
     if (entry.origin === "builtin") {
       if (instance.providerKind === entry.providerKind) {

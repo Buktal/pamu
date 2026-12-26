@@ -1,21 +1,19 @@
 /**
- * Instance settings form: renders runtime options flat (OpenCode local/remote toggle,
- * conditional program path and isolated homes, custom models, launchArgs, ACP args,
- * and compact environment variables) with a sticky dirty-only Save/Reset bar.
+ * Instance runtime options form (Card 3): renders flat runtime fields (OpenCode local/remote mode,
+ * conditional program path and isolated homes, launchArgs, ACP args, and compact custom environment
+ * variables) with a sticky dirty-only Save/Reset bar.
  */
 
 import { FolderSearch, RotateCcw, Save } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSelect } from "@/components/FormField";
+import { SettingsCard, SettingsRow } from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
-import { AntigravityAuthFields } from "./AntigravityAuthFields";
-import { ProviderApiCredentialsPanel } from "./ProviderApiCredentialsPanel";
 import { ProviderConfigFields } from "./ProviderConfigFields";
-import { ProviderCustomModelsField } from "./ProviderCustomModelsField";
 import { ProviderEnvVarsEditor } from "./ProviderEnvVarsEditor";
 import { ProviderExecutableField } from "./ProviderExecutableField";
 import {
@@ -31,8 +29,6 @@ export interface ProviderConfigFormProps {
   isDirty?: boolean;
   hostActionsAvailable: boolean;
   saving: boolean;
-  /** Hides auth/API credentials owned by Card 1 when rendered inside `ProviderDetailSection`. */
-  showConnectionFields?: boolean;
   onDraftChange: (
     updater: (prev: ProviderInstanceFormDraft) => ProviderInstanceFormDraft,
   ) => void;
@@ -42,14 +38,13 @@ export interface ProviderConfigFormProps {
   onResetDraft: () => void;
 }
 
-// Renders runtime options flat inside Card 2 plus a sticky dirty-only Save/Reset bar.
+// Renders runtime options flat inside Card 3 plus a sticky dirty-only Save/Reset bar.
 export function ProviderConfigForm({
   active,
   draft,
   isDirty,
   hostActionsAvailable,
   saving,
-  showConnectionFields = true,
   onDraftChange,
   onBrowseExecutable,
   onBrowseDirectory,
@@ -79,6 +74,12 @@ export function ProviderConfigForm({
   );
   const [showCustomPath, setShowCustomPath] = useState(false);
 
+  useEffect(() => {
+    if (!dirty) {
+      setOpencodeMode(hasRemoteOpenCode ? "remote" : "local");
+    }
+  }, [dirty, hasRemoteOpenCode]);
+
   const currentExecutableValue =
     providerKind === "acp" ? draft.commandPath : draft.binaryPath;
   const shouldShowExecutableField =
@@ -86,7 +87,6 @@ export function ProviderConfigForm({
     !active.readiness.cliAvailable ||
     currentExecutableValue.trim().length > 0 ||
     showCustomPath;
-  const hideEmptyHomePaths = active.instance.builtinDefault;
 
   // Switches OpenCode between local launch and remote server, clearing remote fields when returning to local.
   const handleOpencodeModeChange = (next: "local" | "remote") => {
@@ -104,16 +104,15 @@ export function ProviderConfigForm({
 
   return (
     <section data-testid="provider-config-form" className="flex flex-col gap-4">
-      <div
-        data-testid="provider-runtime-options-card"
-        className="flex flex-col gap-4 rounded-xl border border-border-subtle bg-surface p-4"
+      <SettingsCard
+        testId="provider-runtime-options-card"
+        divided={false}
+        className="gap-4 p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h3 className="text-base font-medium text-foreground">
-              {showConnectionFields
-                ? t("provider.configSectionTitle")
-                : t("provider.runtimeOptionsTitle")}
+              {t("provider.runtimeOptionsTitle")}
             </h3>
             {dirty && (
               <StatusBadge
@@ -141,48 +140,32 @@ export function ProviderConfigForm({
         </div>
 
         <div className="flex flex-col gap-4">
-          {showConnectionFields && providerKind === "antigravity" && (
-            <AntigravityAuthFields
-              draft={draft}
-              disabled={saving}
-              onDraftChange={onDraftChange}
-            />
-          )}
-          {showConnectionFields && (
-            <ProviderApiCredentialsPanel
-              key={active.instance.id}
-              providerKind={providerKind}
-              rows={draft.environment}
-              disabled={saving}
-              onChange={(nextEnv) =>
-                onDraftChange((prev) => ({ ...prev, environment: nextEnv }))
+          {providerKind === "opencode" && (
+            <SettingsRow
+              className="px-0 py-0"
+              label={t("provider.opencodeModeLabel")}
+              control={
+                <AppSelect
+                  value={opencodeMode}
+                  onValueChange={handleOpencodeModeChange}
+                  ariaLabel={t("provider.opencodeModeLabel")}
+                  testId="opencode-mode-control"
+                  triggerClassName="w-48"
+                  options={[
+                    {
+                      value: "local",
+                      label: t("provider.opencodeModeLocal"),
+                      testId: "opencode-mode-local",
+                    },
+                    {
+                      value: "remote",
+                      label: t("provider.opencodeModeRemote"),
+                      testId: "opencode-mode-remote",
+                    },
+                  ]}
+                />
               }
             />
-          )}
-          {providerKind === "opencode" && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-medium text-foreground">
-                {t("provider.opencodeModeLabel")}
-              </span>
-              <SegmentedControl
-                value={opencodeMode}
-                onValueChange={handleOpencodeModeChange}
-                ariaLabel={t("provider.opencodeModeLabel")}
-                testId="opencode-mode-control"
-                options={[
-                  {
-                    value: "local",
-                    label: t("provider.opencodeModeLocal"),
-                    testId: "opencode-mode-local",
-                  },
-                  {
-                    value: "remote",
-                    label: t("provider.opencodeModeRemote"),
-                    testId: "opencode-mode-remote",
-                  },
-                ]}
-              />
-            </div>
           )}
           {shouldShowExecutableField && (
             <ProviderExecutableField
@@ -203,19 +186,11 @@ export function ProviderConfigForm({
             hostActionsAvailable={hostActionsAvailable}
             saving={saving}
             urlInvalid={validationError === "provider.invalidServerUrl"}
-            hideEmptyHomePaths={hideEmptyHomePaths}
             hideRemoteFields={
               providerKind === "opencode" && opencodeMode === "local"
             }
             onDraftChange={onDraftChange}
             onBrowseDirectory={onBrowseDirectory}
-          />
-          <ProviderCustomModelsField
-            models={draft.customModels}
-            disabled={saving}
-            onChange={(next) =>
-              onDraftChange((prev) => ({ ...prev, customModels: next }))
-            }
           />
           <ProviderEnvVarsEditor
             rows={customEnvRows}
@@ -228,12 +203,12 @@ export function ProviderConfigForm({
             }
           />
         </div>
-      </div>
+      </SettingsCard>
 
       {dirty && (
         <div
           data-testid="provider-save-bar"
-          className="sticky bottom-0 z-10 -mx-5 -mb-5 flex items-center justify-end gap-2 rounded-br-xl border-t border-border bg-card px-5 py-3"
+          className="sticky bottom-3 z-10 flex items-center justify-end gap-2 rounded-xl border border-border bg-card px-4 py-3 shadow-md"
         >
           <Button
             type="button"

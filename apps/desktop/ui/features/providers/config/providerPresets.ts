@@ -410,15 +410,26 @@ export function clearEnvVarSecrets(
   envNames: readonly string[],
 ): EnvVarDraftRow[] {
   const targets = new Set(envNames);
+  if (targets.size === 0) return [...rows];
   const next: EnvVarDraftRow[] = [];
   for (const row of rows) {
     if (!targets.has(row.name.trim())) {
       next.push(row);
       continue;
     }
-    if (row.hasStoredSecret) {
+    if (row.sensitive && row.hasStoredSecret) {
       next.push({ ...row, value: "", secretMode: "clear" });
     }
   }
   return next;
+}
+
+// Clears managed API key and Base URL env rows, marking vault-backed secrets for removal on save.
+export function clearManagedApiCredentials(
+  providerKind: ProviderKind,
+  rows: readonly EnvVarDraftRow[],
+): EnvVarDraftRow[] {
+  return clearEnvVarSecrets(rows, [
+    ...getManagedApiCredentialEnvKeys(providerKind),
+  ]);
 }

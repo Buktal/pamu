@@ -7,6 +7,7 @@ import type { NativeSessionImportCandidate } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertCircle, Download, RefreshCw, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import {
@@ -22,10 +23,7 @@ import {
 } from "@/components/SegmentedControl";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import {
-  type ProviderInstanceState,
-  resolveAccentDotClass,
-} from "@/features/providers";
+import type { ProviderInstanceState } from "@/features/providers";
 import { NativeSessionCandidateRow } from "./NativeSessionCandidateRow";
 import type {
   SessionImportScope,
@@ -76,14 +74,12 @@ export function ProviderInstanceRail({
                   : "border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
               )}
             >
-              <span
-                className={cn(
-                  "h-3.5 w-1 shrink-0 rounded-full",
-                  resolveAccentDotClass(
-                    entry.instance.accentColor,
-                    entry.instance.providerKind,
-                  ),
-                )}
+              <AgentAvatar
+                color={entry.instance.accentColor}
+                providerKind={entry.instance.providerKind}
+                state="idle"
+                motionPaused={disabled || !entry.instance.enabled}
+                className="size-5"
               />
               <span className="min-w-0 flex-1 truncate">
                 {entry.instance.displayName}

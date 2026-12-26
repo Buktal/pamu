@@ -1,10 +1,11 @@
 /**
  * Presentational row for one external MCP server in Settings -> Extensions -> External MCP.
- * Displays semantic status dot, transport/conflict badges, live tool count, enable/disable toggle,
- * manual Test Connection button, redacted untrusted workspace summary, user CRUD actions, and
- * inline failure reason with structured diagnostic popover.
+ * Displays an icon backplate with corner status indicator, conflict/stale semantic badges,
+ * single-line technical metadata, click-to-edit for user servers, compact right-aligned actions
+ * (connected tools toggle, probe icon button, overflow menu, enable switch), and inline diagnostics.
  */
 import type {
+  ExternalMcpServerConfig,
   McpConflictState,
   McpServerState,
   McpServerStatus,
@@ -16,6 +17,8 @@ import {
   ChevronRight,
   Copy,
   Download,
+  LoaderCircle,
+  MoreHorizontal,
   Pencil,
   Plug,
   PlugZap,
@@ -25,16 +28,25 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import {
+  AppDropdownMenuContent,
+  AppDropdownMenuItem,
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
+import {
+  DropdownMenu,
+  DropdownMenuGroup,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { McpFailureDiagnosticPopover } from "./McpFailureDiagnosticPopover";
+import { formatMcpServerSummary, isMcpTrustActionRequired } from "./mcpHelpers";
 
 export interface McpToolsListPanelProps {
   serverId: string;
@@ -59,18 +71,18 @@ export function McpToolsListPanel({ serverId, tools }: McpToolsListPanelProps) {
           {t("extensions.mcp.toolsListEmpty")}
         </p>
       ) : (
-        <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
+        <ul className="flex max-h-56 flex-col divide-y divide-border/50 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
           {tools.map((tool) => (
             <li
               key={tool.name}
               data-testid={`mcp-tool-item-${serverId}-${tool.name}`}
-              className="flex flex-col gap-0.5 rounded-md border border-border-subtle bg-card px-2.5 py-1.5"
+              className="flex flex-col gap-0.5 py-1.5 first:pt-0 last:pb-0"
             >
               <span className="font-mono text-xs font-medium text-foreground">
                 {tool.name}
               </span>
               {tool.description?.trim() && (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-subtle-foreground">
                   {tool.description.trim()}
                 </p>
               )}
@@ -84,6 +96,7 @@ export function McpToolsListPanel({ serverId, tools }: McpToolsListPanelProps) {
 
 export interface ExternalMcpRowProps {
   server: McpServerState;
+  userConfig?: ExternalMcpServerConfig | null;
   isProbing?: boolean;
   disabledActions?: boolean;
   onToggleEnabled?: (server: McpServerState, nextEnabled: boolean) => void;
@@ -108,6 +121,7 @@ function statusDotClass(status: McpServerStatus): string {
     case "untrusted":
       return "bg-warning";
     case "disabled":
+      return "border border-control-border bg-transparent";
     case "disconnected":
       return "bg-subtle-foreground";
   }
@@ -128,14 +142,26 @@ function conflictBadgeTone(conflict: McpConflictState): StatusBadgeTone {
   }
 }
 
+interface ExternalMcpRowActionsProps extends ExternalMcpRowProps {
+  effectiveStatus: McpServerStatus;
+  isUntrustedWorkspace: boolean;
+  canProbe: boolean;
+  canToggle: boolean;
+  toolsExpanded: boolean;
+  onToggleTools: () => void;
+}
+
 // Renders the right-aligned action cluster for one MCP row according to its source and trust state.
 function ExternalMcpRowActions({
   server,
+  effectiveStatus,
   isProbing = false,
   disabledActions = false,
   isUntrustedWorkspace,
   canProbe,
   canToggle,
+  toolsExpanded,
+  onToggleTools,
   onToggleEnabled,
   onProbe,
   onReview,
@@ -144,17 +170,41 @@ function ExternalMcpRowActions({
   onClone,
   onDelete,
   onImport,
-}: ExternalMcpRowProps & {
-  isUntrustedWorkspace: boolean;
-  canProbe: boolean;
-  canToggle: boolean;
-}) {
+}: ExternalMcpRowActionsProps) {
   const { t } = useTranslation();
   const isNative = server.source === "provider_native";
   const isUserPamu = server.source === "user_pamu";
+  const probeLabel = isProbing
+    ? t("extensions.mcp.testingConnection")
+    : t("extensions.mcp.testConnection");
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+    <div className="flex shrink-0 items-center gap-1.5">
+      {effectiveStatus === "connected" && server.toolCount !== null && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          aria-expanded={toolsExpanded}
+          aria-label={t("extensions.mcp.toggleToolsLabel", {
+            name: server.name,
+            count: server.toolCount,
+          })}
+          data-testid={`mcp-tool-count-${server.id}`}
+          onClick={onToggleTools}
+          className="gap-1 bg-surface font-normal text-muted-foreground hover:text-foreground"
+        >
+          {toolsExpanded ? (
+            <ChevronDown className="size-3 shrink-0" />
+          ) : (
+            <ChevronRight className="size-3 shrink-0" />
+          )}
+          <span>
+            {t("extensions.mcp.toolCount", { count: server.toolCount })}
+          </span>
+        </Button>
+      )}
+
       {isUntrustedWorkspace && onReview && (
         <Button
           type="button"
@@ -186,19 +236,29 @@ function ExternalMcpRowActions({
         )}
 
       {canProbe && onProbe && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabledActions || isProbing}
-          data-testid={`mcp-probe-btn-${server.id}`}
-          onClick={() => onProbe(server)}
-        >
-          <PlugZap data-icon="inline-start" />
-          {isProbing
-            ? t("extensions.mcp.testingConnection")
-            : t("extensions.mcp.testConnection")}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-md"
+                disabled={disabledActions || isProbing}
+                aria-label={probeLabel}
+                data-testid={`mcp-probe-btn-${server.id}`}
+                onClick={() => onProbe(server)}
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            {isProbing ? (
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <PlugZap />
+            )}
+          </TooltipTrigger>
+          <AppTooltipContent>{probeLabel}</AppTooltipContent>
+        </Tooltip>
       )}
 
       {isNative && server.nativeImportPreview && onImport && (
@@ -215,74 +275,59 @@ function ExternalMcpRowActions({
         </Button>
       )}
 
-      {isUserPamu && onEdit && (
-        <Tooltip>
-          <TooltipTrigger
+      {isUserPamu && (onEdit || onClone || onDelete) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
             render={
               <Button
                 type="button"
                 variant="ghost"
-                size="icon-sm"
+                size="icon-md"
                 disabled={disabledActions}
-                aria-label={t("extensions.mcp.editServer")}
-                data-testid={`mcp-edit-btn-${server.id}`}
-                onClick={() => onEdit(server)}
+                aria-label={t("extensions.mcp.moreActions")}
+                data-testid={`mcp-more-btn-${server.id}`}
+                className="text-muted-foreground hover:text-foreground"
               />
             }
           >
-            <Pencil className="size-3.5 text-muted-foreground" />
-          </TooltipTrigger>
-          <AppTooltipContent>
-            {t("extensions.mcp.editServer")}
-          </AppTooltipContent>
-        </Tooltip>
-      )}
-
-      {isUserPamu && onClone && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                disabled={disabledActions}
-                aria-label={t("extensions.mcp.cloneServer")}
-                data-testid={`mcp-clone-btn-${server.id}`}
-                onClick={() => onClone(server)}
-              />
-            }
-          >
-            <Copy className="size-3.5 text-muted-foreground" />
-          </TooltipTrigger>
-          <AppTooltipContent>
-            {t("extensions.mcp.cloneServer")}
-          </AppTooltipContent>
-        </Tooltip>
-      )}
-
-      {isUserPamu && onDelete && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                disabled={disabledActions}
-                aria-label={t("extensions.mcp.deleteServer")}
+            <MoreHorizontal />
+          </DropdownMenuTrigger>
+          <AppDropdownMenuContent align="end" side="bottom" sideOffset={6}>
+            <DropdownMenuGroup>
+              {onEdit && (
+                <AppDropdownMenuItem
+                  data-testid={`mcp-edit-btn-${server.id}`}
+                  onClick={() => onEdit(server)}
+                  className="gap-2"
+                >
+                  <Pencil className="size-3.5 text-muted-foreground" />
+                  <span>{t("extensions.mcp.editServer")}</span>
+                </AppDropdownMenuItem>
+              )}
+              {onClone && (
+                <AppDropdownMenuItem
+                  data-testid={`mcp-clone-btn-${server.id}`}
+                  onClick={() => onClone(server)}
+                  className="gap-2"
+                >
+                  <Copy className="size-3.5 text-muted-foreground" />
+                  <span>{t("extensions.mcp.cloneServer")}</span>
+                </AppDropdownMenuItem>
+              )}
+            </DropdownMenuGroup>
+            {(onEdit || onClone) && onDelete && <DropdownMenuSeparator />}
+            {onDelete && (
+              <AppDropdownMenuItem
                 data-testid={`mcp-delete-btn-${server.id}`}
                 onClick={() => onDelete(server)}
-                className="text-muted-foreground hover:text-destructive-surface-foreground"
-              />
-            }
-          >
-            <Trash2 className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent>
-            {t("extensions.mcp.deleteServer")}
-          </AppTooltipContent>
-        </Tooltip>
+                className="gap-2 text-destructive-surface-foreground focus:bg-destructive-surface focus:text-destructive-surface-foreground"
+              >
+                <Trash2 className="size-3.5" />
+                <span>{t("extensions.mcp.deleteServer")}</span>
+              </AppDropdownMenuItem>
+            )}
+          </AppDropdownMenuContent>
+        </DropdownMenu>
       )}
 
       {canToggle && onToggleEnabled && (
@@ -294,6 +339,7 @@ function ExternalMcpRowActions({
             name: server.name,
           })}
           onCheckedChange={(checked) => onToggleEnabled(server, checked)}
+          className="ml-1"
         />
       )}
     </div>
@@ -303,6 +349,7 @@ function ExternalMcpRowActions({
 // Renders one external MCP server row with strict untrusted detail hiding and action guards.
 export function ExternalMcpRow({
   server,
+  userConfig,
   isProbing = false,
   disabledActions = false,
   onToggleEnabled,
@@ -319,13 +366,9 @@ export function ExternalMcpRow({
   const effectiveStatus: McpServerStatus = isProbing
     ? "connecting"
     : server.status;
-  const isUntrustedWorkspace =
-    server.source === "workspace_declaration" &&
-    (server.status === "untrusted" ||
-      server.trustStatus === "untrusted" ||
-      server.trustStatus === "stale_digest" ||
-      server.trustStatus === "revoked");
+  const isUntrustedWorkspace = isMcpTrustActionRequired(server);
   const isNative = server.source === "provider_native";
+  const isUserPamu = server.source === "user_pamu";
   const isStale = server.trustStatus === "stale_digest";
   const canProbe =
     !isNative &&
@@ -335,6 +378,97 @@ export function ExternalMcpRow({
     Boolean(onProbe);
   const canToggle =
     !isNative && !isUntrustedWorkspace && Boolean(onToggleEnabled);
+  const canClickEdit = isUserPamu && Boolean(onEdit) && !disabledActions;
+
+  const statusLabel = t(`extensions.mcp.statusLabel.${effectiveStatus}`);
+  const statusTooltipLabel = isNative
+    ? t("extensions.mcp.nativeReadOnlyStatus")
+    : statusLabel;
+  const isDisabled = effectiveStatus === "disabled";
+  const summary = formatMcpServerSummary({
+    server,
+    userConfig,
+    statusLabel,
+  });
+
+  const infoContent = (
+    <>
+      <span
+        title={statusTooltipLabel}
+        className={cn(
+          "relative inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground",
+          isDisabled && "opacity-60",
+        )}
+      >
+        <Plug className="size-4" aria-hidden="true" />
+        <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-card">
+          {effectiveStatus === "connecting" ? (
+            <LoaderCircle
+              aria-hidden="true"
+              data-testid={`mcp-status-dot-${server.id}`}
+              className="size-3 animate-spin text-info motion-reduce:animate-none"
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              data-testid={`mcp-status-dot-${server.id}`}
+              className={cn(
+                "size-2.5 rounded-full",
+                statusDotClass(effectiveStatus),
+              )}
+            />
+          )}
+        </span>
+      </span>
+      <span className="block min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <span
+            className={cn(
+              "truncate text-base font-medium",
+              isDisabled ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {server.name}
+          </span>
+          {server.conflictState !== "none" && (
+            <StatusBadge
+              tone={conflictBadgeTone(server.conflictState)}
+              data-testid={`mcp-conflict-badge-${server.id}`}
+            >
+              {t(`extensions.mcp.conflictBadge.${server.conflictState}`)}
+            </StatusBadge>
+          )}
+          {isStale && (
+            <StatusBadge
+              tone="warning"
+              data-testid={`mcp-stale-badge-${server.id}`}
+            >
+              {t("extensions.mcp.staleDigestBadge")}
+            </StatusBadge>
+          )}
+        </span>
+
+        {isUntrustedWorkspace ? (
+          <span
+            data-testid={`mcp-untrusted-summary-${server.id}`}
+            className="mt-0.5 block truncate text-sm text-warning-surface-foreground"
+          >
+            {t("extensions.mcp.untrustedHiddenSummary")}
+          </span>
+        ) : (
+          <span
+            title={summary.title}
+            className={cn(
+              "mt-0.5 block truncate text-sm text-subtle-foreground",
+              summary.mono && "font-mono",
+            )}
+          >
+            {summary.text}
+          </span>
+        )}
+      </span>
+    </>
+  );
 
   return (
     <div
@@ -343,114 +477,31 @@ export function ExternalMcpRow({
       className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-hover"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div
-            title={t(`extensions.mcp.statusLabel.${effectiveStatus}`)}
-            className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background text-muted-foreground"
+        {canClickEdit && onEdit ? (
+          <Pressable
+            type="button"
+            aria-label={`${server.name} - ${t("extensions.mcp.editServer")}`}
+            onClick={() => onEdit(server)}
+            className="flex min-w-0 flex-1 items-center gap-3.5 rounded-lg text-left"
           >
-            <Plug className="size-4" aria-hidden="true" />
-            <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full bg-background">
-              <span
-                aria-hidden="true"
-                data-testid={`mcp-status-dot-${server.id}`}
-                className={cn(
-                  "size-2.5 rounded-full",
-                  statusDotClass(effectiveStatus),
-                )}
-              />
-            </span>
+            {infoContent}
+          </Pressable>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-3.5">
+            {infoContent}
           </div>
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="truncate text-base font-medium text-foreground">
-                {server.name}
-              </span>
-              <StatusBadge tone="neutral" className="font-normal">
-                {t(`extensions.mcp.transportLabel.${server.transportKind}`)}
-              </StatusBadge>
-              {isNative && (
-                <StatusBadge tone="neutral" className="font-normal">
-                  {server.sourceLabel}
-                </StatusBadge>
-              )}
-              {server.conflictState !== "none" && (
-                <StatusBadge
-                  tone={conflictBadgeTone(server.conflictState)}
-                  data-testid={`mcp-conflict-badge-${server.id}`}
-                >
-                  {t(`extensions.mcp.conflictBadge.${server.conflictState}`)}
-                </StatusBadge>
-              )}
-              {isStale && (
-                <StatusBadge
-                  tone="warning"
-                  data-testid={`mcp-stale-badge-${server.id}`}
-                >
-                  {t("extensions.mcp.staleDigestBadge")}
-                </StatusBadge>
-              )}
-              {effectiveStatus === "connected" && server.toolCount !== null && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  aria-expanded={toolsExpanded}
-                  aria-label={t("extensions.mcp.toggleToolsLabel", {
-                    name: server.name,
-                    count: server.toolCount,
-                  })}
-                  data-testid={`mcp-tool-count-${server.id}`}
-                  onClick={() => setToolsExpanded((prev) => !prev)}
-                  className="h-auto gap-1 rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground hover:bg-success-surface hover:opacity-90"
-                >
-                  {toolsExpanded ? (
-                    <ChevronDown className="size-3 shrink-0" />
-                  ) : (
-                    <ChevronRight className="size-3 shrink-0" />
-                  )}
-                  <span>
-                    {t("extensions.mcp.toolCount", { count: server.toolCount })}
-                  </span>
-                </Button>
-              )}
-            </div>
-
-            {isUntrustedWorkspace ? (
-              <p
-                data-testid={`mcp-untrusted-summary-${server.id}`}
-                className="text-sm text-warning-surface-foreground"
-              >
-                {t("extensions.mcp.untrustedHiddenSummary")}
-              </p>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <span>
-                  {t(`extensions.mcp.statusLabel.${effectiveStatus}`)}
-                </span>
-                {server.sourcePath && (
-                  <span className="truncate font-mono text-subtle-foreground">
-                    {server.sourcePath}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {effectiveStatus === "failed" && server.lastDiagnostic && (
-              <McpFailureDiagnosticPopover
-                serverName={server.name}
-                diagnostic={server.lastDiagnostic}
-              />
-            )}
-          </div>
-        </div>
+        )}
 
         <ExternalMcpRowActions
           server={server}
+          effectiveStatus={effectiveStatus}
           isProbing={isProbing}
           disabledActions={disabledActions}
           isUntrustedWorkspace={isUntrustedWorkspace}
           canProbe={canProbe}
           canToggle={canToggle}
+          toolsExpanded={toolsExpanded}
+          onToggleTools={() => setToolsExpanded((prev) => !prev)}
           onToggleEnabled={onToggleEnabled}
           onProbe={onProbe}
           onReview={onReview}
@@ -461,6 +512,15 @@ export function ExternalMcpRow({
           onImport={onImport}
         />
       </div>
+
+      {effectiveStatus === "failed" && server.lastDiagnostic && (
+        <div className="pl-12.5">
+          <McpFailureDiagnosticPopover
+            serverName={server.name}
+            diagnostic={server.lastDiagnostic}
+          />
+        </div>
+      )}
 
       {effectiveStatus === "connected" && server.toolCount !== null && (
         <Collapsible open={toolsExpanded}>

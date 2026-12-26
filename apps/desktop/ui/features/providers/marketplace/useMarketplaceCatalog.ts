@@ -62,28 +62,6 @@ function replaceMarketplaceEntry(
   };
 }
 
-// Appends a newly created instance ID to its matching agent entry in the cached snapshot.
-function appendConfiguredInstanceId(
-  prev: MarketplaceCatalogSnapshot | undefined,
-  agentId: string,
-  instanceId: string,
-): MarketplaceCatalogSnapshot | undefined {
-  if (!prev) return prev;
-  return {
-    ...prev,
-    entries: prev.entries.map((item) =>
-      item.id === agentId
-        ? {
-            ...item,
-            configuredInstanceIds: [
-              ...new Set([...item.configuredInstanceIds, instanceId]),
-            ],
-          }
-        : item,
-    ),
-  };
-}
-
 // Executes the guarded "Add to Pamu" instance creation flow with per-card busy tracking.
 async function executeAddAgentToPamu(params: {
   entry: MarketplaceAgentEntry;
@@ -91,16 +69,10 @@ async function executeAddAgentToPamu(params: {
   createProviderInstance: ReturnType<
     typeof useSettingsStore.getState
   >["createProviderInstance"];
-  queryClient: ReturnType<typeof useSafeQueryClient>;
   setAgentBusy: (agentId: string, busy: boolean) => void;
 }): Promise<AddAgentToPamuOutcome> {
-  const {
-    entry,
-    configuredInstances,
-    createProviderInstance,
-    queryClient,
-    setAgentBusy,
-  } = params;
+  const { entry, configuredInstances, createProviderInstance, setAgentBusy } =
+    params;
   const existingIds = resolveConfiguredInstanceIds(entry, configuredInstances);
   if (existingIds.length > 0) {
     return { status: "already_exists", instanceId: existingIds[0] };
@@ -120,10 +92,6 @@ async function executeAddAgentToPamu(params: {
     if (!created) {
       return { status: "failed" };
     }
-    queryClient.setQueryData<MarketplaceCatalogSnapshot>(
-      MARKETPLACE_CATALOG_QUERY_KEY,
-      (prev) => appendConfiguredInstanceId(prev, entry.id, created.id),
-    );
     return { status: "added", instance: created };
   } finally {
     setAgentBusy(entry.id, false);
@@ -204,10 +172,9 @@ export function useMarketplaceCatalog() {
         entry,
         configuredInstances,
         createProviderInstance,
-        queryClient,
         setAgentBusy,
       }),
-    [configuredInstances, createProviderInstance, queryClient, setAgentBusy],
+    [configuredInstances, createProviderInstance, setAgentBusy],
   );
 
   return {

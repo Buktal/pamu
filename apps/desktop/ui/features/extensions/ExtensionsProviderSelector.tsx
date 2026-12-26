@@ -1,21 +1,12 @@
 /**
- * Reusable Provider instance switcher shared by Settings -> Extensions (Rules & Skills and External MCP).
- * Lets users inspect provider-native MCPs and slash-command skills across all configured instances.
+ * Reusable Provider instance switcher shared by Settings -> Extensions views (MCP servers, Skills, and Rules).
+ * Lets users inspect provider-native MCPs and slash-command skills across all configured instances via `AppSelect`.
  */
 import type { ProviderInstanceConfig } from "@pamu/contracts";
 import { cn } from "cn";
-import { Check, ChevronDown } from "lucide-react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
-import {
-  AppDropdownMenuContent,
-  AppDropdownMenuItem,
-} from "@/components/Overlays";
-import {
-  DropdownMenu,
-  DropdownMenuGroup,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { AppSelect, type AppSelectOption } from "@/components/FormField";
 import { resolveAccentDotClass } from "@/lib/providerDescriptors";
 
 export interface ExtensionsProviderSelectorProps {
@@ -25,7 +16,7 @@ export interface ExtensionsProviderSelectorProps {
   onSelectInstance?: (instanceId: string) => void;
 }
 
-// Dropdown selector switching the active Provider instance scoped for native extensions inspection.
+// AppSelect switcher choosing the active Provider instance scoped for native extensions inspection.
 export function ExtensionsProviderSelector({
   instances,
   selectedInstanceId,
@@ -33,6 +24,35 @@ export function ExtensionsProviderSelector({
   onSelectInstance,
 }: ExtensionsProviderSelectorProps) {
   const { t } = useTranslation();
+
+  const options = useMemo<AppSelectOption<string>[]>(
+    () =>
+      (instances ?? []).map((inst) => ({
+        value: inst.id,
+        testId: `extensions-provider-option-${inst.id}`,
+        icon: (
+          <span
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              resolveAccentDotClass(inst.accentColor, inst.providerKind),
+            )}
+          />
+        ),
+        label:
+          defaultInstanceId === inst.id ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <span className="truncate">{inst.displayName}</span>
+              <span className="shrink-0 text-xs text-subtle-foreground">
+                ({t("extensions.providerSelectorDefaultBadge")})
+              </span>
+            </span>
+          ) : (
+            inst.displayName
+          ),
+      })),
+    [defaultInstanceId, instances, t],
+  );
+
   if (
     !instances ||
     instances.length === 0 ||
@@ -41,6 +61,7 @@ export function ExtensionsProviderSelector({
   ) {
     return null;
   }
+
   const active =
     instances.find((inst) => inst.id === selectedInstanceId) ??
     instances[0] ??
@@ -48,63 +69,15 @@ export function ExtensionsProviderSelector({
   if (!active) return null;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            aria-label={t("extensions.providerSelectorLabel")}
-            data-testid="extensions-provider-selector"
-            className="gap-2 font-normal"
-          />
-        }
-      >
-        <span
-          className={cn(
-            "size-2 shrink-0 rounded-full",
-            resolveAccentDotClass(active.accentColor, active.providerKind),
-          )}
-        />
-        <span className="max-w-44 truncate">{active.displayName}</span>
-        <ChevronDown className="size-3.5 text-subtle-foreground" />
-      </DropdownMenuTrigger>
-      <AppDropdownMenuContent
-        align="start"
-        side="bottom"
-        sideOffset={6}
-        className="w-60 rounded-lg p-1.5"
-      >
-        <DropdownMenuGroup>
-          {instances.map((inst) => (
-            <AppDropdownMenuItem
-              key={inst.id}
-              data-testid={`extensions-provider-option-${inst.id}`}
-              onClick={() => onSelectInstance(inst.id)}
-              className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
-            >
-              <span className="inline-flex min-w-0 items-center gap-2">
-                <span
-                  className={cn(
-                    "size-2 shrink-0 rounded-full",
-                    resolveAccentDotClass(inst.accentColor, inst.providerKind),
-                  )}
-                />
-                <span className="truncate">{inst.displayName}</span>
-                {defaultInstanceId === inst.id && (
-                  <span className="shrink-0 rounded-sm bg-surface px-1 py-0.5 text-xs text-muted-foreground">
-                    {t("extensions.providerSelectorDefaultBadge")}
-                  </span>
-                )}
-              </span>
-              {selectedInstanceId === inst.id && (
-                <Check className="size-3.5 shrink-0 text-foreground" />
-              )}
-            </AppDropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-      </AppDropdownMenuContent>
-    </DropdownMenu>
+    <AppSelect
+      value={active.id}
+      onValueChange={onSelectInstance}
+      options={options}
+      ariaLabel={t("extensions.providerSelectorLabel")}
+      align="start"
+      testId="extensions-provider-selector"
+      triggerClassName="w-48"
+      popupClassName="min-w-52"
+    />
   );
 }
