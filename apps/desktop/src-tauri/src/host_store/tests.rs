@@ -197,8 +197,13 @@ mod settings_tests {
                         config: ProviderConfig::Claude(ClaudeInstanceConfig {
                             binary_path: Some(r"C:\Tools\claude.exe".into()),
                             home_path: Some(r"C:\Users\dev\.claude-work".into()),
-                            custom_models: vec!["claude-opus-4-6".into()],
+                            custom_models: vec![pamu_provider_api::CustomModelConfig {
+                                id: "claude-opus-4-6".into(),
+                                ..Default::default()
+                            }],
                         }),
+                        hidden_models: Vec::new(),
+                        favorite_models: Vec::new(),
                         last_permission_mode: None,
                         last_model_id: None,
                         last_reasoning_effort: None,
@@ -223,6 +228,8 @@ mod settings_tests {
                             distribution: None,
                             custom_models: Vec::new(),
                         }),
+                        hidden_models: Vec::new(),
+                        favorite_models: Vec::new(),
                         last_permission_mode: None,
                         last_model_id: None,
                         last_reasoning_effort: None,
@@ -269,6 +276,8 @@ mod settings_tests {
                                 command_path: Some("/usr/local/bin/my-acp".into()),
                                 ..AcpInstanceConfig::default()
                             }),
+                            hidden_models: Vec::new(),
+                            favorite_models: Vec::new(),
                             last_permission_mode: None,
                             last_model_id: None,
                             last_reasoning_effort: None,
@@ -293,6 +302,8 @@ mod settings_tests {
                         builtin_default: false,
                         environment: Vec::new(),
                         config: ProviderConfig::Acp(AcpInstanceConfig::default()),
+                        hidden_models: Vec::new(),
+                        favorite_models: Vec::new(),
                         last_permission_mode: None,
                         last_model_id: None,
                         last_reasoning_effort: None,
@@ -409,6 +420,9 @@ mod settings_tests {
         assert_eq!(store.current().version, CURRENT_SETTINGS_VERSION);
         assert_eq!(store.current().terminal_shell, None);
         assert!(store.current().auto_check_updates);
+        assert!(!store.current().auto_download_and_install_updates);
+        assert!(!store.current().auto_archive_enabled);
+        assert_eq!(store.current().auto_archive_after_days, 30);
         assert!(path.exists());
     }
 
@@ -417,6 +431,9 @@ mod settings_tests {
     fn quarantines_current_settings_with_missing_required_fields() {
         for field in [
             "autoCheckUpdates",
+            "autoDownloadAndInstallUpdates",
+            "autoArchiveEnabled",
+            "autoArchiveAfterDays",
             "previousWorktreesDirectories",
             "externalMcpServers",
             "closeToTray",
@@ -452,6 +469,34 @@ mod settings_tests {
                 .unwrap();
             assert_eq!(fs::read(quarantined).unwrap(), original);
         }
+    }
+
+    /// Verifies auto-archive defaults, allowed retention periods, and rejection of invalid values.
+    #[test]
+    fn validates_auto_archive_retention_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        assert!(!store.current().auto_archive_enabled);
+        assert_eq!(store.current().auto_archive_after_days, 30);
+
+        for days in [3_u16, 7, 14, 30] {
+            let updated = store
+                .update(|s| {
+                    s.auto_archive_enabled = false;
+                    s.auto_archive_after_days = days;
+                })
+                .unwrap();
+            assert_eq!(updated.auto_archive_after_days, days);
+            assert!(!updated.auto_archive_enabled);
+        }
+
+        for invalid in [0_u16, 1, 5, 31, 90] {
+            let err = store
+                .update(|s| s.auto_archive_after_days = invalid)
+                .unwrap_err();
+            assert_eq!(err, SettingsError::InvalidSettings);
+        }
+        assert_eq!(store.current().auto_archive_after_days, 30);
     }
 
     /// Verifies `terminalShell` persistence and validation bounds (exact 1,024 ok; 1,025 / NUL / newline / blank rejected).
@@ -500,6 +545,10 @@ mod settings_tests {
 
         let initial_info = store.managed_worktree_roots_info();
         assert_eq!(initial_info.configured_directory, None);
+        assert!(
+            std::path::Path::new(&initial_info.default_directory)
+                .ends_with(std::path::Path::new(".pamu").join("worktrees"))
+        );
         assert_eq!(
             initial_info.effective_directory,
             initial_info.default_directory
@@ -520,7 +569,7 @@ mod settings_tests {
         ] {
             let err = store
                 .try_update::<(), SettingsError>(|settings| {
-                    apply_worktrees_directory_update(settings, Some(bad))
+                    apply_worktrees_directory_update(settings, Some(bad), None)
                 })
                 .unwrap_err();
             assert_eq!(err, SettingsError::InvalidWorktreeDirectory);
@@ -537,7 +586,7 @@ mod settings_tests {
             let custom_str = custom.to_string_lossy().into_owned();
             store
                 .try_update::<(), SettingsError>(|settings| {
-                    apply_worktrees_directory_update(settings, Some(&custom_str))
+                    apply_worktrees_directory_update(settings, Some(&custom_str), None)
                 })
                 .unwrap();
             dirs.push(custom_str);
@@ -559,7 +608,7 @@ mod settings_tests {
         // Clearing back to default (`None`) preserves the previously active custom directory (`dirs[17]`).
         let cleared = store
             .try_update::<(), SettingsError>(|settings| {
-                apply_worktrees_directory_update(settings, None)
+                apply_worktrees_directory_update(settings, None, None)
             })
             .unwrap()
             .0;
@@ -580,6 +629,34 @@ mod settings_tests {
         let union = reloaded.managed_worktree_roots();
         // Default root + 16 historical roots = 17 distinct roots.
         assert_eq!(union.len(), 17);
+
+        // Selecting a path ending with `.pamu/worktrees` strips the suffix; selecting the default base normalizes to `None`.
+        let mut norm_settings = DesktopSettings::default();
+        let default_base = dir.path().join("home");
+        let suffixed_custom = dir
+            .path()
+            .join("custom-base")
+            .join(".pamu")
+            .join("worktrees");
+        apply_worktrees_directory_update(
+            &mut norm_settings,
+            Some(&suffixed_custom.to_string_lossy()),
+            Some(&default_base),
+        )
+        .unwrap();
+        assert_eq!(
+            norm_settings.worktrees_directory.as_deref(),
+            Some(dir.path().join("custom-base").to_string_lossy().as_ref())
+        );
+
+        let suffixed_default = default_base.join(".pamu").join("worktrees");
+        apply_worktrees_directory_update(
+            &mut norm_settings,
+            Some(&suffixed_default.to_string_lossy()),
+            Some(&default_base),
+        )
+        .unwrap();
+        assert_eq!(norm_settings.worktrees_directory, None);
     }
 
     /// Rejects serialized settings updates exceeding `MAX_SETTINGS_BYTES` before writing disk.
@@ -616,6 +693,8 @@ mod settings_tests {
                                 command_args: vec![arg.clone()],
                                 ..AcpInstanceConfig::default()
                             }),
+                            hidden_models: Vec::new(),
+                            favorite_models: Vec::new(),
                             last_permission_mode: None,
                             last_model_id: None,
                             last_reasoning_effort: None,

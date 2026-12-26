@@ -43,13 +43,14 @@ pub async fn agent_list_provider_catalog(
     workspace_path: Option<String>,
     force_refresh: bool,
 ) -> HostResult<ProviderCatalogSnapshot> {
+    let services = host.require_services()?;
     let workspace = workspace_path
         .as_deref()
         .map(str::trim)
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_default();
-    host.require_services()?
+        .unwrap_or_else(|| services.settings.data_directory());
+    services
         .runtime
         .list_instance_catalog(&instance_id, workspace, force_refresh)
         .await

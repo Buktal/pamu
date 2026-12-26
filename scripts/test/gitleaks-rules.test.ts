@@ -25,7 +25,7 @@ describe("gitleaks custom rules", () => {
         "/home/runneradmin/work",
         "D:/repo/example",
         "~/.local/bin/claude",
-        "~/.local/share/win.buktal.pamu",
+        "~/.local/share/pamu",
       ].join("\n"),
     );
     writeFixture(root, ".gitignore", `/.${"local"}/\n`);

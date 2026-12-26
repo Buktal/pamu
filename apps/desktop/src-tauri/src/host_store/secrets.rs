@@ -119,10 +119,10 @@ impl SecretStoreError {
             Self::ValueTooLarge => "凭据内容超过 16 KiB 上限",
             Self::KeyringUnavailable => "系统凭据库不可用，无法安全保护本地实例凭据",
             Self::MissingMasterKey => {
-                "系统凭据库中缺少主密钥，无法解密 secrets.enc；可前往「设置 → 数据与存储 → 重置凭据库」安全重置后重新配置凭据"
+                "系统凭据库中缺少主密钥，无法解密 secrets.enc；可前往「设置 → 数据与备份 → 清除已保存凭据」安全重置后重新配置凭据"
             }
             Self::DecryptionFailed => {
-                "本地凭据文件 secrets.enc 损坏或解密校验失败；可前往「设置 → 数据与存储 → 重置凭据库」安全重置后重新配置凭据"
+                "本地凭据文件 secrets.enc 损坏或解密校验失败；可前往「设置 → 数据与备份 → 清除已保存凭据」安全重置后重新配置凭据"
             }
             Self::PermissionDenied => "无法设置本地凭据文件的受限访问权限",
             Self::Io => "无法读写本地凭据存储",

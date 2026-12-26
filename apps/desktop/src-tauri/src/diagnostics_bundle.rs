@@ -170,6 +170,9 @@ pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticS
         onboarding_dismissed: settings.onboarding_dismissed,
         terminal_shell: settings.terminal_shell.clone(),
         auto_check_updates: settings.auto_check_updates,
+        auto_download_and_install_updates: settings.auto_download_and_install_updates,
+        auto_archive_enabled: settings.auto_archive_enabled,
+        auto_archive_after_days: settings.auto_archive_after_days,
         worktrees_directory: settings.worktrees_directory.clone(),
         previous_worktrees_directories: settings.previous_worktrees_directories.clone(),
         close_to_tray: settings.close_to_tray,
@@ -244,44 +247,43 @@ pub(crate) fn build_provider_snapshot(
     let mut has_api_key = false;
     let mut has_server_password = false;
     let mut launch_args = Vec::new();
-    let custom_models;
+    let custom_models: Vec<String> = instance
+        .config
+        .custom_models()
+        .iter()
+        .map(|model| model.id.clone())
+        .collect();
 
     match &instance.config {
         ProviderConfig::Claude(cfg) => {
             executable_path = cfg.binary_path.clone();
             home_path = cfg.home_path.clone();
-            custom_models = cfg.custom_models.clone();
         }
         ProviderConfig::Codex(cfg) => {
             executable_path = cfg.binary_path.clone();
             home_path = cfg.home_path.clone();
             shadow_home_path = cfg.shadow_home_path.clone();
-            custom_models = cfg.custom_models.clone();
         }
         ProviderConfig::Antigravity(cfg) => {
             executable_path = cfg.binary_path.clone();
             auth_method = Some(format!("{:?}", cfg.auth_method).to_ascii_lowercase());
             has_api_key = cfg.api_key_secret_ref.is_some();
-            custom_models = cfg.custom_models.clone();
         }
         ProviderConfig::OpenCode(cfg) => {
             executable_path = cfg.binary_path.clone();
             server_url = cfg.server_url.clone();
             has_server_password = cfg.server_password_secret_ref.is_some();
-            custom_models = cfg.custom_models.clone();
         }
         ProviderConfig::Pi(cfg) => {
             executable_path = cfg.binary_path.clone();
             if let Some(args) = &cfg.launch_args {
                 launch_args = redact_pi_launch_args(args);
             }
-            custom_models = cfg.custom_models.clone();
         }
         ProviderConfig::Acp(cfg) => {
             executable_path = cfg.command_path.clone();
             launch_args = redact_launch_arg_tokens(cfg.command_args.clone());
             auth_method = cfg.auth_method_id.clone();
-            custom_models = cfg.custom_models.clone();
         }
     }
 

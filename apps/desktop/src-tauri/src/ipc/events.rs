@@ -4,7 +4,7 @@ use pamu_agent_runtime::{
     git::GitChangedEvent,
     host_contracts::{
         AntigravityAuthEventPayload, MenuAction, NotificationClickedEvent,
-        ProviderAuthChangedEvent, ThreadActivityEvent,
+        ProviderAuthChangedEvent, ThreadActivityEvent, ThreadsAutoArchivedEvent,
     },
     model::RuntimeExitSummary,
     updater::DesktopUpdateState,
@@ -60,6 +60,11 @@ pub struct RuntimeQuotaUpdatedPushEvent(pub RuntimeQuotaUpdatedEvent);
 #[tauri_specta(event_name = "pamu://runtime-thread-activity")]
 pub struct RuntimeThreadActivityPushEvent(pub ThreadActivityEvent);
 
+/// Typed backend push event for `pamu://threads-auto-archived`.
+#[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
+#[tauri_specta(event_name = "pamu://threads-auto-archived")]
+pub struct ThreadsAutoArchivedPushEvent(pub ThreadsAutoArchivedEvent);
+
 /// Typed backend push event for `pamu://updater-state`.
 #[derive(Clone, Debug, Deserialize, Serialize, specta::Type, Event)]
 #[tauri_specta(event_name = "pamu://updater-state")]
@@ -75,7 +80,7 @@ pub struct WorkspaceDirsChangedPushEvent(pub WorkspaceDirectoriesChangedEvent);
 #[tauri_specta(event_name = "pamu://worktree-creation-progress")]
 pub struct WorktreeCreationProgressPushEvent(pub WorktreeCreationProgressEvent);
 
-/// Collects all 12 authoritative typed backend push events for both production and mock runtimes.
+/// Collects all 13 authoritative typed backend push events for both production and mock runtimes.
 pub(crate) fn collect_ipc_events() -> Events {
     collect_events![
         AntigravityAuthPushEvent,
@@ -87,6 +92,7 @@ pub(crate) fn collect_ipc_events() -> Events {
         ProviderAuthChangedPushEvent,
         RuntimeQuotaUpdatedPushEvent,
         RuntimeThreadActivityPushEvent,
+        ThreadsAutoArchivedPushEvent,
         UpdaterStateEvent,
         WorkspaceDirsChangedPushEvent,
         WorktreeCreationProgressPushEvent,

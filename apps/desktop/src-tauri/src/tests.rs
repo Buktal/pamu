@@ -42,6 +42,8 @@ mod diagnostics_bundle_tests {
                 server_password_secret_ref: Some("sec_fedcba9876543210".to_string()),
                 custom_models: vec![],
             }),
+            hidden_models: Vec::new(),
+            favorite_models: Vec::new(),
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -71,6 +73,8 @@ mod diagnostics_bundle_tests {
                 ),
                 custom_models: vec![],
             }),
+            hidden_models: Vec::new(),
+            favorite_models: Vec::new(),
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -179,6 +183,8 @@ mod diagnostics_bundle_tests {
                 launch_args: Some(r#"--api-key "my secret value" --model sonnet"#.to_string()),
                 ..PiInstanceConfig::default()
             }),
+            hidden_models: Vec::new(),
+            favorite_models: Vec::new(),
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -235,15 +241,165 @@ mod nsis_hooks_tests {
         assert!(hooks.contains("$DeleteAppDataCheckboxState = 1"));
         assert!(hooks.contains("StrCpy $DeleteAppDataCheckboxState 0"));
         assert!(hooks.contains("$UpdateMode <> 1"));
-        assert!(hooks.contains("$APPDATA\\win.buktal.pamu"));
-        assert!(hooks.contains("$APPDATA\\win.buktal.pamu\\providers"));
-        assert!(hooks.contains("$APPDATA\\win.buktal.pamu\\antigravity-tmp"));
-        assert!(hooks.contains("$LOCALAPPDATA\\win.buktal.pamu"));
+        assert!(hooks.contains("$APPDATA\\pamu"));
+        assert!(hooks.contains("$APPDATA\\pamu\\providers"));
+        assert!(hooks.contains("$APPDATA\\pamu\\antigravity-tmp"));
+        assert!(hooks.contains("$APPDATA\\pamu\\EBWebView"));
+        assert!(!hooks.contains("win.buktal.pamu"));
+        assert!(!hooks.contains("$LOCALAPPDATA\\pamu"));
         // Must NEVER use NSIS `RMDir /r` (which traverses NTFS junctions and would wipe external targets or `worktrees\`).
         assert!(!hooks.contains("RMDir /r"));
         // Must NEVER touch external CLI directories.
         assert!(!hooks.contains("\\.claude"));
         assert!(!hooks.contains("\\.codex"));
+    }
+}
+
+mod app_directories_tests {
+    use std::{fs, path::PathBuf};
+
+    use tauri::utils::config::AppDirectoriesOverride;
+
+    /// Loads base and platform Tauri config JSON files from the crate directory.
+    fn load_tauri_configs() -> (serde_json::Value, serde_json::Value, serde_json::Value) {
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let read_json = |name: &str| -> serde_json::Value {
+            serde_json::from_str(&fs::read_to_string(crate_dir.join(name)).unwrap()).unwrap()
+        };
+        (
+            read_json("tauri.conf.json"),
+            read_json("tauri.macos.conf.json"),
+            read_json("tauri.linux.conf.json"),
+        )
+    }
+
+    /// Merges base and active-platform `appDirectoriesOverride` declarations.
+    fn load_merged_app_directories_override() -> AppDirectoriesOverride {
+        let (base_conf, macos_conf, linux_conf) = load_tauri_configs();
+        let mut merged_override = base_conf["app"]["appDirectoriesOverride"].clone();
+        #[cfg(target_os = "macos")]
+        let platform_override = &macos_conf["app"]["appDirectoriesOverride"];
+        #[cfg(target_os = "linux")]
+        let platform_override = &linux_conf["app"]["appDirectoriesOverride"];
+        #[cfg(windows)]
+        let platform_override = {
+            let _ = (&macos_conf, &linux_conf);
+            &serde_json::Value::Null
+        };
+        if let (Some(base_map), Some(plat_map)) = (
+            merged_override.as_object_mut(),
+            platform_override.as_object(),
+        ) {
+            for (k, v) in plat_map {
+                base_map.insert(k.clone(), v.clone());
+            }
+        }
+        serde_json::from_value(merged_override).unwrap()
+    }
+
+    /// Verifies base and platform Tauri configs declare `pamu` directory overrides while keeping `win.buktal.pamu` ID.
+    #[test]
+    fn tauri_configs_declare_pamu_app_directories_override() {
+        let (base_conf, macos_conf, linux_conf) = load_tauri_configs();
+        assert_eq!(base_conf["identifier"], "win.buktal.pamu");
+        assert_eq!(
+            base_conf["app"]["appDirectoriesOverride"]["config"],
+            "$CONFIG/pamu"
+        );
+        assert_eq!(
+            base_conf["app"]["appDirectoriesOverride"]["data"],
+            "$DATA/pamu"
+        );
+        assert_eq!(
+            base_conf["app"]["appDirectoriesOverride"]["localData"],
+            "$DATA/pamu"
+        );
+        assert_eq!(
+            base_conf["app"]["appDirectoriesOverride"]["cache"],
+            "$DATA/pamu/cache"
+        );
+        assert_eq!(
+            base_conf["app"]["appDirectoriesOverride"]["log"],
+            "$DATA/pamu/logs"
+        );
+        assert_eq!(
+            macos_conf["app"]["appDirectoriesOverride"]["cache"],
+            "$CACHE/pamu"
+        );
+        assert_eq!(
+            macos_conf["app"]["appDirectoriesOverride"]["log"],
+            "$HOME/Library/Logs/pamu"
+        );
+        assert_eq!(
+            linux_conf["app"]["appDirectoriesOverride"]["cache"],
+            "$CACHE/pamu"
+        );
+    }
+
+    /// Verifies resolved Tauri app directories use `pamu` without colliding with Windows default install path.
+    #[test]
+    fn resolved_app_directories_use_pamu_without_install_dir_collision() {
+        use tauri::Manager;
+        use tauri::test::{mock_builder, mock_context, noop_assets};
+
+        let parsed_override = load_merged_app_directories_override();
+        let mut context = mock_context(noop_assets());
+        context.config_mut().identifier = crate::APP_IDENTIFIER.to_string();
+        context.config_mut().app.app_directories_override = Some(parsed_override);
+        let app = mock_builder().build(context).unwrap();
+        let path = app.path();
+
+        let config_dir = path.app_config_dir().unwrap();
+        let data_dir = path.app_data_dir().unwrap();
+        let local_data_dir = path.app_local_data_dir().unwrap();
+        let cache_dir = path.app_cache_dir().unwrap();
+        let log_dir = path.app_log_dir().unwrap();
+
+        for dir in [
+            &config_dir,
+            &data_dir,
+            &local_data_dir,
+            &cache_dir,
+            &log_dir,
+        ] {
+            let rendered = dir.to_string_lossy();
+            assert!(
+                !rendered.contains("win.buktal.pamu"),
+                "resolved directory must not contain bundle identifier: {rendered}"
+            );
+        }
+        assert_eq!(
+            config_dir.file_name().and_then(|s| s.to_str()),
+            Some("pamu")
+        );
+        assert_eq!(data_dir.file_name().and_then(|s| s.to_str()), Some("pamu"));
+        assert_eq!(
+            local_data_dir.file_name().and_then(|s| s.to_str()),
+            Some("pamu")
+        );
+        #[cfg(windows)]
+        assert!(cache_dir.ends_with("pamu/cache"));
+        #[cfg(not(windows))]
+        assert_eq!(cache_dir.file_name().and_then(|s| s.to_str()), Some("pamu"));
+        #[cfg(target_os = "macos")]
+        assert!(log_dir.ends_with("Library/Logs/pamu"));
+        #[cfg(not(target_os = "macos"))]
+        assert!(log_dir.ends_with("pamu/logs"));
+        #[cfg(windows)]
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let default_install_dir = PathBuf::from(local_app_data)
+                .join("Pamu")
+                .to_string_lossy()
+                .to_lowercase();
+            for dir in [&local_data_dir, &config_dir, &cache_dir] {
+                assert_ne!(
+                    dir.to_string_lossy().to_lowercase(),
+                    default_install_dir,
+                    "app directory must not collide with Windows default NSIS install folder: {}",
+                    dir.display()
+                );
+            }
+        }
     }
 }
 

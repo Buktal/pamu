@@ -43,7 +43,8 @@ use super::policy::{
     PreInstallReverifyDecision, build_updater_proxy, classify_download_or_verify_error,
     compute_download_progress, detect_packaging, evaluate_pre_install_reverify,
     format_install_failure_dialog, is_disabled_env_value, now_utc_iso8601,
-    resolve_endpoint_from_raw, sanitize_updater_error, should_emit_progress, validate_https_url,
+    resolve_auto_update_followup, resolve_endpoint_from_raw, sanitize_updater_error,
+    should_emit_progress, validate_https_url,
 };
 pub(crate) use super::state::{DiscoveredRelease, DownloadBudget, UpdaterData};
 
@@ -129,9 +130,63 @@ impl UpdateManager {
         self.inner.lock().expect("lock poisoned").state.clone()
     }
 
+    /// Spawns a tracked background download/install pass when auto-check and auto-download are both enabled.
+    pub fn maybe_trigger_auto_download(&self) {
+        let state = self.get_state();
+        let (check_enabled, download_enabled) = self.auto_update_flags();
+        let followup = resolve_auto_update_followup(
+            check_enabled,
+            download_enabled,
+            state.status,
+            state.in_app_update_supported,
+        );
+        if followup == super::policy::AutoUpdateFollowup::None {
+            return;
+        }
+        let mgr = self.clone();
+        self.app
+            .state::<DesktopHost>()
+            .exit
+            .track_background_task(async move {
+                match followup {
+                    super::policy::AutoUpdateFollowup::DownloadThenInstall => {
+                        let downloaded = mgr.download_update().await;
+                        if downloaded.status == Status::Downloaded && mgr.auto_download_enabled() {
+                            let _ = mgr.install_update_and_restart(false).await;
+                        }
+                    }
+                    super::policy::AutoUpdateFollowup::InstallIfIdle => {
+                        let _ = mgr.install_update_and_restart(false).await;
+                    }
+                    super::policy::AutoUpdateFollowup::None => {}
+                }
+            });
+    }
+
+    /// Reads current auto-check and auto-download/install flags from host settings.
+    fn auto_update_flags(&self) -> (bool, bool) {
+        self.app
+            .try_state::<DesktopHost>()
+            .and_then(|host| {
+                let services = host.services()?;
+                let current = services.settings.current();
+                Some((
+                    current.auto_check_updates,
+                    current.auto_download_and_install_updates,
+                ))
+            })
+            .unwrap_or((false, false))
+    }
+
+    /// Returns whether automatic download and install is active under auto-check.
+    fn auto_download_enabled(&self) -> bool {
+        let (check_enabled, download_enabled) = self.auto_update_flags();
+        check_enabled && download_enabled
+    }
+
     /// Runs a serialized HTTPS update manifest check via `tauri-plugin-updater`.
     pub async fn check_for_updates(&self) -> DesktopUpdateState {
-        let _guard = self.action_lock.lock().await;
+        let guard = self.action_lock.lock().await;
         let Some(endpoint) = self.endpoint.clone() else {
             return self.get_state();
         };
@@ -145,7 +200,7 @@ impl UpdateManager {
         self.commit_state(|d| d.apply_check_start(now_utc_iso8601()));
         diagnostics::info(stage::UPDATER, "开始检查应用更新");
 
-        match self.fetch_official_update(&endpoint).await {
+        let next = match self.fetch_official_update(&endpoint).await {
             Ok(Some((release, update, proxy_cfg))) => {
                 diagnostics::info(stage::UPDATER, "发现可用的新版本更新");
                 self.commit_state(|d| {
@@ -163,7 +218,12 @@ impl UpdateManager {
                 raw.as_deref(),
                 |d, c, msg, id| d.apply_check_failure(now_utc_iso8601(), c, msg, id),
             ),
+        };
+        drop(guard);
+        if next.status == Status::Available || next.status == Status::Downloaded {
+            self.maybe_trigger_auto_download();
         }
+        next
     }
 
     /// Downloads the discovered update artifact within the 512 MiB ceiling and verifies Ed25519.

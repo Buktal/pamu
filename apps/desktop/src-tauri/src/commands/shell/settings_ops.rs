@@ -43,6 +43,9 @@ pub async fn shell_update_settings(
 ) -> HostResult<DesktopSettings> {
     let services = host.require_services()?;
     let language_changed = patch.language.is_some();
+    let auto_download_turned_on = patch.auto_download_and_install_updates == Some(true);
+    let auto_archive_changed =
+        patch.auto_archive_enabled.is_some() || patch.auto_archive_after_days.is_some();
     let settings = Arc::clone(&services.settings);
     let commit = run_blocking_command(
         CommandFailureCode::SettingsIoError,
@@ -69,6 +72,12 @@ pub async fn shell_update_settings(
             .runtime
             .invalidate_provider_catalog(target.as_deref())
             .await;
+    }
+    if auto_download_turned_on && let Some(updater) = host.updater() {
+        updater.maybe_trigger_auto_download();
+    }
+    if auto_archive_changed && updated.auto_archive_enabled {
+        services.auto_archive.trigger_scan();
     }
     Ok(updated)
 }

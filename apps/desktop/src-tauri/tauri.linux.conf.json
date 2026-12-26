@@ -1,4 +1,9 @@
 {
+  "app": {
+    "appDirectoriesOverride": {
+      "cache": "$CACHE/pamu"
+    }
+  },
   "bundle": {
     "targets": ["deb", "appimage"],
     "linux": {

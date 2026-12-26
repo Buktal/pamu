@@ -98,9 +98,9 @@ if [[ "$architecture" == "x86_64" && "$(uname -m)" == "arm64" ]]; then
   fi
 fi
 
-data_dir="$HOME/Library/Application Support/$identifier"
+data_dir="$HOME/Library/Application Support/pamu"
 database="$data_dir/agent.sqlite3"
-startup_log="$HOME/Library/Logs/$identifier/pamu.log"
+startup_log="$HOME/Library/Logs/pamu/pamu.log"
 test ! -e "$data_dir"
 test ! -e "$(dirname "$startup_log")"
 if pgrep -x "$executable" >/dev/null; then

@@ -11,6 +11,13 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "appDirectoriesOverride": {
+      "config": "$CONFIG/pamu",
+      "data": "$DATA/pamu",
+      "localData": "$DATA/pamu",
+      "cache": "$DATA/pamu/cache",
+      "log": "$DATA/pamu/logs"
+    },
     "windows": [
       {
         "create": false,

@@ -20,9 +20,9 @@ use super::placement::{DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, Win
 pub(crate) const MAIN_WINDOW: &str = "main";
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
-// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #212121 dark) for zero-flash window creation.
+// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #2b2b2b dark) for zero-flash window creation.
 const LIGHT_SHELL_BG: Color = Color(236, 236, 238, 255);
-const DARK_SHELL_BG: Color = Color(33, 33, 33, 255);
+const DARK_SHELL_BG: Color = Color(43, 43, 43, 255);
 // Overrides Tauri's default Windows window icon, which decodes entry 0 (16x16) of icon.ico and blurs on HiDPI taskbars.
 #[cfg(not(target_os = "macos"))]
 const WINDOW_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/128x128.png");

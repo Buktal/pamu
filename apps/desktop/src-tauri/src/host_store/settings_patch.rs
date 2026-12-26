@@ -54,10 +54,11 @@ pub(crate) fn commit_desktop_settings_patch_with_proxy(
     let catalog_invalidation = resolve_catalog_invalidation(&patch);
     let proxy_changed = patch.outbound_proxy.is_some();
     let prev_proxy = proxy_changed.then(current_outbound_proxy);
+    let default_worktrees_base = settings.default_worktrees_base_directory();
     let mut proxy_applied = false;
 
     let result = settings.try_update::<(), SettingsPatchError>(|current| {
-        apply_desktop_settings_patch(current, patch)?;
+        apply_desktop_settings_patch(current, patch, Some(&default_worktrees_base))?;
         validate_settings(current)?;
         if proxy_changed {
             if apply_proxy(current.outbound_proxy.clone().into()).is_err() {
@@ -100,10 +101,11 @@ fn resolve_catalog_invalidation(patch: &DesktopSettingsPatch) -> Option<Option<S
     }
 }
 
-/// Applies a validated `DesktopSettingsPatch` in memory before atomic disk persistence.
+/// Applies a validated `DesktopSettingsPatch`, normalizing `worktreesDirectory` against `default_base_dir`.
 pub(crate) fn apply_desktop_settings_patch(
     settings: &mut DesktopSettings,
     patch: DesktopSettingsPatch,
+    default_worktrees_base: Option<&std::path::Path>,
 ) -> Result<(), SettingsPatchError> {
     if let Some(theme) = patch.theme {
         settings.theme = theme;
@@ -136,8 +138,21 @@ pub(crate) fn apply_desktop_settings_patch(
     if let Some(auto_check_updates) = patch.auto_check_updates {
         settings.auto_check_updates = auto_check_updates;
     }
+    if let Some(auto_download) = patch.auto_download_and_install_updates {
+        settings.auto_download_and_install_updates = auto_download;
+    }
+    if let Some(auto_archive_enabled) = patch.auto_archive_enabled {
+        settings.auto_archive_enabled = auto_archive_enabled;
+    }
+    if let Some(auto_archive_after_days) = patch.auto_archive_after_days {
+        settings.auto_archive_after_days = auto_archive_after_days;
+    }
     if let Some(worktrees_dir_update) = patch.worktrees_directory {
-        apply_worktrees_directory_update(settings, worktrees_dir_update.as_deref())?;
+        apply_worktrees_directory_update(
+            settings,
+            worktrees_dir_update.as_deref(),
+            default_worktrees_base,
+        )?;
     }
     if let Some(close_to_tray) = patch.close_to_tray {
         settings.close_to_tray = close_to_tray;

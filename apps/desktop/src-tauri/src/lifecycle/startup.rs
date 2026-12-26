@@ -293,6 +293,11 @@ fn create_main_window(
     spawn_runtime_event_forwarders(app, &host.exit, &services);
     let codex_auth_watcher =
         CodexAuthWatcher::start(app.clone(), settings.clone(), services.runtime.clone());
+    let auto_archive = super::auto_archive::AutoArchiveScheduler::start(
+        app.clone(),
+        settings.clone(),
+        services.runtime.clone(),
+    );
     let update_settings = settings.clone();
     let runtime_for_keep_awake = services.runtime.clone();
     let runtime_for_hydration = services.runtime.clone();
@@ -312,6 +317,7 @@ fn create_main_window(
         thread_subscriptions: ThreadSubscriptions::for_threads(),
         terminal_subscriptions: TerminalSubscriptions::for_terminals(),
         codex_auth_watcher,
+        auto_archive,
         run_marker,
     }) {
         diagnostics::failure(stage::STARTUP, "桌面宿主服务重复初始化");

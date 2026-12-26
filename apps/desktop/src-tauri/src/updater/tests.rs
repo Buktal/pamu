@@ -663,3 +663,47 @@ fn update_install_and_data_action_share_exit_coordinator_mutual_exclusion() {
         "guard must release cleanly after install abort or drop"
     );
 }
+
+// Verifies auto-download/idle-install requires auto-check, opt-in, and in-app support across statuses.
+#[test]
+fn gates_auto_download_behind_opt_in_and_in_app_support() {
+    assert_eq!(
+        resolve_auto_update_followup(true, true, DesktopUpdateStatus::Available, true),
+        AutoUpdateFollowup::DownloadThenInstall
+    );
+    assert_eq!(
+        resolve_auto_update_followup(true, true, DesktopUpdateStatus::Downloaded, true),
+        AutoUpdateFollowup::InstallIfIdle
+    );
+    assert_eq!(
+        resolve_auto_update_followup(false, true, DesktopUpdateStatus::Available, true),
+        AutoUpdateFollowup::None
+    );
+    assert_eq!(
+        resolve_auto_update_followup(false, true, DesktopUpdateStatus::Downloaded, true),
+        AutoUpdateFollowup::None
+    );
+    assert_eq!(
+        resolve_auto_update_followup(true, false, DesktopUpdateStatus::Available, true),
+        AutoUpdateFollowup::None
+    );
+    assert_eq!(
+        resolve_auto_update_followup(true, true, DesktopUpdateStatus::Available, false),
+        AutoUpdateFollowup::None
+    );
+    for status in [
+        DesktopUpdateStatus::Idle,
+        DesktopUpdateStatus::Checking,
+        DesktopUpdateStatus::UpToDate,
+        DesktopUpdateStatus::Downloading,
+        DesktopUpdateStatus::Preparing,
+        DesktopUpdateStatus::Installing,
+        DesktopUpdateStatus::Error,
+        DesktopUpdateStatus::Disabled,
+    ] {
+        assert_eq!(
+            resolve_auto_update_followup(true, true, status, true),
+            AutoUpdateFollowup::None
+        );
+    }
+}

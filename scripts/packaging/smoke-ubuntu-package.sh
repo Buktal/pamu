@@ -16,7 +16,7 @@ test "${#appimages[@]}" -eq 1
 # Verify checksums for every collected Ubuntu package (.deb and .AppImage).
 sha256sum -c /package/SHA256SUMS
 
-app_identifier="${APP_IDENTIFIER:?Missing APP_IDENTIFIER}"
+app_dir_name="pamu"
 
 # Verify the AppImage payload is a non-empty ELF binary without requiring FUSE inside Docker
 # (POSIX execute bits are checked pre-upload before Actions zip artifact transfer).
@@ -108,12 +108,12 @@ run_as_smoke_user pamu-smoke '
   gtk-launch "$1"
   /fixtures/xtask verify-smoke-log --expect activation --log "$startup_log" --timeout-ms 10000
   echo "A second desktop launch activated the running Pamu window."
-' "$entry" "$app_identifier"
+' "$entry" "$app_dir_name"
 
 for fixture in current higher-version corrupt; do
   test -s "/fixtures/$fixture.sqlite3"
   account="pamu-$fixture"
-  data_dir="/home/$account/.local/share/$app_identifier"
+  data_dir="/home/$account/.local/share/$app_dir_name"
   database="$data_dir/agent.sqlite3"
   useradd --create-home --shell /bin/bash "$account"
   install -d -o "$account" -g "$account" -m 0700 "$data_dir"
@@ -126,7 +126,7 @@ for fixture in current higher-version corrupt; do
     gtk-launch "$1"
     startup_log="$HOME/.local/share/$2/logs/pamu.log"
     /fixtures/xtask verify-smoke-log --expect "$3" --log "$startup_log" --timeout-ms 20000
-  ' "$entry" "$app_identifier" "$expected"
+  ' "$entry" "$app_dir_name" "$expected"
   if [[ "$fixture" != current ]]; then
     /fixtures/xtask verify-smoke-log --expect db-unchanged --database "$database" --expected-sha256 "$before_sha"
     echo "Pamu preserved the $fixture original database on Ubuntu."

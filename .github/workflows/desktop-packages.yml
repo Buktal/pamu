@@ -354,8 +354,6 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x "${PWD}/startup-fixtures/xtask"
-          app_identifier="$(jq -er '.identifier' desktop-package/build.json)"
-          test -n "$app_identifier"
           for smoke_image in "$SMOKE_IMAGE_24_04" "$SMOKE_IMAGE_26_04"; do
             if [[ "$smoke_image" != *"@sha256:"* ]]; then
               echo "Smoke image must be pinned by digest (@sha256:...): $smoke_image" >&2
@@ -363,7 +361,6 @@ jobs:
             fi
             docker pull "$smoke_image"
             docker run --rm \
-              -e "APP_IDENTIFIER=$app_identifier" \
               --mount "type=bind,src=${PWD}/desktop-package,dst=/package,readonly" \
               --mount "type=bind,src=${PWD}/scripts/packaging/smoke-ubuntu-package.sh,dst=/smoke.sh,readonly" \
               --mount "type=bind,src=${PWD}/startup-fixtures,dst=/fixtures,readonly" \

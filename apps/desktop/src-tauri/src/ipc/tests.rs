@@ -2,7 +2,7 @@
 //! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
 //! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
 //! 157-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
-//! and all 12 typed events.
+//! and all 13 typed events.
 
 #![expect(
     clippy::too_many_lines,
@@ -26,8 +26,9 @@ use pamu_agent_runtime::{
         EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT, MENU_ACTION_EVENT, MenuAction,
         NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent, PROVIDER_AUTH_CHANGED_EVENT,
         ProviderAuthChangedEvent, RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT,
-        ThreadActivityEvent, ThreadActivityStatus, UPDATER_STATE_EVENT,
-        WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
+        THREADS_AUTO_ARCHIVED_EVENT, ThreadActivityEvent, ThreadActivityStatus,
+        ThreadsAutoArchivedEvent, UPDATER_STATE_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
+        WORKTREE_CREATION_PROGRESS_EVENT,
     },
     model::{
         ComposerDraftRecord, CreateThread, RuntimeExitSummary, StreamMessage, Thread,
@@ -57,8 +58,9 @@ use super::{
     events::{
         AntigravityAuthPushEvent, ExitPromptEvent, ExitSettlingEvent, GitChangedPushEvent,
         MenuActionEvent, NotificationClickedPushEvent, ProviderAuthChangedPushEvent,
-        RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent, UpdaterStateEvent,
-        WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent, collect_ipc_events,
+        RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent, ThreadsAutoArchivedPushEvent,
+        UpdaterStateEvent, WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent,
+        collect_ipc_events,
     },
     ipc_builder,
 };
@@ -627,7 +629,21 @@ fn export_contracts() {
     // Verify injected `MainWindow` extractors never leak into frontend parameters or exported types.
     assert!(!bindings.contains(": MainWindow"));
     assert!(!bindings.contains("type MainWindow"));
-    assert!(!bindings.contains("_main:") && !bindings.contains("main:"));
+    let has_leaked_main_param = bindings.lines().any(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with("main:")
+            || trimmed.starts_with("_main:")
+            || [
+                "(main:", "(_main:", ", main:", ", _main:", " main:", " _main:", "\tmain:",
+                "\t_main:",
+            ]
+            .iter()
+            .any(|needle| line.contains(needle))
+    });
+    assert!(
+        !has_leaked_main_param,
+        "MainWindow parameter name (`main:` / `_main:`) must not leak into bindings"
+    );
 }
 
 /// Exercises real `tauri::test::mock_builder` dispatch for `MainWindow` enforcement, wire JSON
@@ -796,10 +812,10 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     .expect("unsubscribe active channel");
 }
 
-/// Mounts all 12 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
+/// Mounts all 13 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
 /// parity with `host_contracts::*_EVENT`, and confirms `Event::emit_to` -> `Event::listen` round-trip.
 #[test]
-fn mock_app_emits_and_receives_all_12_typed_events() {
+fn mock_app_emits_and_receives_all_13_typed_events() {
     assert_eq!(AntigravityAuthPushEvent::NAME, ANTIGRAVITY_AUTH_EVENT);
     assert_eq!(ExitPromptEvent::NAME, EXIT_PROMPT_EVENT);
     assert_eq!(ExitSettlingEvent::NAME, EXIT_SETTLING_EVENT);
@@ -820,6 +836,10 @@ fn mock_app_emits_and_receives_all_12_typed_events() {
     assert_eq!(
         RuntimeThreadActivityPushEvent::NAME,
         RUNTIME_THREAD_ACTIVITY_EVENT
+    );
+    assert_eq!(
+        ThreadsAutoArchivedPushEvent::NAME,
+        THREADS_AUTO_ARCHIVED_EVENT
     );
     assert_eq!(UpdaterStateEvent::NAME, UPDATER_STATE_EVENT);
     assert_eq!(
@@ -934,6 +954,13 @@ fn mock_app_emits_and_receives_all_12_typed_events() {
         )
     );
     verify_event!(
+        ThreadsAutoArchivedPushEvent,
+        ThreadsAutoArchivedPushEvent(ThreadsAutoArchivedEvent {
+            thread_ids: vec![id],
+        }),
+        move |ev: &ThreadsAutoArchivedPushEvent| assert_eq!(ev.0.thread_ids, vec![id])
+    );
+    verify_event!(
         UpdaterStateEvent,
         UpdaterStateEvent(DesktopUpdateState {
             status: DesktopUpdateStatus::Idle,
@@ -992,7 +1019,7 @@ fn mock_app_emits_and_receives_all_12_typed_events() {
     let fired = received.lock().expect("lock");
     assert_eq!(
         fired.len(),
-        12,
-        "all 12 typed events must fire and deserialize"
+        13,
+        "all 13 typed events must fire and deserialize"
     );
 }

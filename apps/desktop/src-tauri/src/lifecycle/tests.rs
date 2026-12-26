@@ -1623,3 +1623,38 @@ mod notification_click_tests {
         assert_eq!(stale.len(), MAX_TRACKED_ACTIVE_THREADS);
     }
 }
+
+mod auto_archive_scheduler_tests {
+    use pamu_agent_runtime::RuntimeBuilder;
+
+    use super::super::auto_archive::run_auto_archive_pass;
+    use crate::host_store::settings::SettingsStore;
+
+    /// Verifies `run_auto_archive_pass` skips sweeping while disabled and executes cleanly when enabled.
+    #[tokio::test]
+    async fn skips_when_disabled_and_runs_when_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+        let runtime = RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [])
+            .build()
+            .unwrap();
+
+        let now_ms = 1_800_000_000_000_i64;
+        assert!(!settings.current().auto_archive_enabled);
+        let disabled_ids = run_auto_archive_pass(&settings, &runtime, now_ms)
+            .await
+            .unwrap();
+        assert!(disabled_ids.is_empty());
+
+        settings
+            .update(|s| {
+                s.auto_archive_enabled = true;
+                s.auto_archive_after_days = 7;
+            })
+            .unwrap();
+        let enabled_ids = run_auto_archive_pass(&settings, &runtime, now_ms)
+            .await
+            .unwrap();
+        assert!(enabled_ids.is_empty());
+    }
+}

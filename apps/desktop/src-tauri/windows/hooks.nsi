@@ -3,9 +3,10 @@
 ;
 ; Guarantees:
 ; 1. NSIS_HOOK_PREINSTALL blocks installation if `$INSTDIR` overlaps Pamu's user data directory
-;    (`$APPDATA\win.buktal.pamu` or `$LOCALAPPDATA\win.buktal.pamu`) in either direction
+;    (`$APPDATA\pamu`) in either direction
 ;    (exact match, child directory, or parent directory such as `$APPDATA`) with strict `\` path
-;    boundary checks so sibling names like `win.buktal.pamu-custom` are not falsely rejected.
+;    boundary checks so sibling names like `pamu-custom` are not falsely rejected.
+;    `$LOCALAPPDATA\Pamu` is intentionally the default NSIS install folder and holds no user data.
 ; 2. NSIS_HOOK_PREUNINSTALL records whether app-data cleanup was requested via the interactive
 ;    checkbox or official `/DELETEAPPDATA` state (`$DeleteAppDataCheckboxState = 1`, when `$UpdateMode <> 1`) into
 ;    `$PamuShouldCleanData`, then resets `$DeleteAppDataCheckboxState` to `0` so Tauri's built-in
@@ -61,8 +62,7 @@ Var PamuShouldCleanData
     StrCpy $R0 "$R0" -1
   ${Loop}
 
-  !insertmacro PAMU_REJECT_DIR_OVERLAP "$R0" "$APPDATA\win.buktal.pamu"
-  !insertmacro PAMU_REJECT_DIR_OVERLAP "$R0" "$LOCALAPPDATA\win.buktal.pamu"
+  !insertmacro PAMU_REJECT_DIR_OVERLAP "$R0" "$APPDATA\pamu"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -89,30 +89,25 @@ Var PamuShouldCleanData
 
     SetShellVarContext current
     ; Clean Pamu-owned Roaming AppData files and subdirectories while preserving `worktrees\`.
-    Delete "$APPDATA\win.buktal.pamu\agent.sqlite3"
-    Delete "$APPDATA\win.buktal.pamu\agent.sqlite3-wal"
-    Delete "$APPDATA\win.buktal.pamu\agent.sqlite3-shm"
-    Delete "$APPDATA\win.buktal.pamu\agent.sqlite3-journal"
-    Delete "$APPDATA\win.buktal.pamu\agent.sqlite3.corrupt-*"
-    Delete "$APPDATA\win.buktal.pamu\.pamu-backup-*"
-    Delete "$APPDATA\win.buktal.pamu\*.tmp"
-    Delete "$APPDATA\win.buktal.pamu\running"
-    Delete "$APPDATA\win.buktal.pamu\settings.json"
-    Delete "$APPDATA\win.buktal.pamu\settings.json.corrupt-*"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\win.buktal.pamu\backups"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\win.buktal.pamu\attachments"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\win.buktal.pamu\cache"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\win.buktal.pamu\logs"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\win.buktal.pamu\providers"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\win.buktal.pamu\antigravity-tmp"
-    Delete "$APPDATA\win.buktal.pamu\secrets.enc"
+    Delete "$APPDATA\pamu\agent.sqlite3"
+    Delete "$APPDATA\pamu\agent.sqlite3-wal"
+    Delete "$APPDATA\pamu\agent.sqlite3-shm"
+    Delete "$APPDATA\pamu\agent.sqlite3-journal"
+    Delete "$APPDATA\pamu\agent.sqlite3.corrupt-*"
+    Delete "$APPDATA\pamu\.pamu-backup-*"
+    Delete "$APPDATA\pamu\*.tmp"
+    Delete "$APPDATA\pamu\running"
+    Delete "$APPDATA\pamu\settings.json"
+    Delete "$APPDATA\pamu\settings.json.corrupt-*"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\backups"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\attachments"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\cache"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\logs"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\providers"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\antigravity-tmp"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\EBWebView"
+    Delete "$APPDATA\pamu\secrets.enc"
     ; Remove top directory only if completely empty (keeps `worktrees\` intact if present).
-    RMDir "$APPDATA\win.buktal.pamu"
-
-    ; Clean Pamu-owned Local AppData logs, cache, and WebView2 profile while preserving `worktrees\` if present.
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$LOCALAPPDATA\win.buktal.pamu\logs"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$LOCALAPPDATA\win.buktal.pamu\cache"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$LOCALAPPDATA\win.buktal.pamu\EBWebView"
-    RMDir "$LOCALAPPDATA\win.buktal.pamu"
+    RMDir "$APPDATA\pamu"
   ${EndIf}
 !macroend

@@ -467,7 +467,7 @@ export const commands = {
 	/** Fetches a bounded contiguous history window centered on `turn_id` for cross-page search jumps. */
 	agentGetThreadHistoryAroundTurn: (threadId: string, turnId: string, options?: InvokeOptions) =>
 		typedError<ThreadHistoryPage, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_thread_history_around_turn", { threadId, turnId }, options)),
-	/** Fetches the full retained payload (up to 64 KiB / 32 KiB) of one historical reasoning or tool item on demand. */
+	/** Fetches the full retained payload (up to 64 KiB terminal tail / 2 MiB structured head) of one historical reasoning or tool item on demand. */
 	agentGetTurnItemDetail: (threadId: string, turnId: string, itemId: string, options?: InvokeOptions) =>
 		typedError<TurnItemDetail, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_turn_item_detail", { threadId, turnId, itemId }, options)),
 	/** Submits a structured `TurnInput` with client-generated idempotency key `turn_id` on `thread_id`. */
@@ -549,6 +549,7 @@ export const events = {
 	pamuProviderAuthChanged: makeEvent<ProviderAuthChangedPushEvent, ProviderAuthChangedPushEvent>("pamu://provider-auth-changed"),
 	pamuRuntimeQuotaUpdated: makeEvent<RuntimeQuotaUpdatedPushEvent, RuntimeQuotaUpdatedPushEvent>("pamu://runtime-quota-updated"),
 	pamuRuntimeThreadActivity: makeEvent<RuntimeThreadActivityPushEvent, RuntimeThreadActivityPushEvent>("pamu://runtime-thread-activity"),
+	pamuThreadsAutoArchived: makeEvent<ThreadsAutoArchivedPushEvent, ThreadsAutoArchivedPushEvent>("pamu://threads-auto-archived"),
 	pamuUpdaterState: makeEvent<UpdaterStateEvent, UpdaterStateEvent>("pamu://updater-state"),
 	pamuWorkspaceDirsChanged: makeEvent<WorkspaceDirsChangedPushEvent, WorkspaceDirsChangedPushEvent>("pamu://workspace-dirs-changed"),
 	pamuWorktreeCreationProgress: makeEvent<WorktreeCreationProgressPushEvent, WorktreeCreationProgressPushEvent>("pamu://worktree-creation-progress"),
@@ -626,7 +627,7 @@ export type AcpInstanceConfig = {
 	commandArgs: string[],
 	authMethodId: string | null,
 	distribution: AcpDistributionKind | null,
-	customModels: string[],
+	customModels: CustomModelConfig[],
 };
 
 /**  Validated `binary` distribution descriptor for the current platform (discover-and-reuse only; never downloaded). */
@@ -765,7 +766,7 @@ export type AntigravityInstanceConfig = {
 	apiKeySecretRef: string | null,
 	gcpProject: string | null,
 	gcpLocation: string | null,
-	customModels: string[],
+	customModels: CustomModelConfig[],
 };
 
 /**
@@ -912,7 +913,7 @@ export type CheckpointStatus = "capturing" | "ready" | "empty" | "non_git" | "sk
 export type ClaudeInstanceConfig = {
 	binaryPath: string | null,
 	homePath: string | null,
-	customModels: string[],
+	customModels: CustomModelConfig[],
 };
 
 /**  Read-only official-channel CLI command guidance for copying or running in Pamu's terminal. */
@@ -941,7 +942,7 @@ export type CodexInstanceConfig = {
 	binaryPath: string | null,
 	homePath: string | null,
 	shadowHomePath: string | null,
-	customModels: string[],
+	customModels: CustomModelConfig[],
 };
 
 /**
@@ -1042,6 +1043,8 @@ export type CreateProviderInstanceInput = {
 	enabled?: boolean,
 	environment?: ProviderEnvVarPatch[],
 	config: ProviderConfig,
+	hiddenModels?: string[],
+	favoriteModels?: string[],
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
@@ -1099,6 +1102,15 @@ export type CredentialsVaultResetResult = {
 	clearedSecretRefs: number,
 };
 
+/**  Structured custom model entry persisted on a provider instance. */
+export type CustomModelConfig = {
+	id: string,
+	displayName: string | null,
+	supportsVision: boolean,
+	effortLevels: string[],
+	defaultEffort: string | null,
+};
+
 /**  Reports whether the user exported a consistent database snapshot through a native save dialog. */
 export type DataExportResult = {
 	saved: boolean,
@@ -1148,6 +1160,9 @@ export type DesktopSettings = {
 	onboardingDismissed: boolean,
 	terminalShell: string | null,
 	autoCheckUpdates: boolean,
+	autoDownloadAndInstallUpdates: boolean,
+	autoArchiveEnabled: boolean,
+	autoArchiveAfterDays: number,
 	worktreesDirectory: string | null,
 	previousWorktreesDirectories: string[],
 	externalMcpServers: { [key in string]: ExternalMcpServerConfig },
@@ -1172,6 +1187,9 @@ export type DesktopSettingsPatch = {
 	onboardingDismissed?: boolean | null,
 	terminalShell?: string | null,
 	autoCheckUpdates?: boolean | null,
+	autoDownloadAndInstallUpdates?: boolean | null,
+	autoArchiveEnabled?: boolean | null,
+	autoArchiveAfterDays?: number | null,
 	worktreesDirectory?: string | null,
 	closeToTray?: boolean | null,
 	uiZoomPercent?: number | null,
@@ -1268,10 +1286,17 @@ export type ExitPromptEvent = RuntimeExitSummary;
 /**  Typed backend push event for `pamu://exit-settling`. */
 export type ExitSettlingEvent = null;
 
+/**  Origin scanner domain for a workspace extensions discovery diagnostic. */
+export type ExtensionDiagnosticDomain = "rule" | "skill" | "mcp";
+
+/**  Severity classification for a workspace extensions discovery diagnostic. */
+export type ExtensionDiagnosticSeverity = "warning" | "error";
+
 /**  Isolated discovery or parsing diagnostic attached to a workspace extensions snapshot. */
 export type ExtensionDiscoveryDiagnostic = {
+	domain: ExtensionDiagnosticDomain,
 	code: string,
-	severity: string,
+	severity: ExtensionDiagnosticSeverity,
 	path: string | null,
 	message: string,
 };
@@ -1769,6 +1794,7 @@ export type ManagedWorktreeListResult = {
 
 /**  Resolved managed worktree root directory summary surfaced in Settings -> General. */
 export type ManagedWorktreeRootsInfo = {
+	defaultBaseDirectory: string,
 	defaultDirectory: string,
 	configuredDirectory: string | null,
 	effectiveDirectory: string,
@@ -1980,7 +2006,7 @@ export type OpenCodeInstanceConfig = {
 	binaryPath: string | null,
 	serverUrl: string | null,
 	serverPasswordSecretRef: string | null,
-	customModels: string[],
+	customModels: CustomModelConfig[],
 };
 
 /**  Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`. */
@@ -2008,7 +2034,7 @@ export type PendingInteractionSummary = {
 
 /**
  *  Controls read/write boundaries and approval enforcement for turns executed on a thread.
- *  New threads default to `ReadOnly` so writes require explicit user authorization.
+ *  New threads default to `Ask` so writes require explicit user confirmation unless elevated.
  */
 export type PermissionMode = "read_only" | "ask" | "auto_edit" | "full_access";
 
@@ -2016,7 +2042,7 @@ export type PermissionMode = "read_only" | "ask" | "auto_edit" | "full_access";
 export type PiInstanceConfig = {
 	binaryPath: string | null,
 	launchArgs: string | null,
-	customModels: string[],
+	customModels: CustomModelConfig[],
 };
 
 /**  One step in a thread-level execution plan maintained across turns. */
@@ -2108,7 +2134,7 @@ export type ProjectRuleScope = "user_global" | "repo_root" | "subdirectory" | "l
  *  Semantic accent color preset IDs mapped to CSS design tokens in `apps/desktop/ui/App.css`.
  *  Never uses raw hex literals so `bun run check:design` stays strictly enforced.
  */
-export type ProviderAccentColor = "blue" | "emerald" | "amber" | "rose" | "violet" | "cyan" | "orange" | "slate";
+export type ProviderAccentColor = "blue" | "emerald" | "amber" | "rose" | "violet" | "cyan" | "orange" | "pink" | "indigo" | "slate";
 
 /**
  *  Event payload emitted on `pamu://provider-auth-changed` when external credential files change.
@@ -2261,6 +2287,8 @@ export type ProviderInstanceConfig = {
 	builtinDefault: boolean,
 	environment: ProviderEnvVarEntry[],
 	config: ProviderConfig,
+	hiddenModels: string[],
+	favoriteModels: string[],
 	lastPermissionMode: PermissionMode | null,
 	lastModelId: string | null,
 	lastReasoningEffort: string | null,
@@ -2991,6 +3019,14 @@ export type ThreadUsageSummary = {
  */
 export type ThreadWorktreeStrategy = { mode: "workspace_root" } | { mode: "new_worktree"; operationId?: string | null; startRef?: string | null; branchName?: string | null } | { mode: "existing_worktree"; worktreePath: string };
 
+/**  Non-sensitive notification emitted when background auto-archive moves idle threads into the archive. */
+export type ThreadsAutoArchivedEvent = {
+	threadIds: string[],
+};
+
+/**  Typed backend push event for `pamu://threads-auto-archived`. */
+export type ThreadsAutoArchivedPushEvent = ThreadsAutoArchivedEvent;
+
 /**  Lifecycle state of a single tool invocation within a turn. */
 export type ToolCallStatus = "running" | "completed" | "failed" | "interrupted";
 
@@ -3143,6 +3179,8 @@ export type UpdateProviderInstanceInput = {
 	enabled?: boolean | null,
 	environment?: ProviderEnvVarPatch[] | null,
 	config?: ProviderConfig | null,
+	hiddenModels?: string[] | null,
+	favoriteModels?: string[] | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
 };
@@ -3179,12 +3217,19 @@ export type UsageCostSummary = {
 	unknownCostTurns: number,
 };
 
+/**  Per-model token total observed on a single local calendar day. */
+export type UsageDailyModelTokens = {
+	modelId: string,
+	totalTokens: number,
+};
+
 /**  One local calendar day data point in the daily trend chart. */
 export type UsageDailyPoint = {
 	date: string,
 	turns: number,
 	tokens: UsageTokenBuckets,
 	cost: UsageCostSummary,
+	models: UsageDailyModelTokens[],
 };
 
 /**  Query parameters for `agent_get_usage_dashboard`. */
