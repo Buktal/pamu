@@ -1258,6 +1258,8 @@ mod write_lease {
             prompt: "edit".into(),
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
+            handoff_context: None,
             permission_mode: PermissionMode::AutoEdit,
             model_id: None,
             reasoning_effort: None,
@@ -1640,6 +1642,8 @@ mod pre_dispatch_guard {
             prompt: prompt.into(),
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
+            handoff_context: None,
             permission_mode: PermissionMode::AutoEdit,
             model_id: None,
             reasoning_effort: None,
@@ -2729,6 +2733,8 @@ mod catalog_and_probe_cache {
                     prompt: "check images".into(),
                     attachments: vec![to_meta(&staged_small), to_meta(&staged_big)],
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                     permission_mode: PermissionMode::Ask,
                     model_id: None,
                     reasoning_effort: None,
@@ -3441,6 +3447,8 @@ mod global_thread_activity_tests {
                         prompt: "follow-up".into(),
                         attachments: Vec::new(),
                         references: Vec::new(),
+                        skills: Vec::new(),
+                        handoff_context: None,
                         permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
                         model_id: None,
                         reasoning_effort: None,
@@ -3993,6 +4001,8 @@ mod runtime_lifecycle_and_guard_hardening {
                     prompt: "warm idle connection".into(),
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                     permission_mode: PermissionMode::Ask,
                     model_id: None,
                     reasoning_effort: None,
@@ -4095,6 +4105,8 @@ mod runtime_lifecycle_and_guard_hardening {
                     prompt: "hang inside connect".into(),
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                     permission_mode: PermissionMode::Ask,
                     model_id: None,
                     reasoning_effort: None,
@@ -4289,6 +4301,7 @@ mod runtime_lifecycle_and_guard_hardening {
             permission_mode: PermissionMode::Ask,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -4425,6 +4438,8 @@ mod runtime_lifecycle_and_guard_hardening {
                     reasoning_effort: None,
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                 },
             );
             assert!(matches!(acquired, LeaseAcquisition::Acquired));
@@ -4443,6 +4458,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
                     queue: None,
                     error: None,
                     items: Vec::new(),
@@ -4575,6 +4591,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     permission_mode: PermissionMode::AutoEdit,
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
                     queue: None,
                     error: None,
                     items: Vec::new(),
@@ -5120,6 +5137,7 @@ mod runtime_lifecycle_and_guard_hardening {
             permission_mode: PermissionMode::AutoEdit,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -5216,6 +5234,7 @@ mod runtime_lifecycle_and_guard_hardening {
             permission_mode: PermissionMode::Ask,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -5399,7 +5418,13 @@ mod runtime_lifecycle_and_guard_hardening {
                 &mut input,
                 Some(evicted_record),
             );
-            assert!(input.prompt.contains("carried-summary-0"));
+            assert_eq!(input.prompt, "next user question");
+            assert!(
+                input
+                    .handoff_context
+                    .as_deref()
+                    .is_some_and(|ctx| ctx.contains("carried-summary-0"))
+            );
             assert!(state.in_flight_handoffs.contains_key(&evicted_thread));
         }
 

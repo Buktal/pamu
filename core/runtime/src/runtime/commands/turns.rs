@@ -27,6 +27,7 @@ use crate::runtime::{
     work_status::ThreadSlotGuard,
 };
 
+use super::turn_skills::{normalize_and_strip_turn_skills, resolve_turn_skills_off_lock};
 use super::turn_staging::{
     SendTurnStoreSnapshot, TurnPlacement, build_standard_turn, check_snapshot_idempotency,
     commit_claimed_off_lock, load_send_turn_snapshot, rollback_claimed_off_lock,
@@ -60,6 +61,8 @@ impl AgentRuntime {
                 reasoning_effort: record.reasoning_effort,
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -291,6 +294,20 @@ impl AgentRuntime {
         Ok(pre_dispatch_guard)
     }
 
+    /// Validates that a turn carries prompt text, attachments, references, or skills.
+    fn ensure_turn_input_non_empty(input: &TurnInput) -> Result<(), RuntimeError> {
+        if input.prompt.trim().is_empty()
+            && input.attachments.is_empty()
+            && input.references.is_empty()
+            && input.skills.is_empty()
+        {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::EmptyMessage,
+            ));
+        }
+        Ok(())
+    }
+
     /// Submits one idempotent structured turn input with off-lock validation, attachment claiming,
     /// FIFO workspace write leases, and unified off-lock pre-dispatch.
     pub async fn send_turn(
@@ -299,14 +316,9 @@ impl AgentRuntime {
         turn_id: Uuid,
         mut input: TurnInput,
     ) -> Result<(), RuntimeError> {
-        if input.prompt.trim().is_empty()
-            && input.attachments.is_empty()
-            && input.references.is_empty()
-        {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::EmptyMessage,
-            ));
-        }
+        input.handoff_context = None;
+        normalize_and_strip_turn_skills(&mut input.skills);
+        Self::ensure_turn_input_non_empty(&input)?;
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
@@ -322,6 +334,7 @@ impl AgentRuntime {
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
         let binding = provider.workspace_binding(&runtime_launch.spec);
+        let is_local_binding = binding == pamu_provider_api::WorkspaceBinding::Local;
         let _removal_guard = enter_local_worktree_guard(&self.inner, &record, &runtime_launch)?;
 
         let effective_caps = {
@@ -340,6 +353,16 @@ impl AgentRuntime {
             ThreadSlotGuard::starting_send(Arc::downgrade(&self.inner), thread_id);
 
         validate_turn_execution_inputs_off_lock(binding, &record, input.references.clone()).await?;
+        resolve_turn_skills_off_lock(
+            &self.inner.store,
+            &self.inner.disabled_user_skills_provider,
+            is_local_binding,
+            &record,
+            &runtime_launch.spec.provider,
+            &mut input.skills,
+        )
+        .await?;
+        Self::ensure_turn_input_non_empty(&input)?;
         let Some((claimed_batch, fresh_snapshot)) = self
             .claim_attachments_and_recheck_snapshot(
                 thread_id,

@@ -250,6 +250,7 @@ pub struct ImportNativeSessionsResult {
 pub enum ContextHandoffStrategy {
     #[default]
     FullSummary,
+    DeltaResume,
     FreshStart,
     SameIdentityResume,
 }
@@ -259,6 +260,7 @@ impl ContextHandoffStrategy {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::FullSummary => "full_summary",
+            Self::DeltaResume => "delta_resume",
             Self::FreshStart => "fresh_start",
             Self::SameIdentityResume => "same_identity_resume",
         }
@@ -268,6 +270,7 @@ impl ContextHandoffStrategy {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "full_summary" => Some(Self::FullSummary),
+            "delta_resume" => Some(Self::DeltaResume),
             "fresh_start" => Some(Self::FreshStart),
             "same_identity_resume" => Some(Self::SameIdentityResume),
             _ => None,

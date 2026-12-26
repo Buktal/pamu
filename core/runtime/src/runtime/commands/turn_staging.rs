@@ -241,6 +241,7 @@ pub(super) fn build_standard_turn(
         permission_mode: input.permission_mode,
         attachments: input.attachments.clone(),
         references: input.references.clone(),
+        skills: input.skills.clone(),
         queue,
         error: None,
         items: Vec::new(),

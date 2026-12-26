@@ -224,3 +224,53 @@ async fn gate_command_bounds_output_at_and_above_max_bytes() {
     assert!(!over_text.is_empty());
     assert!(over_text.len() <= SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES);
 }
+
+/// Verifies `extract_skills_from_rich_prompt_json` deduplicates case-insensitively, caps to
+/// `MAX_TURN_SKILLS`, and stops cleanly beyond max recursion depth.
+#[test]
+fn extract_skills_from_rich_prompt_json_deduplicates_caps_and_guards_depth() {
+    use pamu_provider_api::MAX_TURN_SKILLS;
+    use serde_json::json;
+
+    let mut children = vec![
+        json!({
+            "type": "skill-mention",
+            "name": "deploy",
+            "path": ".claude/skills/deploy/SKILL.md",
+            "userInvocationOnly": true
+        }),
+        json!({
+            "type": "skill-mention",
+            "name": "DEPLOY",
+            "path": ".codex/skills/deploy/SKILL.md"
+        }),
+    ];
+    for idx in 1..=(MAX_TURN_SKILLS + 4) {
+        children.push(json!({
+            "type": "skill-mention",
+            "name": format!("skill-{idx:02}")
+        }));
+    }
+    let payload = json!({ "root": { "children": children } }).to_string();
+    let extracted = super::runner::extract_skills_from_rich_prompt_json(Some(&payload));
+    assert_eq!(extracted.len(), MAX_TURN_SKILLS);
+    assert_eq!(extracted[0].name, "deploy");
+    assert_eq!(
+        extracted[0].path.as_deref(),
+        Some(".claude/skills/deploy/SKILL.md")
+    );
+    assert!(extracted[0].user_invocation_only);
+
+    // Nesting deeper than 32 levels must not stack-overflow or extract buried nodes.
+    let mut node = json!({
+        "type": "skill-mention",
+        "name": "too-deep"
+    });
+    for _ in 0..40 {
+        node = json!({ "children": [node] });
+    }
+    let deep_payload = json!({ "root": node }).to_string();
+    assert!(super::runner::extract_skills_from_rich_prompt_json(Some(&deep_payload)).is_empty());
+    assert!(super::runner::extract_skills_from_rich_prompt_json(Some("{invalid-json")).is_empty());
+    assert!(super::runner::extract_skills_from_rich_prompt_json(None).is_empty());
+}

@@ -50,6 +50,22 @@ pub(crate) struct ExtensionProviderPolicy {
     pub(crate) native_config_notice_rules: Vec<NativeWorkspaceConfigNoticeRule>,
 }
 
+/// Supplies live globally disabled user-level skill names owned by the host settings store.
+pub trait DisabledUserSkillsProvider: Send + Sync {
+    /// Returns the currently disabled `user_global` skill names.
+    fn disabled_user_skills(&self) -> Vec<String>;
+}
+
+/// Default `DisabledUserSkillsProvider` treating no user skills as globally disabled.
+pub(crate) struct NoopDisabledUserSkillsProvider;
+
+impl DisabledUserSkillsProvider for NoopDisabledUserSkillsProvider {
+    /// Returns an empty list of disabled user skills.
+    fn disabled_user_skills(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
 /// Self-contained coordinator owning the extensions discovery LRU cache, `ExternalMcpResolver`,
 /// `ExternalMcpProber`, and direct `StoreHandle` access without routing through `AgentRuntime`.
 pub(crate) struct ExtensionsCoordinator {
@@ -145,7 +161,7 @@ fn collect_snapshot_mcp_servers(
 }
 
 /// Marks workspace skills disabled by persisted workspace extension overrides.
-fn apply_disabled_workspace_skills(
+pub(crate) fn apply_disabled_workspace_skills(
     skills: &mut [SkillEntry],
     overrides: &[WorkspaceExtensionOverride],
 ) {
@@ -316,6 +332,7 @@ impl ExtensionsCoordinator {
                 .as_ref()
                 .is_some_and(|r| r.worktree_path.is_some()),
             provider_instance_id: request.provider_instance_id,
+            active_provider: provider_policy.active_provider,
             provider_supports_external_mcp: provider_policy.provider_supports_external_mcp,
             rules: rules_res.rules,
             rules_truncated: rules_res.truncated,

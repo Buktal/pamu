@@ -84,6 +84,7 @@ fn build_compaction_turn(staging: &CompactionTurnStaging<'_>) -> Turn {
         permission_mode: staging.record.permission_mode,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: vec![staging.item.clone()],

@@ -223,6 +223,8 @@ fn text_turn_input(prompt: &str) -> TurnInput {
         permission_mode: PermissionMode::Ask,
         model_id: None,
         reasoning_effort: None,
+        skills: Vec::new(),
+        handoff_context: None,
     }
 }
 

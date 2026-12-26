@@ -349,6 +349,7 @@ impl Store {
         &mut self,
         thread_id: Uuid,
         native_session_id: &str,
+        continuation_identity: Option<&str>,
     ) -> Result<(), RuntimeError> {
         let trimmed = native_session_id.trim();
         if trimmed.is_empty() {
@@ -357,14 +358,14 @@ impl Store {
             ));
         }
         let tx = self.write_tx()?;
-        let row: Option<(Option<String>, String)> = tx
+        let row: Option<(Option<String>, String, String)> = tx
             .query_row(
-                "SELECT native_session_id, instance_id FROM threads WHERE id = ?",
+                "SELECT native_session_id, instance_id, provider_id FROM threads WHERE id = ?",
                 [thread_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
-        let Some((current_session, instance_id)) = row else {
+        let Some((current_session, instance_id, provider_id)) = row else {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::UnexpectedSession,
             ));
@@ -388,6 +389,31 @@ impl Store {
         tx.execute(
             "UPDATE threads SET native_session_id = ? WHERE id = ?",
             params![trimmed, thread_id],
+        )?;
+        let has_undelivered_handoff =
+            crate::storage::session_ops::has_undelivered_carried_handoff_in_tx(&tx, thread_id)?;
+        let cursor_ordinal = if has_undelivered_handoff {
+            crate::storage::session_ops::existing_cursor_ordinal_in_tx(
+                &tx,
+                thread_id,
+                &instance_id,
+            )?
+            .unwrap_or(0)
+        } else {
+            crate::storage::session_ops::max_non_compaction_ordinal_in_tx(&tx, thread_id)?
+        };
+        crate::storage::session_ops::upsert_thread_session_cursor_in_tx(
+            &tx,
+            &crate::storage::session_ops::UpsertThreadSessionCursorInput {
+                thread_id,
+                active_instance_id: &instance_id,
+                instance_id: &instance_id,
+                provider_id: &provider_id,
+                continuation_identity,
+                native_session_id: trimmed,
+                last_seen_turn_ordinal: cursor_ordinal,
+                updated_at: crate::support::now_epoch_millis(),
+            },
         )?;
         tx.commit()?;
         Ok(())
@@ -463,6 +489,10 @@ impl Store {
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ));
         }
+        tx.execute(
+            "DELETE FROM thread_session_cursors WHERE thread_id = ?",
+            [thread_id],
+        )?;
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
         self.thread(thread_id)

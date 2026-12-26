@@ -36,6 +36,7 @@ const MAX_IMPORTED_TOOL_SUMMARY_BYTES: usize = 512;
 /// Input payload for atomically persisting one imported external native session as a Pamu thread.
 pub(crate) struct PersistImportedThreadInput {
     pub thread: Thread,
+    pub continuation_identity: Option<String>,
     pub canonical_workspace: Option<CanonicalWorkspace>,
     pub imported_turns: Vec<ImportedTurnRecord>,
     pub adapter_truncated: bool,
@@ -273,10 +274,10 @@ fn insert_imported_turns_in_tx(
         tx.prepare_cached(
             "INSERT INTO turns (
                  id, thread_id, ordinal, kind, provider_id, instance_id,
-                 permission_mode, prompt, attachments_json, references_json,
+                 permission_mode, prompt, attachments_json, references_json, skills_json,
                  status, failure_json, started_at, completed_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?, NULL, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '[]', ?, NULL, ?, ?)",
         )?
         .execute(params![
             turn_id,
@@ -378,6 +379,20 @@ impl Store {
         )?;
 
         insert_imported_turns_in_tx(&tx, thread, &kept_turns, now_ms)?;
+        let max_ord = super::max_non_compaction_ordinal_in_tx(&tx, thread.id)?;
+        super::upsert_thread_session_cursor_in_tx(
+            &tx,
+            &super::UpsertThreadSessionCursorInput {
+                thread_id: thread.id,
+                active_instance_id: &thread.instance_id,
+                instance_id: &thread.instance_id,
+                provider_id: &thread.provider.provider,
+                continuation_identity: input.continuation_identity.as_deref(),
+                native_session_id,
+                last_seen_turn_ordinal: max_ord,
+                updated_at: now_ms,
+            },
+        )?;
         upsert_title_index(&tx, thread.id, normalized_title.as_deref())?;
         let hydrated = tx.query_row(
             &format!("{THREAD_SELECT} WHERE t.id = ?"),

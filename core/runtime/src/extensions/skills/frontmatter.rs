@@ -11,6 +11,8 @@ const MAX_SKILL_FRONTMATTER_DEPTH: usize = 8;
 pub(crate) struct ParsedSkillMeta {
     pub(crate) name: String,
     pub(crate) description: String,
+    pub(crate) user_invocable: bool,
+    pub(crate) user_invocation_only: bool,
 }
 
 /// Parses optional YAML-like Frontmatter (`--- ... ---`) from `SKILL.md`, rejecting malformed blocks
@@ -35,6 +37,8 @@ pub(crate) fn parse_skill_frontmatter(
         return Ok(ParsedSkillMeta {
             name: fallback_name.to_string(),
             description: fallback_desc,
+            user_invocable: true,
+            user_invocation_only: false,
         });
     }
 
@@ -52,20 +56,23 @@ pub(crate) fn parse_skill_frontmatter(
     }
 
     let frontmatter_src = fm_lines.join("\n");
-    let (name, description) = parse_safe_frontmatter_yaml(&frontmatter_src)?;
+    let parsed = parse_safe_frontmatter_yaml(&frontmatter_src)?;
 
-    let resolved_name = name.unwrap_or_else(|| fallback_name.to_string());
+    let resolved_name = parsed.name.unwrap_or_else(|| fallback_name.to_string());
     if resolved_name.trim().is_empty() {
         return Err("SKILL.md Frontmatter resolved an empty skill name".into());
     }
     Ok(ParsedSkillMeta {
         name: resolved_name,
-        description,
+        description: parsed.description,
+        user_invocable: parsed.user_invocable,
+        user_invocation_only: parsed.user_invocation_only,
     })
 }
 
-/// Streaming `yaml_rust2` event receiver extracting top-level `name` and `description` scalars
-/// while rejecting YAML aliases (`*anchor`) and unbounded nesting to prevent YAML Alias Bomb OOM.
+/// Streaming `yaml_rust2` event receiver extracting top-level `name`, `description`,
+/// `user-invocable`, and `disable-model-invocation` scalars while rejecting YAML aliases
+/// (`*anchor`) and unbounded nesting to prevent YAML Alias Bomb OOM.
 struct SkillFrontmatterReceiver {
     events: usize,
     depth: usize,
@@ -75,6 +82,8 @@ struct SkillFrontmatterReceiver {
     current_key: Option<String>,
     name: Option<String>,
     description: String,
+    user_invocable: bool,
+    user_invocation_only: bool,
     error: Option<String>,
 }
 
@@ -90,13 +99,57 @@ impl SkillFrontmatterReceiver {
             current_key: None,
             name: None,
             description: String::new(),
+            user_invocable: true,
+            user_invocation_only: false,
             error: None,
         }
     }
 }
 
+impl SkillFrontmatterReceiver {
+    /// Handles a YAML scalar event at root depth or top-level mapping key/value depth.
+    fn on_scalar(&mut self, value: String, style: yaml_rust2::scanner::TScalarStyle) {
+        if self.depth == 0 {
+            // Empty/null frontmatter document is allowed; non-null scalar root is rejected.
+            let is_null = matches!(style, yaml_rust2::scanner::TScalarStyle::Plain)
+                && (value.is_empty() || value == "~" || value.eq_ignore_ascii_case("null"));
+            if !is_null {
+                self.error = Some("SKILL.md Frontmatter must be a YAML mapping".into());
+            }
+            return;
+        }
+        if self.depth != 1 || !self.root_is_mapping {
+            return;
+        }
+        if self.expecting_key {
+            self.current_key = Some(value);
+            self.expecting_key = false;
+            return;
+        }
+        if let Some(key) = self.current_key.take() {
+            let trimmed = value.trim();
+            match key.as_str() {
+                "name" if !trimmed.is_empty() => self.name = Some(trimmed.to_string()),
+                "description" => self.description = trimmed.to_string(),
+                "user-invocable" | "user_invocable" => {
+                    if let Some(parsed) = parse_bool_scalar(trimmed) {
+                        self.user_invocable = parsed;
+                    }
+                }
+                "disable-model-invocation" | "disable_model_invocation" => {
+                    if let Some(parsed) = parse_bool_scalar(trimmed) {
+                        self.user_invocation_only = parsed;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.expecting_key = true;
+    }
+}
+
 impl yaml_rust2::parser::EventReceiver for SkillFrontmatterReceiver {
-    /// Validates and extracts `name` and `description` from streamed YAML frontmatter events.
+    /// Validates and extracts `name`, `description`, and invocation flags from YAML frontmatter.
     fn on_event(&mut self, ev: yaml_rust2::parser::Event) {
         use yaml_rust2::parser::Event;
         if self.error.is_some() {
@@ -133,7 +186,7 @@ impl yaml_rust2::parser::EventReceiver for SkillFrontmatterReceiver {
                     self.error = Some("SKILL.md Frontmatter exceeds maximum nesting depth".into());
                 }
             }
-            Event::MappingEnd => {
+            Event::MappingEnd | Event::SequenceEnd => {
                 self.depth = self.depth.saturating_sub(1);
                 if self.depth == 1 {
                     self.expecting_key = true;
@@ -154,48 +207,32 @@ impl yaml_rust2::parser::EventReceiver for SkillFrontmatterReceiver {
                     self.error = Some("SKILL.md Frontmatter exceeds maximum nesting depth".into());
                 }
             }
-            Event::SequenceEnd => {
-                self.depth = self.depth.saturating_sub(1);
-                if self.depth == 1 {
-                    self.expecting_key = true;
-                    self.current_key = None;
-                }
-            }
-            Event::Scalar(value, style, _, _) => {
-                if self.depth == 0 {
-                    // Empty/null frontmatter document is allowed; non-null scalar root is rejected.
-                    let is_null = matches!(style, yaml_rust2::scanner::TScalarStyle::Plain)
-                        && (value.is_empty() || value == "~" || value.eq_ignore_ascii_case("null"));
-                    if !is_null {
-                        self.error = Some("SKILL.md Frontmatter must be a YAML mapping".into());
-                    }
-                    return;
-                }
-                if self.depth == 1 && self.root_is_mapping {
-                    if self.expecting_key {
-                        self.current_key = Some(value);
-                        self.expecting_key = false;
-                    } else {
-                        if let Some(key) = self.current_key.take() {
-                            if key == "name" {
-                                let trimmed = value.trim();
-                                if !trimmed.is_empty() {
-                                    self.name = Some(trimmed.to_string());
-                                }
-                            } else if key == "description" {
-                                self.description = value.trim().to_string();
-                            }
-                        }
-                        self.expecting_key = true;
-                    }
-                }
-            }
+            Event::Scalar(value, style, _, _) => self.on_scalar(value, style),
         }
     }
 }
 
+/// Parses a case-insensitive boolean scalar (`true` / `false`), ignoring non-boolean values.
+fn parse_bool_scalar(raw: &str) -> Option<bool> {
+    if raw.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if raw.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Raw fields extracted from a single `SKILL.md` YAML frontmatter block.
+struct ParsedSkillFrontmatter {
+    name: Option<String>,
+    description: String,
+    user_invocable: bool,
+    user_invocation_only: bool,
+}
+
 /// Parses YAML frontmatter via `yaml_rust2::parser::Parser` without alias expansion (OOM-safe).
-fn parse_safe_frontmatter_yaml(src: &str) -> Result<(Option<String>, String), String> {
+fn parse_safe_frontmatter_yaml(src: &str) -> Result<ParsedSkillFrontmatter, String> {
     let mut parser = yaml_rust2::parser::Parser::new_from_str(src);
     let mut receiver = SkillFrontmatterReceiver::new();
     parser
@@ -204,5 +241,10 @@ fn parse_safe_frontmatter_yaml(src: &str) -> Result<(Option<String>, String), St
     if let Some(err) = receiver.error {
         return Err(err);
     }
-    Ok((receiver.name, receiver.description))
+    Ok(ParsedSkillFrontmatter {
+        name: receiver.name,
+        description: receiver.description,
+        user_invocable: receiver.user_invocable,
+        user_invocation_only: receiver.user_invocation_only,
+    })
 }

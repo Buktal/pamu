@@ -619,6 +619,7 @@ async fn run_phases(
         }
     };
     let turn_id = Uuid::new_v4();
+    let skills = extract_skills_from_rich_prompt_json(task.rich_prompt_json.as_deref());
     let send_result = ctx
         .runtime
         .send_turn(
@@ -631,6 +632,8 @@ async fn run_phases(
                 reasoning_effort: task.reasoning_effort.clone(),
                 attachments: Vec::new(),
                 references,
+                skills,
+                handoff_context: None,
             },
         )
         .await;
@@ -648,4 +651,77 @@ async fn run_phases(
     let outcome = await_turn_outcome(ctx, thread.id, turn_id, subscription.events).await;
     maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, Some(thread.id)).await;
     outcome
+}
+
+/// Maximum JSON recursion depth when scanning scheduled-task Lexical drafts for skill pills.
+const MAX_RICH_PROMPT_SCAN_DEPTH: usize = 32;
+
+/// Extracts deduplicated `SkillReference` items from a scheduled task's serialized Lexical JSON.
+pub(crate) fn extract_skills_from_rich_prompt_json(
+    rich_prompt_json: Option<&str>,
+) -> Vec<pamu_provider_api::SkillReference> {
+    let Some(raw) = rich_prompt_json.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    collect_skill_mentions_bounded(&root, 0, &mut seen, &mut out);
+    out
+}
+
+/// Recursively collects `skill-mention` nodes from Lexical JSON within bounded depth and turn cap.
+fn collect_skill_mentions_bounded(
+    value: &serde_json::Value,
+    depth: usize,
+    seen: &mut std::collections::HashSet<String>,
+    out: &mut Vec<pamu_provider_api::SkillReference>,
+) {
+    if depth > MAX_RICH_PROMPT_SCAN_DEPTH || out.len() >= pamu_provider_api::MAX_TURN_SKILLS {
+        return;
+    }
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("type").and_then(serde_json::Value::as_str) == Some("skill-mention")
+                && let Some(raw_name) = map.get("name").and_then(serde_json::Value::as_str)
+            {
+                let name = raw_name.trim().trim_start_matches('$');
+                if !name.is_empty() && seen.insert(name.to_ascii_lowercase()) {
+                    let path = map
+                        .get("path")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_string);
+                    let user_invocation_only = map
+                        .get("userInvocationOnly")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or(false);
+                    out.push(pamu_provider_api::SkillReference {
+                        name: name.to_string(),
+                        path,
+                        resolved_path: None,
+                        user_invocation_only,
+                    });
+                }
+            }
+            if let Some(children) = map.get("children") {
+                collect_skill_mentions_bounded(children, depth + 1, seen, out);
+            }
+            if let Some(nested_root) = map.get("root") {
+                collect_skill_mentions_bounded(nested_root, depth + 1, seen, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_skill_mentions_bounded(item, depth + 1, seen, out);
+                if out.len() >= pamu_provider_api::MAX_TURN_SKILLS {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
 }

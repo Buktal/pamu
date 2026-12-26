@@ -2359,6 +2359,7 @@ mod service_tests {
                 permission_mode: PermissionMode::AutoEdit,
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
                 queue: None,
                 error: None,
                 items: Vec::new(),

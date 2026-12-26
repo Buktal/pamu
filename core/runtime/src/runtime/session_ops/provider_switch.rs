@@ -1,6 +1,7 @@
-//! Same-thread provider switching and deterministic one-way inline context handoff:
-//! 3-state strategy preview (`same_identity_resume`, `fresh_start`, `full_summary`), atomic commit
-//! tearing down the old connection, and one-shot inline prompt prepend on the next turn.
+//! Same-thread provider switching and deterministic structural context handoff:
+//! 4-state strategy preview (`same_identity_resume`, `delta_resume`, `fresh_start`, `full_summary`),
+//! bounded parked session cursors, atomic commit tearing down the old connection, and one-shot
+//! `TurnInput.handoff_context` delivery on the next substantive turn.
 
 use std::sync::Arc;
 
@@ -26,7 +27,10 @@ use crate::{
     support::now_epoch_millis,
 };
 
-use super::handoff::{BuiltHandoffPayload, build_deterministic_handoff, prepend_handoff_to_prompt};
+use super::handoff::{
+    BuiltHandoffPayload, SwitchStrategySelection, SwitchStrategyTarget,
+    build_deterministic_handoff, select_switch_strategy,
+};
 
 /// Pending cross-provider handoff staged by `commit_provider_switch` and consumed once by the
 /// thread's next normal turn dispatch (never consumed by context compaction turns).
@@ -67,7 +71,33 @@ struct SwitchPlan {
     record: Thread,
     strategy: ContextHandoffStrategy,
     same_continuation_identity: bool,
+    source_continuation_identity: Option<String>,
+    target_continuation_identity: Option<String>,
+    resumed_target_native_session_id: Option<String>,
+    resumed_target_cursor_ordinal: u32,
     payload: BuiltHandoffPayload,
+}
+
+/// Returns whether a turn is a pure leading `/command [args]` control input that defers handoff delivery.
+fn is_pure_leading_slash_command(input: &TurnInput) -> bool {
+    if !input.attachments.is_empty() || !input.skills.is_empty() {
+        return false;
+    }
+    let trimmed = input.prompt.trim();
+    if !trimmed.starts_with('/') || trimmed.starts_with("//") || trimmed.contains('\n') {
+        return false;
+    }
+    let token = trimmed
+        .trim_start_matches('/')
+        .split_whitespace()
+        .next()
+        .unwrap_or("");
+    let mut chars = token.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphabetic()
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':'))
 }
 
 /// Resolves and validates an enabled target provider instance and its backing adapter.
@@ -127,7 +157,7 @@ impl State {
     }
 }
 
-/// Validates thread mutability/idleness and computes the deterministic 3-state switch plan off-lock.
+/// Validates thread mutability/idleness and computes the deterministic 4-state switch plan off-lock.
 async fn compute_switch_plan(
     runtime: &AgentRuntime,
     thread_id: Uuid,
@@ -154,22 +184,42 @@ async fn compute_switch_plan(
         return Err(RuntimeError::Core(RuntimeCoreError::ArchivedThreadReadOnly));
     }
 
-    let source_identity = resolve_source_continuation_identity(runtime, &record);
+    let target_caps = target_adapter.description().capabilities;
+    let cursors = runtime
+        .inner
+        .store
+        .read(move |store| store.list_thread_session_cursors(thread_id))
+        .await?;
+    let active_cursor_identity = record.native_session_id.as_deref().and_then(|session| {
+        cursors
+            .iter()
+            .find(|c| c.instance_id == record.instance_id && c.native_session_id == session)
+            .map(|c| c.continuation_identity.clone())
+    });
+    let source_identity = match active_cursor_identity {
+        Some(bound_identity) => bound_identity,
+        None => resolve_source_continuation_identity(runtime, &record),
+    };
     let target_identity = target_adapter.continuation_identity(&target_resolved.runtime_launch);
-    let same_continuation_identity = record.provider.provider
-        == target_resolved.runtime_launch.spec.provider
-        && source_identity.is_some()
-        && source_identity == target_identity
-        && record.native_session_id.is_some();
-
-    let (strategy, should_carry) =
-        if target_resolved.instance_id == record.instance_id || same_continuation_identity {
-            (ContextHandoffStrategy::SameIdentityResume, false)
-        } else if carry_context {
-            (ContextHandoffStrategy::FullSummary, true)
-        } else {
-            (ContextHandoffStrategy::FreshStart, false)
-        };
+    let SwitchStrategySelection {
+        strategy,
+        can_same_identity_resume,
+        should_carry,
+        min_ordinal_exclusive,
+        resumed_target_native_session_id,
+        resumed_target_cursor_ordinal,
+    } = select_switch_strategy(
+        &record,
+        &cursors,
+        SwitchStrategyTarget {
+            instance_id: &target_resolved.instance_id,
+            provider_id: target_resolved.runtime_launch.spec.provider.as_str(),
+            resume_supported: target_caps.resume,
+            continuation_identity: target_identity.as_deref(),
+        },
+        source_identity.as_deref(),
+        carry_context,
+    );
 
     let payload = if should_carry {
         let export = runtime
@@ -186,7 +236,7 @@ async fn compute_switch_plan(
             .expect("lock poisoned")
             .lookup_model_context_window(&catalog_key, target_model_id)
             .and_then(|window| u32::try_from(window).ok());
-        build_deterministic_handoff(&export.turns, 0, target_context_window)
+        build_deterministic_handoff(&export.turns, min_ordinal_exclusive, target_context_window)
     } else {
         BuiltHandoffPayload {
             carried_turn_count: 0,
@@ -198,7 +248,11 @@ async fn compute_switch_plan(
     Ok(SwitchPlan {
         record,
         strategy,
-        same_continuation_identity,
+        same_continuation_identity: can_same_identity_resume,
+        source_continuation_identity: source_identity,
+        target_continuation_identity: target_identity,
+        resumed_target_native_session_id,
+        resumed_target_cursor_ordinal,
         payload,
     })
 }
@@ -208,13 +262,6 @@ fn normalize_optional_field(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|v| !v.is_empty())
         .map(str::to_string)
-}
-
-/// Resolves the initial `(status, completed_at)` for a committed context handoff audit row.
-/// Every committed switch stages an identical pending handoff in SQLite and memory until the
-/// thread's next normal turn emits `TurnItem::Handoff` and binds or starts on the target provider.
-fn initial_handoff_status(_plan: &SwitchPlan, _now_ms: i64) -> (ContextHandoffStatus, Option<i64>) {
-    (ContextHandoffStatus::Pending, None)
 }
 
 /// Bundled parameters for persisting a provider switch + handoff row off-lock.
@@ -242,7 +289,7 @@ async fn persist_provider_switch_tx(
         target_effort,
         now_ms,
     } = args;
-    let (handoff_status, handoff_completed_at) = initial_handoff_status(plan, now_ms);
+    let (handoff_status, handoff_completed_at) = (ContextHandoffStatus::Pending, None);
     let target_instance_id = target_resolved.instance_id.clone();
     let target_display_name = target_resolved.display_name.clone();
     let target_accent_color = target_resolved.accent_color;
@@ -251,6 +298,10 @@ async fn persist_provider_switch_tx(
     let from_provider_id = plan.record.provider.provider.clone();
     let from_model_id = plan.record.model_id.clone();
     let source_native_session_id = plan.record.native_session_id.clone();
+    let source_continuation_identity = plan.source_continuation_identity.clone();
+    let target_continuation_identity = plan.target_continuation_identity.clone();
+    let resumed_target_native_session_id = plan.resumed_target_native_session_id.clone();
+    let resumed_target_cursor_ordinal = plan.resumed_target_cursor_ordinal;
     let strategy = plan.strategy;
     let carried_turn_count = plan.payload.carried_turn_count;
     let omitted_turn_count = plan.payload.omitted_turn_count;
@@ -260,14 +311,20 @@ async fn persist_provider_switch_tx(
         .write(move |store| {
             let switch_input = ApplyProviderSwitchInput {
                 thread_id,
+                source_instance_id: &from_instance_id,
+                source_provider_id: &from_provider_id,
+                source_continuation_identity: source_continuation_identity.as_deref(),
+                source_native_session_id: source_native_session_id.as_deref(),
                 target_instance_id: &target_instance_id,
                 target_display_name: &target_display_name,
                 target_accent_color,
                 target_settings: &target_settings,
+                target_continuation_identity: target_continuation_identity.as_deref(),
                 target_model_id: target_model_id.as_deref(),
                 target_reasoning_effort: target_effort.as_deref(),
                 strategy,
-                source_native_session_id: source_native_session_id.as_deref(),
+                resumed_target_native_session_id: resumed_target_native_session_id.as_deref(),
+                resumed_target_cursor_ordinal,
                 seq: 0,
             };
             let handoff_input = NewContextHandoffInput {
@@ -567,11 +624,17 @@ impl State {
         let Some(pending) = pending else {
             return;
         };
+        if pending.carried_turn_count > 0 && is_pure_leading_slash_command(input) {
+            self.pending_handoffs.put(thread_id, pending);
+            return;
+        }
         self.upsert_and_persist_handoff_item(thread_id, Some(turn_id), &pending);
-        if pending.strategy == ContextHandoffStrategy::FullSummary
-            && !pending.carried_text.is_empty()
+        if matches!(
+            pending.strategy,
+            ContextHandoffStrategy::FullSummary | ContextHandoffStrategy::DeltaResume
+        ) && !pending.carried_text.is_empty()
         {
-            input.prompt = prepend_handoff_to_prompt(&pending.carried_text, &input.prompt);
+            input.handoff_context = Some(pending.carried_text.clone());
         }
         self.in_flight_handoffs
             .insert(thread_id, (turn_id, pending));
@@ -596,17 +659,14 @@ impl State {
         }
     }
 
-    /// Marks an in-flight handoff `Delivered` once the provider binds a session or starts the turn.
-    pub(in crate::runtime) fn confirm_in_flight_handoff_delivered(
+    /// Marks `handoff_id` delivered in SQLite and advances the active session cursor watermark.
+    fn enqueue_cursor_watermark_advance(
         &mut self,
         thread_id: Uuid,
         turn_id: Uuid,
+        handoff_id: Uuid,
     ) {
-        let Some(pending) = self.take_matching_in_flight_handoff(thread_id, turn_id) else {
-            return;
-        };
         let now_ms = now_epoch_millis();
-        let handoff_id = pending.handoff_id;
         self.confirmed_handoff_ids.put(handoff_id, ());
         self.enqueue_store_write(move |store| {
             if let Err(err) = store.update_context_handoff_status(
@@ -623,8 +683,30 @@ impl State {
                     err.summary()
                 );
             }
+            if let Err(err) =
+                store.advance_thread_session_cursor_ordinal(thread_id, turn_id, now_ms)
+            {
+                log::warn!(
+                    target: "pamu::runtime",
+                    "Failed to advance session cursor for handoff {}: {}",
+                    handoff_id,
+                    err.summary()
+                );
+            }
             Ok(())
         });
+    }
+
+    /// Marks an in-flight handoff `Delivered` once the provider binds a session or starts the turn.
+    pub(in crate::runtime) fn confirm_in_flight_handoff_delivered(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) {
+        let Some(pending) = self.take_matching_in_flight_handoff(thread_id, turn_id) else {
+            return;
+        };
+        self.enqueue_cursor_watermark_advance(thread_id, turn_id, pending.handoff_id);
     }
 
     /// Settles an unconfirmed handoff on turn completion or re-stages it for retry if pre-start failed.
@@ -638,26 +720,7 @@ impl State {
             return;
         };
         if status == TurnStatus::Completed {
-            let now_ms = now_epoch_millis();
-            let handoff_id = pending.handoff_id;
-            self.confirmed_handoff_ids.put(handoff_id, ());
-            self.enqueue_store_write(move |store| {
-                if let Err(err) = store.update_context_handoff_status(
-                    thread_id,
-                    handoff_id,
-                    ContextHandoffStatus::Delivered,
-                    Some(turn_id),
-                    Some(now_ms),
-                ) {
-                    log::warn!(
-                        target: "pamu::runtime",
-                        "Failed to persist completed handoff {}: {}",
-                        handoff_id,
-                        err.summary()
-                    );
-                }
-                Ok(())
-            });
+            self.enqueue_cursor_watermark_advance(thread_id, turn_id, pending.handoff_id);
         } else if !self.pending_handoffs.contains(&thread_id) {
             self.pending_handoffs.put(thread_id, pending);
         }

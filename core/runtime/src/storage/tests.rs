@@ -216,10 +216,10 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
     }
 }
 
-/// Verifies fresh 1.0 databases initialize all 17 baseline tables (`STRICT` / `WITHOUT ROWID`),
+/// Verifies fresh 1.0 databases initialize all 18 baseline tables (`STRICT` / `WITHOUT ROWID`),
 /// configure WAL/busy_timeout/synchronous/foreign_keys/trusted_schema PRAGMAs, and set `user_version = 1`.
 #[test]
-fn baseline_v1_initializes_17_tables_strict_without_rowid_and_pragmas() {
+fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
     let (store, reconciled) = Store::open(&path).unwrap();
@@ -296,6 +296,7 @@ fn baseline_v1_initializes_17_tables_strict_without_rowid_and_pragmas() {
         "thread_pull_requests",
         "thread_search_docs",
         "thread_search_fts",
+        "thread_session_cursors",
         "threads",
         "turn_checkpoints",
         "turn_items",
@@ -440,6 +441,7 @@ fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -539,6 +541,7 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -788,7 +791,9 @@ fn relocates_and_merges_workspaces_without_losing_threads() {
     store
         .insert_thread_with_workspace(Some(&old_canonical), &mut thread_a, 100)
         .unwrap();
-    store.bind_session(thread_a.id, "native-session-a").unwrap();
+    store
+        .bind_session(thread_a.id, "native-session-a", None)
+        .unwrap();
     let ws_a_id = thread_a.workspace_id.unwrap();
 
     let moved_canonical = canonicalize_local_workspace(&moved_dir).unwrap();
@@ -944,6 +949,7 @@ fn reconciles_unfinished_turns_and_preserves_interrupted_reason_on_startup() {
                 permission_mode: PermissionMode::ReadOnly,
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
                 queue: None,
                 error: None,
                 items: Vec::new(),
@@ -1528,6 +1534,7 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
                 permission_mode: PermissionMode::AutoEdit,
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
                 queue: None,
                 error: None,
                 items: Vec::new(),
@@ -1852,14 +1859,18 @@ fn threads_enforce_single_native_session_uniqueness_and_reclaim_on_delete() {
         .insert_thread_with_workspace(Some(&ws), &mut thread_b, 101)
         .unwrap();
 
-    store.bind_session(thread_a.id, "sess-shared").unwrap();
+    store
+        .bind_session(thread_a.id, "sess-shared", None)
+        .unwrap();
     let owner = store
         .find_native_session_owner("claude", "sess-shared")
         .unwrap()
         .expect("active thread owner");
     assert_eq!(owner.thread_id, thread_a.id);
 
-    let conflict = store.bind_session(thread_b.id, "sess-shared").unwrap_err();
+    let conflict = store
+        .bind_session(thread_b.id, "sess-shared", None)
+        .unwrap_err();
     assert!(matches!(
         conflict,
         RuntimeError::SessionOps(SessionOpsError::NativeSessionAlreadyBound { thread_id })
@@ -1874,7 +1885,9 @@ fn threads_enforce_single_native_session_uniqueness_and_reclaim_on_delete() {
         None
     );
 
-    store.bind_session(thread_b.id, "sess-shared").unwrap();
+    store
+        .bind_session(thread_b.id, "sess-shared", None)
+        .unwrap();
     assert_eq!(
         store
             .thread(thread_b.id)
@@ -1949,6 +1962,7 @@ fn context_handoffs_persist_verbatim_text_and_status() {
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -2031,6 +2045,7 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
             permission_mode: PermissionMode::ReadOnly,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -2193,6 +2208,7 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -2490,6 +2506,7 @@ fn snapshot_page_skips_stale_live_turn_when_db_advanced_or_terminal() {
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -2597,6 +2614,7 @@ fn search_assistant_bodies_isolated_by_thread_id() {
             permission_mode: PermissionMode::ReadOnly,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -2704,7 +2722,7 @@ fn enforces_storage_index_plan_and_input_boundaries() {
     );
 
     // Blank native_session_id must be rejected on bind.
-    assert!(store.bind_session(thread.id, "   ").is_err());
+    assert!(store.bind_session(thread.id, "   ", None).is_err());
 
     // Some(whitespace) extension_key must fail instead of widening to wildcard revocation.
     assert!(
@@ -2812,6 +2830,7 @@ fn persist_turn_checkpoint_skips_fts5_rewrite_without_assistant_text_delta() {
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -3030,6 +3049,7 @@ fn short_scan_batches_256_rows_and_exits_early_without_reading_older_turn_items(
                 permission_mode: PermissionMode::ReadOnly,
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
                 queue: None,
                 error: None,
                 items: Vec::new(),
@@ -3537,6 +3557,7 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -3711,6 +3732,7 @@ fn query_plans_use_partial_indexes_and_deletes_cascade_fts_via_trigger() {
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: Vec::new(),
@@ -3875,4 +3897,52 @@ fn derive_auto_title_handles_quote_only_and_prefixed_prompts() {
         ),
         "<button> #submit"
     );
+}
+
+/// Verifies `update_thread_worktree` updates execution root and branch metadata without wiping
+/// parked `thread_session_cursors` rows owned by the thread.
+#[test]
+fn update_thread_worktree_preserves_parked_session_cursors() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws_dir = dir.path().join("ws");
+    let wt_dir = dir.path().join("wt");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    std::fs::create_dir_all(&wt_dir).unwrap();
+
+    let (mut store, _) = Store::open(&dir.path().join("worktree-cursors.sqlite3")).unwrap();
+    let ws = canonicalize_local_workspace(&ws_dir).unwrap();
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    thread.instance_id = "claude-a".into();
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+    store
+        .bind_session(thread.id, "claude-session-1", Some("claude:claude-a"))
+        .unwrap();
+
+    store
+        .connection
+        .execute(
+            "INSERT INTO thread_session_cursors (
+                 thread_id, instance_id, provider_id, continuation_identity,
+                 native_session_id, last_seen_turn_ordinal, updated_at
+             ) VALUES (?1, 'codex-b', 'codex', 'codex:codex-b', 'codex-session-2', 3, 200)",
+            [thread.id],
+        )
+        .unwrap();
+
+    let updated = store
+        .update_thread_worktree(thread.id, &wt_dir, Some(&wt_dir), Some("feat/rebound"), 2)
+        .unwrap();
+    assert_eq!(updated.worktree_branch.as_deref(), Some("feat/rebound"));
+
+    let cursor_count: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_session_cursors WHERE thread_id = ?1",
+            [thread.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(cursor_count, 2);
 }

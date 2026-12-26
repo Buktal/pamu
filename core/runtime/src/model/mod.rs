@@ -24,8 +24,8 @@ use std::path::PathBuf;
 use pamu_provider_api::{
     CompactionTrigger, ContextUsage, ExecutionPlan, FailureDetail, InteractionRequest,
     PermissionMode, PlanStep, ProviderAccentColor, ProviderCapabilities, ProviderLaunchSpec,
-    ProviderNotice, SubagentStatus, ToolCallStatus, ToolKind, TurnAttachmentMeta, TurnStatus,
-    WorkspaceReference,
+    ProviderNotice, SkillReference, SubagentStatus, ToolCallStatus, ToolKind, TurnAttachmentMeta,
+    TurnStatus, WorkspaceReference,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -565,6 +565,8 @@ pub struct Turn {
     pub permission_mode: PermissionMode,
     pub attachments: Vec<TurnAttachmentMeta>,
     pub references: Vec<WorkspaceReference>,
+    #[serde(default)]
+    pub skills: Vec<SkillReference>,
     pub queue: Option<TurnQueueSummary>,
     pub error: Option<String>,
     pub items: Vec<TurnItem>,

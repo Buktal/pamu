@@ -1084,7 +1084,7 @@ export type CompactionTrigger = "manual" | "slash_command" | "auto";
 export type ContextHandoffStatus = "pending" | "delivered" | "failed";
 
 /**  Strategy chosen when switching a thread to another provider instance. */
-export type ContextHandoffStrategy = "full_summary" | "fresh_start" | "same_identity_resume";
+export type ContextHandoffStrategy = "full_summary" | "delta_resume" | "fresh_start" | "same_identity_resume";
 
 /**  Reported context window consumption for a native provider session. */
 export type ContextUsage = {
@@ -2871,7 +2871,17 @@ export type SkillEntry = {
 	shadowedByWorkspace: boolean,
 	shadowsUserGlobal: boolean,
 	disabledInWorkspace: boolean,
+	userInvocable: boolean,
+	userInvocationOnly: boolean,
 	recognizedBy: string[],
+};
+
+/**  Structured reference to a skill explicitly invoked by the user on a turn. */
+export type SkillReference = {
+	name: string,
+	path: string | null,
+	resolvedPath?: string | null,
+	userInvocationOnly: boolean,
 };
 
 /**  Scope origin of a discovered skill entry. */
@@ -3300,6 +3310,7 @@ export type Turn = {
 	permissionMode: PermissionMode,
 	attachments: TurnAttachmentMeta[],
 	references: WorkspaceReference[],
+	skills: SkillReference[],
 	queue: TurnQueueSummary | null,
 	error: string | null,
 	items: TurnItem[],
@@ -3346,12 +3357,15 @@ export type TurnCheckpointSummary = {
 
 /**
  *  Unified per-turn execution input carrying prompt text, attachments, workspace references,
- *  effective permission mode, and optional model/reasoning overrides.
+ *  structured skill invocations, optional runtime-staged handoff context, effective permission mode,
+ *  and optional model/reasoning overrides.
  */
 export type TurnInput = {
 	prompt: string,
 	attachments: TurnAttachmentMeta[],
 	references: WorkspaceReference[],
+	skills: SkillReference[],
+	handoffContext?: string | null,
 	permissionMode: PermissionMode,
 	modelId: string | null,
 	reasoningEffort: string | null,
@@ -3702,6 +3716,7 @@ export type WorkspaceExtensionsSnapshot = {
 	executionRoot: string | null,
 	isManagedWorktree: boolean,
 	providerInstanceId: string | null,
+	activeProvider: string | null,
 	providerSupportsExternalMcp: boolean,
 	rules: ProjectRuleEntry[],
 	rulesTruncated: boolean,

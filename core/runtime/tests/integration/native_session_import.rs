@@ -454,7 +454,52 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         .unwrap();
     }
 
-    // Without an active binding pointing at `('mock-a', 'ext-dedup-1')`, listing & re-import treat it as fresh.
+    // While `'mock-a'` retains a parked cursor in `thread_session_cursors`, listing & non-copy
+    // re-import still deduplicate back to `imported_thread.id`.
+    let parked_listed = runtime
+        .list_native_sessions(ListNativeSessionsRequest {
+            instance_id: "mock-a".into(),
+            workspace_path: Some(workspace.clone()),
+            cursor: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(parked_listed.sessions.len(), 1);
+    assert_eq!(
+        parked_listed.sessions[0].existing_thread_id,
+        Some(imported_thread.id)
+    );
+    let parked_reimport = runtime
+        .import_native_sessions(ImportNativeSessionsRequest {
+            instance_id: "mock-a".into(),
+            items: vec![ImportNativeSessionItem {
+                native_session_id: "ext-dedup-1".into(),
+                workspace_id: None,
+                workspace_path: Some(workspace.clone()),
+                import_as_copy: false,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(parked_reimport.imported_count, 0);
+    assert_eq!(parked_reimport.skipped_count, 1);
+    assert_eq!(
+        parked_reimport.outcomes[0].kind,
+        ImportNativeSessionOutcomeKind::AlreadyImported
+    );
+
+    // Deleting the parked cursor row (representing FreshStart or eviction) releases `('mock-a', 'ext-dedup-1')`.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            "DELETE FROM thread_session_cursors WHERE thread_id = ? AND instance_id = 'mock-a'",
+            params![imported_thread.id],
+        )
+        .unwrap();
+    }
+
+    // Without an active binding or parked cursor pointing at `('mock-a', 'ext-dedup-1')`, listing & re-import treat it as fresh.
     let listed = runtime
         .list_native_sessions(ListNativeSessionsRequest {
             instance_id: "mock-a".into(),

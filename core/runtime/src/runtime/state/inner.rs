@@ -57,6 +57,7 @@ pub(in crate::runtime) struct RuntimeInner {
     pub tokio_handle: OnceLock<tokio::runtime::Handle>,
     pub providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
     pub instance_resolver: Arc<dyn RuntimeInstanceResolver>,
+    pub disabled_user_skills_provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider>,
     pub worktree_roots_provider: Arc<dyn ManagedWorktreeRootsProvider>,
     pub worktree_removal_gate: Arc<WorktreeRemovalGate>,
     pub sibling_bindings: OnceLock<SiblingBindings>,

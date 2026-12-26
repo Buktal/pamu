@@ -188,6 +188,8 @@ fn text_turn_input(prompt: &str) -> TurnInput {
         reasoning_effort: None,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
+        handoff_context: None,
     }
 }
 

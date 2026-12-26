@@ -1,16 +1,17 @@
-//! Single-source SQLite baseline DDL (17 `STRICT` tables, 31 explicit indexes, 1 FTS5 trigger).
+//! Single-source SQLite baseline DDL (18 `STRICT` tables, 33 explicit indexes, 1 FTS5 trigger).
 //! Single-baseline schema contract: missing baseline tables fail closed without recreation.
 
 use rusqlite::{Connection, Transaction};
 
 use crate::error::StorageError;
 
-/// All 17 baseline tables guaranteed on every admitted `user_version = 1` database or snapshot.
+/// All 18 baseline tables guaranteed on every admitted `user_version = 1` database or snapshot.
 pub(super) const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "workspaces",
     "workspace_extension_trusts",
     "workspace_extension_overrides",
     "threads",
+    "thread_session_cursors",
     "turns",
     "turn_items",
     "turn_checkpoints",
@@ -169,6 +170,8 @@ CREATE TABLE turns (
         CHECK (json_valid(attachments_json) AND json_type(attachments_json) = 'array'),
     references_json TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(references_json) AND json_type(references_json) = 'array'),
+    skills_json TEXT NOT NULL DEFAULT '[]'
+        CHECK (json_valid(skills_json) AND json_type(skills_json) = 'array'),
     status TEXT NOT NULL CHECK (
         status IN ('queued', 'starting', 'running', 'stopping', 'completed', 'interrupted', 'failed')
     ),
@@ -306,7 +309,7 @@ CREATE TABLE thread_context_handoffs (
     to_provider_id TEXT NOT NULL CHECK (length(trim(to_provider_id)) > 0),
     to_instance_id TEXT NOT NULL CHECK (length(trim(to_instance_id)) > 0),
     to_model_id TEXT,
-    strategy TEXT NOT NULL CHECK (strategy IN ('full_summary', 'fresh_start', 'same_identity_resume')),
+    strategy TEXT NOT NULL CHECK (strategy IN ('full_summary', 'delta_resume', 'fresh_start', 'same_identity_resume')),
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'delivered', 'failed')),
     carried_turn_count INTEGER NOT NULL DEFAULT 0 CHECK (carried_turn_count >= 0),
     omitted_turn_count INTEGER NOT NULL DEFAULT 0 CHECK (omitted_turn_count >= 0),
@@ -320,6 +323,23 @@ CREATE INDEX idx_thread_context_handoffs_thread_created
 CREATE INDEX idx_thread_context_handoffs_turn
     ON thread_context_handoffs(turn_id)
     WHERE turn_id IS NOT NULL;
+
+CREATE TABLE thread_session_cursors (
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE
+        CHECK (typeof(thread_id) = 'blob' AND length(thread_id) = 16),
+    instance_id TEXT NOT NULL CHECK (length(trim(instance_id)) > 0),
+    provider_id TEXT NOT NULL CHECK (length(trim(provider_id)) > 0),
+    native_session_id TEXT NOT NULL CHECK (length(trim(native_session_id)) > 0),
+    continuation_identity TEXT CHECK (continuation_identity IS NULL OR length(trim(continuation_identity)) > 0),
+    last_seen_turn_ordinal INTEGER NOT NULL DEFAULT 0 CHECK (last_seen_turn_ordinal >= 0),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, instance_id)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX idx_thread_session_cursors_thread_updated
+    ON thread_session_cursors(thread_id, updated_at ASC);
+CREATE UNIQUE INDEX uq_thread_session_cursors_native_session
+    ON thread_session_cursors(instance_id, native_session_id);
 
 CREATE TABLE thread_search_docs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -515,7 +535,7 @@ CREATE INDEX idx_usage_daily_rollups_workspace_date
     ON usage_daily_rollups(workspace_id, local_date DESC);
 ";
 
-/// Creates the full 17-table baseline schema inside a fresh-database transaction.
+/// Creates the full 18-table baseline schema inside a fresh-database transaction.
 pub(super) fn initialize_schema(
     tx: &Transaction<'_>,
     schema_version: i64,
@@ -527,7 +547,7 @@ pub(super) fn initialize_schema(
     Ok(())
 }
 
-/// Verifies all 17 baseline tables exist on a connection, transaction, or candidate snapshot.
+/// Verifies all 18 baseline tables exist on a connection, transaction, or candidate snapshot.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
     for table in REQUIRED_BASELINE_TABLES {
         let exists: i64 = connection.query_row(

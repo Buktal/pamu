@@ -542,6 +542,8 @@ async fn destination_modes_busy_skip_and_archive_auto_pause() {
                 reasoning_effort: None,
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await

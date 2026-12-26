@@ -52,6 +52,7 @@ pub use error::{
     RuntimeCoreError, RuntimeError, SessionOpsError, StorageError, TerminalError,
     WorkspaceFileError, WorktreeError,
 };
+pub use extensions::DisabledUserSkillsProvider;
 pub use git::{
     GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitBinaryPolicy, GitPushBounds, GitService,
 };

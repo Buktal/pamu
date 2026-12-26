@@ -685,6 +685,8 @@ mod instances_tests {
                     model_id: None,
                     reasoning_effort: None,
                     attachments: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                 },
             )
             .await

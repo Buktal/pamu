@@ -207,6 +207,18 @@ fn open_storage(
     Ok((settings, secrets, resolver, services, run_marker))
 }
 
+/// Dynamic `DisabledUserSkillsProvider` backed directly by the desktop host's live `SettingsStore`.
+struct DesktopDisabledUserSkillsProvider {
+    settings: Arc<SettingsStore>,
+}
+
+impl pamu_agent_runtime::DisabledUserSkillsProvider for DesktopDisabledUserSkillsProvider {
+    /// Returns the currently disabled user-level skill names from live desktop settings.
+    fn disabled_user_skills(&self) -> Vec<String> {
+        self.settings.current().disabled_user_skills
+    }
+}
+
 /// Dynamic `ManagedWorktreeRootsProvider` backed directly by the desktop host's live `SettingsStore`.
 struct DesktopManagedWorktreeRootsProvider {
     settings: Arc<SettingsStore>,
@@ -260,6 +272,9 @@ pub(super) fn open_storage_at(
     let services = RuntimeBuilder::new(data.join(DATABASE_FILE_NAME), builtin_adapters(bridge))
         .instance_resolver(resolver.clone())
         .external_mcp_resolver(external_mcp_resolver)
+        .disabled_user_skills_provider(Arc::new(DesktopDisabledUserSkillsProvider {
+            settings: settings.clone(),
+        }))
         .worktree_roots_provider(Arc::new(DesktopManagedWorktreeRootsProvider {
             settings: settings.clone(),
         }))

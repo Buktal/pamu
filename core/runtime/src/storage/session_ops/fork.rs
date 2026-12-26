@@ -168,6 +168,7 @@ fn prepare_forked_turn_copies(
             permission_mode: child.permission_mode,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: vec![fork_notice],
@@ -191,6 +192,7 @@ fn insert_forked_turns_in_tx(
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
         let references_json = serde_json::to_string(&turn.references)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let skills_json = crate::storage::turns::serialize_persisted_skills(&turn.skills)?;
         let failure_json = match turn.failure.as_ref() {
             Some(detail) => Some(
                 serde_json::to_string(detail)
@@ -208,10 +210,10 @@ fn insert_forked_turns_in_tx(
         tx.prepare_cached(
             "INSERT INTO turns (
                  id, thread_id, ordinal, kind, provider_id, instance_id, model_id,
-                 permission_mode, prompt, attachments_json, references_json, status,
+                 permission_mode, prompt, attachments_json, references_json, skills_json, status,
                  failure_json, started_at, completed_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(params![
             turn.id,
@@ -228,6 +230,7 @@ fn insert_forked_turns_in_tx(
             turn.prompt,
             attachments_json,
             references_json,
+            skills_json,
             turn.status.as_str(),
             failure_json,
             turn.started_at,

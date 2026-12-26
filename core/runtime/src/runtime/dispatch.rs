@@ -24,7 +24,9 @@ use crate::{
 use super::{
     catalog::build_catalog_cache_key,
     connection::sanitize_provider_notice,
-    state::{ActiveTurn, PersistBatch, RuntimeInner, State, TurnStatusUpdate},
+    state::{
+        ActiveTurn, PersistBatch, RuntimeInner, State, TurnStatusUpdate, spawn_cancellable_timer,
+    },
 };
 
 /// Off-lock async side effect returned by `State::receive` so `Mutex<State>` never blocks on SQLite.
@@ -136,31 +138,15 @@ impl State {
             (leading, delay, checkpoint)
         };
 
-        let timer_controls = weak_inner
-            .upgrade()
-            .map(|inner| (inner.shutdown_token.clone(), inner.task_tracker.clone()));
         if leading_flush {
             self.flush_pending_deltas(thread_id);
         } else if let Some(delay) = batch_delay {
             let weak = weak_inner.clone();
-            let token = timer_controls.as_ref().map(|(token, _)| token.clone());
-            let fut = async move {
-                match token {
-                    Some(token) => tokio::select! {
-                        biased;
-                        _ = token.cancelled() => return,
-                        _ = tokio::time::sleep(delay) => {}
-                    },
-                    None => tokio::time::sleep(delay).await,
-                }
+            let handle = spawn_cancellable_timer(weak_inner, delay, async move {
                 if let Some(inner) = weak.upgrade() {
                     inner.state.lock().await.on_batch_timer(thread_id, turn_id);
                 }
-            };
-            let handle = match timer_controls.as_ref() {
-                Some((_, tracker)) => tokio::spawn(tracker.track_future(fut)).abort_handle(),
-                None => tokio::spawn(fut).abort_handle(),
-            };
+            });
             self.live_turn_timers
                 .entry(thread_id)
                 .or_default()
@@ -168,32 +154,19 @@ impl State {
         }
         if arm_checkpoint {
             let weak = weak_inner.clone();
-            let delay = streaming.checkpoint_interval;
-            let token = timer_controls.as_ref().map(|(token, _)| token.clone());
-            let fut = async move {
-                match token {
-                    Some(token) => tokio::select! {
-                        biased;
-                        _ = token.cancelled() => return,
-                        _ = tokio::time::sleep(delay) => {}
-                    },
-                    None => tokio::time::sleep(delay).await,
-                }
-                if let Some(inner) = weak.upgrade() {
-                    let persist = inner
-                        .state
-                        .lock()
-                        .await
-                        .on_checkpoint_timer(thread_id, turn_id);
-                    if let Err(error) = persist.finish(&inner).await {
-                        diagnostics::failure(diagnostics::stage::STORAGE, error.summary());
+            let handle =
+                spawn_cancellable_timer(weak_inner, streaming.checkpoint_interval, async move {
+                    if let Some(inner) = weak.upgrade() {
+                        let persist = inner
+                            .state
+                            .lock()
+                            .await
+                            .on_checkpoint_timer(thread_id, turn_id);
+                        if let Err(error) = persist.finish(&inner).await {
+                            diagnostics::failure(diagnostics::stage::STORAGE, error.summary());
+                        }
                     }
-                }
-            };
-            let handle = match timer_controls.as_ref() {
-                Some((_, tracker)) => tokio::spawn(tracker.track_future(fut)).abort_handle(),
-                None => tokio::spawn(fut).abort_handle(),
-            };
+                });
             self.live_turn_timers
                 .entry(thread_id)
                 .or_default()
@@ -260,6 +233,7 @@ impl State {
         thread_id: Uuid,
         event: ProviderEvent,
     ) -> ConnectionEventOutcome {
+        let mut deferred = DeferredReceiveAction::None;
         match event {
             ProviderEvent::CatalogUpdated {
                 models,
@@ -275,7 +249,6 @@ impl State {
                         .expect("lock poisoned")
                         .merge_live_update(&key, models, slash_commands);
                 }
-                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
             ProviderEvent::CapabilitiesUpdated { capabilities } => {
                 if let Some(conn) = self.connections.get_mut(&thread_id) {
@@ -297,11 +270,9 @@ impl State {
                     thread_id,
                     ThreadChange::CapabilitiesUpdated { capabilities },
                 );
-                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
             ProviderEvent::Notice { turn_id, notice } => {
                 self.receive_provider_notice(thread_id, turn_id, notice);
-                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
             ProviderEvent::ContextUsageUpdated { usage, .. } => {
                 self.compactions.mark_usage_seen(thread_id);
@@ -320,11 +291,15 @@ impl State {
                         pending: false,
                     },
                 );
-                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
-            ProviderEvent::TurnUsageRecorded { turn_id, usage } => ConnectionEventOutcome::Handled(
-                self.prepare_live_turn_usage_event(thread_id, turn_id, usage, now_epoch_millis()),
-            ),
+            ProviderEvent::TurnUsageRecorded { turn_id, usage } => {
+                deferred = self.prepare_live_turn_usage_event(
+                    thread_id,
+                    turn_id,
+                    usage,
+                    now_epoch_millis(),
+                );
+            }
             ProviderEvent::QuotaWindowsUpdated { windows } => {
                 if !windows.is_empty()
                     && let Some(inner) = self.weak_inner.upgrade()
@@ -334,10 +309,10 @@ impl State {
                         .usage
                         .record_instance_quota_windows(&instance_id, windows, false);
                 }
-                ConnectionEventOutcome::Handled(DeferredReceiveAction::None)
             }
-            other => ConnectionEventOutcome::PassToTurn(other),
+            other => return ConnectionEventOutcome::PassToTurn(other),
         }
+        ConnectionEventOutcome::Handled(deferred)
     }
 
     /// Processes one incoming provider event for the active turn of the matching connection generation.
@@ -559,8 +534,15 @@ impl State {
             } if turn_id == turn.id => {
                 self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
                 let bound_session = native_session_id.clone();
+                let continuation_identity = self.weak_inner.upgrade().and_then(|inner| {
+                    let conn = self.connections.get(&thread_id)?;
+                    inner
+                        .providers
+                        .get(conn.provider_launch.spec.provider.as_str())
+                        .and_then(|adapter| adapter.continuation_identity(&conn.provider_launch))
+                });
                 self.enqueue_store_write(move |store| {
-                    store.bind_session(thread_id, &bound_session)
+                    store.bind_session(thread_id, &bound_session, continuation_identity.as_deref())
                 });
                 if let Some(meta) = self.thread_meta.get_mut(&thread_id) {
                     meta.native_session_id = Some(native_session_id);
@@ -616,14 +598,12 @@ impl State {
             } if turn_id == turn.id && status.is_terminal() => {
                 let resolved_error =
                     if self.shutting_down && status == TurnStatus::Interrupted && error.is_none() {
-                        Some(
-                            if turn.status == TurnStatus::Starting {
-                                INTERRUPTED_UNSTARTED_BY_EXIT_REASON
-                            } else {
-                                INTERRUPTED_BY_EXIT_REASON
-                            }
-                            .into(),
-                        )
+                        let reason = if turn.status == TurnStatus::Starting {
+                            INTERRUPTED_UNSTARTED_BY_EXIT_REASON
+                        } else {
+                            INTERRUPTED_BY_EXIT_REASON
+                        };
+                        Some(reason.into())
                     } else {
                         error
                     };
@@ -710,19 +690,17 @@ impl State {
         failure_detail: Option<&FailureDetail>,
         now_ms: i64,
     ) {
-        let Some(inner) = self.weak_inner.upgrade() else {
-            return;
-        };
-        let Some(instance_id) = self.known_instance_id(thread_id) else {
-            return;
-        };
-        inner.usage.record_instance_finish_failure(
-            instance_id,
-            thread_id,
-            status,
-            failure_detail,
-            now_ms,
-        );
+        if let (Some(inner), Some(instance_id)) =
+            (self.weak_inner.upgrade(), self.known_instance_id(thread_id))
+        {
+            inner.usage.record_instance_finish_failure(
+                instance_id,
+                thread_id,
+                status,
+                failure_detail,
+                now_ms,
+            );
+        }
     }
 
     /// Flushes queued deltas, settles open items, builds redacted failure detail when failed,

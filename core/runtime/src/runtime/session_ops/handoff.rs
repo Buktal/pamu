@@ -9,13 +9,14 @@ use std::collections::BTreeSet;
 use pamu_provider_api::TurnStatus;
 
 use crate::{
-    model::{Turn, TurnItem},
+    model::{Thread, Turn, TurnItem},
     session_ops::{
         CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW, CONTEXT_HANDOFF_MAX_BYTES,
         CONTEXT_HANDOFF_MAX_MESSAGE_BYTES, CONTEXT_HANDOFF_MAX_TOKENS,
         CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES, CONTEXT_HANDOFF_MIN_RESERVE_TOKENS,
-        CONTEXT_HANDOFF_RESERVE_PERCENT, TurnKind,
+        CONTEXT_HANDOFF_RESERVE_PERCENT, ContextHandoffStrategy, TurnKind,
     },
+    storage::ThreadSessionCursorRecord,
     turn::truncate_utf8_head_str,
 };
 
@@ -88,9 +89,59 @@ struct RenderedTurn {
     rendered_block: String,
 }
 
+/// Renders a concise `[Referenced skills: ...]` footnote line for a turn's structured skills.
+fn format_referenced_skills_footnote(
+    skills: &[pamu_provider_api::SkillReference],
+) -> Option<String> {
+    if skills.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = skills
+        .iter()
+        .filter_map(|skill| {
+            let name = skill.name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            match skill
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+            {
+                Some(path) => Some(format!("{name} ({path})")),
+                None => Some(name.to_string()),
+            }
+        })
+        .collect();
+    (!items.is_empty()).then(|| format!("[Referenced skills: {}]", items.join(", ")))
+}
+
+/// Returns whether a historical turn contains any user prompt, assistant prose, tool call, skill, or failure summary.
+fn turn_has_handoff_content(turn: &Turn) -> bool {
+    if !turn.prompt.trim().is_empty() || !turn.response.trim().is_empty() || !turn.skills.is_empty()
+    {
+        return true;
+    }
+    if turn
+        .failure
+        .as_ref()
+        .is_some_and(|detail| !detail.summary.trim().is_empty())
+    {
+        return true;
+    }
+    turn.items.iter().any(|item| match item {
+        TurnItem::AssistantText { text, .. } => !text.trim().is_empty(),
+        TurnItem::ToolCall { .. } => true,
+        _ => false,
+    })
+}
+
 /// Renders one historical turn into a bounded text block plus structured user/assistant segments.
 fn render_turn(index: usize, turn: &Turn, budget: HandoffBudget) -> RenderedTurn {
-    let user_text = cap_utf8_bytes(&turn.prompt, budget.max_message_bytes);
+    let projected_prompt = crate::runtime::state::project_prompt_quotes_for_provider(&turn.prompt);
+    let user_text = cap_utf8_bytes(&projected_prompt, budget.max_message_bytes);
+    let skill_footnote = format_referenced_skills_footnote(&turn.skills);
     let assistant_body = if !turn.response.trim().is_empty() {
         turn.response.as_str()
     } else {
@@ -132,17 +183,37 @@ fn render_turn(index: usize, turn: &Turn, budget: HandoffBudget) -> RenderedTurn
         let joined_tools = cap_utf8_bytes(&tool_lines.join("\n"), budget.max_message_bytes);
         assistant_parts.push(joined_tools);
     }
+    if matches!(turn.status, TurnStatus::Failed | TurnStatus::Interrupted)
+        && let Some(summary) = turn
+            .failure
+            .as_ref()
+            .map(|detail| detail.summary.trim())
+            .filter(|s| !s.is_empty())
+    {
+        let status_note = format!("[turn {}: {summary}]", turn.status.as_str());
+        assistant_parts.push(cap_utf8_bytes(&status_note, budget.max_tool_summary_bytes));
+    }
     let assistant_text = cap_utf8_bytes(&assistant_parts.join("\n"), budget.max_message_bytes);
 
     let mut block = String::new();
-    block.push_str(&format!(
-        "### Turn {}\n",
-        turn.ordinal.max((index + 1) as u32)
-    ));
-    if !user_text.is_empty() {
+    let turn_num = turn.ordinal.max((index + 1) as u32);
+    match turn.status {
+        TurnStatus::Interrupted => {
+            block.push_str(&format!("### Turn {turn_num} [status: interrupted]\n"))
+        }
+        TurnStatus::Failed => block.push_str(&format!("### Turn {turn_num} [status: failed]\n")),
+        _ => block.push_str(&format!("### Turn {turn_num}\n")),
+    }
+    if !user_text.is_empty() || skill_footnote.is_some() {
         block.push_str("User:\n");
-        block.push_str(&user_text);
-        block.push('\n');
+        if !user_text.is_empty() {
+            block.push_str(&user_text);
+            block.push('\n');
+        }
+        if let Some(footnote) = skill_footnote {
+            block.push_str(&footnote);
+            block.push('\n');
+        }
     }
     if !assistant_text.is_empty() {
         block.push_str("Assistant:\n");
@@ -155,15 +226,18 @@ fn render_turn(index: usize, turn: &Turn, budget: HandoffBudget) -> RenderedTurn
     }
 }
 
-/// Filters eligible completed standard/imported turns strictly after `min_ordinal_exclusive`.
+/// Filters eligible non-compaction terminal turns strictly after `min_ordinal_exclusive`.
 fn eligible_turns(turns: &[Turn], min_ordinal_exclusive: u32) -> Vec<&Turn> {
     turns
         .iter()
         .filter(|turn| {
             turn.kind != TurnKind::Compaction
-                && turn.status == TurnStatus::Completed
+                && matches!(
+                    turn.status,
+                    TurnStatus::Completed | TurnStatus::Interrupted | TurnStatus::Failed
+                )
                 && turn.ordinal > min_ordinal_exclusive
-                && (!turn.prompt.trim().is_empty() || !turn.response.trim().is_empty())
+                && turn_has_handoff_content(turn)
         })
         .collect()
 }
@@ -312,10 +386,102 @@ pub(crate) fn build_deterministic_handoff(
     }
 }
 
-/// Formats an inline prompt combining `<earlier_conversation>` handoff context with the new user prompt.
-pub(crate) fn prepend_handoff_to_prompt(carried_text: &str, user_prompt: &str) -> String {
-    if carried_text.trim().is_empty() {
-        return user_prompt.to_string();
+/// Selected provider-switch strategy and cursor metadata.
+pub(super) struct SwitchStrategySelection {
+    pub strategy: ContextHandoffStrategy,
+    pub can_same_identity_resume: bool,
+    pub should_carry: bool,
+    pub min_ordinal_exclusive: u32,
+    pub resumed_target_native_session_id: Option<String>,
+    pub resumed_target_cursor_ordinal: u32,
+}
+
+/// Finds a resumable parked cursor matching `instance_id` first, then `(provider_id, non-empty identity)`.
+fn find_resumable_cursor<'a>(
+    cursors: &'a [ThreadSessionCursorRecord],
+    target_instance_id: &str,
+    target_provider: &str,
+    target_identity: Option<&str>,
+) -> Option<&'a ThreadSessionCursorRecord> {
+    if let Some(exact) = cursors.iter().find(|cursor| {
+        cursor.instance_id == target_instance_id
+            && !cursor.native_session_id.is_empty()
+            && cursor.continuation_identity.as_deref() == target_identity
+    }) {
+        return Some(exact);
     }
-    format!("{carried_text}\n\n{user_prompt}")
+    let identity = target_identity?;
+    cursors.iter().find(|cursor| {
+        cursor.provider_id == target_provider
+            && !cursor.native_session_id.is_empty()
+            && cursor.continuation_identity.as_deref() == Some(identity)
+    })
+}
+
+/// Target instance attributes used when selecting a provider switch strategy.
+pub(super) struct SwitchStrategyTarget<'a> {
+    pub instance_id: &'a str,
+    pub provider_id: &'a str,
+    pub resume_supported: bool,
+    pub continuation_identity: Option<&'a str>,
+}
+
+/// Evaluates the 4-state provider switch strategy from bound identity and parked cursors.
+pub(super) fn select_switch_strategy(
+    record: &Thread,
+    cursors: &[ThreadSessionCursorRecord],
+    target: SwitchStrategyTarget<'_>,
+    source_identity: Option<&str>,
+    carry_context: bool,
+) -> SwitchStrategySelection {
+    let same_provider = record.provider.provider == target.provider_id;
+    let same_continuation_identity = same_provider
+        && source_identity.is_some()
+        && source_identity == target.continuation_identity
+        && record.native_session_id.is_some();
+    let same_instance_resume = target.instance_id == record.instance_id
+        && same_provider
+        && source_identity == target.continuation_identity
+        && record.native_session_id.is_some();
+    let can_same_identity_resume = same_instance_resume || same_continuation_identity;
+    let (strategy, should_carry, min_ordinal_exclusive, resumed_target_native_session_id) =
+        if can_same_identity_resume {
+            (
+                ContextHandoffStrategy::SameIdentityResume,
+                false,
+                0,
+                record.native_session_id.clone(),
+            )
+        } else if !carry_context {
+            (ContextHandoffStrategy::FreshStart, false, 0, None)
+        } else if target.resume_supported
+            && let Some(cursor) = find_resumable_cursor(
+                cursors,
+                target.instance_id,
+                target.provider_id,
+                target.continuation_identity,
+            )
+        {
+            (
+                ContextHandoffStrategy::DeltaResume,
+                true,
+                cursor.last_seen_turn_ordinal,
+                Some(cursor.native_session_id.clone()),
+            )
+        } else {
+            (ContextHandoffStrategy::FullSummary, true, 0, None)
+        };
+    let resumed_target_cursor_ordinal = if strategy == ContextHandoffStrategy::DeltaResume {
+        min_ordinal_exclusive
+    } else {
+        0
+    };
+    SwitchStrategySelection {
+        strategy,
+        can_same_identity_resume,
+        should_carry,
+        min_ordinal_exclusive,
+        resumed_target_native_session_id,
+        resumed_target_cursor_ordinal,
+    }
 }

@@ -124,6 +124,11 @@ pub enum SkillScope {
     ProviderNative,
 }
 
+/// Default `true` helper for `SkillEntry::user_invocable`.
+const fn default_user_invocable() -> bool {
+    true
+}
+
 /// Read-only metadata for one discovered skill (`SKILL.md` or provider-native).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -141,6 +146,10 @@ pub struct SkillEntry {
     pub shadows_user_global: bool,
     #[serde(default)]
     pub disabled_in_workspace: bool,
+    #[serde(default = "default_user_invocable")]
+    pub user_invocable: bool,
+    #[serde(default)]
+    pub user_invocation_only: bool,
     pub recognized_by: Vec<String>,
 }
 
@@ -403,6 +412,8 @@ pub struct WorkspaceExtensionsSnapshot {
     pub execution_root: Option<String>,
     pub is_managed_worktree: bool,
     pub provider_instance_id: Option<String>,
+    #[serde(default)]
+    pub active_provider: Option<String>,
     pub provider_supports_external_mcp: bool,
     pub rules: Vec<ProjectRuleEntry>,
     pub rules_truncated: bool,

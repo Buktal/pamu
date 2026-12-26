@@ -108,6 +108,8 @@ impl ProviderInstanceResolver for AcceptanceResolver {
     }
 }
 
+type SeenPrompts = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 /// Configurable full-feature session-operation mock adapter supporting import, compaction, fork, switch,
 /// subagent approval bubbling, and scripted workspace file edits for checkpoint integration.
 struct SessionOpsMockAdapter {
@@ -116,7 +118,7 @@ struct SessionOpsMockAdapter {
     next_fork_seq: Arc<Mutex<u32>>,
     external_sessions: Arc<Mutex<Vec<NativeSessionSummary>>>,
     external_histories: Arc<Mutex<HashMap<String, NativeSessionHistory>>>,
-    seen_prompts: Arc<Mutex<Vec<String>>>,
+    seen_prompts: SeenPrompts,
     file_edit_on_turn: Arc<Mutex<Option<(String, String)>>>,
     bubble_subagent_approval: Arc<Mutex<bool>>,
     hang_compaction: Arc<Mutex<bool>>,
@@ -326,7 +328,10 @@ impl ProviderAdapter for SessionOpsMockAdapter {
                         }
                         ProviderCommand::Start { turn_id, input } => {
                             *last_turn_id.lock().unwrap() = Some(turn_id);
-                            seen_prompts.lock().unwrap().push(input.prompt.clone());
+                            seen_prompts
+                                .lock()
+                                .unwrap()
+                                .push((input.prompt.clone(), input.handoff_context.clone()));
                             let _ = ev_tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
@@ -510,6 +515,8 @@ async fn run_turn(runtime: &AgentRuntime, thread_id: Uuid, prompt: &str) -> Uuid
                 prompt: prompt.into(),
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::Ask,
                 model_id: None,
                 reasoning_effort: None,
@@ -709,16 +716,17 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         fs::read_to_string(repo.join("app.txt")).unwrap(),
         "v1-by-opencode\n"
     );
-    let oc_prompt = opencode
+    let (oc_prompt, oc_handoff) = opencode
         .seen_prompts
         .lock()
         .unwrap()
         .last()
         .cloned()
         .unwrap();
-    assert!(oc_prompt.contains("<earlier_conversation>"));
-    assert!(oc_prompt.contains("Legacy goal 1"));
-    assert!(oc_prompt.ends_with("Modify app.txt on OpenCode"));
+    assert_eq!(oc_prompt, "Modify app.txt on OpenCode");
+    let oc_handoff = oc_handoff.expect("expected handoff_context on OpenCode");
+    assert!(oc_handoff.contains("<earlier_conversation>"));
+    assert!(oc_handoff.contains("Legacy goal 1"));
 
     let h_after = runtime
         .get_thread_context_handoff(thread.id, handoff.id)
@@ -726,7 +734,8 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .unwrap();
     assert_eq!(h_after.status, ContextHandoffStatus::Delivered);
 
-    // 5. Post-switch single-binding check: thread moved to OpenCode, freeing `claude-a` session ownership.
+    // 5. Post-switch cursor retention: `claude-a` still tracks `ext-claude-1`, so non-copy reimport
+    // deduplicates to `AlreadyImported`, while `import_as_copy: true` creates an independent copy.
     let reimport = runtime
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "claude-a".into(),
@@ -741,10 +750,28 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .unwrap();
     assert_eq!(
         reimport.outcomes[0].kind,
+        ImportNativeSessionOutcomeKind::AlreadyImported
+    );
+    assert_eq!(reimport.outcomes[0].existing_thread_id, Some(thread.id));
+
+    let reimport_copy = runtime
+        .import_native_sessions(ImportNativeSessionsRequest {
+            instance_id: "claude-a".into(),
+            items: vec![ImportNativeSessionItem {
+                native_session_id: "ext-claude-1".into(),
+                workspace_id: None,
+                workspace_path: Some(repo.clone()),
+                import_as_copy: true,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        reimport_copy.outcomes[0].kind,
         ImportNativeSessionOutcomeKind::Imported
     );
 
-    // 6. One-way return to `claude-a` carries full summary and starts a fresh native session.
+    // 6. Returning to `claude-a` resumes the parked `ext-claude-1` cursor via `DeltaResume`.
     let back_preview = runtime
         .preview_provider_switch(ProviderSwitchPreviewRequest {
             thread_id: thread.id,
@@ -754,8 +781,8 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         })
         .await
         .unwrap();
-    assert_eq!(back_preview.strategy, ContextHandoffStrategy::FullSummary);
-    assert_eq!(back_preview.estimated_carried_turns, 3);
+    assert_eq!(back_preview.strategy, ContextHandoffStrategy::DeltaResume);
+    assert_eq!(back_preview.estimated_carried_turns, 1);
 
     let back_commit = runtime
         .commit_provider_switch(CommitProviderSwitchRequest {
@@ -767,7 +794,10 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         })
         .await
         .unwrap();
-    assert!(back_commit.thread.native_session_id.is_none());
+    assert_eq!(
+        back_commit.thread.native_session_id.as_deref(),
+        Some("ext-claude-1")
+    );
 
     // 7. Subagent approval bubbling (`SubagentOrigin`) and `TurnItem::SubagentSummary` on the returned Claude turn.
     *claude.bubble_subagent_approval.lock().unwrap() = true;
@@ -780,6 +810,8 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
                 prompt: "Verify with subagent".into(),
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::Ask,
                 model_id: None,
                 reasoning_effort: None,
@@ -824,7 +856,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     assert!(sub_turn.items.iter().any(|i| matches!(
         i,
         TurnItem::Handoff {
-            strategy: ContextHandoffStrategy::FullSummary,
+            strategy: ContextHandoffStrategy::DeltaResume,
             ..
         }
     )));
@@ -926,6 +958,8 @@ async fn session_ops_compaction_boundary_matrix() {
                 prompt: "Busy turn".into(),
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::Ask,
                 model_id: None,
                 reasoning_effort: None,

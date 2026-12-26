@@ -44,7 +44,7 @@ pub use self::search::{
 };
 pub(crate) use self::session_ops::{
     ApplyProviderSwitchInput, NewContextHandoffInput, PersistForkedThreadInput,
-    PersistImportedThreadInput, PersistImportedThreadOutcome,
+    PersistImportedThreadInput, PersistImportedThreadOutcome, ThreadSessionCursorRecord,
 };
 pub(crate) use self::store::Store;
 pub(in crate::storage) use self::store::{

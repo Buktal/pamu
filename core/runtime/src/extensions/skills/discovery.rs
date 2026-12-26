@@ -50,116 +50,148 @@ pub struct DiscoveredSkills {
 
 /// Descriptor for one standard skill root directory.
 struct SkillRootSpec {
-    segments: &'static [&'static str],
+    relative_dir: &'static str,
     source_label: &'static str,
     recognized_by: &'static [&'static str],
 }
 
+/// Built-in session/control slash commands excluded from provider-native skill entries.
+const NON_SKILL_BUILTIN_COMMANDS: &[&str] = &[
+    "compact", "clear", "reset", "new", "logout", "login", "help", "model", "mode", "rename",
+    "status", "cost", "doctor", "exit", "quit",
+];
+
+// Provider-specific roots precede shared fallback roots so per-provider overrides win within a scope.
 const WORKSPACE_SKILL_ROOTS: &[SkillRootSpec] = &[
     SkillRootSpec {
-        segments: &[".agents", "skills"],
-        source_label: ".agents/skills",
-        recognized_by: &["codex", "opencode", "pi", "antigravity", "acp"],
-    },
-    SkillRootSpec {
-        segments: &[".claude", "skills"],
-        source_label: ".claude/skills",
-        recognized_by: &["claude"],
-    },
-    SkillRootSpec {
-        segments: &[".codex", "skills"],
+        relative_dir: ".codex/skills",
         source_label: ".codex/skills",
         recognized_by: &["codex"],
     },
     SkillRootSpec {
-        segments: &[".gemini", "skills"],
+        relative_dir: ".opencode/skills",
+        source_label: ".opencode/skills",
+        recognized_by: &["opencode"],
+    },
+    SkillRootSpec {
+        relative_dir: ".pi/skills",
+        source_label: ".pi/skills",
+        recognized_by: &["pi"],
+    },
+    SkillRootSpec {
+        relative_dir: ".gemini/antigravity/skills",
+        source_label: ".gemini/antigravity/skills",
+        recognized_by: &["antigravity"],
+    },
+    SkillRootSpec {
+        relative_dir: ".gemini/skills",
         source_label: ".gemini/skills",
         recognized_by: &["antigravity", "acp"],
+    },
+    SkillRootSpec {
+        relative_dir: ".claude/skills",
+        source_label: ".claude/skills",
+        recognized_by: &["claude", "opencode"],
+    },
+    SkillRootSpec {
+        relative_dir: ".agents/skills",
+        source_label: ".agents/skills",
+        recognized_by: &["claude", "codex", "opencode", "pi", "antigravity", "acp"],
+    },
+];
+
+// Provider-specific roots precede shared fallback roots so per-provider overrides win within user scope.
+const USER_SKILL_ROOTS: &[SkillRootSpec] = &[
+    SkillRootSpec {
+        relative_dir: ".codex/skills",
+        source_label: "~/.codex/skills",
+        recognized_by: &["codex"],
+    },
+    SkillRootSpec {
+        relative_dir: ".config/opencode/skills",
+        source_label: "~/.config/opencode/skills",
+        recognized_by: &["opencode"],
+    },
+    SkillRootSpec {
+        relative_dir: ".pi/agent/skills",
+        source_label: "~/.pi/agent/skills",
+        recognized_by: &["pi"],
+    },
+    SkillRootSpec {
+        relative_dir: ".gemini/antigravity/skills",
+        source_label: "~/.gemini/antigravity/skills",
+        recognized_by: &["antigravity"],
+    },
+    SkillRootSpec {
+        relative_dir: ".gemini/skills",
+        source_label: "~/.gemini/skills",
+        recognized_by: &["antigravity", "acp"],
+    },
+    SkillRootSpec {
+        relative_dir: ".claude/skills",
+        source_label: "~/.claude/skills",
+        recognized_by: &["claude", "opencode"],
+    },
+    SkillRootSpec {
+        relative_dir: ".agents/skills",
+        source_label: "~/.agents/skills",
+        recognized_by: &["claude", "codex", "opencode", "pi", "antigravity", "acp"],
     },
 ];
 
 /// Canonical home-relative directories of allowlisted user-global skill roots.
 pub const USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS: &[&str] = &[
-    ".agents/skills",
-    ".claude/skills",
     ".codex/skills",
-    ".gemini/skills",
     ".config/opencode/skills",
     ".pi/agent/skills",
+    ".gemini/antigravity/skills",
+    ".gemini/skills",
+    ".claude/skills",
+    ".agents/skills",
 ];
 
-const USER_SKILL_ROOTS: &[SkillRootSpec] = &[
-    SkillRootSpec {
-        segments: &[".agents", "skills"],
-        source_label: "~/.agents/skills",
-        recognized_by: &["codex", "opencode", "pi", "antigravity", "acp"],
-    },
-    SkillRootSpec {
-        segments: &[".claude", "skills"],
-        source_label: "~/.claude/skills",
-        recognized_by: &["claude"],
-    },
-    SkillRootSpec {
-        segments: &[".codex", "skills"],
-        source_label: "~/.codex/skills",
-        recognized_by: &["codex"],
-    },
-    SkillRootSpec {
-        segments: &[".gemini", "skills"],
-        source_label: "~/.gemini/skills",
-        recognized_by: &["antigravity", "acp"],
-    },
-    SkillRootSpec {
-        segments: &[".config", "opencode", "skills"],
-        source_label: "~/.config/opencode/skills",
-        recognized_by: &["opencode"],
-    },
-    SkillRootSpec {
-        segments: &[".pi", "agent", "skills"],
-        source_label: "~/.pi/agent/skills",
-        recognized_by: &["pi"],
-    },
-];
-
-/// Incremental within-scope skill collector deduplicating by lowercase name while enforcing a hard cap.
+/// Incremental within-scope skill collector preventing cross-provider merges while enforcing a hard cap.
 struct SkillScopeAccumulator {
     skills: Vec<SkillEntry>,
-    index_by_name: HashMap<String, usize>,
+    claimed_providers_by_name: HashMap<String, HashSet<String>>,
     max_entries: usize,
     truncated: bool,
 }
 
 impl SkillScopeAccumulator {
-    /// Creates an empty collector accepting at most `max_entries` unique skills.
+    /// Creates an empty collector accepting at most `max_entries` distinct skill entries.
     fn new(max_entries: usize) -> Self {
         Self {
             skills: Vec::new(),
-            index_by_name: HashMap::new(),
+            claimed_providers_by_name: HashMap::new(),
             max_entries,
             truncated: false,
         }
     }
 
-    /// Returns whether the unique skill budget has been reached.
+    /// Returns whether the skill budget has been reached.
     fn is_at_capacity(&self) -> bool {
         self.skills.len() >= self.max_entries
     }
 
-    /// Merges `entry` by lowercase name or inserts it when budget remains.
-    fn push(&mut self, entry: SkillEntry) {
+    /// Inserts `entry` for its unclaimed providers without overwriting another provider's metadata.
+    fn push(&mut self, mut entry: SkillEntry) {
         let key = entry.name.to_ascii_lowercase();
-        if let Some(&idx) = self.index_by_name.get(&key) {
-            for provider in entry.recognized_by {
-                if !self.skills[idx].recognized_by.contains(&provider) {
-                    self.skills[idx].recognized_by.push(provider);
-                }
+        let claimed = self.claimed_providers_by_name.entry(key).or_default();
+        if !entry.recognized_by.is_empty() {
+            entry
+                .recognized_by
+                .retain(|provider| !claimed.contains(provider));
+            if entry.recognized_by.is_empty() {
+                return;
             }
-        } else if self.skills.len() < self.max_entries {
-            self.index_by_name.insert(key, self.skills.len());
-            self.skills.push(entry);
-        } else {
-            self.truncated = true;
         }
+        if self.skills.len() >= self.max_entries {
+            self.truncated = true;
+            return;
+        }
+        claimed.extend(entry.recognized_by.iter().cloned());
+        self.skills.push(entry);
     }
 }
 
@@ -272,7 +304,7 @@ fn scan_workspace_skill_roots(
             break;
         }
         let mut root = canonical_exec.clone();
-        for seg in spec.segments {
+        for seg in spec.relative_dir.split('/') {
             root.push(seg);
         }
         let ctx = SkillRootScanContext {
@@ -301,7 +333,7 @@ fn scan_user_skill_roots(
             break;
         }
         let mut root = canonical_home.clone();
-        for seg in spec.segments {
+        for seg in spec.relative_dir.split('/') {
             root.push(seg);
         }
         let ctx = SkillRootScanContext {
@@ -314,39 +346,107 @@ fn scan_user_skill_roots(
     }
 }
 
-/// Annotates `shadows_user_global` and `shadowed_by_workspace` across deduplicated scope lists.
+/// Annotates `shadows_user_global` and `shadowed_by_workspace` strictly across overlapping providers.
 fn annotate_skill_shadowing(ws_dedup: &mut [SkillEntry], user_dedup: &mut [SkillEntry]) {
-    let ws_names: HashSet<String> = ws_dedup
-        .iter()
-        .map(|s| s.name.to_ascii_lowercase())
-        .collect();
-    let user_names: HashSet<String> = user_dedup
-        .iter()
-        .map(|s| s.name.to_ascii_lowercase())
-        .collect();
+    let mut ws_providers_by_name: HashMap<String, HashSet<String>> = HashMap::new();
+    for entry in ws_dedup.iter() {
+        ws_providers_by_name
+            .entry(entry.name.to_ascii_lowercase())
+            .or_default()
+            .extend(entry.recognized_by.iter().cloned());
+    }
+    let mut user_providers_by_name: HashMap<String, HashSet<String>> = HashMap::new();
+    for entry in user_dedup.iter() {
+        user_providers_by_name
+            .entry(entry.name.to_ascii_lowercase())
+            .or_default()
+            .extend(entry.recognized_by.iter().cloned());
+    }
     for entry in ws_dedup {
-        if user_names.contains(&entry.name.to_ascii_lowercase()) {
+        if let Some(user_providers) = user_providers_by_name.get(&entry.name.to_ascii_lowercase())
+            && entry
+                .recognized_by
+                .iter()
+                .any(|provider| user_providers.contains(provider))
+        {
             entry.shadows_user_global = true;
         }
     }
     for entry in user_dedup {
-        if ws_names.contains(&entry.name.to_ascii_lowercase()) {
+        if let Some(ws_providers) = ws_providers_by_name.get(&entry.name.to_ascii_lowercase())
+            && !entry.recognized_by.is_empty()
+            && entry
+                .recognized_by
+                .iter()
+                .all(|provider| ws_providers.contains(provider))
+        {
             entry.shadowed_by_workspace = true;
         }
     }
 }
 
-/// Appends provider-native skills not already discovered on disk, returning whether any were omitted by the cap.
+/// Resolves and canonicalizes a client-supplied skill path strictly within allowlisted
+/// workspace or user-global `SKILL.md` roots matching `active_provider`.
+/// Workspace-relative paths delegate `.git`, symlink-escape, and NTFS checks to the unified
+/// `resolve_contained_workspace_file` boundary.
+pub fn resolve_verified_skill_path(
+    execution_root: Option<&Path>,
+    home_dir: Option<&Path>,
+    raw_path: &str,
+    active_provider: Option<&str>,
+) -> Option<PathBuf> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
+        return None;
+    }
+    let (is_user_global, base_dir, rel, allowed_specs) =
+        if let Some(user_rel) = trimmed.strip_prefix("~/") {
+            (true, home_dir?, user_rel, USER_SKILL_ROOTS)
+        } else {
+            (false, execution_root?, trimmed, WORKSPACE_SKILL_ROOTS)
+        };
+    if rel
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    let matching_spec = allowed_specs.iter().find(|spec| {
+        rel.strip_prefix(spec.relative_dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+            && active_provider.is_none_or(|provider| {
+                spec.recognized_by.is_empty() || spec.recognized_by.contains(&provider)
+            })
+    })?;
+    if Path::new(rel).file_name() != Some(std::ffi::OsStr::new("SKILL.md")) {
+        return None;
+    }
+    let canonical_base = dunce::canonicalize(base_dir).ok()?;
+    let canonical_root = dunce::canonicalize(base_dir.join(matching_spec.relative_dir)).ok()?;
+    let canonical_target = if is_user_global {
+        let target = dunce::canonicalize(base_dir.join(rel)).ok()?;
+        if !target.is_file() {
+            return None;
+        }
+        target
+    } else {
+        crate::workspace_files::resolve_contained_workspace_file(&canonical_base, rel).ok()?
+    };
+    if canonical_target.file_name() != Some(std::ffi::OsStr::new("SKILL.md"))
+        || !pamu_platform::paths::is_within_canonical_root(&canonical_root, &canonical_target)
+    {
+        return None;
+    }
+    Some(canonical_target)
+}
+
+/// Appends provider-native skills not already shadowed for `active_provider`, returning whether any were omitted by the cap.
 fn append_provider_native_skills(
     combined: &mut Vec<SkillEntry>,
     provider_native_commands: &[SlashCommandInfo],
     active_provider: Option<&str>,
     workspace_id: Option<Uuid>,
 ) -> bool {
-    let mut existing_names: HashSet<String> = combined
-        .iter()
-        .map(|s| s.name.to_ascii_lowercase())
-        .collect();
     let provider_label = active_provider.unwrap_or("provider");
     let mut overflowed = false;
     for cmd in provider_native_commands {
@@ -355,14 +455,22 @@ fn append_provider_native_skills(
         }
         let clean_name = cmd.name.trim().trim_start_matches('/').to_string();
         let clean_lower = clean_name.to_ascii_lowercase();
-        if clean_name.is_empty() || existing_names.contains(&clean_lower) {
+        let shadowed_for_provider = combined.iter().any(|existing| {
+            existing.name.eq_ignore_ascii_case(&clean_name)
+                && (existing.recognized_by.is_empty()
+                    || active_provider
+                        .is_none_or(|p| existing.recognized_by.iter().any(|r| r == p)))
+        });
+        if clean_name.is_empty()
+            || NON_SKILL_BUILTIN_COMMANDS.contains(&clean_lower.as_str())
+            || shadowed_for_provider
+        {
             continue;
         }
         if combined.len() >= MAX_WORKSPACE_SKILLS {
             overflowed = true;
             break;
         }
-        existing_names.insert(clean_lower.clone());
         let (description, description_truncated) =
             truncate_skill_description(cmd.description.as_deref().unwrap_or(""));
         combined.push(SkillEntry {
@@ -378,6 +486,8 @@ fn append_provider_native_skills(
             shadowed_by_workspace: false,
             shadows_user_global: false,
             disabled_in_workspace: false,
+            user_invocable: true,
+            user_invocation_only: false,
             recognized_by: vec![provider_label.to_string()],
         });
     }
@@ -581,6 +691,8 @@ fn load_skill_folder_entry(
         shadowed_by_workspace: false,
         shadows_user_global: false,
         disabled_in_workspace: false,
+        user_invocable: parsed.user_invocable,
+        user_invocation_only: parsed.user_invocation_only,
         recognized_by: spec
             .recognized_by
             .iter()

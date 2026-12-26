@@ -27,8 +27,12 @@ pub use contracts::{
     WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, WorkspaceExtensionsSnapshot,
     WorkspaceNativeConfigNotice,
 };
+pub use coordinator::DisabledUserSkillsProvider;
 pub use coordinator::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES;
-pub(crate) use coordinator::{ExtensionProviderPolicy, ExtensionsCoordinator};
+pub(crate) use coordinator::{
+    ExtensionProviderPolicy, ExtensionsCoordinator, NoopDisabledUserSkillsProvider,
+    apply_disabled_workspace_skills,
+};
 pub use digest::{
     compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
 };
@@ -50,7 +54,7 @@ pub use rules::{DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discove
 pub(crate) use session_mcp::PreparedSessionMcps;
 pub use skills::{
     DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, append_provider_native_skills_bounded,
-    discover_skills,
+    discover_skills, resolve_verified_skill_path,
 };
 pub use workspace_mcp::{
     DiscoveredWorkspaceMcp, WorkspaceMcpDeclaration, compute_untrusted_digest,

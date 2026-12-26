@@ -674,6 +674,7 @@ impl AgentRuntime {
         }
         let max_turns = self.inner.options.import.max_import_turns;
         let max_bytes = self.inner.options.import.max_import_bytes;
+        let continuation_identity = adapter.continuation_identity(&resolved.runtime_launch);
         let persisted = self
             .inner
             .store
@@ -681,6 +682,7 @@ impl AgentRuntime {
                 store.persist_imported_thread(
                     PersistImportedThreadInput {
                         thread,
+                        continuation_identity,
                         canonical_workspace: target_workspace.canonical_workspace,
                         imported_turns: history.turns,
                         adapter_truncated: history.truncated,

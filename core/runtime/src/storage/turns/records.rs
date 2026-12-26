@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use pamu_provider_api::{
-    ExecutionPlan, FailureDetail, PermissionMode, PlanStep, TurnAttachmentMeta, TurnStatus,
-    WorkspaceReference,
+    ExecutionPlan, FailureDetail, PermissionMode, PlanStep, SkillReference, TurnAttachmentMeta,
+    TurnStatus, WorkspaceReference,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -27,7 +27,27 @@ use crate::{
 };
 
 /// Shared SQL column list selecting all persisted `Turn` columns from `turns`.
-pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider_id, model_id, prompt, status, permission_mode, attachments_json, references_json, started_at, completed_at, failure_json";
+pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider_id, model_id, prompt, status, permission_mode, attachments_json, references_json, skills_json, started_at, completed_at, failure_json";
+
+/// Serializes turn skill references for SQLite persistence, stripping ephemeral `resolved_path`.
+pub(in crate::storage) fn serialize_persisted_skills(
+    skills: &[SkillReference],
+) -> Result<String, rusqlite::Error> {
+    if skills.is_empty() {
+        return Ok("[]".to_string());
+    }
+    let sanitized: Vec<SkillReference> = skills
+        .iter()
+        .map(|skill| SkillReference {
+            name: skill.name.clone(),
+            path: skill.path.clone(),
+            resolved_path: None,
+            user_invocation_only: skill.user_invocation_only,
+        })
+        .collect();
+    serde_json::to_string(&sanitized)
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
+}
 
 /// Batched turn state persisted atomically on item boundaries, periodic flushes, and turn settlement.
 pub(crate) struct TurnFlushBatch<'a> {
@@ -260,6 +280,7 @@ impl Store {
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
         let references_json = serde_json::to_string(&turn.references)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let skills_json = serialize_persisted_skills(&turn.skills)?;
         let ordinal: i64 = if turn.ordinal > 0 {
             i64::from(turn.ordinal)
         } else {
@@ -301,9 +322,9 @@ impl Store {
         tx.prepare_cached(
             "INSERT INTO turns (
                  id, thread_id, ordinal, kind, provider_id, instance_id, model_id,
-                 permission_mode, prompt, attachments_json, references_json, status, started_at
+                 permission_mode, prompt, attachments_json, references_json, skills_json, status, started_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(params![
             turn.id,
@@ -320,6 +341,7 @@ impl Store {
             turn.prompt,
             attachments_json,
             references_json,
+            skills_json,
             turn.status.as_str(),
             turn.started_at,
         ])?;
@@ -596,6 +618,9 @@ pub(super) fn read_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
     let references_json: String = row.get("references_json")?;
     let references: Vec<WorkspaceReference> = serde_json::from_str(&references_json)
         .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
+    let skills_json: String = row.get("skills_json")?;
+    let skills: Vec<SkillReference> = serde_json::from_str(&skills_json)
+        .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
     let failure_json: Option<String> = row.get("failure_json")?;
     let failure = failure_json
         .map(|json| {
@@ -628,6 +653,7 @@ pub(super) fn read_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         permission_mode,
         attachments,
         references,
+        skills,
         queue: None,
         error,
         items: Vec::new(),

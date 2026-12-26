@@ -358,6 +358,8 @@ async fn composer_attachments_four_class_acceptance_matrix() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -463,6 +465,8 @@ async fn composer_attachments_four_class_acceptance_matrix() {
                     permission_mode: PermissionMode::ReadOnly,
                     model_id: None,
                     reasoning_effort: None,
+                    skills: Vec::new(),
+                    handoff_context: None,
                 },
             )
             .await,
@@ -487,6 +491,8 @@ async fn composer_attachments_four_class_acceptance_matrix() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -549,6 +555,8 @@ async fn composer_attachments_four_class_acceptance_matrix() {
                     permission_mode: PermissionMode::ReadOnly,
                     model_id: None,
                     reasoning_effort: None,
+                    skills: Vec::new(),
+                    handoff_context: None,
                 },
             )
             .await,
@@ -572,6 +580,8 @@ async fn composer_attachments_four_class_acceptance_matrix() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -667,6 +677,8 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -690,6 +702,8 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -771,6 +785,8 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
                     permission_mode: PermissionMode::ReadOnly,
                     model_id: None,
                     reasoning_effort: None,
+                    skills: Vec::new(),
+                    handoff_context: None,
                 },
             )
             .await,
@@ -793,6 +809,8 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await

@@ -9,8 +9,8 @@ use std::{
 
 use pamu_provider_api::{
     CompactionTrigger, ContextUsage, ExecutionPlan, FailureDetail, PermissionMode, PlanStep,
-    SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus, TurnAttachmentMeta,
-    TurnStatus, WorkspaceReference,
+    SkillReference, SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus,
+    TurnAttachmentMeta, TurnStatus, WorkspaceReference,
 };
 use uuid::Uuid;
 
@@ -68,6 +68,7 @@ pub(crate) struct LiveTurnState {
     permission_mode: PermissionMode,
     attachments: Vec<TurnAttachmentMeta>,
     references: Vec<WorkspaceReference>,
+    skills: Vec<SkillReference>,
     queue: Option<TurnQueueSummary>,
     pub(super) response: String,
     error: Option<String>,
@@ -109,6 +110,7 @@ impl LiveTurnState {
             permission_mode: turn.permission_mode,
             attachments: turn.attachments.clone(),
             references: turn.references.clone(),
+            skills: turn.skills.clone(),
             queue: turn.queue.clone(),
             response: turn.response.clone(),
             error: turn.error.clone(),
@@ -635,6 +637,7 @@ impl LiveTurnState {
             permission_mode: self.permission_mode,
             attachments: self.attachments.clone(),
             references: self.references.clone(),
+            skills: self.skills.clone(),
             queue: self.queue.clone(),
             error: self.error.clone(),
             items: self
@@ -665,6 +668,7 @@ impl LiveTurnState {
             permission_mode: self.permission_mode,
             attachments: self.attachments.clone(),
             references: self.references.clone(),
+            skills: self.skills.clone(),
             queue: self.queue.clone(),
             error: self.error.clone(),
             items: self.items.clone(),
