@@ -14,6 +14,7 @@ import {
   Copy,
   ExternalLink,
   FolderOpen,
+  Globe,
   Link2,
 } from "lucide-react";
 import {
@@ -41,6 +42,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { isHtmlWorkspacePath } from "@/lib/browser-preview";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   dispatchTreeRowClick,
@@ -78,6 +80,7 @@ export interface WorkspaceFileTreeProps {
   onCopyAbsolutePath: (entry: WorkspaceDirectoryEntry) => void;
   onRevealInFileManager: (entry: WorkspaceDirectoryEntry) => void;
   onOpenExternal: (entry: WorkspaceDirectoryEntry) => void;
+  onPreviewHtml?: (entry: WorkspaceDirectoryEntry) => void;
   onInsertMention: (entry: WorkspaceDirectoryEntry) => void;
   onRetryRoot: () => void;
 }
@@ -266,6 +269,7 @@ function WorkspaceFileTreeContextMenu({
   onCopyAbsolutePath,
   onRevealInFileManager,
   onOpenExternal,
+  onPreviewHtml,
   onInsertMention,
 }: {
   entry: WorkspaceDirectoryEntry;
@@ -273,11 +277,28 @@ function WorkspaceFileTreeContextMenu({
   onCopyAbsolutePath: (entry: WorkspaceDirectoryEntry) => void;
   onRevealInFileManager: (entry: WorkspaceDirectoryEntry) => void;
   onOpenExternal: (entry: WorkspaceDirectoryEntry) => void;
+  onPreviewHtml?: (entry: WorkspaceDirectoryEntry) => void;
   onInsertMention: (entry: WorkspaceDirectoryEntry) => void;
 }) {
   const { t } = useTranslation();
+  const canPreviewHtml =
+    Boolean(onPreviewHtml) &&
+    entry.kind === "file" &&
+    isHtmlWorkspacePath(entry.relativePath);
   return (
     <AppContextMenuContent className="min-w-52">
+      {canPreviewHtml && onPreviewHtml && (
+        <>
+          <AppContextMenuItem
+            onClick={() => onPreviewHtml(entry)}
+            className="text-sm"
+          >
+            <Globe className="size-3.5" />
+            <span>{t("markdown.previewHtmlInBrowser")}</span>
+          </AppContextMenuItem>
+          <ContextMenuSeparator />
+        </>
+      )}
       <AppContextMenuItem
         onClick={() => onCopyRelativePath(entry)}
         className="text-sm"
@@ -338,6 +359,7 @@ export function WorkspaceFileTree({
   onCopyAbsolutePath,
   onRevealInFileManager,
   onOpenExternal,
+  onPreviewHtml,
   onInsertMention,
   onRetryRoot,
 }: WorkspaceFileTreeProps) {
@@ -591,6 +613,7 @@ export function WorkspaceFileTree({
             onCopyAbsolutePath={onCopyAbsolutePath}
             onRevealInFileManager={onRevealInFileManager}
             onOpenExternal={onOpenExternal}
+            onPreviewHtml={onPreviewHtml}
             onInsertMention={onInsertMention}
           />
         )}

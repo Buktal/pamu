@@ -7,6 +7,7 @@ import { minBy } from "es-toolkit";
 import { create } from "zustand";
 import { readWorkspaceFilePreview } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
+import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
 import { utf8ByteLength } from "@/lib/utils";
 import {
@@ -26,7 +27,8 @@ export interface WorkspaceFilePreviewTab {
   viewMode: PreviewViewMode;
   wrapLines: boolean;
   lastUsed: number;
-  targetLine?: { line: number; nonce: number } | null;
+  targetLine?: { line: number; endLine?: number; nonce: number } | null;
+  reviewComment?: CodeReviewCommentTarget | null;
   status:
     | { kind: "loading"; token: number }
     | { kind: "ready"; preview: WorkspaceFilePreview; payloadBytes: number }
@@ -48,8 +50,14 @@ export interface WorkspaceFilePreviewStoreState {
   activeRootKey: string | null;
   fileTreeCollapsed: boolean;
   openFileTab: (
-    target: ExecutionRootTarget & { relativePath: string; targetLine?: number },
+    target: ExecutionRootTarget & {
+      relativePath: string;
+      targetLine?: number;
+      targetEndLine?: number;
+      reviewComment?: CodeReviewCommentTarget | null;
+    },
   ) => Promise<void>;
+  clearTabReviewComment: (rootKey: string, relativePath: string) => void;
   selectFileTab: (rootKey: string, relativePath: string) => Promise<void>;
   closeFileTab: (rootKey: string, relativePath: string) => void;
   closeExecutionRootTabs: (rootKey: string) => void;
@@ -90,7 +98,9 @@ export function getExecutionRootFilePreviewSlice(
 // Counts retained display content rather than the original disk size of truncated previews.
 function previewPayloadBytes(preview: WorkspaceFilePreview): number {
   if (preview.kind === "text") return utf8ByteLength(preview.content);
-  if (preview.kind === "image") return preview.dataBase64.length;
+  if (preview.kind === "image" || preview.kind === "document") {
+    return preview.dataBase64.length;
+  }
   return 0;
 }
 
@@ -225,9 +235,14 @@ class FilePreviewActions {
     });
   }
 
-  // Opens or selects one read-only tab (optionally jumping to a source line) and closes the oldest tab on overflow.
+  // Opens or selects one read-only tab (optionally jumping to a source line and attaching a review annotation).
   openFileTab = async (
-    target: ExecutionRootTarget & { relativePath: string; targetLine?: number },
+    target: ExecutionRootTarget & {
+      relativePath: string;
+      targetLine?: number;
+      targetEndLine?: number;
+      reviewComment?: CodeReviewCommentTarget | null;
+    },
   ): Promise<void> => {
     const requestedLine =
       target.targetLine !== undefined &&
@@ -235,13 +250,24 @@ class FilePreviewActions {
       target.targetLine > 0
         ? target.targetLine
         : null;
+    const requestedEndLine =
+      requestedLine !== null &&
+      target.targetEndLine !== undefined &&
+      Number.isInteger(target.targetEndLine) &&
+      target.targetEndLine >= requestedLine
+        ? target.targetEndLine
+        : requestedLine;
+    const nextReviewComment =
+      target.reviewComment !== undefined ? target.reviewComment : undefined;
     const existing = this.store
       .get()
       .byRoot[target.rootKey]?.tabs.find(
         (tab) => tab.relativePath === target.relativePath,
       );
+    const forceSourceView =
+      requestedLine !== null || nextReviewComment !== undefined;
     if (existing) {
-      if (requestedLine !== null) {
+      if (forceSourceView) {
         const byRoot = updateTab(
           this.store.get().byRoot,
           target.rootKey,
@@ -249,7 +275,18 @@ class FilePreviewActions {
           (tab) => ({
             ...tab,
             viewMode: "source",
-            targetLine: { line: requestedLine, nonce: ++this.clock },
+            ...(requestedLine !== null
+              ? {
+                  targetLine: {
+                    line: requestedLine,
+                    endLine: requestedEndLine ?? requestedLine,
+                    nonce: ++this.clock,
+                  },
+                }
+              : { targetLine: undefined }),
+            ...(nextReviewComment !== undefined
+              ? { reviewComment: nextReviewComment }
+              : {}),
           }),
         );
         this.store.set({ byRoot });
@@ -283,11 +320,20 @@ class FilePreviewActions {
             ...root.tabs,
             {
               relativePath: target.relativePath,
-              viewMode: requestedLine !== null ? "source" : "rendered",
+              viewMode: forceSourceView ? "source" : "rendered",
               wrapLines: false,
               lastUsed: ++this.clock,
               ...(requestedLine !== null
-                ? { targetLine: { line: requestedLine, nonce: ++this.clock } }
+                ? {
+                    targetLine: {
+                      line: requestedLine,
+                      endLine: requestedEndLine ?? requestedLine,
+                      nonce: ++this.clock,
+                    },
+                  }
+                : {}),
+              ...(nextReviewComment !== undefined
+                ? { reviewComment: nextReviewComment }
                 : {}),
               status: { kind: "evicted" },
             },
@@ -456,6 +502,14 @@ export function createWorkspaceFilePreviewStore() {
           byRoot: updateTab(get().byRoot, rootKey, path, (tab) => ({
             ...tab,
             wrapLines: !tab.wrapLines,
+          })),
+        }),
+      clearTabReviewComment: (rootKey, path) =>
+        set({
+          byRoot: updateTab(get().byRoot, rootKey, path, (tab) => ({
+            ...tab,
+            reviewComment: null,
+            targetLine: null,
           })),
         }),
       setFileTreeCollapsed: (fileTreeCollapsed) => set({ fileTreeCollapsed }),

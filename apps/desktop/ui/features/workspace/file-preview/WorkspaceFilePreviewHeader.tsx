@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Eye,
   FolderOpen,
+  Globe,
   WrapText,
 } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
@@ -42,6 +43,7 @@ export interface WorkspaceFilePreviewHeaderProps {
   onViewModeChange: (mode: PreviewViewMode) => void;
   onToggleWrapLines: () => void;
   onCopyContent: () => void;
+  onPreviewInBrowser?: () => void;
   onRevealInFileManager: () => void;
   onOpenExternal: () => void;
 }
@@ -166,6 +168,14 @@ export function WorkspaceFilePreviewHeader(
             onClick={props.onCopyContent}
           >
             {props.copied ? <Check className="text-success" /> : <Copy />}
+          </PreviewAction>
+        )}
+        {props.onPreviewInBrowser && (
+          <PreviewAction
+            label={t("markdown.previewHtmlInBrowser")}
+            onClick={props.onPreviewInBrowser}
+          >
+            <Globe />
           </PreviewAction>
         )}
         <PreviewAction

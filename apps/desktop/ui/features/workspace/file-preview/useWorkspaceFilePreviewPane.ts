@@ -101,6 +101,8 @@ export function usePreviewPaneModel({
   }, [preview, rootKey]);
 
   return {
+    workspaceId: executionRoot.workspaceId,
+    worktreePath: executionRoot.worktreePath,
     rootKey,
     slice,
     actions,

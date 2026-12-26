@@ -43,6 +43,7 @@ import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   appToast,
+  clampGlobalSeedPermissionMode,
   type NoticeErrorKey,
   THREADS_QUERY_KEY,
   useDraftStore,
@@ -245,7 +246,9 @@ export async function createWorkspaceThread(
     const { settings } = useSettingsStore.getState();
     const providerInstance = settings.providerInstances[params.instanceId];
     const resolvedPermissionMode =
-      params.permissionMode ?? providerInstance?.lastPermissionMode ?? "ask";
+      params.permissionMode ??
+      params.workspace.defaultPermissionMode ??
+      clampGlobalSeedPermissionMode(providerInstance?.lastPermissionMode);
     const provider: ProviderLaunchSpec = providerInstance
       ? buildInstanceProviderSettings(providerInstance)
       : {
