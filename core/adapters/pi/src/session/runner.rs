@@ -115,7 +115,13 @@ impl Session {
         }
 
         let prompt_id = Uuid::new_v4().to_string();
+        let has_handoff = input
+            .handoff_context
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty());
         if input.attachments.is_empty()
+            && input.skills.is_empty()
+            && !has_handoff
             && let Some(custom_instructions) = parse_compact_command(&input.prompt)
         {
             let mut payload = json!({ "type": "compact", "id": prompt_id });

@@ -436,6 +436,8 @@ async fn codex_delivers_data_url_images_and_degrades_non_images_to_paths() {
                 prompt: "/inspect-attachments analyze".into(),
                 attachments: vec![to_meta(&staged_img), to_meta(&staged_pdf)],
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
@@ -609,6 +611,8 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
                 reasoning_effort: None,
                 attachments: vec![],
                 references: vec![],
+                skills: vec![],
+                handoff_context: None,
             },
         })
         .await
@@ -646,6 +650,8 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
                 reasoning_effort: None,
                 attachments: vec![],
                 references: vec![],
+                skills: vec![],
+                handoff_context: None,
             },
         })
         .await

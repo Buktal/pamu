@@ -585,3 +585,65 @@ fn turn_tool_output_bytes_clears_on_tool_end_and_bounds_entries() {
         "tool_output_bytes must stay capped at MAX_TRACKED_TOOL_CALLS"
     );
 }
+
+/// Verifies Pi compiles a standalone leading `$skill` turn (no handoff) into `/skill:<name>`
+/// and falls back to explicit verified `SKILL.md` pointers when handoff or multiple skills exist.
+#[tokio::test]
+async fn formats_pi_single_skill_as_native_command_and_multi_or_handoff_with_path_notes() {
+    use pamu_provider_api::{SkillReference, TurnInput};
+
+    let single = TurnInput {
+        prompt: "$deploy staging now".into(),
+        skills: vec![SkillReference {
+            name: "deploy".into(),
+            path: None,
+            resolved_path: Some("/repo/.pi/skills/deploy/SKILL.md".into()),
+            user_invocation_only: false,
+        }],
+        ..TurnInput::default()
+    };
+    let single_payload = crate::events::build_prompt_payload("p-single", &single).await;
+    assert_eq!(single_payload["message"], "/skill:deploy staging now");
+
+    let with_handoff = TurnInput {
+        prompt: "$deploy staging".into(),
+        handoff_context: Some("<earlier_conversation>\nUser: hi\n</earlier_conversation>".into()),
+        skills: vec![SkillReference {
+            name: "deploy".into(),
+            path: None,
+            resolved_path: Some("/repo/.pi/skills/deploy/SKILL.md".into()),
+            user_invocation_only: false,
+        }],
+        ..TurnInput::default()
+    };
+    let handoff_payload = crate::events::build_prompt_payload("p-handoff", &with_handoff).await;
+    let handoff_msg = handoff_payload["message"].as_str().unwrap();
+    assert!(handoff_msg.starts_with("<earlier_conversation>"));
+    assert!(handoff_msg.contains("$deploy staging"));
+    assert!(
+        handoff_msg.contains("[User invoked skill \"deploy\": /repo/.pi/skills/deploy/SKILL.md]")
+    );
+
+    let multi = TurnInput {
+        prompt: "$alpha and $beta".into(),
+        skills: vec![
+            SkillReference {
+                name: "alpha".into(),
+                path: None,
+                resolved_path: Some("/repo/.pi/skills/alpha/SKILL.md".into()),
+                user_invocation_only: false,
+            },
+            SkillReference {
+                name: "beta".into(),
+                path: None,
+                resolved_path: Some("/repo/.pi/skills/beta/SKILL.md".into()),
+                user_invocation_only: true,
+            },
+        ],
+        ..TurnInput::default()
+    };
+    let multi_payload = crate::events::build_prompt_payload("p-multi", &multi).await;
+    let multi_msg = multi_payload["message"].as_str().unwrap();
+    assert!(multi_msg.contains("[User invoked skill \"alpha\": /repo/.pi/skills/alpha/SKILL.md]"));
+    assert!(multi_msg.contains("[User invoked skill \"beta\": /repo/.pi/skills/beta/SKILL.md]"));
+}

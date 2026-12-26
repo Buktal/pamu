@@ -12,6 +12,7 @@ import type {
   InteractionReply,
   PermissionMode,
   QuestionAnswer,
+  SkillReference,
   TurnAttachmentMeta,
   TurnInput,
   WorkspaceReference,
@@ -109,6 +110,8 @@ async function handleCompactCommand(
           reasoningEffort: runtime.activeReasoningEffort,
           attachments: [],
           references: [],
+          skills: [],
+          handoffContext: null,
         },
         process.cwd(),
       );
@@ -287,10 +290,19 @@ const workspaceReferenceSchema: z.ZodType<WorkspaceReference> = z.object({
   kind: z.enum(["file", "directory"]),
 });
 
+const skillReferenceSchema: z.ZodType<SkillReference> = z.object({
+  name: z.string(),
+  path: defaultedNullableStringSchema,
+  resolvedPath: optionalNullableStringSchema,
+  userInvocationOnly: z.boolean().default(false),
+});
+
 const turnInputSchema: z.ZodType<TurnInput> = z.object({
   prompt: z.string(),
   attachments: z.array(turnAttachmentMetaSchema),
   references: z.array(workspaceReferenceSchema),
+  skills: z.array(skillReferenceSchema).default([]),
+  handoffContext: defaultedNullableStringSchema,
   permissionMode: permissionModeSchema,
   modelId: defaultedNullableStringSchema,
   reasoningEffort: defaultedNullableStringSchema,

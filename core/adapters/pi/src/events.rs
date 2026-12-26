@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use pamu_adapter_support::{
     attachments::prepare_prompt_attachments_async,
     failure::build_provider_failure,
+    skills::format_invoked_skill_pointers,
     tools::{compact_title, extract_command_from_input, extract_tool_title, format_json_payload},
     turn::{ToolCallCompletion, ToolCallStart},
 };
@@ -17,8 +18,7 @@ use pamu_provider_api::{
 
 use crate::{PI_MAX_INLINE_IMAGE_BYTES, PI_MAX_INLINE_TOTAL_BYTES};
 
-/// Builds a Pi `prompt` RPC frame with inline raster images (within byte budgets) and appended
-/// local path notes that keep leading `/command` tokens intact.
+/// Builds a Pi `prompt` RPC frame with optional handoff context, native skill invocation, and images.
 pub(crate) async fn build_prompt_payload(prompt_id: &str, input: &TurnInput) -> Value {
     let prepared = prepare_prompt_attachments_async(
         input.prompt.clone(),
@@ -28,6 +28,11 @@ pub(crate) async fn build_prompt_payload(prompt_id: &str, input: &TurnInput) -> 
         PI_MAX_INLINE_TOTAL_BYTES,
     )
     .await;
+    let message = format_pi_prompt_text(
+        input.handoff_context.as_deref(),
+        &prepared.prompt_text,
+        &input.skills,
+    );
     let images: Vec<Value> = prepared
         .inline_images
         .into_iter()
@@ -44,16 +49,53 @@ pub(crate) async fn build_prompt_payload(prompt_id: &str, input: &TurnInput) -> 
         json!({
             "type": "prompt",
             "id": prompt_id,
-            "message": prepared.prompt_text,
+            "message": message,
         })
     } else {
         json!({
             "type": "prompt",
             "id": prompt_id,
-            "message": prepared.prompt_text,
+            "message": message,
             "images": images,
         })
     }
+}
+
+/// Formats Pi prompt text using `/skill:<name>` for a standalone leading skill turn without
+/// handoff context, or appending verified `SKILL.md` pointers otherwise.
+fn format_pi_prompt_text(
+    handoff_context: Option<&str>,
+    prompt_text: &str,
+    skills: &[pamu_provider_api::SkillReference],
+) -> String {
+    let handoff = handoff_context
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    if handoff.is_none()
+        && skills.len() == 1
+        && let Some(skill) = skills.first()
+    {
+        let leading_trimmed = prompt_text.trim_start();
+        let needle = format!("${}", skill.name);
+        if let Some(after) = leading_trimmed.strip_prefix(&needle)
+            && (after.is_empty() || after.starts_with(char::is_whitespace))
+        {
+            return format!("/skill:{}{after}", skill.name);
+        }
+    }
+
+    let mut sections = Vec::with_capacity(2 + skills.len());
+    if let Some(ctx) = handoff {
+        sections.push(ctx.to_string());
+    }
+    if !prompt_text.is_empty() {
+        sections.push(prompt_text.to_string());
+    }
+    let skill_notes = format_invoked_skill_pointers(skills);
+    if !skill_notes.is_empty() {
+        sections.push(skill_notes.join("\n"));
+    }
+    sections.join("\n\n")
 }
 
 /// Parses a Pi `tool_execution_start` (or fallback `update`/`end`) event into a `ToolCallStart`.

@@ -667,6 +667,8 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
                     to_meta(&staged_txt),
                 ],
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
@@ -695,9 +697,13 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
     assert_eq!(
         blocks1.len(),
         3,
-        "expected text + image + pdf document blocks"
+        "expected image + pdf document + text blocks"
     );
-    let text1 = blocks1[0]["text"].as_str().unwrap();
+    assert_eq!(blocks1[0]["type"], "image");
+    assert_eq!(blocks1[0]["mediaType"], "image/png");
+    assert_eq!(blocks1[1]["type"], "document");
+    assert_eq!(blocks1[1]["mediaType"], "application/pdf");
+    let text1 = blocks1[2]["text"].as_str().unwrap();
     assert!(
         text1.starts_with("/inspect-attachments check these"),
         "leading slash command must never be prefixed: {text1}"
@@ -705,10 +711,6 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
     assert!(text1.contains("shot.png"));
     assert!(text1.contains("brief.pdf"));
     assert!(text1.contains("notes.txt"));
-    assert_eq!(blocks1[1]["type"], "image");
-    assert_eq!(blocks1[1]["mediaType"], "image/png");
-    assert_eq!(blocks1[2]["type"], "document");
-    assert_eq!(blocks1[2]["mediaType"], "application/pdf");
 
     // Turn 2: 99-page PDF exceeds remaining 97-page session budget -> degrades cleanly to path-only.
     let staged_big_pdf = services
@@ -732,6 +734,8 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
                 prompt: "/inspect-attachments second".into(),
                 attachments: vec![to_meta(&staged_big_pdf)],
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,

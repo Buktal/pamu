@@ -26,7 +26,13 @@ impl Session {
         input: &TurnInput,
     ) -> Result<(), http::HttpError> {
         let trimmed = input.prompt.trim();
+        let has_handoff = input
+            .handoff_context
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty());
         if input.attachments.is_empty()
+            && input.skills.is_empty()
+            && !has_handoff
             && let Some((name, rest)) = parse_slash_command(trimmed)
         {
             if name == "compact" {
@@ -467,7 +473,7 @@ pub(super) async fn apply_session_model(
 }
 
 /// Builds the OpenCode 2.x `POST /api/session/{id}/prompt` JSON body with inline data-URI images and path notes.
-async fn build_prompt_payload(input: &TurnInput) -> Value {
+pub(crate) async fn build_prompt_payload(input: &TurnInput) -> Value {
     let prepared = prepare_prompt_attachments_async(
         input.prompt.clone(),
         input.attachments.clone(),
@@ -488,9 +494,28 @@ async fn build_prompt_payload(input: &TurnInput) -> Value {
         })
         .collect();
 
-    let mut payload = json!({ "text": prepared.prompt_text });
+    let text = match input
+        .handoff_context
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(ctx) if prepared.prompt_text.is_empty() => ctx.to_string(),
+        Some(ctx) => format!("{ctx}\n\n{}", prepared.prompt_text),
+        None => prepared.prompt_text,
+    };
+    let mut payload = json!({ "text": text });
     if !files.is_empty() {
         payload["files"] = Value::Array(files);
+    }
+    let runnable_skills: Vec<Value> = input
+        .skills
+        .iter()
+        .filter(|skill| skill.path.is_none() || skill.resolved_path.is_some())
+        .map(|skill| json!({ "id": skill.name }))
+        .collect();
+    if !runnable_skills.is_empty() {
+        payload["skills"] = Value::Array(runnable_skills);
     }
     payload
 }

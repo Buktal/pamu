@@ -9,7 +9,8 @@ use agent_client_protocol::v1::{
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments_async, session, turn::NativeOutcome,
+    attachments::prepare_prompt_attachments_async, session, skills::format_invoked_skill_pointers,
+    turn::NativeOutcome,
 };
 use pamu_provider_api::{CompactionTrigger, ProviderEvent, TurnInput, TurnStatus};
 
@@ -69,7 +70,8 @@ impl AcpConversation {
         .await
         .map_err(|_| agent_client_protocol::Error::internal_error())?;
 
-        let blocks = build_acp_prompt_blocks(&turn_input, self.supports_vision).await;
+        let blocks =
+            build_acp_prompt_blocks(&turn_input, self.supports_vision, &*self.flavor).await;
         self.session
             .as_mut()
             .expect("session was just opened")
@@ -275,8 +277,12 @@ fn build_acp_compact_prompt(
     "/compact".to_string()
 }
 
-/// Builds ACP prompt blocks: text with appended claimed paths plus `ContentBlock::Image` when negotiated.
-async fn build_acp_prompt_blocks(input: &TurnInput, supports_image: bool) -> Vec<ContentBlock> {
+/// Builds ACP prompt blocks with optional flavor-escaped handoff context, attachments, and skill pointers.
+async fn build_acp_prompt_blocks(
+    input: &TurnInput,
+    supports_image: bool,
+    flavor: &dyn crate::flavor::AcpFlavor,
+) -> Vec<ContentBlock> {
     let prepared = prepare_prompt_attachments_async(
         input.prompt.clone(),
         input.attachments.clone(),
@@ -285,8 +291,29 @@ async fn build_acp_prompt_blocks(input: &TurnInput, supports_image: bool) -> Vec
         ACP_MAX_INLINE_TOTAL_BYTES,
     )
     .await;
-    let mut blocks = Vec::with_capacity(1 + prepared.inline_images.len());
-    blocks.push(ContentBlock::from(prepared.prompt_text));
+    let handoff = input
+        .handoff_context
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let skill_notes = format_invoked_skill_pointers(&input.skills);
+    let prompt_text = if skill_notes.is_empty() {
+        prepared.prompt_text
+    } else if prepared.prompt_text.is_empty() {
+        skill_notes.join("\n")
+    } else {
+        format!("{}\n\n{}", prepared.prompt_text, skill_notes.join("\n"))
+    };
+
+    let mut blocks =
+        Vec::with_capacity(usize::from(handoff.is_some()) + 1 + prepared.inline_images.len());
+    if let Some(ctx) = handoff {
+        let escaped = flavor.escape_handoff_context(ctx);
+        blocks.push(ContentBlock::from(format!("{escaped}\n\n")));
+    }
+    if !prompt_text.is_empty() || blocks.is_empty() {
+        blocks.push(ContentBlock::from(prompt_text));
+    }
     for image in prepared.inline_images {
         blocks.push(ContentBlock::Image(ImageContent::new(
             image.base64,

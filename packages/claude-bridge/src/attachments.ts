@@ -10,6 +10,7 @@ import { open } from "node:fs/promises";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TurnAttachmentMeta, TurnInput } from "@pamu/contracts";
 import { PDFDocument } from "pdf-lib";
+import { planClaudeSkillDispatch } from "./skillDispatch";
 
 export const CLAUDE_MAX_INLINE_BYTES = 28 * 1024 * 1024;
 export const CLAUDE_MAX_SESSION_PDF_BYTES = 28 * 1024 * 1024;
@@ -52,13 +53,12 @@ export async function countPdfPages(bytes: Buffer): Promise<number> {
   }
 }
 
-// Appends claimed attachment file paths cleanly after `prompt` without altering leading `/command` tokens.
-function appendAttachmentPaths(
-  prompt: string,
+// Formats claimed attachment file paths into a standalone block, or `null` when none are claimed.
+function formatAttachmentPathsBlock(
   attachments: readonly TurnAttachmentMeta[],
   inlinedIds: ReadonlySet<string>,
-): string {
-  if (attachments.length === 0) return prompt;
+): string | null {
+  if (attachments.length === 0) return null;
   const lines: string[] = ["Attached files:"];
   for (const attachment of attachments) {
     if (!attachment.claimedPath) continue;
@@ -67,9 +67,7 @@ function appendAttachmentPaths(
       `- ${attachment.fileName} (${attachment.mimeType}, ${attachment.sizeBytes} bytes): ${attachment.claimedPath}${suffix}`,
     );
   }
-  if (lines.length === 1) return prompt;
-  const block = lines.join("\n");
-  return prompt.trim().length === 0 ? block : `${prompt}\n\n${block}`;
+  return lines.length > 1 ? lines.join("\n") : null;
 }
 
 // Opens one file handle, checks `isFile()`, and reads at most `maxBytes + 1` bytes to prevent TOCTOU and OOM.
@@ -110,15 +108,11 @@ async function readBoundedAttachment(
   return result.ok && result.bytes.length > 0 ? result.bytes : null;
 }
 
-// Builds `SDKUserMessage["message"]["content"]` combining text paths, inline images, and budgeted inline PDFs.
+// Builds `SDKUserMessage["message"]["content"]` placing media before text blocks so final `/skill` expansion works.
 export async function buildClaudeUserContent(
   input: TurnInput,
   pdfBudget: ClaudePdfSessionBudget,
 ): Promise<SDKUserMessage["message"]["content"]> {
-  if (input.attachments.length === 0) {
-    return input.prompt;
-  }
-
   const inlinedIds = new Set<string>();
   const mediaBlocks: UserContentBlock[] = [];
   let remainingTurnInlineBytes = CLAUDE_MAX_INLINE_BYTES;
@@ -189,13 +183,47 @@ export async function buildClaudeUserContent(
     }
   }
 
-  const promptText = appendAttachmentPaths(
+  // Compile skill blocks before attaching filenames so `$skill` tokens in paths cannot split dispatch.
+  const skillSegments = planClaudeSkillDispatch(
     input.prompt,
+    input.skills,
+  ).filter((segment) => segment.length > 0);
+  const attachmentBlock = formatAttachmentPathsBlock(
     input.attachments,
     inlinedIds,
   );
-  if (mediaBlocks.length === 0) {
-    return promptText;
+  const textSegments: string[] = [];
+  const handoff = input.handoffContext?.trim();
+  if (handoff) {
+    textSegments.push(handoff);
   }
-  return [{ type: "text", text: promptText }, ...mediaBlocks];
+  if (!attachmentBlock) {
+    textSegments.push(...skillSegments);
+  } else if (skillSegments.length === 0) {
+    textSegments.push(attachmentBlock);
+  } else if (skillSegments.length === 1) {
+    const only = skillSegments[0] ?? "";
+    if (input.skills.length > 0 && only.startsWith("/")) {
+      textSegments.push(attachmentBlock, only);
+    } else {
+      textSegments.push(`${only}\n\n${attachmentBlock}`);
+    }
+  } else {
+    const lastIdx = skillSegments.length - 1;
+    const leading = skillSegments[lastIdx - 1] ?? "";
+    textSegments.push(...skillSegments.slice(0, lastIdx - 1));
+    textSegments.push(`${leading}\n\n${attachmentBlock}`);
+    textSegments.push(skillSegments[lastIdx] ?? "");
+  }
+  if (mediaBlocks.length === 0 && textSegments.length === 0) {
+    return "";
+  }
+  if (mediaBlocks.length === 0 && textSegments.length === 1) {
+    return textSegments[0] ?? "";
+  }
+  const textBlocks: UserContentBlock[] = textSegments.map((text) => ({
+    type: "text",
+    text,
+  }));
+  return [...mediaBlocks, ...textBlocks];
 }
