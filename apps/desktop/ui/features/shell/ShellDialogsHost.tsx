@@ -1,35 +1,117 @@
 /**
- * Centralized host mounting all shell-level modal dialogs (About, Updater, Diagnostics, Exit,
- * Thread Search, Git Workflow, and banner-triggered Thread Delete confirmation).
+ * Centralized host lazily mounting shell-level modal dialogs only when opened
+ * (About, Updater, Diagnostics, Exit, Trust, Command Palette, Git/PR Delivery,
+ * Managed Worktrees, Session Import, Checkpoint Restore, and banner-triggered Thread Delete).
  */
 import type { DeleteThreadOptions, Thread } from "@pamu/contracts";
-import { useCallback } from "react";
+import { lazy, Suspense, useCallback } from "react";
 import { previewThreadDelete } from "@/agent/client";
-import { NativeSessionImportDialog } from "@/features/providers/session-import";
-import { UpdateStatusDialog } from "@/features/settings/updater";
-import { CheckpointRestoreDialog } from "@/features/threads/checkpoints";
-import {
-  deleteWorkspaceThread,
-  WorkspaceTrustDialog,
-} from "@/features/workspace";
-import { ExecutionRootDeliveryHost } from "@/features/workspace/delivery";
-import { ManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
-import { CommandPaletteDialog } from "./command-palette";
-import { DiagnosticBundleDialog } from "./diagnostics";
-import { ExitConfirmDialog } from "./lifecycle";
-import { ThreadDeleteDialog } from "./sidebar";
-import { AboutDialog } from "./titlebar";
+import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
+import { useCheckpointRestoreDialogStore } from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
+import { useGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { usePullRequestStore } from "@/features/workspace/pull-requests/pullRequestStore";
+import { deleteWorkspaceThread } from "@/features/workspace/workspaceCommands";
+import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
+import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
+import { useDialogStore, useLifecycleStore } from "@/state";
+
+const AboutDialog = lazy(() =>
+  import("./titlebar/AboutDialog").then((m) => ({ default: m.AboutDialog })),
+);
+const UpdateStatusDialog = lazy(() =>
+  import("@/features/settings/updater/UpdateStatusDialog").then((m) => ({
+    default: m.UpdateStatusDialog,
+  })),
+);
+const DiagnosticBundleDialog = lazy(() =>
+  import("./diagnostics/DiagnosticBundleDialog").then((m) => ({
+    default: m.DiagnosticBundleDialog,
+  })),
+);
+const ExitConfirmDialog = lazy(() =>
+  import("./lifecycle/ExitConfirmDialog").then((m) => ({
+    default: m.ExitConfirmDialog,
+  })),
+);
+const WorkspaceTrustDialog = lazy(() =>
+  import("@/features/workspace/WorkspaceTrustDialog").then((m) => ({
+    default: m.WorkspaceTrustDialog,
+  })),
+);
+const CommandPaletteDialog = lazy(() =>
+  import("./command-palette/CommandPaletteDialog").then((m) => ({
+    default: m.CommandPaletteDialog,
+  })),
+);
+const ExecutionRootDeliveryHost = lazy(() =>
+  import("@/features/workspace/delivery/ExecutionRootDeliveryHost").then(
+    (m) => ({ default: m.ExecutionRootDeliveryHost }),
+  ),
+);
+const ManagedWorktreesDialog = lazy(() =>
+  import("@/features/workspace/worktree-manage/ManagedWorktreesDialog").then(
+    (m) => ({ default: m.ManagedWorktreesDialog }),
+  ),
+);
+const NativeSessionImportDialog = lazy(() =>
+  import("@/features/providers/session-import/NativeSessionImportDialog").then(
+    (m) => ({ default: m.NativeSessionImportDialog }),
+  ),
+);
+const CheckpointRestoreDialog = lazy(() =>
+  import("@/features/threads/checkpoints/CheckpointRestoreDialog").then(
+    (m) => ({ default: m.CheckpointRestoreDialog }),
+  ),
+);
+const ThreadDeleteDialog = lazy(() =>
+  import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
+    default: m.ThreadDeleteDialog,
+  })),
+);
 
 export interface ShellDialogsHostProps {
   pendingBannerDelete: Thread | null;
   onCloseBannerDelete: () => void;
 }
 
-// Mounts all application-wide modal hosts and wires banner-triggered permanent thread deletion.
+// Mounts application-wide modal hosts on demand and wires banner-triggered permanent thread deletion.
 export function ShellDialogsHost({
   pendingBannerDelete,
   onCloseBannerDelete,
 }: ShellDialogsHostProps) {
+  const aboutOpen = useDialogStore((state) => state.aboutOpen);
+  const commandPaletteOpen = useDialogStore(
+    (state) => state.commandPaletteOpen,
+  );
+  const diagnosticBundleOpen = useDialogStore(
+    (state) => state.diagnosticBundleOpen,
+  );
+  const updaterDialogOpen = useUpdaterStore((state) => state.dialogOpen);
+  const exitPromptOpen = useLifecycleStore(
+    (state) => state.exitPrompt !== null,
+  );
+  const trustDialogOpen = useWorkspaceTrustStore(
+    (state) => state.pending !== null,
+  );
+  const gitWorkflowDialogOpen = useGitWorkflowStore(
+    (state) =>
+      state.createBranchOpen ||
+      state.commitDialogOpen ||
+      state.pushDialogOpen ||
+      state.switchAssistStep !== null,
+  );
+  const pullRequestDialogOpen = usePullRequestStore(
+    (state) => state.dialogOpen,
+  );
+  const managedWorktreesOpen = useManagedWorktreesDialogStore(
+    (state) => state.open || state.confirmTarget !== null,
+  );
+  const sessionImportOpen = useSessionImportDialogStore((state) => state.open);
+  const checkpointRestoreOpen = useCheckpointRestoreDialogStore(
+    (state) => state.open,
+  );
+
   const handleConfirmBannerDelete = useCallback(
     async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> => {
       const result = await deleteWorkspaceThread(thread, { options });
@@ -39,23 +121,27 @@ export function ShellDialogsHost({
   );
 
   return (
-    <>
-      <AboutDialog />
-      <UpdateStatusDialog />
-      <DiagnosticBundleDialog />
-      <ExitConfirmDialog />
-      <WorkspaceTrustDialog />
-      <CommandPaletteDialog />
-      <ExecutionRootDeliveryHost />
-      <ManagedWorktreesDialog />
-      <NativeSessionImportDialog />
-      <CheckpointRestoreDialog />
-      <ThreadDeleteDialog
-        thread={pendingBannerDelete}
-        onInspectImpact={previewThreadDelete}
-        onConfirmDelete={handleConfirmBannerDelete}
-        onClose={onCloseBannerDelete}
-      />
-    </>
+    <Suspense fallback={null}>
+      {aboutOpen && <AboutDialog />}
+      {updaterDialogOpen && <UpdateStatusDialog />}
+      {diagnosticBundleOpen && <DiagnosticBundleDialog />}
+      {exitPromptOpen && <ExitConfirmDialog />}
+      {trustDialogOpen && <WorkspaceTrustDialog />}
+      {commandPaletteOpen && <CommandPaletteDialog />}
+      {(gitWorkflowDialogOpen || pullRequestDialogOpen) && (
+        <ExecutionRootDeliveryHost />
+      )}
+      {managedWorktreesOpen && <ManagedWorktreesDialog />}
+      {sessionImportOpen && <NativeSessionImportDialog />}
+      {checkpointRestoreOpen && <CheckpointRestoreDialog />}
+      {pendingBannerDelete !== null && (
+        <ThreadDeleteDialog
+          thread={pendingBannerDelete}
+          onInspectImpact={previewThreadDelete}
+          onConfirmDelete={handleConfirmBannerDelete}
+          onClose={onCloseBannerDelete}
+        />
+      )}
+    </Suspense>
   );
 }

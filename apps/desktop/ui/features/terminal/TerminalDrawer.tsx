@@ -12,6 +12,11 @@ import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
 import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
@@ -125,41 +130,75 @@ function TerminalSplitPaneHeader({
         <span className="truncate">{session.label}</span>
       </Button>
 
-      <div className="flex shrink-0 items-center gap-0.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid={`terminal-split-pane-search-${session.terminalId}`}
-          aria-label={t("terminal.searchLabel")}
-          onClick={onSearch}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <Search className="size-3" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid={`terminal-split-pane-quote-${session.terminalId}`}
-          aria-label={t("terminal.quoteSelectionAction")}
-          disabled={!hasSelection}
-          onClick={onQuoteSelection}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <MessageSquareQuote className="size-3" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          data-testid={`terminal-split-pane-close-${session.terminalId}`}
-          aria-label={t("terminal.closeSplitPane", { label: session.label })}
-          onClick={onClose}
-          className="text-muted-foreground hover:text-foreground"
-        >
-          <X className="size-3" />
-        </Button>
+      <div className="flex shrink-0 items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid={`terminal-split-pane-search-${session.terminalId}`}
+                aria-label={t("terminal.searchLabel")}
+                onClick={onSearch}
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <Search className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">{t("terminal.searchLabel")}</span>
+          </AppTooltipContent>
+        </Tooltip>
+        {hasSelection && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-testid={`terminal-split-pane-quote-${session.terminalId}`}
+                  aria-label={t("terminal.quoteSelectionAction")}
+                  onClick={onQuoteSelection}
+                  className="text-muted-foreground hover:text-foreground"
+                />
+              }
+            >
+              <MessageSquareQuote className="size-3.5" />
+            </TooltipTrigger>
+            <AppTooltipContent side="top">
+              <span className="text-sm">
+                {t("terminal.quoteSelectionAction")}
+              </span>
+            </AppTooltipContent>
+          </Tooltip>
+        )}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid={`terminal-split-pane-close-${session.terminalId}`}
+                aria-label={t("terminal.closeSplitPane", {
+                  label: session.label,
+                })}
+                onClick={onClose}
+                className="text-muted-foreground hover:text-foreground"
+              />
+            }
+          >
+            <X className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">
+              {t("terminal.closeSplitPane", { label: session.label })}
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
       </div>
     </div>
   );
@@ -635,6 +674,11 @@ export function TerminalDrawer({
         connectionState={activePaneState.connectionState}
         focusedHasSelection={activePaneState.hasSelection}
         splitOrientation={splitLayout?.orientation ?? null}
+        splitTabIds={
+          splitLayout && visiblePanes.length >= 2
+            ? new Set(visiblePanes.map((pane) => pane.terminalId))
+            : undefined
+        }
         onSelectTab={focusAndSelectTab}
         onCloseTab={(id) => {
           if (rootKey) void closeTab(rootKey, id);

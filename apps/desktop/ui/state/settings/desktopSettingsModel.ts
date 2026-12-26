@@ -5,7 +5,9 @@
  */
 
 import {
+  AUTO_ARCHIVE_ALLOWED_DAYS,
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_UI_FONT_SIZE,
   DEFAULT_UI_ZOOM_PERCENT,
@@ -22,6 +24,17 @@ import {
   DEFAULT_PROVIDER_ACCENT_COLOR,
   PROVIDER_DISPLAY_NAMES,
 } from "@/lib/providerDescriptors";
+
+/** Supported auto-archive retention durations (in days). */
+export type AutoArchiveRetentionDays =
+  (typeof AUTO_ARCHIVE_ALLOWED_DAYS)[number];
+
+// Narrows an arbitrary numeric value to a supported auto-archive retention day option.
+export function isAutoArchiveRetentionDays(
+  value: number,
+): value is AutoArchiveRetentionDays {
+  return (AUTO_ARCHIVE_ALLOWED_DAYS as readonly number[]).includes(value);
+}
 
 // Builds the 5 default built-in provider instances from `providerDescriptors.ts` mirroring core/provider-api::default_builtin_instances.
 export function createDefaultBuiltinInstances(): Record<
@@ -42,6 +55,8 @@ export function createDefaultBuiltinInstances(): Record<
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
   }
   return instances;
@@ -57,6 +72,9 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   onboardingDismissed: false,
   terminalShell: null,
   autoCheckUpdates: true,
+  autoDownloadAndInstallUpdates: false,
+  autoArchiveEnabled: false,
+  autoArchiveAfterDays: DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
   worktreesDirectory: null,
   previousWorktreesDirectories: [],
   externalMcpServers: {},
@@ -178,6 +196,12 @@ export function applySettingsPatch(
           : null
         : current.terminalShell,
     autoCheckUpdates: patch.autoCheckUpdates ?? current.autoCheckUpdates,
+    autoDownloadAndInstallUpdates:
+      patch.autoDownloadAndInstallUpdates ??
+      current.autoDownloadAndInstallUpdates,
+    autoArchiveEnabled: patch.autoArchiveEnabled ?? current.autoArchiveEnabled,
+    autoArchiveAfterDays:
+      patch.autoArchiveAfterDays ?? current.autoArchiveAfterDays,
     worktreesDirectory,
     previousWorktreesDirectories,
     providerInstances,

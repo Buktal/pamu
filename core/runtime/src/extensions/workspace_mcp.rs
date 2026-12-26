@@ -28,10 +28,10 @@ use super::{
 };
 use crate::{
     extensions::{
-        ExtensionDiscoveryDiagnostic, McpConflictState, McpServerSource, McpServerState,
-        McpServerStatus, WorkspaceExtensionKind, WorkspaceExtensionOverride,
-        WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, compute_declaration_digest,
-        is_valid_declaration_digest,
+        ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
+        McpConflictState, McpServerSource, McpServerState, McpServerStatus, WorkspaceExtensionKind,
+        WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
+        compute_declaration_digest, is_valid_declaration_digest,
     },
     redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets},
 };
@@ -81,6 +81,22 @@ struct CanonicalWorkspaceMcpDigestInput<'a> {
     headers: &'a BTreeMap<String, String>,
 }
 
+/// Builds a typed workspace MCP discovery diagnostic entry.
+fn mcp_diagnostic(
+    code: &str,
+    severity: ExtensionDiagnosticSeverity,
+    path: Option<String>,
+    message: impl Into<String>,
+) -> ExtensionDiscoveryDiagnostic {
+    ExtensionDiscoveryDiagnostic {
+        domain: ExtensionDiagnosticDomain::Mcp,
+        code: code.into(),
+        severity,
+        path,
+        message: message.into(),
+    }
+}
+
 /// Reads and validates `<execution_root>/.mcp.json` safely with symlink escape and size checks.
 fn read_validated_workspace_mcp_json(
     execution_root: &Path,
@@ -91,23 +107,23 @@ fn read_validated_workspace_mcp_json(
         Ok(meta) => meta,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
         Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_unreadable".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: format!("Unable to inspect .mcp.json: {err}"),
-            });
+            diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_unreadable",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                format!("Unable to inspect .mcp.json: {err}"),
+            ));
             return None;
         }
     };
 
     if !is_within_workspace_boundary(execution_root, &mcp_path, meta.file_type().is_symlink()) {
-        diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "symlink_escape".into(),
-            severity: "warning".into(),
-            path: Some(".mcp.json".into()),
-            message: "Skipped .mcp.json because it resolves outside the workspace boundary".into(),
-        });
+        diagnostics.push(mcp_diagnostic(
+            "symlink_escape",
+            ExtensionDiagnosticSeverity::Warning,
+            Some(".mcp.json".into()),
+            "Skipped .mcp.json because it resolves outside the workspace boundary",
+        ));
         return None;
     }
 
@@ -115,33 +131,33 @@ fn read_validated_workspace_mcp_json(
         Ok(bytes) => bytes,
         Err(BoundedFileReadError::NotRegularFile) => return None,
         Err(BoundedFileReadError::TooLarge) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_too_large".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: "Skipped .mcp.json because it exceeds the 1 MiB size bound".into(),
-            });
+            diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_too_large",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                "Skipped .mcp.json because it exceeds the 1 MiB size bound",
+            ));
             return None;
         }
         Err(BoundedFileReadError::Io(err)) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_unreadable".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: format!("Unable to read .mcp.json: {err}"),
-            });
+            diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_unreadable",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                format!("Unable to read .mcp.json: {err}"),
+            ));
             return None;
         }
     };
     let raw = match String::from_utf8(bytes) {
         Ok(content) => content,
         Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_unreadable".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: format!("Unable to decode .mcp.json as UTF-8: {err}"),
-            });
+            diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_unreadable",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                format!("Unable to decode .mcp.json as UTF-8: {err}"),
+            ));
             return None;
         }
     };
@@ -149,12 +165,12 @@ fn read_validated_workspace_mcp_json(
     match serde_json::from_str(&raw) {
         Ok(value) => Some(value),
         Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_parse_failed".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: format!("Failed to parse .mcp.json: {err}"),
-            });
+            diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_parse_failed",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                format!("Failed to parse .mcp.json: {err}"),
+            ));
             None
         }
     }
@@ -170,12 +186,12 @@ pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredW
 
     let Some(servers_obj) = parsed.get("mcpServers").and_then(Value::as_object) else {
         if parsed.get("mcpServers").is_some() {
-            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_parse_failed".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: "Field 'mcpServers' in .mcp.json must be a JSON object".into(),
-            });
+            result.diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_parse_failed",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                "Field 'mcpServers' in .mcp.json must be a JSON object",
+            ));
         }
         return result;
     };
@@ -186,47 +202,46 @@ pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredW
     for (name, entry_val) in sorted_entries {
         let trimmed = name.trim();
         if trimmed.is_empty() {
-            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_entry_invalid".into(),
-                severity: "warning".into(),
-                path: Some(".mcp.json".into()),
-                message: "Skipped workspace MCP entry with an empty server name".into(),
-            });
+            result.diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_entry_invalid",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                "Skipped workspace MCP entry with an empty server name",
+            ));
             continue;
         }
         result.all_declared_names.push(trimmed.to_string());
         if name.as_str() != trimmed || !seen_trimmed.insert(trimmed.to_string()) {
-            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_entry_invalid".into(),
-                severity: "warning".into(),
-                path: Some(format!(".mcp.json#{trimmed}")),
-                message: "Skipped workspace MCP entry with untrimmed or duplicate server name"
-                    .into(),
-            });
+            result.diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_entry_invalid",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(format!(".mcp.json#{trimmed}")),
+                "Skipped workspace MCP entry with untrimmed or duplicate server name",
+            ));
             continue;
         }
         if result.declarations.len() >= MAX_WORKSPACE_EXTERNAL_MCP_SERVERS {
             if !result.truncated {
                 result.truncated = true;
-                result.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                    code: "workspace_mcp_limit_reached".into(),
-                    severity: "warning".into(),
-                    path: Some(".mcp.json".into()),
-                    message: format!(
+                result.diagnostics.push(mcp_diagnostic(
+                    "workspace_mcp_limit_reached",
+                    ExtensionDiagnosticSeverity::Warning,
+                    Some(".mcp.json".into()),
+                    format!(
                         "Workspace .mcp.json declares more than {MAX_WORKSPACE_EXTERNAL_MCP_SERVERS} servers; extra entries were omitted"
                     ),
-                });
+                ));
             }
             continue;
         }
         match parse_workspace_mcp_entry(trimmed, entry_val) {
             Ok(decl) => result.declarations.push(decl),
-            Err(message) => result.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "workspace_mcp_entry_invalid".into(),
-                severity: "warning".into(),
-                path: Some(format!(".mcp.json#{trimmed}")),
+            Err(message) => result.diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_entry_invalid",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(format!(".mcp.json#{trimmed}")),
                 message,
-            }),
+            )),
         }
     }
 

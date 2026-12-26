@@ -15,6 +15,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
@@ -22,15 +23,18 @@ import {
   prefersReducedMotion,
   subscribeReducedMotion,
 } from "@/components/motion";
-import { AppContextMenuContent } from "@/components/Overlays";
+import {
+  AppContextMenuContent,
+  AppContextMenuItem,
+} from "@/components/Overlays";
 import {
   ContextMenu,
-  ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { writeClipboardText as writeSystemClipboardText } from "@/lib/clipboard";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { subscribeTerminalTypography } from "@/lib/theme";
 import { appToast, isBlockingModalOpen } from "@/state";
 import {
   createTerminalPathValidator,
@@ -241,52 +245,52 @@ function TerminalContextMenuItems({
   const { t } = useTranslation();
   return (
     <AppContextMenuContent>
-      <ContextMenuItem
+      <AppContextMenuItem
         disabled={!menuHasSelection}
         onClick={onCopy}
         className="text-sm"
       >
         {t("terminal.contextCopy")}
-      </ContextMenuItem>
-      <ContextMenuItem
+      </AppContextMenuItem>
+      <AppContextMenuItem
         data-testid="terminal-context-quote"
         disabled={!menuHasSelection}
         onClick={onQuoteSelection}
         className="text-sm"
       >
         {t("terminal.contextQuoteSelection")}
-      </ContextMenuItem>
-      <ContextMenuItem
+      </AppContextMenuItem>
+      <AppContextMenuItem
         disabled={!isRunning}
         onClick={onPaste}
         className="text-sm"
       >
         {t("terminal.contextPaste")}
-      </ContextMenuItem>
+      </AppContextMenuItem>
       <ContextMenuSeparator />
-      <ContextMenuItem
+      <AppContextMenuItem
         data-testid="terminal-context-find"
         onClick={onOpenSearch}
         className="text-sm"
       >
         {t("terminal.contextFind")}
-      </ContextMenuItem>
-      <ContextMenuItem onClick={onClear} className="text-sm">
+      </AppContextMenuItem>
+      <AppContextMenuItem onClick={onClear} className="text-sm">
         {t("terminal.contextClear")}
-      </ContextMenuItem>
+      </AppContextMenuItem>
       <ContextMenuSeparator />
       {isRunning ? (
-        <ContextMenuItem
+        <AppContextMenuItem
           variant="destructive"
           onClick={onStop}
           className="text-sm"
         >
           {t("terminal.contextStop")}
-        </ContextMenuItem>
+        </AppContextMenuItem>
       ) : (
-        <ContextMenuItem onClick={onRestart} className="text-sm">
+        <AppContextMenuItem onClick={onRestart} className="text-sm">
           {t("terminal.contextRestart")}
-        </ContextMenuItem>
+        </AppContextMenuItem>
       )}
     </AppContextMenuContent>
   );
@@ -363,6 +367,13 @@ function mountTerminalViewport(
     term.options.theme = nextTheme;
     searchCallbacksRef.current.refreshThemeDecorations();
   });
+  const disposeTypography = subscribeTerminalTypography((nextTypography) => {
+    term.options.fontSize = nextTypography.fontSize;
+    term.options.lineHeight = Number(
+      (nextTypography.lineHeight / nextTypography.fontSize).toFixed(3),
+    );
+    controller.flushFit();
+  });
   const disposeReducedMotion = subscribeReducedMotion((reduced) => {
     term.options.cursorBlink = !reduced;
   });
@@ -382,6 +393,7 @@ function mountTerminalViewport(
     dispose: () => {
       resizeObserver?.disconnect();
       disposeReducedMotion();
+      disposeTypography();
       disposeThemeObserver();
       selectionDisposable.dispose();
       disposeAddons();
@@ -598,22 +610,25 @@ export function TerminalViewport({
       className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-terminal-background"
     >
       {search.open && (
-        <div className="absolute top-2 right-3 z-20">
-          <TerminalSearchBar
-            query={search.query}
-            caseSensitive={search.caseSensitive}
-            regex={search.regex}
-            resultIndex={search.result.index}
-            resultCount={search.result.count}
-            focusNonce={search.focusNonce}
-            onQueryChange={search.setQuery}
-            onToggleCaseSensitive={search.toggleCaseSensitive}
-            onToggleRegex={search.toggleRegex}
-            onClear={search.clearQuery}
-            onNext={search.findNext}
-            onPrev={search.findPrev}
-            onClose={search.closeSearchBar}
-          />
+        <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex justify-end sm:inset-x-auto sm:right-3 sm:max-w-[calc(100%-1.5rem)]">
+          <div className="pointer-events-auto max-w-full">
+            <TerminalSearchBar
+              query={search.query}
+              caseSensitive={search.caseSensitive}
+              regex={search.regex}
+              resultIndex={search.result.index}
+              resultCount={search.result.count}
+              focusNonce={search.focusNonce}
+              onQueryChange={search.setQuery}
+              onCompositionChange={search.setComposing}
+              onToggleCaseSensitive={search.toggleCaseSensitive}
+              onToggleRegex={search.toggleRegex}
+              onClear={search.clearQuery}
+              onNext={search.findNext}
+              onPrev={search.findPrev}
+              onClose={search.closeSearchBar}
+            />
+          </div>
         </div>
       )}
 

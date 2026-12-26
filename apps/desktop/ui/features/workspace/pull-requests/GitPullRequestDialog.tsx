@@ -14,14 +14,16 @@ import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
+import { Dialog } from "@/components/ui/dialog";
 import {
   handoffFromPullRequestToPush,
   openPullRequestStatusInChangesPane,
@@ -86,7 +88,7 @@ function GitPullRequestPrepareBanners({
           data-testid="pr-preparing-loading"
           className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-sm text-muted-foreground"
         >
-          <Spinner className="size-4" />
+          <AppSpinner className="size-4" />
           <span>{t("pullRequests.preparingMessage")}</span>
         </div>
       )}
@@ -149,7 +151,10 @@ function GitPullRequestDialogFooter({
         : t("pullRequests.createAction");
 
   return (
-    <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
+    <AppDialogFooter
+      flush={false}
+      className="shrink-0 flex-row items-center justify-end gap-2"
+    >
       <Button
         type="button"
         variant="outline"
@@ -167,7 +172,7 @@ function GitPullRequestDialogFooter({
           disabled={!canSubmit}
           onClick={onSubmit}
         >
-          {creating ? <Spinner /> : <GitPullRequest />}
+          {creating ? <AppSpinner /> : <GitPullRequest />}
           <span>{submitLabel}</span>
         </Button>
       )}
@@ -180,8 +185,10 @@ function GitPullRequestDialogSectionsBody(props: {
   dialogProps: GitPullRequestDialogBodyProps;
   showUnavailable: boolean;
   showCreateForm: boolean;
+  onSubmitShortcut?: () => void;
 }) {
-  const { dialogProps, showUnavailable, showCreateForm } = props;
+  const { dialogProps, showUnavailable, showCreateForm, onSubmitShortcut } =
+    props;
   const existingPr = dialogProps.prepareResult?.existingPullRequest ?? null;
 
   return (
@@ -237,6 +244,7 @@ function GitPullRequestDialogSectionsBody(props: {
             onBodyChange={dialogProps.onBodyChange}
             onDraftChange={dialogProps.onDraftChange}
             onRecheck={dialogProps.onRecheck}
+            onSubmitShortcut={onSubmitShortcut}
           />
         </>
       )}
@@ -275,7 +283,7 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
 
   return (
     <>
-      <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
+      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
         <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
           <GitPullRequest className="size-4 text-muted-foreground" />
           <span>{t("pullRequests.dialogTitle")}</span>
@@ -283,15 +291,16 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
         <AppDialogDescription>
           {t("pullRequests.dialogDescription")}
         </AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
-      <div className="flex flex-col gap-3.5 px-6 pb-5">
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 pb-5">
         <GitPullRequestDialogSectionsBody
           dialogProps={props}
           showUnavailable={showUnavailable}
           showCreateForm={showCreateForm}
+          onSubmitShortcut={guard.canSubmit ? props.onSubmit : undefined}
         />
-      </div>
+      </AppDialogBody>
 
       <GitPullRequestDialogFooter
         showCreateForm={showCreateForm}
@@ -353,7 +362,7 @@ export function GitPullRequestDialog() {
       <AppDialogContent
         data-testid="git-pull-request-dialog"
         showCloseButton={!creating}
-        className="max-w-lg gap-0 overflow-hidden p-0"
+        className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
         <GitPullRequestDialogBody
           preparing={preparing}

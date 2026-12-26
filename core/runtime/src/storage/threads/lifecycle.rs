@@ -193,12 +193,18 @@ impl Store {
         self.thread(thread_id)
     }
 
-    /// Restores an archived thread back to its workspace's active list by clearing `archived_at`.
-    pub fn restore_thread(&mut self, thread_id: Uuid, seq: i64) -> Result<Thread, RuntimeError> {
+    /// Restores an archived thread back to its workspace's active list, clearing `archived_at`
+    /// and advancing `updated_at` to at least `restored_at` so auto-archive does not immediately reclaim it.
+    pub fn restore_thread(
+        &mut self,
+        thread_id: Uuid,
+        restored_at: i64,
+        seq: i64,
+    ) -> Result<Thread, RuntimeError> {
         let tx = self.write_tx()?;
         let updated = tx.execute(
-            "UPDATE threads SET archived_at = NULL WHERE id = ?",
-            [thread_id],
+            "UPDATE threads SET archived_at = NULL, updated_at = MAX(updated_at, ?) WHERE id = ?",
+            params![restored_at, thread_id],
         )?;
         if updated == 0 {
             return Err(RuntimeError::Core(
@@ -208,6 +214,50 @@ impl Store {
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
         self.thread(thread_id)
+    }
+
+    /// Returns up to `limit` unarchived, unpinned thread IDs whose `updated_at` precedes `cutoff_epoch_ms`.
+    pub fn list_auto_archive_candidate_ids(
+        &self,
+        cutoff_epoch_ms: i64,
+        limit: usize,
+    ) -> Result<Vec<Uuid>, RuntimeError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT id FROM threads
+             WHERE archived_at IS NULL AND pinned_at IS NULL AND updated_at < ?1
+             ORDER BY updated_at ASC, rowid ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![cutoff_epoch_ms, limit as i64], |row| row.get(0))?
+            .collect::<Result<Vec<Uuid>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Conditionally archives one thread only if it remains unarchived, unpinned, and older than `cutoff_epoch_ms`.
+    /// Preserves `updated_at` so archived sorting continues to reflect last activity.
+    pub fn archive_thread_if_inactive(
+        &mut self,
+        thread_id: Uuid,
+        cutoff_epoch_ms: i64,
+        archived_at: i64,
+        seq: i64,
+    ) -> Result<Option<Thread>, RuntimeError> {
+        let tx = self.write_tx()?;
+        let updated = tx.execute(
+            "UPDATE threads SET archived_at = ?, pinned_at = NULL
+             WHERE id = ? AND archived_at IS NULL AND pinned_at IS NULL AND updated_at < ?",
+            params![archived_at, thread_id, cutoff_epoch_ms],
+        )?;
+        if updated == 0 {
+            return Ok(None);
+        }
+        advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
+        tx.commit()?;
+        Ok(Some(self.thread(thread_id)?))
     }
 
     /// Lists archived threads filtered by optional workspace and keyword, ordered by updated or created time.

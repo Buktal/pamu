@@ -5,6 +5,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -34,6 +36,7 @@ import {
   FormFieldGroup,
   FormFieldLabel,
   InputGroupAddon,
+  InputGroupButton,
   ShortcutKbd,
 } from "@/components/FormField";
 import {
@@ -53,16 +56,28 @@ import {
 } from "@/components/motion";
 import {
   AppAlertDialogContent,
+  AppContextMenuContent,
+  AppContextMenuItem,
+  AppContextMenuSubContent,
+  AppDialogBody,
   AppDialogContent,
+  AppDialogDescription,
+  AppDialogFooter,
+  AppDialogHeader,
+  AppDropdownMenuSubContent,
   AppHoverCardContent,
   AppTooltipContent,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import {
+  SettingsDashedEmptyState,
+  SettingsResourceGroupHeader,
+} from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   BrandBadge,
-  BrandWatermark,
   ShellSidebarFooter,
   ShellSidebarHeader,
   WindowControls,
@@ -92,7 +107,9 @@ describe("components/ composition layer", () => {
       createElement(Button, { type: "button" }, "Save"),
     );
     expect(primary).toContain("text-base");
-    expect(primary).toContain("h-7");
+    expect(primary).toContain("cursor-pointer");
+    expect(primary).toContain("disabled:cursor-default");
+    expect(primary).toContain("min-h-7");
     expect(primary).toContain("bg-primary");
     expect(primary).toContain("disabled:bg-surface-hover");
     expect(primary).toContain("disabled:text-subtle-foreground");
@@ -108,9 +125,10 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(destructiveOutline).toContain("text-sm");
-    expect(destructiveOutline).toContain("h-6");
+    expect(destructiveOutline).toContain("min-h-6");
     expect(destructiveOutline).toContain("bg-transparent");
     expect(destructiveOutline).toContain("hover:bg-destructive-surface");
+    expect(destructiveOutline).toContain("hover:border-destructive/60");
     expect(destructiveOutline).toContain("border-destructive/40");
 
     // Outline and secondary stay calm translucent neutrals so dark theme never shows bright fills.
@@ -156,6 +174,7 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(nativeHtml).toContain('data-slot="pressable"');
+    expect(nativeHtml).toContain("disabled:cursor-default");
     expect(nativeHtml).toContain('type="button"');
     expect(nativeHtml).toContain('title="Blocked while turn is running"');
     expect(nativeHtml).toContain("cursor-not-allowed");
@@ -174,6 +193,7 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(anchorHtml).toContain("<a ");
+    expect(anchorHtml).toContain("cursor-pointer");
     expect(anchorHtml).toContain('role="button"');
     expect(anchorHtml).not.toContain('type="button"');
   });
@@ -263,6 +283,24 @@ describe("components/ composition layer", () => {
     expect(segmentedHtml).toContain('data-testid="seg-files"');
     expect(segmentedHtml).toContain("data-pressed");
 
+    const pillSegmentedHtml = renderToStaticMarkup(
+      createElement(SegmentedControl, {
+        value: "daily",
+        onValueChange: () => {},
+        ariaLabel: "Heatmap mode",
+        variant: "pill",
+        options: [
+          { value: "daily", label: "Daily", testId: "pill-daily" },
+          { value: "weekly", label: "Weekly", testId: "pill-weekly" },
+        ],
+      }),
+    );
+    expect(pillSegmentedHtml).toContain('data-spacing="1"');
+    expect(pillSegmentedHtml).not.toContain('data-spacing="0"');
+    expect(pillSegmentedHtml).toContain("rounded-full");
+    expect(pillSegmentedHtml).toContain("data-pressed:bg-background");
+    expect(pillSegmentedHtml).toContain("aria-pressed:bg-background");
+
     const badgeHtml = renderToStaticMarkup(
       createElement(StatusBadge, { tone: "success", shape: "pill" }, "Ready"),
     );
@@ -295,6 +333,32 @@ describe("components/ composition layer", () => {
     expect(fieldHtml).toContain('data-slot="field-group"');
     expect(fieldHtml).toContain('data-slot="input-group"');
     expect(fieldHtml).toContain('data-slot="kbd"');
+    expect(fieldHtml).toContain("text-destructive-surface-foreground");
+    expect(fieldHtml).toContain("pamu-kbd");
+    expect(fieldHtml).toContain(
+      "in-data-[slot=tooltip-content]:text-muted-foreground",
+    );
+
+    const inputGroupBtnHtml = renderToStaticMarkup(
+      createElement(InputGroupButton, { size: "icon-xs" }, "×"),
+    );
+    expect(inputGroupBtnHtml).toContain('data-slot="button"');
+    expect(inputGroupBtnHtml).toContain("rounded-md");
+    expect(inputGroupBtnHtml).not.toContain("var(--radius)");
+
+    const decorativeSpinnerHtml = renderToStaticMarkup(
+      createElement(AppSpinner),
+    );
+    expect(decorativeSpinnerHtml).toContain('aria-hidden="true"');
+    expect(decorativeSpinnerHtml).not.toContain('role="status"');
+    expect(decorativeSpinnerHtml).not.toContain("aria-label=");
+
+    const labeledSpinnerHtml = renderToStaticMarkup(
+      createElement(AppSpinner, { "aria-label": "Saving" }),
+    );
+    expect(labeledSpinnerHtml).toContain('role="status"');
+    expect(labeledSpinnerHtml).toContain('aria-label="Saving"');
+    expect(labeledSpinnerHtml).not.toContain("aria-hidden=");
 
     const toggleHtml = renderToStaticMarkup(
       createElement(ToggleSwitch, {
@@ -434,17 +498,18 @@ describe("components/ composition layer", () => {
     ).toBeNull();
   });
 
-  test("BrandBadge uses canonical pamu.svg emblem and BrandWatermark shares its open-ribbon P path", () => {
+  test("BrandBadge renders canonical pamu.svg emblem cleanly", () => {
+    const svgSource = readFileSync(
+      resolve(import.meta.dir, "../../public/pamu.svg"),
+      "utf8",
+    );
+    const ribbonPath =
+      "M 110,456 A 14,14 0 0 1 96,442 V 208 A 152,152 0 0 1 248,56 H 276 A 152,152 0 0 1 276,360 H 214 A 14,14 0 0 1 200,346 V 294 A 14,14 0 0 1 214,280 H 276 A 72,72 0 0 0 276,136 H 248 A 72,72 0 0 0 176,208 V 442 A 14,14 0 0 1 162,456 Z";
+    expect(svgSource).toContain(ribbonPath);
+
     const badgeHtml = renderToStaticMarkup(createElement(BrandBadge));
     expect(badgeHtml).toContain("pamu-brand-badge");
     expect(badgeHtml).toContain('src="/pamu.svg"');
-
-    const watermarkHtml = renderToStaticMarkup(createElement(BrandWatermark));
-    expect(watermarkHtml).toContain("pamu-brand-watermark");
-    expect(watermarkHtml).toContain(
-      "M 110,456 A 14,14 0 0 1 96,442 V 208 A 152,152 0 0 1 248,56",
-    );
-    expect(watermarkHtml).toContain("V 294 A 14,14 0 0 1 214,280");
   });
 
   test("closed Dialog, AlertDialog, and ConfirmDialog keep overlay portals and modal scopes unmounted", () => {
@@ -492,11 +557,19 @@ describe("components/ composition layer", () => {
     expect(closedConfirmHtml).toBe("");
     expect(isBlockingModalOpen()).toBe(false);
 
-    // Opening AppDialogContent / AppAlertDialogContent mounts strictly one OverlayModalScope child.
+    // Opening AppDialogContent / AppAlertDialogContent mounts strictly one OverlayModalScope child and omits backdrop blur.
     const dialogEl = AppDialogContent({ children: "Body" });
-    const dialogChildren = Array.isArray(dialogEl.props.children)
+    const portalChildren = Array.isArray(dialogEl.props.children)
       ? dialogEl.props.children
       : [dialogEl.props.children];
+    const backdropEl = portalChildren[0] as { props?: { className?: string } };
+    expect(backdropEl?.props?.className ?? "").not.toContain(
+      "backdrop-blur-xs",
+    );
+    const popupEl = portalChildren[1] as { props?: { children?: unknown } };
+    const dialogChildren = Array.isArray(popupEl?.props?.children)
+      ? popupEl.props.children
+      : [popupEl?.props?.children];
     const overlayScopeCountInDialog = dialogChildren.filter(
       (child: unknown) =>
         child &&
@@ -507,19 +580,80 @@ describe("components/ composition layer", () => {
     ).length;
     expect(overlayScopeCountInDialog).toBe(1);
 
+    const dialogSlotsHtml = renderToStaticMarkup(
+      createElement(
+        Dialog,
+        { open: false },
+        createElement(
+          AppDialogContent,
+          null,
+          createElement(
+            AppDialogHeader,
+            null,
+            createElement(AppDialogDescription, null, "Details"),
+          ),
+          createElement(AppDialogBody, null, "Scrollable"),
+          createElement(AppDialogFooter, null, "Flush"),
+          createElement(AppDialogFooter, { flush: false }, "NonFlush"),
+        ),
+      ),
+    );
+    expect(dialogSlotsHtml).toBe("");
+    const headerHtml = renderToStaticMarkup(
+      createElement(AppDialogHeader, null, "Header"),
+    );
+    expect(headerHtml).toContain("pr-8");
+    const bodyHtml = renderToStaticMarkup(
+      createElement(AppDialogBody, null, "Body"),
+    );
+    expect(bodyHtml).toContain("overflow-y-auto");
+    const flushFooterHtml = renderToStaticMarkup(
+      createElement(AppDialogFooter, null, "Save"),
+    );
+    expect(flushFooterHtml).toContain("-mx-5 -mb-5");
+    expect(flushFooterHtml).toContain("border-t border-border-subtle");
+    const nonFlushFooterHtml = renderToStaticMarkup(
+      createElement(AppDialogFooter, { flush: false }, "Save"),
+    );
+    expect(nonFlushFooterHtml).toContain("mx-0 mb-0");
+    expect(nonFlushFooterHtml).not.toContain("-mx-5");
+    expect(
+      AppDropdownMenuSubContent({ children: "Sub" }).props.className,
+    ).toContain("bg-menu");
+    expect(
+      AppContextMenuSubContent({ children: "Sub" }).props.className,
+    ).toContain("w-max min-w-44 max-w-80");
+    expect(
+      AppContextMenuContent({ children: "Ctx" }).props.className,
+    ).toContain("bg-menu");
+    expect(AppContextMenuItem({ children: "Item" }).props.className).toContain(
+      "focus:bg-menu-hover",
+    );
+    expect(
+      AppDialogDescription({ children: "Desc" }).props.className,
+    ).toContain("text-pretty");
+
     const alertEl = AppAlertDialogContent({ children: "Alert Body" });
-    const alertChildren = Array.isArray(alertEl.props.children)
-      ? alertEl.props.children
-      : [alertEl.props.children];
-    const overlayScopeCountInAlert = alertChildren.filter(
-      (child: unknown) =>
-        child &&
-        typeof child === "object" &&
-        "type" in child &&
-        typeof child.type === "function" &&
-        child.type.name === "OverlayModalScope",
-    ).length;
-    expect(overlayScopeCountInAlert).toBe(1);
+    const countOverlayScopes = (node: unknown): number => {
+      if (!node || typeof node !== "object") return 0;
+      if (Array.isArray(node)) {
+        return node.reduce((sum, item) => sum + countOverlayScopes(item), 0);
+      }
+      const el = node as { type?: unknown; props?: { children?: unknown } };
+      const self =
+        typeof el.type === "function" && el.type.name === "OverlayModalScope"
+          ? 1
+          : 0;
+      return self + countOverlayScopes(el.props?.children);
+    };
+    expect(countOverlayScopes(alertEl)).toBe(1);
+    const alertBackdrop = Array.isArray(alertEl.props.children)
+      ? alertEl.props.children[0]
+      : null;
+    expect(
+      (alertBackdrop as { props?: { className?: string } } | null)?.props
+        ?.className ?? "",
+    ).not.toContain("backdrop-blur");
   });
 
   test("shell icons, SmoothCollapsible, RollingTriggerLabel, ToggleSwitch sizing, and arrowless overlays render cleanly", () => {
@@ -575,6 +709,8 @@ describe("components/ composition layer", () => {
     expect(compactToggleHtml).toContain("data-unchecked:bg-switch-track-off");
     expect(compactToggleHtml).toContain("data-checked:bg-switch-track-on");
     expect(compactToggleHtml).toContain("bg-switch-thumb");
+    expect(compactToggleHtml).toContain("dark:ring-1 dark:ring-background/25");
+    expect(compactToggleHtml).toContain("data-checked:hover:bg-primary-hover");
     expect(compactToggleHtml).not.toContain("data-unchecked:bg-primary/30");
     expect(compactToggleHtml).not.toContain(
       "dark:data-unchecked:bg-foreground",
@@ -596,7 +732,8 @@ describe("components/ composition layer", () => {
     const destructiveBtnHtml = renderToStaticMarkup(
       createElement(Button, { variant: "destructive" }, "Delete"),
     );
-    expect(destructiveBtnHtml).toContain("focus-visible:ring-ring");
+    expect(destructiveBtnHtml).toContain("focus-visible:ring-ring/50");
+    expect(destructiveBtnHtml).toContain("focus-visible:border-ring");
     expect(destructiveBtnHtml).not.toContain(
       "dark:focus-visible:ring-destructive",
     );
@@ -740,6 +877,7 @@ describe("components/ composition layer", () => {
       expect(controlsHtml).toContain(
         `aria-label="${i18n.t("titlebar.close")}"`,
       );
+      expect(controlsHtml).toContain("hover:bg-destructive-solid");
 
       const footerHtml = renderToStaticMarkup(
         createElement(
@@ -758,10 +896,65 @@ describe("components/ composition layer", () => {
         ),
       );
       expect(footerHtml).toContain('data-testid="shell-sidebar-footer"');
+      expect(footerHtml).toContain('aria-current="page"');
+      expect(footerHtml).toContain(
+        `aria-label="${i18n.t("settings.backToWorkspace")}"`,
+      );
+      expect(footerHtml).not.toContain("lucide-laptop");
+      expect(footerHtml).not.toContain("disabled=");
+
+      const workspaceFooterHtml = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(
+            TooltipProvider,
+            { delay: 300 },
+            createElement(ShellSidebarFooter, {
+              theme: "system",
+              onCycleTheme: () => {},
+              settingsActive: false,
+              onOpenSettings: () => {},
+            }),
+          ),
+        ),
+      );
+      expect(workspaceFooterHtml).toContain(
+        `aria-label="${i18n.t("sidebar.settings")}"`,
+      );
+      expect(workspaceFooterHtml).not.toContain('aria-current="page"');
       expect(footerHtml).not.toContain("hidden lg:flex");
       expect(footerHtml).not.toContain("lg:flex-row");
     } finally {
       resetAppStateForTests();
     }
+  });
+
+  test("SettingsLayout resource primitives render tabular counts and dashed empty states", () => {
+    const headerHtml = renderToStaticMarkup(
+      createElement(SettingsResourceGroupHeader, {
+        title: "Configured",
+        count: 3,
+        actions: createElement(Button, { variant: "outline" }, "New"),
+      }),
+    );
+    expect(headerHtml).toContain("Configured");
+    expect(headerHtml).toContain("tabular-nums");
+    expect(headerHtml).toContain("3");
+    expect(headerHtml).toContain('data-variant="outline"');
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(SettingsDashedEmptyState, {
+        testId: "res-empty",
+        title: "No servers",
+        description: "Add one to start.",
+        action: createElement(Button, { variant: "default" }, "Add"),
+      }),
+    );
+    expect(emptyHtml).toContain('data-testid="res-empty"');
+    expect(emptyHtml).toContain("border-dashed");
+    expect(emptyHtml).toContain("No servers");
+    expect(emptyHtml).toContain("Add one to start.");
+    expect(emptyHtml).toContain('data-variant="default"');
   });
 });

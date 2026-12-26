@@ -357,3 +357,79 @@ export function applyProviderPresetToEnv(
   }
   return upsertPlainEnvVar(nextRows, preset.baseUrlEnvName, preset.baseUrl);
 }
+
+// Returns whether any managed API key or Base URL env var currently holds a value or stored secret.
+export function hasAnyManagedApiCredential(
+  providerKind: ProviderKind,
+  rows: readonly EnvVarDraftRow[],
+): boolean {
+  const keys = getManagedApiCredentialEnvKeys(providerKind);
+  if (keys.size === 0) return false;
+  for (const row of rows) {
+    if (!keys.has(row.name.trim())) continue;
+    if (row.sensitive) {
+      const hasStored = row.hasStoredSecret && row.secretMode !== "clear";
+      const hasDraft = row.secretMode === "set" && row.value.trim().length > 0;
+      if (hasStored || hasDraft) return true;
+    } else if (row.value.trim().length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Lists sibling preset API key env vars that still hold stored or drafted values when another target key is active.
+export function findOrphanedApiKeyEnvNames(
+  providerKind: ProviderKind,
+  rows: readonly EnvVarDraftRow[],
+  activeApiKeyEnvName: string,
+): string[] {
+  const binding = PROVIDER_API_CREDENTIAL_BINDINGS[providerKind];
+  if (!binding) return [];
+  const candidateKeys = new Set<string>([binding.defaultApiKeyEnvName]);
+  for (const preset of binding.presets) {
+    candidateKeys.add(preset.apiKeyEnvName);
+  }
+  candidateKeys.delete(activeApiKeyEnvName);
+
+  const orphaned: string[] = [];
+  for (const row of rows) {
+    const name = row.name.trim();
+    if (!candidateKeys.has(name)) continue;
+    if (!row.sensitive) continue;
+    const hasStored = row.hasStoredSecret && row.secretMode !== "clear";
+    const hasDraft = row.secretMode === "set" && row.value.trim().length > 0;
+    if (hasStored || hasDraft) orphaned.push(name);
+  }
+  return orphaned;
+}
+
+// Marks stored sensitive env vars for clearing and removes unsaved-only rows for the given env names.
+export function clearEnvVarSecrets(
+  rows: readonly EnvVarDraftRow[],
+  envNames: readonly string[],
+): EnvVarDraftRow[] {
+  const targets = new Set(envNames);
+  if (targets.size === 0) return [...rows];
+  const next: EnvVarDraftRow[] = [];
+  for (const row of rows) {
+    if (!targets.has(row.name.trim())) {
+      next.push(row);
+      continue;
+    }
+    if (row.sensitive && row.hasStoredSecret) {
+      next.push({ ...row, value: "", secretMode: "clear" });
+    }
+  }
+  return next;
+}
+
+// Clears managed API key and Base URL env rows, marking vault-backed secrets for removal on save.
+export function clearManagedApiCredentials(
+  providerKind: ProviderKind,
+  rows: readonly EnvVarDraftRow[],
+): EnvVarDraftRow[] {
+  return clearEnvVarSecrets(rows, [
+    ...getManagedApiCredentialEnvKeys(providerKind),
+  ]);
+}

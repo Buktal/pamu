@@ -1,6 +1,6 @@
 /**
  * Renders the centered home workbench canvas.
- * Features a subtle brand watermark, time-of-day greeting, double-layered composer with workspace/branch
+ * Features a time-of-day greeting, double-layered composer with workspace/branch
  * and multi-provider controls powered by the shared `ComposerTray`, and starter prompt chips.
  */
 
@@ -12,14 +12,12 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { BrandWatermark } from "@/components/shell-chrome";
-import { Spinner } from "@/components/ui/spinner";
-import { ComposerExtensionsButton } from "@/features/extensions";
+import { AppSpinner } from "@/components/Spinner";
 import { ComposerTray } from "@/features/threads/composer";
 import {
   openWorkspaceWithPicker,
   relocateWorkspaceWithPicker,
-} from "@/features/workspace";
+} from "@/features/workspace/workspaceCommands";
 import { WorktreeCreationStage } from "@/features/workspace/worktree-creation";
 import { HomeHeaderControls } from "./HomeHeaderControls";
 import { HomeStarterChips } from "./HomeStarterChips";
@@ -87,11 +85,11 @@ export function HomeView() {
   return (
     <div
       data-testid="home-view"
-      className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 [container-type:size]"
+      className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-6 [container-type:size] [scrollbar-gutter:stable]"
     >
       <div
         aria-hidden="true"
-        className="min-h-[52px] w-full shrink basis-[29cqh]"
+        className="min-h-12 w-full shrink basis-[29cqh]"
       />
 
       <div
@@ -99,16 +97,10 @@ export function HomeView() {
         className="relative z-10 flex w-full max-w-2xl flex-col items-center"
       >
         <div className="relative mb-10 flex w-full flex-col items-center justify-center sm:mb-8">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-1/2 -mt-14 aspect-square w-[min(56vw,17rem)] -translate-x-1/2 -translate-y-1/2"
-          >
-            <BrandWatermark className="size-full" />
-          </div>
           <h1
             ref={adaptiveGreeting.headingRef}
             data-testid="home-greeting"
-            className="pamu-home-greeting relative z-10 w-full px-4 text-center font-medium text-foreground"
+            className="pamu-home-greeting relative z-10 w-full px-4 text-center font-medium tracking-tight text-balance text-foreground"
           >
             {greetingText}
           </h1>
@@ -170,7 +162,7 @@ export function HomeView() {
             className="relative flex flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
               noticeVisible && needsSetup ? (
-                <div className="border-b border-border-subtle pb-2 text-xs text-warning">
+                <div className="border-b border-border-subtle pb-2 text-xs text-warning-surface-foreground">
                   {noticeText}
                 </div>
               ) : null
@@ -199,46 +191,30 @@ export function HomeView() {
             onOpenProviderSettings={() =>
               openProviderSettings(activeInstanceId)
             }
-            extensionsControl={
-              <ComposerExtensionsButton
-                workspaceId={activeWorkspace?.id ?? null}
-                worktreePath={selectedExistingWorktreePath}
-                providerInstanceId={
-                  activeProviderSettings.instanceId ??
-                  activeProviderSettings.provider
-                }
-                externalMcpSupported={
-                  resolvedActiveInstance.capabilities.externalMcp
-                }
-                disabled={busy}
-              />
-            }
             submitControl={
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
                       type="button"
-                      variant={hasDraft ? "default" : "outline"}
+                      variant="default"
                       size="icon"
-                      aria-label={
-                        hasDraft ? t("home.send") : t("home.createEmptyThread")
-                      }
+                      aria-label={t("home.send")}
                       disabled={
                         busy ||
                         workspaceMissing ||
                         !attachments.guard.canSubmit ||
-                        (!activeWorkspace && !hasDraft)
+                        !hasDraft
                       }
                       onClick={() => void handleCreateOrPrompt()}
                       className="shrink-0 rounded-full"
                     />
                   }
                 >
-                  {busy ? <Spinner /> : <ArrowUp />}
+                  {busy ? <AppSpinner /> : <ArrowUp />}
                 </TooltipTrigger>
                 <AppTooltipContent side="top">
-                  {hasDraft ? t("home.send") : t("home.createEmptyThread")}
+                  {t("home.send")}
                 </AppTooltipContent>
               </Tooltip>
             }
@@ -250,6 +226,7 @@ export function HomeView() {
           onSelectPrompt={(prompt) => {
             setDraft(prompt);
             composerEditorRef.current?.setText(prompt);
+            composerEditorRef.current?.focus();
             setNoticeVisible(false);
           }}
         />

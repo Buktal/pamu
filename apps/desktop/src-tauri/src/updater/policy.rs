@@ -165,6 +165,34 @@ pub(crate) enum PreInstallReverifyDecision {
     Superseded { advertised_version: String },
 }
 
+/// Follow-up action triggered after an update check or opt-in toggle when auto-download is enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoUpdateFollowup {
+    None,
+    DownloadThenInstall,
+    InstallIfIdle,
+}
+
+/// Decides whether an automatic background download/install pass should run.
+/// Requires `auto_check_updates` to remain enabled alongside `auto_download_and_install_updates`
+/// so the host always matches the disabled dependent toggle in Settings -> About.
+pub(crate) fn resolve_auto_update_followup(
+    auto_check_enabled: bool,
+    auto_download_enabled: bool,
+    status: pamu_agent_runtime::updater::DesktopUpdateStatus,
+    in_app_update_supported: bool,
+) -> AutoUpdateFollowup {
+    use pamu_agent_runtime::updater::DesktopUpdateStatus;
+    if !auto_check_enabled || !auto_download_enabled || !in_app_update_supported {
+        return AutoUpdateFollowup::None;
+    }
+    match status {
+        DesktopUpdateStatus::Available => AutoUpdateFollowup::DownloadThenInstall,
+        DesktopUpdateStatus::Downloaded => AutoUpdateFollowup::InstallIfIdle,
+        _ => AutoUpdateFollowup::None,
+    }
+}
+
 /// Evaluates a bounded pre-install manifest re-check against the locally verified target version.
 /// Transient network/timeout errors (`Err(_)`) allow offline installation of the Ed25519-verified payload.
 pub(crate) fn evaluate_pre_install_reverify(

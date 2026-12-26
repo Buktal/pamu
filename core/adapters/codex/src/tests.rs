@@ -66,7 +66,10 @@ mod home {
                 binary_path: None,
                 home_path: Some(base.to_string_lossy().into_owned()),
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
-                custom_models: vec!["gpt-5.4-custom".into()],
+                custom_models: vec![pamu_provider_api::CustomModelConfig {
+                    id: "gpt-5.4-custom".into(),
+                    ..Default::default()
+                }],
             })),
             ..ProviderLaunchSpec::default()
         };
@@ -274,6 +277,17 @@ mod events_tests {
                 used_tokens: 18500,
                 max_tokens: Some(258400),
             })
+        );
+
+        // Cumulative `total` must never be reported as active context size when `last` is missing.
+        assert_eq!(
+            parse_codex_token_usage(&json!({
+                "tokenUsage": {
+                    "total": { "totalTokens": 99000, "inputTokens": 80000, "outputTokens": 19000 },
+                    "modelContextWindow": 258400
+                }
+            })),
+            None
         );
     }
 }

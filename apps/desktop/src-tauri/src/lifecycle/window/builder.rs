@@ -20,9 +20,9 @@ use super::placement::{DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, Win
 pub(crate) const MAIN_WINDOW: &str = "main";
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
-// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #212121 dark) for zero-flash window creation.
+// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #2b2b2b dark) for zero-flash window creation.
 const LIGHT_SHELL_BG: Color = Color(236, 236, 238, 255);
-const DARK_SHELL_BG: Color = Color(33, 33, 33, 255);
+const DARK_SHELL_BG: Color = Color(43, 43, 43, 255);
 // Overrides Tauri's default Windows window icon, which decodes entry 0 (16x16) of icon.ico and blurs on HiDPI taskbars.
 #[cfg(not(target_os = "macos"))]
 const WINDOW_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/128x128.png");
@@ -152,7 +152,7 @@ pub fn first_frame_appearance_script(
     };
     let code_lh = code_font_size.saturating_add(7);
     format!(
-        "(function(){{var m='{mode}';function a(){{var r=document.documentElement;if(!r)return false;var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.style.setProperty('--ui-font-size','{ui_font_size}px');r.style.setProperty('--code-font-size','{code_font_size}px');r.style.setProperty('--code-line-height','{code_lh}px');return true;}}if(!a()){{document.addEventListener('DOMContentLoaded',a,{{once:true}});}}}})();"
+        "(function(){{var m='{mode}';function a(){{var r=document.documentElement;if(!r)return false;var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.style.setProperty('--ui-font-size','{ui_font_size}px');r.style.setProperty('--code-font-size','{code_font_size}px');r.style.setProperty('--code-line-height','{code_lh}px');r.style.setProperty('--terminal-font-size','{code_font_size}px');r.style.setProperty('--terminal-line-height','{code_lh}px');return true;}}if(!a()){{document.addEventListener('DOMContentLoaded',a,{{once:true}});}}}})();"
     )
 }
 

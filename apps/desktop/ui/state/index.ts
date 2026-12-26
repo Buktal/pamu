@@ -50,7 +50,6 @@ export {
   type PrimedThreadSearch,
   type SettingsSection,
   type ShellView,
-  type UsageSettingsTab,
   useNavigationStore,
 } from "./navigationStore";
 export {
@@ -72,18 +71,25 @@ export {
   useWorkspacesQuery,
   WORKSPACE_EXTENSIONS_QUERY_PREFIX,
   WORKSPACES_QUERY_KEY,
-  workspaceExtensionsQueryKey,
 } from "./queries";
 export {
   buildCurrentBugReportUrl,
   openBugReport,
 } from "./settings/bugReport";
-export { normalizePathInput } from "./settings/desktopSettingsModel";
+export {
+  type AutoArchiveRetentionDays,
+  isAutoArchiveRetentionDays,
+  normalizePathInput,
+} from "./settings/desktopSettingsModel";
 export {
   INITIAL_HOST_INFO,
   subscribeSettingsThemeSync,
   useSettingsStore,
 } from "./settings/settingsStore";
+export {
+  ORDERED_SETTINGS_SECTIONS,
+  SETTINGS_SECTION_KEYWORDS,
+} from "./settingsSectionCatalog";
 export {
   MAX_UNREAD_THREADS,
   resolveThreadLiveStatus,
@@ -104,6 +110,10 @@ export {
   TOAST_PERSISTENT_TIMEOUT_MS,
   unmountToastHost,
 } from "./toast";
+export {
+  type UseProviderCatalogQueryResult,
+  useProviderCatalogQuery,
+} from "./useProviderCatalogQuery";
 export {
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,

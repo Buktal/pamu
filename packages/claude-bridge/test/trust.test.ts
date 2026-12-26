@@ -14,8 +14,11 @@ import {
   resolveBridgeRestrictedSettingsPath,
   resolveBridgeSettingSources,
   resolveClaudeBypassAvailability,
+  resolveClaudeQueryPolicy,
 } from "@/policy";
 import { requireClaudeExecutable, runtime } from "@/state";
+import { canUseTool } from "@/turn/interactions";
+import { createTurn } from "@/turn/turns";
 
 // Reads live runtime settings through a call so assertions are not narrowed by earlier assignments.
 function readRuntimeSettings() {
@@ -297,6 +300,103 @@ describe("Claude bridge untrusted workspace settingSources", () => {
         delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
       else process.env.PAMU_CLAUDE_DISABLE_BYPASS = prevDisableBypass;
       rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("defaults policy to ask and uses native plan mode with explicit denial in read_only", async () => {
+    const defaultPolicy = await resolveClaudeQueryPolicy(
+      {
+        prompt: "hi",
+        attachments: [],
+        references: [],
+        permissionMode: undefined as unknown as "ask",
+        modelId: null,
+        reasoningEffort: null,
+      },
+      process.cwd(),
+    );
+    expect(defaultPolicy.mode).toBe("ask");
+    expect(defaultPolicy.sdkPermissionMode).toBe("default");
+    expect(defaultPolicy.readOnly).toBe(false);
+
+    const readOnlyPolicy = await resolveClaudeQueryPolicy(
+      {
+        prompt: "write html",
+        attachments: [],
+        references: [],
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      },
+      process.cwd(),
+    );
+    expect(readOnlyPolicy.mode).toBe("read_only");
+    expect(readOnlyPolicy.sdkPermissionMode).toBe("plan");
+    expect(readOnlyPolicy.readOnly).toBe(true);
+    expect("tools" in readOnlyPolicy).toBe(false);
+    expect("allowedTools" in readOnlyPolicy).toBe(false);
+    expect("disallowedTools" in readOnlyPolicy).toBe(false);
+
+    const previousTurn = runtime.active;
+    const previousMode = runtime.activePermissionMode;
+    const previousWrite = process.stdout.write.bind(process.stdout);
+    const emitted: string[] = [];
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      emitted.push(typeof chunk === "string" ? chunk : chunk.toString());
+      return true;
+    }) as typeof process.stdout.write;
+    runtime.active = createTurn("turn-ro-test");
+    runtime.activePermissionMode = "read_only";
+    const signal = new AbortController().signal;
+    const opts = { signal, toolUseID: "tu-1", requestId: "req-1" };
+    try {
+      const readResult = await canUseTool("Read", { file_path: "a.ts" }, opts);
+      expect(readResult?.behavior).toBe("allow");
+      const lspResult = await canUseTool("LSP", { operation: "hover" }, opts);
+      expect(lspResult?.behavior).toBe("allow");
+
+      for (const blockedTool of [
+        "Write",
+        "Bash",
+        "ExitPlanMode",
+        "mcp__dbx__create_table",
+      ]) {
+        const result = await canUseTool(
+          blockedTool,
+          { file_path: "a.ts" },
+          opts,
+        );
+        expect(result?.behavior).toBe("deny");
+        if (result?.behavior === "deny") {
+          expect(result.message).toContain("只读权限模式");
+        }
+      }
+      expect(emitted.some((line) => line.includes("interactionOpened"))).toBe(
+        false,
+      );
+
+      // Out-of-workspace `blockedPath` reads must not auto-allow in `read_only` mode.
+      const escapedRead = await canUseTool(
+        "Read",
+        { file_path: "/etc/passwd" },
+        { ...opts, signal: AbortSignal.abort(), blockedPath: "/etc/passwd" },
+      );
+      expect(escapedRead?.behavior).toBe("deny");
+      // External WebFetch must also fall through to interactive approval instead of auto-allow.
+      const webFetch = await canUseTool(
+        "WebFetch",
+        { url: "https://example.com" },
+        { ...opts, signal: AbortSignal.abort() },
+      );
+      expect(webFetch?.behavior).toBe("deny");
+      // Confirm an aborted prompt path denies without silently returning allow.
+      expect(
+        emitted.filter((line) => line.includes("interactionOpened")).length,
+      ).toBe(0);
+    } finally {
+      process.stdout.write = previousWrite;
+      runtime.active = previousTurn;
+      runtime.activePermissionMode = previousMode;
     }
   });
 });

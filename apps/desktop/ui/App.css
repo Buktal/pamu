@@ -4,7 +4,6 @@
  */
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@xterm/xterm/css/xterm.css";
 @import "./motion.css";
 
 /* Bind Tailwind dark: utilities to the explicit .dark class toggled by host and theme store. */
@@ -12,11 +11,7 @@
 
 :root {
   color-scheme: light;
-  font-family:
-    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
-    "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif,
-    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
-    "Noto Color Emoji";
+  font-family: var(--font-sans);
   color: var(--foreground);
   background: var(--sidebar);
 
@@ -26,16 +21,14 @@
   --terminal-font-size: 13px;
   --terminal-line-height: 20px;
   --home-greeting-size: 30px;
-
   /* Light surface architecture: neutral matte outer shell (#ececee) framing a #f8f8f8 canvas */
   --sidebar: #ececee;
   --sidebar-foreground: #171717;
   --sidebar-accent: rgb(13 13 13 / 5%);
   --sidebar-accent-foreground: #0d0d0d;
-
   --background: #f8f8f8;
   --foreground: #171717;
-  --panel: #ffffff;
+  --panel: #fcfcfc;
   --composer-tray: rgb(13 13 13 / 3%);
   --shadow-composer: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 4%);
   --card: #ffffff;
@@ -48,44 +41,44 @@
   --tooltip-foreground: #0d0d0d;
   --toast: rgb(255 255 255 / 72%);
   --tag: #e6e6e6;
-
+  --kbd: #ffffff;
+  --kbd-border: rgb(13 13 13 / 18%);
+  --kbd-shadow: 0 1px 0 rgb(13 13 13 / 10%);
   /* Interactive neutral translucent surfaces */
   --surface: rgb(13 13 13 / 3%);
   --surface-hover: rgb(13 13 13 / 5%);
   --hover: rgb(13 13 13 / 5%);
   --selected: rgb(13 13 13 / 5%);
-  --watermark: rgb(13 13 13 / 16%);
-
+  --scrollbar-thumb: rgb(13 13 13 / 16%);
+  --scrollbar-thumb-hover: rgb(13 13 13 / 28%);
   /* Calm brand-blue primary action (white label >= 4.5:1) and translucent neutral secondary */
   --primary: #2f6bc8;
   --primary-hover: #2a60b6;
   --primary-foreground: #ffffff;
   --primary-surface: rgb(47 107 200 / 10%);
   --primary-surface-foreground: #2659ab;
-
   --secondary: rgb(13 13 13 / 6%);
   --secondary-hover: rgb(13 13 13 / 10%);
   --secondary-foreground: #171717;
   --muted: rgb(13 13 13 / 4%);
   --muted-foreground: rgb(23 23 23 / 70%);
-  --subtle-foreground: rgb(23 23 23 / 55%);
+  --subtle-foreground: rgb(23 23 23 / 62%);
+  --placeholder-foreground: rgb(23 23 23 / 42%);
   --accent: #ebf4ff;
   --accent-foreground: #0d0d0d;
-
   /* Hairline borders & switch tracks */
   --border: rgb(13 13 13 / 10%);
   --border-subtle: rgb(13 13 13 / 6%);
   --border-hover: rgb(13 13 13 / 15%);
   --input: #ffffff;
-  --input-border: rgb(13 13 13 / 10%);
-  --input-border-hover: rgb(13 13 13 / 16%);
+  --input-border: rgb(13 13 13 / 12%);
+  --input-border-hover: rgb(13 13 13 / 18%);
   --input-border-focused: rgb(13 13 13 / 24%);
   --control-border: rgb(13 13 13 / 45%);
   --ring: #2f6bc8;
   --switch-track-off: rgb(13 13 13 / 45%);
   --switch-track-on: #2f6bc8;
   --switch-thumb: #ffffff;
-
   /* Semantic runtime states */
   --info: #0b7fff;
   --info-surface: #ebf4ff;
@@ -103,24 +96,22 @@
   --destructive-foreground: #ffffff;
   --destructive-surface: rgb(224 49 49 / 10%);
   --destructive-surface-foreground: #b42020;
-
   /* Semantic 6-color chart series & 5-step blue activity heatmap (Light) */
   --chart-1: #0b7fff;
   --chart-2: #1e8a3e;
-  --chart-3: #9e77ed;
+  --chart-3: #7c4dff;
   --chart-4: #e03131;
-  --chart-5: #e07b00;
-  --chart-6: #0aa7a7;
-  --usage-heatmap-0: color-mix(in oklab, #0b7fff 0%, var(--surface));
-  --usage-heatmap-1: color-mix(in oklab, #0b7fff 18%, var(--surface));
-  --usage-heatmap-2: color-mix(in oklab, #0b7fff 36%, var(--surface));
-  --usage-heatmap-3: color-mix(in oklab, #0b7fff 58%, var(--surface));
-  --usage-heatmap-4: color-mix(in oklab, #0066dd 82%, var(--surface));
-
+  --chart-5: #c46200;
+  --chart-6: #00838f;
+  --usage-heatmap-0: rgb(13 13 13 / 7%);
+  --usage-heatmap-1: color-mix(in oklab, #0b7fff 22%, var(--surface));
+  --usage-heatmap-2: color-mix(in oklab, #0b7fff 42%, var(--surface));
+  --usage-heatmap-3: color-mix(in oklab, #0b7fff 66%, var(--surface));
+  --usage-heatmap-4: color-mix(in oklab, #0066dd 90%, var(--surface));
   /* Inline reference token tones (Light) */
   --ref-file: rgb(26 112 184 / 10%);
   --ref-file-hover: rgb(26 112 184 / 16%);
-  --ref-file-foreground: #1a70b8;
+  --ref-file-foreground: #1662a3;
   --ref-skill: rgb(116 83 176 / 10%);
   --ref-skill-hover: rgb(116 83 176 / 16%);
   --ref-skill-foreground: #7453b0;
@@ -129,22 +120,34 @@
   --ref-command-foreground: #566270;
   --ref-subagent: rgb(111 122 47 / 10%);
   --ref-subagent-hover: rgb(111 122 47 / 16%);
-  --ref-subagent-foreground: #6f7a2f;
-
+  --ref-subagent-foreground: #55601c;
   /* Curated semantic provider instance accent presets (Light) */
   --provider-accent-blue: #2563eb;
-  --provider-accent-emerald: #059669;
-  --provider-accent-amber: #d97706;
-  --provider-accent-rose: #e11d48;
+  --provider-accent-emerald: #047857;
+  --provider-accent-amber: #b45309;
+  --provider-accent-rose: #be123c;
   --provider-accent-violet: #7c3aed;
-  --provider-accent-cyan: #0891b2;
-  --provider-accent-orange: #ea580c;
+  --provider-accent-cyan: #0e7490;
+  --provider-accent-orange: #c2410c;
+  --provider-accent-pink: #db2777;
+  --provider-accent-indigo: #4f46e5;
   --provider-accent-slate: #475569;
-
+  /* Vivid animated two-eyed agent avatar palette (shared across Light and Dark themes) */
+  --agent-avatar-blue: #3c82f6;
+  --agent-avatar-emerald: #5bc67a;
+  --agent-avatar-amber: #f19d38;
+  --agent-avatar-rose: #ea4045;
+  --agent-avatar-violet: #885cf5;
+  --agent-avatar-cyan: #54b9a6;
+  --agent-avatar-orange: #ed712e;
+  --agent-avatar-pink: #eb4699;
+  --agent-avatar-indigo: #6464ef;
+  --agent-avatar-slate: #64748b;
+  --agent-avatar-eye: #ffffff;
   /* Conversation & developer content tokens */
   --message-user: rgb(13 13 13 / 5%);
   --message-user-foreground: #171717;
-  --find-highlight: #fff4eb;
+  --find-highlight: #fde68a;
   --find-highlight-active: #ffb26b;
   --find-highlight-active-foreground: #171717;
   --diff-added: #daf2e2;
@@ -183,10 +186,10 @@
   --git-modified: #a35500;
   --git-added: #166b32;
   --git-deleted: #c92a2a;
-
   --shimmer-strong: rgb(13 13 13 / 92%);
   --shimmer-soft: rgb(13 13 13 / 24%);
   --effort-slider-thumb: #ffffff;
+  --effort-slider-max-accent: #2b7fff;
   --canvas-dot: #d4d4d4;
   --overlay-scrim: rgb(0 0 0 / 60%);
   --drop-overlay: rgb(255 255 255 / 80%);
@@ -196,19 +199,17 @@
 
 .dark {
   color-scheme: dark;
-
-  /* Dark surface architecture: calm matte #212121 outer shell/transparent sidebar framing a #161616 canvas */
-  --sidebar: #212121;
+  /* Dark surface architecture: calm matte #2b2b2b outer shell/sidebar and cards framing a #161616 canvas */
+  --sidebar: #2b2b2b;
   --sidebar-foreground: #f5f5f5;
   --sidebar-accent: rgb(255 255 255 / 10%);
   --sidebar-accent-foreground: #ffffff;
-
   --background: #161616;
   --foreground: #f5f5f5;
-  --panel: #202020;
+  --panel: #1c1c1c;
   --composer-tray: rgb(255 255 255 / 5%);
-  --shadow-composer: none;
-  --card: #222222;
+  --shadow-composer: 0 0 0 0 transparent;
+  --card: #2b2b2b;
   --card-foreground: #f5f5f5;
   --popover: #2b2b2b;
   --popover-foreground: #f5f5f5;
@@ -218,30 +219,31 @@
   --tooltip-foreground: #f8f8f8;
   --toast: rgb(43 43 43 / 72%);
   --tag: #363636;
-
+  --kbd: #3a3a3a;
+  --kbd-border: rgb(255 255 255 / 16%);
+  --kbd-shadow: 0 1px 0 rgb(0 0 0 / 35%);
   /* Interactive neutral translucent surfaces */
   --surface: rgb(255 255 255 / 5%);
   --surface-hover: rgb(255 255 255 / 10%);
   --hover: rgb(255 255 255 / 5%);
   --selected: rgb(255 255 255 / 10%);
-  --watermark: rgb(255 255 255 / 14%);
-
+  --scrollbar-thumb: rgb(255 255 255 / 16%);
+  --scrollbar-thumb-hover: rgb(255 255 255 / 28%);
   /* Calm brand-blue primary action (white label >= 4.5:1, never a white fill) and translucent neutral secondary */
   --primary: #3a72cf;
   --primary-hover: #346bc4;
   --primary-foreground: #ffffff;
   --primary-surface: rgb(58 114 207 / 18%);
   --primary-surface-foreground: #7aa7ec;
-
   --secondary: rgb(255 255 255 / 8%);
   --secondary-hover: rgb(255 255 255 / 12%);
   --secondary-foreground: #f5f5f5;
   --muted: rgb(255 255 255 / 5%);
-  --muted-foreground: rgb(212 212 212 / 75%);
-  --subtle-foreground: rgb(212 212 212 / 52%);
+  --muted-foreground: rgb(212 212 212 / 80%);
+  --subtle-foreground: rgb(212 212 212 / 74%);
+  --placeholder-foreground: rgb(212 212 212 / 44%);
   --accent: #001d3d;
   --accent-foreground: #ffffff;
-
   /* Soft hairline borders & switch tracks */
   --border: rgb(255 255 255 / 10%);
   --border-subtle: rgb(255 255 255 / 6%);
@@ -249,13 +251,12 @@
   --input: #2b2b2b;
   --input-border: rgb(255 255 255 / 10%);
   --input-border-hover: rgb(255 255 255 / 16%);
-  --input-border-focused: rgb(255 255 255 / 24%);
+  --input-border-focused: rgb(255 255 255 / 22%);
   --control-border: rgb(255 255 255 / 40%);
   --ring: #6a9be8;
-  --switch-track-off: rgb(255 255 255 / 34%);
+  --switch-track-off: rgb(255 255 255 / 40%);
   --switch-track-on: #3a72cf;
   --switch-thumb: #f5f5f5;
-
   /* Semantic runtime states */
   --info: #4099ff;
   --info-surface: rgb(64 153 255 / 16%);
@@ -273,7 +274,6 @@
   --destructive-foreground: #ffffff;
   --destructive-surface: rgb(255 92 92 / 16%);
   --destructive-surface-foreground: #ff8585;
-
   /* Semantic 6-color chart series & 5-step blue activity heatmap (Dark) */
   --chart-1: #4099ff;
   --chart-2: #46bf72;
@@ -281,12 +281,11 @@
   --chart-4: #ff5c5c;
   --chart-5: #ff8a30;
   --chart-6: #42c8c8;
-  --usage-heatmap-0: color-mix(in oklab, #4099ff 0%, var(--surface));
-  --usage-heatmap-1: color-mix(in oklab, #4099ff 24%, var(--surface));
-  --usage-heatmap-2: color-mix(in oklab, #4099ff 42%, var(--surface));
-  --usage-heatmap-3: color-mix(in oklab, #4099ff 62%, var(--surface));
-  --usage-heatmap-4: color-mix(in oklab, #80beff 78%, var(--surface));
-
+  --usage-heatmap-0: rgb(255 255 255 / 6%);
+  --usage-heatmap-1: color-mix(in oklab, #4099ff 26%, var(--surface));
+  --usage-heatmap-2: color-mix(in oklab, #4099ff 46%, var(--surface));
+  --usage-heatmap-3: color-mix(in oklab, #4099ff 68%, var(--surface));
+  --usage-heatmap-4: color-mix(in oklab, #80beff 88%, var(--surface));
   /* Inline reference token tones (Dark) */
   --ref-file: rgb(112 174 224 / 16%);
   --ref-file-hover: rgb(112 174 224 / 22%);
@@ -300,7 +299,6 @@
   --ref-subagent: rgb(183 189 117 / 16%);
   --ref-subagent-hover: rgb(183 189 117 / 22%);
   --ref-subagent-foreground: #c8cd90;
-
   /* Curated semantic provider instance accent presets (Dark) */
   --provider-accent-blue: #60a5fa;
   --provider-accent-emerald: #34d399;
@@ -309,8 +307,9 @@
   --provider-accent-violet: #a78bfa;
   --provider-accent-cyan: #22d3ee;
   --provider-accent-orange: #fb923c;
+  --provider-accent-pink: #f472b6;
+  --provider-accent-indigo: #818cf8;
   --provider-accent-slate: #94a3b8;
-
   /* Conversation & developer content tokens */
   --message-user: rgb(255 255 255 / 8%);
   --message-user-foreground: #f5f5f5;
@@ -333,7 +332,7 @@
   --terminal-search-match-border: #ca8a04;
   --terminal-search-active-bg: #9a3412;
   --terminal-search-active-border: #f59e0b;
-  --terminal-ansi-black: #525252;
+  --terminal-ansi-black: #737373;
   --terminal-ansi-red: #ff5c5c;
   --terminal-ansi-green: #46bf72;
   --terminal-ansi-yellow: #ff8a30;
@@ -346,17 +345,17 @@
   --terminal-ansi-bright-green: #87d9a4;
   --terminal-ansi-bright-yellow: #ffb26b;
   --terminal-ansi-bright-blue: #80beff;
-  --terminal-ansi-bright-magenta: #a888f2;
+  --terminal-ansi-bright-magenta: #c4b5fd;
   --terminal-ansi-bright-cyan: #8ee5e5;
   --terminal-ansi-bright-white: #f8f8f8;
   --markdown-inline-code: var(--tag);
   --git-modified: #ff8a30;
   --git-added: #46bf72;
   --git-deleted: #ff5c5c;
-
   --shimmer-strong: rgb(255 255 255 / 95%);
   --shimmer-soft: rgb(255 255 255 / 22%);
   --effort-slider-thumb: #ffffff;
+  --effort-slider-max-accent: #2b7fff;
   --canvas-dot: #333333;
   --overlay-scrim: rgb(0 0 0 / 60%);
   --drop-overlay: rgb(32 32 32 / 82%);
@@ -384,7 +383,6 @@
   --color-surface-hover: var(--surface-hover);
   --color-hover: var(--hover);
   --color-selected: var(--selected);
-  --color-watermark: var(--watermark);
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
@@ -396,6 +394,7 @@
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-subtle-foreground: var(--subtle-foreground);
+  --color-placeholder-foreground: var(--placeholder-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-info: var(--info);
@@ -444,6 +443,8 @@
   --color-provider-accent-violet: var(--provider-accent-violet);
   --color-provider-accent-cyan: var(--provider-accent-cyan);
   --color-provider-accent-orange: var(--provider-accent-orange);
+  --color-provider-accent-pink: var(--provider-accent-pink);
+  --color-provider-accent-indigo: var(--provider-accent-indigo);
   --color-provider-accent-slate: var(--provider-accent-slate);
   --color-border: var(--border);
   --color-border-subtle: var(--border-subtle);
@@ -492,14 +493,20 @@
     "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Monaco,
     Consolas, "Liberation Mono", "Courier New", "Microsoft YaHei UI",
     "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", monospace;
-  --font-serif: "Source Serif 4 Variable", Georgia, serif;
+  --font-serif: Georgia, serif;
 }
 
 @theme static {
-  --text-xs: calc(var(--ui-font-size) - 4px);
-  --text-xs--line-height: calc(var(--ui-font-size) + 1px);
-  --text-sm: calc(var(--ui-font-size) - 2px);
-  --text-sm--line-height: calc(var(--ui-font-size) + 4px);
+  --text-xs: min(
+    var(--ui-font-size),
+    max(12px, calc(var(--ui-font-size) - 4px))
+  );
+  --text-xs--line-height: max(18px, calc(var(--ui-font-size) + 2px));
+  --text-sm: min(
+    var(--ui-font-size),
+    max(13px, calc(var(--ui-font-size) - 2px))
+  );
+  --text-sm--line-height: max(19px, calc(var(--ui-font-size) + 4px));
   --text-base: var(--ui-font-size);
   --text-base--line-height: calc(var(--ui-font-size) + 7px);
   --text-lg: calc(var(--ui-font-size) + 2px);
@@ -512,8 +519,44 @@
   --text-3xl--line-height: calc(var(--ui-font-size) + 22px);
 }
 
+/* Global box sizing and sleek arrow-free scrollbars styled exclusively with semantic tokens. */
 * {
   box-sizing: border-box;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+}
+
+:where(:not(iframe))::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+:where(:not(iframe))::-webkit-scrollbar-track,
+:where(:not(iframe))::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:where(:not(iframe))::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+:where(:not(iframe))::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border: 2px solid transparent;
+  border-radius: 9999px;
+  background-clip: padding-box;
+  min-height: 28px;
+}
+
+:where(:not(iframe))::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
 }
 
 html,
@@ -521,6 +564,7 @@ body,
 #root {
   height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
@@ -529,12 +573,9 @@ body {
   line-height: calc(var(--ui-font-size) + 7px);
   background: var(--sidebar);
   color: var(--foreground);
-}
-
-/* Global thin scrollbars styled exclusively with semantic tokens. */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
 ::selection {
@@ -564,12 +605,6 @@ body {
   scrollbar-width: none;
 }
 
-.pamu-xterm-host .xterm-viewport::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
 /* Semantic surface tokens inherited into @pierre/diffs shadow DOM code and diff viewers. */
 .pamu-code-view-surface {
   --code-background: var(--background);
@@ -587,11 +622,47 @@ body {
   --diffs-font-size: var(--code-font-size);
   --diffs-line-height: var(--code-line-height);
   --code-header-font-size: calc(var(--ui-font-size) - 2px);
-  --code-separator-font-size: calc(var(--ui-font-size) - 3px);
+  --code-separator-font-size: min(
+    var(--ui-font-size),
+    max(12px, calc(var(--ui-font-size) - 2px))
+  );
   --diffs-bg: var(--background);
   --diffs-light-bg: var(--background);
   --diffs-dark-bg: var(--background);
   --diffs-fg: var(--foreground);
+}
+
+/* Scoped target-theme preview surfaces for Appearance code previews independent of root mode. */
+.pamu-code-preview-light {
+  background-color: #f8f8f8;
+  color: #171717;
+  box-shadow: inset 0 0 0 1px rgb(13 13 13 / 6%);
+  --preview-line-number: rgb(23 23 23 / 61%);
+}
+
+.pamu-code-preview-dark {
+  background-color: #161616;
+  color: #f5f5f5;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+  --preview-line-number: rgb(212 212 212 / 72%);
+}
+
+.pamu-code-preview-line-number {
+  color: var(--preview-line-number);
+}
+
+/* Tactile keyboard keycap surface staying flat and quiet inside tooltips. */
+.pamu-kbd {
+  background-color: var(--kbd);
+  border: 1px solid var(--kbd-border);
+  box-shadow: var(--kbd-shadow);
+}
+
+[data-slot="tooltip-content"] .pamu-kbd,
+.pamu-effort-slider .pamu-kbd {
+  background-color: var(--tag);
+  border: 0;
+  box-shadow: none;
 }
 
 /* Disable native scroll anchoring on the virtualized timeline so streaming height growth never hijacks reading position. */
@@ -624,26 +695,8 @@ body {
 }
 
 .dark .pamu-brand-badge {
-  filter: drop-shadow(0 0 0.5px rgb(255 255 255 / 22%))
-    drop-shadow(0 1px 2px rgb(0 0 0 / 35%));
-}
-
-/* Home canvas large watermark vertical fade preserving the open-ribbon stem above the greeting. */
-.pamu-brand-watermark {
-  mask-image: linear-gradient(
-    to bottom,
-    rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 84%) 64%,
-    rgb(0 0 0 / 42%) 88%,
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 84%) 64%,
-    rgb(0 0 0 / 42%) 88%,
-    transparent 100%
-  );
+  filter: drop-shadow(0 0 0.75px rgb(255 255 255 / 38%))
+    drop-shadow(0 1px 2px rgb(0 0 0 / 42%));
 }
 
 .pamu-collapsible-panel > .pamu-collapsible-inner {
@@ -654,15 +707,8 @@ body {
 .pamu-sidebar-fade-mask {
   mask-image: linear-gradient(
     to right,
-    rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 100%) calc(100% - 1.5rem),
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to right,
-    rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 100%) calc(100% - 1.5rem),
-    transparent 100%
+    var(--foreground) calc(100% - 1.5rem),
+    transparent
   );
 }
 
@@ -670,63 +716,29 @@ body {
 .pamu-tab-overflow-mask[data-overflow="true"] {
   mask-image: linear-gradient(
     to right,
-    rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 100%) calc(100% - 1rem),
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to right,
-    rgb(0 0 0 / 100%) 0%,
-    rgb(0 0 0 / 100%) calc(100% - 1rem),
-    transparent 100%
+    var(--foreground) calc(100% - 1rem),
+    transparent
   );
 }
 
 /* Dynamic top/bottom scroll edge fade mask controlled by data-fade-top and data-fade-bottom attributes. */
 .pamu-scroll-fade-y[data-fade-top="true"][data-fade-bottom="false"] {
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    rgb(0 0 0 / 100%) 24px,
-    rgb(0 0 0 / 100%) 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    rgb(0 0 0 / 100%) 24px,
-    rgb(0 0 0 / 100%) 100%
-  );
+  mask-image: linear-gradient(to bottom, transparent 0, var(--foreground) 24px);
 }
-
 .pamu-scroll-fade-y[data-fade-top="false"][data-fade-bottom="true"] {
   mask-image: linear-gradient(
     to bottom,
-    rgb(0 0 0 / 100%) 0,
-    rgb(0 0 0 / 100%) calc(100% - 24px),
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    rgb(0 0 0 / 100%) 0,
-    rgb(0 0 0 / 100%) calc(100% - 24px),
-    transparent 100%
+    var(--foreground) calc(100% - 24px),
+    transparent
   );
 }
-
 .pamu-scroll-fade-y[data-fade-top="true"][data-fade-bottom="true"] {
   mask-image: linear-gradient(
     to bottom,
     transparent 0,
-    rgb(0 0 0 / 100%) 24px,
-    rgb(0 0 0 / 100%) calc(100% - 24px),
-    transparent 100%
-  );
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    rgb(0 0 0 / 100%) 24px,
-    rgb(0 0 0 / 100%) calc(100% - 24px),
-    transparent 100%
+    var(--foreground) 24px,
+    var(--foreground) calc(100% - 24px),
+    transparent
   );
 }
 
@@ -736,8 +748,20 @@ body {
   -ms-overflow-style: none;
 }
 
+.pamu-xterm-host .xterm-viewport::-webkit-scrollbar,
 .pamu-scrollbar-hidden::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
+}
+
+/* Default custom-property tokens for the animated two-eyed agent avatar; motion keyframes live in motion.css. */
+.pamu-agent-face {
+  min-width: 16px;
+  min-height: 16px;
+  flex-shrink: 0;
+  --pamu-face-body: var(--agent-avatar-cyan);
+  --pamu-face-eye: var(--agent-avatar-eye);
+  --pamu-face-x: 0px;
+  --pamu-face-y: 0px;
 }

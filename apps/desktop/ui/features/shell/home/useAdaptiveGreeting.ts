@@ -71,14 +71,25 @@ export function computeAdaptiveGreetingFontSize(params: {
   return clamp(fitted, minPx, maxPx);
 }
 
-// Measures natural text width at `GREETING_MAX_FONT_PX` using an offscreen 2D canvas when available.
+let cachedMeasurementContext: CanvasRenderingContext2D | null = null;
+
+// Lazily creates and reuses one persistent offscreen 2D canvas context for greeting text measurement.
+function getMeasurementContext(): CanvasRenderingContext2D | null {
+  if (typeof document === "undefined") return null;
+  if (!cachedMeasurementContext) {
+    cachedMeasurementContext = document
+      .createElement("canvas")
+      .getContext("2d");
+  }
+  return cachedMeasurementContext;
+}
+
+// Measures natural text width at `GREETING_MAX_FONT_PX` using a single persistent offscreen canvas.
 function measureGreetingTextWidthAtMaxPx(
   element: HTMLElement,
   text: string,
 ): number {
-  if (typeof document === "undefined") return 0;
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
+  const context = getMeasurementContext();
   if (!context) return element.scrollWidth;
   const computed =
     typeof window !== "undefined" ? window.getComputedStyle(element) : null;

@@ -52,6 +52,8 @@ export const PROVIDER_ACCENT_COLORS: readonly ProviderAccentColor[] = [
   "violet",
   "cyan",
   "orange",
+  "pink",
+  "indigo",
   "slate",
 ] as const;
 
@@ -66,6 +68,8 @@ export const PROVIDER_ACCENT_DOT_CLASS: Readonly<
   violet: "bg-provider-accent-violet",
   cyan: "bg-provider-accent-cyan",
   orange: "bg-provider-accent-orange",
+  pink: "bg-provider-accent-pink",
+  indigo: "bg-provider-accent-indigo",
   slate: "bg-provider-accent-slate",
 };
 

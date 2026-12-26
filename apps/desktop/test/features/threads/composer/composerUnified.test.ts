@@ -32,8 +32,10 @@ import {
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import {
   insertMentionTriggerInEditor,
+  insertSkillMentionInEditor,
   insertSlashTriggerInEditor,
 } from "@/features/threads/composer-editor/ComposerEditor";
+import { SkillMentionNode } from "@/features/threads/composer-editor/SkillMentionNode";
 import { SlashCommandNode } from "@/features/threads/composer-editor/SlashCommandNode";
 import { createPromptStartSlashSnapshot } from "@/features/threads/composer-editor/slashCommandHelpers";
 import { extractActiveMentionTrigger } from "@/features/threads/composer-editor/tokenTriggers";
@@ -51,11 +53,11 @@ import {
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import { useDraftStore } from "@/state";
 
-// Creates a headless Lexical editor with WorkspaceReferenceNode + SlashCommandNode for trigger insertion tests.
+// Creates a headless Lexical editor with WorkspaceReferenceNode, SlashCommandNode, and SkillMentionNode for trigger insertion tests.
 function createTestEditor() {
   return createEditor({
     namespace: "pamu-unified-composer-test",
-    nodes: [WorkspaceReferenceNode, SlashCommandNode],
+    nodes: [WorkspaceReferenceNode, SlashCommandNode, SkillMentionNode],
     onError: (error) => {
       throw error;
     },
@@ -111,14 +113,37 @@ describe("+ quick action menu and unified ComposerToolbar", () => {
         onPickAttachments: () => {},
         onInsertMention: () => {},
         onInsertSlash: () => {},
+        onInsertSkill: () => {},
+        skills: [
+          {
+            id: "skill-demo",
+            name: "review",
+            description: "Review recent code changes",
+            descriptionTruncated: false,
+            scope: "workspace",
+            recognizedBy: ["claude"],
+            sourceLabel: ".agents/skills/review/SKILL.md",
+            displayPath: ".agents/skills/review/SKILL.md",
+            relativePath: ".agents/skills/review/SKILL.md",
+            workspaceId: "ws-1",
+            shadowsUserGlobal: false,
+            shadowedByWorkspace: false,
+            disabledInWorkspace: false,
+          },
+        ],
+        onSelectSkill: () => {},
       }),
     );
     expect(bodyHtml).toContain('data-testid="composer-plus-add-attachments"');
     expect(bodyHtml).toContain('data-testid="composer-plus-insert-mention"');
     expect(bodyHtml).toContain('data-testid="composer-plus-insert-slash"');
+    expect(bodyHtml).toContain('data-testid="composer-plus-insert-skill"');
+    expect(bodyHtml).toContain('data-testid="composer-plus-skill-review"');
     expect(bodyHtml).toContain('data-testid="composer-plus-shortcut-hints"');
+    expect(bodyHtml).toContain('data-slot="kbd"');
     expect(bodyHtml).toContain("@");
     expect(bodyHtml).toContain("/");
+    expect(bodyHtml).toContain("$");
   });
 
   test("renders unified ComposerToolbar and ThreadComposerArea with deterministic collapse priority markers", () => {
@@ -335,6 +360,46 @@ describe("Imperative @ and / trigger insertion from + action menu", () => {
     const prefixedSlash = readFirstBlockTextAndCaret(editor);
     expect(prefixedSlash.fullText).toBe("/ check diff");
     expect(prefixedSlash.cursorOffset).toBe(1);
+  });
+
+  test("inserts $skill cleanly on empty editor, after CJK, and adds separating space after ASCII identifier", () => {
+    const editor = createTestEditor();
+
+    // 1. Empty editor -> "$review "
+    insertSkillMentionInEditor(editor, "review");
+    expect(readFirstBlockTextAndCaret(editor).fullText).toBe("$review ");
+
+    // 2. After CJK character -> "$review " directly without redundant leading space.
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        const p = $createParagraphNode();
+        const t = $createTextNode("请帮我");
+        p.append(t);
+        root.append(p);
+        t.selectEnd();
+      },
+      { discrete: true },
+    );
+    insertSkillMentionInEditor(editor, "review");
+    expect(readFirstBlockTextAndCaret(editor).fullText).toBe("请帮我$review ");
+
+    // 3. After ASCII word -> inserts leading space before "$review ".
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        const p = $createParagraphNode();
+        const t = $createTextNode("check");
+        p.append(t);
+        root.append(p);
+        t.selectEnd();
+      },
+      { discrete: true },
+    );
+    insertSkillMentionInEditor(editor, "review");
+    expect(readFirstBlockTextAndCaret(editor).fullText).toBe("check $review ");
   });
 });
 

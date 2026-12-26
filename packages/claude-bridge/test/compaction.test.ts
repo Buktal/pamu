@@ -11,6 +11,7 @@ import {
   ClaudeCompactionTracker,
   extractAssistantContextTokens,
   extractModelContextWindow,
+  mergeClaudeStreamUsage,
 } from "@/turn/compaction";
 
 describe("Claude bridge compaction & context usage protocol", () => {
@@ -232,6 +233,50 @@ describe("Claude bridge compaction & context usage protocol", () => {
       },
     };
     expect(extractModelContextWindow(modelUsage)).toBe(200_000);
+    expect(
+      extractModelContextWindow(
+        {
+          "claude-sonnet-4-6": { contextWindow: 200_000 },
+          "claude-opus-4-6[1m]": { contextWindow: 1_000_000 },
+        },
+        "claude-sonnet-4-6[1m]",
+      ),
+    ).toBe(200_000);
+    expect(
+      extractAssistantContextTokens({
+        input_tokens: 90_000,
+        cache_read_input_tokens: 500_000,
+        iterations: [
+          {
+            type: "compaction",
+            input_tokens: 80_000,
+            cache_read_input_tokens: 400_000,
+          },
+          {
+            type: "message",
+            input_tokens: 2_000,
+            cache_creation_input_tokens: 3_000,
+            cache_read_input_tokens: 15_000,
+          },
+        ],
+      }),
+    ).toBe(20_000);
+    expect(
+      mergeClaudeStreamUsage(
+        {
+          input_tokens: 12_000,
+          cache_read_input_tokens: 4_000,
+          output_tokens: 1,
+        },
+        { input_tokens: 0, output_tokens: 320 },
+      ),
+    ).toEqual({
+      input_tokens: 12_000,
+      cache_creation_input_tokens: null,
+      cache_read_input_tokens: 4_000,
+      output_tokens: 320,
+      iterations: null,
+    });
   });
 
   test("caps buffered manual compaction summary at 64 KiB", () => {

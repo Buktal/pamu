@@ -11,8 +11,9 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
 import { AppCheckbox } from "@/components/FormField";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
+import { truncatePathMiddle } from "@/features/workspace/workspaceUtils";
 import type { RemoveWorktreeConfirmState } from "./managedWorktreesDialogStore";
 import {
   formatManagedWorktreeLabel,
@@ -143,7 +144,7 @@ function RemovalBlockersAlert({
                 })}
               </span>
               {blocker.labels.length > 0 && (
-                <span className="mt-0.5 block break-all font-mono text-muted-foreground">
+                <span className="mt-0.5 block break-words [overflow-wrap:anywhere] font-mono text-muted-foreground">
                   {blocker.labels.join(", ")}
                 </span>
               )}
@@ -182,8 +183,11 @@ function RemoveWorktreeConfirmDetails({
             <span className="truncate">{branch}</span>
           </div>
         )}
-        <p className="break-all font-mono text-xs text-subtle-foreground">
-          {target.worktree.path}
+        <p
+          title={target.worktree.path}
+          className="truncate font-mono text-xs text-subtle-foreground"
+        >
+          {truncatePathMiddle(target.worktree.path, 60)}
         </p>
       </div>
 
@@ -273,7 +277,7 @@ function RemoveWorktreeConfirmFooter({
       >
         {removing ? (
           <>
-            <Spinner className="size-3.5" />
+            <AppSpinner className="size-3.5" />
             <span>{t("worktreeManage.confirm.removing")}</span>
           </>
         ) : (

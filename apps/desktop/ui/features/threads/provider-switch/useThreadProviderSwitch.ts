@@ -18,6 +18,7 @@ import type {
 } from "@/features/threads/composer";
 import {
   buildInstanceProviderSettings,
+  providerDisplayLabel,
   resolveAccentDotClass,
 } from "@/lib/providerDescriptors";
 import { useSettingsStore } from "@/state";
@@ -303,8 +304,8 @@ export function useThreadProviderSwitch({
     effectiveProviderSettings,
     effectiveProviderLabel:
       draft?.targetDisplayName ??
-      thread.instanceDisplayName?.trim() ??
-      thread.provider.provider,
+      (thread.instanceDisplayName?.trim() ||
+        providerDisplayLabel(thread.provider.provider)),
     effectiveModelId: draft ? draft.targetModelId : thread.modelId,
     effectiveReasoningEffort: draft
       ? draft.targetReasoningEffort

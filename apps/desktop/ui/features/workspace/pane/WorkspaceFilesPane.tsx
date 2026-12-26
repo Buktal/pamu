@@ -9,7 +9,7 @@ import type {
   WorkspaceFileEntry,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { FolderOpen, RefreshCw, Search } from "lucide-react";
+import { FolderOpen, RefreshCw, Search, X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
@@ -72,11 +72,17 @@ function FilesTreeHeader({
   const { t } = useTranslation();
   return (
     <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle px-2.5 py-2">
-      <WorkspaceFileSearchBar
-        key={executionRoot.rootKey}
-        executionRoot={executionRoot}
-        onRevealMatch={onRevealMatch}
-      />
+      {grepOpen ? (
+        <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-foreground">
+          {t("files.grepToggleLabel")}
+        </span>
+      ) : (
+        <WorkspaceFileSearchBar
+          key={executionRoot.rootKey}
+          executionRoot={executionRoot}
+          onRevealMatch={onRevealMatch}
+        />
+      )}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -95,7 +101,7 @@ function FilesTreeHeader({
             />
           }
         >
-          <Search />
+          {grepOpen ? <X /> : <Search />}
         </TooltipTrigger>
         <AppTooltipContent side="bottom">
           <span className="text-sm">{t("files.grepToggleLabel")}</span>

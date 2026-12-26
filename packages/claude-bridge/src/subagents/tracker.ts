@@ -14,6 +14,7 @@ import type {
 import type { SubagentOrigin } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
 import { emit, runtime } from "@/state";
+import { ClaudeMessageBlockDeduper } from "@/turn/blockDeduper";
 import { markStarted, type Turn } from "@/turn/turns";
 import { asRecord, compactTitle } from "@/util";
 import {
@@ -476,6 +477,9 @@ export class ClaudeSubagentTracker {
       toolMeta: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
       streamMessageId: undefined,
       streamBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+      blockDeduper: new ClaudeMessageBlockDeduper(
+        MAX_SUBAGENT_PER_AGENT_BLOCKS,
+      ),
     };
   }
 

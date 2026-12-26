@@ -38,7 +38,7 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     id: "auto_edit",
     titleKey: "permission.modeAutoEditTitle",
     descriptionKey: "permission.modeAutoEditDescription",
-    triggerClassName: "text-warning",
+    triggerClassName: "text-warning-surface-foreground",
     iconClassName: "text-foreground",
     titleClassName: "text-foreground",
   },
@@ -46,9 +46,9 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     id: "full_access",
     titleKey: "permission.modeFullAccessTitle",
     descriptionKey: "permission.modeFullAccessDescription",
-    triggerClassName: "text-destructive",
-    iconClassName: "text-destructive",
-    titleClassName: "text-destructive",
+    triggerClassName: "text-destructive-surface-foreground",
+    iconClassName: "text-destructive-surface-foreground",
+    titleClassName: "text-destructive-surface-foreground",
   },
 ];
 
@@ -75,15 +75,13 @@ export function getNextPermissionMode(current: PermissionMode): PermissionMode {
   );
   const nextIndex =
     index === -1 ? 0 : (index + 1) % ORDERED_PERMISSION_SPECS.length;
-  return ORDERED_PERMISSION_SPECS[nextIndex]?.id ?? "read_only";
+  return ORDERED_PERMISSION_SPECS[nextIndex]?.id ?? "ask";
 }
 
-// Resolves a provider's persisted permission mode seed for new threads, defaulting to read_only.
+// Resolves a provider's persisted permission mode seed for new threads, defaulting to ask.
 export function resolveProviderSeedPermissionMode(
   settings: DesktopSettings,
   providerId: string,
 ): PermissionMode {
-  return (
-    settings.providerInstances[providerId]?.lastPermissionMode ?? "read_only"
-  );
+  return settings.providerInstances[providerId]?.lastPermissionMode ?? "ask";
 }

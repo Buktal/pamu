@@ -78,7 +78,9 @@ impl<'a> PermissionGate<'a> {
             return PermissionDecision::AutoAllow;
         }
         match self.mode {
-            PermissionMode::ReadOnly => PermissionDecision::HardReject("Blocked in Read-Only mode"),
+            PermissionMode::ReadOnly => PermissionDecision::HardReject(
+                "Blocked in Read-Only mode; ask the user to switch permission mode to allow file edits or command execution",
+            ),
             PermissionMode::Ask => PermissionDecision::PromptUser,
             PermissionMode::AutoEdit => {
                 if access_kind == ToolAccessKind::FileMutation

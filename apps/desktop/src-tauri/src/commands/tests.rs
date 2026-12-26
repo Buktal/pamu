@@ -628,7 +628,7 @@ mod shell_tests {
         // Set trimmed/unquoted path.
         let set_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"terminalShell":"  \"C:\\Tools\\pwsh.exe\"  "}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, set_patch).unwrap();
+        apply_desktop_settings_patch(&mut settings, set_patch, None).unwrap();
         assert_eq!(
             settings.terminal_shell.as_deref(),
             Some(r"C:\Tools\pwsh.exe")
@@ -636,7 +636,7 @@ mod shell_tests {
 
         // Omitting `terminalShell` preserves saved value.
         let omit_patch: DesktopSettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, omit_patch).unwrap();
+        apply_desktop_settings_patch(&mut settings, omit_patch, None).unwrap();
         assert_eq!(
             settings.terminal_shell.as_deref(),
             Some(r"C:\Tools\pwsh.exe")
@@ -645,13 +645,13 @@ mod shell_tests {
         // Explicit JSON `null` clears back to auto-detect (`None`).
         let clear_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"terminalShell":null}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, clear_patch).unwrap();
+        apply_desktop_settings_patch(&mut settings, clear_patch, None).unwrap();
         assert_eq!(settings.terminal_shell, None);
 
         // Newline or NUL characters are rejected cleanly.
         let bad_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"terminalShell":"pwsh\n--bad"}"#).unwrap();
-        assert!(apply_desktop_settings_patch(&mut settings, bad_patch).is_err());
+        assert!(apply_desktop_settings_patch(&mut settings, bad_patch, None).is_err());
     }
 
     /// Verifies `autoCheckUpdates` JSON patch toggles cleanly and stays untouched when omitted.
@@ -662,17 +662,42 @@ mod shell_tests {
 
         let disable_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"autoCheckUpdates":false}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, disable_patch).unwrap();
+        apply_desktop_settings_patch(&mut settings, disable_patch, None).unwrap();
         assert!(!settings.auto_check_updates);
 
         let omit_patch: DesktopSettingsPatch = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, omit_patch).unwrap();
+        apply_desktop_settings_patch(&mut settings, omit_patch, None).unwrap();
         assert!(!settings.auto_check_updates);
 
         let enable_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"autoCheckUpdates":true}"#).unwrap();
-        apply_desktop_settings_patch(&mut settings, enable_patch).unwrap();
+        apply_desktop_settings_patch(&mut settings, enable_patch, None).unwrap();
         assert!(settings.auto_check_updates);
+        assert!(!settings.auto_download_and_install_updates);
+
+        let enable_download_patch: DesktopSettingsPatch =
+            serde_json::from_str(r#"{"autoDownloadAndInstallUpdates":true}"#).unwrap();
+        apply_desktop_settings_patch(&mut settings, enable_download_patch, None).unwrap();
+        assert!(settings.auto_download_and_install_updates);
+
+        let omit_download_patch: DesktopSettingsPatch =
+            serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        apply_desktop_settings_patch(&mut settings, omit_download_patch, None).unwrap();
+        assert!(settings.auto_download_and_install_updates);
+        assert!(!settings.auto_archive_enabled);
+        assert_eq!(settings.auto_archive_after_days, 30);
+
+        let auto_archive_days_patch: DesktopSettingsPatch =
+            serde_json::from_str(r#"{"autoArchiveAfterDays":7}"#).unwrap();
+        apply_desktop_settings_patch(&mut settings, auto_archive_days_patch, None).unwrap();
+        assert!(!settings.auto_archive_enabled);
+        assert_eq!(settings.auto_archive_after_days, 7);
+
+        let auto_archive_enable_patch: DesktopSettingsPatch =
+            serde_json::from_str(r#"{"autoArchiveEnabled":true}"#).unwrap();
+        apply_desktop_settings_patch(&mut settings, auto_archive_enable_patch, None).unwrap();
+        assert!(settings.auto_archive_enabled);
+        assert_eq!(settings.auto_archive_after_days, 7);
     }
 
     /// Verifies `commit_desktop_settings_patch_with_proxy` validates and builds any outbound proxy
@@ -1634,5 +1659,23 @@ mod ipc_glue_and_state_injection_tests {
         assert!(!plain_refs.is_git_repo);
 
         services.runtime.shutdown().await;
+    }
+
+    /// Verifies `compute_database_bytes` sums `agent.sqlite3` plus optional WAL/SHM sidecars in O(1).
+    #[test]
+    fn compute_database_bytes_sums_main_db_and_sidecars_only() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        assert_eq!(
+            super::super::host::data_recovery::compute_database_bytes(temp.path()),
+            0
+        );
+        std::fs::write(temp.path().join("agent.sqlite3"), vec![0u8; 1024]).unwrap();
+        std::fs::write(temp.path().join("agent.sqlite3-wal"), vec![0u8; 256]).unwrap();
+        std::fs::write(temp.path().join("agent.sqlite3-shm"), vec![0u8; 64]).unwrap();
+        std::fs::write(temp.path().join("unrelated.bin"), vec![0u8; 4096]).unwrap();
+        assert_eq!(
+            super::super::host::data_recovery::compute_database_bytes(temp.path()),
+            1024 + 256 + 64
+        );
     }
 }

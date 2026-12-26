@@ -8,7 +8,7 @@ import { cn } from "cn";
 import { ArrowRight, RotateCcw, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import type { PendingProviderSwitchDraft } from "./providerSwitchStore";
 
 export interface SwitchStripProps {
@@ -51,11 +51,11 @@ export function SwitchStrip({
   return (
     <div
       data-testid="provider-switch-strip"
-      className="mx-auto mb-2 flex w-full max-w-6xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs"
+      className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-          <Sparkles className="size-3.5 shrink-0 text-info" />
+          <Sparkles className="size-3.5 shrink-0 text-info-surface-foreground" />
           <span className="truncate text-muted-foreground">{sourceLabel}</span>
           <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
           <span className="truncate text-foreground">
@@ -66,7 +66,7 @@ export function SwitchStrip({
               {draft.targetModelId}
             </span>
           )}
-          {draft.loadingPreview && <Spinner className="size-3 shrink-0" />}
+          {draft.loadingPreview && <AppSpinner className="size-3 shrink-0" />}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -118,7 +118,7 @@ export function SwitchStrip({
       {(draft.previewError || draft.commitError) && (
         <div
           data-testid="switch-strip-error"
-          className="text-xs text-destructive"
+          className="text-xs text-destructive-surface-foreground"
         >
           {draft.commitError ?? draft.previewError}
         </div>

@@ -261,12 +261,13 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
         ro_policy_turn.error
     );
     let ro_policy: serde_json::Value = serde_json::from_str(&ro_policy_turn.response).unwrap();
-    assert!(ro_policy["tools"].as_str().unwrap_or("").contains("Read"));
+    assert_eq!(ro_policy["permissionMode"], "plan");
+    assert!(ro_policy["tools"].as_str().unwrap_or("").is_empty());
     assert!(
         ro_policy["disallowedTools"]
             .as_str()
             .unwrap_or("")
-            .contains("Write")
+            .is_empty()
     );
     assert_eq!(ro_policy["dangerouslySkipPermissions"], false);
     let ro_pid = ro_policy["pid"].as_i64().unwrap();

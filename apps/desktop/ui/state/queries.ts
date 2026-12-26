@@ -4,6 +4,7 @@
  */
 import type {
   ArchivedThreadSort,
+  CustomModelConfig,
   ProviderLaunchSpec,
   Thread,
   UsageDateRange,
@@ -52,24 +53,37 @@ export function archivedThreadsFilteredQueryKey(params: {
   return [...ARCHIVED_THREADS_QUERY_KEY, params] as const;
 }
 
+// Serializes structured custom model entries into a deterministic cache key segment.
+function serializeCustomModelsKey(
+  models: readonly CustomModelConfig[],
+): string {
+  return models
+    .map(
+      (model) =>
+        `${model.id}~${model.displayName ?? ""}~${model.supportsVision ? "1" : "0"}~${model.effortLevels.join("+")}~${model.defaultEffort ?? ""}`,
+    )
+    .join(",");
+}
+
 // Computes a deterministic non-secret fingerprint for an optional typed provider configuration block.
 function computeProviderConfigKey(
   providerConfig: ProviderLaunchSpec["providerConfig"],
 ): string {
   if (!providerConfig) return "";
+  const modelsKey = serializeCustomModelsKey(providerConfig.customModels);
   switch (providerConfig.providerKind) {
     case "claude":
-      return `claude|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.customModels.join(",")}`;
+      return `claude|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${modelsKey}`;
     case "codex":
-      return `codex|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.shadowHomePath ?? ""}|${providerConfig.customModels.join(",")}`;
+      return `codex|${providerConfig.binaryPath ?? ""}|${providerConfig.homePath ?? ""}|${providerConfig.shadowHomePath ?? ""}|${modelsKey}`;
     case "antigravity":
-      return `antigravity|${providerConfig.binaryPath ?? ""}|${providerConfig.authMethod}|${providerConfig.apiKeySecretRef ?? ""}|${providerConfig.gcpProject ?? ""}|${providerConfig.gcpLocation ?? ""}|${providerConfig.customModels.join(",")}`;
+      return `antigravity|${providerConfig.binaryPath ?? ""}|${providerConfig.authMethod}|${providerConfig.apiKeySecretRef ?? ""}|${providerConfig.gcpProject ?? ""}|${providerConfig.gcpLocation ?? ""}|${modelsKey}`;
     case "opencode":
-      return `opencode|${providerConfig.binaryPath ?? ""}|${providerConfig.serverUrl ?? ""}|${providerConfig.serverPasswordSecretRef ?? ""}|${providerConfig.customModels.join(",")}`;
+      return `opencode|${providerConfig.binaryPath ?? ""}|${providerConfig.serverUrl ?? ""}|${providerConfig.serverPasswordSecretRef ?? ""}|${modelsKey}`;
     case "pi":
-      return `pi|${providerConfig.binaryPath ?? ""}|${providerConfig.launchArgs ?? ""}|${providerConfig.customModels.join(",")}`;
+      return `pi|${providerConfig.binaryPath ?? ""}|${providerConfig.launchArgs ?? ""}|${modelsKey}`;
     case "acp":
-      return `acp|${providerConfig.source}|${providerConfig.agentId ?? ""}|${providerConfig.commandPath ?? ""}|${providerConfig.commandArgs.join("\0")}|${providerConfig.authMethodId ?? ""}|${providerConfig.distribution ?? ""}|${providerConfig.customModels.join(",")}`;
+      return `acp|${providerConfig.source}|${providerConfig.agentId ?? ""}|${providerConfig.commandPath ?? ""}|${providerConfig.commandArgs.join("\0")}|${providerConfig.authMethodId ?? ""}|${providerConfig.distribution ?? ""}|${modelsKey}`;
   }
 }
 
@@ -110,7 +124,7 @@ export function providerProbeQueryKey(
 }
 
 // Builds the deterministic React Query key for a workspace/provider extensions snapshot.
-export function workspaceExtensionsQueryKey(
+function workspaceExtensionsQueryKey(
   workspaceId: string | null,
   worktreePath: string | null,
   providerInstanceId: string | null,
@@ -225,5 +239,7 @@ export function useArchivedThreadsQuery() {
   return {
     archivedThreads: query.data ?? EMPTY_THREADS,
     isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: query.refetch,
   };
 }

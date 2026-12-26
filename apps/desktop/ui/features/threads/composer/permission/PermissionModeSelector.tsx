@@ -21,6 +21,10 @@ import { RollingTriggerLabel } from "@/components/motion";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuRadioItem,
+  AppTooltipContent,
+  ShortcutTooltipContent,
+  Tooltip,
+  TooltipTrigger,
 } from "@/components/Overlays";
 import {
   DropdownMenu,
@@ -28,7 +32,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useShortcut } from "@/lib/shortcuts";
+import {
+  formatShortcutLabel,
+  getShortcutSpec,
+  useShortcut,
+} from "@/lib/shortcuts";
+import { useSettingsStore } from "@/state";
 import { FullAccessConfirmDialog } from "./FullAccessConfirmDialog";
 import {
   getNextPermissionMode,
@@ -46,6 +55,7 @@ export interface PermissionModeSelectorProps {
   shortcutEnabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  side?: "top" | "bottom";
   onChange: (nextMode: PermissionMode) => void;
 }
 
@@ -78,10 +88,27 @@ export function PermissionModeSelector({
   shortcutEnabled = true,
   open,
   onOpenChange,
+  side = "top",
   onChange,
 }: PermissionModeSelectorProps) {
   const { t } = useTranslation();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const isMac = platform === "macos";
   const [confirmFullAccessOpen, setConfirmFullAccessOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isOpen = open ?? internalOpen;
+  const modeShortcut = formatShortcutLabel(
+    getShortcutSpec("cycle-permission-mode"),
+    platform,
+  );
+
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (open === undefined) setInternalOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange, open],
+  );
 
   const activeSpec = value !== null ? getPermissionModeSpec(value) : null;
   const triggerLabel = activeSpec
@@ -113,7 +140,7 @@ export function PermissionModeSelector({
     "cycle-permission-mode",
     () => {
       if (confirmFullAccessOpen) return false;
-      let candidate = getNextPermissionMode(value ?? "read_only");
+      let candidate = getNextPermissionMode(value ?? "ask");
       for (let step = 0; step < 4; step += 1) {
         if (!unsupportedModes.includes(candidate)) {
           requestModeChange(candidate);
@@ -139,7 +166,7 @@ export function PermissionModeSelector({
         value={spec.id}
         disabled={modeUnsupported}
         data-testid={`permission-option-${spec.id}`}
-        className="min-h-13 items-start gap-3 rounded-md py-2 pr-8 pl-2 text-base"
+        className="min-h-12 items-start gap-2.5 rounded-md py-2 pr-8 pl-2 text-base"
       >
         <PermissionModeIcon
           mode={spec.id}
@@ -149,7 +176,7 @@ export function PermissionModeSelector({
           <span className={cn("text-base font-normal", spec.titleClassName)}>
             {t(spec.titleKey)}
           </span>
-          <span className="text-sm leading-snug text-muted-foreground">
+          <span className="truncate text-sm leading-snug text-muted-foreground">
             {t(spec.descriptionKey)}
           </span>
         </div>
@@ -159,43 +186,58 @@ export function PermissionModeSelector({
 
   return (
     <>
-      <DropdownMenu open={open} onOpenChange={onOpenChange}>
-        <DropdownMenuTrigger
-          disabled={disabled}
-          render={
-            <Pressable
-              type="button"
-              disabled={disabled}
-              data-testid="permission-mode-trigger"
-              data-permission-mode={value ?? ""}
-              data-composer-collapse-priority="0"
-              aria-label={`${t("permission.selectorLabel")}: ${triggerLabel}`}
-              title={triggerLabel}
-              className={cn(
-                "group/perm inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-base font-normal transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
-                activeSpec
-                  ? activeSpec.triggerClassName
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            />
-          }
-        >
-          {value !== null ? (
-            <PermissionModeIcon mode={value} className="size-4 shrink-0" />
-          ) : (
-            <SlidersHorizontal className="size-4 shrink-0" />
-          )}
-          <RollingTriggerLabel
-            labelKey={value ?? "unset"}
-            label={triggerLabel}
-            className="whitespace-nowrap group-data-[composer-compact=true]/perm:hidden"
+      <DropdownMenu open={isOpen} onOpenChange={handleOpenChange}>
+        <Tooltip disabled={isOpen}>
+          <TooltipTrigger
+            render={
+              <DropdownMenuTrigger
+                disabled={disabled}
+                render={
+                  <Pressable
+                    type="button"
+                    disabled={disabled}
+                    data-testid="permission-mode-trigger"
+                    data-permission-mode={value ?? ""}
+                    data-composer-collapse-priority="0"
+                    aria-label={`${t("permission.selectorLabel")}: ${triggerLabel}`}
+                    className={cn(
+                      "group/perm inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-base font-normal transition-colors hover:bg-hover aria-expanded:bg-hover data-popup-open:bg-hover data-popup-open:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
+                      activeSpec
+                        ? activeSpec.triggerClassName
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  />
+                }
+              >
+                {value !== null ? (
+                  <PermissionModeIcon
+                    mode={value}
+                    className="size-4 shrink-0"
+                  />
+                ) : (
+                  <SlidersHorizontal className="size-4 shrink-0" />
+                )}
+                <RollingTriggerLabel
+                  labelKey={value ?? "unset"}
+                  label={triggerLabel}
+                  className="whitespace-nowrap group-data-[composer-compact=true]/perm:hidden"
+                />
+                <ChevronDown className="size-3.5 shrink-0 group-data-[composer-compact=true]/perm:hidden" />
+              </DropdownMenuTrigger>
+            }
           />
-          <ChevronDown className="size-3.5 shrink-0 group-data-[composer-compact=true]/perm:hidden" />
-        </DropdownMenuTrigger>
+          <AppTooltipContent side="top">
+            <ShortcutTooltipContent
+              label={t("permission.selectorLabel")}
+              shortcut={modeShortcut}
+              isMac={isMac}
+            />
+          </AppTooltipContent>
+        </Tooltip>
 
         <AppDropdownMenuContent
           align="start"
-          side="top"
+          side={side}
           sideOffset={4}
           data-testid="permission-mode-popover"
           className="w-72 rounded-lg p-1"
@@ -216,7 +258,7 @@ export function PermissionModeSelector({
             {renderOption(READ_ONLY_PERMISSION_SPEC)}
             <DropdownMenuSeparator
               data-testid="permission-mode-divider"
-              className="my-1 bg-border-subtle"
+              className="my-1 bg-border/50"
             />
             {MUTATING_PERMISSION_SPECS.map(renderOption)}
           </DropdownMenuRadioGroup>

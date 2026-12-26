@@ -1,4 +1,10 @@
 {
+  "app": {
+    "appDirectoriesOverride": {
+      "cache": "$CACHE/pamu",
+      "log": "$HOME/Library/Logs/pamu"
+    }
+  },
   "bundle": {
     "targets": ["app", "dmg"],
     "macOS": {

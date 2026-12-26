@@ -101,7 +101,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
 
     await i18n.changeLanguage("zh-CN");
     const zhFormatted = extractErrorMessage(diskFullError);
-    expect(zhFormatted).toContain("物理磁盘");
+    expect(zhFormatted).toContain("磁盘可用空间不足");
     expect(zhFormatted).toContain(`Pamu 错误编号：${errorId}`);
 
     // Low-level operational codes resolve via errors.codes.<code> + Pamu Error ID.

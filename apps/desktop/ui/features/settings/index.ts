@@ -3,4 +3,3 @@
  */
 
 export { SettingsSidebar } from "./SettingsSidebar";
-export { SettingsView } from "./SettingsView";

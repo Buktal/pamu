@@ -3,18 +3,94 @@
  * Focuses Cancel by default, blocks Enter-to-confirm, and requires an explicit risk checkbox acknowledgement.
  */
 
-import { ShieldAlert } from "lucide-react";
+import { FolderOpen, Layers, ShieldAlert, SquareTerminal } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AppCheckbox } from "@/components/FormField";
-import { StatusAlert } from "@/components/StatusAlert";
 
 export interface FullAccessConfirmDialogProps {
   open: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+}
+
+const CAPABILITY_ROWS = [
+  {
+    key: "files",
+    icon: FolderOpen,
+    titleKey: "permission.fullAccessFilesTitle",
+    descriptionKey: "permission.fullAccessRiskWrites",
+  },
+  {
+    key: "commands",
+    icon: SquareTerminal,
+    titleKey: "permission.fullAccessCommandsTitle",
+    descriptionKey: "permission.fullAccessRiskCommands",
+  },
+  {
+    key: "scope",
+    icon: Layers,
+    titleKey: "permission.fullAccessScopeTitle",
+    descriptionKey: "permission.fullAccessRiskScope",
+  },
+] as const;
+
+export interface FullAccessConfirmDialogBodyProps {
+  checkboxId: string;
+  acknowledged: boolean;
+  onAcknowledgedChange: (acknowledged: boolean) => void;
+  onBlockEnterKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
+}
+
+// Renders the neutral capability list and inline acknowledgement checkbox for Full Access mode.
+export function FullAccessConfirmDialogBody({
+  checkboxId,
+  acknowledged,
+  onAcknowledgedChange,
+  onBlockEnterKeyDown,
+}: FullAccessConfirmDialogBodyProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-3">
+      <ul className="divide-y divide-border/50 rounded-xl border border-border-subtle bg-surface px-3.5">
+        {CAPABILITY_ROWS.map(
+          ({ key, icon: Icon, titleKey, descriptionKey }) => (
+            <li key={key} className="flex items-start gap-3 py-2.5">
+              <Icon
+                aria-hidden="true"
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">
+                  {t(titleKey)}
+                </p>
+                <p className="text-sm text-subtle-foreground">
+                  {t(descriptionKey)}
+                </p>
+              </div>
+            </li>
+          ),
+        )}
+      </ul>
+
+      <label
+        htmlFor={checkboxId}
+        className="flex cursor-pointer items-center gap-2.5 pt-0.5 text-sm text-foreground select-none"
+      >
+        <AppCheckbox
+          id={checkboxId}
+          checked={acknowledged}
+          onCheckedChange={(checked) => onAcknowledgedChange(Boolean(checked))}
+          onKeyDown={onBlockEnterKeyDown}
+          data-testid="full-access-risk-checkbox"
+          className="data-checked:border-destructive-solid data-checked:bg-destructive-solid"
+        />
+        <span>{t("permission.fullAccessAckCheckbox")}</span>
+      </label>
+    </div>
+  );
 }
 
 // Renders the Full Access risk confirmation dialog with Cancel focused, Enter disabled, and explicit checkbox gate.
@@ -50,7 +126,6 @@ export function FullAccessConfirmDialog({
         if (!nextOpen) onCancel();
       }}
       initialFocus={cancelButtonRef}
-      showCloseButton={false}
       tone="destructive"
       icon={<ShieldAlert />}
       contentTestId="full-access-confirm-dialog"
@@ -84,32 +159,12 @@ export function FullAccessConfirmDialog({
         </>
       }
     >
-      <div className="flex flex-col gap-3">
-        <StatusAlert tone="destructive" className="rounded-xl px-3.5 py-3">
-          <ul className="flex flex-col gap-1.5 text-sm">
-            <li>• {t("permission.fullAccessRiskWrites")}</li>
-            <li>• {t("permission.fullAccessRiskCommands")}</li>
-            <li>• {t("permission.fullAccessRiskScope")}</li>
-          </ul>
-        </StatusAlert>
-
-        <label
-          htmlFor={checkboxId}
-          className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-sm text-foreground select-none hover:bg-surface-hover"
-        >
-          <AppCheckbox
-            id={checkboxId}
-            checked={acknowledged}
-            onCheckedChange={(checked) => setAcknowledged(Boolean(checked))}
-            onKeyDown={handleBlockEnterKeyDown}
-            data-testid="full-access-risk-checkbox"
-            className="mt-0.5 data-checked:border-destructive-solid data-checked:bg-destructive-solid"
-          />
-          <span className="leading-snug">
-            {t("permission.fullAccessAckCheckbox")}
-          </span>
-        </label>
-      </div>
+      <FullAccessConfirmDialogBody
+        checkboxId={checkboxId}
+        acknowledged={acknowledged}
+        onAcknowledgedChange={setAcknowledged}
+        onBlockEnterKeyDown={handleBlockEnterKeyDown}
+      />
     </ConfirmDialog>
   );
 }

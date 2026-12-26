@@ -12,16 +12,16 @@
 | `errorId` | `string`（UUID）     | 单次故障跨层诊断标识（`Pamu 错误编号`），与本地日志一一对应  |
 | `message` | `string`             | 脱敏兜底描述                                                 |
 
-## IPC 命令双前缀约定（155 个）
+## IPC 命令双前缀约定（157 个）
 
 全部 `#[tauri::command]` 归位 `apps/desktop/src-tauri/src/commands/`，默认强制 `MainWindow` 提取器守卫：
 
 | 前缀      | 数量 | 覆盖域                                                                                                                                                                                                                                                            |
 | --------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `shell_*` | 51   | 宿主壳层、生命周期、设置、数据恢复、Provider 实例 CRUD、Antigravity 登录、Agent Marketplace、ACP 认证、诊断包、外部 MCP CRUD、自动更新                                                                                                                            |
+| `shell_*` | 53   | 宿主壳层、生命周期、设置、数据恢复、Provider 实例 CRUD、Antigravity 登录、Agent Marketplace、ACP 认证、诊断包、外部 MCP CRUD、自动更新                                                                                                                            |
 | `agent_*` | 104  | Runtime 会话与工作区、线程与轮次（`agent_send` 携带 `turnId` 与 `TurnInput`）、模型目录（`agent_list_provider_catalog` 仅传 `instanceId`）、工作区文件、本地 Git 与远端推送（`agent_git_*`）、拉取请求（`agent_pr_*`）、受管 Worktree、检查点、扩展信任、集成终端 |
 
-## IPC 事件通道（12 个）
+## IPC 事件通道（13 个）
 
 | 通道名                              | 触发方       | 作用                                  |
 | ----------------------------------- | ------------ | ------------------------------------- |
@@ -34,6 +34,7 @@
 | `pamu://provider-auth-changed`      | 桌面宿主     | 外部 Provider 凭据文件变更            |
 | `pamu://runtime-quota-updated`      | Runtime      | 带内配额窗口更新                      |
 | `pamu://runtime-thread-activity`    | Runtime      | 全局轻量线程活动状态变更              |
+| `pamu://threads-auto-archived`      | 桌面宿主     | 后台自动归档完成后的线程列表刷新通知  |
 | `pamu://updater-state`              | 桌面宿主     | 自动更新状态快照推送                  |
 | `pamu://workspace-dirs-changed`     | Runtime 监听 | 工作区目录变更通知                    |
 | `pamu://worktree-creation-progress` | Runtime      | 受管 Worktree 创建进度                |

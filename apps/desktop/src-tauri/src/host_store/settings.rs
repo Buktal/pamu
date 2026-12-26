@@ -15,10 +15,10 @@ use arc_swap::ArcSwap;
 use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
-    CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,
-    MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE,
-    MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT,
-    ManagedWorktreeRootsInfo, ThemePreference, WindowState,
+    AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
+    LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
+    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE,
+    MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, ThemePreference, WindowState,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -27,8 +27,8 @@ use pamu_agent_runtime::{
     normalize_and_validate_worktrees_directory, normalize_identity_key,
 };
 use pamu_provider_api::{
-    MAX_PROVIDER_INSTANCES, default_builtin_instances, is_valid_instance_id,
-    validate_external_mcp_config, validate_provider_instance_config,
+    MAX_PROVIDER_INSTANCES, is_valid_instance_id, validate_external_mcp_config,
+    validate_provider_instance_config,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -190,16 +190,25 @@ impl SettingsStore {
             .unwrap_or_default()
     }
 
+    /// Returns the default base directory used when `worktreesDirectory` is unset (`<home>`, falling back to `<data_dir>`).
+    pub(crate) fn default_worktrees_base_directory(&self) -> PathBuf {
+        pamu_platform::paths::user_home_dir().unwrap_or_else(|| self.data_directory())
+    }
+
     /// Returns the resolved managed worktree root directory summary for Settings -> General.
     pub fn managed_worktree_roots_info(&self) -> ManagedWorktreeRootsInfo {
         let settings = self.current();
-        let default_dir = default_worktrees_directory(&self.data_directory());
+        let default_base_dir = self.default_worktrees_base_directory();
+        let default_base_directory = default_base_dir.to_string_lossy().into_owned();
+        let default_dir = default_worktrees_directory(&default_base_dir);
         let default_directory = default_dir.to_string_lossy().into_owned();
         let effective_directory = settings
             .worktrees_directory
-            .clone()
+            .as_deref()
+            .map(format_worktrees_root)
             .unwrap_or_else(|| default_directory.clone());
         ManagedWorktreeRootsInfo {
+            default_base_directory,
             default_directory,
             configured_directory: settings.worktrees_directory,
             effective_directory,
@@ -208,15 +217,20 @@ impl SettingsStore {
     }
 
     /// Returns the live deduplicated union of recognized managed worktree root directories
-    /// (`[default, active?, ...previous]`).
+    /// (`[default, active?, ...previous]`), appending `.pamu/worktrees` to each base directory.
     pub fn managed_worktree_roots(&self) -> Vec<PathBuf> {
         let settings = self.current();
-        let default_dir = default_worktrees_directory(&self.data_directory());
-        managed_worktree_roots_union(
-            &default_dir,
-            settings.worktrees_directory.as_deref(),
-            &settings.previous_worktrees_directories,
-        )
+        let default_dir = default_worktrees_directory(&self.default_worktrees_base_directory());
+        let configured_root = settings
+            .worktrees_directory
+            .as_deref()
+            .map(format_worktrees_root);
+        let previous_roots: Vec<String> = settings
+            .previous_worktrees_directories
+            .iter()
+            .map(|base| format_worktrees_root(base))
+            .collect();
+        managed_worktree_roots_union(&default_dir, configured_root.as_deref(), &previous_roots)
     }
 
     /// Returns a snapshot of the current desktop settings without locking or blocking on disk writes.
@@ -322,24 +336,60 @@ fn parse_current_settings(value: Value) -> ParsedSettings {
         return ParsedSettings::UnsupportedVersion;
     }
 
-    let Ok(mut settings) = serde_json::from_value::<DesktopSettings>(value) else {
+    let Ok(settings) = serde_json::from_value::<DesktopSettings>(value) else {
         return ParsedSettings::Corrupt;
     };
-    ensure_builtin_defaults_present(&mut settings);
     if validate_settings(&settings).is_err() {
         return ParsedSettings::Corrupt;
     }
     ParsedSettings::Ready(Box::new(settings))
 }
 
-/// Validates and applies a custom `worktreesDirectory` update, archiving the previously configured
+/// Formats `<base>/.pamu/worktrees` consistently for managed root info and union resolution.
+fn format_worktrees_root(base: &str) -> String {
+    default_worktrees_directory(Path::new(base))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Strips a trailing `.pamu/worktrees` suffix when a user selects the derived root instead of its base folder.
+fn strip_worktrees_suffix(path_str: &str) -> Option<String> {
+    let path = Path::new(path_str);
+    let mut parts = path.components().rev();
+    let leaf = parts.next()?.as_os_str();
+    let parent = parts.next()?.as_os_str();
+    if leaf == "worktrees" && parent == ".pamu" {
+        let base = path.parent()?.parent()?;
+        let base_str = base.to_string_lossy().into_owned();
+        if !base_str.is_empty() {
+            return Some(base_str);
+        }
+    }
+    None
+}
+
+/// Validates and applies a custom `worktreesDirectory` update, stripping accidental `.pamu/worktrees`
+/// suffixes, normalizing selections equal to `default_base_dir` to `None`, and archiving the prior
 /// non-empty directory into `previousWorktreesDirectories` (deduplicated, bounded to 16 entries).
 pub(crate) fn apply_worktrees_directory_update(
     settings: &mut DesktopSettings,
     next_raw: Option<&str>,
+    default_base_dir: Option<&Path>,
 ) -> Result<(), SettingsError> {
-    let next = normalize_and_validate_worktrees_directory(next_raw)
+    let mut next = normalize_and_validate_worktrees_directory(next_raw)
         .map_err(|_| SettingsError::InvalidWorktreeDirectory)?;
+    if let Some(candidate) = next.as_deref()
+        && let Some(stripped) = strip_worktrees_suffix(candidate)
+    {
+        next = normalize_and_validate_worktrees_directory(Some(&stripped))
+            .map_err(|_| SettingsError::InvalidWorktreeDirectory)?;
+    }
+    if let (Some(candidate), Some(default_base)) = (next.as_deref(), default_base_dir)
+        && normalize_identity_key(candidate)
+            == normalize_identity_key(&default_base.to_string_lossy())
+    {
+        next = None;
+    }
     let prev = settings.worktrees_directory.clone();
     let changed = match (&prev, &next) {
         (Some(a), Some(b)) => normalize_identity_key(a) != normalize_identity_key(b),
@@ -383,16 +433,6 @@ pub(crate) fn resolve_is_english_with_locale(
         LanguagePreference::System => !system_locale
             .map(|locale| locale.trim().to_ascii_lowercase().starts_with("zh"))
             .unwrap_or(false),
-    }
-}
-
-/// Ensures the five built-in default provider instances exist in current-version settings.
-fn ensure_builtin_defaults_present(settings: &mut DesktopSettings) {
-    for (id, default_instance) in default_builtin_instances() {
-        settings
-            .provider_instances
-            .entry(id)
-            .or_insert(default_instance);
     }
 }
 
@@ -453,6 +493,9 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
         return Err(SettingsError::InvalidWorktreeDirectory);
     }
     validate_appearance_bounds(settings)?;
+    if !AUTO_ARCHIVE_ALLOWED_DAYS.contains(&settings.auto_archive_after_days) {
+        return Err(SettingsError::InvalidSettings);
+    }
     if let Some(editor) = settings.preferred_external_editor.as_deref() {
         let trimmed = editor.trim();
         if trimmed.is_empty()

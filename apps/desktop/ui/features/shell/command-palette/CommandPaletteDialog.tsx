@@ -1,147 +1,41 @@
 /**
- * Unified Mod+K command palette and workspace/global full-text thread search dialog.
- * Combines instant command/workspace/settings matching with debounced Rust FTS5 thread search,
- * highlighted snippets, unified keyboard navigation, and cross-page turn jumping.
+ * Floating Mod+K command palette dialog.
+ * Pairs a clean two-zone spotlight input with instant command, workspace, settings,
+ * active-chat FTS5, and active-workspace file results.
  */
 
-import type {
-  ThreadSearchHit,
-  ThreadSearchResponse,
-  Workspace,
-  WorkspaceFileEntry,
-} from "@pamu/contracts";
-import { AlertTriangle, Check, Info, Search, X } from "lucide-react";
+import type { ThreadSearchHit, WorkspaceFileEntry } from "@pamu/contracts";
+import { AlertTriangle, Search, X } from "lucide-react";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { EmptyState } from "@/components/EmptyState";
-import {
-  AppInputGroup,
-  AppInputGroupInput,
-  InputGroupAddon,
-  InputGroupButton,
-} from "@/components/FormField";
+import { ShortcutKbd } from "@/components/FormField";
 import {
   AppDialogContent,
   AppDialogDescription,
   AppDialogTitle,
 } from "@/components/Overlays";
-import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
 import { CommandPaletteResultsList } from "./CommandPaletteRows";
 import type { GroupedCommandPaletteEntries } from "./commandPaletteModel";
-import type {
-  GroupedThreadSearchHits,
-  ThreadSearchScope,
-} from "./threadSearchModel";
+import type { GroupedThreadSearchHits } from "./threadSearchModel";
 import { useThreadSearchDialogState } from "./useThreadSearchDialogState";
 
-// Renders the workspace scope switcher, archive toggle, and match counter bar.
-function ThreadSearchScopeBar({
-  effectiveScope,
-  activeWorkspace,
-  activeWorkspaceId,
-  includeArchived,
-  shouldSearchThreads,
-  response,
-  loading,
-  onScopeChange,
-  onToggleIncludeArchived,
-}: {
-  effectiveScope: ThreadSearchScope;
-  activeWorkspace: Workspace | null;
-  activeWorkspaceId: string | null;
-  includeArchived: boolean;
-  shouldSearchThreads: boolean;
-  response: ThreadSearchResponse | null;
-  loading: boolean;
-  onScopeChange: (scope: ThreadSearchScope) => void;
-  onToggleIncludeArchived: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3 py-1.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <SegmentedControl<ThreadSearchScope>
-          value={effectiveScope}
-          onValueChange={onScopeChange}
-          ariaLabel={t("threadSearch.scopeLabel")}
-          size="xs"
-          className="bg-popover"
-          options={[
-            {
-              value: "current",
-              label: activeWorkspace
-                ? t("threadSearch.scopeCurrentWorkspaceNamed", {
-                    name: activeWorkspace.name,
-                  })
-                : t("threadSearch.scopeCurrentWorkspace"),
-              disabled: activeWorkspaceId === null,
-              testId: "thread-search-scope-current",
-            },
-            {
-              value: "all",
-              label: t("threadSearch.scopeAllWorkspaces"),
-              testId: "thread-search-scope-all",
-            },
-          ]}
-        />
-
-        <div
-          aria-hidden="true"
-          className="h-4 w-px shrink-0 bg-border-subtle"
-        />
-
-        <Button
-          type="button"
-          variant={includeArchived ? "secondary" : "ghost"}
-          size="xs"
-          aria-pressed={includeArchived}
-          data-testid="thread-search-include-archived"
-          onClick={onToggleIncludeArchived}
-          className={
-            includeArchived
-              ? "gap-1 border border-border text-foreground"
-              : "gap-1 text-muted-foreground hover:text-foreground"
-          }
-        >
-          {includeArchived && <Check className="size-3 shrink-0" />}
-          <span>{t("threadSearch.includeArchived")}</span>
-        </Button>
-      </div>
-
-      {shouldSearchThreads && response && !loading && (
-        <span className="font-mono text-xs tabular-nums text-subtle-foreground">
-          {response.truncated
-            ? t("threadSearch.resultCountTruncated", {
-                count: response.hits.length,
-              })
-            : t("threadSearch.resultCount", {
-                count: response.hits.length,
-              })}
-        </span>
-      )}
-    </div>
-  );
-}
-
-// Renders error, loading, empty, or grouped command/file/thread search results inside the listbox.
+// Renders error, loading, empty, or grouped command/chat/file results inside the listbox.
 export function ThreadSearchResultsBody({
   listboxId,
   searchError,
   loading,
   unifiedRowCount,
-  hasQuery,
   trimmedQuery,
   shouldSearchThreads,
-  effectiveScope,
   groupedCommands,
   groupedHits,
   fileHits,
   activeSelectedIndex,
-  onSwitchToAllWorkspaces,
+  isMac = false,
   onHover,
   onSelectHit,
   onSelectFile,
@@ -150,15 +44,13 @@ export function ThreadSearchResultsBody({
   searchError: string | null;
   loading: boolean;
   unifiedRowCount: number;
-  hasQuery: boolean;
   trimmedQuery: string;
   shouldSearchThreads: boolean;
-  effectiveScope: ThreadSearchScope;
   groupedCommands: GroupedCommandPaletteEntries;
   groupedHits: GroupedThreadSearchHits;
   fileHits: readonly WorkspaceFileEntry[];
   activeSelectedIndex: number;
-  onSwitchToAllWorkspaces: () => void;
+  isMac?: boolean;
   onHover: (index: number) => void;
   onSelectHit: (hit: ThreadSearchHit) => void;
   onSelectFile: (entry: WorkspaceFileEntry) => void;
@@ -167,7 +59,7 @@ export function ThreadSearchResultsBody({
   if (loading && unifiedRowCount === 0) {
     return (
       <div className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
-        <Spinner className="size-4" />
+        <AppSpinner className="size-4" />
         <span>{t("threadSearch.loading")}</span>
       </div>
     );
@@ -184,31 +76,12 @@ export function ThreadSearchResultsBody({
       );
     }
     return (
-      <EmptyState
-        compact
+      <div
         data-testid="thread-search-empty"
-        title={
-          hasQuery
-            ? t("threadSearch.emptyMatches", { query: trimmedQuery })
-            : t("threadSearch.emptyRecent")
-        }
-        description={
-          shouldSearchThreads ? t("threadSearch.emptyHint") : undefined
-        }
-        action={
-          shouldSearchThreads && effectiveScope === "current" ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={onSwitchToAllWorkspaces}
-            >
-              {t("threadSearch.switchToAllWorkspaces")}
-            </Button>
-          ) : undefined
-        }
-        className="py-10"
-      />
+        className="px-4 py-10 text-center text-sm text-subtle-foreground"
+      >
+        {t("threadSearch.emptyResults")}
+      </div>
     );
   }
   return (
@@ -221,6 +94,7 @@ export function ThreadSearchResultsBody({
       threadSearchError={searchError}
       trimmedQuery={trimmedQuery}
       activeSelectedIndex={activeSelectedIndex}
+      isMac={isMac}
       onHover={onHover}
       onSelectHit={onSelectHit}
       onSelectFile={onSelectFile}
@@ -228,30 +102,26 @@ export function ThreadSearchResultsBody({
   );
 }
 
-// Unified command palette & full-text search dialog bound to Mod+K and sidebar trigger.
+// Single-purpose floating command palette bound to Mod+K and the sidebar search trigger.
 export function CommandPaletteDialog() {
   const listboxId = useId();
   const {
     t,
     open,
+    isMac,
     setCommandPaletteOpen,
-    activeWorkspace,
-    activeWorkspaceId,
     query,
     setQuery,
-    setScope,
-    includeArchived,
-    setIncludeArchived,
     response,
     loading,
     searchError,
-    setSelectedIndex,
+    handleCompositionStart,
+    handleCompositionEnd,
+    handleHoverRow,
+    handleListMouseMove,
     inputRef,
     listRef,
-    effectiveScope,
-    parsedQuery,
     trimmedQuery,
-    hasQuery,
     shouldSearchThreads,
     groupedCommands,
     grouped,
@@ -271,7 +141,7 @@ export function CommandPaletteDialog() {
       <AppDialogContent
         showCloseButton={false}
         data-testid="thread-search-dialog"
-        className="top-16 max-w-lg translate-y-0 gap-0 overflow-hidden border-border p-0 shadow-lg sm:top-20 sm:max-w-lg"
+        className="top-14 flex max-h-[calc(100dvh-6rem)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden border-border-hover p-0 shadow-lg sm:top-20 sm:max-w-xl"
       >
         <AppDialogTitle className="sr-only">
           {t("threadSearch.title")}
@@ -280,74 +150,62 @@ export function CommandPaletteDialog() {
           {t("threadSearch.description")}
         </AppDialogDescription>
 
-        <div className="border-b border-border px-2 py-1.5">
-          <AppInputGroup className="h-8 border-0 bg-transparent px-1.5 shadow-none hover:border-transparent focus-within:border-transparent has-[[data-slot=input-group-control]:focus-visible]:border-transparent has-[[data-slot=input-group-control]:focus-visible]:ring-0">
-            <InputGroupAddon align="inline-start" className="pl-0">
-              <Search className="size-4 text-subtle-foreground" />
-            </InputGroupAddon>
-            <AppInputGroupInput
-              ref={inputRef}
-              type="text"
-              role="combobox"
-              aria-expanded={open}
-              aria-controls={listboxId}
-              aria-autocomplete="list"
-              aria-activedescendant={activeOptionId}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={handleInputKeyDown}
-              placeholder={t("threadSearch.inputPlaceholder")}
-              aria-label={t("threadSearch.inputLabel")}
-              data-testid="thread-search-input"
-              className="text-base"
-            />
-            {(loading || hasAnyQueryText) && (
-              <InputGroupAddon align="inline-end" className="pr-0">
-                {loading && (
-                  <Spinner className="size-3.5 shrink-0 text-muted-foreground" />
-                )}
-                {hasAnyQueryText && (
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t("threadSearch.clearQuery")}
-                    onClick={() => {
-                      setQuery("");
-                      inputRef.current?.focus();
-                    }}
-                    className="rounded-full text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                  >
-                    <X className="size-3.5" />
-                  </InputGroupButton>
-                )}
-              </InputGroupAddon>
-            )}
-          </AppInputGroup>
+        <div className="flex h-13 shrink-0 items-center gap-2.5 px-4.5">
+          <Search
+            aria-hidden="true"
+            className="size-4 shrink-0 text-muted-foreground"
+          />
+          <input
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={activeOptionId}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onCompositionStart={handleCompositionStart}
+            onCompositionEnd={handleCompositionEnd}
+            onKeyDown={handleInputKeyDown}
+            placeholder={t("threadSearch.inputPlaceholder")}
+            aria-label={t("threadSearch.inputLabel")}
+            data-testid="thread-search-input"
+            className="h-full min-w-0 flex-1 bg-transparent text-lg font-normal text-foreground placeholder:text-placeholder-foreground outline-none"
+          />
+          {(loading || hasAnyQueryText) && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {loading && (
+                <AppSpinner className="size-4 shrink-0 text-muted-foreground" />
+              )}
+              {hasAnyQueryText && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t("threadSearch.clearQuery")}
+                  onClick={() => {
+                    setQuery("");
+                    inputRef.current?.focus();
+                  }}
+                  className="shrink-0 rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              )}
+            </div>
+          )}
+          {!loading && !hasAnyQueryText && (
+            <ShortcutKbd className="hidden h-5 shrink-0 border-0 bg-tag px-1.5 font-mono text-xs font-medium text-muted-foreground sm:inline-flex">
+              Esc
+            </ShortcutKbd>
+          )}
         </div>
 
-        {!parsedQuery.commandOnly && (
-          <ThreadSearchScopeBar
-            effectiveScope={effectiveScope}
-            activeWorkspace={activeWorkspace}
-            activeWorkspaceId={activeWorkspaceId}
-            includeArchived={includeArchived}
-            shouldSearchThreads={shouldSearchThreads}
-            response={response}
-            loading={loading}
-            onScopeChange={setScope}
-            onToggleIncludeArchived={() => setIncludeArchived((prev) => !prev)}
-          />
-        )}
-
-        {shouldSearchThreads && response?.degradedShortQuery && (
-          <StatusAlert
-            tone="info"
-            density="compact"
-            data-testid="thread-search-short-notice"
-            icon={<Info />}
-            description={t("threadSearch.shortQueryNotice")}
-            className="rounded-none border-0 border-b border-border-subtle px-4"
-          />
-        )}
+        <div
+          aria-hidden="true"
+          className="mx-4.5 border-t border-border-subtle"
+        />
 
         {shouldSearchThreads && response?.truncated && (
           <StatusAlert
@@ -366,30 +224,25 @@ export function CommandPaletteDialog() {
           role="listbox"
           aria-label={t("threadSearch.title")}
           data-testid="thread-search-results"
-          className="max-h-[min(440px,calc(100dvh-240px))] min-h-36 overflow-y-auto px-2 py-2 [scrollbar-gutter:stable]"
+          onMouseMove={handleListMouseMove}
+          className="min-h-0 flex-1 overflow-y-auto p-2 [scrollbar-gutter:stable]"
         >
           <ThreadSearchResultsBody
             listboxId={listboxId}
             searchError={searchError}
             loading={loading}
             unifiedRowCount={unifiedRows.length}
-            hasQuery={hasQuery}
             trimmedQuery={trimmedQuery}
             shouldSearchThreads={shouldSearchThreads}
-            effectiveScope={effectiveScope}
             groupedCommands={groupedCommands}
             groupedHits={grouped}
             fileHits={visibleFileHits}
             activeSelectedIndex={activeSelectedIndex}
-            onSwitchToAllWorkspaces={() => setScope("all")}
-            onHover={setSelectedIndex}
+            isMac={isMac}
+            onHover={handleHoverRow}
             onSelectHit={handleSelectHit}
             onSelectFile={handleSelectFile}
           />
-        </div>
-
-        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface px-3 py-2 text-sm text-subtle-foreground">
-          <span>{t("threadSearch.keyboardHint")}</span>
         </div>
       </AppDialogContent>
     </Dialog>

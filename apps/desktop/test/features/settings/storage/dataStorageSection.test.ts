@@ -11,29 +11,47 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { DataStorageSection } from "@/features/settings/storage";
+import {
+  DataStorageShutdownConfirmContent,
+  LocalStorageSummaryCard,
+} from "@/features/settings/storage/DataStorageSection";
 import { createDataStorageStore } from "@/features/settings/storage/dataStorageStore";
 import i18n from "@/i18n";
 
 afterEach(resetTestTransports);
 
 describe("Data and storage", () => {
-  test("renders export, restore, credential vault reset, and local data reset actions without a storage scan", () => {
+  test("renders import external chats, export, restore, credential vault reset, and local data reset actions without a storage scan", () => {
     const html = renderToStaticMarkup(
       createElement(
         I18nextProvider,
         { i18n },
-        createElement(DataStorageSection),
+        createElement(DataStorageSection, {
+          onImportNativeSessions: () => {},
+        }),
       ),
     );
     expect(html).toContain('data-testid="data-storage-section"');
     for (const action of [
+      "import-native-sessions-button",
       "export-database-snapshot-button",
       "restore-database-snapshot-button",
       "reset-credentials-vault-button",
+      "reset-usage-stats-button",
       "reset-local-data-button",
     ]) {
       expect(html).toContain(`data-testid="${action}"`);
     }
+    expect(html).toContain(i18n.t("dataStorage.backupSectionTitle"));
+    expect(html).toContain(i18n.t("dataStorage.cleanupSectionTitle"));
+    expect(html).toContain(i18n.t("dataStorage.importExternalTitle"));
+    expect(html.indexOf("reset-usage-stats-button")).toBeGreaterThan(-1);
+    expect(html.indexOf("reset-usage-stats-button")).toBeLessThan(
+      html.indexOf("reset-credentials-vault-button"),
+    );
+    expect(html.indexOf("reset-credentials-vault-button")).toBeLessThan(
+      html.indexOf("reset-local-data-button"),
+    );
     expect(html).not.toContain("storage-bucket-");
     expect(html).not.toContain("pre-uninstall");
   });
@@ -70,6 +88,33 @@ describe("Data and storage", () => {
     expect(requests).toEqual([{ snapshotPath: "E:\\Backup\\pamu.sqlite3" }]);
     expect(store.getState().notice).toEqual({ kind: "restarting" });
     expect(store.getState().busy).toBe(true);
+  });
+
+  test("clears local usage stats only after confirmation and invokes cache invalidation callback", async () => {
+    let resetCalls = 0;
+    let invalidated = 0;
+    installTestTransports({
+      agent: {
+        resetUsageStats: async () => {
+          resetCalls += 1;
+          return { deletedRawRecords: 12, deletedRollupRows: 3 };
+        },
+      },
+    });
+    const store = createDataStorageStore({
+      onUsageReset: () => {
+        invalidated += 1;
+      },
+    });
+    store.getState().prepareResetUsage();
+    expect(store.getState().pending).toEqual({ kind: "reset_usage" });
+    expect(resetCalls).toBe(0);
+    await store.getState().confirm();
+    expect(resetCalls).toBe(1);
+    expect(invalidated).toBe(1);
+    expect(store.getState().pending).toBeNull();
+    expect(store.getState().notice).toEqual({ kind: "usage_reset" });
+    expect(store.getState().busy).toBe(false);
   });
 
   test("cancels a reset without deleting data and requires a new explicit confirmation", async () => {
@@ -218,5 +263,91 @@ describe("Data and storage", () => {
       kind: "credentials_reset",
       clearedSecretRefs: 3,
     });
+  });
+
+  test("loads O(1) local storage info, opens the data directory, and renders the summary card", async () => {
+    let opened = 0;
+    const sample = {
+      dataDir: "/home/demo/.local/share/pamu",
+      databasePath: "/home/demo/.local/share/pamu/agent.sqlite3",
+      databaseBytes: 2 * 1024 * 1024,
+    };
+    installTestTransports({
+      shell: {
+        getLocalStorageInfo: async () => sample,
+        openLocalDataDir: async () => {
+          opened += 1;
+        },
+      },
+    });
+    const store = createDataStorageStore();
+    await store.getState().loadStorageInfo();
+    expect(store.getState().storageInfo).toEqual(sample);
+
+    await store.getState().openDataDir();
+    expect(opened).toBe(1);
+
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(LocalStorageSummaryCard, {
+          storageInfo: sample,
+          busy: false,
+          onOpenDataDir: () => {},
+        }),
+      ),
+    );
+    expect(html).toContain('data-testid="local-storage-summary-card"');
+    expect(html).toContain(i18n.t("dataStorage.storageSectionTitle"));
+    expect(html).toContain('data-testid="local-storage-data-dir"');
+    expect(html).toContain("/home/demo/.local/share/pamu");
+    expect(html).toContain('data-testid="local-storage-database-size"');
+    expect(html).toContain("2.0 MB");
+    expect(html).toContain('data-testid="open-data-dir-button"');
+    expect(html).toContain('data-testid="copy-data-dir-button"');
+    expect(html).not.toContain("text-xs");
+    expect(html).not.toContain("...");
+    expect(html).not.toContain("storage-bucket-");
+  });
+
+  test("renders restore snapshot path untruncated at text-sm and reset ack checkbox inline", () => {
+    const longPath =
+      "C:\\Users\\developer\\Documents\\Backups\\2026\\pamu-production-snapshot-archive-01.sqlite3";
+    const restoreHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(DataStorageShutdownConfirmContent, {
+          kind: "restore",
+          snapshotPath: longPath,
+          errorText: null,
+          ackChecked: false,
+          busy: false,
+          onAckCheckedChange: () => {},
+        }),
+      ),
+    );
+    expect(restoreHtml).toContain('data-testid="restore-snapshot-path"');
+    expect(restoreHtml).toContain(longPath);
+    expect(restoreHtml).toContain("font-mono text-sm");
+    expect(restoreHtml).not.toContain("text-xs");
+
+    const resetHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(DataStorageShutdownConfirmContent, {
+          kind: "reset",
+          errorText: null,
+          ackChecked: false,
+          busy: false,
+          onAckCheckedChange: () => {},
+        }),
+      ),
+    );
+    expect(resetHtml).toContain('data-testid="ack-reset-local-data-checkbox"');
+    expect(resetHtml).not.toContain("bg-destructive-surface");
+    expect(resetHtml).not.toContain("border-destructive/30");
   });
 });

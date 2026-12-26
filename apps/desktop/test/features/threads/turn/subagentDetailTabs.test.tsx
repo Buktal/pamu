@@ -1,6 +1,6 @@
 /**
  * Regression suite for read-only subagent side-pane tabs, 8-tab LRU eviction, thread-switch pruning,
- * single-line timeline SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and
+ * single-line timeline SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and
  * WorkspaceSidePane multi-tab header rendering.
  */
 
@@ -15,16 +15,17 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import {
-  ActiveSubagentsCapsule,
-  collectActiveSubagents,
-} from "@/features/threads/turn/ActiveSubagentsCapsule";
 import { SubagentDetailPaneContent } from "@/features/threads/turn/SubagentDetailPane";
 import {
   resolveSubagentTabTitle,
   SubagentSummaryRow,
   type SubagentSummaryRowItem,
 } from "@/features/threads/turn/SubagentSummaryRow";
+import {
+  collectThreadSubagents,
+  MAX_CAPSULE_SUBAGENT_ENTRIES,
+  SubagentsStatusCapsule,
+} from "@/features/threads/turn/SubagentsStatusCapsule";
 import { WorkspaceSidePaneView } from "@/features/workspace/pane";
 import i18n from "@/i18n";
 import { buildSubagentTabId, useLayoutStore } from "@/state";
@@ -106,6 +107,7 @@ describe("Single-source subagent capacity contracts and LRU side-pane tab manage
     expect(MAX_SUBAGENT_TRACE_ITEM_BYTES).toBe(4096);
     expect(MAX_SUBAGENT_TRACE_TOTAL_BYTES).toBe(65536);
     expect(MAX_OPEN_SUBAGENT_TABS).toBe(8);
+    expect(MAX_CAPSULE_SUBAGENT_ENTRIES).toBe(32);
   });
 
   test("opens, deduplicates, enforces 8-tab LRU eviction, closes with neighbor fallback, and prunes on thread switch", () => {
@@ -167,7 +169,7 @@ describe("Single-source subagent capacity contracts and LRU side-pane tab manage
   });
 });
 
-describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and WorkspaceSidePane multi-tab bar", () => {
+describe("SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and WorkspaceSidePane multi-tab bar", () => {
   test("renders single-line SubagentSummaryRow without inline expansion box", () => {
     const item = makeSubagentItem();
     expect(resolveSubagentTabTitle(item)).toBe(
@@ -189,7 +191,7 @@ describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and Wo
     expect(html).not.toContain('data-testid="subagent-inline-detail"');
   });
 
-  test("collects active subagents and renders 32px frosted ActiveSubagentsCapsule", () => {
+  test("collects active and settled subagents and renders 32px SubagentsStatusCapsule", () => {
     const activeItem = makeSubagentItem({ status: "running" });
     const doneItem = makeSubagentItem({
       id: "subagent-uuid-done",
@@ -205,14 +207,15 @@ describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and Wo
       },
     ] as unknown as Turn[];
 
-    const active = collectActiveSubagents(turns);
-    expect(active).toHaveLength(1);
-    expect(active[0]?.item.subagentId).toBe("uuid-1");
+    const threadEntries = collectThreadSubagents(turns);
+    expect(threadEntries).toHaveLength(2);
+    expect(threadEntries[0]?.item.subagentId).toBe("uuid-1");
+    expect(threadEntries[1]?.item.subagentId).toBe("uuid-done");
 
     const html = renderHtml(
-      <ActiveSubagentsCapsule
+      <SubagentsStatusCapsule
         threadId="thread-1"
-        entries={active}
+        entries={threadEntries}
         controls={{
           canCancel: true,
           cancellingIds: new Set(),
@@ -220,9 +223,75 @@ describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and Wo
         }}
       />,
     );
-    expect(html).toContain('data-testid="active-subagents-capsule"');
+    expect(html).toContain('data-testid="subagents-status-capsule"');
+    expect(html).toContain('data-capsule-state="active"');
+    expect(html).toContain("data-agent-avatar");
     expect(html).toContain("h-8");
-    expect(html).toContain("backdrop-blur-md");
+    expect(html).not.toContain("backdrop-blur-md");
+
+    const settledOnly = collectThreadSubagents([
+      { id: "turn-done", items: [doneItem] },
+    ] as unknown as Turn[]);
+    expect(settledOnly).toHaveLength(1);
+    const settledHtml = renderHtml(
+      <SubagentsStatusCapsule threadId="thread-1" entries={settledOnly} />,
+    );
+    expect(settledHtml).toContain('data-testid="subagents-status-capsule"');
+    expect(settledHtml).toContain('data-capsule-state="settled"');
+    expect(settledHtml).toContain("data-agent-avatar");
+
+    // At-limit (32) retains every entry without truncation.
+    const atLimitItems = Array.from(
+      { length: MAX_CAPSULE_SUBAGENT_ENTRIES },
+      (_, idx) =>
+        makeSubagentItem({
+          id: `subagent-limit-${idx}`,
+          subagentId: `limit-${idx}`,
+          nativeSubagentId: `native-limit-${idx}`,
+          status: "completed",
+          canCancel: false,
+        }),
+    );
+    expect(
+      collectThreadSubagents([
+        { id: "turn-at-limit", items: atLimitItems },
+      ] as unknown as Turn[]),
+    ).toHaveLength(MAX_CAPSULE_SUBAGENT_ENTRIES);
+
+    // Over-limit (33 settled + 3 active = 36) keeps all 3 active entries first,
+    // followed by the 29 most recent settled entries, dropping the 4 oldest settled.
+    const overLimitItems: SubagentSummaryRowItem[] = [];
+    for (let idx = 0; idx < 33; idx += 1) {
+      overLimitItems.push(
+        makeSubagentItem({
+          id: `subagent-settled-${idx}`,
+          subagentId: `settled-${idx}`,
+          nativeSubagentId: `native-settled-${idx}`,
+          status: "completed",
+          canCancel: false,
+        }),
+      );
+    }
+    for (let idx = 0; idx < 3; idx += 1) {
+      overLimitItems.push(
+        makeSubagentItem({
+          id: `subagent-active-${idx}`,
+          subagentId: `active-${idx}`,
+          nativeSubagentId: `native-active-${idx}`,
+          status: "running",
+          canCancel: true,
+        }),
+      );
+    }
+    const overLimitResult = collectThreadSubagents([
+      { id: "turn-over-limit", items: overLimitItems },
+    ] as unknown as Turn[]);
+    expect(overLimitResult).toHaveLength(MAX_CAPSULE_SUBAGENT_ENTRIES);
+    expect(
+      overLimitResult.slice(0, 3).map((entry) => entry.item.subagentId),
+    ).toEqual(["active-2", "active-1", "active-0"]);
+    expect(overLimitResult[3]?.item.subagentId).toBe("settled-32");
+    expect(overLimitResult[31]?.item.subagentId).toBe("settled-4");
   });
 
   test("renders SubagentDetailPaneContent with detailed trace + omission notice and honest summary-only fallback", () => {
@@ -261,6 +330,34 @@ describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and Wo
       'data-testid="subagent-summary-only-notice"',
     );
     expect(summaryOnlyHtml).toContain("Summarized auth module.");
+
+    const reasoningHtml = renderHtml(
+      <SubagentDetailPaneContent
+        item={makeSubagentItem({
+          traceItems: [
+            {
+              itemId: "trace-reasoning",
+              kind: "reasoning",
+              title: "Thinking",
+              toolName: null,
+              toolKind: null,
+              status: null,
+              text: "Checking token expiry branch.",
+              inputPreview: null,
+              output: null,
+              error: "expand-for-ssr",
+              truncated: false,
+              completed: true,
+            },
+          ],
+        })}
+      />,
+    );
+    expect(reasoningHtml).toContain('data-trace-kind="reasoning"');
+    expect(reasoningHtml).toContain("border-l border-border");
+    expect(reasoningHtml).not.toContain(
+      "rounded-xl border border-border-subtle bg-panel",
+    );
   });
 
   test("renders WorkspaceSidePaneView with permanent Files/Changes tabs and closable subagent tab slot", () => {

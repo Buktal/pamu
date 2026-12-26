@@ -4,7 +4,7 @@
  *   local vs latest version, `outline` install/upgrade/website/add actions, and a `⋯` menu holding
  *   local CLI uninstall guidance (kept strictly separate from removing an account from Pamu).
  * - Configured accounts card: concise status summary rows with a jump button into Agent Management
- *   and delete for non-built-in accounts, avoiding any duplicated embedded config form.
+ *   and delete for any configured account, avoiding any duplicated embedded config form.
  */
 import type {
   CliGuidanceAction,
@@ -25,24 +25,25 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
 import { SettingsCard } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import {
   PROVIDER_UI_CATALOG,
   type ProviderInstanceState,
   readinessBadgeSpec,
-  resolveAccentDotClass,
 } from "@/features/providers";
+import { localizeCliBrokenReason } from "@/i18n";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { appToast } from "@/state";
 import { AgentBrandIcon } from "./AgentBrandIcon";
@@ -147,6 +148,15 @@ function MarketplaceDetailHeaderCard({
             >
               {versionSummary}
             </p>
+            {entry.brokenReason &&
+              entry.versionState === "installed_but_broken" && (
+                <p
+                  data-testid="marketplace-detail-broken-reason"
+                  className="text-sm text-destructive-surface-foreground"
+                >
+                  {localizeCliBrokenReason(entry.brokenReason, t)}
+                </p>
+              )}
             {(safeWebsite || safeRepository) && (
               <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 {safeWebsite && (
@@ -267,7 +277,7 @@ function MarketplaceDetailHeaderCard({
                 <AppDropdownMenuItem
                   data-testid="marketplace-detail-uninstall-cli"
                   onClick={() => onTriggerCliAction(entry, "uninstall")}
-                  className="gap-2 text-destructive focus:text-destructive"
+                  className="gap-2 text-destructive-surface-foreground focus:text-destructive-surface-foreground"
                 >
                   <Trash2 className="size-3.5" />
                   <span>{t("marketplace.detailUninstallCliAction")}</span>
@@ -300,14 +310,12 @@ function ConfiguredAccountSummaryRow({
       className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span
-          className={cn(
-            "size-2 shrink-0 rounded-full",
-            resolveAccentDotClass(
-              item.instance.accentColor,
-              item.instance.providerKind,
-            ),
-          )}
+        <AgentAvatar
+          color={item.instance.accentColor}
+          providerKind={item.instance.providerKind}
+          state={item.isProbing ? "scanning" : "idle"}
+          motionPaused={!item.instance.enabled}
+          className="size-6"
         />
         <span className="truncate text-base font-medium text-foreground">
           {item.instance.displayName}
@@ -341,19 +349,17 @@ function ConfiguredAccountSummaryRow({
           <SlidersHorizontal data-icon="inline-start" />
           {t("marketplace.actionManage")}
         </Button>
-        {!item.instance.builtinDefault && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-lg"
-            data-testid="delete-instance-button"
-            aria-label={t("provider.deleteInstance")}
-            onClick={() => onRequestRemove(item.instance)}
-            className="text-muted-foreground hover:text-destructive-surface-foreground"
-          >
-            <Trash2 />
-          </Button>
-        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          data-testid="delete-instance-button"
+          aria-label={t("provider.deleteInstance")}
+          onClick={() => onRequestRemove(item.instance)}
+          className="text-muted-foreground hover:text-destructive-surface-foreground"
+        >
+          <Trash2 />
+        </Button>
       </div>
     </div>
   );
@@ -416,7 +422,7 @@ export function MarketplaceDetailView({
   return (
     <div
       data-testid={`marketplace-detail-view-${entry.id}`}
-      className="mx-auto flex w-full max-w-4xl flex-col gap-5"
+      className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Button
@@ -439,7 +445,7 @@ export function MarketplaceDetailView({
           onClick={() => onRefreshAgent(entry.id)}
         >
           {busy ? (
-            <Spinner data-icon="inline-start" />
+            <AppSpinner data-icon="inline-start" />
           ) : (
             <RefreshCw data-icon="inline-start" />
           )}

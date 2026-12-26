@@ -342,7 +342,6 @@ describe("sidebar thread activity store & status dots", () => {
       onRename: async () => true,
       onTogglePin: async () => {},
       onArchive: async () => {},
-      onExport: async () => {},
       onRequestDelete: () => {},
     };
 
@@ -422,5 +421,28 @@ describe("sidebar thread activity store & status dots", () => {
     );
     expect(failedHtml).toContain("thread-status-dot-unread-failed");
     expect(failedHtml).toContain("bg-destructive");
+  });
+
+  test("keeps relative timestamp visible after pointer selection and omits export actions from SidebarThreadRow", () => {
+    const thread = makeThread("t-selected");
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SidebarThreadRow
+          thread={thread}
+          isSelected
+          locale="zh-CN"
+          onSelect={() => {}}
+          onRename={async () => true}
+          onTogglePin={async () => {}}
+          onArchive={async () => {}}
+          onRequestDelete={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(html).toContain('data-testid="sidebar-thread-timestamp"');
+    expect(html).toContain("h-8");
+    expect(html).toContain("group-has-[:focus-visible]/thread:opacity-0");
+    expect(html).not.toContain("group-focus-within/thread:opacity-0");
+    expect(html).not.toContain("sidebar-export-markdown");
   });
 });

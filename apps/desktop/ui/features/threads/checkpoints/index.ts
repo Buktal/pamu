@@ -8,10 +8,7 @@ export {
   CheckpointDiffDialogBody,
   fetchTurnCheckpointDiff,
 } from "./CheckpointDiffDialog";
-export {
-  CheckpointRestoreDialog,
-  CheckpointRestoreDialogBody,
-} from "./CheckpointRestoreDialog";
+export { CheckpointRestoreDialogBody } from "./CheckpointRestoreDialog";
 export type { CheckpointRestoreContext } from "./checkpointModel";
 export {
   checkpointRestoreDialogStore,

@@ -1,7 +1,7 @@
 /**
  * Regression tests for Settings visual unification, Appearance dual-track font size controls,
- * and Usage Stats refactor (borderless summary strip, 52-column blue heatmap, honest unknown cost,
- * and reduced-motion chart stillness).
+ * and Usage Stats refactor (borderless 5-metric summary strip with dividers, 52-column responsive
+ * multi-mode heatmap, honest unknown cost, and reduced-motion chart stillness).
  */
 
 import { describe, expect, test } from "bun:test";
@@ -26,9 +26,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   FontSizeNumberControl,
   parseClampedFontSizeDraft,
-} from "@/features/settings/AppearanceSettingsSection";
+} from "@/features/settings/appearance";
+import { buildZoomOptions } from "@/features/settings/appearance/UiZoomControl";
 import { ActivityHeatmap } from "@/features/usage/ActivityHeatmap";
-import { AppUsageBody } from "@/features/usage/AppUsageBody";
+import { UsageDashboardBody } from "@/features/usage/UsageDashboardBody";
 import UsageTrendChart from "@/features/usage/UsageTrendChart";
 import i18n from "@/i18n";
 
@@ -101,6 +102,7 @@ function makeUsageSnapshot(): UsageDashboardSnapshot {
           unknownCostTurns: 3,
           confidence: "unknown",
         },
+        models: [{ modelId: "claude-sonnet-4-6", totalTokens: 20800 }],
       },
     ],
     providers: [],
@@ -157,6 +159,8 @@ describe("Appearance dual-track font size controls", () => {
     expect(defaultHtml).toContain(`min="${MIN_UI_FONT_SIZE}"`);
     expect(defaultHtml).toContain(`max="${MAX_UI_FONT_SIZE}"`);
     expect(defaultHtml).not.toContain('data-testid="ui-font-size-reset"');
+    expect(defaultHtml).not.toContain('data-testid="ui-font-size-decrease"');
+    expect(defaultHtml).not.toContain('data-testid="ui-font-size-increase"');
 
     const modifiedHtml = renderWithProviders(
       <FontSizeNumberControl
@@ -171,6 +175,30 @@ describe("Appearance dual-track font size controls", () => {
     );
     expect(modifiedHtml).toContain('data-testid="code-font-size-input"');
     expect(modifiedHtml).toContain('data-testid="code-font-size-reset"');
+  });
+
+  test("builds sorted zoom presets and keeps off-grid values selectable", () => {
+    expect(buildZoomOptions(100).map((opt) => opt.value)).toEqual([
+      "80",
+      "90",
+      "100",
+      "110",
+      "120",
+      "130",
+      "140",
+      "150",
+    ]);
+    expect(buildZoomOptions(115).map((opt) => opt.value)).toEqual([
+      "80",
+      "90",
+      "100",
+      "110",
+      "115",
+      "120",
+      "130",
+      "140",
+      "150",
+    ]);
   });
 });
 
@@ -197,24 +225,26 @@ describe("Shared SettingsLayout primitives", () => {
 });
 
 describe("Usage Stats refactored layout, heatmap, and reduced-motion stillness", () => {
-  test("renders borderless bg-surface KPI summary strip and preserves honest unknown cost", () => {
+  test("renders single-bar bg-surface KPI summary strip with vertical dividers and honest unknown cost", () => {
     const html = renderWithProviders(
-      <AppUsageBody
+      <UsageDashboardBody
         snapshot={makeUsageSnapshot()}
         dateRange="30d"
         onDateRangeChange={() => {}}
-        onRequestReset={() => {}}
+        onRefresh={() => {}}
         anchorDate={new Date(Date.UTC(2026, 11, 18))}
       />,
     );
     expect(html).toContain('data-testid="usage-summary-strip"');
     expect(html).toContain("bg-surface");
+    expect(html).toContain("h-7 w-px shrink-0 bg-border");
     expect(html).toContain('data-confidence="unknown"');
     expect(html).toContain('data-testid="usage-summary-cost-value"');
     expect(html).not.toContain("$0.00");
+    expect(html).not.toContain('data-slot="badge"');
   });
 
-  test("renders 52-column single-screen CSS grid heatmap with 5-level blue tokens and reduced-motion hover stillness", () => {
+  test("renders 52-column single-screen CSS grid heatmap with mode switcher and reduced-motion stillness", () => {
     const html = renderWithProviders(
       <ActivityHeatmap
         days={makeUsageSnapshot().heatmapDays}
@@ -222,15 +252,15 @@ describe("Usage Stats refactored layout, heatmap, and reduced-motion stillness",
       />,
     );
     expect(html).toContain('data-testid="usage-heatmap-grid"');
-    expect(html).toMatch(
-      /grid-template-columns:repeat\(5[23], minmax\(0, 1fr\)\)/,
-    );
+    expect(html).toContain('data-testid="usage-heatmap-mode-control"');
+    expect(html).toContain("grid-template-columns:repeat(52, minmax(0, 1fr))");
+    expect(html).not.toContain("min-w-[600px]");
     expect(html).toContain("bg-usage-heatmap-0");
     expect(html).toContain("bg-usage-heatmap-4");
     expect(html).toContain("motion-reduce:hover:scale-100");
   });
 
-  test("disables Recharts bar animation when prefers-reduced-motion matches", () => {
+  test("disables Recharts line animation when prefers-reduced-motion matches", () => {
     const originalWindow = Object.getOwnPropertyDescriptor(
       globalThis,
       "window",
@@ -248,10 +278,17 @@ describe("Usage Stats refactored layout, heatmap, and reduced-motion stillness",
       writable: true,
     });
     try {
+      const snapshot = makeUsageSnapshot();
       const html = renderWithProviders(
-        <UsageTrendChart points={makeUsageSnapshot().dailySeries} />,
+        <UsageTrendChart
+          points={snapshot.dailySeries}
+          models={snapshot.models}
+          dateRange="7d"
+          anchorDate={new Date(Date.UTC(2026, 11, 18))}
+        />,
       );
       expect(html).toContain('data-testid="usage-trend-chart-canvas"');
+      expect(html).toContain('data-slot="chart"');
     } finally {
       if (hadWindow && originalWindow) {
         Object.defineProperty(globalThis, "window", originalWindow);

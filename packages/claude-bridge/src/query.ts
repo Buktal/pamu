@@ -12,8 +12,6 @@ import {
 } from "@/standalone/catalog";
 import {
   type ClaudeCompactionSystemMessage,
-  type ClaudeMessageUsageLike,
-  extractAssistantContextTokens,
   extractModelContextWindow,
 } from "@/turn/compaction";
 import { canUseTool } from "@/turn/interactions";
@@ -84,15 +82,14 @@ function consumeResultMessage(
   message: Extract<SDKMessage, { type: "result" }>,
 ): Outcome {
   runtime.compaction.recordContextWindow(
-    extractModelContextWindow(message.modelUsage),
+    extractModelContextWindow(
+      message.modelUsage,
+      turn.lastAssistantModel ?? run.modelId,
+    ),
   );
-  if (!turn.isCompaction) {
-    const resultTokens =
-      turn.lastAssistantContextTokens ??
-      extractAssistantContextTokens(
-        message.usage as ClaudeMessageUsageLike | undefined,
-      );
-    runtime.compaction.reportContextUsage(resultTokens);
+  // Never fall back to cumulative `result.usage`; only re-report the latest single-request context size.
+  if (!turn.isCompaction && turn.lastAssistantContextTokens !== undefined) {
+    runtime.compaction.reportContextUsage(turn.lastAssistantContextTokens);
   }
   const usageReport = extractClaudeTurnUsage({
     modelUsage: message.modelUsage,
@@ -295,13 +292,11 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
       ...(resume ? { resume } : {}),
       includePartialMessages: true,
       permissionMode: policy.sdkPermissionMode,
+      ...(policy.readOnly
+        ? { planModeInstructions: READ_ONLY_PLAN_MODE_INSTRUCTIONS }
+        : {}),
       ...(policy.allowDangerouslySkipPermissions
         ? { allowDangerouslySkipPermissions: true }
-        : {}),
-      ...(policy.tools ? { tools: policy.tools } : {}),
-      ...(policy.allowedTools ? { allowedTools: policy.allowedTools } : {}),
-      ...(policy.disallowedTools
-        ? { disallowedTools: policy.disallowedTools }
         : {}),
       ...(policy.modelId ? { model: policy.modelId } : {}),
       ...(policy.effort ? { effort: policy.effort } : {}),
@@ -330,6 +325,9 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
   run.done = consume(run);
   return run;
 }
+
+const READ_ONLY_PLAN_MODE_INSTRUCTIONS =
+  "This conversation is in read-only mode. Read, search, and inspect the workspace directly to answer the user's request. Do not write or edit any files (including plan files), do not run mutating commands, and do not call ExitPlanMode; if the user asks to create or modify files or execute commands, explain that the conversation is currently in read-only mode and ask them to switch the permission mode in the bottom-left selector.";
 
 // Gracefully closes an idle query so the next turn can reopen with updated policy and resume the native session.
 export async function closeIdleQuery(run: QueryRun): Promise<void> {

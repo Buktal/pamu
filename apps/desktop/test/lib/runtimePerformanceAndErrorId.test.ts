@@ -4,7 +4,7 @@
  * errorId preservation across Usage Stats, Provider Instances, and Terminal Viewport.
  */
 
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createToastCapture } from "#test/support/toastCapture";
@@ -14,6 +14,7 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import {
+  ensureMaterialIconsLoaded,
   resolveMaterialIconKey,
   resolveMaterialIconSvgFile,
   resolveMaterialIconUrl,
@@ -246,6 +247,10 @@ describe("shared theme MutationObserver singleton", () => {
 });
 
 describe("material file icon static URL resolution", () => {
+  beforeAll(async () => {
+    await ensureMaterialIconsLoaded();
+  });
+
   test("resolves deterministic /material-icons/ URLs synchronously without stale carry-over", () => {
     const tsKey = resolveMaterialIconKey({
       name: "app.ts",

@@ -13,9 +13,9 @@ import { useTranslation } from "react-i18next";
 import { getThreadUsageSummary } from "@/agent/usage";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { Spinner } from "@/components/ui/spinner";
 import {
   ContextUsagePopoverBody,
   ContextUsageRingIcon,
@@ -175,13 +175,13 @@ export function ContextCompactionReminderBanner({
             onClick={onCompact}
             className="gap-1.5 rounded-lg"
           >
-            {busy ? <Spinner /> : <Minimize2 />}
+            {busy ? <AppSpinner /> : <Minimize2 />}
             <span>{t("composer.contextCompactReminderAction")}</span>
           </Button>
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
             data-testid="context-compaction-reminder-dismiss"
             aria-label={t("errors.dismiss")}
             onClick={onDismiss}
@@ -191,7 +191,7 @@ export function ContextCompactionReminderBanner({
           </Button>
         </>
       }
-      className="mx-auto mb-2 w-full max-w-6xl items-center rounded-xl px-3.5 py-2"
+      className="mx-auto mb-2 w-full max-w-4xl items-center rounded-xl px-3.5 py-2"
     />
   );
 }
@@ -281,13 +281,12 @@ export function ContextUsageButton({
         size="icon-sm"
         data-testid="composer-compact-button"
         aria-label={buttonLabel}
-        title={buttonLabel}
         disabled={compactDisabled}
         onClick={onCompact}
         className="size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-surface-hover hover:text-foreground"
       >
         {compactionState === "running" || busy ? (
-          <Spinner className="size-3.5" />
+          <AppSpinner className="size-3.5" />
         ) : (
           <Minimize2 className="size-3.5" />
         )}
@@ -319,7 +318,6 @@ export function ContextUsageButton({
             data-testid="context-usage-trigger"
             data-context-pending={pending ? "true" : undefined}
             aria-label={triggerLabel}
-            title={triggerLabel}
             className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
@@ -330,7 +328,7 @@ export function ContextUsageButton({
             running={compactionState === "running"}
           />
         ) : compactionState === "running" || busy ? (
-          <Spinner className="size-3.5" />
+          <AppSpinner className="size-3.5" />
         ) : (
           <BarChart3 className="size-3.5" />
         )}

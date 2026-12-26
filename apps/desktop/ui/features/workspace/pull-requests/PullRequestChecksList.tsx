@@ -23,8 +23,8 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import {
   groupPullRequestChecks,
   resolveCheckStatusMeta,
@@ -45,14 +45,22 @@ function PullRequestCheckIcon({ status }: { status: PullRequestCheckStatus }) {
     case "failure":
     case "timed_out":
     case "cancelled":
-      return <XCircle className="size-3.5 shrink-0 text-destructive" />;
+      return (
+        <XCircle className="size-3.5 shrink-0 text-destructive-surface-foreground" />
+      );
     case "action_required":
-      return <AlertTriangle className="size-3.5 shrink-0 text-warning" />;
+      return (
+        <AlertTriangle className="size-3.5 shrink-0 text-warning-surface-foreground" />
+      );
     case "in_progress":
-      return <Spinner className="size-3.5 shrink-0 text-warning" />;
+      return (
+        <AppSpinner className="size-3.5 shrink-0 text-warning-surface-foreground" />
+      );
     case "pending":
     case "queued":
-      return <Clock className="size-3.5 shrink-0 text-warning" />;
+      return (
+        <Clock className="size-3.5 shrink-0 text-warning-surface-foreground" />
+      );
     default:
       return (
         <MinusCircle className="size-3.5 shrink-0 text-muted-foreground" />
@@ -171,7 +179,7 @@ export function PullRequestChecksList({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex max-h-52 flex-col gap-2 overflow-y-auto">
+      <div className="flex max-h-52 flex-col gap-2 overflow-y-auto [scrollbar-gutter:stable]">
         <PullRequestChecksGroupSection
           testId="pr-checks-group-attention"
           heading={t("pullRequests.checksGroupAttention", {

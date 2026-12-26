@@ -8,9 +8,9 @@ import { cn } from "cn";
 import { Minimize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
-import { Spinner } from "@/components/ui/spinner";
 import {
   type ComposerCompactionState,
   type ContextUsageRingModel,
@@ -23,8 +23,8 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 // Maps semantic context ring tone to a foreground text class inherited by SVG stroke-current.
 function ringToneClass(tone: ContextUsageRingModel["tone"]): string {
-  if (tone === "critical") return "text-destructive";
-  if (tone === "warning") return "text-warning";
+  if (tone === "critical") return "text-destructive-surface-foreground";
+  if (tone === "warning") return "text-warning-surface-foreground";
   if (tone === "pending") return "text-subtle-foreground";
   return "text-muted-foreground";
 }
@@ -49,7 +49,7 @@ export function ContextUsageRingIcon({
   running: boolean;
 }) {
   if (running) {
-    return <Spinner className="size-3.5 text-muted-foreground" />;
+    return <AppSpinner className="size-3.5 text-muted-foreground" />;
   }
   const fillFraction = model.ratio ?? 0.25;
   const dashOffset = RING_CIRCUMFERENCE * (1 - fillFraction);
@@ -204,7 +204,7 @@ export function ContextUsagePopoverBody({
                 onClick={onCompact}
                 className="w-full justify-center gap-1.5"
               >
-                {busy ? <Spinner /> : <Minimize2 />}
+                {busy ? <AppSpinner /> : <Minimize2 />}
                 <span>
                   {activeTurnRunning
                     ? t("composer.contextCompactQueueAction")
@@ -234,7 +234,7 @@ export function ContextUsagePopoverBody({
                   onClick={onCancelCompaction}
                   className="w-full justify-center gap-1.5"
                 >
-                  {busy ? <Spinner /> : <X />}
+                  {busy ? <AppSpinner /> : <X />}
                   <span>{t("composer.contextCompactCancelAction")}</span>
                 </Button>
               )}

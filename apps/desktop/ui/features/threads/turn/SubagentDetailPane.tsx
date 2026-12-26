@@ -24,9 +24,9 @@ import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { MarkdownContent } from "@/components/markdown";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import { appToast, type SubagentSidePaneTab } from "@/state";
 import {
   isSubagentActiveStatus,
@@ -203,7 +203,7 @@ function SubagentTraceEntryCard({
             {entry.title ?? t("thread.reasoningLabel")}
           </span>
           {!open && previewLine && (
-            <span className="min-w-0 truncate text-subtle-foreground">
+            <span className="min-w-0 truncate text-subtle-foreground [mask-image:linear-gradient(to_right,black_80%,transparent)]">
               {previewLine}
             </span>
           )}
@@ -218,7 +218,7 @@ function SubagentTraceEntryCard({
         </Pressable>
         {entry.text && (
           <SmoothCollapsibleContent>
-            <div className="ml-2 border-l border-border pl-4 text-sm whitespace-pre-wrap break-words text-muted-foreground">
+            <div className="ml-2 border-l border-border pl-3.5 py-0.5 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground">
               {entry.text}
             </div>
           </SmoothCollapsibleContent>
@@ -262,14 +262,14 @@ function SubagentTraceEntryCard({
                 className={cn(
                   "size-4 text-subtle-foreground transition-colors group-hover/trace:text-foreground",
                   failed &&
-                    "text-destructive group-hover/trace:text-destructive",
+                    "text-destructive-surface-foreground group-hover/trace:text-destructive-surface-foreground",
                 )}
               />
             ) : (
               <Wrench
                 className={cn(
                   "size-4 shrink-0 text-subtle-foreground",
-                  failed && "text-destructive",
+                  failed && "text-destructive-surface-foreground",
                 )}
               />
             )}
@@ -277,7 +277,7 @@ function SubagentTraceEntryCard({
               className={cn(
                 "min-w-0 truncate",
                 failed
-                  ? "text-destructive"
+                  ? "text-destructive-surface-foreground"
                   : "text-muted-foreground group-hover/trace:text-foreground",
                 running && "pamu-shimmer-text",
               )}
@@ -285,7 +285,7 @@ function SubagentTraceEntryCard({
               {entry.title ?? entry.toolName ?? t("thread.toolKindOther")}
             </span>
             {failed && (
-              <span className="shrink-0 text-sm text-destructive">
+              <span className="shrink-0 text-sm text-destructive-surface-foreground">
                 {t("thread.toolStatusFailed")}
               </span>
             )}
@@ -396,7 +396,7 @@ export function SubagentDetailPaneContent({
             {item.taskTitle || item.name}
           </span>
           {item.taskTitle && item.name && item.taskTitle !== item.name && (
-            <span className="shrink-0 truncate text-sm text-subtle-foreground">
+            <span className="max-w-32 shrink-0 truncate text-sm text-subtle-foreground">
               {item.name}
             </span>
           )}
@@ -415,9 +415,6 @@ export function SubagentDetailPaneContent({
           >
             {statusLabel}
           </StatusBadge>
-          <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-xs text-subtle-foreground">
-            {t("subagents.detailReadOnlyBadge")}
-          </span>
         </div>
 
         {showStop && (
@@ -429,10 +426,10 @@ export function SubagentDetailPaneContent({
             aria-label={t("subagents.stopActionAria", { name: item.name })}
             disabled={cancelling}
             onClick={onCancel}
-            className="h-7 shrink-0 gap-1 px-2 text-base text-muted-foreground hover:text-destructive"
+            className="h-7 shrink-0 gap-1 px-2 text-base text-muted-foreground hover:text-destructive-surface-foreground"
           >
             {cancelling ? (
-              <Spinner className="size-3.5" />
+              <AppSpinner className="size-3.5" />
             ) : (
               <CircleStop className="size-3.5" />
             )}
@@ -445,7 +442,7 @@ export function SubagentDetailPaneContent({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           {item.promptPreview && (
             <SubagentPromptBubble prompt={item.promptPreview} />
@@ -468,7 +465,7 @@ export function SubagentDetailPaneContent({
                 tone="neutral"
                 density="compact"
                 data-testid="subagent-summary-only-notice"
-                icon={<Info className="text-info" />}
+                icon={<Info className="text-info-surface-foreground" />}
                 description={t("subagents.detailSummaryOnlyNotice")}
               />
               {item.summary && (
@@ -511,7 +508,7 @@ export function SubagentDetailPaneContent({
 
           {isActive && (
             <div className="flex items-center gap-2 py-1 text-base text-subtle-foreground">
-              <Spinner className="size-3.5 shrink-0" />
+              <AppSpinner className="size-3.5 shrink-0" />
               <span className="truncate pamu-shimmer-text pamu-shimmer-text-subtle">
                 {item.summary || statusLabel}
               </span>

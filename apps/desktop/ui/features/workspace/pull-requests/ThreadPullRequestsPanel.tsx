@@ -210,7 +210,7 @@ export function ThreadPullRequestsPanelBody({
 
   return (
     <div data-testid="thread-linked-prs-panel" className="shrink-0 px-6 pt-3">
-      <div className="mx-auto w-full max-w-6xl">
+      <div className="mx-auto w-full max-w-4xl">
         {error && links.length === 0 ? (
           <StatusAlert
             tone="destructive"
@@ -247,7 +247,7 @@ export function ThreadPullRequestsPanelBody({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   data-testid="thread-linked-prs-refresh"
                   aria-label={t("pullRequests.threadLinksRefreshAria")}
                   disabled={loading}
@@ -262,7 +262,7 @@ export function ThreadPullRequestsPanelBody({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     data-testid="thread-linked-prs-toggle"
                     aria-expanded={!collapsed}
                     aria-label={
@@ -306,7 +306,7 @@ export function ThreadPullRequestsPanelBody({
             )}
 
             {!collapsed && (
-              <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+              <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto [scrollbar-gutter:stable]">
                 {links.map((link) => (
                   <ThreadPullRequestCard
                     key={`${link.host}|${link.repositoryKey}|${link.prNumber}`}
@@ -333,10 +333,8 @@ export function ThreadPullRequestsPanel({
   threadId,
 }: ThreadPullRequestsPanelProps) {
   const { t } = useTranslation();
-  const [collapsedThreadId, setCollapsedThreadId] = useState<string | null>(
-    null,
-  );
-  const collapsed = collapsedThreadId === threadId;
+  const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
+  const collapsed = expandedThreadId !== threadId;
 
   const threadLinksByThreadId = usePullRequestStore(
     (state) => state.threadLinksByThreadId,
@@ -379,7 +377,7 @@ export function ThreadPullRequestsPanel({
       activeBranchPullRequest={activeBranchPr}
       collapsed={collapsed}
       onToggleCollapsed={() =>
-        setCollapsedThreadId((prev) => (prev === threadId ? null : threadId))
+        setExpandedThreadId((prev) => (prev === threadId ? null : threadId))
       }
       onRefresh={handleRefresh}
       onOpenExternalUrl={handleOpenExternalUrl}

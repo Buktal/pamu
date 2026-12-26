@@ -11,8 +11,8 @@ import type {
 import {
   BUILTIN_PROVIDER_IDS,
   createDefaultProviderConfig,
-  groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
+  orderProviderInstances,
   PROVIDER_ACCENT_COLORS,
   PROVIDER_ACCENT_DOT_CLASS,
   resolveInstanceSwitcherLabel,
@@ -295,7 +295,7 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       "pi",
     ]);
     expect(MAX_PROVIDER_INSTANCES).toBe(64);
-    expect(PROVIDER_ACCENT_COLORS).toHaveLength(8);
+    expect(PROVIDER_ACCENT_COLORS).toHaveLength(10);
     for (const color of PROVIDER_ACCENT_COLORS) {
       expect(PROVIDER_ACCENT_DOT_CLASS[color]).toBe(
         `bg-provider-accent-${color}`,
@@ -316,6 +316,8 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const acpAgent: ProviderInstanceConfig = {
       id: "acp-deepseek",
@@ -329,22 +331,24 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
 
-    const grouped = groupProviderInstances([
+    const ordered = orderProviderInstances([
       acpAgent,
       workClaude,
       ...DEFAULT_INSTANCES,
     ]);
-    expect(grouped.builtin.map((item) => item.id)).toEqual([
+    expect(ordered.map((item) => item.id)).toEqual([
       "claude",
       "claude-work",
       "codex",
       "antigravity",
       "opencode",
       "pi",
+      "acp-deepseek",
     ]);
-    expect(grouped.acp.map((item) => item.id)).toEqual(["acp-deepseek"]);
   });
 
   test("renders clean provider name for single default instance and displayName + accent dot for multi-instance or ACP", () => {

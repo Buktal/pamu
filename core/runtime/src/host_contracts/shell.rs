@@ -54,6 +54,13 @@ pub struct NotificationClickedEvent {
     pub workspace_id: Option<Uuid>,
 }
 
+/// Non-sensitive notification emitted when background auto-archive moves idle threads into the archive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadsAutoArchivedEvent {
+    pub thread_ids: Vec<Uuid>,
+}
+
 /// Operating system family reported by the desktop host in diagnostics and About metadata.
 /// Serialized in lowercase to match renderer platform branching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

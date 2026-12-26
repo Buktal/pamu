@@ -6,8 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import {
-  BUG_REPORT_AREAS,
-  type BugReportArea,
+  BUG_REPORT_ENVIRONMENT_FIELD_ID,
   buildBugReportUrl,
   formatFeedbackEnvironment,
   PAMU_BUG_REPORT_BASE_URL,
@@ -36,43 +35,72 @@ describe("canonical feedback URLs", () => {
     }
   });
 
-  test("exports canonical bug_report.yml area options verbatim", () => {
-    const expectedAreas: readonly BugReportArea[] = [
-      "Desktop UI & Shell",
-      "Thread & Turn Execution",
-      "Providers & CLI Discovery",
-      "Workspace Files, Git & Terminal",
-      "Auto-Updater & Diagnostics",
-      "Packaging, Install & CI",
-      "Docs",
-      "Not sure",
-    ];
-    expect<readonly BugReportArea[]>(BUG_REPORT_AREAS).toEqual(expectedAreas);
+  test("exports canonical environment field ID matching bug_report.yml", () => {
+    expect(BUG_REPORT_ENVIRONMENT_FIELD_ID).toBe("environment");
   });
 });
 
 describe("formatFeedbackEnvironment", () => {
-  test("formats platform and known packaging kind without exposing host details", () => {
-    expect(formatFeedbackEnvironment("windows", "nsis")).toBe("Windows (NSIS)");
-    expect(formatFeedbackEnvironment("macos", "dmg")).toBe("macOS (DMG)");
-    expect(formatFeedbackEnvironment("linux", "deb")).toBe("Linux (DEB)");
-    expect(formatFeedbackEnvironment("linux", "appimage")).toBe(
-      "Linux (AppImage)",
+  test("formats combined version, platform, packaging kind, and error ID without exposing host details", () => {
+    expect(
+      formatFeedbackEnvironment({
+        version: "v0.1.0",
+        platform: "windows",
+        packagingKind: "nsis",
+        errorId: "PAMU-TURN-1234",
+      }),
+    ).toBe("Pamu 0.1.0, Windows (NSIS), Error ID: PAMU-TURN-1234");
+    expect(
+      formatFeedbackEnvironment({
+        platform: "macos",
+        packagingKind: "dmg",
+      }),
+    ).toBe("macOS (DMG)");
+    expect(
+      formatFeedbackEnvironment({
+        platform: "linux",
+        packagingKind: "deb",
+      }),
+    ).toBe("Linux (DEB)");
+    expect(
+      formatFeedbackEnvironment({
+        platform: "linux",
+        packagingKind: "appimage",
+      }),
+    ).toBe("Linux (AppImage)");
+    expect(
+      formatFeedbackEnvironment({
+        platform: "windows",
+        packagingKind: "dev",
+      }),
+    ).toBe("Windows (Dev)");
+    expect(
+      formatFeedbackEnvironment({
+        platform: "windows",
+        packagingKind: "unknown",
+      }),
+    ).toBe("Windows");
+    expect(
+      formatFeedbackEnvironment({
+        platform: "macos",
+        packagingKind: null,
+      }),
+    ).toBe("macOS");
+    expect(formatFeedbackEnvironment({ platform: "linux" })).toBe("Linux");
+    expect(formatFeedbackEnvironment({ version: "0.2.0" })).toBe("Pamu 0.2.0");
+    expect(formatFeedbackEnvironment({ errorId: "ERR-42" })).toBe(
+      "Error ID: ERR-42",
     );
-    expect(formatFeedbackEnvironment("windows", "dev")).toBe("Windows (Dev)");
-    expect(formatFeedbackEnvironment("windows", "unknown")).toBe("Windows");
-    expect(formatFeedbackEnvironment("macos", null)).toBe("macOS");
-    expect(formatFeedbackEnvironment("linux")).toBe("Linux");
+    expect(formatFeedbackEnvironment({})).toBeNull();
   });
 });
 
 describe("buildBugReportUrl", () => {
-  test("sets template=bug_report.yml and pre-fills allowlisted non-sensitive metadata", () => {
+  test("sets template=bug_report.yml and pre-fills combined environment and title only", () => {
     const href = buildBugReportUrl({
       version: "v0.1.0",
       platform: "windows",
       packagingKind: "nsis",
-      area: "Thread & Turn Execution",
       errorId: "PAMU-TURN-1234",
       title: "Turn failed during streaming",
     });
@@ -81,16 +109,18 @@ describe("buildBugReportUrl", () => {
     const parsed = new URL(href);
     expect(`${parsed.origin}${parsed.pathname}`).toBe(PAMU_BUG_REPORT_BASE_URL);
     expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-    expect(parsed.searchParams.get("version")).toBe("0.1.0");
-    expect(parsed.searchParams.get("environment")).toBe("Windows (NSIS)");
-    expect(parsed.searchParams.get("area")).toBe("Thread & Turn Execution");
-    expect(parsed.searchParams.get("error_id")).toBe("PAMU-TURN-1234");
+    expect(parsed.searchParams.get(BUG_REPORT_ENVIRONMENT_FIELD_ID)).toBe(
+      "Pamu 0.1.0, Windows (NSIS), Error ID: PAMU-TURN-1234",
+    );
     expect(parsed.searchParams.get("title")).toBe(
       "Turn failed during streaming",
     );
+    expect(parsed.searchParams.has("version")).toBe(false);
+    expect(parsed.searchParams.has("area")).toBe(false);
+    expect(parsed.searchParams.has("error_id")).toBe(false);
   });
 
-  test("omits blank optional parameters and normalizes version and error_id tokens", () => {
+  test("omits blank optional parameters and normalizes version and errorId inside environment", () => {
     const minimalHref = buildBugReportUrl({});
     const minimal = new URL(minimalHref);
     expect([...minimal.searchParams.keys()]).toEqual(["template"]);
@@ -105,9 +135,9 @@ describe("buildBugReportUrl", () => {
     });
     expect(classifyExternalUrl(sanitizedHref).kind).toBe("allowed");
     const sanitized = new URL(sanitizedHref);
-    expect(sanitized.searchParams.get("version")).toBe("0.1.1-beta.1");
-    expect(sanitized.searchParams.get("environment")).toBe("macOS (DMG)");
-    expect(sanitized.searchParams.get("error_id")).toBe("err-abc123");
+    expect(sanitized.searchParams.get(BUG_REPORT_ENVIRONMENT_FIELD_ID)).toBe(
+      "Pamu 0.1.1-beta.1, macOS (DMG), Error ID: err-abc123",
+    );
     expect(sanitized.searchParams.get("title")).toBe("Short title");
   });
 
@@ -119,10 +149,10 @@ describe("buildBugReportUrl", () => {
       version: longVersion,
       platform: "linux" as const,
       packagingKind: "deb" as const,
-      area: "Auto-Updater & Diagnostics" as const,
       errorId: longErrorId,
       title: longTitle,
-      // Attempted sensitive fields that must never be read or serialized.
+      // Unallowlisted or sensitive fields that must never be read or serialized.
+      area: "Auto-Updater & Diagnostics",
       body: "C:\\Users\\secret\\project\\src\\main.rs",
       logs: "Authorization: Bearer sk-secret-token",
       stack: "Error: boom at /home/alice/repo/index.ts:42",
@@ -134,20 +164,11 @@ describe("buildBugReportUrl", () => {
     expect(classifyExternalUrl(href).kind).toBe("allowed");
     const parsed = new URL(href);
     const paramKeys = [...parsed.searchParams.keys()].sort();
-    expect(paramKeys).toEqual([
-      "area",
-      "environment",
-      "error_id",
-      "template",
-      "title",
-      "version",
-    ]);
-    expect(
-      (parsed.searchParams.get("error_id") ?? "").length,
-    ).toBeLessThanOrEqual(64);
-    expect(
-      (parsed.searchParams.get("version") ?? "").length,
-    ).toBeLessThanOrEqual(32);
+    expect(paramKeys).toEqual(["environment", "template", "title"]);
+    const env = parsed.searchParams.get("environment") ?? "";
+    expect(env).toBe(
+      `Pamu ${"1".repeat(32)}, Linux (DEB), Error ID: ${longErrorId.slice(0, 64)}`,
+    );
     expect((parsed.searchParams.get("title") ?? "").length).toBeLessThanOrEqual(
       120,
     );

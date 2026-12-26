@@ -77,10 +77,12 @@ export function ProviderEnvVarsEditor({
 
   return (
     <div data-testid="provider-env-editor" className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <FormFieldLabel>{t("provider.envVarsLabel")}</FormFieldLabel>
-          <FormFieldDescription>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <FormFieldLabel className="shrink-0">
+            {t("provider.envVarsLabel")}
+          </FormFieldLabel>
+          <FormFieldDescription className="truncate">
             {t("provider.envVarsHint")}
           </FormFieldDescription>
         </div>
@@ -91,6 +93,7 @@ export function ProviderEnvVarsEditor({
           data-testid="env-add-row-button"
           disabled={disabled}
           onClick={addRow}
+          className="shrink-0"
         >
           <Plus data-icon="inline-start" />
           {t("provider.envAddRow")}
@@ -188,7 +191,7 @@ export function ProviderEnvVarsEditor({
                 disabled={disabled}
                 aria-label={t("provider.envRemoveRow")}
                 onClick={() => removeRow(row.rowId)}
-                className="shrink-0 text-muted-foreground hover:text-destructive"
+                className="shrink-0 text-muted-foreground hover:text-destructive-surface-foreground"
               >
                 <Trash2 />
               </Button>

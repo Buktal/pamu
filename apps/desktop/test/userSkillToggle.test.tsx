@@ -1,13 +1,14 @@
 /**
  * Unit tests for per-skill disable (`disabledUserSkills`) filtering,
- * toggle helpers, and `RulesAndSkillsSectionBody` rendering.
+ * toggle helpers, and `SkillsSectionBody` rendering.
  */
 
 import { describe, expect, test } from "bun:test";
 import type { SkillEntry, WorkspaceExtensionsSnapshot } from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { RulesAndSkillsSectionBody } from "@/features/extensions/RulesAndSkillsSection";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { SkillsSectionBody } from "@/features/extensions/SkillsSection";
 import i18n from "@/i18n";
 import {
   filterEnabledSkills,
@@ -68,7 +69,8 @@ describe("user skill disable toggle & external editor open", () => {
     expect(workspaceDisabled.map((s) => s.id)).toEqual(["user:refactor"]);
   });
 
-  test("renders toggles for user_global & workspace skills and external open button for user_global files", () => {
+  test("renders toggles for user_global & workspace skills and external open button without decorative disabled badge", async () => {
+    await i18n.changeLanguage("zh-CN");
     const snapshot: WorkspaceExtensionsSnapshot = {
       workspaceId: "ws-1",
       executionRoot: "/repo",
@@ -89,17 +91,19 @@ describe("user skill disable toggle & external editor open", () => {
     };
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <RulesAndSkillsSectionBody
-          workspaces={[]}
-          selectedWorkspaceId="ws-1"
-          onSelectWorkspace={() => {}}
-          snapshot={snapshot}
-          onRefresh={() => {}}
-          onOpenFile={() => {}}
-          disabledUserSkills={["refactor"]}
-          onToggleUserSkill={() => {}}
-          onToggleWorkspaceSkill={() => {}}
-        />
+        <TooltipProvider delay={0}>
+          <SkillsSectionBody
+            workspaces={[]}
+            selectedWorkspaceId="ws-1"
+            onSelectWorkspace={() => {}}
+            snapshot={snapshot}
+            onRefresh={() => {}}
+            onOpenFile={() => {}}
+            disabledUserSkills={["refactor"]}
+            onToggleUserSkill={() => {}}
+            onToggleWorkspaceSkill={() => {}}
+          />
+        </TooltipProvider>
       </I18nextProvider>,
     );
     expect(html).toContain("skill-toggle-refactor");
@@ -107,5 +111,6 @@ describe("user skill disable toggle & external editor open", () => {
     expect(html).toContain("skill-open-user:refactor");
     expect(html).toContain("skill-row-user:refactor");
     expect(html).toContain("skill-row-ws:refactor");
+    expect(html).not.toContain("已停用");
   });
 });

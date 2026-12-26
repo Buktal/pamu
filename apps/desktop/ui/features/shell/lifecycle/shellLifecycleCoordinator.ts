@@ -11,17 +11,17 @@ import {
   dispatchPendingTerminalCommand,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { clearThreadUiState } from "@/features/threads";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { useProviderSwitchStore } from "@/features/threads/provider-switch";
 import {
   followupEditAttachmentScope,
   useFollowupQueueStore,
 } from "@/features/threads/submission";
-import { subscribeExecutionRootDeliverySync } from "@/features/workspace/delivery";
+import { clearThreadUiState } from "@/features/threads/threadViewMemory";
+import { subscribeExecutionRootDeliverySync } from "@/features/workspace/delivery/executionRootDelivery";
 import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane/checkpointWorkbenchSync";
-import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
+import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import {
   buildExecutionRootKey,
   normalizeWorktreePath,

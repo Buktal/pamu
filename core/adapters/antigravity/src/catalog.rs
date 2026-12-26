@@ -25,10 +25,12 @@ pub(crate) async fn probe_antigravity_catalog(
 ) -> Result<ProviderCatalog, ProviderError> {
     let auth_method = configured_auth_method(&launch.spec);
     let profile_dir = resolve_profile_dir(&launch);
-    let custom_models: Vec<String> = match &launch.spec.provider_config {
-        Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
-        _ => Vec::new(),
-    };
+    let custom_models = launch
+        .spec
+        .provider_config
+        .as_ref()
+        .map_or(&[][..], ProviderConfig::custom_models)
+        .to_vec();
 
     let mut probed = probe_acp_catalog(
         flavor,

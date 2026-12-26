@@ -248,7 +248,7 @@ impl Session {
         Ok(())
     }
 
-    /// Appends or reconciles a reasoning block with a 32 KiB dedup tracking bound and forwards `ReasoningDelta`.
+    /// Appends or reconciles a reasoning block with a 64 KiB dedup tracking bound and forwards `ReasoningDelta`.
     pub(super) async fn push_reasoning(
         &mut self,
         item_id: &str,

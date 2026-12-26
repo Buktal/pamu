@@ -110,7 +110,7 @@ export function emit(event: BridgeEvent) {
 
 export const runtime = {
   active: undefined as Turn | undefined,
-  activePermissionMode: "read_only" as PermissionMode,
+  activePermissionMode: "ask" as PermissionMode,
   activeModelId: null as string | null,
   activeReasoningEffort: null as string | null,
   current: undefined as QueryRun | undefined,

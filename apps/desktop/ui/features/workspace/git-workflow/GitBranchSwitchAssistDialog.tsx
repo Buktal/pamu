@@ -27,14 +27,16 @@ import {
 } from "@/components/FormField";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
+import { Dialog } from "@/components/ui/dialog";
 import {
   getGitChangeBadgeMeta,
   splitChangePath,
@@ -95,7 +97,7 @@ function SwitchAssistBlockedStep({
 
   return (
     <>
-      <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
+      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
         <AppDialogTitle className="text-lg font-medium">
           {t("git.switchAssistBlockedTitle")}
         </AppDialogTitle>
@@ -108,9 +110,9 @@ function SwitchAssistBlockedStep({
                 branch: context.targetBranch,
               })}
         </AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
-      <div className="flex flex-col gap-4 px-6 pb-5">
+      <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
         <StatusAlert
           tone="warning"
           icon={<AlertTriangle />}
@@ -137,7 +139,7 @@ function SwitchAssistBlockedStep({
             </span>
           </div>
 
-          <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto p-1.5">
+          <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
             {context.affectedFiles.map((file) => {
               const displayPath = file.workspaceRelativePath ?? file.path;
               const { fileName, parentDir } = splitChangePath(displayPath);
@@ -193,9 +195,9 @@ function SwitchAssistBlockedStep({
             })}
           </div>
         </div>
-      </div>
+      </AppDialogBody>
 
-      <AppDialogFooter className="mx-0 mb-0 px-6 py-3.5">
+      <AppDialogFooter flush={false} className="shrink-0">
         <Button
           type="button"
           variant="outline"
@@ -293,7 +295,7 @@ function SwitchAssistCommitStep({
 
   return (
     <>
-      <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
+      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
         <AppDialogTitle className="text-lg font-medium">
           {t("git.switchAssistCommitTitle")}
         </AppDialogTitle>
@@ -302,10 +304,13 @@ function SwitchAssistCommitStep({
             branch: context.targetBranch,
           })}
         </AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
-      <form onSubmit={handleSubmit} className="flex flex-col">
-        <div className="flex flex-col gap-4 px-6 pb-5">
+      <form
+        onSubmit={handleSubmit}
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
           <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
               <span className="text-muted-foreground">
@@ -313,11 +318,11 @@ function SwitchAssistCommitStep({
               </span>
               <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-foreground">
                 <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="max-w-32 truncate">
+                <span className="max-w-44 truncate">
                   {currentBranchDisplay}
                 </span>
                 <ArrowRight className="size-3.5 shrink-0 text-subtle-foreground" />
-                <span className="max-w-32 truncate font-medium">
+                <span className="max-w-44 truncate font-medium">
                   {context.targetBranch}
                 </span>
               </div>
@@ -387,9 +392,12 @@ function SwitchAssistCommitStep({
               className="rounded-xl py-2.5"
             />
           )}
-        </div>
+        </AppDialogBody>
 
-        <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-between px-6 py-3.5 sm:justify-between">
+        <AppDialogFooter
+          flush={false}
+          className="shrink-0 flex-row items-center justify-between sm:justify-between"
+        >
           <Button
             type="button"
             variant="ghost"
@@ -413,7 +421,7 @@ function SwitchAssistCommitStep({
               data-testid="git-switch-assist-commit-submit"
               disabled={!commitGuard.canSubmit}
             >
-              {mutationPending && <Spinner />}
+              {mutationPending && <AppSpinner />}
               <span>{t("git.switchAssistCommitAndSwitch")}</span>
             </Button>
           </div>
@@ -445,18 +453,13 @@ function SwitchAssistRetryStep({
 
   return (
     <>
-      <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
+      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
         <AppDialogTitle className="text-lg font-medium">
           {t("git.switchAssistRetryTitle")}
         </AppDialogTitle>
-        <AppDialogDescription>
-          {t("git.switchAssistCommitSucceededNotice", {
-            branch: context.targetBranch,
-          })}
-        </AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
-      <div className="flex flex-col gap-4 px-6 pb-5">
+      <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
         <StatusAlert
           tone="success"
           icon={<CheckCircle2 />}
@@ -472,9 +475,9 @@ function SwitchAssistRetryStep({
           </span>
           <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-foreground">
             <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="max-w-32 truncate">{currentBranchDisplay}</span>
+            <span className="max-w-44 truncate">{currentBranchDisplay}</span>
             <ArrowRight className="size-3.5 shrink-0 text-subtle-foreground" />
-            <span className="max-w-32 truncate font-medium">
+            <span className="max-w-44 truncate font-medium">
               {context.targetBranch}
             </span>
           </div>
@@ -502,9 +505,9 @@ function SwitchAssistRetryStep({
             className="rounded-xl py-2.5"
           />
         )}
-      </div>
+      </AppDialogBody>
 
-      <AppDialogFooter className="mx-0 mb-0 px-6 py-3.5">
+      <AppDialogFooter flush={false} className="shrink-0">
         <Button
           type="button"
           variant="outline"
@@ -519,7 +522,7 @@ function SwitchAssistRetryStep({
           disabled={mutationPending || writeLeaseBusy}
           onClick={onRetrySwitch}
         >
-          {mutationPending && <Spinner />}
+          {mutationPending && <AppSpinner />}
           <span>{t("git.switchAssistRetryAction")}</span>
         </Button>
       </AppDialogFooter>
@@ -625,7 +628,8 @@ export function GitBranchSwitchAssistDialog() {
       {step && context && (
         <AppDialogContent
           data-testid={contentTestId}
-          className="max-w-lg gap-0 overflow-hidden p-0"
+          showCloseButton={!mutationPending}
+          className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
         >
           <GitBranchSwitchAssistDialogBody
             step={step}

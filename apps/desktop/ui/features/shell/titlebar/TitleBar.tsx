@@ -8,7 +8,7 @@ import { cn } from "cn";
 import {
   FolderGit2,
   FolderOpen,
-  PlusCircle,
+  MessageCirclePlus,
   Search,
   SquareTerminal,
 } from "lucide-react";
@@ -25,22 +25,33 @@ import {
 } from "@/components/icons";
 import {
   AppTooltipContent,
+  ShortcutTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
-import { BrandBadge, WindowControls } from "@/components/shell-chrome";
-import { Spinner } from "@/components/ui/spinner";
-import { UpdateStatusButton } from "@/features/settings/updater";
+import {
+  BrandBadge,
+  resolveRightHeaderReserveClass,
+  WindowControls,
+} from "@/components/shell-chrome";
+import { UpdateStatusButton } from "@/features/settings/updater/UpdateStatusButton";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { TitleBarWorkspaceBadge } from "@/features/workspace/worktree-creation";
 import { normalizeWorktreePath } from "@/lib/executionRoot";
-import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
+import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import { useLayoutStore, useNavigationStore, useSettingsStore } from "@/state";
 
+const NEW_THREAD_SPEC = getShortcutSpec("new-thread");
+const FIND_IN_THREAD_SPEC = getShortcutSpec("find-in-thread");
 const TOGGLE_SIDEBAR_SPEC = getShortcutSpec("toggle-sidebar");
 const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
 const TOGGLE_TERMINAL_SPEC = getShortcutSpec("toggle-terminal");
+
+export type HeaderReservedLeftSlot = "none" | "toggle" | "toggle-and-new";
+export type HeaderReservedRightSlot =
+  "none" | "toggle" | "window-controls" | "both";
 
 export interface TitleBarThreadChrome {
   title: string;
@@ -67,6 +78,9 @@ interface TitleBarProps {
   terminalOpen?: boolean;
   onToggleTerminal?: () => void;
   hideWindowControls?: boolean;
+  hideCollapsedBrandControls?: boolean;
+  reservedLeftSlot?: HeaderReservedLeftSlot;
+  reservedRightSlot?: HeaderReservedRightSlot;
 }
 
 // Unified top-left brand emblem / sidebar toggle button that cross-fades on hover/focus on Win/Linux.
@@ -120,9 +134,11 @@ export function BrandSidebarToggleButton({
         )}
       </TooltipTrigger>
       <AppTooltipContent side="bottom">
-        <span className="text-sm">
-          {t("titlebar.toggleSidebar")} ({shortcutLabel})
-        </span>
+        <ShortcutTooltipContent
+          label={t("titlebar.toggleSidebar")}
+          shortcut={shortcutLabel}
+          isMac={isMac}
+        />
       </AppTooltipContent>
     </Tooltip>
   );
@@ -136,6 +152,9 @@ export function TitleBar({
   terminalOpen = false,
   onToggleTerminal,
   hideWindowControls = false,
+  hideCollapsedBrandControls = false,
+  reservedLeftSlot = "none",
+  reservedRightSlot = "none",
 }: TitleBarProps) {
   const { t } = useTranslation();
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
@@ -148,30 +167,45 @@ export function TitleBar({
 
   const isMac = platform === "macos";
   const isWindows = platform === "windows";
-  const showCollapsedBrandControls = !sidebarOpen && activeView !== "settings";
+  const showCollapsedBrandControls =
+    !hideCollapsedBrandControls && !sidebarOpen && activeView !== "settings";
   const hostActionsAvailable = isDesktopHost();
   const threadHasWorktree =
     normalizeWorktreePath(threadChrome?.worktreePath) !== null;
-  const sidebarShortcutLabel = formatShortcutKeys(
+  const newThreadShortcutLabel = formatShortcutLabel(NEW_THREAD_SPEC, platform);
+  const findShortcutLabel = formatShortcutLabel(FIND_IN_THREAD_SPEC, platform);
+  const sidebarShortcutLabel = formatShortcutLabel(
     TOGGLE_SIDEBAR_SPEC,
     platform,
-  ).join("+");
-  const sidePaneShortcutLabel = formatShortcutKeys(
+  );
+  const sidePaneShortcutLabel = formatShortcutLabel(
     TOGGLE_SIDE_PANE_SPEC,
     platform,
-  ).join("+");
-  const terminalShortcutLabel = formatShortcutKeys(
+  );
+  const terminalShortcutLabel = formatShortcutLabel(
     TOGGLE_TERMINAL_SPEC,
     platform,
-  ).join("+");
+  );
+  const reservedLeftClass =
+    reservedLeftSlot === "toggle-and-new"
+      ? isMac
+        ? "pl-34"
+        : "pl-18"
+      : reservedLeftSlot === "toggle"
+        ? isMac
+          ? "pl-26"
+          : "pl-10"
+        : "";
+  const reservedRightClass = resolveRightHeaderReserveClass(reservedRightSlot);
 
   return (
     <header
       className={cn(
-        "flex h-12 shrink-0 items-center justify-between gap-2 border-b px-2 select-none",
-        // Aligns collapsed brand button horizontally with ShellSidebarHeader (`px-3` = 12px):
-        // Windows outer inset is 6px (`p-1.5`) + 6px (`pl-1.5`) = 12px; Linux is 4px (`p-1`) + 8px (`px-2`) = 12px.
+        "@container/titlebar flex h-12 shrink-0 items-center justify-between gap-2 border-b px-2 select-none",
+        // Aligns standalone collapsed brand button horizontally with ShellSidebarHeader (`px-3` = 12px).
         showCollapsedBrandControls && isWindows && "pl-1.5",
+        reservedLeftClass,
+        reservedRightClass,
         threadChrome ? "border-border/50" : "border-transparent",
       )}
     >
@@ -212,10 +246,14 @@ export function TitleBar({
                     />
                   }
                 >
-                  <PlusCircle />
+                  <MessageCirclePlus />
                 </TooltipTrigger>
                 <AppTooltipContent side="bottom">
-                  <span className="text-sm">{t("sidebar.newThread")}</span>
+                  <ShortcutTooltipContent
+                    label={t("sidebar.newThread")}
+                    shortcut={newThreadShortcutLabel}
+                    isMac={isMac}
+                  />
                 </AppTooltipContent>
               </Tooltip>
             </motion.div>
@@ -239,7 +277,7 @@ export function TitleBar({
             )}
             {threadChrome.isRecovering && (
               <span className="inline-flex shrink-0 items-center gap-1 text-xs text-info-surface-foreground">
-                <Spinner className="size-3" />
+                <AppSpinner className="size-3" />
                 <span>{t("thread.recoveringStream")}</span>
               </span>
             )}
@@ -248,25 +286,31 @@ export function TitleBar({
       </div>
 
       {/* Native Tauri drag region covers the top empty strip of the floating canvas. */}
-      <div data-tauri-drag-region className="h-full min-w-6 flex-1" />
+      <div data-tauri-drag-region className="h-full min-w-8 flex-1" />
 
       <div className="flex shrink-0 items-center gap-0.5">
         {threadChrome && (
           <div className="mr-1.5 flex items-center gap-1.5">
-            <TitleBarWorkspaceBadge
-              workspaceId={threadChrome.workspaceId ?? null}
-              workspaceName={threadChrome.workspaceName}
-              executionPath={threadChrome.workspacePath}
-              worktreePath={threadChrome.worktreePath ?? null}
-              gitBranch={threadChrome.gitBranch}
-              showFallbackBranch={!threadChrome.gitBranchSlot}
-              available={threadChrome.executionRootAvailable ?? true}
-              isGitRepo={threadChrome.isGitRepo ?? false}
-              hostActionsAvailable={hostActionsAvailable}
-              onOpenManageWorktrees={threadChrome.onOpenManageWorktrees}
-            />
+            <div className="flex shrink-0 items-center @max-[620px]/titlebar:hidden">
+              <TitleBarWorkspaceBadge
+                workspaceId={threadChrome.workspaceId ?? null}
+                workspaceName={threadChrome.workspaceName}
+                executionPath={threadChrome.workspacePath}
+                worktreePath={threadChrome.worktreePath ?? null}
+                gitBranch={threadChrome.gitBranch}
+                showFallbackBranch={!threadChrome.gitBranchSlot}
+                available={threadChrome.executionRootAvailable ?? true}
+                isGitRepo={threadChrome.isGitRepo ?? false}
+                hostActionsAvailable={hostActionsAvailable}
+                onOpenManageWorktrees={threadChrome.onOpenManageWorktrees}
+              />
+            </div>
 
-            {threadChrome.gitBranchSlot}
+            {threadChrome.gitBranchSlot && (
+              <div className="flex shrink-0 items-center @max-[480px]/titlebar:hidden">
+                {threadChrome.gitBranchSlot}
+              </div>
+            )}
 
             <Tooltip>
               <TooltipTrigger
@@ -288,7 +332,11 @@ export function TitleBar({
                 <Search />
               </TooltipTrigger>
               <AppTooltipContent side="bottom">
-                <span className="text-sm">{t("thread.searchToggle")}</span>
+                <ShortcutTooltipContent
+                  label={t("thread.searchToggle")}
+                  shortcut={findShortcutLabel}
+                  isMac={isMac}
+                />
               </AppTooltipContent>
             </Tooltip>
 
@@ -322,9 +370,11 @@ export function TitleBar({
               <SquareTerminal />
             </TooltipTrigger>
             <AppTooltipContent side="bottom">
-              <span className="text-sm">
-                {t("titlebar.toggleTerminal")} ({terminalShortcutLabel})
-              </span>
+              <ShortcutTooltipContent
+                label={t("titlebar.toggleTerminal")}
+                shortcut={terminalShortcutLabel}
+                isMac={isMac}
+              />
             </AppTooltipContent>
           </Tooltip>
         )}
@@ -355,9 +405,11 @@ export function TitleBar({
               )}
             </TooltipTrigger>
             <AppTooltipContent side="bottom">
-              <span className="text-sm">
-                {t("titlebar.toggleSidePane")} ({sidePaneShortcutLabel})
-              </span>
+              <ShortcutTooltipContent
+                label={t("titlebar.toggleSidePane")}
+                shortcut={sidePaneShortcutLabel}
+                isMac={isMac}
+              />
             </AppTooltipContent>
           </Tooltip>
         )}

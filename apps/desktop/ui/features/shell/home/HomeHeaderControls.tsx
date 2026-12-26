@@ -28,13 +28,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ProviderInstanceState } from "@/features/providers";
-import { truncatePathMiddle } from "@/features/workspace";
+import type { ProviderInstanceState } from "@/features/providers/status";
 import {
   GitBranchSwitcher,
   isGitWorkflowAvailable,
   useWorkspaceGitStore,
 } from "@/features/workspace/git";
+import { truncatePathMiddle } from "@/features/workspace/workspaceUtils";
 import {
   HomeWorktreePicker,
   type HomeWorktreeSelection,
@@ -111,7 +111,7 @@ export function HomeHeaderControls({
               }
             >
               {workspaceMissing ? (
-                <AlertTriangle className="size-4 shrink-0 text-warning" />
+                <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
               ) : (
                 <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
               )}
@@ -127,7 +127,7 @@ export function HomeHeaderControls({
               align="start"
               side="bottom"
               sideOffset={6}
-              className="w-72 rounded-xl p-1.5"
+              className="w-72 rounded-lg p-1"
             >
               {workspaces.length > 0 && (
                 <DropdownMenuGroup>
@@ -141,13 +141,13 @@ export function HomeHeaderControls({
                       <AppDropdownMenuItem
                         key={ws.id}
                         onClick={() => onSelectWorkspace(ws.id)}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+                        className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           {ws.available ? (
                             <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
                           ) : (
-                            <AlertTriangle className="size-3.5 shrink-0 text-warning" />
+                            <AlertTriangle className="size-3.5 shrink-0 text-warning-surface-foreground" />
                           )}
                           <div className="flex min-w-0 flex-col">
                             <span className="truncate font-medium text-foreground">
@@ -177,7 +177,7 @@ export function HomeHeaderControls({
                 <AppDropdownMenuItem
                   disabled={!hostActionsAvailable}
                   onClick={onOpenWorkspacePicker}
-                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-foreground"
+                  className="flex items-center gap-2 rounded-md px-2.5 py-2 text-foreground"
                 >
                   <FolderPlus className="size-3.5 text-muted-foreground" />
                   <span>{t("home.openWorkspaceMenuAction")}</span>
@@ -194,7 +194,7 @@ export function HomeHeaderControls({
             size="xs"
             disabled={!hostActionsAvailable}
             onClick={() => onRelocateWorkspace(activeWorkspace.id)}
-            className="h-7 gap-1.5 rounded-md px-2 font-medium text-warning hover:text-warning"
+            className="h-7 gap-1.5 rounded-md px-2 font-medium text-warning-surface-foreground hover:text-warning-surface-foreground"
           >
             <RefreshCw />
             <span>{t("home.workspaceMissingChip")}</span>
@@ -206,10 +206,11 @@ export function HomeHeaderControls({
               currentBranchLabel={currentBranchLabel}
               selection={worktreeSelection}
               disabled={worktreeDisabled}
+              side="bottom"
               onChangeSelection={onChangeWorktreeSelection}
             />
           ) : showInteractiveBranchSwitcher ? (
-            <GitBranchSwitcher variant="home" />
+            <GitBranchSwitcher variant="home" side="bottom" />
           ) : activeWorkspace.isGitRepo && activeWorkspace.gitBranch ? (
             <span
               title={activeWorkspace.path}
@@ -249,7 +250,7 @@ export function HomeHeaderControls({
             variant="ghost"
             size="xs"
             onClick={() => onOpenProviderSettings(activeInstance.instance.id)}
-            className="h-7 gap-1 rounded-md px-2 font-medium text-warning hover:text-warning"
+            className="h-7 gap-1 rounded-md px-2 font-medium text-warning-surface-foreground hover:text-warning-surface-foreground"
           >
             <span>
               {activeInstance.readiness.kind === "unauthenticated"
@@ -260,7 +261,9 @@ export function HomeHeaderControls({
           </Button>
         ) : (
           noticeVisible && (
-            <span className="truncate text-xs text-warning">{noticeText}</span>
+            <span className="truncate text-xs text-warning-surface-foreground">
+              {noticeText}
+            </span>
           )
         )}
 

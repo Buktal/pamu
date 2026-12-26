@@ -5,12 +5,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Controls read/write boundaries and approval enforcement for turns executed on a thread.
-/// New threads default to `ReadOnly` so writes require explicit user authorization.
+/// New threads default to `Ask` so writes require explicit user confirmation unless elevated.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    #[default]
     ReadOnly,
+    #[default]
     Ask,
     AutoEdit,
     FullAccess,

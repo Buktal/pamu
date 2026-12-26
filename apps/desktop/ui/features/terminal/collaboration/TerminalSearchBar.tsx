@@ -9,7 +9,6 @@ import {
   CaseSensitive,
   ChevronDown,
   ChevronUp,
-  Eraser,
   Regex,
   Search,
   X,
@@ -17,8 +16,14 @@ import {
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 
 export interface TerminalSearchBarProps {
@@ -29,6 +34,7 @@ export interface TerminalSearchBarProps {
   resultCount: number;
   focusNonce: number;
   onQueryChange: (nextQuery: string) => void;
+  onCompositionChange?: (composing: boolean) => void;
   onToggleCaseSensitive: () => void;
   onToggleRegex: () => void;
   onClear: () => void;
@@ -60,6 +66,7 @@ export function TerminalSearchBar({
   resultCount,
   focusNonce,
   onQueryChange,
+  onCompositionChange,
   onToggleCaseSensitive,
   onToggleRegex,
   onClear,
@@ -69,6 +76,7 @@ export function TerminalSearchBar({
 }: TerminalSearchBarProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const imeGuardRef = useRef(createImeCompositionGuard());
   const hasQuery = query.length > 0;
   const regexValid = isValidTerminalSearchRegex(query, regex);
   const hasMatches = regexValid && resultCount > 0;
@@ -86,12 +94,14 @@ export function TerminalSearchBar({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (isImeComposing(event.nativeEvent)) return;
     if (event.key === "Escape") {
+      if (imeGuardRef.current.isComposingOrRecentlyEnded()) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
       return;
     }
     if (event.key === "Enter") {
+      if (isSubmitEnterBlocked(event.nativeEvent, imeGuardRef.current)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!hasQuery || !regexValid) return;
@@ -121,7 +131,7 @@ export function TerminalSearchBar({
     <search
       data-testid="terminal-search-bar"
       aria-label={t("terminal.searchLabel")}
-      className="flex items-center gap-1 rounded-xl border border-border bg-popover px-2.5 py-1 text-popover-foreground shadow-composer-soft focus-within:border-border-hover focus-within:ring-2 focus-within:ring-ring/50"
+      className="flex max-w-full items-center gap-0.5 overflow-hidden rounded-xl border border-border bg-popover px-2 py-1 text-popover-foreground shadow-composer-soft focus-within:border-border-hover focus-within:ring-2 focus-within:ring-ring/50"
     >
       <Search className="size-3.5 shrink-0 text-subtle-foreground" />
       <Input
@@ -129,11 +139,20 @@ export function TerminalSearchBar({
         type="text"
         data-testid="terminal-search-input"
         value={query}
+        onCompositionStart={() => {
+          imeGuardRef.current.onCompositionStart();
+          onCompositionChange?.(true);
+        }}
+        onCompositionEnd={(event) => {
+          imeGuardRef.current.onCompositionEnd();
+          onQueryChange(event.currentTarget.value);
+          onCompositionChange?.(false);
+        }}
         onChange={(event) => onQueryChange(event.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={t("terminal.searchPlaceholder")}
         aria-label={t("terminal.searchLabel")}
-        className="h-7 w-40 min-w-0 border-0 bg-transparent px-0 text-sm text-foreground shadow-none placeholder:text-subtle-foreground focus-visible:ring-0 sm:w-48 dark:bg-transparent"
+        className="h-7 w-28 min-w-16 flex-1 border-0 bg-transparent px-0.5 text-sm text-foreground shadow-none placeholder:text-subtle-foreground focus-visible:ring-0 sm:w-44 dark:bg-transparent"
       />
 
       {hasQuery && (
@@ -147,58 +166,76 @@ export function TerminalSearchBar({
             onClear();
             inputRef.current?.focus();
           }}
-          className="text-muted-foreground hover:text-foreground"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
         >
-          <Eraser />
+          <X />
         </Button>
       )}
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        data-testid="terminal-search-case"
-        aria-pressed={caseSensitive}
-        aria-label={t("terminal.searchCaseSensitive")}
-        title={t("terminal.searchCaseSensitive")}
-        onClick={onToggleCaseSensitive}
-        className={cn(
-          caseSensitive
-            ? "bg-selected text-foreground"
-            : "text-muted-foreground hover:text-foreground",
-        )}
-      >
-        <CaseSensitive />
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="terminal-search-case"
+              aria-pressed={caseSensitive}
+              aria-label={t("terminal.searchCaseSensitive")}
+              onClick={onToggleCaseSensitive}
+              className={cn(
+                "shrink-0",
+                caseSensitive
+                  ? "bg-selected text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            />
+          }
+        >
+          <CaseSensitive />
+        </TooltipTrigger>
+        <AppTooltipContent side="bottom">
+          <span className="text-sm">{t("terminal.searchCaseSensitive")}</span>
+        </AppTooltipContent>
+      </Tooltip>
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        data-testid="terminal-search-regex"
-        aria-pressed={regex}
-        aria-label={t("terminal.searchRegex")}
-        title={t("terminal.searchRegex")}
-        onClick={onToggleRegex}
-        className={cn(
-          regex
-            ? "bg-selected text-foreground"
-            : "text-muted-foreground hover:text-foreground",
-        )}
-      >
-        <Regex />
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="terminal-search-regex"
+              aria-pressed={regex}
+              aria-label={t("terminal.searchRegex")}
+              onClick={onToggleRegex}
+              className={cn(
+                "shrink-0",
+                regex
+                  ? "bg-selected text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            />
+          }
+        >
+          <Regex />
+        </TooltipTrigger>
+        <AppTooltipContent side="bottom">
+          <span className="text-sm">{t("terminal.searchRegex")}</span>
+        </AppTooltipContent>
+      </Tooltip>
 
       {hasQuery && (
         <span
           data-testid="terminal-search-count"
           aria-live="polite"
           className={cn(
-            "min-w-12 shrink-0 text-right font-mono text-xs tabular-nums",
+            "min-w-10 shrink-0 px-0.5 text-right font-mono text-xs tabular-nums",
             !regexValid
-              ? "text-destructive"
+              ? "text-destructive-surface-foreground"
               : !hasMatches
-                ? "text-warning"
+                ? "text-warning-surface-foreground"
                 : "text-muted-foreground",
           )}
         >

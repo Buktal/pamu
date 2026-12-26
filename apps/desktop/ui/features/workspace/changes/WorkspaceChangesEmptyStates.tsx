@@ -15,7 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 
 // Renders the empty state when no active workspace is selected.
 export function ChangesNoWorkspaceState() {
@@ -39,7 +39,7 @@ export function ChangesLoadingState() {
       data-testid="workspace-changes-loading"
       className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
     >
-      <Spinner className="size-4" />
+      <AppSpinner className="size-4" />
       <span>{t("git.loadingStatus")}</span>
     </div>
   );
@@ -58,7 +58,9 @@ export function ChangesErrorState({
     <EmptyState
       compact
       data-testid="workspace-changes-error"
-      icon={<AlertCircle className="size-4 text-destructive" />}
+      icon={
+        <AlertCircle className="size-4 text-destructive-surface-foreground" />
+      }
       title={t("git.statusErrorTitle")}
       description={error}
       action={

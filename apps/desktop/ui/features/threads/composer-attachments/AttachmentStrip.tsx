@@ -8,17 +8,21 @@ import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
-  FileText,
   Image as ImageIcon,
   Info,
-  Paperclip,
   RotateCcw,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import {
   type ComposerAttachmentItem,
@@ -78,7 +82,7 @@ function AttachmentCard({
             data-testid={`attachment-progress-${item.id}`}
             className="absolute inset-0 flex items-center justify-center bg-drop-overlay"
           >
-            <Spinner className="size-4 text-foreground" />
+            <AppSpinner className="size-4 text-foreground" />
           </div>
         )}
 
@@ -110,23 +114,23 @@ function AttachmentCard({
     >
       <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground">
         {isPending ? (
-          <Spinner className="size-3.5 text-foreground" />
+          <AppSpinner className="size-3.5 text-foreground" />
         ) : isFailed ? (
           <AlertCircle className="size-3.5 text-destructive-surface-foreground" />
-        ) : item.mimeType === "text/plain" ||
-          item.mimeType === "text/markdown" ||
-          item.mimeType === "application/pdf" ? (
-          <FileText className="size-3.5" />
         ) : (
-          <Paperclip className="size-3.5" />
+          <WorkspaceFileIcon
+            name={item.fileName}
+            kind="file"
+            className="size-4 shrink-0"
+          />
         )}
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-xs font-medium">{item.fileName}</span>
+        <span className="truncate text-sm font-medium">{item.fileName}</span>
         <span
           className={cn(
-            "truncate text-xs",
+            "truncate text-xs tabular-nums",
             isFailed
               ? "text-destructive-surface-foreground"
               : "text-muted-foreground",
@@ -141,16 +145,28 @@ function AttachmentCard({
       </div>
 
       {isFailed && (
-        <Pressable
-          type="button"
-          data-testid={`attachment-retry-${item.id}`}
-          aria-label={t("attachments.retryAction", { name: item.fileName })}
-          title={t("attachments.retryAction", { name: item.fileName })}
-          onClick={() => onRetry(item.id)}
-          className="relative flex size-5 shrink-0 items-center justify-center rounded-md text-destructive-surface-foreground after:absolute after:-inset-1 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <RotateCcw className="size-3" />
-        </Pressable>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Pressable
+                type="button"
+                data-testid={`attachment-retry-${item.id}`}
+                aria-label={t("attachments.retryAction", {
+                  name: item.fileName,
+                })}
+                onClick={() => onRetry(item.id)}
+                className="relative flex size-6 shrink-0 items-center justify-center rounded-md text-destructive-surface-foreground hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            }
+          >
+            <RotateCcw className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">
+              {t("attachments.retryAction", { name: item.fileName })}
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
       )}
 
       <Pressable
@@ -216,9 +232,9 @@ export function AttachmentStrip({
               type="button"
               aria-label={t("errors.dismiss")}
               onClick={onDismissError}
-              className="shrink-0 rounded-sm p-0.5 text-destructive-surface-foreground hover:bg-surface-hover"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground hover:bg-surface-hover"
             >
-              <X className="size-3" />
+              <X className="size-3.5" />
             </Pressable>
           }
         />

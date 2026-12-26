@@ -1,8 +1,8 @@
 /**
- * Standard ACP sign-in methods (`agent` / `terminal` / `env_var`) shown inline in the login row of
- * ACP instances (official registry agents and custom local agents) while they are not signed in.
- * Handles native ACP `authenticate(methodId)`, Pamu integrated terminal handoff, and zero-echo
- * `env_var` secret submission stored strictly in Pamu's encrypted secrets store.
+ * Standard ACP sign-in methods (`agent` / `terminal` / `env_var`) rendered as direct 2-column
+ * horizontal rows inside Card 1 ("Status & connection") for launchable, unsigned ACP instances.
+ * Handles native ACP `authenticate(methodId)`, copy-only terminal sign-in command disclosure,
+ * and zero-echo `env_var` secret submission stored strictly in Pamu's encrypted secrets store.
  */
 import type {
   AcpAuthenticateResult,
@@ -12,7 +12,7 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
-import { LogIn, RefreshCw, Terminal } from "lucide-react";
+import { LogIn, Terminal } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -20,16 +20,14 @@ import {
   prepareAcpTerminalAuth,
 } from "@/agent/marketplace";
 import { Button } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
-import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 import { ProviderCommandLine } from "./ProviderCommandLine";
 import type { ProviderInstanceState } from "./useProviderInstances";
 
 export interface AcpAuthMethodsPanelProps {
   instanceState: ProviderInstanceState;
-  terminalRoot?: TerminalExecutionRootRef | null;
   onUpdateInstance: (
     input: UpdateProviderInstanceInput,
   ) => Promise<ProviderInstanceConfig | null>;
@@ -94,7 +92,7 @@ type AcpMethodRunner = (
     | "marketplace.acpAuthEnvVarSaveFailed",
 ) => Promise<void>;
 
-// Renders the zero-echo env_var credential input with its save action.
+// Renders the zero-echo env_var credential input and save button aligned to 320px.
 function AcpEnvVarInput({
   inputId,
   envVarName,
@@ -111,7 +109,7 @@ function AcpEnvVarInput({
   const { t } = useTranslation();
   const [value, setValue] = useState("");
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex w-full items-center gap-2 sm:w-80">
       <Input
         id={inputId}
         type="password"
@@ -124,31 +122,31 @@ function AcpEnvVarInput({
         placeholder={t("marketplace.acpAuthEnvVarPlaceholder", {
           envVar: envVarName,
         })}
-        className="h-7 min-w-52 flex-1 border-input-border bg-input font-mono text-sm text-foreground"
+        className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground"
       />
       <Button
         type="button"
         variant="outline"
-        size="sm"
+        size="lg"
         disabled={busy || value.trim().length === 0}
         data-testid={`acp-auth-env-save-${methodId}`}
         onClick={() => {
           onSave(value.trim());
           setValue("");
         }}
+        className="shrink-0"
       >
-        {busy && <Spinner data-icon="inline-start" />}
+        {busy && <AppSpinner data-icon="inline-start" />}
         {t("marketplace.acpAuthEnvVarSaveAction")}
       </Button>
     </div>
   );
 }
 
-// Renders one compact ACP sign-in method row (`agent`, `terminal`, or `env_var`).
+// Renders one 2-column horizontal ACP sign-in row aligned to the SettingsCard 16px rails.
 function AcpAuthMethodRow({
   method,
   instance,
-  terminalRoot,
   onUpdateInstance,
   onRecheck,
   onAuthenticate,
@@ -156,7 +154,6 @@ function AcpAuthMethodRow({
 }: {
   method: AcpAuthMethodInfo;
   instance: ProviderInstanceConfig;
-  terminalRoot: TerminalExecutionRootRef | null;
   onUpdateInstance: AcpAuthMethodsPanelProps["onUpdateInstance"];
   onRecheck: (instanceId: string) => Promise<void>;
   onAuthenticate: NonNullable<AcpAuthMethodsPanelProps["onAuthenticate"]>;
@@ -202,7 +199,7 @@ function AcpAuthMethodRow({
       return t("marketplace.acpAuthAgentSuccess");
     }, "marketplace.acpAuthAgentFailed");
 
-  // Prepares the controlled login command and launches it in the integrated terminal when a workspace is bound.
+  // Resolves the controlled sign-in command for one-click copying without spawning a hidden PTY.
   const handleTerminalAuth = () =>
     runAction(async () => {
       const prepared = await onPrepareTerminalAuth({
@@ -210,13 +207,7 @@ function AcpAuthMethodRow({
         methodId: method.id,
       });
       setTerminalCommand(prepared.displayCommand);
-      if (!terminalRoot) return t("marketplace.acpAuthTerminalCopyFallback");
-      useWorkbenchSyncStore.getState().requestRunInTerminal({
-        root: terminalRoot,
-        title: instance.displayName,
-        command: prepared.displayCommand,
-      });
-      return t("marketplace.acpAuthTerminalLaunchedHint");
+      return t("marketplace.acpAuthTerminalCopyFallback");
     }, "marketplace.acpAuthTerminalFailed");
 
   // Stores a zero-echo `env_var` credential in Pamu's encrypted secret store and re-probes the instance.
@@ -230,97 +221,91 @@ function AcpAuthMethodRow({
       return t("marketplace.acpAuthEnvVarSaved");
     }, "marketplace.acpAuthEnvVarSaveFailed");
 
+  const control =
+    method.kind === "agent" ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="lg"
+        disabled={busy}
+        data-testid={`acp-auth-agent-run-${method.id}`}
+        onClick={() => void handleAgentAuth()}
+      >
+        {busy ? (
+          <AppSpinner data-icon="inline-start" />
+        ) : (
+          <LogIn data-icon="inline-start" />
+        )}
+        {t("marketplace.acpAuthRunAgentAction")}
+      </Button>
+    ) : method.kind === "terminal" ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="lg"
+        disabled={busy}
+        data-testid={`acp-auth-terminal-open-${method.id}`}
+        onClick={() => void handleTerminalAuth()}
+      >
+        {busy ? (
+          <AppSpinner data-icon="inline-start" />
+        ) : (
+          <Terminal data-icon="inline-start" />
+        )}
+        {t("marketplace.acpAuthOpenTerminalAction")}
+      </Button>
+    ) : (
+      <AcpEnvVarInput
+        inputId={`acp-env-${instance.id}-${method.id}`}
+        envVarName={envVarName}
+        methodId={method.id}
+        busy={busy}
+        onSave={(value) => void handleSaveEnvVar(value)}
+      />
+    );
+
   return (
     <div
       data-testid={`acp-auth-method-${method.id}`}
       data-auth-kind={method.kind}
-      className="flex flex-col gap-1.5"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-col">
-          <span className="text-sm font-medium text-foreground">
-            {method.name}
+      <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+        <span className="text-base font-medium text-foreground">
+          {method.name}
+        </span>
+        {method.description ? (
+          <span className="text-sm text-subtle-foreground">
+            {method.description}
           </span>
-          {method.description && (
-            <span className="text-sm text-muted-foreground">
-              {method.description}
-            </span>
-          )}
-        </div>
-        {method.kind === "agent" && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            data-testid={`acp-auth-agent-run-${method.id}`}
-            onClick={() => void handleAgentAuth()}
+        ) : method.kind === "env_var" ? (
+          <span className="font-mono text-sm text-subtle-foreground">
+            {envVarName}
+          </span>
+        ) : null}
+        {message && (
+          <p
+            className={
+              message.error
+                ? "text-sm text-destructive-surface-foreground"
+                : "text-sm text-subtle-foreground"
+            }
           >
-            {busy ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <LogIn data-icon="inline-start" />
-            )}
-            {t("marketplace.acpAuthRunAgentAction")}
-          </Button>
+            {message.text}
+          </p>
         )}
-        {method.kind === "terminal" && (
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              data-testid={`acp-auth-terminal-open-${method.id}`}
-              onClick={() => void handleTerminalAuth()}
-            >
-              {busy ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <Terminal data-icon="inline-start" />
-              )}
-              {t("marketplace.acpAuthOpenTerminalAction")}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("marketplace.acpAuthRefreshAfterLogin")}
-              data-testid={`acp-auth-terminal-refresh-${method.id}`}
-              onClick={() => void onRecheck(instance.id)}
-            >
-              <RefreshCw />
-            </Button>
+        {terminalCommand && (
+          <div className="pt-0.5">
+            <ProviderCommandLine
+              command={terminalCommand}
+              testIdPrefix={`acp-auth-terminal-${method.id}`}
+            />
           </div>
         )}
       </div>
-
-      {method.kind === "env_var" && (
-        <AcpEnvVarInput
-          inputId={`acp-env-${instance.id}-${method.id}`}
-          envVarName={envVarName}
-          methodId={method.id}
-          busy={busy}
-          onSave={(value) => void handleSaveEnvVar(value)}
-        />
-      )}
-      {terminalCommand && (
-        <ProviderCommandLine
-          command={terminalCommand}
-          testIdPrefix={`acp-auth-terminal-${method.id}`}
-        />
-      )}
-      {message && (
-        <p
-          className={
-            message.error
-              ? "text-sm text-destructive-surface-foreground"
-              : "text-sm text-muted-foreground"
-          }
-        >
-          {message.text}
-        </p>
-      )}
+      <div className="flex shrink-0 items-center justify-end gap-2">
+        {control}
+      </div>
     </div>
   );
 }
@@ -336,10 +321,9 @@ export function shouldShowAcpAuthPanel(active: ProviderInstanceState): boolean {
   );
 }
 
-// Lists every advertised ACP sign-in method, or a one-line hint when the agent advertises none.
+// Lists every advertised ACP sign-in method as direct card rows, or a one-line hint when none exist.
 export function AcpAuthMethodsPanel({
   instanceState,
-  terminalRoot = null,
   onUpdateInstance,
   onRecheck,
   onAuthenticate = authenticateAcpInstance,
@@ -354,10 +338,10 @@ export function AcpAuthMethodsPanel({
       data-testid={`acp-auth-panel-${instance.id}`}
       data-cli-ready={readiness.cliAvailable ? "true" : "false"}
       data-auth-status={readiness.auth?.status ?? "unknown"}
-      className="flex flex-col gap-3"
+      className="divide-y divide-border"
     >
       {methods.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="px-4 py-3 text-sm text-subtle-foreground">
           {t("marketplace.acpAuthNoMethodsHint")}
         </p>
       ) : (
@@ -366,7 +350,6 @@ export function AcpAuthMethodsPanel({
             key={method.id}
             method={method}
             instance={instance}
-            terminalRoot={terminalRoot}
             onUpdateInstance={onUpdateInstance}
             onRecheck={onRecheck}
             onAuthenticate={onAuthenticate}

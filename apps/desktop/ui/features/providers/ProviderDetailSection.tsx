@@ -1,37 +1,43 @@
 /**
  * Detail panel for the selected agent instance (Settings -> Agent Marketplace).
- * Composes the compact identity header, a two-row summary card (program status and sign-in),
- * and the flat settings form, delegating edit-form lifecycle state to `useProviderInstanceForm`.
+ * Uses the flat three-card layout: Card 1 ("Status & connection") owns status, connection mode
+ * toggle (Account sign-in vs API key, or Antigravity 4-way picker), and login flows; Card 2
+ * ("Models") manages discovered and structured custom models; Card 3 ("Runtime options")
+ * delegates flat runtime fields and the sticky dirty-only Save/Reset bar.
  */
 
 import type {
   ProviderInstanceConfig,
+  ProviderRuntimeStatusItem,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
-import { Info } from "lucide-react";
-import { useTranslation } from "react-i18next";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TerminalExecutionRootRef } from "@/state";
 import { ProviderConfigForm } from "./config/ProviderConfigForm";
+import { createInstanceFormDraft } from "./config/providerFieldSchema";
+import {
+  clearManagedApiCredentials,
+  hasAnyManagedApiCredential,
+  PROVIDER_API_CREDENTIAL_BINDINGS,
+} from "./config/providerPresets";
 import { useProviderInstanceForm } from "./config/useProviderInstanceForm";
+import { ProviderModelsCardView, useInstanceModelCatalog } from "./models";
 import { ProviderDetailHeader } from "./ProviderDetailHeader";
-import {
-  AcpAuthMethodsPanel,
-  shouldShowAcpAuthPanel,
-} from "./status/AcpAuthMethodsPanel";
-import {
-  AntigravityLoginButtons,
-  AntigravityLoginStatus,
-} from "./status/AntigravityLoginActions";
-import { ProviderLoginLine } from "./status/ProviderLoginLine";
-import { ProviderStatusLine } from "./status/ProviderStatusLine";
+import { ProviderStatusConnectionCard } from "./ProviderStatusConnectionCard";
 import { useAntigravityAuth } from "./status/useAntigravityAuth";
 import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
-import type { ProviderInstanceState } from "./status/useProviderInstances";
+import {
+  type ProviderInstanceState,
+  useProviderWorkspacePath,
+} from "./status/useProviderInstances";
+import { useProviderRuntimeQuota } from "./useProviderRuntimeQuota";
 
 export interface ProviderDetailSectionProps {
   active: ProviderInstanceState;
   hostActionsAvailable: boolean;
+  runtimeStatus?: ProviderRuntimeStatusItem | null;
   terminalRoot?: TerminalExecutionRootRef | null;
+  onDirtyChange?: (dirty: boolean) => void;
   onRecheck: (instanceId: string) => Promise<void>;
   onUpdate: (
     input: UpdateProviderInstanceInput,
@@ -44,11 +50,13 @@ export interface ProviderDetailSectionProps {
   onOpenDocs: (providerId: string) => Promise<void>;
 }
 
-// Renders the header, status/sign-in summary, and flat settings for the selected instance.
+// Renders the header, Card 1 ("Status & connection"), Card 2 ("Models"), and Card 3 ("Runtime options").
 export function ProviderDetailSection({
   active,
   hostActionsAvailable,
+  runtimeStatus,
   terminalRoot = null,
+  onDirtyChange,
   onRecheck,
   onUpdate,
   onToggleEnabled,
@@ -58,9 +66,49 @@ export function ProviderDetailSection({
   onBrowseDirectory,
   onOpenDocs,
 }: ProviderDetailSectionProps) {
-  const { t } = useTranslation();
   const { instance, readiness } = active;
+  const queriedRuntimeStatus = useProviderRuntimeQuota(instance.id);
+  const effectiveRuntimeStatus =
+    runtimeStatus !== undefined ? runtimeStatus : queriedRuntimeStatus;
   const form = useProviderInstanceForm({ instance, onUpdate, onRecheck });
+  const supportsApiKeySwitch = Boolean(
+    PROVIDER_API_CREDENTIAL_BINDINGS[instance.providerKind],
+  );
+  const persistedConnectionMode = useMemo<"account" | "api-key">(
+    () =>
+      supportsApiKeySwitch &&
+      hasAnyManagedApiCredential(
+        instance.providerKind,
+        createInstanceFormDraft(instance).environment,
+      )
+        ? "api-key"
+        : "account",
+    [instance, supportsApiKeySwitch],
+  );
+  const [connectionMode, setConnectionMode] = useState<"account" | "api-key">(
+    persistedConnectionMode,
+  );
+  const prevPersistedModeRef = useRef(persistedConnectionMode);
+
+  useEffect(() => {
+    if (prevPersistedModeRef.current === persistedConnectionMode) {
+      return;
+    }
+    prevPersistedModeRef.current = persistedConnectionMode;
+    if (!form.isDirty) {
+      setConnectionMode(persistedConnectionMode);
+    }
+  }, [form.isDirty, persistedConnectionMode]);
+
+  const effectiveDirty =
+    form.isDirty ||
+    (supportsApiKeySwitch && connectionMode !== persistedConnectionMode);
+
+  useEffect(() => {
+    onDirtyChange?.(effectiveDirty);
+    return () => onDirtyChange?.(false);
+  }, [effectiveDirty, onDirtyChange]);
+
   const guidance = useProviderCliGuidance({
     providerKind: instance.providerKind,
     readiness,
@@ -73,22 +121,53 @@ export function ProviderDetailSection({
       void onRecheck(id);
     },
   });
-  const showLogin = instance.enabled && readiness.cliAvailable;
-  const isAntigravity = instance.providerKind === "antigravity";
   const agyController = {
-    ...agyAuth,
+    phase: agyAuth.phase,
+    isLoginInProgress: agyAuth.isLoginInProgress,
+    authUrl: agyAuth.authUrl,
+    hint: agyAuth.hint,
+    error: agyAuth.error,
+    isLoggingOut: agyAuth.isLoggingOut,
+    refreshedModelCount: agyAuth.refreshedModelCount,
     startLogin: () => void form.runWithSavedDraft(agyAuth.startLogin),
     cancelLogin: () => void agyAuth.cancelLogin(),
     logout: () => void agyAuth.logout(),
-    refreshModels: () => void form.runWithSavedDraft(agyAuth.refreshModels),
   };
-  const authenticated = readiness.auth?.status === "authenticated";
+  const workspacePath = useProviderWorkspacePath(terminalRoot);
+  const modelCatalog = useInstanceModelCatalog({
+    instance,
+    workspacePath,
+    enabled:
+      instance.enabled &&
+      readiness.cliAvailable &&
+      active.capabilities.modelCatalog,
+  });
+
+  // Clears managed API credentials strictly at save time when returning to account sign-in mode.
+  const handleSave = () =>
+    form.handleSave(
+      supportsApiKeySwitch && connectionMode === "account"
+        ? (current) => ({
+            ...current,
+            environment: clearManagedApiCredentials(
+              instance.providerKind,
+              current.environment,
+            ),
+          })
+        : undefined,
+    );
+
+  // Discards unsaved edits and restores connection mode from the persisted instance snapshot.
+  const handleResetDraft = () => {
+    form.handleResetDraft();
+    setConnectionMode(persistedConnectionMode);
+  };
 
   return (
     <div
       data-testid="provider-detail-section"
       data-instance-id={instance.id}
-      className="flex min-w-0 flex-1 flex-col gap-4 p-5"
+      className="flex min-w-0 flex-1 flex-col gap-4"
     >
       <ProviderDetailHeader
         active={active}
@@ -107,67 +186,55 @@ export function ProviderDetailSection({
         onRequestDelete={() => onRequestDelete(instance)}
       />
 
-      <div className="flex flex-col divide-y divide-border-subtle rounded-lg border border-border-subtle bg-surface">
-        <ProviderStatusLine
-          active={active}
-          hostActionsAvailable={hostActionsAvailable}
-          guidance={guidance.guidance}
-          latestVersion={guidance.latestVersion}
-          terminalRoot={terminalRoot}
-          onRecheck={() => void onRecheck(instance.id)}
-          onOpenDocs={() => void onOpenDocs(instance.providerKind)}
-        />
-        {showLogin && (
-          <ProviderLoginLine
-            active={active}
-            action={
-              isAntigravity ? (
-                <AntigravityLoginButtons
-                  authMethod={form.draft.authMethod}
-                  authenticated={authenticated}
-                  controller={agyController}
-                />
-              ) : undefined
-            }
-          >
-            {isAntigravity ? (
-              <AntigravityLoginStatus
-                authMethod={form.draft.authMethod}
-                authenticated={authenticated}
-                controller={agyController}
-              />
-            ) : shouldShowAcpAuthPanel(active) ? (
-              <AcpAuthMethodsPanel
-                instanceState={active}
-                terminalRoot={terminalRoot}
-                onUpdateInstance={onUpdate}
-                onRecheck={onRecheck}
-              />
-            ) : undefined}
-          </ProviderLoginLine>
-        )}
-        {!active.capabilities.externalMcp && (
-          <p
-            data-testid="external-mcp-unsupported-notice"
-            className="flex items-center gap-2 px-4 py-2.5 text-sm text-muted-foreground"
-          >
-            <Info className="size-3.5 shrink-0" />
-            {t("provider.externalMcpUnsupportedTitle")}
-          </p>
-        )}
-      </div>
+      <ProviderStatusConnectionCard
+        active={active}
+        hostActionsAvailable={hostActionsAvailable}
+        cliGuidance={guidance}
+        connection={{
+          supportsApiKeySwitch,
+          mode: connectionMode,
+          persistedMode: persistedConnectionMode,
+          onModeChange: setConnectionMode,
+        }}
+        form={{
+          draft: form.draft,
+          isDirty: effectiveDirty,
+          saving: form.saving,
+          onDraftChange: form.setDraft,
+        }}
+        runtimeStatus={effectiveRuntimeStatus}
+        agyController={agyController}
+        onRecheck={onRecheck}
+        onUpdate={onUpdate}
+        onOpenDocs={onOpenDocs}
+      />
+
+      <ProviderModelsCardView
+        instance={instance}
+        discoveredModels={modelCatalog.discoveredModels}
+        isLoadingCatalog={modelCatalog.isLoading}
+        isRefreshingCatalog={modelCatalog.isRefreshing}
+        canRefreshCatalog={
+          instance.enabled &&
+          readiness.cliAvailable &&
+          active.capabilities.modelCatalog
+        }
+        saving={form.saving}
+        onRefreshCatalog={() => void modelCatalog.refresh()}
+        onUpdate={onUpdate}
+      />
 
       <ProviderConfigForm
         active={active}
         draft={form.draft}
-        isDirty={form.isDirty}
+        isDirty={effectiveDirty}
         hostActionsAvailable={hostActionsAvailable}
         saving={form.saving}
         onDraftChange={form.setDraft}
         onBrowseExecutable={onBrowseExecutable}
         onBrowseDirectory={onBrowseDirectory}
-        onSave={form.handleSave}
-        onResetDraft={form.handleResetDraft}
+        onSave={handleSave}
+        onResetDraft={handleResetDraft}
       />
     </div>
   );

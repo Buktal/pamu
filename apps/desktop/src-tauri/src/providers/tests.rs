@@ -95,8 +95,13 @@ mod instances_tests {
                     binary_path: None,
                     server_url: Some("https://opencode.internal:4096".into()),
                     server_password_secret_ref: None,
-                    custom_models: vec!["claude-sonnet-4-6".into()],
+                    custom_models: vec![pamu_provider_api::CustomModelConfig {
+                        id: "claude-sonnet-4-6".into(),
+                        ..Default::default()
+                    }],
                 }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "remote-server-pass-999".into(),
@@ -138,8 +143,10 @@ mod instances_tests {
         assert!(!sanitized_json.contains("remote-server-pass-999"));
         assert!(!sanitized_json.contains("tok-super-secret-env"));
 
-        // Built-in default instances cannot be deleted.
-        assert!(delete_instance(&settings, &secrets, "claude").is_err());
+        // Every instance (including seeded defaults) is deletable and stays deleted across reload.
+        delete_instance(&settings, &secrets, "claude").unwrap();
+        let reloaded = SettingsStore::load(dir.path()).unwrap();
+        assert!(!reloaded.current().provider_instances.contains_key("claude"));
 
         // Deleting custom instance removes all owned vault entries.
         let owned_refs = created.owned_secret_refs();
@@ -174,6 +181,8 @@ mod instances_tests {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 })),
+                hidden_models: None,
+                favorite_models: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-first-key-1234567890".into(),
                 }),
@@ -197,6 +206,8 @@ mod instances_tests {
                 enabled: None,
                 environment: None,
                 config: None,
+                hidden_models: None,
+                favorite_models: None,
                 api_key: Some(SecretFieldPatch::Keep),
                 server_password: None,
             },
@@ -214,6 +225,8 @@ mod instances_tests {
                 enabled: None,
                 environment: None,
                 config: None,
+                hidden_models: None,
+                favorite_models: None,
                 api_key: Some(SecretFieldPatch::Clear),
                 server_password: None,
             },
@@ -266,6 +279,8 @@ mod instances_tests {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: Some(SecretFieldPatch::Set {
                     value: api_secret.into(),
                 }),
@@ -290,6 +305,8 @@ mod instances_tests {
                     server_password_secret_ref: None,
                     custom_models: Vec::new(),
                 }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: pw_secret.into(),
@@ -315,6 +332,8 @@ mod instances_tests {
                         command_args: vec!["--acp".into()],
                         ..Default::default()
                     }),
+                    hidden_models: Vec::new(),
+                    favorite_models: Vec::new(),
                     api_key: None,
                     server_password: None,
                 },
@@ -339,6 +358,8 @@ mod instances_tests {
                 enabled: true,
                 environment: Vec::new(),
                 config: ProviderConfig::Antigravity(AntigravityInstanceConfig::default()),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIzaOverflowShouldNeverPersist".into(),
                 }),
@@ -432,6 +453,8 @@ mod instances_tests {
                     }),
                 }],
                 config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "secret-srv-pass-222".into(),
@@ -454,6 +477,8 @@ mod instances_tests {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "secret-agy-key-333".into(),
                 }),
@@ -576,6 +601,8 @@ mod instances_tests {
                 enabled: true,
                 environment: vec![],
                 config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: None,
                 server_password: Some(SecretFieldPatch::Set {
                     value: "pw-e2e-secret-999".into(),
@@ -708,6 +735,8 @@ mod instances_tests {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 })),
+                hidden_models: None,
+                favorite_models: None,
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-new-key-after-loss".into(),
                 }),
@@ -781,6 +810,8 @@ mod instances_tests {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-primary-key-5".into(),
                 }),
@@ -836,6 +867,8 @@ mod instances_tests {
                     },
                 ]),
                 config: None,
+                hidden_models: None,
+                favorite_models: None,
                 api_key: Some(SecretFieldPatch::Keep),
                 server_password: None,
             },
@@ -884,6 +917,8 @@ mod instances_tests {
                     auth_method: AntigravityAuthMethod::GeminiApiKey,
                     ..AntigravityInstanceConfig::default()
                 }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 api_key: Some(SecretFieldPatch::Set {
                     value: "AIza-rollback-5".into(),
                 }),

@@ -4,12 +4,20 @@
  * and typography contracts (`border-border bg-popover ring-0`) so feature overlays do not duplicate surface overrides.
  */
 
+import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
+import { X } from "lucide-react";
 import * as React from "react";
-import { AlertDialogContent as UiAlertDialogContent } from "@/components/ui/alert-dialog";
-import { ContextMenuContent as UiContextMenuContent } from "@/components/ui/context-menu";
+import { useTranslation } from "react-i18next";
 import {
-  DialogContent as UiDialogContent,
+  ContextMenuContent as UiContextMenuContent,
+  ContextMenuItem as UiContextMenuItem,
+  ContextMenuSubContent as UiContextMenuSubContent,
+  ContextMenuSubTrigger as UiContextMenuSubTrigger,
+} from "@/components/ui/context-menu";
+import {
   DialogDescription as UiDialogDescription,
   DialogFooter as UiDialogFooter,
   DialogTitle as UiDialogTitle,
@@ -27,7 +35,6 @@ import {
   HoverCardTrigger,
   HoverCardContent as UiHoverCardContent,
 } from "@/components/ui/hover-card";
-import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
 import {
   Tooltip,
   TooltipProvider,
@@ -35,6 +42,8 @@ import {
   TooltipContent as UiTooltipContent,
 } from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
+import { Button } from "./Button";
+import { ShortcutKbd } from "./FormField";
 
 export {
   HoverCard,
@@ -51,23 +60,91 @@ function OverlayModalScope() {
   return null;
 }
 
-// Renders a modal DialogContent styled with DESIGN.md dialog radius, border, and popover surface tokens.
+export type AppDialogContentProps = DialogPrimitive.Popup.Props & {
+  showCloseButton?: boolean;
+  closeLabel?: string;
+};
+
+// Renders the localized top-right close button inside AppDialogContent without adding hooks to the outer wrapper.
+function AppDialogCloseButton({ closeLabel }: { closeLabel?: string }) {
+  const { t } = useTranslation();
+  const label = closeLabel ?? t("about.close");
+  return (
+    <DialogPrimitive.Close
+      data-slot="dialog-close"
+      render={
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={label}
+          className="absolute top-3.5 right-3.5 text-muted-foreground"
+        />
+      }
+    >
+      <X />
+    </DialogPrimitive.Close>
+  );
+}
+
+// Renders a modal DialogContent over Base UI Dialog without full-viewport backdrop blur.
 export function AppDialogContent({
   className,
   children,
+  showCloseButton = true,
+  closeLabel,
   ...props
-}: React.ComponentProps<typeof UiDialogContent>) {
+}: AppDialogContentProps) {
   return (
-    <UiDialogContent
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Backdrop
+        data-slot="dialog-overlay"
+        className="fixed inset-0 isolate z-50 bg-overlay-scrim duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+      />
+      <DialogPrimitive.Popup
+        data-slot="dialog-content"
+        className={cn(
+          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          className,
+        )}
+        {...props}
+      >
+        <OverlayModalScope />
+        {children}
+        {showCloseButton && <AppDialogCloseButton closeLabel={closeLabel} />}
+      </DialogPrimitive.Popup>
+    </DialogPrimitive.Portal>
+  );
+}
+
+// Renders a DialogHeader with right clearance for the top-right close button.
+export function AppDialogHeader({
+  className,
+  ...props
+}: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-header"
+      className={cn("flex flex-col gap-2 pr-8", className)}
+      {...props}
+    />
+  );
+}
+
+// Renders a scrollable DialogBody region aligned inside bounded flex dialog shells.
+export function AppDialogBody({
+  className,
+  ...props
+}: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-body"
       className={cn(
-        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-3.5 [&>[data-slot=dialog-close]]:text-muted-foreground",
+        "min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]",
         className,
       )}
       {...props}
-    >
-      <OverlayModalScope />
-      {children}
-    </UiDialogContent>
+    />
   );
 }
 
@@ -84,28 +161,37 @@ export function AppDialogTitle({
   );
 }
 
-// Renders a DialogDescription using Pamu's secondary metadata scale.
+// Renders a DialogDescription using Pamu's secondary metadata scale with balanced wrapping.
 export function AppDialogDescription({
   className,
   ...props
 }: React.ComponentProps<typeof UiDialogDescription>) {
   return (
     <UiDialogDescription
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-sm text-pretty text-muted-foreground", className)}
       {...props}
     />
   );
 }
 
-// Renders a DialogFooter flush against AppDialogContent's `p-5 rounded-2xl` shell with zero inset gap.
+export type AppDialogFooterProps = React.ComponentProps<
+  typeof UiDialogFooter
+> & {
+  /** Applies negative horizontal/bottom bleed inside `p-5` dialogs; pass `false` for `p-0` shells. */
+  flush?: boolean;
+};
+
+// Renders a unified DialogFooter strip compatible with both `p-5` (flush=true) and `p-0` (flush=false) shells.
 export function AppDialogFooter({
   className,
+  flush = true,
   ...props
-}: React.ComponentProps<typeof UiDialogFooter>) {
+}: AppDialogFooterProps) {
   return (
     <UiDialogFooter
       className={cn(
-        "-mx-5 -mb-5 rounded-b-2xl border-border-subtle bg-surface px-5 py-3.5",
+        flush ? "-mx-5 -mb-5" : "mx-0 mb-0",
+        "rounded-b-2xl border-t border-border-subtle bg-surface px-5 py-3.5",
         className,
       )}
       {...props}
@@ -113,39 +199,69 @@ export function AppDialogFooter({
   );
 }
 
-// Renders an AlertDialogContent styled with DESIGN.md dialog surface tokens.
+// Renders an AlertDialogContent over Base UI AlertDialog without full-viewport backdrop blur.
 export function AppAlertDialogContent({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof UiAlertDialogContent>) {
+}: AlertDialogPrimitive.Popup.Props) {
   return (
-    <UiAlertDialogContent
-      className={cn(
-        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground ring-0 sm:max-w-lg",
-        className,
-      )}
-      {...props}
-    >
-      <OverlayModalScope />
-      {children}
-    </UiAlertDialogContent>
+    <AlertDialogPrimitive.Portal>
+      <AlertDialogPrimitive.Backdrop
+        data-slot="alert-dialog-overlay"
+        className="fixed inset-0 isolate z-50 bg-overlay-scrim duration-100 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0"
+      />
+      <AlertDialogPrimitive.Popup
+        data-slot="alert-dialog-content"
+        className={cn(
+          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          className,
+        )}
+        {...props}
+      >
+        <OverlayModalScope />
+        {children}
+      </AlertDialogPrimitive.Popup>
+    </AlertDialogPrimitive.Portal>
   );
 }
 
-// Renders a floating PopoverContent styled with DESIGN.md popover surface and border tokens.
+export type AppPopoverContentProps = PopoverPrimitive.Popup.Props &
+  Pick<
+    PopoverPrimitive.Positioner.Props,
+    "align" | "alignOffset" | "anchor" | "side" | "sideOffset"
+  >;
+
+// Renders a floating PopoverContent styled with DESIGN.md popover surface and border tokens, with optional external anchor support.
 export function AppPopoverContent({
   className,
+  anchor,
+  align = "center",
+  alignOffset = 0,
+  side = "bottom",
+  sideOffset = 4,
   ...props
-}: React.ComponentProps<typeof UiPopoverContent>) {
+}: AppPopoverContentProps) {
   return (
-    <UiPopoverContent
-      className={cn(
-        "rounded-xl border border-border bg-popover text-base text-popover-foreground ring-0",
-        className,
-      )}
-      {...props}
-    />
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Positioner
+        anchor={anchor}
+        align={align}
+        alignOffset={alignOffset}
+        side={side}
+        sideOffset={sideOffset}
+        className="isolate z-50"
+      >
+        <PopoverPrimitive.Popup
+          data-slot="popover-content"
+          className={cn(
+            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-xl border border-border bg-popover p-2.5 text-base text-popover-foreground shadow-md ring-0 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            className,
+          )}
+          {...props}
+        />
+      </PopoverPrimitive.Positioner>
+    </PopoverPrimitive.Portal>
   );
 }
 
@@ -179,11 +295,38 @@ export function AppTooltipContent({
     <UiTooltipContent
       sideOffset={sideOffset}
       className={cn(
-        "rounded-lg border border-border bg-tooltip px-2.5 py-1 text-sm text-tooltip-foreground shadow-sm [&>[data-side]]:hidden [&_svg]:hidden",
+        "gap-2 rounded-lg border border-border bg-tooltip px-2.5 py-1 text-sm text-tooltip-foreground shadow-sm has-data-[slot=kbd]:pr-1 [&>[data-side]]:hidden [&_svg]:hidden",
         className,
       )}
       {...props}
     />
+  );
+}
+
+// Consistent tooltip label paired with a flat keyboard shortcut keycap pill.
+export function ShortcutTooltipContent({
+  label,
+  shortcut,
+  isMac,
+}: {
+  label: string;
+  shortcut: string;
+  isMac: boolean;
+}) {
+  return (
+    <>
+      <span className="text-sm font-medium text-tooltip-foreground">
+        {label}
+      </span>
+      <ShortcutKbd
+        className={cn(
+          "h-5 shrink-0 px-1.5 text-xs font-medium",
+          isMac ? "font-sans tracking-normal" : "font-mono",
+        )}
+      >
+        {shortcut}
+      </ShortcutKbd>
+    </>
   );
 }
 
@@ -264,7 +407,7 @@ export function AppDropdownMenuSubTrigger({
   );
 }
 
-// Renders a DropdownMenuSubContent styled with DESIGN.md menu shell radius and border tokens.
+// Renders a DropdownMenuSubContent styled with DESIGN.md menu shell radius, surface, and border tokens.
 export function AppDropdownMenuSubContent({
   className,
   ...props
@@ -272,7 +415,7 @@ export function AppDropdownMenuSubContent({
   return (
     <UiDropdownMenuSubContent
       className={cn(
-        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
+        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground shadow-md ring-0",
         className,
       )}
       {...props}
@@ -280,7 +423,7 @@ export function AppDropdownMenuSubContent({
   );
 }
 
-// Renders a ContextMenuContent styled with DESIGN.md menu shell radius and border tokens.
+// Renders a ContextMenuContent styled with DESIGN.md menu shell radius, surface, and border tokens.
 export function AppContextMenuContent({
   className,
   ...props
@@ -288,7 +431,55 @@ export function AppContextMenuContent({
   return (
     <UiContextMenuContent
       className={cn(
-        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-popover p-1 text-base text-popover-foreground shadow-md ring-0",
+        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground shadow-md ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a ContextMenuItem matching AppDropdownMenuItem typography, padding, and hover fill.
+export function AppContextMenuItem({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiContextMenuItem>) {
+  return (
+    <UiContextMenuItem
+      className={cn(
+        "min-h-7 rounded-md px-2 py-1 text-base whitespace-nowrap focus:bg-menu-hover focus:text-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a ContextMenuSubTrigger matching AppDropdownMenuSubTrigger typography and hover fill.
+export function AppContextMenuSubTrigger({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiContextMenuSubTrigger>) {
+  return (
+    <UiContextMenuSubTrigger
+      className={cn(
+        "rounded-md text-base whitespace-nowrap focus:bg-menu-hover focus:text-foreground data-open:bg-menu-hover data-open:text-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a ContextMenuSubContent matching AppDropdownMenuSubContent shell surface and border tokens.
+export function AppContextMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiContextMenuSubContent>) {
+  return (
+    <UiContextMenuSubContent
+      className={cn(
+        "w-max min-w-44 max-w-80 rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground shadow-md ring-0",
         className,
       )}
       {...props}

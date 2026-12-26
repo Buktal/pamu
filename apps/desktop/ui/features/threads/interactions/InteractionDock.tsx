@@ -111,12 +111,12 @@ export function InteractionDock({
 
   return (
     <div data-interaction-dock="true" className="shrink-0 px-6 pb-4">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-2">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
         {expiredNoticeVisible && (
           <StatusAlert
             tone="neutral"
             density="compact"
-            icon={<Info className="text-info" />}
+            icon={<Info className="text-info-surface-foreground" />}
             description={t("thread.interactionExpiredNotice")}
             className="rounded-xl text-muted-foreground"
             action={

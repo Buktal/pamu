@@ -22,7 +22,10 @@ import {
   isTurnStatusTerminal,
 } from "@/agent/projection/historyMerge";
 import { applyStreamMessage } from "@/agent/projection/reducer";
-import { FullAccessConfirmDialog } from "@/features/threads/composer/permission/FullAccessConfirmDialog";
+import {
+  FullAccessConfirmDialog,
+  FullAccessConfirmDialogBody,
+} from "@/features/threads/composer/permission/FullAccessConfirmDialog";
 import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
 import {
   getNextPermissionMode,
@@ -88,10 +91,10 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
     expect(getNextPermissionMode("full_access")).toBe("read_only");
   });
 
-  test("resolves per-provider permission seed defaulting to read_only and preserves overrides across patches", () => {
+  test("resolves per-provider permission seed defaulting to ask and preserves overrides across patches", () => {
     expect(
       resolveProviderSeedPermissionMode(DEFAULT_DESKTOP_SETTINGS, "codex"),
-    ).toBe("read_only");
+    ).toBe("ask");
 
     const withSeed = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
       providerDefaults: {
@@ -103,9 +106,7 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
     expect(resolveProviderSeedPermissionMode(withSeed, "codex")).toBe(
       "auto_edit",
     );
-    expect(resolveProviderSeedPermissionMode(withSeed, "claude")).toBe(
-      "read_only",
-    );
+    expect(resolveProviderSeedPermissionMode(withSeed, "claude")).toBe("ask");
 
     // Unrelated shell preference patches must preserve persisted provider defaults.
     const withTheme = applySettingsPatch(withSeed, { theme: "dark" });
@@ -416,5 +417,20 @@ describe("PermissionModeSelector, FullAccessConfirmDialog, and QueuedTurnBanner 
     expect(closedHtml).not.toContain(
       'data-testid="full-access-confirm-dialog"',
     );
+  });
+
+  test("renders FullAccessConfirmDialogBody with neutral capability list and inline checkbox", () => {
+    const html = renderToStaticMarkup(
+      createElement(FullAccessConfirmDialogBody, {
+        checkboxId: "full-access-ack",
+        acknowledged: false,
+        onAcknowledgedChange: () => {},
+        onBlockEnterKeyDown: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="full-access-risk-checkbox"');
+    expect(html).toContain("bg-surface");
+    expect(html).toContain("divide-y");
+    expect(html).not.toContain('role="alert"');
   });
 });

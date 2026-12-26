@@ -11,7 +11,9 @@ import {
   type NotificationClickedEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
+  THREADS_AUTO_ARCHIVED_EVENT,
   type ThreadActivityEvent,
+  type ThreadsAutoArchivedEvent,
   UPDATER_STATE_EVENT,
 } from "@pamu/contracts";
 import { classifyExternalUrl } from "@/lib/externalUrl";
@@ -241,6 +243,12 @@ export const subscribeThreadActivity = bindCommand(
     listenEvent(RUNTIME_THREAD_ACTIVITY_EVENT, onEvent),
 );
 
+export const subscribeThreadsAutoArchived = bindCommand(
+  "subscribeThreadsAutoArchived",
+  (onEvent: (event: ThreadsAutoArchivedEvent) => void) =>
+    listenEvent(THREADS_AUTO_ARCHIVED_EVENT, onEvent),
+);
+
 export const subscribeNotificationClicked = bindCommand(
   "subscribeNotificationClicked",
   (onClick: (event: NotificationClickedEvent) => void) =>
@@ -319,6 +327,14 @@ export const subscribeExitSettling = bindCommand(
 // Data recovery
 export const getPendingExitSummary = bindCommand("getPendingExitSummary", () =>
   unwrapCommand(() => ipcCommands.shellGetPendingExitSummary()),
+);
+
+export const getLocalStorageInfo = bindCommand("getLocalStorageInfo", () =>
+  unwrapCommand(() => ipcCommands.shellGetStorageInfo()),
+);
+
+export const openLocalDataDir = bindCommand("openLocalDataDir", () =>
+  unwrapVoidCommand(() => ipcCommands.shellOpenDataDir()),
 );
 
 export const exportDatabaseSnapshot = bindCommand(

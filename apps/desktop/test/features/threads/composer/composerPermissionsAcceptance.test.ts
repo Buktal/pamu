@@ -443,7 +443,7 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
         ...overrides,
       }) as KeyboardEvent;
     expect(
-      matchAppShortcut(keyEv({ key: "m", ctrlKey: true }), "windows"),
+      matchAppShortcut(keyEv({ key: "/", ctrlKey: true }), "windows"),
     ).toBe("open-model-picker");
     expect(
       matchAppShortcut(keyEv({ key: "t", ctrlKey: true }), "windows"),

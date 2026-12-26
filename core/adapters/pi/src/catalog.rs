@@ -99,7 +99,7 @@ pub(crate) async fn run_list_catalog(
         JsonProcess::spawn_with_secrets(command, launch.runtime.secret_values.clone())
             .map_err(ProviderError::ConnectionFailed)?,
     );
-    let custom_models: Vec<String> = pi_config(&launch.spec)
+    let custom_models: Vec<pamu_provider_api::CustomModelConfig> = pi_config(&launch.spec)
         .map(|cfg| cfg.custom_models.clone())
         .unwrap_or_default();
 
@@ -265,7 +265,7 @@ fn parse_model_entry(
 pub(crate) fn parse_available_models(
     data: &Value,
     state: Option<&Value>,
-    custom_models: &[String],
+    custom_models: &[pamu_provider_api::CustomModelConfig],
 ) -> (Vec<ModelInfo>, Vec<ReportedModel>) {
     let active_model = state.and_then(|s| s.get("model"));
     let active_provider = active_model

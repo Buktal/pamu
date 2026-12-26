@@ -310,7 +310,7 @@ pub(crate) fn parse_slash_commands(payload: &Value) -> Vec<SlashCommandInfo> {
 }
 
 /// Extracts user-configured `custom_models` from `ProviderConfig::OpenCode`.
-fn custom_models_from(spec: &ProviderLaunchSpec) -> &[String] {
+fn custom_models_from(spec: &ProviderLaunchSpec) -> &[pamu_provider_api::CustomModelConfig] {
     match spec.provider_config.as_ref() {
         Some(ProviderConfig::OpenCode(cfg)) => &cfg.custom_models,
         _ => &[],

@@ -80,7 +80,7 @@ export const workspacePaneLocale = defineLocaleBundle({
       binaryUnknownType: "未知类型",
       truncatedBannerTitle: "文件超出预览体积上限，已截取安全前段",
       truncatedBannerDescription:
-        "完整文件大小 {{size}}（上限 {{limit}}），以下仅展示前 256 KiB 只读内容。",
+        "完整文件大小 {{size}}（上限 {{limit}}），以下仅展示前 256 KB 只读内容。",
       collapseFileTree: "收起文件树",
       expandFileTree: "展开文件树",
       openTabsAriaLabel: "已打开的工作区文件标签",
@@ -97,10 +97,10 @@ export const workspacePaneLocale = defineLocaleBundle({
       noWorkspaceTitle: "No workspace selected",
       noWorkspaceDescription:
         "Select or open a local workspace to browse files and changes here.",
-      filesEmptyTitle: "File Explorer",
+      filesEmptyTitle: "File explorer",
       filesEmptyDescription:
         "Browse files and folders in {{name}}; click any file to preview it.",
-      changesEmptyTitle: "Local Changes",
+      changesEmptyTitle: "Local changes",
       changesEmptyDescription:
         "Ready to inspect working-tree diffs and local Git status for {{name}}.",
       plainFolderHint: "Plain folder",
@@ -138,9 +138,9 @@ export const workspacePaneLocale = defineLocaleBundle({
       copiedRelativePath: "Copied relative path",
       copiedAbsolutePath: "Copied absolute path",
       copyFailed: "Failed to copy to clipboard",
-      revealInFileManager: "Reveal in File Manager",
-      openExternal: "Open with External App",
-      insertMention: "Insert @ Reference into Composer",
+      revealInFileManager: "Reveal in file manager",
+      openExternal: "Open with external app",
+      insertMention: "Insert @ reference into composer",
       insertedMentionNotice: "Inserted @{{path}} reference",
       noActiveComposerForMention: "No editable composer is currently active",
       previewEmptyTitle: "Select a file to preview",
@@ -165,7 +165,7 @@ export const workspacePaneLocale = defineLocaleBundle({
       truncatedBannerTitle:
         "File exceeds preview size cap; showing safe prefix",
       truncatedBannerDescription:
-        "Total size is {{size}} (limit {{limit}}). Showing the first 256 KiB read-only.",
+        "Total size is {{size}} (limit {{limit}}). Showing the first 256 KB read-only.",
       collapseFileTree: "Collapse file tree",
       expandFileTree: "Expand file tree",
       openTabsAriaLabel: "Open workspace file tabs",

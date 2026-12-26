@@ -230,17 +230,34 @@ fn selected_values(answer: Option<QuestionAnswer>) -> Vec<String> {
     }
 }
 
+/// OpenCode 2.x read-only and user-question actions allowed in `PermissionMode::ReadOnly`.
+const OPENCODE_READ_ONLY_RULE_ACTIONS: &[&str] = &[
+    "read",
+    "glob",
+    "grep",
+    "list",
+    "lsp",
+    "webfetch",
+    "websearch",
+    "codesearch",
+    "question",
+    "form",
+    "todoread",
+];
+
 /// Builds OpenCode 2.x session `permissions` rule entries corresponding to `mode`.
+/// Read-only uses a leading wildcard `ask` rule (never `deny`) so every tool stays visible in
+/// the model schema while mutating built-in and external MCP tools emit `permission.asked` and
+/// `evaluate_permission_asked` hard-rejects them; trailing `allow` rules permit read/question tools.
 pub(crate) fn session_permission_rules(mode: PermissionMode) -> Value {
     match mode {
-        PermissionMode::ReadOnly => json!([
-            { "action": "edit", "resource": "*", "effect": "deny" },
-            { "action": "write", "resource": "*", "effect": "deny" },
-            { "action": "patch", "resource": "*", "effect": "deny" },
-            { "action": "shell", "resource": "*", "effect": "deny" },
-            { "action": "bash", "resource": "*", "effect": "deny" },
-            { "action": "external_directory", "resource": "*", "effect": "deny" }
-        ]),
+        PermissionMode::ReadOnly => {
+            let mut rules = vec![json!({ "action": "*", "resource": "*", "effect": "ask" })];
+            for action in OPENCODE_READ_ONLY_RULE_ACTIONS {
+                rules.push(json!({ "action": action, "resource": "*", "effect": "allow" }));
+            }
+            Value::Array(rules)
+        }
         PermissionMode::Ask => json!([
             { "action": "shell", "resource": "*", "effect": "ask" },
             { "action": "edit", "resource": "*", "effect": "ask" },
@@ -267,10 +284,11 @@ pub(crate) fn evaluate_permission_asked(
     resources: &[String],
 ) -> PermissionDecision {
     let lower = action.trim().to_ascii_lowercase();
-    let access_kind = if matches!(
-        lower.as_str(),
-        "read" | "view" | "read_file" | "glob" | "grep" | "search" | "list" | "ls" | "find"
-    ) {
+    let access_kind = if OPENCODE_READ_ONLY_RULE_ACTIONS.contains(&lower.as_str())
+        || matches!(
+            lower.as_str(),
+            "view" | "read_file" | "search" | "ls" | "find"
+        ) {
         ToolAccessKind::ReadOnly
     } else if matches!(
         lower.as_str(),

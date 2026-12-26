@@ -43,7 +43,8 @@ function buildPaletteLabels(t: SearchTranslator) {
       appearance: t("settings.navAppearance"),
       shortcuts: t("settings.navShortcuts"),
       "extensions-mcp": t("extensions.navExternalMcp"),
-      "extensions-rules-skills": t("extensions.navRulesAndSkills"),
+      "extensions-skills": t("extensions.navSkills"),
+      "extensions-rules": t("extensions.navRules"),
       usage: t("settings.navUsage"),
       archive: t("settings.navArchive"),
       "data-storage": t("settings.navDataStorage"),
@@ -54,16 +55,20 @@ function buildPaletteLabels(t: SearchTranslator) {
 
 // Builds command palette action handlers that close the dialog before invoking each action.
 function buildPaletteHandlers(params: {
+  activeView: "home" | "settings";
   activeWorkspace: Workspace | null;
   activeWorktreePath: string | null;
   closeAndRun: (action: () => void) => void;
 }) {
-  const { activeWorkspace, activeWorktreePath, closeAndRun } = params;
+  const { activeView, activeWorkspace, activeWorktreePath, closeAndRun } =
+    params;
   return {
     onNewThread: () =>
       closeAndRun(() => useNavigationStore.getState().startNewThread()),
-    onToggleSidebar: () =>
-      closeAndRun(() => useLayoutStore.getState().toggleSidebar()),
+    onToggleSidebar:
+      activeView === "settings"
+        ? undefined
+        : () => closeAndRun(() => useLayoutStore.getState().toggleSidebar()),
     onToggleSidePane: () =>
       closeAndRun(() => useLayoutStore.getState().toggleSidePane()),
     onOpenFilesPane: () =>
@@ -76,19 +81,20 @@ function buildPaletteHandlers(params: {
         useNavigationStore.getState().setActiveView("home");
         useLayoutStore.getState().openSidePaneTab("changes");
       }),
-    onToggleTerminal: () =>
-      closeAndRun(() => {
-        if (!activeWorkspace) return;
-        void useTerminalStore.getState().toggleDrawerForRoot({
-          workspaceId: activeWorkspace.id,
-          worktreePath: activeWorktreePath,
-          rootKey: buildExecutionRootKey(
-            activeWorkspace.id,
-            activeWorktreePath,
-          ),
-          workspaceName: activeWorkspace.name,
-        });
-      }),
+    onToggleTerminal: activeWorkspace
+      ? () =>
+          closeAndRun(() => {
+            void useTerminalStore.getState().toggleDrawerForRoot({
+              workspaceId: activeWorkspace.id,
+              worktreePath: activeWorktreePath,
+              rootKey: buildExecutionRootKey(
+                activeWorkspace.id,
+                activeWorktreePath,
+              ),
+              workspaceName: activeWorkspace.name,
+            });
+          })
+      : undefined,
     onOpenInExternalEditor: activeWorkspace
       ? () =>
           closeAndRun(() => {
@@ -152,6 +158,7 @@ export function useThreadSearchPaletteEntries(params: {
     t,
   } = params;
   const hostPlatform = useSettingsStore((state) => state.hostInfo.platform);
+  const activeView = useNavigationStore((state) => state.activeView);
 
   const formatShortcutHint = useCallback(
     (id: Parameters<typeof getShortcutSpec>[0]) =>
@@ -181,12 +188,14 @@ export function useThreadSearchPaletteEntries(params: {
       },
       labels: buildPaletteLabels(t),
       handlers: buildPaletteHandlers({
+        activeView,
         activeWorkspace,
         activeWorktreePath,
         closeAndRun,
       }),
     });
   }, [
+    activeView,
     activeWorkspace,
     activeWorkspaceId,
     activeWorktreePath,

@@ -9,10 +9,16 @@ import { ArrowDown } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { ThreadForkContext } from "@/features/threads/fork";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import type { SubagentRowControls } from "@/features/threads/turn/SubagentSummaryRow";
+import type { TurnFailureRecoveryActions } from "@/features/threads/turn/TurnFailureCard";
 import {
   AssistantMessageRow,
   UserMessageRow,
@@ -31,6 +37,8 @@ interface ConversationTimelineProps {
   isStreaming: boolean;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  latestTurnId?: string | null;
+  latestTurnFailureRecovery?: TurnFailureRecoveryActions;
   searchQuery: string;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
@@ -76,11 +84,13 @@ function indexMatchesByRow(
 function TimelineTurnRow({
   threadId,
   row,
+  isFirstRow,
   rowMatches,
   searchQuery,
   activeMatchIndex,
   retryDisabled,
   onRetryTurn,
+  failureRecovery,
   showMarkdownFallbackRing,
   checkpointRestoreContext,
   cancellingCompaction,
@@ -91,11 +101,13 @@ function TimelineTurnRow({
 }: {
   threadId: string;
   row: TimelineRow;
+  isFirstRow: boolean;
   rowMatches: readonly TimelineSearchMatch[];
   searchQuery: string;
   activeMatchIndex: number;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  failureRecovery?: TurnFailureRecoveryActions;
   showMarkdownFallbackRing: boolean;
   checkpointRestoreContext?: CheckpointRestoreContext;
   cancellingCompaction: boolean;
@@ -117,7 +129,7 @@ function TimelineTurnRow({
     <div
       className={cn(
         "flex flex-col gap-5 pb-5",
-        row.showUserRow ? "pt-14" : "pt-0",
+        row.showUserRow ? (isFirstRow ? "pt-6" : "pt-10") : "pt-0",
       )}
     >
       {row.showUserRow && (
@@ -141,6 +153,7 @@ function TimelineTurnRow({
         canRetry={row.canRetry}
         retryDisabled={retryDisabled}
         onRetryTurn={onRetryTurn}
+        failureRecovery={failureRecovery}
         matches={assistantMatches}
         activeMatchIndex={activeMatchIndex}
         showRowHighlightRing={showMarkdownFallbackRing}
@@ -161,6 +174,8 @@ export function ConversationTimeline({
   isStreaming,
   retryDisabled,
   onRetryTurn,
+  latestTurnId = null,
+  latestTurnFailureRecovery,
   searchQuery,
   matches,
   activeMatchIndex,
@@ -190,6 +205,7 @@ export function ConversationTimeline({
 
   const {
     scrollContainerRef,
+    setFrozenHistoryElement,
     liveTailRef,
     pinnedToBottom,
     frozenRows,
@@ -198,10 +214,10 @@ export function ConversationTimeline({
     showTurnNavigator,
     activeNavIndex,
     virtualizer,
-    totalSize,
     virtualItems,
     showMarkdownFallbackRing,
     scrollToBottom,
+    handlePointerDown,
     handleWheel,
     handleScroll,
     handleSelectNavTurn,
@@ -236,6 +252,7 @@ export function ConversationTimeline({
 
       <div
         ref={scrollContainerRef}
+        onPointerDown={handlePointerDown}
         onScroll={handleScroll}
         onWheel={handleWheel}
         data-testid="conversation-timeline"
@@ -262,9 +279,9 @@ export function ConversationTimeline({
 
           {frozenRows.length > 0 && (
             <div
+              ref={setFrozenHistoryElement}
               data-testid="timeline-frozen-history"
-              className="relative mx-auto w-full max-w-6xl"
-              style={{ height: `${totalSize}px` }}
+              className="relative mx-auto w-full max-w-4xl"
             >
               {virtualItems.map((virtualRow) => {
                 const row = frozenRows[virtualRow.index];
@@ -282,16 +299,21 @@ export function ConversationTimeline({
                       "absolute top-0 left-0 w-full",
                       isAnchored && "rounded-xl ring-2 ring-ring",
                     )}
-                    style={{ transform: `translateY(${virtualRow.start}px)` }}
                   >
                     <TimelineTurnRow
                       threadId={threadId}
                       row={row}
+                      isFirstRow={virtualRow.index === 0}
                       rowMatches={matchesByRow.get(virtualRow.index) ?? []}
                       searchQuery={searchQuery}
                       activeMatchIndex={activeMatchIndex}
                       retryDisabled={retryDisabled}
                       onRetryTurn={onRetryTurn}
+                      failureRecovery={
+                        row.turnId === latestTurnId
+                          ? latestTurnFailureRecovery
+                          : undefined
+                      }
                       showMarkdownFallbackRing={showMarkdownFallbackRing}
                       checkpointRestoreContext={checkpointRestoreContext}
                       cancellingCompaction={cancellingCompaction}
@@ -310,7 +332,7 @@ export function ConversationTimeline({
             <div
               ref={liveTailRef}
               data-testid="timeline-live-tail"
-              className="mx-auto flex w-full max-w-6xl flex-col"
+              className="mx-auto flex w-full max-w-4xl flex-col"
             >
               {liveTailRows.map(({ row, rowIndex }) => {
                 const isAnchored =
@@ -330,11 +352,17 @@ export function ConversationTimeline({
                     <TimelineTurnRow
                       threadId={threadId}
                       row={row}
+                      isFirstRow={rowIndex === 0}
                       rowMatches={matchesByRow.get(rowIndex) ?? []}
                       searchQuery={searchQuery}
                       activeMatchIndex={activeMatchIndex}
                       retryDisabled={retryDisabled}
                       onRetryTurn={onRetryTurn}
+                      failureRecovery={
+                        row.turnId === latestTurnId
+                          ? latestTurnFailureRecovery
+                          : undefined
+                      }
                       showMarkdownFallbackRing={showMarkdownFallbackRing}
                       checkpointRestoreContext={checkpointRestoreContext}
                       cancellingCompaction={cancellingCompaction}
@@ -360,21 +388,34 @@ export function ConversationTimeline({
         </div>
       </div>
 
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-gradient-to-t from-background to-transparent"
+      />
+
       {!pinnedToBottom && rows.length > 0 && (
         <div className="pointer-events-none absolute right-0 bottom-4 left-0 z-20 flex justify-center">
-          <Pressable
-            type="button"
-            data-testid="scroll-to-bottom-button"
-            aria-label={scrollButtonLabel}
-            title={scrollButtonLabel}
-            onClick={scrollToBottom}
-            className={cn(
-              "pointer-events-auto relative inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-input-border bg-input bg-clip-border text-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              isStreaming && "pamu-scroll-to-bottom-streaming",
-            )}
-          >
-            <ArrowDown className="size-4" />
-          </Pressable>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Pressable
+                  type="button"
+                  data-testid="scroll-to-bottom-button"
+                  aria-label={scrollButtonLabel}
+                  onClick={scrollToBottom}
+                  className={cn(
+                    "pointer-events-auto relative inline-flex size-8 cursor-pointer items-center justify-center rounded-full border-[0.5px] border-input-border bg-input bg-clip-border text-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isStreaming && "pamu-scroll-to-bottom-streaming",
+                  )}
+                />
+              }
+            >
+              <ArrowDown className="size-4" />
+            </TooltipTrigger>
+            <AppTooltipContent side="top">
+              <span className="text-sm">{scrollButtonLabel}</span>
+            </AppTooltipContent>
+          </Tooltip>
         </div>
       )}
     </div>

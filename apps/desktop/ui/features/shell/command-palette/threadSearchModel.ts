@@ -5,8 +5,6 @@
 import type { ThreadSearchHit } from "@pamu/contracts";
 import { escapeRegExp, partition, uniq } from "es-toolkit";
 
-export type ThreadSearchScope = "current" | "all";
-
 export interface HighlightSegment {
   start: number;
   text: string;
@@ -17,13 +15,6 @@ export interface GroupedThreadSearchHits {
   titleHits: ThreadSearchHit[];
   messageHits: ThreadSearchHit[];
   flatHits: ThreadSearchHit[];
-}
-
-// Defaults to the active workspace when one is selected, falling back to all workspaces otherwise.
-export function resolveDefaultSearchScope(
-  activeWorkspaceId: string | null,
-): ThreadSearchScope {
-  return activeWorkspaceId !== null ? "current" : "all";
 }
 
 // Builds stable React key strings for search hits across title and turn match kinds.

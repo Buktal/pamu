@@ -186,11 +186,12 @@ impl AcpFlavor for AntigravityFlavor {
     fn load_cached_catalog(&self, launch: &ResolvedProviderLaunch) -> Option<ProviderCatalog> {
         let (profile_dir, auth_method) = catalog_cache_target(launch);
         let mut catalog = load_model_catalog_cache(&profile_dir, auth_method)?;
-        let custom_models: Vec<String> = match &launch.spec.provider_config {
-            Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
-            _ => Vec::new(),
-        };
-        pamu_adapter_support::models::merge_custom_models(&mut catalog.models, &custom_models);
+        let custom_models = launch
+            .spec
+            .provider_config
+            .as_ref()
+            .map_or(&[][..], ProviderConfig::custom_models);
+        pamu_adapter_support::models::merge_custom_models(&mut catalog.models, custom_models);
         (!catalog.models.is_empty() || !catalog.slash_commands.is_empty()).then_some(catalog)
     }
 
@@ -217,13 +218,14 @@ impl AcpFlavor for AntigravityFlavor {
             None => observed,
         };
         if !reconciled.models.is_empty() {
-            let custom_models: Vec<String> = match &launch.spec.provider_config {
-                Some(ProviderConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
-                _ => Vec::new(),
-            };
+            let custom_models = launch
+                .spec
+                .provider_config
+                .as_ref()
+                .map_or(&[][..], ProviderConfig::custom_models);
             pamu_adapter_support::models::merge_custom_models(
                 &mut reconciled.models,
-                &custom_models,
+                custom_models,
             );
         }
         reconciled

@@ -22,14 +22,16 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
+import { Dialog } from "@/components/ui/dialog";
 import {
   handoffFromPushToPullRequest,
   submitPushAndRefreshPullRequest,
@@ -106,7 +108,10 @@ function GitPushDialogFooter({
       ? activeBranchPullRequest
       : null;
     return (
-      <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 flex-row items-center justify-end gap-2"
+      >
         <Button type="button" variant="outline" onClick={onClose}>
           {t("git.pushCloseAction")}
         </Button>
@@ -128,7 +133,10 @@ function GitPushDialogFooter({
 
   if (pushing) {
     return (
-      <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 flex-row items-center justify-end gap-2"
+      >
         <Button
           type="button"
           variant="destructive-outline"
@@ -136,7 +144,7 @@ function GitPushDialogFooter({
           disabled={cancellingPush}
           onClick={onCancelActivePush}
         >
-          {cancellingPush && <Spinner />}
+          {cancellingPush && <AppSpinner />}
           <span>
             {cancellingPush
               ? t("git.pushCancellingAction")
@@ -144,7 +152,7 @@ function GitPushDialogFooter({
           </span>
         </Button>
         <Button type="button" disabled data-testid="git-push-submit">
-          <Spinner />
+          <AppSpinner />
           <span>{t("git.pushingAction")}</span>
         </Button>
       </AppDialogFooter>
@@ -158,7 +166,10 @@ function GitPushDialogFooter({
       : t("git.pushConfirmAction");
 
   return (
-    <AppDialogFooter className="mx-0 mb-0 flex-row items-center justify-end gap-2 px-6 py-3.5">
+    <AppDialogFooter
+      flush={false}
+      className="shrink-0 flex-row items-center justify-end gap-2"
+    >
       <Button type="button" variant="outline" onClick={onClose}>
         {t("deleteThreadDialog.cancel")}
       </Button>
@@ -243,7 +254,7 @@ function GitPushOutcomeBanners({
     <>
       {previewLoading && !preview && (
         <div className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-sm text-muted-foreground">
-          <Spinner className="size-4" />
+          <AppSpinner className="size-4" />
           <span>{t("git.pushPreviewLoading")}</span>
         </div>
       )}
@@ -413,7 +424,7 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
 
   return (
     <>
-      <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
+      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
         <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
           <CloudUpload className="size-4 text-muted-foreground" />
           <span>{t("git.pushDialogTitle")}</span>
@@ -423,9 +434,9 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
             ? t("git.pushDialogDescriptionPublish")
             : t("git.pushDialogDescriptionTracked")}
         </AppDialogDescription>
-      </DialogHeader>
+      </AppDialogHeader>
 
-      <div className="flex flex-col gap-3.5 px-6 pb-5">
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 pb-5">
         <GitPushOutcomeBanners
           preview={props.preview}
           previewLoading={props.previewLoading}
@@ -453,7 +464,7 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
           <StatusAlert
             tone="info"
             data-testid="git-push-in-progress"
-            icon={<Spinner />}
+            icon={<AppSpinner />}
             title={t("git.pushInProgressTitle")}
             description={t("git.pushInProgressDescription")}
             className="rounded-xl py-2.5"
@@ -463,7 +474,7 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
         {props.pushFailure && !props.pushing && (
           <GitPushFailureSection failure={props.pushFailure} />
         )}
-      </div>
+      </AppDialogBody>
 
       <GitPushDialogFooter
         preview={props.preview}
@@ -521,7 +532,7 @@ export function GitPushDialog() {
       <AppDialogContent
         data-testid="git-push-dialog"
         showCloseButton={!pushing}
-        className="max-w-lg gap-0 overflow-hidden p-0"
+        className="flex max-h-[85dvh] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
         <GitPushDialogBody
           preview={preview}

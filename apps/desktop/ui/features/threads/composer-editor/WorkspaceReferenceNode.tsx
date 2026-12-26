@@ -27,10 +27,11 @@ import {
   type SerializedLexicalNode,
   type Spread,
 } from "lexical";
-import { AlertCircle, FileText, Folder, X } from "lucide-react";
+import { AlertCircle, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   buildInvalidReferenceIssueMap,
   buildWorkspaceReferenceMarkdown,
@@ -59,6 +60,8 @@ export interface ComposerEditorHandle {
   setText: (text: string) => void;
   loadDraft: (payload: ComposerLoadPayload) => ComposerLoadedSnapshot | null;
   insertMentionTrigger: () => void;
+  insertSkillTrigger: () => void;
+  insertSkillMention: (skillName: string) => void;
   insertSlashTrigger: () => void;
   insertText: (text: string) => void;
   insertWorkspaceReference: (reference: WorkspaceReference) => void;
@@ -130,7 +133,7 @@ function WorkspaceReferenceChip({
       data-workspace-ref-kind={kind}
       data-workspace-ref-invalid={invalidIssue ?? undefined}
       className={cn(
-        "mx-0.5 inline-flex max-w-full select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-sm leading-5 font-medium transition-colors",
+        "mx-0.5 inline-flex max-w-full select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-sm leading-snug font-medium transition-colors",
         isInvalid
           ? "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground"
           : "border-transparent bg-ref-file text-ref-file-foreground hover:bg-ref-file-hover",
@@ -138,10 +141,12 @@ function WorkspaceReferenceChip({
     >
       {isInvalid ? (
         <AlertCircle className="size-3.5 shrink-0 text-destructive-surface-foreground" />
-      ) : kind === "directory" ? (
-        <Folder className="size-3.5 shrink-0 text-ref-file-foreground" />
       ) : (
-        <FileText className="size-3.5 shrink-0 text-ref-file-foreground" />
+        <WorkspaceFileIcon
+          name={label}
+          kind={kind}
+          className="size-3.5 shrink-0"
+        />
       )}
       <span className="truncate">{label}</span>
       {isInvalid && reasonText && (
@@ -156,7 +161,7 @@ function WorkspaceReferenceChip({
           aria-label={t("composer.removeInvalidReference", { label })}
           onMouseDown={(event) => event.preventDefault()}
           onClick={handleRemove}
-          className="ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground transition-colors after:absolute after:-inset-1 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X className="size-3" />
         </Pressable>

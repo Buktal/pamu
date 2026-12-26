@@ -110,9 +110,9 @@ describe("reduced motion preferences and CSS safeguards", () => {
     expect(reducedBlock).toContain("[data-pamu-reveal]");
     expect(reducedBlock).toContain("[data-pamu-reveal-marker]::marker");
     expect(reducedBlock).toContain(".pamu-toast-root");
-    expect(reducedBlock).toContain(
-      '.pamu-effort-slider-root [data-slot="slider-thumb"]',
-    );
+    expect(reducedBlock).toContain(".pamu-effort-slider-thumb");
+    expect(reducedBlock).toContain(".pamu-effort-slider-fill");
+    expect(reducedBlock).toContain(".pamu-agent-face-eyes");
     expect(reducedBlock).toContain(".xterm .xterm-cursor-blink");
     expect(reducedBlock).toContain(
       ".xterm .xterm-scrollable-element > .visible",

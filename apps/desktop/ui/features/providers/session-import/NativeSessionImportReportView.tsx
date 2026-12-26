@@ -228,7 +228,7 @@ export function NativeSessionImportReportView({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
         {report.outcomes.map((outcome) => (
           <OutcomeDetailRow
             key={outcome.nativeSession}
@@ -242,7 +242,7 @@ export function NativeSessionImportReportView({
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="default"
           data-testid="import-report-back-to-list"
           onClick={onBackToList}
         >
@@ -253,7 +253,7 @@ export function NativeSessionImportReportView({
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="default"
           data-testid="import-report-close"
           onClick={onClose}
         >

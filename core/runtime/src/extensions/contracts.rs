@@ -144,12 +144,30 @@ pub struct SkillEntry {
     pub recognized_by: Vec<String>,
 }
 
+/// Origin scanner domain for a workspace extensions discovery diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionDiagnosticDomain {
+    Rule,
+    Skill,
+    Mcp,
+}
+
+/// Severity classification for a workspace extensions discovery diagnostic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ExtensionDiagnosticSeverity {
+    Warning,
+    Error,
+}
+
 /// Isolated discovery or parsing diagnostic attached to a workspace extensions snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionDiscoveryDiagnostic {
+    pub domain: ExtensionDiagnosticDomain,
     pub code: String,
-    pub severity: String,
+    pub severity: ExtensionDiagnosticSeverity,
     pub path: Option<String>,
     pub message: String,
 }

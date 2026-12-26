@@ -33,7 +33,10 @@ import {
   escapeRawHtmlRemarkPlugin,
   trimTrailingSingleNewline,
 } from "@/components/markdown/markdownSafety";
-import { normalizeSingleDollarMath } from "@/components/markdown/math/markdownMath";
+import {
+  ensureMarkdownMathPluginLoaded,
+  normalizeSingleDollarMath,
+} from "@/components/markdown/math/markdownMath";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 describe("markdownSafety", () => {
@@ -315,7 +318,8 @@ function renderMarkdown(content: string, streaming = false): string {
 }
 
 describe("MarkdownContent end-to-end rendering and security", () => {
-  test("renders CJK prose, GFM table, KaTeX math, and preserves currency/env vars as plain text", () => {
+  test("renders CJK prose, GFM table, KaTeX math, and preserves currency/env vars as plain text", async () => {
+    await ensureMarkdownMathPluginLoaded();
     const sample = [
       "## 标题 Heading",
       "",

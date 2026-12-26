@@ -11,7 +11,5 @@ export {
   createTerminalStore,
   getExecutionRootTerminalState,
   getVisibleTerminalPanes,
-  MAX_TERMINAL_DRAWER_SIZE,
-  useTerminalStore,
 } from "./terminalStore";
 export { readTerminalSearchDecorations } from "./terminalTheme";

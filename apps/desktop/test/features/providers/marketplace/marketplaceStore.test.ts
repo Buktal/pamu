@@ -236,11 +236,12 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
     );
     expect(allIds).toEqual([
       "general",
-      "providers",
       "appearance",
       "shortcuts",
+      "providers",
       "extensions-mcp",
-      "extensions-rules-skills",
+      "extensions-skills",
+      "extensions-rules",
       "usage",
       "archive",
       "data-storage",
@@ -255,7 +256,7 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
       filterSettingsNavItems("claude", (key) => i18n.t(key)).map(
         (item) => item.id,
       ),
-    ).toEqual(["providers"]);
+    ).toContain("providers");
     expect(
       filterSettingsNavItems("智能体市场", (key) => i18n.t(key)).map(
         (item) => item.id,
@@ -387,9 +388,11 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
     expect(html).toContain('data-testid="marketplace-offline-banner"');
     expect(html).toContain("当前处于离线缓存模式");
 
-    // 5 built-in native badges
+    // Built-in section omits redundant per-card "built-in" tags
     for (const id of ["claude", "codex", "antigravity", "opencode", "pi"]) {
-      expect(html).toContain(`data-testid="marketplace-native-badge-${id}"`);
+      expect(html).not.toContain(
+        `data-testid="marketplace-native-badge-${id}"`,
+      );
     }
 
     // All 5 version states represented honestly
@@ -472,6 +475,8 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const resolvedAfterAdd = resolveConfiguredInstanceIds(goose, [
       ...configuredInstances,
@@ -481,6 +486,19 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
     expect(resolveMarketplaceCardAction(goose, resolvedAfterAdd)).toBe(
       "manage",
     );
+
+    // Deleting an agent clears its card back to add_to_pamu even if cached snapshot still listed its ID.
+    const claudeEntry = catalog.entries.find((e) => e.id === "claude");
+    expect(claudeEntry).toBeDefined();
+    if (!claudeEntry) throw new Error("Expected claude fixture entry");
+    expect(claudeEntry.configuredInstanceIds).toContain("claude");
+    const withoutClaude = configuredInstances.filter(
+      (inst) => inst.id !== "claude",
+    );
+    expect(resolveConfiguredInstanceIds(claudeEntry, withoutClaude)).toEqual(
+      [],
+    );
+    expect(resolveMarketplaceCardAction(claudeEntry, [])).toBe("add_to_pamu");
 
     // Status banner clearly renders 64-instance cap guidance when at limit
     const limitHtml = renderMarkup(

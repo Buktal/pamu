@@ -27,8 +27,8 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import {
   formatSessionStatusLabel,
   getTerminalStatusTokens,
@@ -47,6 +47,7 @@ export interface TerminalTabBarProps {
   connectionState: TerminalConnectionState;
   focusedHasSelection?: boolean;
   splitOrientation?: TerminalSplitOrientation | null;
+  splitTabIds?: ReadonlySet<string>;
   onSelectTab: (terminalId: string) => void;
   onCloseTab: (terminalId: string) => void;
   onCreateTab: () => void;
@@ -125,11 +126,13 @@ function TerminalHeaderIconButton({
 function TerminalTabItem({
   tab,
   selected,
+  inSplitView,
   isReconnecting,
   onClose,
 }: {
   tab: TerminalSessionInfo;
   selected: boolean;
+  inSplitView: boolean;
   isReconnecting: boolean;
   onClose: () => void;
 }) {
@@ -145,7 +148,16 @@ function TerminalTabItem({
       closeAriaLabel={t("terminal.closeTab", { label: tab.label })}
       onClose={onClose}
       leading={
-        <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+        <span className="inline-flex shrink-0 items-center gap-1">
+          <span className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
+          {inSplitView && (
+            <Columns2
+              aria-hidden="true"
+              data-testid={`terminal-tab-split-indicator-${tab.terminalId}`}
+              className="size-3 shrink-0 text-subtle-foreground"
+            />
+          )}
+        </span>
       }
       className="max-w-44"
     >
@@ -192,6 +204,10 @@ function ActiveSessionControls({
     isReconnecting ||
     session.status === "starting" ||
     connectionState === "connecting";
+  const showStatusBadge =
+    isReconnecting ||
+    connectionState === "connecting" ||
+    session.status !== "running";
   const statusTone = resolveTerminalStatusBadgeTone(session, isReconnecting);
 
   return (
@@ -204,14 +220,16 @@ function ActiveSessionControls({
         {formatShellDisplayName(session.shell)}
       </span>
 
-      <StatusBadge
-        data-testid="terminal-status-label"
-        tone={statusTone}
-        className="shrink-0 gap-1"
-      >
-        {showSpinner && <Spinner className="size-3" />}
-        <span>{formatSessionStatusLabel(session, connectionState, t)}</span>
-      </StatusBadge>
+      {showStatusBadge && (
+        <StatusBadge
+          data-testid="terminal-status-label"
+          tone={statusTone}
+          className="shrink-0 gap-1"
+        >
+          {showSpinner && <AppSpinner className="size-3" />}
+          <span>{formatSessionStatusLabel(session, connectionState, t)}</span>
+        </StatusBadge>
+      )}
 
       {onSearch && (
         <TerminalHeaderIconButton
@@ -222,11 +240,10 @@ function ActiveSessionControls({
         />
       )}
 
-      {onQuoteSelection && (
+      {onQuoteSelection && focusedHasSelection && (
         <TerminalHeaderIconButton
           testId="terminal-quote-selection-button"
           label={t("terminal.quoteSelectionAction")}
-          disabled={!focusedHasSelection}
           onClick={onQuoteSelection}
           icon={<MessageSquareQuote className="size-3.5" />}
         />
@@ -264,38 +281,19 @@ function ActiveSessionControls({
       )}
 
       {isRunning ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                data-testid="terminal-stop-button"
-                onClick={onStop}
-                className="gap-1 text-muted-foreground hover:text-foreground"
-              />
-            }
-          >
-            <Square className="size-3" />
-            <span>{t("terminal.stop")}</span>
-          </TooltipTrigger>
-          <AppTooltipContent side="top">
-            <span className="text-sm">{t("terminal.stop")}</span>
-          </AppTooltipContent>
-        </Tooltip>
+        <TerminalHeaderIconButton
+          testId="terminal-stop-button"
+          label={t("terminal.stop")}
+          onClick={onStop}
+          icon={<Square className="size-3.5" />}
+        />
       ) : (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="terminal-restart-button"
+        <TerminalHeaderIconButton
+          testId="terminal-restart-button"
+          label={t("terminal.restart")}
           onClick={onRestart}
-          className="gap-1 text-muted-foreground hover:text-foreground"
-        >
-          <RotateCw className="size-3" />
-          <span>{t("terminal.restart")}</span>
-        </Button>
+          icon={<RotateCw className="size-3.5" />}
+        />
       )}
 
       <TerminalHeaderIconButton
@@ -317,6 +315,7 @@ export function TerminalTabBar({
   connectionState,
   focusedHasSelection = false,
   splitOrientation = null,
+  splitTabIds,
   onSelectTab,
   onCloseTab,
   onCreateTab,
@@ -347,6 +346,7 @@ export function TerminalTabBar({
               key={tab.terminalId}
               tab={tab}
               selected={activeSession?.terminalId === tab.terminalId}
+              inSplitView={Boolean(splitTabIds?.has(tab.terminalId))}
               isReconnecting={isReconnecting}
               onClose={() => onCloseTab(tab.terminalId)}
             />
@@ -361,7 +361,7 @@ export function TerminalTabBar({
             onClick={onCreateTab}
             icon={
               creating ? (
-                <Spinner className="size-3" />
+                <AppSpinner className="size-3" />
               ) : (
                 <Plus className="size-3.5" />
               )

@@ -65,7 +65,7 @@ See the Install, Provider Setup & Troubleshooting Guide via [Documentation](#doc
 
 ## Feedback & Community
 
-- **Bug reports**: Open the [Bug Report form](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml) (or click **Help & About → Report a bug** in the titlebar, or **Report issue** on any Turn Failure Card). Including the **Pamu Error ID** and attaching a redacted **Diagnostic Bundle** (`.zip`) enables rapid triage.
+- **Bug reports**: Open the [Bug Report form](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml) (or click **Help & About → Report issue** in the titlebar, or **Report issue** on any Turn Failure Card). Including the **Pamu Error ID** and attaching a redacted **Diagnostic Bundle** (`.zip`) enables rapid triage.
 - **Feature ideas**: Share suggestions and workflow requests in [GitHub Discussions (Ideas)](https://github.com/Buktal/pamu/discussions/categories/ideas).
 
 ## Development

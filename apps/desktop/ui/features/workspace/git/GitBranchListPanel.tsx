@@ -28,8 +28,8 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { Separator } from "@/components/ui/separator";
-import { Spinner } from "@/components/ui/spinner";
 import {
   countUniqueChangedFiles,
   filterAndSortLocalBranches,
@@ -39,6 +39,8 @@ import {
   gitWorkflowStore,
   useGitWorkflowStore,
 } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
+import { isImeComposing } from "@/lib/shortcuts";
 import { useWorkspaceGitStore } from "./workspaceGitStore";
 import { useWriteLeaseBusy } from "./writeLeaseStore";
 
@@ -56,7 +58,9 @@ export function GitBranchListPanel({
 }: GitBranchListPanelProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const imeGuardRef = useRef(createImeCompositionGuard());
 
   const status = useWorkspaceGitStore((state) => state.status);
   const writeLeaseBusy = useWriteLeaseBusy();
@@ -97,6 +101,12 @@ export function GitBranchListPanel({
     return filterAndSortLocalBranches(raw, query);
   }, [branchesResult?.branches, currentBranchName, headInfo.isDetached, query]);
 
+  const clampedActiveIndex =
+    filteredBranches.length === 0
+      ? -1
+      : Math.min(activeIndex, filteredBranches.length - 1);
+  const activeBranch =
+    clampedActiveIndex >= 0 ? filteredBranches[clampedActiveIndex] : null;
   const actionsDisabled = writeLeaseBusy || mutationPending;
 
   // Handles selecting a local branch to switch HEAD.
@@ -146,10 +156,47 @@ export function GitBranchListPanel({
             ref={searchInputRef}
             type="text"
             value={query}
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="git-branch-listbox"
+            aria-activedescendant={
+              activeBranch
+                ? `git-branch-option-${activeBranch.name}`
+                : undefined
+            }
             data-testid="git-branch-search-input"
             aria-label={t("git.branchSearchPlaceholder")}
             placeholder={t("git.branchSearchPlaceholder")}
-            onChange={(event) => setQuery(event.target.value)}
+            onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
+            onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={(event) => {
+              if (filteredBranches.length === 0) return;
+              if (isImeComposing(event.nativeEvent)) return;
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                setActiveIndex(
+                  (clampedActiveIndex + 1) % filteredBranches.length,
+                );
+              } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                setActiveIndex(
+                  clampedActiveIndex <= 0
+                    ? filteredBranches.length - 1
+                    : clampedActiveIndex - 1,
+                );
+              } else if (
+                event.key === "Enter" &&
+                activeBranch &&
+                !isSubmitEnterBlocked(event.nativeEvent, imeGuardRef.current)
+              ) {
+                event.preventDefault();
+                handleSelectBranch(activeBranch.name);
+              }
+            }}
           />
           {query.length > 0 && (
             <InputGroupAddon align="inline-end">
@@ -158,10 +205,14 @@ export function GitBranchListPanel({
                 variant="ghost"
                 size="icon-xs"
                 aria-label={t("git.branchClearSearch")}
-                onClick={() => setQuery("")}
-                className="size-5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                onClick={() => {
+                  setQuery("");
+                  setActiveIndex(0);
+                  searchInputRef.current?.focus();
+                }}
+                className="size-6 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               >
-                <X className="size-3" />
+                <X className="size-3.5" />
               </InputGroupButton>
             </InputGroupAddon>
           )}
@@ -178,15 +229,21 @@ export function GitBranchListPanel({
       )}
 
       {/* Branch list */}
-      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto p-1">
+      <div
+        id="git-branch-listbox"
+        role="listbox"
+        className="flex max-h-60 flex-col gap-0.5 overflow-y-auto p-1 [scrollbar-gutter:stable]"
+      >
         {loadingBranches && !branchesResult ? (
           <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
-            <Spinner className="size-3.5" />
+            <AppSpinner className="size-3.5" />
             <span>{t("git.loadingBranches")}</span>
           </div>
         ) : branchesError && !branchesResult ? (
           <div className="flex flex-col items-center gap-2 px-3 py-5 text-center">
-            <p className="m-0 text-sm text-destructive">{branchesError}</p>
+            <p className="m-0 text-sm text-destructive-surface-foreground">
+              {branchesError}
+            </p>
             <Button
               type="button"
               variant="outline"
@@ -206,19 +263,25 @@ export function GitBranchListPanel({
               : t("git.branchListEmpty")}
           </div>
         ) : (
-          filteredBranches.map((branch) => (
+          filteredBranches.map((branch, index) => (
             <Pressable
               key={branch.name}
+              id={`git-branch-option-${branch.name}`}
               type="button"
+              role="option"
+              aria-selected={branch.isCurrent}
               data-testid={`git-branch-item-${branch.name}`}
               data-branch-current={branch.isCurrent ? "true" : undefined}
               disabled={actionsDisabled}
+              onMouseEnter={() => setActiveIndex(index)}
               onClick={() => handleSelectBranch(branch.name)}
               className={cn(
                 "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
                 branch.isCurrent
                   ? "bg-selected font-medium text-foreground"
-                  : "text-foreground hover:bg-surface-hover",
+                  : index === clampedActiveIndex
+                    ? "bg-surface-hover text-foreground"
+                    : "text-foreground hover:bg-surface-hover",
               )}
             >
               <div className="flex min-w-0 flex-1 items-start gap-2">

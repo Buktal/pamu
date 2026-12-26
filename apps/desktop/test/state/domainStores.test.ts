@@ -17,10 +17,6 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { getDesktopSettings } from "@/agent/shell";
-import {
-  MAX_DISMISSED_EXTENSION_DIGESTS,
-  useExtensionUnreadStore,
-} from "@/features/extensions/mcp/extensionUnreadStore";
 import { clearThreadUiState } from "@/features/threads";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
 import {
@@ -779,35 +775,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     }
   });
 
-  test("enforces 64-entry LRU caps on extension dismissedDigestByScope and dismissedFailureTurnIds", () => {
-    useExtensionUnreadStore.setState(
-      useExtensionUnreadStore.getInitialState(),
-      true,
-    );
-    try {
-      expect(MAX_DISMISSED_EXTENSION_DIGESTS).toBe(64);
-      for (let i = 0; i < MAX_DISMISSED_EXTENSION_DIGESTS + 6; i += 1) {
-        useExtensionUnreadStore
-          .getState()
-          .dismissUntrustedDigest(`scope-${i}`, `digest-${i}`);
-      }
-      const digests = useExtensionUnreadStore.getState().dismissedDigestByScope;
-      expect(Object.keys(digests)).toHaveLength(
-        MAX_DISMISSED_EXTENSION_DIGESTS,
-      );
-      expect(digests["scope-0"]).toBeUndefined();
-      expect(digests["scope-5"]).toBeUndefined();
-      expect(digests["scope-6"]).toBe("digest-6");
-      expect(digests[`scope-${MAX_DISMISSED_EXTENSION_DIGESTS + 5}`]).toBe(
-        `digest-${MAX_DISMISSED_EXTENSION_DIGESTS + 5}`,
-      );
-    } finally {
-      useExtensionUnreadStore.setState(
-        useExtensionUnreadStore.getInitialState(),
-        true,
-      );
-    }
-
+  test("enforces 64-entry LRU cap on dismissedFailureTurnIds", () => {
     expect(MAX_DISMISSED_FAILURE_TURNS).toBe(64);
     let dismissed: string[] = [];
     for (let i = 0; i < MAX_DISMISSED_FAILURE_TURNS + 6; i += 1) {

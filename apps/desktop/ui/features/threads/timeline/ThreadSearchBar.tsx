@@ -8,9 +8,10 @@ import { ChevronDown, ChevronUp, History, Search, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { Spinner } from "@/components/ui/spinner";
+import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 
 interface ThreadSearchBarProps {
@@ -25,6 +26,7 @@ interface ThreadSearchBarProps {
   loadingOlder?: boolean;
   onLoadOlderHistory?: () => void;
   onQueryChange: (nextQuery: string) => void;
+  onCompositionChange?: (composing: boolean) => void;
   onNext: () => void;
   onPrev: () => void;
   onClose: () => void;
@@ -63,12 +65,14 @@ export function ThreadSearchBar({
   loadingOlder = false,
   onLoadOlderHistory,
   onQueryChange,
+  onCompositionChange,
   onNext,
   onPrev,
   onClose,
 }: ThreadSearchBarProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const imeGuardRef = useRef(createImeCompositionGuard());
   const hasQuery = query.trim().length > 0;
   const hasMatches = matchCount > 0;
   const showScopeNotice = shouldShowSearchScopeNotice({
@@ -91,12 +95,14 @@ export function ThreadSearchBar({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (isImeComposing(event.nativeEvent)) return;
     if (event.key === "Escape") {
+      if (imeGuardRef.current.isComposingOrRecentlyEnded()) return;
       event.preventDefault();
       event.stopPropagation();
       onClose();
       return;
     }
     if (event.key === "Enter") {
+      if (isSubmitEnterBlocked(event.nativeEvent, imeGuardRef.current)) return;
       event.preventDefault();
       if (!hasMatches) return;
       if (event.shiftKey) {
@@ -118,6 +124,15 @@ export function ThreadSearchBar({
           ref={inputRef}
           type="text"
           value={query}
+          onCompositionStart={() => {
+            imeGuardRef.current.onCompositionStart();
+            onCompositionChange?.(true);
+          }}
+          onCompositionEnd={(event) => {
+            imeGuardRef.current.onCompositionEnd();
+            onQueryChange(event.currentTarget.value);
+            onCompositionChange?.(false);
+          }}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={t("thread.searchPlaceholder")}
@@ -129,7 +144,9 @@ export function ThreadSearchBar({
           aria-live="polite"
           className={cn(
             "min-w-14 shrink-0 text-right font-mono text-xs tabular-nums",
-            hasQuery && !hasMatches ? "text-warning" : "text-muted-foreground",
+            hasQuery && !hasMatches
+              ? "text-warning-surface-foreground"
+              : "text-muted-foreground",
           )}
         >
           {hasQuery
@@ -144,7 +161,7 @@ export function ThreadSearchBar({
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           disabled={!hasMatches}
           aria-label={t("thread.searchPrev")}
           onClick={onPrev}
@@ -155,7 +172,7 @@ export function ThreadSearchBar({
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           disabled={!hasMatches}
           aria-label={t("thread.searchNext")}
           onClick={onNext}
@@ -166,7 +183,7 @@ export function ThreadSearchBar({
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           aria-label={t("thread.searchClose")}
           onClick={onClose}
           className="text-muted-foreground"
@@ -199,7 +216,7 @@ export function ThreadSearchBar({
               onClick={onLoadOlderHistory}
               className="shrink-0 gap-1 px-1.5 text-foreground"
             >
-              {loadingOlder && <Spinner />}
+              {loadingOlder && <AppSpinner />}
               <span>{t("thread.searchLoadOlderAction")}</span>
             </Button>
           )}

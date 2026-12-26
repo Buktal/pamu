@@ -486,7 +486,7 @@ impl AgentRuntime {
             .await
     }
 
-    /// Loads the full retained payload (up to 64 KiB / 32 KiB) of one reasoning or tool item on demand.
+    /// Loads the full retained payload (up to 64 KiB terminal tail / 2 MiB structured head) of one reasoning or tool item on demand.
     pub async fn get_turn_item_detail(
         &self,
         thread_id: Uuid,

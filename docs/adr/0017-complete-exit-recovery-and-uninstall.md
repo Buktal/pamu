@@ -13,7 +13,7 @@
 ### SQLite 一致性快照与冷替换
 
 - 统一 `rusqlite::backup::Backup`（仅含 `agent.sqlite3`，不混 `settings.json`/`secrets.enc`），写 `.pamu-backup-*.tmp` 经 `PRAGMA integrity_check` 后原子发布。导出目标须在数据目录之外（按 `realpath` 拦应用目录、运行中主库、symlink 与大小写别名）；句柄释放后拒导；导出/恢复/重置单飞互斥（`DataActionInProgress`）。`backups/` 上限 `5` 份且 `<= 1 GiB`（永不淘汰最新与当前恢复源，超预算报 `SnapshotRetentionExceeded` 并撤回新建安全点）；启动清 `> 24 h` `.tmp`。恢复前校验体积（含 WAL `<= 2 GiB`）、魔数、`integrity_check`、15 必需表与 `user_version = CURRENT`。
-- 设置页仅保留「导出快照 / 从快照恢复 / 重置凭据库 / 重置本地数据」（均二次确认；恢复与重置本地数据保留设置与凭据；重置凭据库仅删 `secrets.enc` 并清悬空 `sec_*`）。运行中恢复/重置严格走 `退出屏障 → 句柄释放 → 冷替换 → app.restart() / app.exit(0)`。
+- 设置页「数据与备份」提供「导出数据快照 / 从快照恢复 / 导入外部对话 / 清除用量统计 / 清除已保存凭据 / 重置本地数据」（破坏性操作按影响范围递增排序并均需二次确认；恢复与重置本地数据保留设置与凭据；清除已保存凭据仅删 `secrets.enc` 并清悬空 `sec_*`），并附带 O(1) 只读 `agent.sqlite3`（含 `-wal`/`-shm`）体积与 `<data_dir>` 路径摘要及「复制路径」「打开目录」入口。运行中恢复/重置严格走 `退出屏障 → 句柄释放 → 冷替换 → app.restart() / app.exit(0)`。
 
 ### 启动故障处置与卸载边界
 
@@ -21,7 +21,7 @@
 - `DatabaseLocked`：仅给「打开数据目录」「退出」（严禁改名隔离被占用健康库）。
 - `CorruptDatabase`：提供「打开目录」「主库 + `-wal`/`-shm` 改名为损坏隔离件并空库重启（失败反序回退，零删原件）」「退出」。
 - 正常启动若 `RunMarker` 指示非正常退出，随 `shell_startup_recovery` 返 `uncleanExit` 供前端展双语恢复提示与诊断包入口。
-- Windows `hooks.nsi` 挂 `$DeleteAppDataCheckboxState`（默认不勾选）+ `$UpdateMode <> 1`，仅清 `%APPDATA%`/`%LOCALAPPDATA%` 下 `win.buktal.pamu` 自有文件（跳过 `worktrees\`），安装前检安装目录与数据目录不重叠。删目录禁跟随 symlink/junction；永不触碰用户仓库或外部 CLI 目录。
+- Tauri `app.appDirectoriesOverride` 将 Windows 用户数据、日志、缓存与 WebView2 配置统一映射至 `%APPDATA%\pamu`（避免与默认 NSIS 安装目录 `%LOCALAPPDATA%\Pamu` 在大小写不敏感 NTFS 上冲突，同时保留反向域名 `win.buktal.pamu` 作为 Bundle 与 OS 凭据库标识）。Windows `hooks.nsi` 挂 `$DeleteAppDataCheckboxState`（默认不勾选）+ `$UpdateMode <> 1`，仅清 `%APPDATA%\pamu` 下自有文件（含 `EBWebView\`，跳过 `worktrees\`），安装前检安装目录与 `%APPDATA%\pamu` 不重叠。删目录禁跟随 symlink/junction；永不触碰用户仓库或外部 CLI 目录。
 
 ## Rejected & Trade-offs
 

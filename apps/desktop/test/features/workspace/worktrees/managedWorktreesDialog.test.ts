@@ -238,7 +238,9 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
         onPrune: () => {},
       }),
     );
-    expect(lockedRowHtml).toContain('data-testid="managed-worktree-remove"');
+    expect(lockedRowHtml).toContain(
+      'data-testid="managed-worktree-more-actions"',
+    );
 
     const unlockedRowHtml = await renderInLocale(
       "en-US",
@@ -261,7 +263,9 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     expect(unlockedRowHtml).not.toContain(
       'data-testid="managed-worktree-remove"',
     );
-    expect(unlockedRowHtml).toContain('data-testid="managed-worktree-prune"');
+    expect(unlockedRowHtml).toContain(
+      'data-testid="managed-worktree-more-actions"',
+    );
 
     // Removing a worktree notifies execution-root removal and succeeds for missing+locked entries.
     installTestTransports({
@@ -520,7 +524,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     await i18n.changeLanguage("en-US");
     expect(await store.getState().confirmRemove()).toBe(false);
     expect(store.getState().confirmTarget?.errorMessage).toContain(
-      "not a Pamu-managed worktree",
+      "not a Pamu worktree copy",
     );
     expect(store.getState().rowErrors[cleanLooking.path]?.blockers).toEqual([]);
   });
@@ -699,8 +703,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
     expect(zhHtml).toContain("abcdef9");
     expect(zhHtml).toContain('data-testid="managed-worktree-open-thread"');
     expect(zhHtml).toContain('data-testid="managed-worktree-new-thread"');
-    expect(zhHtml).toContain('data-testid="managed-worktree-prune"');
-    expect(zhHtml).toContain('data-testid="managed-worktree-remove"');
+    expect(zhHtml).toContain('data-testid="managed-worktree-more-actions"');
     expect(zhHtml).toContain('data-testid="managed-worktree-no-threads"');
 
     // Empty state & load-error retry state in en-US.
@@ -874,7 +877,6 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
       onRenameThread: async () => true,
       onTogglePinThread: async () => {},
       onArchiveThread: async () => {},
-      onExportThread: async () => {},
       onRequestDeleteThread: () => {},
     };
 

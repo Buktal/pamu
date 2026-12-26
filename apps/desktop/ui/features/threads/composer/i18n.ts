@@ -9,25 +9,25 @@ export const composerLocale = defineLocaleBundle({
     permission: {
       selectorLabel: "选择权限模式",
       modeReadOnlyTitle: "只读",
-      modeReadOnlyDescription: "仅可读取与检索代码，禁止修改文件或执行命令",
+      modeReadOnlyDescription: "仅读取与检索代码，不修改文件或运行命令",
       modeAskTitle: "变更前确认",
-      modeAskDescription: "编辑文件与运行命令前均由你逐项审批",
+      modeAskDescription: "修改文件与运行命令前先询问确认",
       modeAutoEditTitle: "自动编辑",
-      modeAutoEditDescription: "自动应用工作区内文件修改，执行命令仍需确认",
+      modeAutoEditDescription: "自动修改工作区文件，运行命令前先确认",
       modeFullAccessTitle: "完全访问",
-      modeFullAccessDescription: "无需逐项确认，允许自动修改文件与执行命令",
-      fullAccessDialogTitle: "启用「完全访问」权限模式？",
+      modeFullAccessDescription: "自动修改文件与运行命令，减少确认",
+      fullAccessDialogTitle: "启用完全访问？",
       fullAccessDialogDescription:
-        "该模式允许当前对话的智能体直接修改文件与执行本地命令，无需逐项确认，仅建议在受版本控制且可信的本地工作区中使用。",
-      fullAccessRiskWrites:
-        "直接创建、编辑或删除本地文件，且不会在执行前弹窗确认。",
-      fullAccessRiskCommands:
-        "直接运行终端命令或脚本，可能产生不可逆的本地副作用。",
-      fullAccessRiskScope:
-        "仅对当前对话生效；同一目录内的并发修改仍会自动排队保护。",
-      fullAccessAckCheckbox: "我已了解风险，允许当前对话自动修改文件并执行命令",
+        "启用后，当前对话可直接执行以下操作，无需逐项确认：",
+      fullAccessFilesTitle: "文件读写",
+      fullAccessRiskWrites: "创建、修改或删除工作区内的本地文件",
+      fullAccessCommandsTitle: "终端命令",
+      fullAccessRiskCommands: "直接运行本地命令与脚本",
+      fullAccessScopeTitle: "作用范围",
+      fullAccessRiskScope: "仅对当前对话生效，同目录并发写入仍自动排队",
+      fullAccessAckCheckbox: "我已了解风险，允许当前对话自动执行上述操作",
       fullAccessCancel: "取消",
-      fullAccessConfirm: "确认启用完全访问",
+      fullAccessConfirm: "确认启用",
       updateFailed: "更新当前对话权限模式失败，请重试。",
     },
     writeLease: {
@@ -45,18 +45,18 @@ export const composerLocale = defineLocaleBundle({
     attachments: {
       addAction: "添加附件",
       dropOverlayTitle: "松开以添加附件",
-      dropOverlayHint: "单次最多 8 个文件，合计不超过 50 MiB",
+      dropOverlayHint: "单次最多 8 个文件，合计不超过 50 MB",
       stagingStatus: "正在添加…",
       stageFailedShort: "接入失败",
       removeAction: "移除 {{name}}",
       retryAction: "重试接入 {{name}}",
       countLimitExceeded: "单次提交最多可附带 8 个附件，请先移除多余文件。",
       sizeLimitExceeded:
-        "单次提交附件合计体积超过 50 MiB 上限，请移除部分附件后再发送。",
+        "单次提交附件合计体积超过 50 MB 上限，请移除部分附件后再发送。",
       pickFailed: "无法打开系统文件选择对话框，请重试。",
       pasteReadFailed: "无法读取剪贴板中的文件或图片，请重试。",
       warningInlineLimitLower:
-        "{{provider}} 原生内联上限为 {{limit}}（低于 50 MiB）；超出内联上限的附件将自动降级为本地路径传递。",
+        "{{provider}} 原生内联上限为 {{limit}}（低于 50 MB）；超出内联上限的附件将自动降级为本地路径传递。",
       warningOversizedInlineFallback:
         "当前附件超出 {{provider}} 原生内联上限（{{limit}}），超出部分将自动降级为本地路径传递。",
       warningPdfPathFallback:
@@ -130,10 +130,14 @@ export const composerLocale = defineLocaleBundle({
         "当前对话上下文已占用 {{percent}}%（{{used}} / {{max}}），建议压缩上下文以保持响应稳定。",
       contextCompactReminderAction: "一键压缩上下文",
       plusMenuLabel: "添加附件或插入快捷引用",
+      plusSectionAdd: "添加",
+      plusSectionSkills: "技能",
       plusAddAttachments: "添加附件",
-      plusInsertMention: "插入 @ 工作区引用",
-      plusInsertSlash: "插入 / 斜杠命令",
+      plusInsertMention: "工作区文件",
+      plusInsertSlash: "斜杠命令",
+      plusInsertSkill: "插入技能",
       plusHintMention: "工作区引用",
+      plusHintSkill: "技能",
       plusHintSlash: "斜杠命令",
     },
   },
@@ -142,28 +146,28 @@ export const composerLocale = defineLocaleBundle({
       selectorLabel: "Select permission mode",
       modeReadOnlyTitle: "Read-only",
       modeReadOnlyDescription:
-        "Read and search only; blocks file writes and commands",
+        "Read and search only; blocks edits and commands",
       modeAskTitle: "Ask before edits",
-      modeAskDescription: "Prompt before editing files or running commands",
+      modeAskDescription: "Ask before editing files or running commands",
       modeAutoEditTitle: "Auto-edit",
-      modeAutoEditDescription:
-        "Auto-approve workspace edits; still prompt for commands",
+      modeAutoEditDescription: "Auto-approve file edits; ask before commands",
       modeFullAccessTitle: "Full access",
-      modeFullAccessDescription:
-        "Auto-approve file writes and command execution",
-      fullAccessDialogTitle: "Enable Full access mode?",
+      modeFullAccessDescription: "Auto-approve file edits and commands",
+      fullAccessDialogTitle: "Enable Full access?",
       fullAccessDialogDescription:
-        "This lets the agent modify files and run local commands in this chat without asking first. Use only in trusted, version-controlled workspaces.",
+        "In this chat, the agent can perform these actions without asking first:",
+      fullAccessFilesTitle: "File edits",
       fullAccessRiskWrites:
-        "Creates, edits, or deletes local files without asking for approval.",
-      fullAccessRiskCommands:
-        "Executes terminal commands and scripts that may have irreversible local effects.",
+        "Create, modify, or delete local files in the workspace",
+      fullAccessCommandsTitle: "Terminal commands",
+      fullAccessRiskCommands: "Run local commands and scripts directly",
+      fullAccessScopeTitle: "Chat scope",
       fullAccessRiskScope:
-        "Applies only to this chat; concurrent edits in the same folder are automatically queued.",
+        "Applies only to this chat; concurrent folder writes still queue",
       fullAccessAckCheckbox:
-        "I understand the risks and allow automatic file edits and command execution in this chat",
+        "I understand the risks and allow automatic execution in this chat",
       fullAccessCancel: "Cancel",
-      fullAccessConfirm: "Enable Full access",
+      fullAccessConfirm: "Enable",
       updateFailed: "Could not update chat permission mode. Please try again.",
     },
     writeLease: {
@@ -181,7 +185,7 @@ export const composerLocale = defineLocaleBundle({
     attachments: {
       addAction: "Add attachments",
       dropOverlayTitle: "Drop files to attach",
-      dropOverlayHint: "Up to 8 files and 50 MiB total per message",
+      dropOverlayHint: "Up to 8 files and 50 MB total per message",
       stagingStatus: "Adding…",
       stageFailedShort: "Failed",
       removeAction: "Remove {{name}}",
@@ -189,12 +193,12 @@ export const composerLocale = defineLocaleBundle({
       countLimitExceeded:
         "You can attach up to 8 files per message. Remove extra items before sending.",
       sizeLimitExceeded:
-        "Total attachment size exceeds the 50 MiB per-message limit. Remove items before sending.",
+        "Total attachment size exceeds the 50 MB per-message limit. Remove items before sending.",
       pickFailed: "Could not open the native file picker. Please try again.",
       pasteReadFailed:
         "Could not read the pasted file or image from the clipboard.",
       warningInlineLimitLower:
-        "{{provider}} supports native inline uploads up to {{limit}} (below 50 MiB); larger items fall back to local file paths.",
+        "{{provider}} supports native inline uploads up to {{limit}} (below 50 MB); larger items fall back to local file paths.",
       warningOversizedInlineFallback:
         "Attachments exceed {{provider}}'s native inline cap ({{limit}}); over-cap items will be passed as local file paths.",
       warningPdfPathFallback:
@@ -276,10 +280,14 @@ export const composerLocale = defineLocaleBundle({
         "Context usage has reached {{percent}}% ({{used}} / {{max}}). Consider compacting to keep responses steady.",
       contextCompactReminderAction: "Compact now",
       plusMenuLabel: "Add attachments or insert trigger",
+      plusSectionAdd: "Add",
+      plusSectionSkills: "Skills",
       plusAddAttachments: "Add attachments",
-      plusInsertMention: "Insert @ workspace reference",
-      plusInsertSlash: "Insert / slash command",
+      plusInsertMention: "Workspace file",
+      plusInsertSlash: "Slash command",
+      plusInsertSkill: "Insert skill",
       plusHintMention: "Context",
+      plusHintSkill: "Skills",
       plusHintSlash: "Commands",
     },
   },

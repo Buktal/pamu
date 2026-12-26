@@ -126,6 +126,8 @@ function makeAcpInstanceState(params?: {
     lastPermissionMode: null,
     lastModelId: null,
     lastReasoningEffort: null,
+    hiddenModels: [],
+    favoriteModels: [],
   };
 
   return {
@@ -387,6 +389,9 @@ describe("AcpAuthMethodsPanel — decoupled CLI vs auth status and 3-way auth fl
       /type="password"[^>]*data-testid="acp-auth-env-input-api-key"/,
     );
     expect(html).toContain(
+      'data-testid="acp-auth-terminal-open-terminal-login"',
+    );
+    expect(html).not.toContain(
       'data-testid="acp-auth-terminal-refresh-terminal-login"',
     );
   });

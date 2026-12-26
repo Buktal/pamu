@@ -29,6 +29,8 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
+import { isModEnterSubmit } from "@/lib/shortcuts";
+import { useSettingsStore } from "@/state";
 import {
   resolveChecksStateMeta,
   resolvePullRequestStateMeta,
@@ -450,11 +452,25 @@ interface GitPullRequestCreateFormProps {
   onBodyChange: (value: string) => void;
   onDraftChange: (draft: boolean) => void;
   onRecheck: () => void;
+  onSubmitShortcut?: () => void;
 }
 
 // Renders the interactive PR creation form with base branch, title, body, Draft toggle, and error alert.
 export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
   const { t } = useTranslation();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
+
+  const handleKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => {
+    if (
+      props.onSubmitShortcut &&
+      isModEnterSubmit(event.nativeEvent, platform)
+    ) {
+      event.preventDefault();
+      props.onSubmitShortcut();
+    }
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -478,6 +494,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           value={props.title}
           disabled={props.disabled}
           placeholder={t("pullRequests.titlePlaceholder")}
+          onKeyDown={handleKeyDown}
           onChange={(event) => props.onTitleChange(event.target.value)}
           className="rounded-lg border-input-border bg-input text-sm text-foreground"
         />
@@ -493,6 +510,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           value={props.body}
           disabled={props.disabled}
           placeholder={t("pullRequests.bodyPlaceholder")}
+          onKeyDown={handleKeyDown}
           onChange={(event) => props.onBodyChange(event.target.value)}
           className="field-sizing-fixed min-h-24 max-h-44 rounded-lg border-input-border bg-input text-sm text-foreground"
         />

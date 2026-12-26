@@ -7,17 +7,10 @@ import type {
   DeleteThreadOptions,
   ForkThreadTarget,
   Thread,
-  ThreadExportFormat,
   Workspace,
 } from "@pamu/contracts";
-import {
-  Download,
-  FolderOpen,
-  FolderPlus,
-  PlusCircle,
-  Search,
-} from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { MessageCirclePlus, Search } from "lucide-react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewThreadDelete } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
@@ -25,6 +18,7 @@ import { Button } from "@/components/Button";
 import { ScrollFadeViewport } from "@/components/motion";
 import {
   AppTooltipContent,
+  ShortcutTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
@@ -32,198 +26,134 @@ import {
   ShellSidebarFooter,
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
-import { ThreadDeleteDialog } from "@/components/thread-dialogs";
-import { useProviderInstances } from "@/features/providers";
-import { openNativeSessionImportDialog } from "@/features/providers/session-import";
+import { useProviderInstances } from "@/features/providers/status";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
-  useThreadExport,
-} from "@/features/threads";
+} from "@/features/threads/fork";
+import {
+  useArchivedThreadsQuery,
+  useThreadsQuery,
+  useWorkspacesQuery,
+} from "@/features/workspace/useWorkspaces";
 import {
   archiveWorkspaceThread,
-  collectArchivedWorkspaceIds,
   createWorkspaceThread,
   deleteWorkspaceThread,
-  groupThreadsByWorkspace,
-  openWorkspaceWithPicker,
   relocateWorkspaceWithPicker,
   removeEmptyWorkspace,
   renameWorkspaceThread,
   toggleThreadPinned,
-  useArchivedThreadsQuery,
-  useThreadsQuery,
-  useWorkspacesQuery,
-} from "@/features/workspace";
-import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
-import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
+} from "@/features/workspace/workspaceCommands";
+import {
+  collectArchivedWorkspaceIds,
+  groupThreadsByWorkspace,
+} from "@/features/workspace/workspaceUtils";
+import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
+import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
   useDialogStore,
   useLayoutStore,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { WorkspaceDefaultsDialog } from "./WorkspaceDefaultsDialog";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 import { resolveWorkspaceQuickThreadOptions } from "./workspaceDefaultsModel";
 
-// Renders the primary New Thread and Native Session Import action row at the top of the sidebar.
+const ThreadDeleteDialog = lazy(() =>
+  import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
+    default: m.ThreadDeleteDialog,
+  })),
+);
+const WorkspaceDefaultsDialog = lazy(() =>
+  import("./WorkspaceDefaultsDialog").then((m) => ({
+    default: m.WorkspaceDefaultsDialog,
+  })),
+);
+
+// Renders the primary New Thread action row at the top of the sidebar.
 function SidebarPrimaryActions({
   newThreadShortcut,
   onStartNewThread,
-  onImportNativeSessions,
 }: {
   newThreadShortcut: string;
   onStartNewThread: () => void;
-  onImportNativeSessions: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-1 px-2 py-3">
-      <div className="flex items-center gap-1">
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={onStartNewThread}
-          className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            <PlusCircle className="size-4 shrink-0 text-sidebar-foreground" />
-            <span className="truncate">{t("sidebar.newThread")}</span>
-          </span>
-          <span className="font-sans text-xs font-normal text-subtle-foreground">
-            {newThreadShortcut}
-          </span>
-        </Button>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-testid="sidebar-import-native-sessions"
-                aria-label={t("sessionImport.entryActionShort")}
-                onClick={onImportNativeSessions}
-                className="shrink-0 rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              />
-            }
-          >
-            <Download className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("sessionImport.entryAction")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-      </div>
+    <div className="flex flex-col gap-1 px-2.5 py-3">
+      <Button
+        type="button"
+        variant="ghost"
+        onClick={onStartNewThread}
+        className="h-8 w-full min-w-0 justify-between rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <MessageCirclePlus className="size-4 shrink-0 text-sidebar-foreground" />
+          <span className="truncate">{t("sidebar.newThread")}</span>
+        </span>
+        <span className="font-sans text-xs font-normal text-placeholder-foreground">
+          {newThreadShortcut}
+        </span>
+      </Button>
     </div>
   );
 }
 
-// Renders the workspace section heading with folder picker and command palette search triggers.
+// Renders the workspace section heading with the command palette search trigger and shortcut keycap tooltip.
 function SidebarThreadListHeader({
-  hostActionsAvailable,
   searchDialogOpen,
   searchShortcut,
-  onOpenWorkspace,
+  isMac,
   onOpenSearch,
 }: {
-  hostActionsAvailable: boolean;
   searchDialogOpen: boolean;
   searchShortcut: string;
-  onOpenWorkspace: () => void;
+  isMac: boolean;
   onOpenSearch: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-2">
+    <div className="flex min-w-0 shrink-0 items-center gap-1 px-2.5 pb-1.5">
       <span className="min-w-0 flex-1 truncate px-2.5 text-sm font-medium text-muted-foreground">
         {t("sidebar.projectsGroup")}
       </span>
-      <div className="flex items-center gap-0.5">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                disabled={!hostActionsAvailable}
-                aria-label={t("sidebar.openWorkspace")}
-                onClick={onOpenWorkspace}
-                className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-              />
-            }
-          >
-            <FolderPlus className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("sidebar.openWorkspace")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                data-testid="sidebar-search-trigger"
-                aria-label={t("sidebar.searchToggle")}
-                aria-expanded={searchDialogOpen}
-                onClick={onOpenSearch}
-                className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
-              />
-            }
-          >
-            <Search className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">
-              {t("sidebar.searchToggle")} ({searchShortcut})
-            </span>
-          </AppTooltipContent>
-        </Tooltip>
-      </div>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="sidebar-search-trigger"
+              aria-label={t("sidebar.searchToggle")}
+              aria-expanded={searchDialogOpen}
+              onClick={onOpenSearch}
+              className="shrink-0 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+            />
+          }
+        >
+          <Search className="size-3.5" />
+        </TooltipTrigger>
+        <AppTooltipContent side="top">
+          <ShortcutTooltipContent
+            label={t("sidebar.searchToggle")}
+            shortcut={searchShortcut}
+            isMac={isMac}
+          />
+        </AppTooltipContent>
+      </Tooltip>
     </div>
   );
 }
 
-// Renders the empty workspace onboarding state inside the sidebar scroll viewport.
-function SidebarEmptyWorkspaces({
-  hostActionsAvailable,
-  onOpenWorkspace,
-}: {
-  hostActionsAvailable: boolean;
-  onOpenWorkspace: () => void;
-}) {
+// Renders the quiet single-line empty workspace notice inside the sidebar scroll viewport.
+function SidebarEmptyWorkspaces() {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-2 px-4 py-2">
-      <div className="flex items-center gap-2 text-base text-muted-foreground">
-        <FolderOpen className="size-4 text-subtle-foreground" />
-        <span>{t("sidebar.emptyTitle")}</span>
-      </div>
-      <p className="pl-6 text-sm text-subtle-foreground">
-        {t("sidebar.emptyDescription")}
-      </p>
-      {hostActionsAvailable && (
-        <div className="pl-6 pt-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={onOpenWorkspace}
-            className="gap-1.5 bg-surface"
-          >
-            <FolderPlus />
-            <span>{t("sidebar.openWorkspace")}</span>
-          </Button>
-        </div>
-      )}
+    <div className="px-5 py-2 text-sm text-placeholder-foreground">
+      {t("sidebar.emptyTitle")}
     </div>
   );
 }
@@ -240,7 +170,6 @@ function SidebarWorkspaceList({
   locale,
   hostActionsAvailable,
   onToggleCollapse,
-  onSelectWorkspace,
   onSelectThread,
   onQuickNewThread,
   onEditDefaults,
@@ -248,7 +177,6 @@ function SidebarWorkspaceList({
   onForkThread,
   onTogglePinThread,
   onArchiveThread,
-  onExportThread,
   onRequestDeleteThread,
 }: {
   groups: ReadonlyArray<{ workspace: Workspace; threads: Thread[] }>;
@@ -261,7 +189,6 @@ function SidebarWorkspaceList({
   locale: string;
   hostActionsAvailable: boolean;
   onToggleCollapse: (workspaceId: string) => void;
-  onSelectWorkspace: (workspaceId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string) => void;
   onQuickNewThread: (workspace: Workspace) => void;
   onEditDefaults: (workspace: Workspace) => void;
@@ -269,7 +196,6 @@ function SidebarWorkspaceList({
   onForkThread: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
-  onExportThread: (thread: Thread, format: ThreadExportFormat) => Promise<void>;
   onRequestDeleteThread: (thread: Thread) => void;
 }) {
   return (
@@ -288,16 +214,9 @@ function SidebarWorkspaceList({
           locale={locale}
           hostActionsAvailable={hostActionsAvailable}
           onToggleCollapse={() => onToggleCollapse(workspace.id)}
-          onSelectWorkspace={() => onSelectWorkspace(workspace.id)}
           onSelectThread={(thread) => onSelectThread(thread.id, workspace.id)}
           onQuickNewThread={() => onQuickNewThread(workspace)}
           onEditDefaults={() => onEditDefaults(workspace)}
-          onImportNativeSessions={() =>
-            openNativeSessionImportDialog({
-              workspaceId: workspace.id,
-              workspacePath: workspace.path,
-            })
-          }
           onManageWorktrees={() => openManagedWorktreesDialog(workspace.id)}
           onRelocate={() => void relocateWorkspaceWithPicker(workspace.id)}
           onRemoveEmpty={() => {
@@ -315,7 +234,6 @@ function SidebarWorkspaceList({
           forkingThreadId={forkingThreadId}
           onTogglePinThread={onTogglePinThread}
           onArchiveThread={onArchiveThread}
-          onExportThread={onExportThread}
           onRequestDeleteThread={onRequestDeleteThread}
         />
       ))}
@@ -324,7 +242,11 @@ function SidebarWorkspaceList({
 }
 
 // Left navigation rail shown in workspace mode across light and dark themes.
-export function Sidebar() {
+export function Sidebar({
+  showHeaderToggle = true,
+}: {
+  showHeaderToggle?: boolean;
+}) {
   const { t, i18n } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const activeWorkspaceId = useNavigationStore(
@@ -359,7 +281,6 @@ export function Sidebar() {
       ),
     [instances],
   );
-  const { runExport } = useThreadExport();
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
   const { archivedThreads } = useArchivedThreadsQuery();
@@ -374,19 +295,18 @@ export function Sidebar() {
     useState<Workspace | null>(null);
 
   const isMac = platform === "macos";
-  const joiner = isMac ? "" : "+";
-  const sidebarToggleShortcut = formatShortcutKeys(
+  const sidebarToggleShortcut = formatShortcutLabel(
     getShortcutSpec("toggle-sidebar"),
     platform,
-  ).join(joiner);
-  const newThreadShortcut = formatShortcutKeys(
+  );
+  const newThreadShortcut = formatShortcutLabel(
     getShortcutSpec("new-thread"),
     platform,
-  ).join(joiner);
-  const searchShortcut = formatShortcutKeys(
+  );
+  const searchShortcut = formatShortcutLabel(
     getShortcutSpec("search-threads"),
     platform,
-  ).join(joiner);
+  );
 
   const grouped = useMemo(
     () => groupThreadsByWorkspace(workspaces, threads, ""),
@@ -462,14 +382,6 @@ export function Sidebar() {
     [],
   );
 
-  // Exports a single thread's full history as Markdown or JSON from the sidebar menu.
-  const handleExportThread = useCallback(
-    async (thread: Thread, format: ThreadExportFormat): Promise<void> => {
-      await runExport(thread, format);
-    },
-    [runExport],
-  );
-
   // Executes confirmed deletion for the thread currently staged in the confirmation modal.
   const handleConfirmDeleteThread = useCallback(
     async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> => {
@@ -485,43 +397,36 @@ export function Sidebar() {
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
       <ShellSidebarHeader platform={platform}>
-        <BrandSidebarToggleButton
-          sidebarOpen={sidebarOpen}
-          shortcutLabel={sidebarToggleShortcut}
-          isMac={isMac}
-          onToggle={toggleSidebar}
-        />
+        {showHeaderToggle ? (
+          <BrandSidebarToggleButton
+            sidebarOpen={sidebarOpen}
+            shortcutLabel={sidebarToggleShortcut}
+            isMac={isMac}
+            onToggle={toggleSidebar}
+          />
+        ) : (
+          <span aria-hidden="true" className="size-7 shrink-0" />
+        )}
       </ShellSidebarHeader>
 
       <SidebarPrimaryActions
         newThreadShortcut={newThreadShortcut}
         onStartNewThread={() => startNewThread()}
-        onImportNativeSessions={() => {
-          const activeWorkspace =
-            workspaces.find((ws) => ws.id === activeWorkspaceId) ?? null;
-          openNativeSessionImportDialog({
-            workspaceId: activeWorkspace?.id ?? null,
-            workspacePath: activeWorkspace?.path ?? null,
-            defaultScope: "all",
-          });
-        }}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col border-t border-border/50 pt-3">
+      <div aria-hidden="true" className="mx-3.5 border-t border-border/50" />
+
+      <div className="flex min-h-0 flex-1 flex-col pt-3">
         <SidebarThreadListHeader
-          hostActionsAvailable={hostActionsAvailable}
           searchDialogOpen={commandPaletteOpen}
           searchShortcut={searchShortcut}
-          onOpenWorkspace={() => void openWorkspaceWithPicker()}
+          isMac={isMac}
           onOpenSearch={() => setCommandPaletteOpen(true)}
         />
 
         <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col">
           {grouped.groups.length === 0 ? (
-            <SidebarEmptyWorkspaces
-              hostActionsAvailable={hostActionsAvailable}
-              onOpenWorkspace={() => void openWorkspaceWithPicker()}
-            />
+            <SidebarEmptyWorkspaces />
           ) : (
             <SidebarWorkspaceList
               groups={grouped.groups}
@@ -534,7 +439,6 @@ export function Sidebar() {
               locale={i18n.language}
               hostActionsAvailable={hostActionsAvailable}
               onToggleCollapse={toggleWorkspaceCollapsed}
-              onSelectWorkspace={startNewThread}
               onSelectThread={selectThread}
               onQuickNewThread={handleQuickNewThread}
               onEditDefaults={setPendingDefaultsWorkspace}
@@ -542,7 +446,6 @@ export function Sidebar() {
               onForkThread={handleForkThread}
               onTogglePinThread={handleTogglePinThread}
               onArchiveThread={handleArchiveThread}
-              onExportThread={handleExportThread}
               onRequestDeleteThread={setPendingDeleteThread}
             />
           )}
@@ -556,17 +459,23 @@ export function Sidebar() {
         onOpenSettings={() => setActiveView("settings")}
       />
 
-      <ThreadDeleteDialog
-        thread={pendingDeleteThread}
-        onInspectImpact={previewThreadDelete}
-        onConfirmDelete={handleConfirmDeleteThread}
-        onClose={() => setPendingDeleteThread(null)}
-      />
+      <Suspense fallback={null}>
+        {pendingDeleteThread !== null && (
+          <ThreadDeleteDialog
+            thread={pendingDeleteThread}
+            onInspectImpact={previewThreadDelete}
+            onConfirmDelete={handleConfirmDeleteThread}
+            onClose={() => setPendingDeleteThread(null)}
+          />
+        )}
 
-      <WorkspaceDefaultsDialog
-        workspace={pendingDefaultsWorkspace}
-        onClose={() => setPendingDefaultsWorkspace(null)}
-      />
+        {pendingDefaultsWorkspace !== null && (
+          <WorkspaceDefaultsDialog
+            workspace={pendingDefaultsWorkspace}
+            onClose={() => setPendingDefaultsWorkspace(null)}
+          />
+        )}
+      </Suspense>
     </aside>
   );
 }

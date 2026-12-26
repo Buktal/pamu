@@ -1,32 +1,49 @@
 /**
  * Presentational view body for Settings -> Extensions -> External MCP.
- * Renders scope/provider/search toolbar, workspace trust banners, and the three MCP lists
- * (Pamu User External MCP, Workspace `.mcp.json`, and Provider Native read-only with import trigger).
+ * Renders a bare page heading, AppSelect scope/agent selectors with a search bar,
+ * domain-scoped discovery diagnostics, conditional trust/capability notices, and
+ * SettingsCard groups (Configured, Workspace `.mcp.json`, and Agent built-in read-only
+ * with import trigger) paired with a SettingsDashedEmptyState when unconfigured.
  */
 import type {
+  ExternalMcpServerConfig,
   McpServerState,
   ProviderInstanceConfig,
   Workspace,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   GitBranch,
   Info,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldOff,
 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { EmptyState } from "@/components/EmptyState";
-import { SettingsPageHeader } from "@/components/SettingsLayout";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import {
+  SettingsCard,
+  SettingsDashedEmptyState,
+  SettingsPageHeader,
+  SettingsResourceGroupHeader,
+} from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
+import { ExtensionsDiagnosticsAlert } from "@/features/extensions/ExtensionsDiagnosticsAlert";
 import { ExtensionsToolbar } from "@/features/extensions/ExtensionsToolbar";
+import { filterMcpDiagnostics } from "@/features/extensions/skillHelpers";
+import { localizeBackendNotice } from "@/i18n";
 import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 import { ExternalMcpRow } from "./ExternalMcpRow";
-import { groupMcpServers } from "./mcpHelpers";
+import { groupMcpServers, isMcpTrustActionRequired } from "./mcpHelpers";
 
 export interface ExternalMcpSectionBodyProps {
   workspaces: readonly Workspace[];
@@ -37,6 +54,7 @@ export interface ExternalMcpSectionBodyProps {
   defaultProviderInstanceId?: string | null;
   onSelectProviderInstance?: (instanceId: string) => void;
   externalMcpSupported?: boolean;
+  userConfigs?: readonly ExternalMcpServerConfig[];
   snapshot: WorkspaceExtensionsSnapshot;
   isFetching?: boolean;
   probingServerIds?: ReadonlySet<string>;
@@ -58,6 +76,7 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 
 interface ExternalMcpStatusBannersProps {
   showExternalMcpUnsupportedNotice: boolean;
+  isWorkspaceScope: boolean;
   snapshot: WorkspaceExtensionsSnapshot;
   workspaceServersAll: readonly McpServerState[];
   untrustedWorkspaceServers: readonly McpServerState[];
@@ -97,6 +116,7 @@ function resolveExternalMcpSupported(params: {
 // Renders capability support notice, shared worktree trust banner, untrusted workspace alert, and native config warnings.
 function ExternalMcpStatusBanners({
   showExternalMcpUnsupportedNotice,
+  isWorkspaceScope,
   snapshot,
   workspaceServersAll,
   untrustedWorkspaceServers,
@@ -105,9 +125,23 @@ function ExternalMcpStatusBanners({
   onOpenReview,
 }: ExternalMcpStatusBannersProps) {
   const { t } = useTranslation();
+  const showWorktreeBanner =
+    isWorkspaceScope &&
+    snapshot.isManagedWorktree &&
+    workspaceServersAll.length > 0;
+  const showUntrustedBanner =
+    isWorkspaceScope && untrustedWorkspaceServers.length > 0;
+  const showNativeConfigNotices =
+    isWorkspaceScope && snapshot.nativeConfigNotices.length > 0;
+  const hasBanner =
+    showExternalMcpUnsupportedNotice ||
+    showWorktreeBanner ||
+    showUntrustedBanner ||
+    showNativeConfigNotices;
+  if (!hasBanner) return null;
 
   return (
-    <>
+    <div className="flex flex-col gap-3">
       {showExternalMcpUnsupportedNotice && (
         <StatusAlert
           tone="neutral"
@@ -119,9 +153,9 @@ function ExternalMcpStatusBanners({
         />
       )}
 
-      {snapshot.isManagedWorktree && (
+      {showWorktreeBanner && (
         <StatusAlert
-          tone="info"
+          tone="neutral"
           density="compact"
           data-testid="mcp-worktree-shared-banner"
           icon={<GitBranch />}
@@ -129,7 +163,7 @@ function ExternalMcpStatusBanners({
         />
       )}
 
-      {untrustedWorkspaceServers.length > 0 && (
+      {showUntrustedBanner && (
         <StatusAlert
           tone="warning"
           data-testid="mcp-untrusted-banner"
@@ -157,7 +191,7 @@ function ExternalMcpStatusBanners({
         />
       )}
 
-      {snapshot.nativeConfigNotices.length > 0 && (
+      {showNativeConfigNotices && (
         <StatusAlert
           tone="warning"
           density="compact"
@@ -176,7 +210,8 @@ function ExternalMcpStatusBanners({
                     <span className="font-mono font-medium">
                       {notice.relativePath}
                     </span>{" "}
-                    ({notice.provider}): {notice.summary}
+                    ({notice.provider}):{" "}
+                    {localizeBackendNotice(notice.summary, t)}
                   </li>
                 ))}
               </ul>
@@ -184,44 +219,133 @@ function ExternalMcpStatusBanners({
           }
         />
       )}
-    </>
+    </div>
   );
 }
 
-// Renders one non-empty grouped MCP list section with count and optional header action/notice.
-function McpServerGroupSection({
-  title,
-  count,
-  listTestId,
-  headerAction,
-  notice,
-  children,
-}: {
-  title: string;
-  count: number;
-  listTestId: string;
-  headerAction?: ReactNode;
-  notice?: ReactNode;
-  children: ReactNode;
-}) {
+interface ConfiguredMcpSectionProps {
+  servers: readonly McpServerState[];
+  userConfigById: ReadonlyMap<string, ExternalMcpServerConfig>;
+  probingServerIds: ReadonlySet<string>;
+  isFetching: boolean;
+  busy: boolean;
+  hasImportableNative: boolean;
+  onRefresh: () => void;
+  onAddServer: () => void;
+  onToggleServer: (server: McpServerState, nextEnabled: boolean) => void;
+  onProbeServer: (server: McpServerState) => void;
+  onEditServer: (server: McpServerState) => void;
+  onCloneServer: (server: McpServerState) => void;
+  onDeleteServer: (server: McpServerState) => void;
+}
+
+// Renders the user-configured MCP section with group header actions, card list, or dashed empty state.
+function ConfiguredMcpSection({
+  servers,
+  userConfigById,
+  probingServerIds,
+  isFetching,
+  busy,
+  hasImportableNative,
+  onRefresh,
+  onAddServer,
+  onToggleServer,
+  onProbeServer,
+  onEditServer,
+  onCloneServer,
+  onDeleteServer,
+}: ConfiguredMcpSectionProps) {
+  const { t } = useTranslation();
+
   return (
-    <section className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
-          <span>{title}</span>
-          <span className="text-sm font-normal text-muted-foreground">
-            {count}
-          </span>
-        </h2>
-        {headerAction}
-      </div>
-      {notice}
-      <div
-        data-testid={listTestId}
-        className="divide-y divide-border/50 overflow-hidden rounded-xl bg-surface"
-      >
-        {children}
-      </div>
+    <section className="flex flex-col gap-3">
+      <SettingsResourceGroupHeader
+        title={t("extensions.mcp.sectionUserTitle")}
+        count={servers.length}
+        actions={
+          <>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-lg"
+                    disabled={isFetching}
+                    aria-label={t("extensions.refresh")}
+                    data-testid="mcp-refresh-btn"
+                    onClick={onRefresh}
+                  />
+                }
+              >
+                <RefreshCw
+                  className={cn(
+                    "size-3.5",
+                    isFetching && "animate-spin motion-reduce:animate-none",
+                  )}
+                />
+              </TooltipTrigger>
+              <AppTooltipContent>{t("extensions.refresh")}</AppTooltipContent>
+            </Tooltip>
+
+            {servers.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="lg"
+                disabled={busy}
+                data-testid="mcp-add-server-btn"
+                onClick={onAddServer}
+              >
+                <Plus data-icon="inline-start" />
+                {t("extensions.mcp.newServer")}
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {servers.length > 0 ? (
+        <SettingsCard testId="mcp-user-section" className="divide-border/50">
+          {servers.map((server) => (
+            <ExternalMcpRow
+              key={server.id}
+              server={server}
+              userConfig={userConfigById.get(server.id)}
+              isProbing={probingServerIds.has(server.id)}
+              disabledActions={busy}
+              onToggleEnabled={onToggleServer}
+              onProbe={onProbeServer}
+              onEdit={onEditServer}
+              onClone={onCloneServer}
+              onDelete={onDeleteServer}
+            />
+          ))}
+        </SettingsCard>
+      ) : (
+        <SettingsDashedEmptyState
+          testId="mcp-user-empty-state"
+          title={t("extensions.mcp.emptyConfiguredTitle")}
+          description={
+            hasImportableNative
+              ? t("extensions.mcp.emptyConfiguredWithNativeDescription")
+              : t("extensions.mcp.emptyConfiguredDescription")
+          }
+          action={
+            <Button
+              type="button"
+              variant="default"
+              size="lg"
+              disabled={busy}
+              data-testid="mcp-empty-add-server-btn"
+              onClick={onAddServer}
+            >
+              <Plus data-icon="inline-start" />
+              {t("extensions.mcp.addServer")}
+            </Button>
+          }
+        />
+      )}
     </section>
   );
 }
@@ -236,6 +360,7 @@ export function ExternalMcpSectionBody({
   defaultProviderInstanceId = null,
   onSelectProviderInstance,
   externalMcpSupported,
+  userConfigs,
   snapshot,
   isFetching = false,
   probingServerIds = EMPTY_SET,
@@ -255,9 +380,30 @@ export function ExternalMcpSectionBody({
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
 
+  const userConfigById = useMemo(
+    () => new Map((userConfigs ?? []).map((cfg) => [cfg.id, cfg])),
+    [userConfigs],
+  );
   const grouped = useMemo(
-    () => groupMcpServers(snapshot.mcpServers, searchQuery),
-    [searchQuery, snapshot.mcpServers],
+    () => groupMcpServers(snapshot.mcpServers, searchQuery, userConfigById),
+    [searchQuery, snapshot.mcpServers, userConfigById],
+  );
+  const mcpDiagnostics = useMemo(
+    () =>
+      selectedWorkspaceId ? filterMcpDiagnostics(snapshot.diagnostics) : [],
+    [selectedWorkspaceId, snapshot.diagnostics],
+  );
+
+  const isSearching = searchQuery.trim().length > 0;
+  const visibleWorkspaceServers = selectedWorkspaceId
+    ? grouped.workspaceDeclaration
+    : [];
+  const visibleTotalCount =
+    grouped.userPamu.length +
+    visibleWorkspaceServers.length +
+    grouped.providerNative.length;
+  const hasImportableNative = grouped.providerNative.some((srv) =>
+    Boolean(srv.nativeImportPreview),
   );
 
   const workspaceServersAll = useMemo(
@@ -268,13 +414,7 @@ export function ExternalMcpSectionBody({
     [snapshot.mcpServers],
   );
   const untrustedWorkspaceServers = useMemo(
-    () =>
-      workspaceServersAll.filter(
-        (srv) =>
-          srv.trustStatus === "untrusted" ||
-          srv.trustStatus === "stale_digest" ||
-          srv.trustStatus === "revoked",
-      ),
+    () => workspaceServersAll.filter(isMcpTrustActionRequired),
     [workspaceServersAll],
   );
   const hasStaleWorkspaceServers = untrustedWorkspaceServers.some(
@@ -290,25 +430,11 @@ export function ExternalMcpSectionBody({
     selectedProviderInstanceId,
   });
 
+  const showConfiguredSection = !isSearching || grouped.userPamu.length > 0;
+
   return (
-    <div data-testid="external-mcp-section" className="flex flex-col gap-5">
-      <SettingsPageHeader
-        title={t("extensions.mcp.title")}
-        description={t("extensions.mcp.description")}
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            disabled={busy}
-            data-testid="mcp-add-server-btn"
-            onClick={onAddServer}
-          >
-            <Plus data-icon="inline-start" />
-            {t("extensions.mcp.addServer")}
-          </Button>
-        }
-      />
+    <div data-testid="external-mcp-section" className="flex flex-col gap-6">
+      <SettingsPageHeader title={t("extensions.mcp.title")} />
 
       <ExtensionsToolbar
         workspaces={workspaces}
@@ -323,13 +449,13 @@ export function ExternalMcpSectionBody({
         onSearchQueryChange={setSearchQuery}
         searchPlaceholder={t("extensions.mcp.searchPlaceholder")}
         searchAriaLabel={t("extensions.mcp.searchLabel")}
-        isFetching={isFetching}
-        onRefresh={onRefresh}
-        refreshTestId="mcp-refresh-btn"
       />
+
+      <ExtensionsDiagnosticsAlert kind="mcp" diagnostics={mcpDiagnostics} />
 
       <ExternalMcpStatusBanners
         showExternalMcpUnsupportedNotice={showExternalMcpUnsupportedNotice}
+        isWorkspaceScope={selectedWorkspaceId !== null}
         snapshot={snapshot}
         workspaceServersAll={workspaceServersAll}
         untrustedWorkspaceServers={untrustedWorkspaceServers}
@@ -338,99 +464,101 @@ export function ExternalMcpSectionBody({
         onOpenReview={onOpenReview}
       />
 
-      {grouped.userPamu.length === 0 &&
-      grouped.providerNative.length === 0 &&
-      (!selectedWorkspaceId || grouped.workspaceDeclaration.length === 0) ? (
-        <EmptyState
-          data-testid="mcp-all-empty-state"
-          title={t("extensions.mcp.sectionUserEmpty")}
+      {isSearching && visibleTotalCount === 0 ? (
+        <SettingsDashedEmptyState
+          testId="mcp-all-empty-state"
+          title={t("extensions.noMatchingResults")}
         />
       ) : (
-        <>
-          {grouped.userPamu.length > 0 && (
-            <McpServerGroupSection
-              title={t("extensions.mcp.sectionUserTitle")}
-              count={grouped.userPamu.length}
-              listTestId="mcp-user-section"
-            >
-              {grouped.userPamu.map((server) => (
-                <ExternalMcpRow
-                  key={server.id}
-                  server={server}
-                  isProbing={probingServerIds.has(server.id)}
-                  disabledActions={busy}
-                  onToggleEnabled={onToggleServer}
-                  onProbe={onProbeServer}
-                  onEdit={onEditServer}
-                  onClone={onCloneServer}
-                  onDelete={onDeleteServer}
-                />
-              ))}
-            </McpServerGroupSection>
+        <div className="flex flex-col gap-6">
+          {showConfiguredSection && (
+            <ConfiguredMcpSection
+              servers={grouped.userPamu}
+              userConfigById={userConfigById}
+              probingServerIds={probingServerIds}
+              isFetching={isFetching}
+              busy={busy}
+              hasImportableNative={hasImportableNative}
+              onRefresh={onRefresh}
+              onAddServer={onAddServer}
+              onToggleServer={onToggleServer}
+              onProbeServer={onProbeServer}
+              onEditServer={onEditServer}
+              onCloneServer={onCloneServer}
+              onDeleteServer={onDeleteServer}
+            />
           )}
 
-          {selectedWorkspaceId && grouped.workspaceDeclaration.length > 0 && (
-            <McpServerGroupSection
-              title={t("extensions.mcp.sectionWorkspaceTitle")}
-              count={grouped.workspaceDeclaration.length}
-              listTestId="mcp-workspace-section"
-              headerAction={
-                hasTrustedWorkspaceServers ? (
-                  <Button
-                    type="button"
-                    variant="destructive-outline"
-                    size="sm"
-                    disabled={busy}
-                    data-testid="mcp-revoke-all-workspace-btn"
-                    onClick={onRevokeAllWorkspace}
-                  >
-                    <ShieldOff data-icon="inline-start" />
-                    {t("extensions.mcp.revokeAll")}
-                  </Button>
-                ) : undefined
-              }
-              notice={
-                snapshot.workspaceMcpTruncated ? (
-                  <StatusAlert
-                    tone="warning"
-                    density="compact"
-                    title={t("extensions.mcp.workspaceTruncatedHint")}
-                  />
-                ) : undefined
-              }
-            >
-              {grouped.workspaceDeclaration.map((server) => (
-                <ExternalMcpRow
-                  key={server.id}
-                  server={server}
-                  isProbing={probingServerIds.has(server.id)}
-                  disabledActions={busy}
-                  onToggleEnabled={onToggleServer}
-                  onProbe={onProbeServer}
-                  onReview={(srv) => onOpenReview([srv])}
-                  onRevoke={onRevokeServer}
+          {visibleWorkspaceServers.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <SettingsResourceGroupHeader
+                title={t("extensions.mcp.sectionWorkspaceTitle")}
+                count={visibleWorkspaceServers.length}
+                actions={
+                  hasTrustedWorkspaceServers ? (
+                    <Button
+                      type="button"
+                      variant="destructive-outline"
+                      size="sm"
+                      disabled={busy}
+                      data-testid="mcp-revoke-all-workspace-btn"
+                      onClick={onRevokeAllWorkspace}
+                    >
+                      <ShieldOff data-icon="inline-start" />
+                      {t("extensions.mcp.revokeAll")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+              {snapshot.workspaceMcpTruncated && (
+                <StatusAlert
+                  tone="warning"
+                  density="compact"
+                  title={t("extensions.mcp.workspaceTruncatedHint")}
                 />
-              ))}
-            </McpServerGroupSection>
+              )}
+              <SettingsCard
+                testId="mcp-workspace-section"
+                className="divide-border/50"
+              >
+                {visibleWorkspaceServers.map((server) => (
+                  <ExternalMcpRow
+                    key={server.id}
+                    server={server}
+                    isProbing={probingServerIds.has(server.id)}
+                    disabledActions={busy}
+                    onToggleEnabled={onToggleServer}
+                    onProbe={onProbeServer}
+                    onReview={(srv) => onOpenReview([srv])}
+                    onRevoke={onRevokeServer}
+                  />
+                ))}
+              </SettingsCard>
+            </section>
           )}
 
           {grouped.providerNative.length > 0 && (
-            <McpServerGroupSection
-              title={t("extensions.mcp.sectionNativeTitle")}
-              count={grouped.providerNative.length}
-              listTestId="mcp-native-section"
-            >
-              {grouped.providerNative.map((server) => (
-                <ExternalMcpRow
-                  key={server.id}
-                  server={server}
-                  disabledActions={busy}
-                  onImport={onImportNativeServer}
-                />
-              ))}
-            </McpServerGroupSection>
+            <section className="flex flex-col gap-3">
+              <SettingsResourceGroupHeader
+                title={t("extensions.mcp.sectionNativeTitle")}
+                count={grouped.providerNative.length}
+              />
+              <SettingsCard
+                testId="mcp-native-section"
+                className="divide-border/50"
+              >
+                {grouped.providerNative.map((server) => (
+                  <ExternalMcpRow
+                    key={server.id}
+                    server={server}
+                    disabledActions={busy}
+                    onImport={onImportNativeServer}
+                  />
+                ))}
+              </SettingsCard>
+            </section>
           )}
-        </>
+        </div>
       )}
     </div>
   );

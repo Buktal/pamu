@@ -19,10 +19,11 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AppCheckbox } from "@/components/FormField";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
+import { truncatePathMiddle } from "@/lib/executionRoot";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { appToast } from "@/state";
 
@@ -191,7 +192,9 @@ function ExclusiveWorktreeNotices({
           )}
           <p
             className={
-              checked ? "font-medium text-destructive" : "text-muted-foreground"
+              checked
+                ? "font-medium text-destructive-surface-foreground"
+                : "text-muted-foreground"
             }
           >
             {checked
@@ -255,7 +258,7 @@ function ExclusiveWorktreeDeleteSection({
         "flex flex-col gap-2.5 rounded-xl border px-3 py-2.5",
         warnTone
           ? "border-warning/30 bg-warning-surface text-warning-surface-foreground"
-          : "border-border-subtle bg-card text-card-foreground",
+          : "border-border-subtle bg-surface text-card-foreground",
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -287,7 +290,7 @@ function ExclusiveWorktreeDeleteSection({
             title={exclusiveWorktree.worktreePath}
             className="truncate font-mono text-xs text-muted-foreground"
           >
-            {exclusiveWorktree.worktreePath}
+            {truncatePathMiddle(exclusiveWorktree.worktreePath, 60)}
           </p>
           <p className="text-xs text-muted-foreground">
             {t("deleteThreadDialog.worktreePreservesBranch")}
@@ -329,7 +332,7 @@ export function ThreadDeleteDialogBody({
 
   return (
     <div className="flex flex-col gap-3 py-1">
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5">
+      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="min-w-0 truncate text-sm font-medium text-card-foreground">
             {sessionTitle}
@@ -341,11 +344,13 @@ export function ThreadDeleteDialogBody({
 
         {loadingPreview ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner className="size-3.5" />
+            <AppSpinner className="size-3.5" />
             <span>{t("deleteThreadDialog.loading")}</span>
           </div>
         ) : previewError ? (
-          <p className="text-sm text-destructive">{previewError}</p>
+          <p className="text-sm text-destructive-surface-foreground">
+            {previewError}
+          </p>
         ) : preview ? (
           <p className="text-sm text-muted-foreground">
             {preview.localTurnCount > 0
@@ -514,7 +519,7 @@ export function ThreadDeleteDialog({
           >
             {deleting ? (
               <>
-                <Spinner className="size-3.5" />
+                <AppSpinner className="size-3.5" />
                 <span>{t("deleteThreadDialog.deleting")}</span>
               </>
             ) : (

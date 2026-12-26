@@ -79,10 +79,10 @@ export const updaterLocale = defineLocaleBundle({
       messageCheckFailed: "检查更新失败，请检查网络连接后重试。",
       messageDownloadFailed: "下载更新包失败，请检查网络连接后重试。",
       messageDownloadSizeExceeded:
-        "更新包体积超过 512 MiB 安全上限，已中止下载。",
+        "更新包体积超过 512 MB 安全上限，已中止下载。",
       messageDownloadTimeout: "更新包下载超时，请检查网络连接后重试。",
       messageSignatureVerificationFailed:
-        "更新包 Ed25519 签名校验失败，已拒收该安装包。",
+        "更新包签名校验失败，已拒收该安装包。",
       messageDataActionInProgress:
         "正在执行数据库导出、恢复或重置操作，请稍后再安装更新。",
       messageVersionWithdrawn: "该更新版本已被撤回，已取消安装并清理本地缓存。",
@@ -185,11 +185,11 @@ export const updaterLocale = defineLocaleBundle({
       messageDownloadFailed:
         "Failed to download the update package. Check your network connection and retry.",
       messageDownloadSizeExceeded:
-        "The update package exceeded the 512 MiB safety limit and was aborted.",
+        "The update package exceeded the 512 MB safety limit and was aborted.",
       messageDownloadTimeout:
         "The update download timed out. Check your network connection and retry.",
       messageSignatureVerificationFailed:
-        "Ed25519 signature verification failed; the downloaded package was rejected.",
+        "Signature verification failed; the downloaded package was rejected.",
       messageDataActionInProgress:
         "A database export, restore, or reset is in progress. Try installing the update later.",
       messageVersionWithdrawn:

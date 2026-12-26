@@ -8,7 +8,7 @@ import type {
   CheckpointFileSummary,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Columns2, Rows2, WrapText } from "lucide-react";
+import { Columns2, Rows3, WrapText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCheckpointDiff } from "@/agent/client";
@@ -17,11 +17,13 @@ import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 import { extractErrorMessage } from "@/i18n";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import {
@@ -106,7 +108,7 @@ function CheckpointDiffToolbar({
               value: "unified",
               label: t("checkpoints.diffStyleUnified"),
               ariaLabel: t("checkpoints.diffStyleUnified"),
-              icon: <Rows2 />,
+              icon: <Rows3 />,
             },
             {
               value: "split",
@@ -164,7 +166,7 @@ function CheckpointDiffHeader({
     classified?.kind === "truncated";
 
   return (
-    <DialogHeader className="shrink-0 gap-1 border-b border-border-subtle px-5 py-4 pr-12">
+    <AppDialogHeader className="shrink-0 gap-1 border-b border-border-subtle px-5 py-4 pr-12">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <WorkspaceFileIcon
@@ -218,7 +220,7 @@ function CheckpointDiffHeader({
           onToggleWrapLines={onToggleWrapLines}
         />
       </div>
-    </DialogHeader>
+    </AppDialogHeader>
   );
 }
 
@@ -274,11 +276,14 @@ export function CheckpointDiffDialogBody({
         />
       </div>
 
-      <div className="flex shrink-0 items-center justify-end border-t border-border-subtle bg-panel px-5 py-3">
-        <Button type="button" variant="outline" size="sm" onClick={onClose}>
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 flex-row items-center justify-end gap-2"
+      >
+        <Button type="button" variant="outline" onClick={onClose}>
           {t("checkpoints.diffClose")}
         </Button>
-      </div>
+      </AppDialogFooter>
     </div>
   );
 }
@@ -357,7 +362,7 @@ export function CheckpointDiffDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AppDialogContent
         aria-label={t("checkpoints.diffDialogAriaLabel", { path: file.path })}
-        className="flex h-[min(80vh,46rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl"
+        className="flex h-[min(85dvh,46rem)] max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl"
       >
         <CheckpointDiffDialogBody
           file={file}

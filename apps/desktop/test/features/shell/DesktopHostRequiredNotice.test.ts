@@ -44,7 +44,7 @@ describe("DesktopHostRequiredNotice", () => {
     const enHtml = await renderNotice("en-US");
     expect(enHtml).toContain('data-testid="desktop-host-required-notice"');
     expect(enHtml).toContain("Pamu");
-    expect(enHtml).toContain("Desktop App Required");
+    expect(enHtml).toContain("Desktop app required");
     expect(enHtml).toContain("bun run tauri dev");
   });
 });

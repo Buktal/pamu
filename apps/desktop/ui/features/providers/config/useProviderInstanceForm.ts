@@ -1,13 +1,14 @@
 /**
  * Lifecycle hook encapsulating Provider Instance edit-form state, dirty tracking,
  * schema-driven validation, save-and-recheck submission, reset, and pre-action draft persistence
- * (used by Antigravity OAuth login and model refresh).
+ * (used by Antigravity OAuth login).
  */
 
 import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
+import { isEqual } from "es-toolkit";
 import {
   type Dispatch,
   type SetStateAction,
@@ -20,6 +21,7 @@ import {
 import {
   createInstanceFormDraft,
   type EditInstanceValidationError,
+  type EnvVarDraftRow,
   type ProviderInstanceFormDraft,
   validateEditInstanceDraft,
 } from "./providerFieldSchema";
@@ -44,13 +46,90 @@ export interface ProviderInstanceFormController {
   urlInvalid: boolean;
   validationError: EditInstanceValidationError | null;
   saving: boolean;
-  handleSave: () => Promise<void>;
+  handleSave: (
+    transformDraft?: (
+      current: ProviderInstanceFormDraft,
+    ) => ProviderInstanceFormDraft,
+  ) => Promise<void>;
   handleResetDraft: () => void;
   runWithSavedDraft: (action: () => Promise<void>) => Promise<void>;
 }
 
+// Compares two env draft rows by persisted value/secret fields while ignoring synthetic `rowId`.
+function isSameEnvDraftContent(
+  left: EnvVarDraftRow,
+  right: EnvVarDraftRow,
+): boolean {
+  return (
+    left.name === right.name &&
+    left.sensitive === right.sensitive &&
+    left.value === right.value &&
+    left.hasStoredSecret === right.hasStoredSecret &&
+    left.secretMode === right.secretMode
+  );
+}
+
+// Merges externally persisted `environment` changes (such as ACP `env_var` saves) into a dirty draft.
+function mergeExternalEnvironment(params: {
+  previousInstance: ProviderInstanceConfig;
+  nextInstance: ProviderInstanceConfig;
+  currentRows: readonly EnvVarDraftRow[];
+}): EnvVarDraftRow[] {
+  const { previousInstance, nextInstance, currentRows } = params;
+  const prevByName = new Map(
+    previousInstance.environment.map((entry) => [entry.name, entry]),
+  );
+  const nextByName = new Map(
+    nextInstance.environment.map((entry) => [entry.name, entry]),
+  );
+  const prevDraftByName = new Map(
+    createInstanceFormDraft(previousInstance).environment.map((row) => [
+      row.name,
+      row,
+    ]),
+  );
+  const nextDraftByName = new Map(
+    createInstanceFormDraft(nextInstance).environment.map((row) => [
+      row.name,
+      row,
+    ]),
+  );
+
+  const merged: EnvVarDraftRow[] = [];
+  for (const row of currentRows) {
+    const prevEntry = prevByName.get(row.name);
+    const nextEntry = nextByName.get(row.name);
+    if (!nextEntry) {
+      const prevBaseline = prevDraftByName.get(row.name);
+      if (
+        prevEntry &&
+        prevBaseline &&
+        isSameEnvDraftContent(row, prevBaseline)
+      ) {
+        continue;
+      }
+      merged.push(row);
+      continue;
+    }
+    if (!isEqual(prevEntry, nextEntry)) {
+      const fresh = nextDraftByName.get(row.name);
+      if (fresh) merged.push(fresh);
+      continue;
+    }
+    merged.push(row);
+  }
+
+  for (const entry of nextInstance.environment) {
+    if (prevByName.has(entry.name)) continue;
+    if (merged.some((row) => row.name === entry.name)) continue;
+    const fresh = nextDraftByName.get(entry.name);
+    if (fresh) merged.push(fresh);
+  }
+  return merged;
+}
+
 // Reconciles local draft state against live instance updates: resets on switch or clean toggle,
-// and preserves unsaved field edits while syncing external `enabled` changes so Save never reverts them.
+// and preserves unsaved edits while merging external `enabled`, `customModels`, and `environment` updates.
 export function reconcileInstanceFormDraft(params: {
   previousInstance: ProviderInstanceConfig;
   nextInstance: ProviderInstanceConfig;
@@ -64,9 +143,35 @@ export function reconcileInstanceFormDraft(params: {
   if (!wasDirty) {
     return createInstanceFormDraft(nextInstance);
   }
-  return currentDraft.enabled === nextInstance.enabled
-    ? currentDraft
-    : { ...currentDraft, enabled: nextInstance.enabled };
+  let nextDraft = currentDraft;
+  if (nextDraft.enabled !== nextInstance.enabled) {
+    nextDraft = { ...nextDraft, enabled: nextInstance.enabled };
+  }
+  if (
+    !isEqual(
+      previousInstance.config.customModels,
+      nextInstance.config.customModels,
+    )
+  ) {
+    nextDraft = {
+      ...nextDraft,
+      customModels: nextInstance.config.customModels.map((model) => ({
+        ...model,
+        effortLevels: [...model.effortLevels],
+      })),
+    };
+  }
+  if (!isEqual(previousInstance.environment, nextInstance.environment)) {
+    nextDraft = {
+      ...nextDraft,
+      environment: mergeExternalEnvironment({
+        previousInstance,
+        nextInstance,
+        currentRows: nextDraft.environment,
+      }),
+    };
+  }
+  return nextDraft;
 }
 
 // Manages editable draft state, dirty detection, validation, and host persistence for one Provider Instance.
@@ -105,22 +210,30 @@ export function useProviderInstanceForm({
   );
   const urlInvalid = validationError === "provider.invalidServerUrl";
 
-  // Compiles and saves the current draft, refreshes the local form snapshot, and triggers a runtime probe.
-  const handleSave = useCallback(async () => {
-    if (saving || validationError !== null) return;
-    setSaving(true);
-    try {
-      const payload = compileUpdateInstanceInput(instance, draft);
-      const saved = await onUpdate(payload);
-      if (saved) {
-        syncedInstanceRef.current = saved;
-        setDraft(createInstanceFormDraft(saved));
-        await onRecheck(saved.id);
+  // Compiles and saves the current draft (with optional commit-time transform), then re-probes.
+  const handleSave = useCallback(
+    async (
+      transformDraft?: (
+        current: ProviderInstanceFormDraft,
+      ) => ProviderInstanceFormDraft,
+    ) => {
+      if (saving || validationError !== null) return;
+      setSaving(true);
+      try {
+        const effectiveDraft = transformDraft ? transformDraft(draft) : draft;
+        const payload = compileUpdateInstanceInput(instance, effectiveDraft);
+        const saved = await onUpdate(payload);
+        if (saved) {
+          syncedInstanceRef.current = saved;
+          setDraft(createInstanceFormDraft(saved));
+          await onRecheck(saved.id);
+        }
+      } finally {
+        setSaving(false);
       }
-    } finally {
-      setSaving(false);
-    }
-  }, [draft, instance, onRecheck, onUpdate, saving, validationError]);
+    },
+    [draft, instance, onRecheck, onUpdate, saving, validationError],
+  );
 
   // Discards unsaved local edits and restores the persisted instance configuration snapshot.
   const handleResetDraft = useCallback(() => {

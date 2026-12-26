@@ -15,7 +15,7 @@ function App() {
     <MotionConfig reducedMotion="user">
       <LucideProvider strokeWidth={DEFAULT_LUCIDE_STROKE_WIDTH}>
         <AppToaster>
-          <TooltipProvider delay={0}>
+          <TooltipProvider delay={300}>
             <DesktopShell />
           </TooltipProvider>
         </AppToaster>

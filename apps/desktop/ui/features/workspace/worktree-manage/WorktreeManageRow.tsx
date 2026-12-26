@@ -9,13 +9,13 @@ import type {
   ManagedWorktreeInfo,
   ManagedWorktreeThreadRef,
 } from "@pamu/contracts";
-import { cn } from "cn";
 import {
   Check,
   ChevronDown,
   Copy,
   FolderOpen,
   GitBranch,
+  MoreHorizontal,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -28,13 +28,14 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   DropdownMenu,
   DropdownMenuGroup,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { truncatePathMiddle } from "@/lib/executionRoot";
 import type { WorktreeRowError } from "./managedWorktreesDialogStore";
@@ -71,7 +72,7 @@ function WorktreeStatusBadges({ worktree }: { worktree: ManagedWorktreeInfo }) {
           data-testid="worktree-badge-creating"
           className="gap-1"
         >
-          <Spinner className="size-3" />
+          <AppSpinner className="size-3" />
           <span>{t("worktreeManage.badgeCreating")}</span>
         </StatusBadge>
       )}
@@ -212,12 +213,11 @@ function WorktreeRowMetadata({
     : worktree.headOid
       ? t("worktreeManage.detachedHead", { sha: worktree.headOid.slice(0, 7) })
       : null;
-  const dirty = worktree.dirty;
 
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="min-w-0 break-all text-base font-medium text-foreground">
+        <span className="min-w-0 truncate text-base font-medium text-foreground">
           {formatManagedWorktreeLabel(worktree)}
         </span>
         <WorktreeStatusBadges worktree={worktree} />
@@ -237,16 +237,6 @@ function WorktreeRowMetadata({
         {truncatePathMiddle(displayPath, 54)}
       </span>
 
-      {dirty?.isDirty && (
-        <span className="text-xs text-muted-foreground">
-          {t("worktreeManage.dirtyBreakdown", {
-            staged: dirty.stagedCount,
-            unstaged: dirty.unstagedCount,
-            untracked: dirty.untrackedCount,
-          })}
-        </span>
-      )}
-
       {worktree.threads.length === 0 && (
         <span
           data-testid="managed-worktree-no-threads"
@@ -260,7 +250,7 @@ function WorktreeRowMetadata({
         <div
           role="alert"
           data-testid="managed-worktree-row-error"
-          className="mt-1 flex flex-col gap-0.5 text-xs text-destructive"
+          className="mt-1 flex flex-col gap-0.5 text-xs text-destructive-surface-foreground"
         >
           <span>{error.message}</span>
           {error.blockers.length > 0 && (
@@ -280,49 +270,7 @@ function WorktreeRowMetadata({
   );
 }
 
-// Renders one compact icon-only tooltip action button inside a managed worktree row.
-function WorktreeRowIconButton({
-  testId,
-  label,
-  disabled = false,
-  destructive = false,
-  onClick,
-  icon,
-}: {
-  testId: string;
-  label: string;
-  disabled?: boolean;
-  destructive?: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            data-testid={testId}
-            disabled={disabled}
-            aria-label={label}
-            onClick={onClick}
-            className={cn(
-              "rounded-lg text-muted-foreground",
-              destructive ? "hover:text-destructive" : "hover:text-foreground",
-            )}
-          />
-        }
-      >
-        {icon}
-      </TooltipTrigger>
-      <AppTooltipContent side="bottom">{label}</AppTooltipContent>
-    </Tooltip>
-  );
-}
-
-// Renders the right-side action controls (thread jump, new thread, copy, reveal, prune, remove).
+// Renders the right-side primary thread actions plus an overflow menu for secondary worktree actions.
 function WorktreeRowActions({
   worktree,
   displayPath,
@@ -349,6 +297,10 @@ function WorktreeRowActions({
   onPrune: (worktree: ManagedWorktreeInfo) => void;
 }) {
   const { t } = useTranslation();
+  const canReveal = worktree.health !== "missing";
+  const canPrune = isWorktreePrunable(worktree);
+  const canRemove = isWorktreeRemovable(worktree);
+
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1">
       <AssociatedThreadsAction
@@ -375,64 +327,92 @@ function WorktreeRowActions({
             <span>{t("worktreeManage.newThreadInWorktree")}</span>
           </TooltipTrigger>
           <AppTooltipContent side="bottom">
-            {t("worktreeManage.newThreadInWorktreeTooltip")}
+            <span className="text-xs">
+              {t("worktreeManage.newThreadInWorktreeTooltip")}
+            </span>
           </AppTooltipContent>
         </Tooltip>
       )}
 
-      <WorktreeRowIconButton
-        testId="managed-worktree-copy-path"
-        label={
-          copied ? t("worktreeManage.copiedPath") : t("worktreeManage.copyPath")
-        }
-        onClick={() => onCopyPath(displayPath)}
-        icon={
-          copied ? (
-            <Check className="size-3.5 text-success" />
-          ) : (
-            <Copy className="size-3.5" />
-          )
-        }
-      />
-
-      {worktree.health !== "missing" && (
-        <WorktreeRowIconButton
-          testId="managed-worktree-reveal"
-          label={t("worktreeManage.revealInFileManager")}
-          onClick={() => onRevealPath(worktree)}
-          icon={<FolderOpen className="size-3.5" />}
-        />
-      )}
-
-      {isWorktreePrunable(worktree) && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="managed-worktree-prune"
-          disabled={busy}
-          onClick={() => onPrune(worktree)}
-          className="rounded-lg"
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="managed-worktree-more-actions"
+              aria-label={t("git.moreActionsLabel")}
+              disabled={busy}
+              className="rounded-lg text-muted-foreground hover:text-foreground"
+            />
+          }
         >
-          {pruning ? <Spinner className="size-3.5" /> : null}
-          <span>
-            {pruning
-              ? t("worktreeManage.pruningAction")
-              : t("worktreeManage.pruneAction")}
-          </span>
-        </Button>
-      )}
-
-      {isWorktreeRemovable(worktree) && (
-        <WorktreeRowIconButton
-          testId="managed-worktree-remove"
-          label={t("worktreeManage.removeAction")}
-          disabled={busy}
-          destructive
-          onClick={() => onRequestRemove(worktree)}
-          icon={<Trash2 className="size-3.5" />}
-        />
-      )}
+          {pruning ? (
+            <AppSpinner className="size-3.5" />
+          ) : (
+            <MoreHorizontal className="size-4" />
+          )}
+        </DropdownMenuTrigger>
+        <AppDropdownMenuContent align="end" className="min-w-44">
+          <AppDropdownMenuItem
+            data-testid="managed-worktree-copy-path"
+            onClick={() => onCopyPath(displayPath)}
+          >
+            {copied ? (
+              <Check className="size-3.5 text-success" />
+            ) : (
+              <Copy className="size-3.5" />
+            )}
+            <span>
+              {copied
+                ? t("worktreeManage.copiedPath")
+                : t("worktreeManage.copyPath")}
+            </span>
+          </AppDropdownMenuItem>
+          {canReveal && (
+            <AppDropdownMenuItem
+              data-testid="managed-worktree-reveal"
+              onClick={() => onRevealPath(worktree)}
+            >
+              <FolderOpen className="size-3.5" />
+              <span>{t("worktreeManage.revealInFileManager")}</span>
+            </AppDropdownMenuItem>
+          )}
+          {canPrune && (
+            <AppDropdownMenuItem
+              data-testid="managed-worktree-prune"
+              disabled={busy}
+              onClick={() => onPrune(worktree)}
+            >
+              {pruning ? (
+                <AppSpinner className="size-3.5" />
+              ) : (
+                <FolderOpen className="size-3.5" />
+              )}
+              <span>
+                {pruning
+                  ? t("worktreeManage.pruningAction")
+                  : t("worktreeManage.pruneAction")}
+              </span>
+            </AppDropdownMenuItem>
+          )}
+          {canRemove && (
+            <>
+              <DropdownMenuSeparator />
+              <AppDropdownMenuItem
+                data-testid="managed-worktree-remove"
+                disabled={busy}
+                onClick={() => onRequestRemove(worktree)}
+                className="text-destructive-surface-foreground focus:text-destructive-surface-foreground"
+              >
+                <Trash2 className="size-3.5" />
+                <span>{t("worktreeManage.removeAction")}</span>
+              </AppDropdownMenuItem>
+            </>
+          )}
+        </AppDropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

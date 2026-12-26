@@ -17,8 +17,14 @@ import {
   formatPayload,
 } from "@/util";
 import {
+  countNonEmptySnapshotBlocks,
+  ensureNonEmptyStreamKey,
+} from "./blockDeduper";
+import {
   type ClaudeMessageUsageLike,
   extractAssistantContextTokens,
+  mergeClaudeStreamUsage,
+  parseClaudeMessageUsage,
 } from "./compaction";
 import {
   addBlockText,
@@ -30,7 +36,8 @@ import {
 } from "./turns";
 
 export type StreamBlockState =
-  | { kind: "thinking"; itemId: string }
+  | { kind: "text"; itemId: string | null }
+  | { kind: "thinking"; itemId: string | null }
   | { kind: "tool_use"; callId: string; toolName: string; jsonChunks: string };
 
 export type TrackedToolCall = {
@@ -152,7 +159,56 @@ function updateToolCallFromInput(
   );
 }
 
-// Translates top-level Anthropic streaming events (text, thinking, and tool_use deltas).
+// Records the active assistant model ID from non-synthetic SDK frames for context-window matching.
+function recordAssistantModel(turn: Turn, rawModel: unknown) {
+  if (typeof rawModel !== "string") return;
+  const trimmed = rawModel.trim();
+  if (trimmed.length > 0 && trimmed !== "<synthetic>") {
+    turn.lastAssistantModel = trimmed;
+  }
+}
+
+// Records and reports merged streaming usage for the active assistant message ID.
+function recordStreamUsage(
+  turn: Turn,
+  messageId: string,
+  rawUsage: ClaudeMessageUsageLike | undefined,
+  reset: boolean,
+) {
+  if (!rawUsage) {
+    if (reset) turn.streamUsage = null;
+    return;
+  }
+  const prev =
+    !reset && turn.streamUsage?.messageId === messageId
+      ? turn.streamUsage.usage
+      : null;
+  const merged = mergeClaudeStreamUsage(prev, rawUsage);
+  turn.streamUsage = { messageId, usage: merged };
+  const tokens = extractAssistantContextTokens(merged);
+  if (tokens !== null) {
+    turn.lastAssistantContextTokens = tokens;
+    runtime.compaction.reportContextUsage(tokens);
+  }
+}
+
+// Lazily ensures a stream block key exists once non-empty text or thinking content arrives.
+function ensureStreamBlockKey(
+  turn: Turn,
+  index: number,
+  kind: "text" | "thinking",
+): string {
+  return ensureNonEmptyStreamKey({
+    deduper: turn.blockDeduper,
+    streamBlocks: turn.streamBlocks,
+    index,
+    messageId: turn.messageId ?? turn.id,
+    kind,
+    createEntry: (itemId) => ({ kind, itemId }),
+  });
+}
+
+// Translates top-level Anthropic streaming events (text, thinking, tool_use, and message usage frames).
 export function handleStreamEvent(
   turn: Turn,
   message: SDKPartialAssistantMessage,
@@ -164,19 +220,42 @@ export function handleStreamEvent(
   }
   const event = message.event;
   if (event.type === "message_start") {
-    turn.messageId = event.message.id;
+    const startMessage = asRecord(event.message);
+    const messageId =
+      typeof startMessage?.id === "string" && startMessage.id.length > 0
+        ? startMessage.id
+        : turn.id;
+    turn.messageId = messageId;
     turn.streamBlocks.clear();
+    recordAssistantModel(turn, startMessage?.model);
+    recordStreamUsage(
+      turn,
+      messageId,
+      parseClaudeMessageUsage(startMessage?.usage),
+      true,
+    );
+    return;
+  }
+  if (event.type === "message_delta") {
+    const deltaUsage = parseClaudeMessageUsage(asRecord(event)?.usage);
+    recordStreamUsage(turn, turn.messageId ?? turn.id, deltaUsage, false);
     return;
   }
   if (event.type === "content_block_start") {
-    const key = `${turn.messageId}:${event.index}`;
     const block = event.content_block;
     if (block.type === "text") {
-      addBlockText(turn, key, block.text);
+      if (block.text.length > 0) {
+        const key = ensureStreamBlockKey(turn, event.index, "text");
+        addBlockText(turn, key, block.text);
+      } else {
+        turn.streamBlocks.set(event.index, { kind: "text", itemId: null });
+      }
     } else if (block.type === "thinking") {
-      turn.streamBlocks.set(event.index, { kind: "thinking", itemId: key });
       if (typeof block.thinking === "string" && block.thinking.length > 0) {
+        const key = ensureStreamBlockKey(turn, event.index, "thinking");
         addReasoningText(turn, key, block.thinking);
+      } else {
+        turn.streamBlocks.set(event.index, { kind: "thinking", itemId: null });
       }
     } else if (block.type === "tool_use") {
       const input = asRecord(block.input);
@@ -191,13 +270,14 @@ export function handleStreamEvent(
     return;
   }
   if (event.type === "content_block_delta") {
-    const key = `${turn.messageId}:${event.index}`;
     const delta = event.delta;
-    if (delta.type === "text_delta") {
+    if (delta.type === "text_delta" && delta.text.length > 0) {
+      const key = ensureStreamBlockKey(turn, event.index, "text");
       addBlockText(turn, key, delta.text);
     } else if (delta.type === "thinking_delta") {
-      const thinking = (delta as { thinking?: unknown }).thinking;
+      const thinking = asRecord(delta)?.thinking;
       if (typeof thinking === "string" && thinking.length > 0) {
+        const key = ensureStreamBlockKey(turn, event.index, "thinking");
         addReasoningText(turn, key, thinking);
       }
     } else if (delta.type === "input_json_delta") {
@@ -218,7 +298,7 @@ export function handleStreamEvent(
     const active = turn.streamBlocks.get(event.index);
     turn.streamBlocks.delete(event.index);
     if (!active) return;
-    if (active.kind === "thinking") {
+    if (active.kind === "thinking" && active.itemId !== null) {
       completeReasoning(turn, active.itemId);
     } else if (active.kind === "tool_use" && active.jsonChunks.trim()) {
       try {
@@ -242,39 +322,61 @@ export function handleAssistantMessage(
     runtime.subagents.consumeNestedAssistantMessage(turn, message);
     return;
   }
+  if (turn.blockDeduper.isDuplicateAssistantUuid(message.uuid)) return;
   if (message.error) {
     turn.lastAssistantError = message.error;
   }
-  const usageTokens = extractAssistantContextTokens(
-    message.message.usage as ClaudeMessageUsageLike | undefined,
-  );
-  if (usageTokens !== null) {
-    turn.lastAssistantContextTokens = usageTokens;
-    runtime.compaction.reportContextUsage(usageTokens);
+  recordAssistantModel(turn, message.message.model);
+  const messageId = message.message.id || turn.messageId || turn.id;
+  const hasStreamedUsage =
+    turn.streamUsage?.messageId === messageId &&
+    extractAssistantContextTokens(turn.streamUsage.usage) !== null;
+  if (message.message.model !== "<synthetic>" && !hasStreamedUsage) {
+    const usageTokens = extractAssistantContextTokens(
+      parseClaudeMessageUsage(message.message.usage),
+    );
+    if (usageTokens !== null) {
+      turn.lastAssistantContextTokens = usageTokens;
+      runtime.compaction.reportContextUsage(usageTokens);
+    }
   }
   const content = message.message.content;
   if (!Array.isArray(content)) return;
 
-  content.forEach((rawBlock, index) => {
+  const { textCount, thinkingCount } = countNonEmptySnapshotBlocks(content);
+  let textOrdinal = 0;
+  let thinkingOrdinal = 0;
+  for (const rawBlock of content) {
     const block = asRecord(rawBlock);
-    if (!block || typeof block.type !== "string") return;
-    const key = `${message.message.id}:${index}`;
+    if (!block || typeof block.type !== "string") continue;
     if (block.type === "text" && typeof block.text === "string") {
+      if (block.text.length === 0) continue;
+      const key = turn.blockDeduper.resolveSnapshotKey(
+        messageId,
+        "text",
+        textOrdinal,
+        textCount,
+      );
+      textOrdinal += 1;
       const suffix = diffBoundedBlockTrack(turn.blocks.get(key), block.text);
-      if (suffix) {
-        addBlockText(turn, key, suffix);
-      }
+      if (suffix) addBlockText(turn, key, suffix);
     } else if (
       block.type === "thinking" &&
       typeof block.thinking === "string"
     ) {
+      if (block.thinking.length === 0) continue;
+      const key = turn.blockDeduper.resolveSnapshotKey(
+        messageId,
+        "thinking",
+        thinkingOrdinal,
+        thinkingCount,
+      );
+      thinkingOrdinal += 1;
       const suffix = diffBoundedBlockTrack(
         turn.reasoningBlocks.get(key),
         block.thinking,
       );
-      if (suffix) {
-        addReasoningText(turn, key, suffix);
-      }
+      if (suffix) addReasoningText(turn, key, suffix);
       completeReasoning(turn, key);
     } else if (
       block.type === "tool_use" &&
@@ -288,7 +390,7 @@ export function handleAssistantMessage(
         ensureToolCallStarted(turn, block.id, block.name, input);
       }
     }
-  });
+  }
 }
 
 // Handles top-level tool progress notifications to keep running tool calls registered.

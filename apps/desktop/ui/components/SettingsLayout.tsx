@@ -6,7 +6,15 @@
  */
 
 import { cn } from "cn";
-import type { ReactNode } from "react";
+import { Check, Copy, FolderOpen } from "lucide-react";
+import { type ReactNode, useId } from "react";
+import { Button } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { useCopyFeedback } from "@/lib/clipboard";
 
 export interface SettingsPageContainerProps {
   children: ReactNode;
@@ -23,7 +31,7 @@ export function SettingsPageContainer({
   return (
     <div
       data-testid={testId}
-      className={cn("mx-auto flex w-full max-w-4xl flex-col gap-8", className)}
+      className={cn("mx-auto flex w-full max-w-4xl flex-col gap-6", className)}
     >
       {children}
     </div>
@@ -37,7 +45,7 @@ export interface SettingsPageHeaderProps {
   className?: string;
 }
 
-// Unified settings page header with `text-2xl lg:text-3xl font-semibold` title and muted description.
+// Unified settings page header with `text-2xl lg:text-3xl font-semibold` title and optional description/actions.
 export function SettingsPageHeader({
   title,
   description,
@@ -56,7 +64,9 @@ export function SettingsPageHeader({
           {title}
         </h1>
         {description && (
-          <p className="m-0 text-base text-muted-foreground">{description}</p>
+          <p className="m-0 text-base text-pretty text-subtle-foreground">
+            {description}
+          </p>
         )}
       </div>
       {actions && (
@@ -70,6 +80,8 @@ export function SettingsPageHeader({
 
 export interface SettingsCardProps {
   children: ReactNode;
+  title?: ReactNode;
+  tone?: "default" | "destructive";
   divided?: boolean;
   className?: string;
   testId?: string;
@@ -78,21 +90,58 @@ export interface SettingsCardProps {
 // Unified `bg-card border-border rounded-xl` container for grouped settings rows and management lists.
 export function SettingsCard({
   children,
+  title,
+  tone = "default",
   divided = true,
   className,
   testId,
 }: SettingsCardProps) {
+  const headingId = useId();
+  const isDestructive = tone === "destructive";
+  const dividerClass = divided
+    ? isDestructive
+      ? "divide-y divide-destructive/15"
+      : "divide-y divide-border"
+    : undefined;
+  const cardClass = cn(
+    "flex flex-col overflow-hidden rounded-xl border bg-card",
+    isDestructive ? "border-destructive/30" : "border-border",
+    !title && dividerClass,
+    className,
+  );
+
+  if (!title) {
+    return (
+      <div data-testid={testId} className={cardClass}>
+        {children}
+      </div>
+    );
+  }
+
   return (
-    <div
-      data-testid={testId}
-      className={cn(
-        "flex flex-col overflow-hidden rounded-xl border border-border bg-card",
-        divided && "divide-y divide-border",
-        className,
-      )}
-    >
-      {children}
-    </div>
+    <section aria-labelledby={headingId} className="min-w-0">
+      <div data-testid={testId} className={cardClass}>
+        <div
+          className={cn(
+            "border-b bg-surface px-4 py-2.5",
+            isDestructive ? "border-destructive/20" : "border-border",
+          )}
+        >
+          <h2
+            id={headingId}
+            className={cn(
+              "text-sm font-medium",
+              isDestructive
+                ? "text-destructive-surface-foreground"
+                : "text-muted-foreground",
+            )}
+          >
+            {title}
+          </h2>
+        </div>
+        <div className={cn("flex flex-col", dividerClass)}>{children}</div>
+      </div>
+    </section>
   );
 }
 
@@ -100,11 +149,21 @@ export interface SettingsRowProps {
   label: ReactNode;
   description?: ReactNode;
   control: ReactNode;
-  /** Right control column width: `default` (192px) or `wide` (280px). */
-  controlWidth?: "default" | "wide" | "auto";
+  /** Right control column width: `default` (192px), `wide` (280px), `input` (320px), or `auto`. */
+  controlWidth?: "default" | "wide" | "input" | "auto";
   highlighted?: boolean;
   className?: string;
   testId?: string;
+}
+
+// Returns true when a non-empty settings search query matches any row keyword term.
+export function matchesSettingsRowSearch(
+  query: string,
+  terms: readonly string[],
+): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return false;
+  return terms.some((term) => term.toLowerCase().includes(normalized));
 }
 
 // Responsive `px-4 py-3` setting row with deterministic 2-column grid alignment on `sm+`.
@@ -130,17 +189,19 @@ export function SettingsRow({
       <div
         className={cn(
           "grid items-center gap-4",
-          controlWidth === "wide"
-            ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_280px]"
-            : controlWidth === "default"
-              ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_192px]"
-              : "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto]",
+          controlWidth === "input"
+            ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_320px]"
+            : controlWidth === "wide"
+              ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_280px]"
+              : controlWidth === "default"
+                ? "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_192px]"
+                : "grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto]",
         )}
       >
         <div className="min-w-0">
           <div className="text-base font-medium text-foreground">{label}</div>
           {description && (
-            <div className="mt-1 text-base leading-6 text-muted-foreground">
+            <div className="mt-1 text-sm leading-normal text-pretty text-subtle-foreground">
               {description}
             </div>
           )}
@@ -150,6 +211,172 @@ export function SettingsRow({
           {control}
         </div>
       </div>
+    </div>
+  );
+}
+
+export interface SettingsDirectoryRowProps {
+  label: ReactNode;
+  path: string | null;
+  unavailableText?: string;
+  copyLabel: string;
+  copiedLabel: string;
+  openLabel: string;
+  disabled?: boolean;
+  highlighted?: boolean;
+  onOpen: () => void;
+  testId?: string;
+  pathTestId?: string;
+  copyButtonTestId?: string;
+  openButtonTestId?: string;
+}
+
+// Renders a flat read-only directory path row with a copy-path icon button and open-folder action.
+export function SettingsDirectoryRow({
+  label,
+  path,
+  unavailableText,
+  copyLabel,
+  copiedLabel,
+  openLabel,
+  disabled = false,
+  highlighted = false,
+  onOpen,
+  testId,
+  pathTestId,
+  copyButtonTestId,
+  openButtonTestId,
+}: SettingsDirectoryRowProps) {
+  const [copied, copyPath] = useCopyFeedback();
+  const resolvedCopyLabel = copied ? copiedLabel : copyLabel;
+
+  return (
+    <SettingsRow
+      testId={testId}
+      label={label}
+      controlWidth="auto"
+      highlighted={highlighted}
+      description={
+        <span
+          title={path ?? undefined}
+          data-testid={pathTestId}
+          className="block truncate font-mono text-sm text-subtle-foreground"
+        >
+          {path ?? unavailableText}
+        </span>
+      }
+      control={
+        <>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-lg"
+                  data-testid={copyButtonTestId}
+                  aria-label={resolvedCopyLabel}
+                  disabled={!path}
+                  onClick={() => {
+                    if (path) void copyPath(path);
+                  }}
+                />
+              }
+            >
+              {copied ? <Check className="text-success" /> : <Copy />}
+            </TooltipTrigger>
+            <AppTooltipContent side="bottom">
+              <span className="text-sm">{resolvedCopyLabel}</span>
+            </AppTooltipContent>
+          </Tooltip>
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            data-testid={openButtonTestId}
+            disabled={disabled || !path}
+            onClick={onOpen}
+          >
+            <FolderOpen data-icon="inline-start" />
+            {openLabel}
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+export interface SettingsResourceGroupHeaderProps {
+  title: ReactNode;
+  count?: number;
+  actions?: ReactNode;
+  className?: string;
+}
+
+// Renders a grouped resource section heading with tabular count and optional right-aligned actions.
+export function SettingsResourceGroupHeader({
+  title,
+  count,
+  actions,
+  className,
+}: SettingsResourceGroupHeaderProps) {
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-3",
+        className,
+      )}
+    >
+      <h2 className="flex h-7 items-center gap-1.5 text-base font-medium text-foreground">
+        <span>{title}</span>
+        {count !== undefined && (
+          <span className="text-sm font-normal tabular-nums text-subtle-foreground">
+            {count}
+          </span>
+        )}
+      </h2>
+      {actions && (
+        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+      )}
+    </div>
+  );
+}
+
+export interface SettingsDashedEmptyStateProps {
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+  className?: string;
+  testId?: string;
+}
+
+// Renders a dashed empty-state frame for unpopulated resource groups with an optional action slot.
+export function SettingsDashedEmptyState({
+  title,
+  description,
+  action,
+  className,
+  testId,
+}: SettingsDashedEmptyStateProps) {
+  return (
+    <div
+      data-testid={testId}
+      className={cn(
+        "flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border bg-transparent px-4 py-10 text-center",
+        className,
+      )}
+    >
+      <div className="space-y-1">
+        <div className="text-base font-medium text-foreground">{title}</div>
+        {description && (
+          <div className="text-sm text-subtle-foreground">{description}</div>
+        )}
+      </div>
+      {action && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {action}
+        </div>
+      )}
     </div>
   );
 }

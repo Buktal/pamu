@@ -5,46 +5,27 @@
  */
 import type { ProviderCapabilities, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { type ReactNode, useEffect, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { DiffWorkerPoolProvider } from "@/components/code-view";
 import { useAnimatedResizablePanel } from "@/components/motion";
+import { AppSpinner } from "@/components/Spinner";
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { Spinner } from "@/components/ui/spinner";
-import {
-  ExternalMcpSection,
-  RulesAndSkillsSection,
-} from "@/features/extensions";
-import { OnboardingView } from "@/features/providers";
-import { MarketplacePage } from "@/features/providers/marketplace";
-import { openNativeSessionImportDialog } from "@/features/providers/session-import";
-import { SettingsView } from "@/features/settings";
+import { openNativeSessionImportDialog } from "@/features/providers/session-import/sessionImportDialogStore";
 import {
   MAX_TERMINAL_DRAWER_SIZE,
-  TerminalDrawer,
   useTerminalStore,
-} from "@/features/terminal";
-import {
-  SubagentDetailPane,
-  SubagentStatusAvatar,
-  ThreadExportMenu,
-} from "@/features/threads";
-import { UsageStatsSection } from "@/features/usage";
+} from "@/features/terminal/terminalStore";
+import { SubagentStatusAvatar } from "@/features/threads/turn/SubagentSummaryRow";
+import type { useWorkspaceGitSync } from "@/features/workspace/git";
 import {
   deleteArchivedWorkspaceThreads,
   deleteWorkspaceThread,
   restoreWorkspaceThread,
-} from "@/features/workspace";
-import type { useWorkspaceGitSync } from "@/features/workspace/git";
-import {
-  WorkspaceChangesPane,
-  WorkspaceFilesPane,
-  WorkspaceSidePane,
-} from "@/features/workspace/pane";
+} from "@/features/workspace/workspaceCommands";
 import {
   deriveCommandTargetExecutionRoot,
   type ExecutionRootContext,
@@ -59,6 +40,81 @@ import {
 
 const RESIZABLE_HANDLE_BASE_CLASS =
   "group relative bg-transparent outline-none hover:bg-transparent focus-visible:ring-0 after:pointer-events-none after:absolute after:rounded-full after:bg-border-hover after:opacity-0 after:transition-opacity after:content-[''] hover:after:opacity-100 data-[separator=active]:after:bg-ring data-[separator=active]:after:opacity-100 focus-visible:after:bg-ring focus-visible:after:opacity-100";
+
+const SettingsView = lazy(() =>
+  import("@/features/settings/SettingsView").then((m) => ({
+    default: m.SettingsView,
+  })),
+);
+const MarketplacePage = lazy(() =>
+  import("@/features/providers/marketplace/MarketplacePage").then((m) => ({
+    default: m.MarketplacePage,
+  })),
+);
+const ExternalMcpSection = lazy(() =>
+  import("@/features/extensions/mcp/ExternalMcpSection").then((m) => ({
+    default: m.ExternalMcpSection,
+  })),
+);
+const SkillsSection = lazy(() =>
+  import("@/features/extensions/SkillsSection").then((m) => ({
+    default: m.SkillsSection,
+  })),
+);
+const RulesSection = lazy(() =>
+  import("@/features/extensions/RulesSection").then((m) => ({
+    default: m.RulesSection,
+  })),
+);
+const UsageStatsSection = lazy(() =>
+  import("@/features/usage").then((m) => ({
+    default: m.UsageStatsSection,
+  })),
+);
+const OnboardingView = lazy(() =>
+  import("@/features/providers/OnboardingView").then((m) => ({
+    default: m.OnboardingView,
+  })),
+);
+const TerminalDrawer = lazy(() =>
+  import("@/features/terminal/TerminalDrawer").then((m) => ({
+    default: m.TerminalDrawer,
+  })),
+);
+const WorkspaceSidePane = lazy(() =>
+  import("@/features/workspace/pane/WorkspaceSidePane").then((m) => ({
+    default: m.WorkspaceSidePane,
+  })),
+);
+const WorkspaceFilesPane = lazy(() =>
+  import("@/features/workspace/pane/WorkspaceFilesPane").then((m) => ({
+    default: m.WorkspaceFilesPane,
+  })),
+);
+const WorkspaceChangesPane = lazy(() =>
+  import("@/features/workspace/changes/WorkspaceChangesPane").then((m) => ({
+    default: m.WorkspaceChangesPane,
+  })),
+);
+const DiffWorkerPoolProvider = lazy(() =>
+  import("@/components/code-view/DiffWorkerPoolProvider").then((m) => ({
+    default: m.DiffWorkerPoolProvider,
+  })),
+);
+const SubagentDetailPane = lazy(() =>
+  import("@/features/threads/turn/SubagentDetailPane").then((m) => ({
+    default: m.SubagentDetailPane,
+  })),
+);
+
+// Lightweight fallback shown while a lazy-split shell view or side pane chunk loads.
+function ShellPaneFallback() {
+  return (
+    <div className="flex min-h-0 flex-1 items-center justify-center text-muted-foreground">
+      <AppSpinner className="size-4" />
+    </div>
+  );
+}
 
 // Registers window pointerup/pointercancel listeners to clear pane resize-drag state and returns cleanup.
 function subscribePointerDragRelease(onRelease: () => void): () => void {
@@ -188,37 +244,51 @@ export function ShellWorkspaceBody({
   });
   const primaryContent =
     activeView === "settings" ? (
-      <SettingsView
-        providersSlot={
-          <MarketplacePage
-            onOpenNativeSessionImport={openNativeSessionImportDialog}
-          />
-        }
-        extensionsMcpSlot={
-          <ExternalMcpSection
-            providerCapabilitiesByInstance={providerCapabilitiesByInstance}
-          />
-        }
-        extensionsRulesSkillsSlot={<RulesAndSkillsSection />}
-        usageSlot={<UsageStatsSection />}
-        onRestoreArchivedThread={restoreWorkspaceThread}
-        onDeleteArchivedThread={async (thread, options) =>
-          (await deleteWorkspaceThread(thread, { options })) !== null
-        }
-        onDeleteArchivedThreads={async (threadIds) =>
-          (await deleteArchivedWorkspaceThreads(threadIds)) !== null
-        }
-        renderArchivedThreadActions={(thread, { busy }) => (
-          <ThreadExportMenu
-            thread={thread}
-            variant="icon"
-            disabled={busy}
-            testId="archive-row-export"
-          />
-        )}
-      />
+      <Suspense fallback={<ShellPaneFallback />}>
+        <SettingsView
+          providersSlot={
+            <Suspense fallback={<ShellPaneFallback />}>
+              <MarketplacePage />
+            </Suspense>
+          }
+          onImportNativeSessions={() =>
+            openNativeSessionImportDialog({ defaultScope: "all" })
+          }
+          extensionsMcpSlot={
+            <Suspense fallback={<ShellPaneFallback />}>
+              <ExternalMcpSection
+                providerCapabilitiesByInstance={providerCapabilitiesByInstance}
+              />
+            </Suspense>
+          }
+          extensionsSkillsSlot={
+            <Suspense fallback={<ShellPaneFallback />}>
+              <SkillsSection />
+            </Suspense>
+          }
+          extensionsRulesSlot={
+            <Suspense fallback={<ShellPaneFallback />}>
+              <RulesSection />
+            </Suspense>
+          }
+          usageSlot={
+            <Suspense fallback={<ShellPaneFallback />}>
+              <UsageStatsSection />
+            </Suspense>
+          }
+          onRestoreArchivedThread={restoreWorkspaceThread}
+          onDeleteArchivedThread={async (thread, options) =>
+            (await deleteWorkspaceThread(thread, { options })) !== null
+          }
+          onDeleteArchivedThreads={async (threadIds) =>
+            (await deleteArchivedWorkspaceThreads(threadIds)) !== null
+          }
+        />
+      </Suspense>
     ) : showOnboarding ? (
-      <OnboardingView />
+      <Suspense fallback={<ShellPaneFallback />}>
+        <OnboardingView />
+      </Suspense>
     ) : (
       stageContent
     );
@@ -226,7 +296,7 @@ export function ShellWorkspaceBody({
   if (activeView !== "settings" && initialProbing && !onboardingEngaged) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-muted-foreground">
-        <Spinner className="size-5" />
+        <AppSpinner className="size-5" />
         <span className="text-sm">{t("onboarding.checking")}</span>
       </div>
     );
@@ -283,25 +353,30 @@ export function ShellWorkspaceBody({
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minTerminalHeight}
         maxSize={`${MAX_TERMINAL_DRAWER_SIZE}%`}
         className={cn(
-          "flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none",
-          showBottomTerminal ? "opacity-100" : "pointer-events-none opacity-0",
+          "flex min-h-0 min-w-0 flex-col overflow-hidden",
+          !showBottomTerminal && "pointer-events-none",
         )}
       >
         {terminalMounted && (
           <div
             aria-hidden={!showBottomTerminal}
             inert={!showBottomTerminal || undefined}
-            className="flex h-[var(--pamu-pane-locked-height,100%)] min-h-0 w-full min-w-0 shrink-0 flex-col"
+            className={cn(
+              "flex h-[var(--pamu-pane-locked-height,100%)] min-h-0 w-full min-w-0 shrink-0 flex-col transition-opacity duration-200 ease-out motion-reduce:transition-none",
+              showBottomTerminal ? "opacity-100" : "opacity-0",
+            )}
           >
-            <TerminalDrawer
-              executionRoot={drawerExecutionRoot}
-              isResizing={
-                isDraggingTerminalResize ||
-                horizontalResizing ||
-                !showBottomTerminal ||
-                terminalAnimated.isAnimating
-              }
-            />
+            <Suspense fallback={<ShellPaneFallback />}>
+              <TerminalDrawer
+                executionRoot={drawerExecutionRoot}
+                isResizing={
+                  isDraggingTerminalResize ||
+                  horizontalResizing ||
+                  !showBottomTerminal ||
+                  terminalAnimated.isAnimating
+                }
+              />
+            </Suspense>
           </div>
         )}
       </ResizablePanel>
@@ -311,6 +386,8 @@ export function ShellWorkspaceBody({
 
 export interface ShellHorizontalCanvasProps {
   showRightSidePane: boolean;
+  suppressSidePaneAnimation?: boolean;
+  sidePaneReservedRightSlot?: "none" | "toggle" | "window-controls" | "both";
   activeExecutionRoot: ExecutionRootContext | null;
   gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
   mainSheet: ReactNode;
@@ -319,6 +396,8 @@ export interface ShellHorizontalCanvasProps {
 // Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane with 200ms smooth open/close.
 export function ShellHorizontalCanvas({
   showRightSidePane,
+  suppressSidePaneAnimation = false,
+  sidePaneReservedRightSlot = "none",
   activeExecutionRoot,
   gitStatusByPath,
   mainSheet,
@@ -344,7 +423,7 @@ export function ShellHorizontalCanvas({
     open: showRightSidePane,
     expandedSize: `${sidePaneSize}%`,
     orientation: "horizontal",
-    animate: !isDraggingSidePaneResize,
+    animate: !isDraggingSidePaneResize && !suppressSidePaneAnimation,
   });
 
   const sidePaneResizingActive =
@@ -354,8 +433,10 @@ export function ShellHorizontalCanvas({
     return () => setSidePaneResizing(false);
   }, [setSidePaneResizing, sidePaneResizingActive]);
 
-  // Unmounts side-pane watchers/workers only after the animated close transition has settled.
-  const sidePaneMounted = showRightSidePane || sidePaneAnimated.isAnimating;
+  // Unmounts side-pane watchers/workers only after animated close settles (immediately when suppressed for Settings).
+  const sidePaneMounted =
+    showRightSidePane ||
+    (!suppressSidePaneAnimation && sidePaneAnimated.isAnimating);
 
   return (
     <ResizablePanelGroup
@@ -416,32 +497,43 @@ export function ShellHorizontalCanvas({
             inert={!showRightSidePane || undefined}
             className="flex h-full min-h-0 w-full min-w-0 flex-1"
           >
-            <DiffWorkerPoolProvider>
-              <WorkspaceSidePane
-                executionRoot={activeExecutionRoot}
-                showCloseButton={showRightSidePane}
-                showWindowControls={showRightSidePane}
-                filesSlot={
-                  <WorkspaceFilesPane
-                    executionRoot={activeExecutionRoot}
-                    gitStatusByPath={gitStatusByPath}
-                  />
-                }
-                changesSlot={
-                  <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
-                }
-                renderSubagentTabIcon={(tab) => (
-                  <SubagentStatusAvatar
-                    name={tab.title.split(" · ")[0] || tab.title}
-                    status="running"
-                    showResultBadge={false}
-                  />
-                )}
-                renderSubagentDetailPane={(tab) => (
-                  <SubagentDetailPane key={tab.tabId} tab={tab} />
-                )}
-              />
-            </DiffWorkerPoolProvider>
+            <Suspense fallback={<ShellPaneFallback />}>
+              <DiffWorkerPoolProvider>
+                <WorkspaceSidePane
+                  executionRoot={activeExecutionRoot}
+                  showCloseButton={false}
+                  showWindowControls={false}
+                  reservedRightSlot={sidePaneReservedRightSlot}
+                  filesSlot={
+                    <Suspense fallback={<ShellPaneFallback />}>
+                      <WorkspaceFilesPane
+                        executionRoot={activeExecutionRoot}
+                        gitStatusByPath={gitStatusByPath}
+                      />
+                    </Suspense>
+                  }
+                  changesSlot={
+                    <Suspense fallback={<ShellPaneFallback />}>
+                      <WorkspaceChangesPane
+                        executionRoot={activeExecutionRoot}
+                      />
+                    </Suspense>
+                  }
+                  renderSubagentTabIcon={(tab) => (
+                    <SubagentStatusAvatar
+                      name={tab.role || tab.title.split(" · ")[0] || tab.title}
+                      status="running"
+                      showResultBadge={false}
+                    />
+                  )}
+                  renderSubagentDetailPane={(tab) => (
+                    <Suspense fallback={<ShellPaneFallback />}>
+                      <SubagentDetailPane key={tab.tabId} tab={tab} />
+                    </Suspense>
+                  )}
+                />
+              </DiffWorkerPoolProvider>
+            </Suspense>
           </div>
         )}
       </ResizablePanel>

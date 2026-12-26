@@ -5,7 +5,7 @@
 import { ArrowDown, ArrowUp, History, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 
 interface ThreadHistoryTopBarProps {
   loadedTurnCount: number;
@@ -34,7 +34,7 @@ export function ThreadHistoryTopBar({
   return (
     <div
       data-testid="timeline-history-top-bar"
-      className="mx-auto mb-4 flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3 py-2"
+      className="mx-auto mb-4 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3 py-2"
     >
       <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
         <History className="size-3.5 shrink-0 text-subtle-foreground" />
@@ -48,7 +48,7 @@ export function ThreadHistoryTopBar({
 
       <div className="flex items-center gap-2">
         {historyError && (
-          <span className="text-xs text-destructive">
+          <span className="text-xs text-destructive-surface-foreground">
             {historyError || t("thread.historyLoadError")}
           </span>
         )}
@@ -63,7 +63,7 @@ export function ThreadHistoryTopBar({
             className="gap-1.5 bg-surface hover:border-border-hover"
           >
             {loadingOlder ? (
-              <Spinner />
+              <AppSpinner />
             ) : historyError ? (
               <RefreshCw />
             ) : (
@@ -106,7 +106,7 @@ export function ThreadHistoryBottomBar({
   return (
     <div
       data-testid="timeline-history-bottom-bar"
-      className="mx-auto mt-2 mb-4 flex w-full max-w-6xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3 py-2"
+      className="mx-auto mt-2 mb-4 flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3 py-2"
     >
       <span className="text-sm text-muted-foreground">
         {t("thread.historyAnchoredNotice")}
@@ -121,7 +121,7 @@ export function ThreadHistoryBottomBar({
           onClick={onLoadNewer}
           className="gap-1.5 bg-surface hover:border-border-hover"
         >
-          {loadingNewer ? <Spinner /> : <ArrowDown />}
+          {loadingNewer ? <AppSpinner /> : <ArrowDown />}
           <span>
             {loadingNewer
               ? t("thread.historyLoadingNewer")

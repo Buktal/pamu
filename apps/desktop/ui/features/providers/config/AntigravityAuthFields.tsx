@@ -1,14 +1,13 @@
 /**
- * Google Antigravity sign-in settings inside the instance settings form: auth method choice,
- * conditional GCP project/location, and a zero-echo API key field. Saved with the shared save bar.
+ * Google Antigravity authentication rows: dropdown method picker ordered before
+ * conditional GCP project/region fields and zero-echo API key input.
  */
 
 import type { AntigravityAuthMethod } from "@pamu/contracts";
-import { cn } from "cn";
-import { Check } from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable } from "@/components/Button";
-import { FormField, FormFieldLabel } from "@/components/FormField";
+import { AppSelect } from "@/components/FormField";
+import { SettingsRow } from "@/components/SettingsLayout";
 import { SecretField } from "@/components/secret-field";
 import { Input } from "@/components/ui/input";
 import type { TranslationKey } from "@/i18n";
@@ -27,15 +26,18 @@ const ANTIGRAVITY_AUTH_METHODS: readonly {
 export interface AntigravityAuthFieldsProps {
   draft: ProviderInstanceFormDraft;
   disabled: boolean;
+  /** Optional inline auth status or diagnostic replacing the default mode hint. */
+  authStatusNote?: ReactNode;
   onDraftChange: (
     updater: (prev: ProviderInstanceFormDraft) => ProviderInstanceFormDraft,
   ) => void;
 }
 
-// Renders the Antigravity auth method picker plus the fields that method requires.
+// Renders the Antigravity auth method dropdown plus aligned 320px conditional credential rows.
 export function AntigravityAuthFields({
   draft,
   disabled,
+  authStatusNote,
   onDraftChange,
 }: AntigravityAuthFieldsProps) {
   const { t } = useTranslation();
@@ -47,98 +49,118 @@ export function AntigravityAuthFields({
     draft.authMethod === "agent-platform";
 
   return (
-    <>
-      <FormField>
-        <FormFieldLabel>{t("provider.agyAuthMethodLabel")}</FormFieldLabel>
-        <div className="flex flex-wrap gap-1.5">
-          {ANTIGRAVITY_AUTH_METHODS.map((option) => {
-            const selected = draft.authMethod === option.id;
-            return (
-              <Pressable
-                key={option.id}
-                type="button"
-                disabled={disabled}
-                data-testid={`agy-auth-method-${option.id}`}
-                aria-pressed={selected}
-                onClick={() =>
-                  onDraftChange((prev) => ({ ...prev, authMethod: option.id }))
-                }
-                className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selected
-                    ? "border-border-hover bg-selected font-medium text-foreground"
-                    : "border-border-subtle text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-                )}
-              >
-                {selected && <Check className="size-3.5 shrink-0" />}
-                {t(option.labelKey)}
-              </Pressable>
-            );
-          })}
-        </div>
-      </FormField>
+    <div
+      data-testid="agy-auth-fields"
+      data-auth-method={draft.authMethod}
+      className="divide-y divide-border"
+    >
+      <SettingsRow
+        label={t("provider.agyAuthMethodLabel")}
+        description={authStatusNote ?? t("provider.agyAuthMethodHint")}
+        control={
+          <AppSelect
+            value={draft.authMethod}
+            onValueChange={(next) =>
+              onDraftChange((prev) => ({ ...prev, authMethod: next }))
+            }
+            ariaLabel={t("provider.agyAuthMethodLabel")}
+            testId="agy-auth-method-select"
+            disabled={disabled}
+            triggerClassName="w-48"
+            options={ANTIGRAVITY_AUTH_METHODS.map((option) => ({
+              value: option.id,
+              label: t(option.labelKey),
+              testId: `agy-auth-method-${option.id}`,
+            }))}
+          />
+        }
+      />
 
       {needsGcpFields && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <FormField>
-            <FormFieldLabel htmlFor="agy-gcp-project">
-              {t("provider.agyGcpProjectLabel")}
-            </FormFieldLabel>
-            <Input
-              id="agy-gcp-project"
-              data-testid="agy-gcp-project-input"
-              type="text"
-              disabled={disabled}
-              value={draft.gcpProject}
-              onChange={(event) =>
-                onDraftChange((prev) => ({
-                  ...prev,
-                  gcpProject: event.target.value,
-                }))
-              }
-              placeholder={t("provider.agyGcpProjectPlaceholder")}
-              className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-            />
-          </FormField>
-          <FormField>
-            <FormFieldLabel htmlFor="agy-gcp-location">
-              {t("provider.agyGcpLocationLabel")}
-            </FormFieldLabel>
-            <Input
-              id="agy-gcp-location"
-              data-testid="agy-gcp-location-input"
-              type="text"
-              disabled={disabled}
-              value={draft.gcpLocation}
-              onChange={(event) =>
-                onDraftChange((prev) => ({
-                  ...prev,
-                  gcpLocation: event.target.value,
-                }))
-              }
-              placeholder={t("provider.agyGcpLocationPlaceholder")}
-              className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
-            />
-          </FormField>
-        </div>
+        <>
+          <SettingsRow
+            controlWidth="input"
+            label={
+              <label htmlFor="agy-gcp-project">
+                {t("provider.agyGcpProjectLabel")}
+              </label>
+            }
+            description={t("provider.agyGcpProjectHint")}
+            control={
+              <Input
+                id="agy-gcp-project"
+                data-testid="agy-gcp-project-input"
+                type="text"
+                disabled={disabled}
+                value={draft.gcpProject}
+                onChange={(event) =>
+                  onDraftChange((prev) => ({
+                    ...prev,
+                    gcpProject: event.target.value,
+                  }))
+                }
+                placeholder={t("provider.agyGcpProjectPlaceholder")}
+                className="h-8 w-full border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
+              />
+            }
+          />
+
+          <SettingsRow
+            controlWidth="input"
+            label={
+              <label htmlFor="agy-gcp-location">
+                {t("provider.agyGcpLocationLabel")}
+              </label>
+            }
+            description={t("provider.agyGcpLocationHint")}
+            control={
+              <Input
+                id="agy-gcp-location"
+                data-testid="agy-gcp-location-input"
+                type="text"
+                disabled={disabled}
+                value={draft.gcpLocation}
+                onChange={(event) =>
+                  onDraftChange((prev) => ({
+                    ...prev,
+                    gcpLocation: event.target.value,
+                  }))
+                }
+                placeholder={t("provider.agyGcpLocationPlaceholder")}
+                className="h-8 w-full border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
+              />
+            }
+          />
+        </>
       )}
 
       {needsApiKey && (
-        <SecretField
-          id="agy-apikey"
-          label={t("provider.agyApiKeyLabel")}
-          draft={draft.apiKey}
-          disabled={disabled}
-          placeholder={t("provider.secretEnterNewPlaceholder")}
-          maskedBadgeTestId="agy-apikey-masked-badge"
-          replaceTestId="agy-apikey-replace"
-          clearTestId="agy-apikey-clear"
-          inputTestId="agy-apikey-input"
-          onChange={(next) =>
-            onDraftChange((prev) => ({ ...prev, apiKey: next }))
+        <SettingsRow
+          controlWidth="input"
+          label={
+            <label htmlFor="agy-apikey">{t("provider.agyApiKeyLabel")}</label>
+          }
+          description={t("provider.agyApiKeyHint")}
+          control={
+            <SecretField
+              compact
+              className="w-full"
+              id="agy-apikey"
+              ariaLabel={t("provider.agyApiKeyLabel")}
+              draft={draft.apiKey}
+              disabled={disabled}
+              placeholder={t("provider.secretEnterNewPlaceholder")}
+              maskedBadgeTestId="agy-apikey-masked-badge"
+              replaceTestId="agy-apikey-replace"
+              clearTestId="agy-apikey-clear"
+              inputTestId="agy-apikey-input"
+              onChange={(next) =>
+                onDraftChange((prev) => ({ ...prev, apiKey: next }))
+              }
+            />
           }
         />
       )}
-    </>
+    </div>
   );
 }

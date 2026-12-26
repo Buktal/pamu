@@ -159,7 +159,9 @@ function ExternalMcpDialogs({
       <ConfirmDialog
         open={Boolean(deletingServer)}
         tone="destructive"
+        locked={busy}
         busy={busy}
+        closeLabel={t("extensions.mcp.form.cancel")}
         title={t("extensions.mcp.deleteConfirmTitle")}
         description={t("extensions.mcp.deleteConfirmDescription", {
           name: deletingServer?.name ?? "",
@@ -168,11 +170,11 @@ function ExternalMcpDialogs({
           if (!nextOpen) onCloseDelete();
         }}
         footer={
-          <div className="flex items-center justify-end gap-2">
+          <>
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size="default"
               disabled={busy}
               onClick={onCloseDelete}
             >
@@ -181,13 +183,13 @@ function ExternalMcpDialogs({
             <Button
               type="button"
               variant="destructive"
-              size="sm"
+              size="default"
               disabled={busy}
               onClick={onConfirmDelete}
             >
               {t("extensions.mcp.deleteServer")}
             </Button>
-          </div>
+          </>
         }
       />
     </>
@@ -403,6 +405,7 @@ export function ExternalMcpSection({
         externalMcpSupported={
           providerCapabilitiesByInstance?.[effectiveProviderId]?.externalMcp
         }
+        userConfigs={userConfigsQuery.data}
         snapshot={snapshot}
         isFetching={isFetching}
         probingServerIds={probingIds}

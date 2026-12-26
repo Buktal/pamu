@@ -382,7 +382,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
           lockReason: null,
           hasSubmodules: false,
         },
-        expectedSnippet: "Manage Worktrees",
+        expectedSnippet: "Manage worktrees",
       },
       {
         removal: {
@@ -420,7 +420,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
           lockReason: null,
           hasSubmodules: false,
         },
-        expectedSnippet: "Failed to remove the managed worktree",
+        expectedSnippet: "Failed to remove the worktree copy",
       },
     ];
 

@@ -18,8 +18,8 @@ import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { SettingsCard } from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import { THREAD_CONTENT_AXIS_CLASS } from "@/lib/utils";
 import type { PendingWorktreeCreationState } from "./worktreeCreationModel";
 
@@ -69,11 +69,11 @@ function WorktreeCreationHeader({
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
         {isTerminalFailure ? (
-          <AlertTriangle className="size-4 shrink-0 text-destructive" />
+          <AlertTriangle className="size-4 shrink-0 text-destructive-surface-foreground" />
         ) : creation.phase === "starting_session" ? (
           <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
         ) : (
-          <Spinner className="size-4 shrink-0 text-muted-foreground" />
+          <AppSpinner className="size-4 shrink-0 text-muted-foreground" />
         )}
         <span className="text-base font-medium text-foreground">{title}</span>
       </div>
@@ -89,7 +89,7 @@ function WorktreeCreationHeader({
           className="gap-1.5"
         >
           {creation.cancelling ? (
-            <Spinner className="size-3" />
+            <AppSpinner className="size-3" />
           ) : (
             <X className="size-3" />
           )}
@@ -137,7 +137,7 @@ function WorktreeCreationOutputSection({
       </Pressable>
       <Collapsible open={expanded}>
         <SmoothCollapsibleContent>
-          <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground">
+          <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-foreground">
             {output}
           </pre>
         </SmoothCollapsibleContent>
@@ -244,7 +244,7 @@ export function WorktreeCreationStage({
     <div
       data-testid="worktree-creation-stage"
       data-phase={creation.phase}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]"
     >
       <div
         className={cn(
@@ -254,7 +254,7 @@ export function WorktreeCreationStage({
       >
         {creation.promptText.trim().length > 0 && (
           <div className="flex justify-end">
-            <div className="max-w-xl rounded-xl rounded-tr-xs border border-border-subtle bg-surface px-4 py-2.5 text-base whitespace-pre-wrap break-words text-foreground">
+            <div className="max-w-xl rounded-xl rounded-tr-xs border border-border-subtle bg-message-user px-4 py-2.5 text-base whitespace-pre-wrap break-words text-message-user-foreground">
               {creation.promptText}
             </div>
           </div>

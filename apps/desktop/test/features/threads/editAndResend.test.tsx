@@ -68,6 +68,12 @@ function createMockEditorHandle(initial?: {
     insertSlashTrigger: () => {
       currentText += "/";
     },
+    insertSkillTrigger: () => {
+      currentText += "$";
+    },
+    insertSkillMention: (name: string) => {
+      currentText += `$${name} `;
+    },
     insertText: (text: string) => {
       currentText += text;
     },

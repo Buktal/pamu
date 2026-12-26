@@ -375,6 +375,16 @@ pub fn create_instance(
         builtin_default: false,
         environment,
         config,
+        hidden_models: input
+            .hidden_models
+            .into_iter()
+            .map(|id| id.trim().to_string())
+            .collect(),
+        favorite_models: input
+            .favorite_models
+            .into_iter()
+            .map(|id| id.trim().to_string())
+            .collect(),
         last_permission_mode: None,
         last_model_id: None,
         last_reasoning_effort: None,
@@ -435,6 +445,18 @@ pub fn update_instance(
     if let Some(enabled) = input.enabled {
         updated.enabled = enabled;
     }
+    if let Some(hidden_models) = input.hidden_models {
+        updated.hidden_models = hidden_models
+            .into_iter()
+            .map(|id| id.trim().to_string())
+            .collect();
+    }
+    if let Some(favorite_models) = input.favorite_models {
+        updated.favorite_models = favorite_models
+            .into_iter()
+            .map(|id| id.trim().to_string())
+            .collect();
+    }
     if let Some(incoming_config) = input.config {
         if incoming_config.provider_kind() != existing.provider_kind {
             return Err(ProviderInstanceStoreError::invalid(
@@ -490,7 +512,7 @@ pub fn update_instance(
     }
 }
 
-/// Deletes a non-default provider instance and removes all `sec_*` vault entries it owned.
+/// Deletes any configured provider instance and removes all `sec_*` vault entries it owned.
 pub fn delete_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
@@ -502,15 +524,14 @@ pub fn delete_instance(
             let Some(existing) = current.provider_instances.get(instance_id) else {
                 return Err(ProviderInstanceStoreError::not_found(instance_id));
             };
-            if existing.builtin_default {
-                return Err(ProviderInstanceStoreError::invalid(
-                    "内置默认实例不可删除，可在设置中将其禁用",
-                ));
-            }
             let owned = existing.owned_secret_refs();
             current.provider_instances.remove(instance_id);
             if current.default_provider_instance_id.as_deref() == Some(instance_id) {
-                current.default_provider_instance_id = None;
+                current.default_provider_instance_id = current
+                    .provider_instances
+                    .values()
+                    .find(|inst| inst.enabled)
+                    .map(|inst| inst.id.clone());
             }
             Ok(owned)
         })?;

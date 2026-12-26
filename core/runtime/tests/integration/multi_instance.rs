@@ -290,6 +290,8 @@ fn claude_instance(
             home_path: home_path.map(ToOwned::to_owned),
             ..ClaudeInstanceConfig::default()
         }),
+        hidden_models: Vec::new(),
+        favorite_models: Vec::new(),
         last_permission_mode: None,
         last_model_id: None,
         last_reasoning_effort: None,

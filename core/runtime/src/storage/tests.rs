@@ -501,7 +501,7 @@ fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
 }
 
 /// Verifies snapshots project completed tool/reasoning items to `<= 4 KiB` previews while
-/// `get_turn_item_detail` returns the full retained 64 KiB / 32 KiB payload and plans persist cleanly.
+/// `get_turn_item_detail` returns the full retained 64 KiB / 2 MiB payload and plans persist cleanly.
 #[test]
 fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan() {
     let dir = tempfile::tempdir().unwrap();
@@ -3368,4 +3368,146 @@ fn prepare_database_restore_rejects_small_live_db_with_higher_schema_version_pre
         matches!(err, StorageError::UnsupportedDatabaseVersion),
         "expected UnsupportedDatabaseVersion, got: {err:?}"
     );
+}
+
+/// Verifies `list_auto_archive_candidate_ids` enforces its upper bound and excludes pinned,
+/// archived, and recent rows, and that `archive_thread_if_inactive` re-checks all predicates.
+#[test]
+fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guards() {
+    use crate::host_contracts::AUTO_ARCHIVE_MAX_BATCH_THREADS;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("auto-archive.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/auto-archive"),
+        path_str: "/virtual/auto-archive".into(),
+        identity_key: "/virtual/auto-archive".into(),
+        name: "auto-archive".into(),
+    };
+    let ws_id = store.upsert_workspace(&ws, 100).unwrap().id;
+    let cutoff = 10_000_i64;
+
+    // Insert more aged candidates than AUTO_ARCHIVE_MAX_BATCH_THREADS to verify hard limit.
+    let mut created_ids = Vec::new();
+    for idx in 0..(AUTO_ARCHIVE_MAX_BATCH_THREADS + 3) {
+        let id = Uuid::new_v4();
+        let mut thread = Thread {
+            id,
+            workspace_id: Some(ws_id),
+            workspace: ws.path.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            execution_root_available: true,
+            provider: ProviderLaunchSpec::new("codex"),
+            instance_id: "codex".into(),
+            instance_display_name: None,
+            instance_accent_color: None,
+            instance_deleted: false,
+            title: Some(format!("t-{idx}")),
+            title_locked: false,
+            native_session: None,
+            forked_from_thread_id: None,
+            forked_from_turn_id: None,
+            forked_from_turn_ordinal: None,
+            import_source_provider: None,
+            import_history_truncated: false,
+            imported_at: None,
+            context_usage: None,
+            context_usage_pending: false,
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            pinned_at: None,
+            archived_at: None,
+            created_at: idx as i64,
+            updated_at: idx as i64,
+        };
+        store
+            .insert_thread_with_workspace(None, &mut thread, idx as i64)
+            .unwrap();
+        created_ids.push(id);
+    }
+
+    let pinned_id = created_ids[0];
+    let recent_id = created_ids[1];
+    store.set_thread_pinned(pinned_id, Some(500), 1).unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE threads SET updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![cutoff, recent_id],
+        )
+        .unwrap();
+
+    let candidates = store
+        .list_auto_archive_candidate_ids(cutoff, AUTO_ARCHIVE_MAX_BATCH_THREADS)
+        .unwrap();
+    assert_eq!(candidates.len(), AUTO_ARCHIVE_MAX_BATCH_THREADS);
+    assert!(!candidates.contains(&pinned_id));
+    assert!(!candidates.contains(&recent_id));
+
+    assert!(
+        store
+            .archive_thread_if_inactive(pinned_id, cutoff, cutoff + 1, 2)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .archive_thread_if_inactive(recent_id, cutoff, cutoff + 1, 2)
+            .unwrap()
+            .is_none()
+    );
+    let target_id = candidates[0];
+    let archived = store
+        .archive_thread_if_inactive(target_id, cutoff, cutoff + 10, 2)
+        .unwrap()
+        .expect("old unpinned candidate should archive");
+    assert_eq!(archived.archived_at, Some(cutoff + 10));
+    assert!(archived.updated_at < cutoff);
+    assert!(
+        store
+            .archive_thread_if_inactive(target_id, cutoff, cutoff + 20, 3)
+            .unwrap()
+            .is_none()
+    );
+
+    // Verify archived threads reject late turn inserts at the SQLite boundary.
+    let late_turn = Turn {
+        id: Uuid::new_v4(),
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some("codex".into()),
+        provider: Some("codex".into()),
+        model_id: None,
+        prompt: "late turn".into(),
+        response: String::new(),
+        status: TurnStatus::Queued,
+        permission_mode: PermissionMode::ReadOnly,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        queue: None,
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: cutoff + 30,
+        completed_at: None,
+    };
+    let err = store
+        .insert_turn(target_id, &late_turn, 4, cutoff + 30)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        RuntimeError::Core(crate::error::RuntimeCoreError::ArchivedThreadReadOnly)
+    ));
+    let turn_count: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM turns WHERE thread_id = ?1",
+            [target_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(turn_count, 0);
 }

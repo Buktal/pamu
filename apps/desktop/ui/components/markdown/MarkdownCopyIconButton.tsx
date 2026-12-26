@@ -30,7 +30,7 @@ export function MarkdownCopyIconButton({
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
             aria-label={label}
             onClick={onClick}
             className={cn(

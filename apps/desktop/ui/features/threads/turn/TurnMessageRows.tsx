@@ -9,20 +9,12 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import {
-  Ban,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  FileText,
-  Folder,
-  Pencil,
-} from "lucide-react";
+import { Ban, Check, ChevronDown, ChevronUp, Copy, Pencil } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
@@ -32,7 +24,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import {
   type CheckpointRestoreContext,
   TurnCheckpointCard,
@@ -53,12 +45,16 @@ import {
   userPromptTargetId,
 } from "@/features/threads/timeline/timelineModel";
 import { useCopyFeedback } from "@/lib/clipboard";
+import { formatTurnTimestampLabel } from "@/lib/format";
 import {
   CompactionDivider,
   resolveTurnCompactionItem,
 } from "./CompactionDivider";
 import type { SubagentRowControls } from "./SubagentSummaryRow";
-import { TurnFailureCard } from "./TurnFailureCard";
+import {
+  TurnFailureCard,
+  type TurnFailureRecoveryActions,
+} from "./TurnFailureCard";
 import { CompletedWorkFoldRow, TurnSegmentsList } from "./TurnWorkSection";
 import { resolveTurnFailure } from "./turnFailureModel";
 import {
@@ -344,13 +340,13 @@ export function UserMessageRow({
                       title={ref.relativePath}
                       data-testid="user-message-reference-chip"
                       data-workspace-ref={ref.relativePath}
-                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-panel px-1.5 py-0.5 text-xs font-medium text-foreground"
+                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-ref-file-foreground/20 bg-ref-file px-1.5 py-0.5 text-xs font-medium text-ref-file-foreground"
                     >
-                      {ref.kind === "directory" ? (
-                        <Folder className="size-3 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <FileText className="size-3 shrink-0 text-muted-foreground" />
-                      )}
+                      <WorkspaceFileIcon
+                        name={ref.label}
+                        kind={ref.kind}
+                        className="size-3.5 shrink-0"
+                      />
                       <span className="truncate">
                         <HighlightedText
                           text={ref.label}
@@ -390,11 +386,6 @@ export function UserMessageRow({
                     ? t("thread.collapseUserMessage")
                     : t("thread.expandUserMessage")
                 }
-                title={
-                  effectiveExpanded
-                    ? t("thread.collapseUserMessage")
-                    : t("thread.expandUserMessage")
-                }
                 onClick={() => setExpanded((value) => !value)}
                 className="inline-flex h-7 cursor-pointer items-center justify-center rounded-full border border-border bg-background px-2.5 text-muted-foreground shadow-sm transition-colors hover:border-border-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -413,7 +404,7 @@ export function UserMessageRow({
         (Boolean(onEditAndResend) && attachments.length > 0)) && (
         <div
           data-testid="user-turn-hover-actions"
-          className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
+          className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
         >
           {text.trim().length > 0 && (
             <CopyMarkdownActionButton
@@ -465,6 +456,7 @@ interface AssistantMessageRowProps {
   canRetry: boolean;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
+  failureRecovery?: TurnFailureRecoveryActions;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
   showRowHighlightRing?: boolean;
@@ -473,6 +465,85 @@ interface AssistantMessageRowProps {
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
+}
+
+// Renders completed assistant footer icon actions (copy, fork) beside a quiet completion timestamp.
+function AssistantTurnFooterActions({
+  turn,
+  assistantMarkdown,
+  showCopy,
+  showFork,
+  forkContext,
+}: {
+  turn: Turn;
+  assistantMarkdown: string;
+  showCopy: boolean;
+  showFork: boolean;
+  forkContext?: ThreadForkContext;
+}) {
+  const { t, i18n } = useTranslation();
+  const turnForkAvailability =
+    showFork && forkContext
+      ? forkContext.resolveTurnForkAvailability(turn)
+      : null;
+  const isForkingThisTurn =
+    showFork &&
+    forkContext !== undefined &&
+    forkContext.forkingTurnId === turn.id;
+  const timestampLabel =
+    turn.kind === "standard" &&
+    turn.status === "completed" &&
+    !isSyntheticForkNoticeTurn(turn)
+      ? formatTurnTimestampLabel(
+          turn.completedAt ?? turn.startedAt,
+          i18n.language,
+          (time) => t("thread.turnTimestampYesterday", { time }),
+        )
+      : null;
+
+  if (
+    !showCopy &&
+    !(showFork && turnForkAvailability && forkContext) &&
+    !timestampLabel
+  ) {
+    return null;
+  }
+
+  return (
+    <div
+      data-testid="turn-hover-actions"
+      className={cn(
+        "flex items-center gap-1 pt-0.5 transition-opacity duration-150",
+        isForkingThisTurn
+          ? "opacity-100"
+          : "opacity-0 group-hover/assistant-turn:opacity-100 group-focus-within/assistant-turn:opacity-100",
+      )}
+    >
+      {showCopy && (
+        <CopyMarkdownActionButton
+          text={assistantMarkdown}
+          testId="copy-assistant-markdown-button"
+        />
+      )}
+      {showFork && turnForkAvailability && forkContext && (
+        <ForkDestinationMenu
+          turnId={turn.id}
+          isGitRepo={forkContext.isGitRepo}
+          availability={turnForkAvailability}
+          isForking={isForkingThisTurn}
+          onSelectTarget={(target) => forkContext.onForkAtTurn(turn.id, target)}
+        />
+      )}
+      {timestampLabel && (
+        <span
+          data-testid="turn-completed-timestamp"
+          className="ml-1 select-none text-sm tabular-nums text-subtle-foreground"
+        >
+          {timestampLabel}
+        </span>
+      )}
+    </div>
+  );
 }
 
 // Renders one assistant response row with two-level work folding, Markdown prose, calm failure card, and status banners.
@@ -484,6 +555,7 @@ export function AssistantMessageRow({
   canRetry,
   retryDisabled,
   onRetryTurn,
+  failureRecovery,
   matches,
   activeMatchIndex,
   showRowHighlightRing = true,
@@ -551,11 +623,6 @@ export function AssistantMessageRow({
     turn.status === "completed" &&
     assistantMarkdown.length > 0 &&
     !isSyntheticForkNoticeTurn(turn);
-  const turnForkAvailability = showTurnForkAction
-    ? forkContext.resolveTurnForkAvailability(turn)
-    : null;
-  const isForkingThisTurn =
-    showTurnForkAction && forkContext.forkingTurnId === turn.id;
 
   return (
     <div
@@ -603,7 +670,7 @@ export function AssistantMessageRow({
 
       {active && (
         <div className="flex items-center gap-2 pt-1 text-base text-muted-foreground">
-          <Spinner className="size-4 shrink-0 text-muted-foreground" />
+          <AppSpinner className="size-4 shrink-0 text-muted-foreground" />
           <span
             className={cn(
               turn.status !== "stopping" &&
@@ -624,6 +691,8 @@ export function AssistantMessageRow({
           canRetry={canRetry}
           retryDisabled={retryDisabled}
           onRetry={() => onRetryTurn(turn.id, turn.prompt)}
+          recovery={failureRecovery}
+          turnTimestampMs={turn.completedAt ?? turn.startedAt}
           targetId={failureTarget}
           searchHighlight={resolveSearchTargetHighlight(
             matches,
@@ -648,36 +717,13 @@ export function AssistantMessageRow({
         restoreContext={checkpointRestoreContext}
       />
 
-      {(showAssistantCopyAction ||
-        (showTurnForkAction && turnForkAvailability && forkContext)) && (
-        <div
-          data-testid="turn-hover-actions"
-          className={cn(
-            "flex items-center gap-1 pt-0.5 transition-opacity",
-            isForkingThisTurn
-              ? "opacity-100"
-              : "opacity-0 group-hover/assistant-turn:opacity-100 group-focus-within/assistant-turn:opacity-100",
-          )}
-        >
-          {showAssistantCopyAction && (
-            <CopyMarkdownActionButton
-              text={assistantMarkdown}
-              testId="copy-assistant-markdown-button"
-            />
-          )}
-          {showTurnForkAction && turnForkAvailability && forkContext && (
-            <ForkDestinationMenu
-              turnId={turn.id}
-              isGitRepo={forkContext.isGitRepo}
-              availability={turnForkAvailability}
-              isForking={isForkingThisTurn}
-              onSelectTarget={(target) =>
-                forkContext.onForkAtTurn(turn.id, target)
-              }
-            />
-          )}
-        </div>
-      )}
+      <AssistantTurnFooterActions
+        turn={turn}
+        assistantMarkdown={assistantMarkdown}
+        showCopy={showAssistantCopyAction}
+        showFork={showTurnForkAction}
+        forkContext={forkContext}
+      />
     </div>
   );
 }

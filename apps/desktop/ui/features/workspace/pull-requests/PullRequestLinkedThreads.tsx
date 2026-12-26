@@ -14,9 +14,9 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import { useNavigationStore } from "@/state";
 
 export interface PullRequestLinkedThreadsProps {
@@ -118,7 +118,7 @@ export function PullRequestLinkedThreads({
         data-testid="pr-linked-threads-loading"
         className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground"
       >
-        <Spinner className="size-3.5" />
+        <AppSpinner className="size-3.5" />
         <span>{t("pullRequests.linkedThreadsLoading")}</span>
       </div>
     );
@@ -157,7 +157,7 @@ export function PullRequestLinkedThreads({
   return (
     <div
       data-testid="pr-linked-threads-section"
-      className="flex max-h-40 flex-col gap-0.5 overflow-y-auto"
+      className="flex max-h-40 flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]"
     >
       {threads.map((thread) => (
         <PullRequestLinkedThreadRow

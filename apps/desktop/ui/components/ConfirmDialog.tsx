@@ -9,18 +9,19 @@ import { cn } from "cn";
 import { AlertTriangle, Info, ShieldAlert, X } from "lucide-react";
 import type * as React from "react";
 import { useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
   AlertDialogDescription,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Spinner } from "@/components/ui/spinner";
 import {
   type AppButtonVariant,
   BUTTON_VARIANT_DATA_ATTR,
   Button,
 } from "./Button";
 import { AppAlertDialogContent } from "./Overlays";
+import { AppSpinner } from "./Spinner";
 
 const confirmToneIconVariants = cva(
   "flex size-8 shrink-0 items-center justify-center rounded-lg border [&_svg]:size-4",
@@ -130,15 +131,21 @@ export function ConfirmDialogBody({
   className,
 }: ConfirmDialogBodyProps) {
   const titleClass = "text-xl font-semibold text-foreground";
-  const descriptionClass = "text-sm text-muted-foreground";
+  const descriptionClass = "text-sm text-pretty text-muted-foreground";
 
   return (
-    <div className={cn("flex flex-col gap-4", className)}>
-      <div className="flex flex-col gap-2">
+    <div
+      className={cn(
+        "flex flex-col gap-4",
+        withinAlertDialog && "min-h-0 flex-1",
+        className,
+      )}
+    >
+      <div className="flex shrink-0 flex-col gap-2">
         <div className="flex items-center gap-2.5 pr-9">
           <div className={confirmToneIconVariants({ tone })}>
             {busy ? (
-              <Spinner className="size-4" />
+              <AppSpinner className="size-4" />
             ) : (
               (icon ?? renderDefaultToneIcon(tone))
             )}
@@ -160,13 +167,26 @@ export function ConfirmDialogBody({
         ) : null}
       </div>
 
-      {children}
+      {children ? (
+        withinAlertDialog ? (
+          <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+            {children}
+          </div>
+        ) : (
+          children
+        )
+      ) : null}
 
       {footer ? (
         <div
           ref={footerRef}
           data-slot="confirm-dialog-footer"
-          className="flex flex-wrap items-center justify-end gap-2"
+          className={cn(
+            "flex shrink-0 flex-wrap items-center justify-end gap-2",
+            withinAlertDialog
+              ? "-mx-5 -mb-5 rounded-b-2xl border-t border-border-subtle bg-surface px-5 py-3.5"
+              : "border-t border-border-subtle pt-3",
+          )}
         >
           {footer}
         </div>
@@ -181,12 +201,14 @@ export function ConfirmDialog({
   onOpenChange,
   locked = false,
   showCloseButton = true,
-  closeLabel = "Close",
+  closeLabel,
   contentTestId,
   contentClassName,
   initialFocus,
   ...bodyProps
 }: ConfirmDialogProps) {
+  const { t } = useTranslation();
+  const resolvedCloseLabel = closeLabel ?? t("about.close");
   // Blocks backdrop and Escape dismissal whenever an irreversible save or shutdown is in progress.
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && locked) return;
@@ -210,7 +232,10 @@ export function ConfirmDialog({
         ref={popupRef}
         data-testid={contentTestId}
         initialFocus={resolvedInitialFocus}
-        className={contentClassName}
+        className={cn(
+          "flex max-h-[85dvh] flex-col overflow-hidden",
+          contentClassName,
+        )}
       >
         <ConfirmDialogBody
           {...bodyProps}
@@ -222,7 +247,7 @@ export function ConfirmDialog({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label={closeLabel}
+            aria-label={resolvedCloseLabel}
             onClick={() => handleOpenChange(false)}
             className="absolute top-3.5 right-3.5 text-muted-foreground"
           >

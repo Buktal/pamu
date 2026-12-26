@@ -5,9 +5,10 @@
 
 import type { TurnAttachmentMeta } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
-import { FileText, Image as ImageIcon, Paperclip } from "lucide-react";
+import { Image as ImageIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getAttachmentPreview } from "@/agent/client";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   formatAttachmentBytes,
   isImageAttachmentMime,
@@ -115,17 +116,15 @@ export function TurnAttachmentsList({
             data-testid={`turn-attachment-${attachment.id}`}
             data-attachment-kind="file"
             title={`${attachment.fileName} (${formatAttachmentBytes(attachment.sizeBytes)})`}
-            className="inline-flex h-8 max-w-52 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-foreground"
+            className="inline-flex h-8 max-w-52 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 text-sm text-foreground"
           >
-            {attachment.mimeType === "text/plain" ||
-            attachment.mimeType === "text/markdown" ||
-            attachment.mimeType === "application/pdf" ? (
-              <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
-            )}
+            <WorkspaceFileIcon
+              name={attachment.fileName}
+              kind="file"
+              className="size-4 shrink-0"
+            />
             <span className="truncate font-medium">{attachment.fileName}</span>
-            <span className="shrink-0 font-mono text-muted-foreground">
+            <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
               {formatAttachmentBytes(attachment.sizeBytes)}
             </span>
           </div>

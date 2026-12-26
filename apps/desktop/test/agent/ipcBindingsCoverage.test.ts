@@ -16,6 +16,7 @@ import {
   PROVIDER_AUTH_CHANGED_EVENT,
   RUNTIME_QUOTA_UPDATED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
+  THREADS_AUTO_ARCHIVED_EVENT,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
@@ -97,12 +98,14 @@ import {
   exportDiagnosticBundle,
   getDesktopSettings,
   getHostInfo,
+  getLocalStorageInfo,
   getPendingExitSummary,
   getTerminalShellInfo,
   getUpdateState,
   getWorktreesDirectoryInfo,
   installUpdateAndRestart,
   openInExternalEditor,
+  openLocalDataDir,
   pickAttachments,
   pickDatabaseSnapshot,
   pickTerminalShell,
@@ -126,6 +129,8 @@ describe("generated IPC bindings dispatch coverage", () => {
     restoreBridge = fake.restore;
 
     await getPendingExitSummary();
+    await getLocalStorageInfo();
+    await openLocalDataDir();
     await exportDatabaseSnapshot();
     await pickDatabaseSnapshot();
     await restoreDatabaseSnapshot({
@@ -175,6 +180,8 @@ describe("generated IPC bindings dispatch coverage", () => {
     expect(commands).toEqual(
       expect.arrayContaining([
         "shell_get_pending_exit_summary",
+        "shell_get_storage_info",
+        "shell_open_data_dir",
         "shell_export_database_snapshot",
         "shell_pick_database_snapshot",
         "shell_restore_database_snapshot",
@@ -461,7 +468,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 12 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 13 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -499,6 +506,10 @@ describe("generated IPC bindings dispatch coverage", () => {
           hasPendingInteraction: false,
           completedAt: 1,
         },
+      },
+      {
+        name: THREADS_AUTO_ARCHIVED_EVENT,
+        payload: { threadIds: ["t-1"] },
       },
       { name: UPDATER_STATE_EVENT, payload: { status: "idle" } },
       {

@@ -20,7 +20,6 @@ import {
 import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import {
   HandoffDividerBody,
-  PendingHandoffPreviewDivider,
   type PendingProviderSwitchDraft,
   SwitchStrip,
   useProviderSwitchStore,
@@ -127,7 +126,7 @@ describe("provider switch & transparent handoff UI", () => {
     expect(instancesHtml).toContain("Codex Local");
   });
 
-  test("SwitchStrip and PendingHandoffPreviewDivider display route, strategy, toggle, and undo", () => {
+  test("SwitchStrip displays route, strategy, toggle, and undo", () => {
     const draft: PendingProviderSwitchDraft = {
       targetInstanceId: "codex-a",
       targetDisplayName: "Codex Local",
@@ -180,15 +179,6 @@ describe("provider switch & transparent handoff UI", () => {
     );
     expect(repairStripHtml).toContain('data-testid="provider-switch-strip"');
     expect(repairStripHtml).not.toContain('data-testid="switch-strip-undo"');
-
-    const previewHtml = renderWithI18n(
-      createElement(PendingHandoffPreviewDivider, {
-        sourceLabel: "Claude Work",
-        draft,
-      }),
-    );
-    expect(previewHtml).toContain('data-testid="handoff-pending-preview"');
-    expect(previewHtml).toContain("Claude Work → Codex Local");
   });
 
   test("HandoffDividerBody renders route, strategy, and expandable verbatim handoff text", () => {

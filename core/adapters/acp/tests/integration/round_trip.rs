@@ -956,7 +956,16 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
             command_path: Some(peer.to_string_lossy().into_owned()),
             command_args: vec![],
             auth_method_id: Some("oauth-token".into()),
-            custom_models: vec!["gemini-2.5-pro".into(), "custom-local-llm".into()],
+            custom_models: vec![
+                pamu_provider_api::CustomModelConfig {
+                    id: "gemini-2.5-pro".into(),
+                    ..Default::default()
+                },
+                pamu_provider_api::CustomModelConfig {
+                    id: "custom-local-llm".into(),
+                    ..Default::default()
+                },
+            ],
             ..AcpInstanceConfig::default()
         })),
     };

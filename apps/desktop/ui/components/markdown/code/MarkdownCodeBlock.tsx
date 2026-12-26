@@ -20,6 +20,7 @@ import {
 import { useCopyFeedback } from "@/lib/clipboard";
 import {
   type CodeThemeMode,
+  type HighlightedCodeLine,
   type HighlightedCodeResult,
   normalizeCodeLanguage,
 } from "./shikiHighlighter";
@@ -36,6 +37,74 @@ const SHIKI_FONT_ITALIC = 1;
 const SHIKI_FONT_BOLD = 2;
 const SHIKI_FONT_UNDERLINE = 4;
 
+const CODE_ICON_FILENAMES: Readonly<Record<string, string>> = {
+  typescript: "snippet.ts",
+  javascript: "snippet.js",
+  python: "snippet.py",
+  rust: "snippet.rs",
+  powershell: "snippet.ps1",
+  pwsh: "snippet.ps1",
+  kotlin: "snippet.kt",
+  shell: "snippet.sh",
+  bash: "snippet.sh",
+  zsh: "snippet.sh",
+  sh: "snippet.sh",
+  csharp: "snippet.cs",
+  "c++": "snippet.cpp",
+  golang: "snippet.go",
+  ruby: "snippet.rb",
+  markdown: "snippet.md",
+  yaml: "snippet.yaml",
+  yml: "snippet.yaml",
+  dockerfile: "Dockerfile",
+  docker: "Dockerfile",
+  makefile: "Makefile",
+  make: "Makefile",
+  terraform: "snippet.tf",
+  hcl: "snippet.tf",
+  protobuf: "snippet.proto",
+  objectivec: "snippet.m",
+  "objective-c": "snippet.m",
+  elixir: "snippet.ex",
+  erlang: "snippet.erl",
+  haskell: "snippet.hs",
+  ocaml: "snippet.ml",
+  clojure: "snippet.clj",
+  julia: "snippet.jl",
+  text: "snippet.txt",
+  plaintext: "snippet.txt",
+};
+
+// Maps normalized Shiki fence language names to representative filenames for Material file icons.
+function resolveCodeIconFileName(language: string): string {
+  const key = language.toLowerCase();
+  return CODE_ICON_FILENAMES[key] ?? `snippet.${key}`;
+}
+
+// Renders inline tokenized spans for a single Shiki-highlighted line.
+export function ShikiTokenSpans({ line }: { line: HighlightedCodeLine }) {
+  return (
+    <>
+      {line.tokens.map((token) => {
+        const styleFlag = token.fontStyle ?? 0;
+        return (
+          <span
+            key={`tok-${line.lineNumber}-${token.offset}`}
+            style={token.color ? { color: token.color } : undefined}
+            className={cn(
+              (styleFlag & SHIKI_FONT_ITALIC) !== 0 && "italic",
+              (styleFlag & SHIKI_FONT_BOLD) !== 0 && "font-semibold",
+              (styleFlag & SHIKI_FONT_UNDERLINE) !== 0 && "underline",
+            )}
+          >
+            {token.content}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 // Renders tokenized Shiki lines as inline spans separated by exact '\n' characters so manual copy matches plain text.
 function MarkdownHighlightedCode({
   result,
@@ -48,22 +117,7 @@ function MarkdownHighlightedCode({
         const isLastLine = line.lineNumber === result.lines.length;
         return (
           <Fragment key={`line-${line.lineNumber}`}>
-            {line.tokens.map((token) => {
-              const styleFlag = token.fontStyle ?? 0;
-              return (
-                <span
-                  key={`tok-${line.lineNumber}-${token.offset}`}
-                  style={token.color ? { color: token.color } : undefined}
-                  className={cn(
-                    (styleFlag & SHIKI_FONT_ITALIC) !== 0 && "italic",
-                    (styleFlag & SHIKI_FONT_BOLD) !== 0 && "font-semibold",
-                    (styleFlag & SHIKI_FONT_UNDERLINE) !== 0 && "underline",
-                  )}
-                >
-                  {token.content}
-                </span>
-              );
-            })}
+            <ShikiTokenSpans line={line} />
             {isLastLine ? null : "\n"}
           </Fragment>
         );
@@ -114,7 +168,7 @@ export function MarkdownCodeBlock({
       >
         <span className="inline-flex min-w-0 items-center gap-1.5 select-none">
           <WorkspaceFileIcon
-            name={`snippet.${normalizedLanguage}`}
+            name={resolveCodeIconFileName(normalizedLanguage)}
             kind="file"
             className="size-4 shrink-0"
           />
@@ -130,7 +184,7 @@ export function MarkdownCodeBlock({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   aria-label={wrapLabel}
                   aria-pressed={wrapped}
                   onClick={() => setWrapped((current) => !current)}

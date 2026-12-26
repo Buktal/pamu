@@ -9,7 +9,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
 export const appButtonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 text-base",
+  "group/button inline-flex shrink-0 cursor-pointer items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-default disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 text-base",
   {
     variants: {
       variant: {
@@ -22,17 +22,17 @@ export const appButtonVariants = cva(
         ghost:
           "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
         destructive:
-          "bg-destructive-solid text-destructive-foreground hover:bg-destructive-solid-hover focus-visible:border-destructive focus-visible:ring-ring disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
+          "bg-destructive-solid text-destructive-foreground hover:bg-destructive-solid-hover focus-visible:border-ring focus-visible:ring-ring/50 disabled:bg-surface-hover disabled:text-subtle-foreground disabled:opacity-100",
         "destructive-outline":
-          "border-destructive/40 bg-transparent text-destructive-surface-foreground hover:bg-destructive-surface aria-expanded:bg-destructive-surface",
+          "border-destructive/40 bg-transparent text-destructive-surface-foreground hover:border-destructive/60 hover:bg-destructive-surface aria-expanded:bg-destructive-surface",
         link: "text-primary-surface-foreground underline-offset-4 hover:underline",
       },
       size: {
         default:
-          "h-7 gap-1.5 rounded-md px-2.5 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
-        xs: "relative h-5 gap-1 rounded-md px-1.5 text-sm after:absolute after:-inset-1 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-6 gap-1 rounded-md px-2 text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-8 gap-1.5 rounded-lg px-3 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
+          "min-h-7 gap-1.5 rounded-md px-2.5 py-1 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
+        xs: "relative min-h-5 gap-1 rounded-md px-1.5 py-0.5 text-sm after:absolute after:-inset-1 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "min-h-6 gap-1 rounded-md px-2 py-0.5 text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "min-h-8 gap-1.5 rounded-lg px-3 py-1 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
         icon: "size-7 rounded-md [&_svg:not([class*='size-'])]:size-4",
         "icon-xs":
           "relative size-5 rounded-md after:absolute after:-inset-1 [&_svg:not([class*='size-'])]:size-3",
@@ -86,7 +86,7 @@ export function Button({
 }
 
 const PRESSABLE_BASE_CLASS =
-  "outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring";
+  "cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default";
 
 export type PressableProps = ButtonPrimitive.Props;
 

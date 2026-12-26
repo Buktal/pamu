@@ -14,8 +14,9 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import { PROVIDER_UI_CATALOG } from "@/features/providers";
+import { localizeCliBrokenReason } from "@/i18n";
 import { AgentBrandIcon } from "./AgentBrandIcon";
 import {
   formatMarketplaceVersionSummary,
@@ -28,6 +29,7 @@ export interface MarketplaceCardProps {
   entry: MarketplaceAgentEntry;
   configuredInstanceIds: readonly string[];
   busy: boolean;
+  showOriginBadge?: boolean;
   onOpenDetail: (agentId: string) => void;
   onPrimaryAction: (
     entry: MarketplaceAgentEntry,
@@ -40,6 +42,7 @@ export function MarketplaceCard({
   entry,
   configuredInstanceIds,
   busy,
+  showOriginBadge = true,
   onOpenDetail,
   onPrimaryAction,
 }: MarketplaceCardProps) {
@@ -114,7 +117,7 @@ export function MarketplaceCard({
               <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
               <span>{t(badge.labelKey)}</span>
             </span>
-            {entry.origin === "builtin" ? (
+            {showOriginBadge && entry.origin === "builtin" ? (
               <span
                 data-testid={`marketplace-native-badge-${entry.id}`}
                 className="shrink-0 text-xs text-subtle-foreground"
@@ -127,7 +130,9 @@ export function MarketplaceCard({
           <p className="line-clamp-2 text-sm leading-normal text-muted-foreground">
             {entry.brokenReason &&
             entry.versionState === "installed_but_broken" ? (
-              <span className="text-destructive">{entry.brokenReason}</span>
+              <span className="text-destructive-surface-foreground">
+                {localizeCliBrokenReason(entry.brokenReason, t)}
+              </span>
             ) : (
               summary
             )}
@@ -141,11 +146,11 @@ export function MarketplaceCard({
             <Button
               type="button"
               variant="outline"
-              size="xs"
+              size="default"
               disabled={busy}
               data-testid={`marketplace-card-upgrade-${entry.id}`}
               onClick={() => onPrimaryAction(entry, "upgrade")}
-              className="shrink-0"
+              className="shrink-0 px-3"
             >
               <ArrowUpCircle data-icon="inline-start" />
               <span>{t("marketplace.actionUpgrade")}</span>
@@ -162,7 +167,7 @@ export function MarketplaceCard({
           className="shrink-0 px-3"
         >
           {busy ? (
-            <Spinner data-icon="inline-start" />
+            <AppSpinner data-icon="inline-start" />
           ) : (
             <ActionIcon data-icon="inline-start" />
           )}

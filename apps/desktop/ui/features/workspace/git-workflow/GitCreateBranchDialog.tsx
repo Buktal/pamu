@@ -18,10 +18,10 @@ import {
   AppDialogFooter,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import type { TranslationKey } from "@/i18n";
 import { gitWorkflowStore, useGitWorkflowStore } from "./gitWorkflowStore";
@@ -132,7 +132,7 @@ export function GitCreateBranchDialogBody({
             data-testid="git-create-branch-submit"
             disabled={!canSubmit}
           >
-            {mutationPending && <Spinner />}
+            {mutationPending && <AppSpinner />}
             <span>{t("git.createBranchConfirm")}</span>
           </Button>
         </AppDialogFooter>

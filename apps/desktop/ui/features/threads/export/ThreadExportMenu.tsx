@@ -1,6 +1,6 @@
 /**
  * Reusable single-thread export trigger menu and action hook offering Markdown (`.md`) and JSON (`.json`) formats.
- * Used across the thread title bar, archived banner, sidebar, and archive management rows.
+ * Used across the thread title bar, archived banner, and read-only recovery surfaces.
  */
 
 import type { Thread } from "@pamu/contracts";
@@ -14,12 +14,12 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import {
   DropdownMenu,
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import { useThreadExport } from "./useThreadExport";
 
 interface ThreadExportMenuProps {
@@ -67,7 +67,7 @@ export function ThreadExportMenu({
             />
           }
         >
-          {busy ? <Spinner /> : <Download />}
+          {busy ? <AppSpinner /> : <Download />}
         </TooltipTrigger>
         <AppTooltipContent side="bottom">
           <span className="text-sm">{triggerLabel}</span>
@@ -86,7 +86,7 @@ export function ThreadExportMenu({
           />
         }
       >
-        {busy ? <Spinner /> : <Download />}
+        {busy ? <AppSpinner /> : <Download />}
         <span>{busy ? t("export.exporting") : triggerLabel}</span>
       </DropdownMenuTrigger>
     );
@@ -94,12 +94,7 @@ export function ThreadExportMenu({
   return (
     <DropdownMenu>
       {triggerButton}
-      <AppDropdownMenuContent
-        align={align}
-        side="bottom"
-        sideOffset={4}
-        className="w-48"
-      >
+      <AppDropdownMenuContent align={align} side="bottom" sideOffset={4}>
         <DropdownMenuGroup>
           <AppDropdownMenuItem
             data-testid="export-format-markdown"

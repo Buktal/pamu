@@ -298,3 +298,37 @@ export function ensureKatexStylesheetLoaded(): Promise<unknown> {
   }
   return katexStylesheetPromise;
 }
+
+export type MarkdownMathPlugin = ReturnType<
+  typeof import("@streamdown/math").createMathPlugin
+>;
+
+let cachedMathPlugin: MarkdownMathPlugin | null = null;
+let mathPluginPromise: Promise<MarkdownMathPlugin> | null = null;
+
+// Returns the cached Streamdown KaTeX math plugin synchronously once loaded, or null before first math render.
+export function getLoadedMarkdownMathPlugin(): MarkdownMathPlugin | null {
+  return cachedMathPlugin;
+}
+
+// Lazily imports `@streamdown/math` and creates Pamu's guarded KaTeX plugin once on demand.
+export function ensureMarkdownMathPluginLoaded(): Promise<MarkdownMathPlugin> {
+  if (cachedMathPlugin) return Promise.resolve(cachedMathPlugin);
+  if (!mathPluginPromise) {
+    mathPluginPromise = import("@streamdown/math")
+      .then(({ createMathPlugin }) => {
+        // Enables display ($$...$$) and guarded inline ($...$) KaTeX rendering using semantic error color.
+        const plugin = createMathPlugin({
+          singleDollarTextMath: true,
+          errorColor: "var(--muted-foreground)",
+        });
+        cachedMathPlugin = plugin;
+        return plugin;
+      })
+      .catch((error) => {
+        mathPluginPromise = null;
+        throw error;
+      });
+  }
+  return mathPluginPromise;
+}

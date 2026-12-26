@@ -8,7 +8,7 @@ import { type ReactNode, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import {
   type ComposerEditorHandle,
@@ -37,16 +37,16 @@ import {
 import {
   buildThreadActionsParams,
   buildThreadComposerProps,
-  type ComposerExtensionsRenderParams,
   resolveThreadComposerCapabilities,
 } from "./threadViewProps";
 import { ConversationTimeline } from "./timeline/ConversationTimeline";
 import { ThreadSearchBar } from "./timeline/ThreadSearchBar";
 import { buildTimelineRows } from "./timeline/timelineModel";
 import {
-  ActiveSubagentsCapsule,
-  collectActiveSubagents,
-} from "./turn/ActiveSubagentsCapsule";
+  collectThreadSubagents,
+  SubagentsStatusCapsule,
+} from "./turn/SubagentsStatusCapsule";
+import type { TurnFailureRecoveryActions } from "./turn/TurnFailureCard";
 import { useThreadActions } from "./useThreadActions";
 import { useThreadSearch } from "./useThreadSearch";
 
@@ -75,10 +75,6 @@ interface ThreadViewProps {
   composerGitSlot?: ReactNode;
   /** Optional forward-linked pull requests panel rendered in the thread detail view. */
   threadPullRequestsSlot?: ReactNode;
-  /** Optional render callback for the extensions popover trigger inside the composer toolbar. */
-  renderComposerExtensions?: (
-    params: ComposerExtensionsRenderParams,
-  ) => ReactNode;
   /** Optional callback executing managed worktree rebuild recovery from its preserved local branch. */
   onRebuildWorktree?: (
     threadId: string,
@@ -100,6 +96,8 @@ function ThreadStageContent({
   streamError,
   canStartRepairSwitch,
   onStartRepairSwitch,
+  latestTurnId,
+  latestTurnFailureRecovery,
   onRelocateWorkspace,
   onRequestDeleteThread,
   archivedBannerExtraActions,
@@ -124,6 +122,8 @@ function ThreadStageContent({
   streamError: string | null;
   canStartRepairSwitch: boolean;
   onStartRepairSwitch: () => void;
+  latestTurnId: string | null;
+  latestTurnFailureRecovery?: TurnFailureRecoveryActions;
   onRelocateWorkspace: (workspaceId: string) => Promise<Workspace | null>;
   onRequestDeleteThread?: (thread: Thread) => void;
   archivedBannerExtraActions?: ReactNode;
@@ -152,29 +152,6 @@ function ThreadStageContent({
 
   return (
     <>
-      {search.searchOpen && (
-        <div className="pointer-events-none absolute top-2 right-6 z-20 flex justify-end">
-          <div className="pointer-events-auto">
-            <ThreadSearchBar
-              query={search.searchQuery}
-              matchCount={search.matches.length}
-              activeMatchIndex={search.effectiveActiveMatchIndex}
-              focusNonce={search.searchFocusNonce}
-              loadedTurnCount={turns.length}
-              totalTurnCount={summary.totalTurnCount}
-              hasMoreHistory={summary.hasMoreHistory}
-              hasNewerHistory={summary.hasNewerHistory}
-              loadingOlder={summary.loadingOlder}
-              onLoadOlderHistory={projectionActions.loadOlderHistory}
-              onQueryChange={search.handleSearchQueryChange}
-              onNext={() => search.stepSearch(1)}
-              onPrev={() => search.stepSearch(-1)}
-              onClose={search.closeSearch}
-            />
-          </div>
-        </div>
-      )}
-
       {summary.isArchived && (
         <ArchivedThreadBanner
           thread={projectedThread}
@@ -221,52 +198,89 @@ function ThreadStageContent({
       />
       {threadPullRequestsSlot}
 
-      {summary.streamConnecting ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-muted-foreground">
-          <Spinner className="size-4" />
-          <span className="text-sm">{t("thread.connectingStream")}</span>
-        </div>
-      ) : rows.length > 0 ? (
-        <ConversationTimeline
-          threadId={threadId}
-          rows={rows}
-          isStreaming={actions.activity.activeTurnRunning}
-          retryDisabled={actions.activity.retryDisabled}
-          onRetryTurn={(turnId, prompt) =>
-            void actions.handleRetryTurn(turnId, prompt)
-          }
-          searchQuery={search.searchOpen ? search.searchQuery : ""}
-          matches={search.matches}
-          activeMatchIndex={search.effectiveActiveMatchIndex}
-          jumpNonce={search.searchJumpNonce}
-          loadedTurnCount={turns.length}
-          totalTurnCount={summary.totalTurnCount}
-          hasMoreHistory={summary.hasMoreHistory}
-          hasNewerHistory={summary.hasNewerHistory}
-          loadingOlder={summary.loadingOlder}
-          loadingNewer={summary.loadingNewer}
-          historyError={summary.historyError}
-          anchoredTurnId={summary.anchoredTurnId}
-          anchorNonce={summary.anchorNonce}
-          onClearAnchoredTurn={projectionActions.clearAnchoredTurn}
-          onLoadOlderHistory={projectionActions.loadOlderHistory}
-          onLoadNewerHistory={projectionActions.loadNewerHistory}
-          onJumpToLatestHistory={projectionActions.jumpToLatestHistory}
-          checkpointRestoreContext={checkpointRestoreContext}
-          cancellingCompaction={actions.isCancellingCompaction}
-          onCancelCompaction={() => void actions.handleCancelCompaction()}
-          subagentControls={actions.subagentControls}
-          forkContext={forkContext}
-          onEditAndResend={
-            actions.activity.composerEditable ? handleEditAndResend : undefined
-          }
-        />
-      ) : (
-        <EmptyThreadOverview
-          thread={projectedThread}
-          providerLabel={summary.providerLabel}
-        />
-      )}
+      <div
+        data-testid="thread-timeline-stage"
+        className="relative flex min-h-0 flex-1 flex-col"
+      >
+        {search.searchOpen && (
+          <div
+            data-testid="thread-search-overlay"
+            className="pointer-events-none absolute inset-x-0 top-3 z-30 px-6"
+          >
+            <div className="mx-auto flex w-full max-w-4xl justify-end">
+              <div className="pointer-events-auto">
+                <ThreadSearchBar
+                  query={search.searchQuery}
+                  matchCount={search.matches.length}
+                  activeMatchIndex={search.effectiveActiveMatchIndex}
+                  focusNonce={search.searchFocusNonce}
+                  loadedTurnCount={turns.length}
+                  totalTurnCount={summary.totalTurnCount}
+                  hasMoreHistory={summary.hasMoreHistory}
+                  hasNewerHistory={summary.hasNewerHistory}
+                  loadingOlder={summary.loadingOlder}
+                  onLoadOlderHistory={projectionActions.loadOlderHistory}
+                  onQueryChange={search.handleSearchQueryChange}
+                  onNext={() => search.stepSearch(1)}
+                  onPrev={() => search.stepSearch(-1)}
+                  onClose={search.closeSearch}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {summary.streamConnecting ? (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-muted-foreground">
+            <AppSpinner className="size-4" />
+            <span className="text-sm">{t("thread.connectingStream")}</span>
+          </div>
+        ) : rows.length > 0 ? (
+          <ConversationTimeline
+            threadId={threadId}
+            rows={rows}
+            isStreaming={actions.activity.activeTurnRunning}
+            retryDisabled={actions.activity.retryDisabled}
+            onRetryTurn={(turnId, prompt) =>
+              void actions.handleRetryTurn(turnId, prompt)
+            }
+            latestTurnId={latestTurnId}
+            latestTurnFailureRecovery={latestTurnFailureRecovery}
+            searchQuery={search.searchOpen ? search.searchQuery : ""}
+            matches={search.matches}
+            activeMatchIndex={search.effectiveActiveMatchIndex}
+            jumpNonce={search.searchJumpNonce}
+            loadedTurnCount={turns.length}
+            totalTurnCount={summary.totalTurnCount}
+            hasMoreHistory={summary.hasMoreHistory}
+            hasNewerHistory={summary.hasNewerHistory}
+            loadingOlder={summary.loadingOlder}
+            loadingNewer={summary.loadingNewer}
+            historyError={summary.historyError}
+            anchoredTurnId={summary.anchoredTurnId}
+            anchorNonce={summary.anchorNonce}
+            onClearAnchoredTurn={projectionActions.clearAnchoredTurn}
+            onLoadOlderHistory={projectionActions.loadOlderHistory}
+            onLoadNewerHistory={projectionActions.loadNewerHistory}
+            onJumpToLatestHistory={projectionActions.jumpToLatestHistory}
+            checkpointRestoreContext={checkpointRestoreContext}
+            cancellingCompaction={actions.isCancellingCompaction}
+            onCancelCompaction={() => void actions.handleCancelCompaction()}
+            subagentControls={actions.subagentControls}
+            forkContext={forkContext}
+            onEditAndResend={
+              actions.activity.composerEditable
+                ? handleEditAndResend
+                : undefined
+            }
+          />
+        ) : (
+          <EmptyThreadOverview
+            thread={projectedThread}
+            providerLabel={summary.providerLabel}
+          />
+        )}
+      </div>
 
       {actions.activity.showRecoveryBanner && pendingRecovery && (
         <ThreadRecoveryBanner
@@ -327,6 +341,117 @@ function EditAndResendConfirmDialog({
   );
 }
 
+// Derives recovery actions for the latest failed turn card from the active provider switcher state.
+function buildLatestTurnFailureRecovery(params: {
+  providerSwitcher: ReturnType<
+    typeof useThreadProviderSwitch
+  >["providerSwitcher"];
+  effectiveInstanceId: string | null;
+  projectedInstanceId: string | null;
+  providerId: string;
+  onOpenMarketplace: () => void;
+}): TurnFailureRecoveryActions {
+  const { providerSwitcher } = params;
+  const alternateProviderOption =
+    providerSwitcher && !providerSwitcher.disabled
+      ? (providerSwitcher.options.find(
+          (opt) => opt.instanceId !== providerSwitcher.currentInstanceId,
+        ) ?? null)
+      : null;
+  return {
+    instanceId:
+      params.effectiveInstanceId ??
+      params.projectedInstanceId ??
+      params.providerId,
+    canSwitchProvider: alternateProviderOption !== null,
+    onSwitchProvider:
+      alternateProviderOption && providerSwitcher
+        ? () => providerSwitcher.onSelectInstance(alternateProviderOption)
+        : undefined,
+    onOpenMarketplace: params.onOpenMarketplace,
+  };
+}
+
+// Picks the concise screen-reader announcement key for thread activity and pending interaction transitions.
+function resolveThreadLiveStatusKey(params: {
+  pendingKind: string | null;
+  activeTurnRunning: boolean;
+  latestTurnStatus: string | null;
+}) {
+  const { pendingKind, activeTurnRunning, latestTurnStatus } = params;
+  if (pendingKind === "approval") return "thread.approvalCardTitle" as const;
+  if (pendingKind !== null) return "thread.questionCardTitle" as const;
+  if (activeTurnRunning) return "thread.statusRunningHint" as const;
+  if (latestTurnStatus === "failed")
+    return "thread.turnFailedFallback" as const;
+  if (latestTurnStatus === "completed")
+    return "thread.statusCompletedHint" as const;
+  return null;
+}
+
+// Wraps ThreadBottomDock with active subagent capsule and composer wiring for ThreadView.
+function ThreadViewBottomDock(params: {
+  props: ThreadViewProps;
+  summary: ReturnType<typeof useThreadProjectionState>["summary"];
+  resolvedCapabilities: ReturnType<typeof resolveThreadComposerCapabilities>;
+  providerSwitch: ReturnType<typeof useThreadProviderSwitch>;
+  actions: ReturnType<typeof useThreadActions>;
+  session: ReturnType<typeof useThreadComposerSession>;
+  composerEditorRef: React.RefObject<ComposerEditorHandle | null>;
+  isRebuildingWorktree: boolean;
+  exitSettling: boolean;
+  threadSubagents: ReturnType<typeof collectThreadSubagents>;
+  dailyDriver: ReturnType<typeof useThreadDailyDriver>;
+  hasPendingRecovery: boolean;
+  onRebuildWorktree: () => Promise<void>;
+  onOpenProviderSettings: () => void;
+}) {
+  const { props, summary, actions, threadSubagents } = params;
+  return (
+    <ThreadBottomDock
+      threadId={props.thread.id}
+      pendingRequests={summary.pendingRequests}
+      snapshotHydrated={summary.snapshot !== null}
+      executionPlan={summary.executionPlan}
+      showExecutionPlanCapsule={Boolean(summary.executionPlan?.steps.length)}
+      showComposerGitPill={
+        !summary.isArchived &&
+        !summary.workspaceMissing &&
+        !summary.worktreeMissing &&
+        props.workspace !== null &&
+        (props.composerGitSlot ?? null) !== null
+      }
+      composerGitSlot={props.composerGitSlot ?? null}
+      subagentsSlot={
+        threadSubagents.length > 0 ? (
+          <SubagentsStatusCapsule
+            threadId={props.thread.id}
+            entries={threadSubagents}
+            controls={actions.subagentControls}
+          />
+        ) : null
+      }
+      activeTurn={summary.activeTurn}
+      composerProps={buildThreadComposerProps({
+        summary,
+        resolvedCapabilities: params.resolvedCapabilities,
+        providerSwitch: params.providerSwitch,
+        actions,
+        session: params.session,
+        composerEditorRef: params.composerEditorRef,
+        isRebuildingWorktree: params.isRebuildingWorktree,
+        exitSettling: params.exitSettling,
+        canRestoreArchived: Boolean(props.onRestoreThread),
+        promptHistory: params.dailyDriver.promptHistory,
+        followupQueue: params.dailyDriver.followupQueue,
+        hasPendingRecovery: params.hasPendingRecovery,
+        onRebuildWorktree: params.onRebuildWorktree,
+        onOpenProviderSettings: params.onOpenProviderSettings,
+      })}
+    />
+  );
+}
+
 // Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.
 export function ThreadView(props: ThreadViewProps) {
   const { thread, workspace, writeLeaseBusy = false } = props;
@@ -335,27 +460,21 @@ export function ThreadView(props: ThreadViewProps) {
   const openProviderSettings = useNavigationStore(
     (state) => state.openProviderSettings,
   );
-  const {
-    exitSettling,
-    dismissRecoveryTurn,
-    projection,
-    summary,
-    pendingRecovery,
-    projectionActions,
-    isRebuildingWorktree,
-    rebuildWorktreeError,
-    handleRebuildWorktree,
-  } = useThreadProjectionState(thread, workspace, props.onRebuildWorktree);
+  const projectionState = useThreadProjectionState(
+    thread,
+    workspace,
+    props.onRebuildWorktree,
+  );
+  const { summary, pendingRecovery, dismissRecoveryTurn, exitSettling } =
+    projectionState;
   const { projectedThread, snapshot, turns, pendingRequests, compactionState } =
     summary;
   const hasPendingInteraction = pendingRequests.length > 0;
-
   const pendingInteractionTurnId = pendingRequests[0]?.turnId ?? null;
   const rows = useMemo(
     () => buildTimelineRows(turns, pendingInteractionTurnId),
     [pendingInteractionTurnId, turns],
   );
-
   const driverCapabilitiesMap = useProviderCapabilitiesMap();
   const hasActiveWork =
     summary.anyActiveTurn !== null ||
@@ -400,7 +519,6 @@ export function ThreadView(props: ThreadViewProps) {
     exitSettling,
     hasPendingRequests: hasPendingInteraction,
   });
-
   const actions = useThreadActions(
     buildThreadActionsParams({
       threadId: thread.id,
@@ -416,7 +534,6 @@ export function ThreadView(props: ThreadViewProps) {
       onRestoreThread: props.onRestoreThread,
     }),
   );
-
   const forkContext = useThreadForkContext({
     thread: projectedThread,
     turns,
@@ -442,7 +559,7 @@ export function ThreadView(props: ThreadViewProps) {
     }),
     [hasPendingInteraction, summary, writeLeaseBusy],
   );
-  const activeSubagents = useMemo(() => collectActiveSubagents(turns), [turns]);
+  const threadSubagents = useMemo(() => collectThreadSubagents(turns), [turns]);
   const dailyDriver = useThreadDailyDriver({
     threadId: thread.id,
     workspaceId: workspace?.id ?? thread.workspaceId ?? null,
@@ -460,84 +577,90 @@ export function ThreadView(props: ThreadViewProps) {
     onSendDirectPrompt: actions.handleSendDirectPrompt,
   });
   const streamError =
-    projection?.status === "error"
-      ? (projection.error ?? t("thread.streamErrorFallback"))
+    projectionState.projection?.status === "error"
+      ? (projectionState.projection.error ?? t("thread.streamErrorFallback"))
       : null;
+  const latestTurn = turns.length > 0 ? turns[turns.length - 1] : null;
+  const latestTurnFailureRecovery = useMemo(
+    () =>
+      buildLatestTurnFailureRecovery({
+        providerSwitcher: providerSwitch.providerSwitcher,
+        effectiveInstanceId: providerSwitch.effectiveInstanceId ?? null,
+        projectedInstanceId: projectedThread.instanceId ?? null,
+        providerId: projectedThread.provider.provider,
+        onOpenMarketplace: openProviderSettings,
+      }),
+    [
+      openProviderSettings,
+      projectedThread.instanceId,
+      projectedThread.provider.provider,
+      providerSwitch.effectiveInstanceId,
+      providerSwitch.providerSwitcher,
+    ],
+  );
+  const liveStatusKey = resolveThreadLiveStatusKey({
+    pendingKind: pendingRequests[0]?.kind ?? null,
+    activeTurnRunning: actions.activity.activeTurnRunning,
+    latestTurnStatus: latestTurn?.status ?? null,
+  });
+  const liveStatusAnnouncement = liveStatusKey ? t(liveStatusKey) : "";
 
   return (
     <div
       data-thread-phase={actions.activity.phase}
       className="relative flex min-h-0 flex-1 flex-col"
     >
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        data-testid="thread-live-status"
+        className="sr-only"
+      >
+        {liveStatusAnnouncement}
+      </div>
       <ThreadStageContent
         threadId={thread.id}
         summary={summary}
         workspace={workspace}
         rows={rows}
-        isRebuildingWorktree={isRebuildingWorktree}
-        rebuildWorktreeError={rebuildWorktreeError}
+        isRebuildingWorktree={projectionState.isRebuildingWorktree}
+        rebuildWorktreeError={projectionState.rebuildWorktreeError}
         streamError={streamError}
         canStartRepairSwitch={providerSwitch.canStartRepairSwitch}
         onStartRepairSwitch={providerSwitch.startRepairSwitch}
+        latestTurnId={latestTurn?.id ?? null}
+        latestTurnFailureRecovery={latestTurnFailureRecovery}
         onRelocateWorkspace={props.onRelocateWorkspace}
         onRequestDeleteThread={props.onRequestDeleteThread}
         archivedBannerExtraActions={props.archivedBannerExtraActions}
         threadPullRequestsSlot={props.threadPullRequestsSlot ?? null}
         renderMissingWorktreeBanner={props.renderMissingWorktreeBanner}
-        onRebuildWorktree={handleRebuildWorktree}
+        onRebuildWorktree={projectionState.handleRebuildWorktree}
         search={search}
         actions={actions}
-        projectionActions={projectionActions}
+        projectionActions={projectionState.projectionActions}
         checkpointRestoreContext={checkpointRestoreContext}
         forkContext={forkContext}
         handleEditAndResend={dailyDriver.handleEditAndResend}
         pendingRecovery={pendingRecovery}
         dismissRecoveryTurn={dismissRecoveryTurn}
       />
-
-      <ThreadBottomDock
-        threadId={thread.id}
-        pendingRequests={pendingRequests}
-        snapshotHydrated={snapshot !== null}
-        executionPlan={summary.executionPlan}
-        showExecutionPlanCapsule={Boolean(summary.executionPlan?.steps.length)}
-        showComposerGitPill={
-          !summary.isArchived &&
-          !summary.workspaceMissing &&
-          !summary.worktreeMissing &&
-          workspace !== null &&
-          (props.composerGitSlot ?? null) !== null
-        }
-        composerGitSlot={props.composerGitSlot ?? null}
-        activeSubagentsSlot={
-          activeSubagents.length > 0 ? (
-            <ActiveSubagentsCapsule
-              threadId={thread.id}
-              entries={activeSubagents}
-              controls={actions.subagentControls}
-            />
-          ) : null
-        }
-        activeTurn={summary.activeTurn}
-        pendingSwitchDraft={providerSwitch.draft}
-        sourceProviderLabel={summary.providerLabel}
-        composerProps={buildThreadComposerProps({
-          summary,
-          resolvedCapabilities,
-          providerSwitch,
-          actions,
-          session,
-          composerEditorRef,
-          isRebuildingWorktree,
-          exitSettling,
-          canRestoreArchived: Boolean(props.onRestoreThread),
-          promptHistory: dailyDriver.promptHistory,
-          followupQueue: dailyDriver.followupQueue,
-          hasPendingRecovery: pendingRecovery !== null,
-          onRebuildWorktree: handleRebuildWorktree,
-          onOpenProviderSettings: openProviderSettings,
-          renderComposerExtensions: props.renderComposerExtensions,
-        })}
+      <ThreadViewBottomDock
+        props={props}
+        summary={summary}
+        resolvedCapabilities={resolvedCapabilities}
+        providerSwitch={providerSwitch}
+        actions={actions}
+        session={session}
+        composerEditorRef={composerEditorRef}
+        isRebuildingWorktree={projectionState.isRebuildingWorktree}
+        exitSettling={exitSettling}
+        threadSubagents={threadSubagents}
+        dailyDriver={dailyDriver}
+        hasPendingRecovery={pendingRecovery !== null}
+        onRebuildWorktree={projectionState.handleRebuildWorktree}
+        onOpenProviderSettings={openProviderSettings}
       />
       <EditAndResendConfirmDialog
         open={dailyDriver.pendingEditAndResend !== null}

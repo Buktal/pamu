@@ -11,11 +11,11 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertTriangle, Archive, FolderGit2, RotateCcw } from "lucide-react";
-import { type ReactNode, type RefObject, useMemo } from "react";
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import {
   type ComposerCompactionState,
   type ComposerEditorChange,
@@ -41,10 +41,6 @@ import { ThreadExportMenu } from "./export";
 import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
 import type { ThreadActivityState } from "./submission/threadActivityModel";
 import { useComposerBannerDismissals } from "./submission/useComposerBannerDismissals";
-import {
-  findLatestRecoverableTurnFailure,
-  TurnFailureRecoveryBanner,
-} from "./TurnFailureRecoveryBanner";
 
 export interface ThreadComposerWorkspaceSlice {
   path: string | null;
@@ -135,7 +131,6 @@ export interface ThreadComposerAreaProps {
   lifecycle: ThreadComposerLifecycleSlice;
   compaction?: ThreadComposerCompactionSlice;
   followupQueue?: ThreadFollowupQueueControls;
-  extensionsControl?: ReactNode;
   dock?: ThreadComposerDockSlice;
 }
 
@@ -171,7 +166,7 @@ function ReadOnlyComposerBanner({
     return (
       <div
         data-testid="archived-composer-readonly"
-        className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-panel px-4 py-3"
+        className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-panel px-4 py-3"
       >
         <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
           <Archive className="size-4 shrink-0 text-subtle-foreground" />
@@ -186,7 +181,7 @@ function ReadOnlyComposerBanner({
             onClick={onRestoreArchived}
             className="shrink-0 gap-1.5"
           >
-            {isRestoringArchive ? <Spinner /> : <RotateCcw />}
+            {isRestoringArchive ? <AppSpinner /> : <RotateCcw />}
             <span>{t("archive.restoreToContinue")}</span>
           </Button>
         )}
@@ -230,7 +225,7 @@ function ReadOnlyComposerBanner({
             )}
           </>
         }
-        className="mx-auto w-full max-w-6xl items-center rounded-2xl px-4 py-3"
+        className="mx-auto w-full max-w-4xl items-center rounded-2xl px-4 py-3"
       />
     );
   }
@@ -259,7 +254,7 @@ function ReadOnlyComposerBanner({
               onClick={onRebuildWorktree}
               className="shrink-0 gap-1.5"
             >
-              {isRebuildingWorktree ? <Spinner /> : <RotateCcw />}
+              {isRebuildingWorktree ? <AppSpinner /> : <RotateCcw />}
               <span>
                 {isRebuildingWorktree
                   ? t("worktreeFlow.rebuildingAction")
@@ -269,23 +264,16 @@ function ReadOnlyComposerBanner({
           )}
         </>
       }
-      className="mx-auto w-full max-w-6xl items-center rounded-2xl px-4 py-3"
+      className="mx-auto w-full max-w-4xl items-center rounded-2xl px-4 py-3"
     />
   );
 }
 
-// Renders contextual banners stacked directly above `ComposerTray` (failure recovery, provider switch, compaction reminder, follow-up strip).
+// Renders contextual banners stacked directly above `ComposerTray` (provider switch, compaction reminder, follow-up strip).
 function ThreadComposerBanners({
-  thread,
   providerLabel,
   sourceProviderLabel,
   providerSwitch,
-  activity,
-  latestTurn,
-  dismissedFailureTurnIds,
-  onDismissFailureTurnId,
-  onRetryTurn,
-  onOpenProviderSettings,
   compactionReminder,
   compactionBusy,
   onCompact,
@@ -294,16 +282,9 @@ function ThreadComposerBanners({
   followupQueue,
   exitSettling,
 }: {
-  thread: Thread;
   providerLabel: string;
   sourceProviderLabel?: string;
   providerSwitch?: ThreadProviderSwitchBinding;
-  activity: ThreadActivityState;
-  latestTurn: Turn | null;
-  dismissedFailureTurnIds: readonly string[];
-  onDismissFailureTurnId: (turnId: string) => void;
-  onRetryTurn?: (turnId: string, prompt: string) => void;
-  onOpenProviderSettings?: () => void;
   compactionReminder: ReturnType<typeof deriveContextCompactionReminder>;
   compactionBusy: boolean;
   onCompact?: () => void;
@@ -312,56 +293,10 @@ function ThreadComposerBanners({
   followupQueue?: ThreadFollowupQueueControls;
   exitSettling: boolean;
 }) {
-  const dismissedFailureSet = useMemo(
-    () => new Set(dismissedFailureTurnIds),
-    [dismissedFailureTurnIds],
-  );
-  const recoverableFailure = useMemo(
-    () => findLatestRecoverableTurnFailure(latestTurn, dismissedFailureSet),
-    [dismissedFailureSet, latestTurn],
-  );
-  const alternateProviderOption = useMemo(() => {
-    const switcher = providerSwitch?.providerSwitcher;
-    if (!switcher || switcher.disabled) return null;
-    return (
-      switcher.options.find(
-        (opt) => opt.instanceId !== switcher.currentInstanceId,
-      ) ?? null
-    );
-  }, [providerSwitch?.providerSwitcher]);
   const pendingSwitchDraft = providerSwitch?.draft ?? null;
 
   return (
     <>
-      {recoverableFailure && !pendingSwitchDraft && (
-        <TurnFailureRecoveryBanner
-          turn={recoverableFailure.turn}
-          failure={recoverableFailure.failure}
-          instanceId={
-            providerSwitch?.effectiveInstanceId ??
-            thread.instanceId ??
-            thread.provider.provider
-          }
-          canSwitchProvider={alternateProviderOption !== null}
-          retryDisabled={activity.retryDisabled}
-          onRetry={() =>
-            onRetryTurn?.(
-              recoverableFailure.turn.id,
-              recoverableFailure.turn.prompt,
-            )
-          }
-          onSwitchProvider={
-            alternateProviderOption && providerSwitch?.providerSwitcher
-              ? () =>
-                  providerSwitch.providerSwitcher?.onSelectInstance(
-                    alternateProviderOption,
-                  )
-              : undefined
-          }
-          onOpenMarketplace={() => onOpenProviderSettings?.()}
-          onDismiss={() => onDismissFailureTurnId(recoverableFailure.turn.id)}
-        />
-      )}
       {pendingSwitchDraft &&
         providerSwitch?.handleToggleCarryContext &&
         providerSwitch?.handleUndoSwitch && (
@@ -401,7 +336,6 @@ export function ThreadComposerArea({
   lifecycle,
   compaction,
   followupQueue,
-  extensionsControl,
   dock,
 }: ThreadComposerAreaProps) {
   const { t } = useTranslation();
@@ -416,30 +350,27 @@ export function ThreadComposerArea({
     (richDraft?.references.length ?? 0) > 0 ||
     (draftState.attachments?.readyMetas?.length ?? 0) > 0;
   const compactionState = compaction?.state ?? "idle";
-  const {
-    dismissedFailureTurnIds,
-    dismissFailureTurnId,
-    compactionReminder,
-    dismissCompactionReminder,
-  } = useComposerBannerDismissals({
-    thread,
-    compactSupported: Boolean(provider.capabilities?.compact),
-    hasCompletedTurns: execution.hasCompletedTurns ?? false,
-    activeTurnRunning: activity.activeTurnRunning,
-    compactionState,
-    composerEditable: activity.composerEditable,
-    workspaceMissing: workspace.missing ?? false,
-    hasPendingRecovery: execution.hasPendingRecovery ?? false,
-    isConfirmingRecovery: execution.isConfirmingRecovery ?? false,
-    hasPendingProviderSwitch: pendingSwitchDraft !== null,
-    hasPendingInteraction: execution.hasPendingInteraction ?? false,
-    exitSettling: execution.exitSettling,
-    isSubmitting: execution.isSubmitting,
-    controlledDismissedFailureTurnIds: dock?.dismissedFailureTurnIds,
-    onDismissFailureTurnId: dock?.onDismissFailureTurnId,
-    controlledDismissedReminderThreadId: dock?.dismissedReminderThreadId,
-    onDismissedReminderThreadIdChange: dock?.onDismissedReminderThreadIdChange,
-  });
+  const { compactionReminder, dismissCompactionReminder } =
+    useComposerBannerDismissals({
+      thread,
+      compactSupported: Boolean(provider.capabilities?.compact),
+      hasCompletedTurns: execution.hasCompletedTurns ?? false,
+      activeTurnRunning: activity.activeTurnRunning,
+      compactionState,
+      composerEditable: activity.composerEditable,
+      workspaceMissing: workspace.missing ?? false,
+      hasPendingRecovery: execution.hasPendingRecovery ?? false,
+      isConfirmingRecovery: execution.isConfirmingRecovery ?? false,
+      hasPendingProviderSwitch: pendingSwitchDraft !== null,
+      hasPendingInteraction: execution.hasPendingInteraction ?? false,
+      exitSettling: execution.exitSettling,
+      isSubmitting: execution.isSubmitting,
+      controlledDismissedFailureTurnIds: dock?.dismissedFailureTurnIds,
+      onDismissFailureTurnId: dock?.onDismissFailureTurnId,
+      controlledDismissedReminderThreadId: dock?.dismissedReminderThreadId,
+      onDismissedReminderThreadIdChange:
+        dock?.onDismissedReminderThreadIdChange,
+    });
   return (
     <div
       data-testid="thread-composer-area"
@@ -478,16 +409,9 @@ export function ThreadComposerArea({
       ) : (
         <>
           <ThreadComposerBanners
-            thread={thread}
             providerLabel={provider.label}
             sourceProviderLabel={provider.sourceLabel}
             providerSwitch={providerSwitch}
-            activity={activity}
-            latestTurn={execution.latestTurn ?? null}
-            dismissedFailureTurnIds={dismissedFailureTurnIds}
-            onDismissFailureTurnId={dismissFailureTurnId}
-            onRetryTurn={execution.onRetryTurn}
-            onOpenProviderSettings={provider.onOpenSettings}
             compactionReminder={compactionReminder}
             compactionBusy={compaction?.busy ?? false}
             onCompact={compaction?.onCompact}
@@ -546,7 +470,7 @@ export function ThreadComposerArea({
             shortcutsEnabled={!isHiddenByInteraction && !activity.isArchived}
             attachments={draftState.attachments}
             providerSwitcher={providerSwitch?.providerSwitcher}
-            className="relative mx-auto flex w-full max-w-6xl flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
+            className="relative mx-auto flex w-full max-w-4xl flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
               <ComposerDraftNotices
                 draftTruncated={draftState.truncated}
@@ -571,7 +495,6 @@ export function ThreadComposerArea({
               execution.onExecutionSettingsChange?.(next)
             }
             onOpenProviderSettings={provider.onOpenSettings}
-            extensionsControl={extensionsControl}
             contextControl={
               compaction?.onCompact && !pendingSwitchDraft ? (
                 <ContextUsageButton

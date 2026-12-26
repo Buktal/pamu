@@ -16,6 +16,7 @@ import {
 import { prefersReducedMotion } from "@/components/motion";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import { isImeComposing } from "@/lib/shortcuts";
+import { useSettingsStore } from "@/state";
 import {
   buildTurnNavigatorItems,
   shouldShowTurnNavigator,
@@ -24,6 +25,7 @@ import {
 import {
   createDomTimelineViewportPort,
   escapeAttrValue,
+  reconcileMountedFrozenRows,
   TIMELINE_ROW_KEY_ATTR,
 } from "./timelineDomPort";
 import {
@@ -91,17 +93,21 @@ function findActiveNavIndexInViewport(
   return bestIndex;
 }
 
-// Attaches DOM ResizeObserver, keyboard/scrollend listeners, and live-tail height measurement to the controller.
+// Attaches outer scroll-container width tracking, content-column resize remeasurement, and live-tail observers.
 function useTimelineDomObservers(params: {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
+  frozenHistoryRef: RefObject<HTMLDivElement | null>;
   liveTailRef: RefObject<HTMLDivElement | null>;
+  frozenCount: number;
   controller: TimelineViewportController;
   liveTailCount: number;
   onWidthChange: (width: number) => void;
 }) {
   const {
     scrollContainerRef,
+    frozenHistoryRef,
     liveTailRef,
+    frozenCount,
     controller,
     liveTailCount,
     onWidthChange,
@@ -119,7 +125,6 @@ function useTimelineDomObservers(params: {
     node.addEventListener("scrollend", onScrollEnd);
 
     const syncWidth = (width: number) => {
-      controller.handleViewportResize(width);
       onWidthChange(Math.round(width));
     };
     syncWidth(node.clientWidth);
@@ -139,6 +144,22 @@ function useTimelineDomObservers(params: {
       controller.cancelPendingWork();
     };
   }, [controller, onWidthChange, scrollContainerRef]);
+
+  // Observe the max-w-4xl frozen content column so outer side-pane toggles above 896px never clear measurements.
+  const hasFrozenRows = frozenCount > 0;
+  useEffect(() => {
+    const frozenNode = frozenHistoryRef.current;
+    if (!frozenNode || !hasFrozenRows) return;
+    controller.handleViewportResize(frozenNode.clientWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      controller.handleViewportResize(
+        entries[0]?.contentRect.width ?? frozenNode.clientWidth,
+      );
+    });
+    observer.observe(frozenNode);
+    return () => observer.disconnect();
+  }, [controller, frozenHistoryRef, hasFrozenRows]);
 
   useEffect(() => {
     const tailNode = liveTailRef.current;
@@ -181,6 +202,7 @@ function useTimelineControllerSync(params: {
   frozenRows: readonly TimelineRow[];
   liveTailCount: number;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
+  frozenHistoryRef: RefObject<HTMLDivElement | null>;
   liveTailRef: RefObject<HTMLDivElement | null>;
   virtualizer: ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>;
   virtualizerRef: React.MutableRefObject<
@@ -201,6 +223,7 @@ function useTimelineControllerSync(params: {
     frozenRows,
     liveTailCount,
     scrollContainerRef,
+    frozenHistoryRef,
     liveTailRef,
     virtualizer,
     virtualizerRef,
@@ -214,6 +237,8 @@ function useTimelineControllerSync(params: {
     onLoadOlderHistory,
   } = params;
   const totalSize = virtualizer.getTotalSize();
+  const uiFontSize = useSettingsStore((state) => state.settings.uiFontSize);
+  const codeFontSize = useSettingsStore((state) => state.settings.codeFontSize);
   const frozenRowKeys = useMemo(
     () => frozenRows.map((row) => row.key),
     [frozenRows],
@@ -235,10 +260,12 @@ function useTimelineControllerSync(params: {
       totalSize,
       rowCount: rows.length,
       tailSignature,
+      isStreaming: liveTailCount > 0,
     });
   }, [
     controller,
     frozenRowKeys,
+    liveTailCount,
     onClearAnchoredTurn,
     onLoadOlderHistory,
     rows.length,
@@ -250,6 +277,22 @@ function useTimelineControllerSync(params: {
     virtualizer,
     virtualizerRef,
   ]);
+
+  // Invalidate cached row heights on UI or code font changes, including changes made while unmounted in Settings.
+  useLayoutEffect(() => {
+    if (
+      timelineRowHeightCache.syncTypographyKey(`${uiFontSize}:${codeFontSize}`)
+    ) {
+      controller.handleTypographyResize();
+    }
+  }, [codeFontSize, controller, uiFontSize]);
+
+  // Reconcile any mounted frozen row whose committed DOM height diverged from cached virtualizer size.
+  useLayoutEffect(() => {
+    const container = frozenHistoryRef.current;
+    if (!container) return;
+    reconcileMountedFrozenRows(container, virtualizer, timelineRowHeightCache);
+  });
 
   useEffect(() => {
     controller.syncAnchoredTurn({
@@ -269,13 +312,13 @@ function useTimelineControllerSync(params: {
 
   useTimelineDomObservers({
     scrollContainerRef,
+    frozenHistoryRef,
     liveTailRef,
+    frozenCount: frozenRows.length,
     controller,
     liveTailCount,
     onWidthChange: handleWidthChange,
   });
-
-  return totalSize;
 }
 
 // Tracks the active turn navigator indicator and dispatches smooth or instant jumps to selected user turns.
@@ -305,14 +348,13 @@ function useTurnNavigatorState({
   const handleSelectNavTurn = useCallback(
     (item: TurnNavigatorItem, navIndex: number) => {
       setActiveNavIndex(navIndex);
-      const behavior: ScrollBehavior = prefersReducedMotion()
-        ? "instant"
-        : "smooth";
+      const isFrozen = item.rowIndex < frozenCount;
+      const useSmooth = !isFrozen && !prefersReducedMotion();
       controller.runManualNavigationScroll(() => {
-        if (item.rowIndex < frozenCount) {
+        if (isFrozen) {
           virtualizer.scrollToIndex(item.rowIndex, {
             align: "start",
-            behavior: behavior === "smooth" ? "smooth" : "auto",
+            behavior: "auto",
           });
           return;
         }
@@ -320,8 +362,11 @@ function useTurnNavigatorState({
           ?.querySelector<HTMLElement>(
             `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
           )
-          ?.scrollIntoView({ block: "start", behavior });
-      }, behavior === "smooth");
+          ?.scrollIntoView({
+            block: "start",
+            behavior: useSmooth ? "smooth" : "instant",
+          });
+      }, useSmooth);
     },
     [controller, frozenCount, scrollContainerRef, virtualizer],
   );
@@ -340,10 +385,11 @@ function useTurnNavigatorState({
   return { activeNavIndex, handleSelectNavTurn, syncActiveNavFromViewport };
 }
 
-// Instantiates the row-height-cached virtualizer over frozen historical timeline rows.
+// Instantiates the row-height-cached direct-DOM virtualizer over frozen historical timeline rows.
 function useFrozenTimelineVirtualizer(
   frozenRows: readonly TimelineRow[],
   scrollContainerRef: RefObject<HTMLDivElement | null>,
+  controllerRef: RefObject<TimelineViewportController | null>,
 ) {
   return useVirtualizer({
     count: frozenRows.length,
@@ -355,6 +401,14 @@ function useFrozenTimelineVirtualizer(
         DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
       ),
     overscan: 6,
+    directDomUpdates: true,
+    directDomUpdatesMode: "transform",
+    onChange: (instance) => {
+      controllerRef.current?.handleVirtualLayoutChange(
+        instance.getTotalSize(),
+        instance.options.count,
+      );
+    },
     measureElement: (element) => {
       const measured = element.getBoundingClientRect().height;
       const rowKey = element.getAttribute(TIMELINE_ROW_KEY_ATTR);
@@ -364,10 +418,103 @@ function useFrozenTimelineVirtualizer(
   });
 }
 
+// Throttles scroll notifications with requestAnimationFrame and cancels any pending frame on unmount.
+function useRafTimelineScrollHandler(params: {
+  controller: TimelineViewportController;
+  syncActiveNavFromViewport: () => void;
+  hasMoreHistory: boolean;
+  loadingOlder: boolean;
+  hasAnchoredTurn: boolean;
+}) {
+  const scrollRafRef = useRef<number | null>(null);
+  const latestScrollParamsRef = useRef({
+    hasMoreHistory: params.hasMoreHistory,
+    loadingOlder: params.loadingOlder,
+    hasAnchoredTurn: params.hasAnchoredTurn,
+  });
+  latestScrollParamsRef.current = {
+    hasMoreHistory: params.hasMoreHistory,
+    loadingOlder: params.loadingOlder,
+    hasAnchoredTurn: params.hasAnchoredTurn,
+  };
+
+  useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    },
+    [],
+  );
+
+  return useCallback(() => {
+    if (scrollRafRef.current !== null) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      params.controller.handleScroll(latestScrollParamsRef.current);
+      params.syncActiveNavFromViewport();
+    });
+  }, [params.controller, params.syncActiveNavFromViewport]);
+}
+
+// Wires the direct-DOM frozen virtualizer, singleton viewport controller, and combined container ref.
+function useTimelineVirtualizerAndController(params: {
+  threadId: string;
+  frozenRows: readonly TimelineRow[];
+  scrollContainerRef: RefObject<HTMLDivElement | null>;
+  frozenHistoryRef: RefObject<HTMLDivElement | null>;
+  setPinnedToBottom: (pinned: boolean) => void;
+}) {
+  const {
+    threadId,
+    frozenRows,
+    scrollContainerRef,
+    frozenHistoryRef,
+    setPinnedToBottom,
+  } = params;
+  const controllerRef = useRef<TimelineViewportController | null>(null);
+  const virtualizer = useFrozenTimelineVirtualizer(
+    frozenRows,
+    scrollContainerRef,
+    controllerRef,
+  );
+  const virtualizerRef = useRef(virtualizer);
+  if (!controllerRef.current) {
+    controllerRef.current = new TimelineViewportController({
+      port: createDomTimelineViewportPort(
+        scrollContainerRef,
+        frozenHistoryRef,
+        virtualizerRef,
+        timelineRowHeightCache,
+      ),
+      memory: threadViewMemory,
+      heightCache: timelineRowHeightCache,
+      initialThreadId: threadId,
+      onPinnedChange: setPinnedToBottom,
+    });
+  }
+  const controller = controllerRef.current;
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) =>
+    controller.shouldAdjustScrollForItemSizeChange(
+      item.end,
+      virtualizer.scrollOffset ?? scrollContainerRef.current?.scrollTop ?? 0,
+    );
+  const setFrozenHistoryElement = useCallback(
+    (node: HTMLDivElement | null) => {
+      frozenHistoryRef.current = node;
+      virtualizer.containerRef(node);
+    },
+    [frozenHistoryRef, virtualizer],
+  );
+  return { virtualizer, virtualizerRef, controller, setFrozenHistoryElement };
+}
+
 // Coordinates partitioned timeline virtualization, scroll pinning, anchoring, search sync, and turn navigation.
 export function useTimelineViewport(params: UseTimelineViewportParams) {
   const { threadId, rows } = params;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const frozenHistoryRef = useRef<HTMLDivElement | null>(null);
   const liveTailRef = useRef<HTMLDivElement | null>(null);
   const [pinnedToBottom, setPinnedToBottom] = useState(true);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -381,24 +528,14 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     navItems.length,
     containerWidth,
   );
-
-  const virtualizer = useFrozenTimelineVirtualizer(
-    frozenRows,
-    scrollContainerRef,
-  );
-
-  const virtualizerRef = useRef(virtualizer);
-  const controllerRef = useRef<TimelineViewportController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = new TimelineViewportController({
-      port: createDomTimelineViewportPort(scrollContainerRef, virtualizerRef),
-      memory: threadViewMemory,
-      heightCache: timelineRowHeightCache,
-      initialThreadId: threadId,
-      onPinnedChange: setPinnedToBottom,
+  const { virtualizer, virtualizerRef, controller, setFrozenHistoryElement } =
+    useTimelineVirtualizerAndController({
+      threadId,
+      frozenRows,
+      scrollContainerRef,
+      frozenHistoryRef,
+      setPinnedToBottom,
     });
-  }
-  const controller = controllerRef.current;
 
   const virtualItems = virtualizer.getVirtualItems();
   const virtualWindowKey = virtualItems.map((item) => item.index).join(",");
@@ -417,12 +554,13 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     },
   );
 
-  const totalSize = useTimelineControllerSync({
+  useTimelineControllerSync({
     threadId,
     rows,
     frozenRows,
     liveTailCount: liveTailRows.length,
     scrollContainerRef,
+    frozenHistoryRef,
     liveTailRef,
     virtualizer,
     virtualizerRef,
@@ -446,8 +584,17 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
       scrollContainerRef,
     });
 
+  const handleScroll = useRafTimelineScrollHandler({
+    controller,
+    syncActiveNavFromViewport,
+    hasMoreHistory: params.hasMoreHistory,
+    loadingOlder: params.loadingOlder,
+    hasAnchoredTurn: params.anchoredTurnId !== null,
+  });
+
   return {
     scrollContainerRef,
+    setFrozenHistoryElement,
     liveTailRef,
     pinnedToBottom,
     frozenRows,
@@ -456,23 +603,19 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     showTurnNavigator,
     activeNavIndex,
     virtualizer,
-    totalSize,
     virtualItems,
     showMarkdownFallbackRing,
     scrollToBottom: useCallback(
       () => controller.scrollToBottom(),
       [controller],
     ),
+    handlePointerDown: useCallback(
+      () => controller.markUserInteraction(),
+      [controller],
+    ),
     handleWheel: (event: React.WheelEvent<HTMLDivElement>) =>
       controller.handleWheel(event.deltaY),
-    handleScroll: () => {
-      controller.handleScroll({
-        hasMoreHistory: params.hasMoreHistory,
-        loadingOlder: params.loadingOlder,
-        hasAnchoredTurn: params.anchoredTurnId !== null,
-      });
-      syncActiveNavFromViewport();
-    },
+    handleScroll,
     handleSelectNavTurn,
   };
 }

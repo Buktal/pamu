@@ -10,6 +10,7 @@ import type {
   RuntimeExitSummary,
   StreamMessage,
   Thread,
+  ThreadsAutoArchivedEvent,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -33,6 +34,7 @@ import {
   subscribeProviderAuthInvalidation,
   subscribeSettingsLanguageSync,
   subscribeThreadMetadataInvalidation,
+  subscribeThreadsAutoArchivedInvalidation,
 } from "@/features/shell/lifecycle/shellRuntime";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
@@ -67,6 +69,7 @@ import {
   useSettingsStore,
   useThreadActivityStore,
   useWorkbenchSyncStore,
+  WORKSPACES_QUERY_KEY,
 } from "@/state";
 import { activateModalScope } from "@/state/dialogStore";
 
@@ -215,9 +218,9 @@ describe("registerGlobalShellShortcuts", () => {
       ).toBeNull();
       expect(homeEsc.prevented).toBe(false);
 
-      // Mod+Q flushes drafts and triggers host exit request.
+      // Mod+Q flushes drafts and triggers host exit request on Linux/macOS (Windows uses Alt+F4).
       registry.dispatch(keyEvent({ key: "q", ctrlKey: true }), {
-        platform: "windows",
+        platform: "linux",
         modalOpen: false,
       });
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -406,8 +409,24 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
     menuChannel.emit("open-about");
     expect(useDialogStore.getState().aboutOpen).toBe(true);
 
+    // Blocking modal scopes (including open About dialog) suppress native menu actions.
+    menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().sidebarOpen).toBe(true);
+    useDialogStore.setState({ aboutOpen: false });
+
     menuChannel.emit("toggle-sidebar");
     expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+
+    const releaseModal = activateModalScope("overlay-dialog:menu-guard");
+    menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().sidebarOpen).toBe(false);
+    useNavigationStore.setState({ activeView: "home" });
+    menuChannel.emit("open-settings");
+    expect(useNavigationStore.getState().activeView).toBe("home");
+    useDialogStore.setState({ aboutOpen: false });
+    menuChannel.emit("open-about");
+    expect(useDialogStore.getState().aboutOpen).toBe(false);
+    releaseModal();
 
     dispose();
     menuChannel.emit("toggle-sidebar");
@@ -801,6 +820,113 @@ describe("ShellLifecycleCoordinator thread delete/archive cleanup", () => {
     } finally {
       stopMeta();
       await threadProjectionStore.getState().evictThread("thread-meta-1");
+    }
+  });
+
+  test("subscribes to background auto-archive events, clears stale activity and drafts, reconciles projections, and invalidates queries", async () => {
+    const autoArchiveChannel = createEventChannel<ThreadsAutoArchivedEvent>();
+    let emitStream: ((message: StreamMessage) => void) | null = null;
+    const fetchedSnapshotThreadIds: string[] = [];
+    installTestTransports({
+      shell: {
+        subscribeThreadsAutoArchived: autoArchiveChannel.subscribe,
+      },
+      agent: {
+        subscribeThread: async (_threadId, onMessage) => {
+          emitStream = onMessage;
+          return { subscriptionId: "sub-auto", unsubscribe: async () => {} };
+        },
+        fetchThreadSnapshot: async (threadId) => {
+          fetchedSnapshotThreadIds.push(threadId);
+          return {
+            thread: {
+              ...makeCleanupThread(threadId),
+              archivedAt: 1_700_000_000_000,
+            },
+            seq: 2,
+            turns: [],
+            requests: [],
+            plan: null,
+            capabilities: null,
+            notices: [],
+            olderCursor: null,
+            hasMoreHistory: false,
+            totalTurnCount: 0,
+          };
+        },
+      },
+    });
+    useThreadActivityStore.setState({
+      unreadOutcomeByThreadId: { "t-auto-1": "completed" },
+      unreadOrder: ["t-auto-1"],
+    });
+    useDraftStore.getState().setThreadDraft("t-auto-1", "stale draft");
+    useDraftStore.getState().setThreadSendError("t-auto-1", "stale error");
+
+    const invalidatedKeys: unknown[] = [];
+    const fakeClient = {
+      invalidateQueries: async (filters?: { queryKey?: unknown }) => {
+        invalidatedKeys.push(filters?.queryKey);
+      },
+    };
+    const dispose = subscribeThreadsAutoArchivedInvalidation(fakeClient);
+    try {
+      // Seed a cached non-active projection so eviction can be verified.
+      await threadProjectionStore.getState().activateThread("t-auto-1");
+      if (!emitStream) throw new Error("expected stream listener");
+      const emit: (message: StreamMessage) => void = emitStream;
+      emit({
+        type: "snapshot",
+        snapshot: {
+          thread: makeCleanupThread("t-auto-1"),
+          seq: 1,
+          turns: [],
+          requests: [],
+          plan: null,
+          capabilities: null,
+          notices: [],
+          olderCursor: null,
+          hasMoreHistory: false,
+          totalTurnCount: 0,
+        },
+      });
+      await threadProjectionStore.getState().activateThread("t-active-1");
+      expect("t-auto-1" in threadProjectionStore.getState().projections).toBe(
+        true,
+      );
+
+      await Promise.resolve();
+      autoArchiveChannel.emit({ threadIds: ["t-auto-1"] });
+
+      expect(
+        useThreadActivityStore.getState().unreadOutcomeByThreadId["t-auto-1"],
+      ).toBeUndefined();
+      expect(useDraftStore.getState().threadDrafts["t-auto-1"]).toBeUndefined();
+      expect(
+        useDraftStore.getState().threadSendErrors["t-auto-1"],
+      ).toBeUndefined();
+      expect("t-auto-1" in threadProjectionStore.getState().projections).toBe(
+        false,
+      );
+      expect(fetchedSnapshotThreadIds).toEqual([]);
+      expect(invalidatedKeys).toContainEqual(THREADS_QUERY_KEY);
+      expect(invalidatedKeys).toContainEqual(ARCHIVED_THREADS_QUERY_KEY);
+      expect(invalidatedKeys).toContainEqual(WORKSPACES_QUERY_KEY);
+
+      // Auto-archiving the currently active thread triggers an authoritative snapshot refresh.
+      autoArchiveChannel.emit({ threadIds: ["t-active-1"] });
+      await Promise.resolve();
+      expect(fetchedSnapshotThreadIds).toEqual(["t-active-1"]);
+
+      invalidatedKeys.length = 0;
+      dispose();
+      autoArchiveChannel.emit({ threadIds: ["t-auto-2"] });
+      expect(invalidatedKeys).toEqual([]);
+    } finally {
+      dispose();
+      await threadProjectionStore.getState().evictThread("t-active-1");
+      await threadProjectionStore.getState().evictThread("t-auto-1");
+      useDraftStore.getState().reset();
     }
   });
 });

@@ -4,12 +4,13 @@
  */
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { AlertCircle, FileText, Folder, Terminal } from "lucide-react";
+import { AlertCircle, Terminal } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Pressable } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import type { ComposerTokenTrigger } from "./tokenTriggers";
 
 export interface ComposerTokenPopoverItem {
@@ -41,16 +42,21 @@ const POPOVER_ROW_HEIGHT_PX = 34;
 // Renders the default semantic icon for a file, directory, or command popover row.
 function DefaultPopoverItemIcon({
   kind,
+  label,
 }: {
   kind?: ComposerTokenPopoverItem["kind"];
+  label: string;
 }) {
-  if (kind === "directory") {
-    return <Folder className="size-3.5 shrink-0 text-muted-foreground" />;
-  }
   if (kind === "command") {
     return <Terminal className="size-3.5 shrink-0 text-muted-foreground" />;
   }
-  return <FileText className="size-3.5 shrink-0 text-muted-foreground" />;
+  return (
+    <WorkspaceFileIcon
+      name={label}
+      kind={kind === "directory" ? "directory" : "file"}
+      className="size-4 shrink-0"
+    />
+  );
 }
 
 // Virtualized floating completion list anchored above the composer shell.
@@ -93,13 +99,13 @@ export function ComposerTokenPopover({
       data-testid="composer-token-popover"
       data-trigger={trigger}
       data-slot="popover-content"
-      className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-composer-soft"
+      className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-border bg-menu text-popover-foreground shadow-md"
     >
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1.5">
         <span className="text-xs font-medium text-muted-foreground">
           {title}
         </span>
-        {loading && <Spinner className="size-3 text-muted-foreground" />}
+        {loading && <AppSpinner className="size-3 text-muted-foreground" />}
       </div>
 
       {errorText ? (
@@ -123,7 +129,7 @@ export function ComposerTokenPopover({
           ref={scrollRef}
           role="listbox"
           aria-label={title}
-          className="max-h-56 overflow-y-auto p-1"
+          className="max-h-56 overflow-y-auto p-1 [scrollbar-gutter:stable]"
         >
           <div
             className="relative w-full"
@@ -173,8 +179,13 @@ export function ComposerTokenPopover({
                           : "text-popover-foreground hover:bg-surface-hover",
                     )}
                   >
-                    {item.icon ?? <DefaultPopoverItemIcon kind={item.kind} />}
-                    <span className="shrink-0 truncate text-sm font-medium text-foreground">
+                    {item.icon ?? (
+                      <DefaultPopoverItemIcon
+                        kind={item.kind}
+                        label={item.label}
+                      />
+                    )}
+                    <span className="max-w-[55%] min-w-0 truncate text-sm font-medium text-foreground">
                       {item.label}
                     </span>
                     {item.secondary && (

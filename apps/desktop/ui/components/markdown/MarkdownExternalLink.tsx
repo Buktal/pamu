@@ -48,7 +48,7 @@ export function MarkdownExternalLink({
   const copyLabel = copied ? t("markdown.copied") : t("markdown.copyLink");
 
   return (
-    <span className="group/md-link inline-flex max-w-full items-baseline gap-1 align-baseline">
+    <span className="group/md-link inline-flex max-w-full items-baseline align-baseline">
       <a
         href={classified.url}
         rel="noopener noreferrer"
@@ -61,7 +61,7 @@ export function MarkdownExternalLink({
           });
         }}
         className={cn(
-          "break-words font-medium text-info no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "break-words font-medium text-info-surface-foreground no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           className,
         )}
       >
@@ -75,13 +75,17 @@ export function MarkdownExternalLink({
               aria-label={copyLabel}
               onClick={() => void copyText(classified.url)}
               className={cn(
-                "inline-flex size-4 shrink-0 translate-y-0.5 items-center justify-center rounded-sm text-subtle-foreground opacity-0 transition-opacity group-hover/md-link:opacity-100 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                copied && "opacity-100 text-success",
+                "inline-flex size-6 w-0 shrink-0 translate-y-1 items-center justify-center overflow-hidden rounded-sm text-subtle-foreground opacity-0 transition-[opacity,width,margin] group-hover/md-link:ml-0.5 group-hover/md-link:w-6 group-hover/md-link:opacity-100 hover:bg-surface-hover hover:text-foreground focus-visible:ml-0.5 focus-visible:w-6 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                copied && "ml-0.5 w-6 opacity-100 text-success",
               )}
             />
           }
         >
-          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+          {copied ? (
+            <Check className="size-3.5" />
+          ) : (
+            <Copy className="size-3.5" />
+          )}
         </TooltipTrigger>
         <AppTooltipContent side="top">{copyLabel}</AppTooltipContent>
       </Tooltip>

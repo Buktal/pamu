@@ -338,8 +338,8 @@
                     "message": "Import AppHoverCardContent from @/components/Overlays instead of raw HoverCardContent."
                   },
                   "@/components/ui/context-menu": {
-                    "importNames": ["ContextMenuContent"],
-                    "message": "Import AppContextMenuContent from @/components/Overlays instead of raw ContextMenuContent."
+                    "importNames": ["ContextMenuContent", "ContextMenuItem"],
+                    "message": "Import AppContextMenuContent or AppContextMenuItem from @/components/Overlays instead of raw context-menu surface/item primitives."
                   },
                   "@/components/ui/dropdown-menu": {
                     "importNames": [
@@ -393,6 +393,7 @@
                       "@/components/ui/input-group",
                       "@/components/ui/kbd",
                       "@/components/ui/label",
+                      "@/components/ui/spinner",
                       "@/components/ui/switch",
                       "@/components/ui/textarea",
                       "@/components/ui/toggle",
@@ -416,6 +417,7 @@
         "apps/desktop/ui/components/FormField.tsx",
         "apps/desktop/ui/components/Overlays.tsx",
         "apps/desktop/ui/components/SegmentedControl.tsx",
+        "apps/desktop/ui/components/Spinner.tsx",
         "apps/desktop/ui/components/StatusAlert.tsx",
         "apps/desktop/ui/components/StatusBadge.tsx",
         "apps/desktop/ui/components/motion/SmoothCollapsible.tsx"
@@ -487,8 +489,8 @@
                     "message": "Import AppHoverCardContent from @/components/Overlays instead of raw HoverCardContent."
                   },
                   "@/components/ui/context-menu": {
-                    "importNames": ["ContextMenuContent"],
-                    "message": "Import AppContextMenuContent from @/components/Overlays instead of raw ContextMenuContent."
+                    "importNames": ["ContextMenuContent", "ContextMenuItem"],
+                    "message": "Import AppContextMenuContent or AppContextMenuItem from @/components/Overlays instead of raw context-menu surface/item primitives."
                   },
                   "@/components/ui/dropdown-menu": {
                     "importNames": [
@@ -532,6 +534,7 @@
                       "@/components/ui/input-group",
                       "@/components/ui/kbd",
                       "@/components/ui/label",
+                      "@/components/ui/spinner",
                       "@/components/ui/switch",
                       "@/components/ui/textarea",
                       "@/components/ui/toggle",

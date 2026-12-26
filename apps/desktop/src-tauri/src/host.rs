@@ -13,6 +13,7 @@ use crate::{
     commands::{HostCommandError, HostResult},
     host_store::{secrets::InstanceSecretStore, settings::SettingsStore},
     lifecycle::{
+        auto_archive::AutoArchiveScheduler,
         exit::ExitCoordinator,
         local_logs::LocalLogs,
         run_marker::RunMarker,
@@ -43,6 +44,7 @@ pub struct OpenedHostServices {
     pub thread_subscriptions: ThreadSubscriptions,
     pub terminal_subscriptions: TerminalSubscriptions,
     pub codex_auth_watcher: CodexAuthWatcher,
+    pub auto_archive: AutoArchiveScheduler,
     pub run_marker: Option<RunMarker>,
 }
 

@@ -22,6 +22,8 @@ export interface SubagentSidePaneTab {
   subagentId: string;
   nativeSubagentId: string;
   title: string;
+  /** Optional subagent role matching timeline avatar identity hashing. */
+  role?: string | null;
   lastAccessedAt: number;
 }
 
@@ -32,6 +34,7 @@ export interface OpenSubagentTabInput {
   subagentId: string;
   nativeSubagentId: string;
   title: string;
+  role?: string | null;
 }
 
 // Builds the deterministic side-pane tab identifier for one read-only subagent detail tab.
@@ -63,7 +66,7 @@ export const WORKSPACE_LAYOUT_CONSTRAINTS = {
   minSidePaneWidth: 240,
   autoCollapseSidePaneMainWidth: 480,
   autoCollapseSidebarMainWidth: 360,
-  resizeHandleSize: 6,
+  resizeHandleSize: 4,
   narrowViewportWidth: 800,
   narrowViewportHeight: 560,
 } as const;
@@ -223,6 +226,7 @@ export function computeShellPaneVisibility(params: {
 }
 
 const PersistedLayoutStateSchema = z.object({
+  sidebarOpen: z.boolean().optional(),
   sidebarWidth: z.number().optional(),
   sidePaneOpen: z.boolean().optional(),
   sidePaneTab: z.enum(["files", "changes"]).optional(),
@@ -271,6 +275,7 @@ function upsertSubagentTabPatch(
             turnId: input.turnId,
             itemId: input.itemId,
             title: input.title,
+            ...(input.role !== undefined ? { role: input.role } : {}),
             lastAccessedAt: accessSeq,
           }
         : tab,
@@ -314,6 +319,7 @@ function upsertSubagentTabPatch(
       subagentId: input.subagentId,
       nativeSubagentId: input.nativeSubagentId,
       title: input.title,
+      ...(input.role !== undefined ? { role: input.role } : {}),
       lastAccessedAt: accessSeq,
     },
   ];
@@ -453,18 +459,30 @@ export const useLayoutStore = create<LayoutStoreState>()(
       // Persists a clamped right sibling side-pane percentage width after user drag resizing.
       setSidePaneSize: (size) => set({ sidePaneSize: clampSidePaneSize(size) }),
 
-      // Applies narrow-window auto-collapse in priority order (right side pane first, then left sidebar).
+      // Applies narrow-window auto-collapse in priority order (side pane first, then sidebar) and clamps sidebar width.
       applyNarrowViewportCollapse: (viewportWidth) => {
         const state = get();
+        const clampedSidebarWidth = clampSidebarWidth(
+          state.sidebarWidth,
+          viewportWidth,
+        );
         const decision = evaluateNarrowViewportCollapse({
           viewportWidth,
           sidebarOpen: state.sidebarOpen,
-          sidebarWidth: state.sidebarWidth,
+          sidebarWidth: clampedSidebarWidth,
           sidePaneOpen: state.sidePaneOpen,
           sidePaneSize: state.sidePaneSize,
         });
-        if (!decision.collapseSidePane && !decision.collapseSidebar) return;
+        const widthChanged = clampedSidebarWidth !== state.sidebarWidth;
+        if (
+          !decision.collapseSidePane &&
+          !decision.collapseSidebar &&
+          !widthChanged
+        ) {
+          return;
+        }
         set({
+          ...(widthChanged ? { sidebarWidth: clampedSidebarWidth } : {}),
           ...(decision.collapseSidePane ? { sidePaneOpen: false } : {}),
           ...(decision.collapseSidebar ? { sidebarOpen: false } : {}),
         });
@@ -474,6 +492,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
       name: LAYOUT_STORAGE_KEY,
       storage: createJSONStorage(() => window.localStorage),
       partialize: (state) => ({
+        sidebarOpen: state.sidebarOpen,
         sidebarWidth: state.sidebarWidth,
         sidePaneOpen: state.sidePaneOpen,
         sidePaneTab: state.sidePaneTab,
@@ -482,11 +501,14 @@ export const useLayoutStore = create<LayoutStoreState>()(
       merge: (persisted, current) => {
         const parsed = PersistedLayoutStateSchema.safeParse(persisted);
         if (!parsed.success) return current;
+        const viewportWidth =
+          typeof window !== "undefined" ? window.innerWidth : undefined;
         return {
           ...current,
+          sidebarOpen: parsed.data.sidebarOpen ?? current.sidebarOpen,
           sidebarWidth:
             parsed.data.sidebarWidth !== undefined
-              ? clampSidebarWidth(parsed.data.sidebarWidth)
+              ? clampSidebarWidth(parsed.data.sidebarWidth, viewportWidth)
               : current.sidebarWidth,
           sidePaneOpen: parsed.data.sidePaneOpen ?? current.sidePaneOpen,
           sidePaneTab: parsed.data.sidePaneTab ?? current.sidePaneTab,

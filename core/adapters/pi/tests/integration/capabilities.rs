@@ -27,7 +27,7 @@ fn fixture_path() -> PathBuf {
 /// `custom_models`, and hydrated runtime environment variables.
 fn pi_settings(
     launch_args: Option<&str>,
-    custom_models: Vec<String>,
+    custom_models: Vec<pamu_provider_api::CustomModelConfig>,
     env_vars: Vec<(&str, &str)>,
 ) -> ResolvedProviderLaunch {
     let fixture = fixture_path();
@@ -279,8 +279,14 @@ async fn discovers_catalog_and_hot_switches_models_and_compact() {
     let settings = pi_settings(
         None,
         vec![
-            "custom/local-coder".into(),
-            "anthropic/claude-sonnet-4".into(),
+            pamu_provider_api::CustomModelConfig {
+                id: "custom/local-coder".into(),
+                ..Default::default()
+            },
+            pamu_provider_api::CustomModelConfig {
+                id: "anthropic/claude-sonnet-4".into(),
+                ..Default::default()
+            },
         ],
         vec![],
     );

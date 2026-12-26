@@ -11,7 +11,7 @@ use crate::{catalog::ReportedModel, turn::Turn};
 pub(super) struct Session {
     pub(super) channel: NdjsonChannel,
     pub(super) native_session: String,
-    pub(super) custom_models: Vec<String>,
+    pub(super) custom_models: Vec<pamu_provider_api::CustomModelConfig>,
     pub(super) reported_models: Vec<ReportedModel>,
     pub(super) baseline_model: Option<(String, String)>,
     pub(super) baseline_thinking: Option<String>,

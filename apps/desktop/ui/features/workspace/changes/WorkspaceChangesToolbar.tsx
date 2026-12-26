@@ -469,7 +469,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
               >
                 <MoreHorizontal />
               </DropdownMenuTrigger>
-              <AppDropdownMenuContent align="end" className="w-56">
+              <AppDropdownMenuContent align="end" className="min-w-56">
                 {props.onFetchRemote && (
                   <AppDropdownMenuItem
                     disabled={!props.hasRemotes}

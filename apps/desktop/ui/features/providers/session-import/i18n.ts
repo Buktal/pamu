@@ -8,8 +8,6 @@ import { defineLocaleBundle } from "@/i18n/bundle";
 export const sessionImportLocale = defineLocaleBundle({
   "zh-CN": {
     sessionImport: {
-      entryAction: "导入外部对话…",
-      entryActionShort: "导入外部对话",
       dialogTitle: "导入外部对话",
       dialogDescription:
         "从本机工具导入已有对话，默认设为「变更前确认」，不修改本地文件。",
@@ -38,12 +36,12 @@ export const sessionImportLocale = defineLocaleBundle({
       truncatedBannerTitle: "已达到单次扫描上限或扫描超时",
       truncatedBannerDescription:
         "已返回目前发现的 {{count}} 条外部对话（单次最多返回 500 条）。可切换至「当前工作区」或按时间、关键词缩小范围。",
-      selectAllVisible: "全选当前可导入项 ({{count}})",
+      selectAllVisible: "全选当前可导入项（{{count}}）",
       clearSelection: "清空选择",
       selectedCountSummary: "已选 {{selected}} 项（可导入 {{selectable}} 项）",
       loadMoreAction: "加载更多",
       loadingMoreAction: "正在加载更多…",
-      importSelectedAction: "导入已选对话 ({{count}})",
+      importSelectedAction: "导入已选对话（{{count}}）",
       importingProgress: "正在导入 {{count}} 个外部对话…",
       closeAction: "关闭",
       untitledSession: "未命名对话",
@@ -51,7 +49,7 @@ export const sessionImportLocale = defineLocaleBundle({
       alreadyImportedBadge: "已导入 · 跳转",
       alreadyImportedArchivedBadge: "已导入（已归档）· 跳转",
       externalLockWarning:
-        "正被外部进程 (PID {{pid}}) 占用，直接导入可能产生写入冲突。",
+        "正被外部进程（PID {{pid}}）占用，直接导入可能产生写入冲突。",
       externalLockWarningUnknownPid:
         "正被外部进程占用，直接导入可能产生写入冲突。",
       importAsCopyAction: "克隆副本导入",
@@ -74,14 +72,12 @@ export const sessionImportLocale = defineLocaleBundle({
       reportImportFailedFallback: "导入该外部对话时发生错误，请重试。",
       threadOriginBanner:
         "已从外部 {{provider}} 对话导入 · 历史记录为只读快照，工作区文件未被修改；发送下一条消息将继续原对话。",
-      threadOriginTruncatedHint: "（仅保留最近 200 条回复 / 4 MiB 以内的历史）",
+      threadOriginTruncatedHint: "（仅保留最近 200 条回复 / 4 MB 以内的历史）",
       sidebarImportedBadge: "已导入",
     },
   },
   "en-US": {
     sessionImport: {
-      entryAction: "Import external chats…",
-      entryActionShort: "Import external chats",
       dialogTitle: "Import external chats",
       dialogDescription:
         "Import existing chats from your local tools. Workspace files stay untouched and permission defaults to Ask.",
@@ -150,7 +146,7 @@ export const sessionImportLocale = defineLocaleBundle({
       threadOriginBanner:
         "Imported from an external {{provider}} chat · History is read-only, workspace files were untouched, and your next message continues the original chat.",
       threadOriginTruncatedHint:
-        "(capped at the most recent 200 replies / 4 MiB)",
+        "(capped at the most recent 200 replies / 4 MB)",
       sidebarImportedBadge: "Imported",
     },
   },

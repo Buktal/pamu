@@ -7,18 +7,19 @@ import type { ToolKind } from "@pamu/contracts";
 import { cn } from "cn";
 import type { TFunction } from "i18next";
 import {
-  AlertTriangle,
+  ArrowRight,
   Brain,
+  CheckCircle2,
   ChevronRight,
+  Circle,
   ListTodo,
-  RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Pressable } from "@/components/Button";
+import { Pressable } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
 import {
   Collapsible,
+  QueuedSummaryContent,
   ScrollFadeViewport,
   SmoothCollapsibleContent,
 } from "@/components/motion";
@@ -38,6 +39,7 @@ import {
 import {
   TOOL_KIND_LABEL_KEYS,
   ToolCallRow,
+  ToolDetailLoadState,
   ToolKindIcon,
   ToolProgressBar,
 } from "./ToolCallRow";
@@ -47,14 +49,17 @@ import {
   firstNonEmptyLine,
   formatWorkDurationParts,
   type PlanUpdateTurnItem,
+  planDisclosureKey,
   type ReasoningTurnItem,
   reasoningDisclosureKey,
   resolveReasoningDetailOverlay,
+  resolveStreamingReasoningSummary,
   type TurnContentSegment,
   type WorkItemSummary,
   type WorkTurnItem,
 } from "./turnWorkModel";
 import { useLazyTurnItemDetail } from "./useLazyTurnItemDetail";
+import { useStreamingAutoScroll } from "./useTurnWorkScroll";
 
 /** Ordered ToolKind display priority and summary i18n keys for settled activity groups. */
 const ACTIVITY_GROUP_KIND_ENTRIES: readonly (readonly [
@@ -118,10 +123,16 @@ interface ReasoningRowProps {
   threadId: string;
   turnId: string;
   item: ReasoningTurnItem;
+  nested?: boolean;
 }
 
-// Renders one compact expandable reasoning row with on-demand historical detail loading and truncation notice.
-export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
+// Renders one expandable reasoning row with a borderless left hairline and live rolling summary preview.
+export function ReasoningRow({
+  threadId,
+  turnId,
+  item,
+  nested = false,
+}: ReasoningRowProps) {
   const { t } = useTranslation();
   const [expanded, toggleExpanded] = useThreadDisclosure(
     threadId,
@@ -137,25 +148,20 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
     );
   const isRunning = item.completedAt === null;
 
-  const { text: effectiveText, truncated: effectiveTruncated } =
-    resolveReasoningDetailOverlay(item, detailEntry);
-  const nonEmptyLines = isRunning
-    ? effectiveText
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-    : [];
+  const { text: effectiveText } = resolveReasoningDetailOverlay(
+    item,
+    detailEntry,
+  );
+  const streamingSummary = isRunning
+    ? resolveStreamingReasoningSummary(effectiveText)
+    : null;
   const previewLine = isRunning
-    ? (nonEmptyLines[nonEmptyLines.length - 1] ?? "")
+    ? (streamingSummary?.text ?? "")
     : (firstNonEmptyLine(effectiveText) ?? "");
-  const previewScrollRef = useRef<HTMLSpanElement | null>(null);
-
-  useEffect(() => {
-    if (!isRunning || previewLine.length === 0 || !previewScrollRef.current) {
-      return;
-    }
-    previewScrollRef.current.scrollLeft = previewScrollRef.current.scrollWidth;
-  }, [isRunning, previewLine]);
+  const { scrollRef, handleScroll, handleWheel } = useStreamingAutoScroll(
+    isRunning && expanded,
+    effectiveText,
+  );
 
   return (
     <Collapsible
@@ -183,12 +189,19 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
             ? t("thread.reasoningRunning")
             : t("thread.reasoningLabel")}
         </span>
-        {previewLine && (
-          <span
-            ref={previewScrollRef}
-            className="pamu-scrollbar-hidden min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-subtle-foreground"
-          >
-            {previewLine}
+        {!expanded && previewLine && (
+          <span className="min-w-0 flex-1 overflow-hidden text-subtle-foreground">
+            {isRunning ? (
+              <QueuedSummaryContent
+                enabled
+                contentKey={`${item.id}:line:${streamingSummary?.lineKey ?? "0"}`}
+                primaryText={
+                  <span className="block truncate">{previewLine}</span>
+                }
+              />
+            ) : (
+              <span className="block truncate">{previewLine}</span>
+            )}
           </span>
         )}
         <ChevronRight
@@ -202,64 +215,119 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
       </Pressable>
 
       <SmoothCollapsibleContent>
-        <div className="ml-5 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2">
-          {detailEntry?.status === "loading" && (
-            <span className="text-xs text-muted-foreground">
-              {t("thread.toolDetailLoading")}
-            </span>
+        <div
+          className={cn(
+            "flex flex-col gap-1.5",
+            nested ? "pl-0.5" : "ml-2 border-l border-border pl-3.5",
           )}
-          {detailEntry?.status === "error" && (
-            <div className="flex items-center justify-between gap-2 text-xs text-destructive">
-              <span>
-                {detailEntry.error || t("thread.toolDetailLoadFailed")}
-              </span>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={handleRetryDetail}
-                className="shrink-0 gap-1"
-              >
-                <RefreshCw />
-                <span>{t("thread.toolDetailRetry")}</span>
-              </Button>
-            </div>
-          )}
-          {effectiveTruncated && (
-            <div className="flex items-center gap-1.5 rounded-md bg-warning-surface px-2 py-1 text-xs text-warning-surface-foreground">
-              <AlertTriangle className="size-3 shrink-0 text-warning" />
-              <span>{t("thread.toolStructuredTruncatedNotice")}</span>
-            </div>
-          )}
-          <div className="max-h-56 overflow-y-auto text-sm whitespace-pre-wrap break-words text-muted-foreground">
+        >
+          <ToolDetailLoadState
+            detailEntry={detailEntry}
+            onRetry={handleRetryDetail}
+          />
+          <ScrollFadeViewport
+            ref={scrollRef}
+            onScroll={handleScroll}
+            onWheel={handleWheel}
+            className="max-h-60 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground"
+          >
             {effectiveText || t("thread.toolEmptyDetail")}
-          </div>
+          </ScrollFadeViewport>
         </div>
       </SmoothCollapsibleContent>
     </Collapsible>
   );
 }
 
-// Renders one compact work-history row for a plan_update item folded inside turn history.
-function PlanUpdateWorkRow({ item }: { item: PlanUpdateTurnItem }) {
+// Renders an expandable work-history row for a plan_update item showing active step and checklist.
+function PlanUpdateWorkRow({
+  threadId,
+  turnId,
+  item,
+}: {
+  threadId: string;
+  turnId: string;
+  item: PlanUpdateTurnItem;
+}) {
   const { t } = useTranslation();
+  const [expanded, toggleExpanded] = useThreadDisclosure(
+    threadId,
+    planDisclosureKey(turnId, item.id),
+  );
   const completed = item.steps.filter((s) => s.status === "completed").length;
+  const activeStep =
+    item.steps.find((s) => s.status === "in_progress") ??
+    item.steps.find((s) => s.status !== "completed") ??
+    item.steps[item.steps.length - 1];
+
   return (
-    <div
-      data-testid="plan-update-work-row"
-      className="flex min-w-0 items-center gap-2 px-1 py-0.5 text-sm text-subtle-foreground"
+    <Collapsible
+      open={expanded}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen !== expanded) toggleExpanded();
+      }}
+      className="flex flex-col gap-1.5"
     >
-      <ListTodo className="size-3.5 shrink-0" />
-      <span className="shrink-0 text-muted-foreground">
-        {t("thread.planUpdateRowLabel")}
-      </span>
-      <span className="min-w-0 truncate font-mono text-xs tabular-nums">
-        {t("thread.planUpdateRowSummary", {
-          completed,
-          total: item.steps.length,
-        })}
-      </span>
-    </div>
+      <Pressable
+        type="button"
+        data-testid="plan-update-work-row"
+        aria-expanded={expanded}
+        onClick={toggleExpanded}
+        className="group/plan-row inline-flex w-fit max-w-full cursor-pointer items-center gap-2 py-0.5 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <ListTodo className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/plan-row:text-foreground" />
+        <span className="shrink-0 text-muted-foreground transition-colors group-hover/plan-row:text-foreground">
+          {t("thread.planUpdateRowLabel")}
+        </span>
+        {activeStep && (
+          <span className="min-w-0 flex-1 truncate text-subtle-foreground">
+            {activeStep.content}
+          </span>
+        )}
+        <span className="shrink-0 font-mono text-sm tabular-nums text-subtle-foreground">
+          {`${completed}/${item.steps.length}`}
+        </span>
+        <ChevronRight
+          className={cn(
+            "size-4 shrink-0 text-subtle-foreground transition-[opacity,transform]",
+            expanded
+              ? "rotate-90 opacity-100 text-muted-foreground"
+              : "opacity-0 group-hover/plan-row:opacity-100 group-focus-visible/plan-row:opacity-100",
+          )}
+        />
+      </Pressable>
+      <SmoothCollapsibleContent>
+        <ul className="m-0 ml-5 flex list-none flex-col gap-1 rounded-xl bg-surface px-3 py-2 p-0">
+          {item.steps.map((step) => (
+            <li
+              key={step.id}
+              data-step-status={step.status}
+              className="flex min-w-0 items-center gap-2 py-0.5 text-base"
+            >
+              {step.status === "completed" ? (
+                <CheckCircle2 className="size-3.5 shrink-0 text-success" />
+              ) : step.status === "in_progress" ? (
+                <ArrowRight className="size-3.5 shrink-0 text-foreground" />
+              ) : (
+                <Circle className="size-3.5 shrink-0 text-subtle-foreground" />
+              )}
+              <span
+                className={cn(
+                  "min-w-0 break-words",
+                  step.status === "completed"
+                    ? "text-subtle-foreground line-through"
+                    : step.status === "in_progress"
+                      ? "text-foreground"
+                      : "text-muted-foreground",
+                )}
+              >
+                {step.content}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </SmoothCollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -292,9 +360,11 @@ function WorkItemRow({
     );
   }
   if (item.kind === "reasoning") {
-    return <ReasoningRow threadId={threadId} turnId={turnId} item={item} />;
+    return (
+      <ReasoningRow threadId={threadId} turnId={turnId} item={item} nested />
+    );
   }
-  return <PlanUpdateWorkRow item={item} />;
+  return <PlanUpdateWorkRow threadId={threadId} turnId={turnId} item={item} />;
 }
 
 interface ActivityGroupRowProps {
@@ -352,14 +422,25 @@ function ActivityGroupRow({
         className="group/activity inline-flex w-fit max-w-full cursor-pointer items-center gap-2 text-left text-base transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {leadingIcon}
-        <span
-          className={cn(
-            "min-w-0 truncate text-muted-foreground transition-colors group-hover/activity:text-foreground",
-            segment.isRunning && "pamu-shimmer-text pamu-shimmer-text-subtle",
-          )}
-        >
-          {label}
-        </span>
+        <QueuedSummaryContent
+          enabled={segment.isRunning && !expanded}
+          contentKey={
+            segment.isRunning
+              ? `${segment.id}:${segment.latestActiveItem?.id ?? "running"}`
+              : `${segment.id}:settled`
+          }
+          primaryText={
+            <span
+              className={cn(
+                "min-w-0 truncate text-muted-foreground transition-colors group-hover/activity:text-foreground",
+                segment.isRunning &&
+                  "pamu-shimmer-text pamu-shimmer-text-subtle",
+              )}
+            >
+              {label}
+            </span>
+          }
+        />
         {segment.isRunning && !expanded && (
           <ToolProgressBar testId="activity-group-progress" />
         )}
@@ -522,7 +603,14 @@ export function TurnSegmentsList({
             />
           );
         }
-        return <PlanUpdateWorkRow key={segment.id} item={segment.item} />;
+        return (
+          <PlanUpdateWorkRow
+            key={segment.id}
+            threadId={threadId}
+            turnId={turnId}
+            item={segment.item}
+          />
+        );
       })}
     </div>
   );
@@ -587,7 +675,7 @@ export function CompletedWorkFoldRow({
       </div>
 
       <SmoothCollapsibleContent>
-        <div className="ml-1.5 border-l border-border-subtle pl-3">
+        <div className="pt-2">
           <TurnSegmentsList
             threadId={threadId}
             turnId={turnId}

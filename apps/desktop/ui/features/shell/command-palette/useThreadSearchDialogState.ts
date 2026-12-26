@@ -16,18 +16,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { searchThreads } from "@/agent/client";
 import { searchWorkspaceFiles } from "@/agent/workspaceClient";
+import { fileTreeRevealStore } from "@/features/workspace/file-tree";
 import {
   useActiveThread,
   useActiveWorkspace,
   useThreadsQuery,
   useWorkspacesQuery,
-} from "@/features/workspace";
-import { fileTreeRevealStore } from "@/features/workspace/file-tree";
+} from "@/features/workspace/useWorkspaces";
 import { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { createImeCompositionGuard, type ImeCompositionGuard } from "@/lib/ime";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
-import { useDialogStore, useLayoutStore, useNavigationStore } from "@/state";
+import {
+  useDialogStore,
+  useLayoutStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 import {
   buildUnifiedPaletteRows,
   filterCommandPaletteEntries,
@@ -35,17 +41,13 @@ import {
   parsePaletteQuery,
   type UnifiedPaletteRow,
 } from "./commandPaletteModel";
-import {
-  groupSearchHits,
-  resolveDefaultSearchScope,
-  stepSearchSelectionIndex,
-  type ThreadSearchScope,
-} from "./threadSearchModel";
+import { groupSearchHits, stepSearchSelectionIndex } from "./threadSearchModel";
 import { useThreadSearchPaletteEntries } from "./useThreadSearchPaletteEntries";
 
 const SEARCH_DEBOUNCE_MS = 140;
 const RECENT_THREAD_LIMIT = 8;
 const PALETTE_FILE_LIMIT = 8;
+const PALETTE_PAGE_STEP = 6;
 
 type SearchTranslator = TFunction;
 
@@ -72,11 +74,9 @@ function recentThreadToHit(
   };
 }
 
-// Executes parallel thread and workspace-file searches without letting thread-search failure erase file hits.
+// Executes parallel global active-thread and active-workspace-file searches without letting thread-search failure erase file hits.
 export async function executeCommandPaletteSearch(req: {
   query: string;
-  workspaceId: string | null;
-  includeArchived: boolean;
   fileWorkspaceId: string | null;
   worktreePath: string | null;
   errorFallback: string;
@@ -87,9 +87,9 @@ export async function executeCommandPaletteSearch(req: {
 }> {
   const threadsPromise = searchThreads({
     query: req.query,
-    workspaceId: req.workspaceId,
+    workspaceId: null,
     limit: null,
-    includeArchived: req.includeArchived,
+    includeArchived: false,
   });
   const filesPromise = req.fileWorkspaceId
     ? searchWorkspaceFiles({
@@ -121,9 +121,8 @@ export async function executeCommandPaletteSearch(req: {
 function useDebouncedThreadFileSearch(params: {
   open: boolean;
   shouldSearchThreads: boolean;
+  imeComposing: boolean;
   trimmedQuery: string;
-  scopedWorkspaceId: string | null;
-  includeArchived: boolean;
   activeWorkspaceId: string | null;
   activeWorktreePath: string | null;
   errorFallback: string;
@@ -132,9 +131,8 @@ function useDebouncedThreadFileSearch(params: {
   const {
     open,
     shouldSearchThreads,
+    imeComposing,
     trimmedQuery,
-    scopedWorkspaceId,
-    includeArchived,
     activeWorkspaceId,
     activeWorktreePath,
     errorFallback,
@@ -151,8 +149,6 @@ function useDebouncedThreadFileSearch(params: {
       debounce(
         (req: {
           query: string;
-          workspaceId: string | null;
-          includeArchived: boolean;
           fileWorkspaceId: string | null;
           worktreePath: string | null;
           requestId: number;
@@ -174,7 +170,7 @@ function useDebouncedThreadFileSearch(params: {
   // Cancels any pending debounced thread search on unmount.
   useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
-  // Runs debounced Rust/preview search with request-id guard against stale out-of-order responses.
+  // Runs debounced Rust/preview search with request-id guard and pauses live queries during IME composition.
   useEffect(() => {
     if (!open || !shouldSearchThreads) {
       debouncedSearch.cancel();
@@ -186,6 +182,10 @@ function useDebouncedThreadFileSearch(params: {
       if (open) onResetSelection();
       return;
     }
+    if (imeComposing) {
+      debouncedSearch.cancel();
+      return;
+    }
 
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
@@ -194,8 +194,6 @@ function useDebouncedThreadFileSearch(params: {
 
     debouncedSearch({
       query: trimmedQuery,
-      workspaceId: scopedWorkspaceId,
-      includeArchived,
       fileWorkspaceId: activeWorkspaceId,
       worktreePath: activeWorktreePath,
       requestId,
@@ -206,10 +204,9 @@ function useDebouncedThreadFileSearch(params: {
     activeWorktreePath,
     debouncedSearch,
     errorFallback,
-    includeArchived,
+    imeComposing,
     onResetSelection,
     open,
-    scopedWorkspaceId,
     shouldSearchThreads,
     trimmedQuery,
   ]);
@@ -223,12 +220,43 @@ function useDebouncedThreadFileSearch(params: {
   };
 }
 
-// Handles ArrowUp/ArrowDown/Enter/Escape keyboard navigation while yielding to CJK IME composition.
+// Handles ArrowUp/ArrowDown/Home/End/PageUp/PageDown/Enter/Escape while yielding to CJK IME composition.
 export interface PaletteKeyboardEvent {
   key: string;
+  repeat?: boolean;
   preventDefault: () => void;
   stopPropagation: () => void;
   nativeEvent: Pick<KeyboardEvent, "isComposing" | "keyCode" | "key">;
+}
+
+// Clamps a jumped palette index safely into [0, count - 1], returning -1 for empty lists.
+function clampPaletteIndex(index: number, count: number): number {
+  if (count <= 0) return -1;
+  return Math.max(0, Math.min(count - 1, index));
+}
+
+// Resolves Arrow/Home/End/PageUp/PageDown index moves, returning null for non-navigation keys.
+function resolvePaletteNavigationIndex(
+  key: string,
+  prev: number,
+  count: number,
+): number | null {
+  switch (key) {
+    case "ArrowDown":
+      return stepSearchSelectionIndex(prev, count, 1);
+    case "ArrowUp":
+      return stepSearchSelectionIndex(prev, count, -1);
+    case "Home":
+      return clampPaletteIndex(0, count);
+    case "End":
+      return clampPaletteIndex(count - 1, count);
+    case "PageDown":
+      return clampPaletteIndex(Math.max(prev, 0) + PALETTE_PAGE_STEP, count);
+    case "PageUp":
+      return clampPaletteIndex(Math.max(prev, 0) - PALETTE_PAGE_STEP, count);
+    default:
+      return null;
+  }
 }
 
 export function handlePaletteKeyDown(
@@ -240,9 +268,10 @@ export function handlePaletteKeyDown(
     setSearchDialogOpen: (open: boolean) => void;
     onSelectFile: (entry: WorkspaceFileEntry) => void;
     onSelectHit: (hit: ThreadSearchHit) => void;
+    onKeyboardNavigate?: () => void;
+    imeGuard?: Pick<ImeCompositionGuard, "isComposingOrRecentlyEnded">;
   },
 ): void {
-  if (isImeComposing(event.nativeEvent)) return;
   const {
     unifiedRows,
     activeSelectedIndex,
@@ -250,23 +279,33 @@ export function handlePaletteKeyDown(
     setSearchDialogOpen,
     onSelectFile,
     onSelectHit,
+    onKeyboardNavigate,
+    imeGuard,
   } = params;
-
-  if (event.key === "ArrowDown") {
-    event.preventDefault();
-    setSelectedIndex((prev) =>
-      stepSearchSelectionIndex(prev, unifiedRows.length, 1),
-    );
+  if (
+    isImeComposing(event.nativeEvent) ||
+    imeGuard?.isComposingOrRecentlyEnded()
+  ) {
     return;
   }
-  if (event.key === "ArrowUp") {
+
+  const nextProbe = resolvePaletteNavigationIndex(
+    event.key,
+    0,
+    unifiedRows.length,
+  );
+  if (nextProbe !== null) {
     event.preventDefault();
-    setSelectedIndex((prev) =>
-      stepSearchSelectionIndex(prev, unifiedRows.length, -1),
+    onKeyboardNavigate?.();
+    setSelectedIndex(
+      (prev) =>
+        resolvePaletteNavigationIndex(event.key, prev, unifiedRows.length) ??
+        prev,
     );
     return;
   }
   if (event.key === "Enter") {
+    if (event.repeat) return;
     event.preventDefault();
     const target =
       activeSelectedIndex >= 0 ? unifiedRows[activeSelectedIndex] : undefined;
@@ -294,7 +333,6 @@ function useThreadSearchRows(params: {
   activeWorkspace: Workspace | null;
   activeWorkspaceId: string | null;
   activeWorktreePath: string | null;
-  scopedWorkspaceId: string | null;
   query: string;
   hasQuery: boolean;
   commandOnly: boolean;
@@ -310,7 +348,6 @@ function useThreadSearchRows(params: {
     activeWorkspace,
     activeWorkspaceId,
     activeWorktreePath,
-    scopedWorkspaceId,
     query,
     hasQuery,
     commandOnly,
@@ -342,23 +379,16 @@ function useThreadSearchRows(params: {
   );
   const recentHits = useMemo<ThreadSearchHit[]>(() => {
     if (hasQuery || commandOnly) return [];
-    return threads
-      .filter(
-        (thread) =>
-          scopedWorkspaceId === null ||
-          thread.workspaceId === scopedWorkspaceId,
-      )
-      .slice(0, RECENT_THREAD_LIMIT)
-      .map((thread) =>
-        recentThreadToHit(
-          thread,
-          workspaceNameById,
-          t("sidebar.newThreadFallbackTitle", {
-            provider: providerDisplayLabel(thread.provider.provider),
-          }),
-        ),
-      );
-  }, [commandOnly, hasQuery, scopedWorkspaceId, t, threads, workspaceNameById]);
+    return threads.slice(0, RECENT_THREAD_LIMIT).map((thread) =>
+      recentThreadToHit(
+        thread,
+        workspaceNameById,
+        t("sidebar.newThreadFallbackTitle", {
+          provider: providerDisplayLabel(thread.provider.provider),
+        }),
+      ),
+    );
+  }, [commandOnly, hasQuery, t, threads, workspaceNameById]);
   const grouped = useMemo(
     () =>
       groupSearchHits(
@@ -384,6 +414,8 @@ function useThreadSearchRows(params: {
 function useThreadSearchSelectionActions(params: {
   listboxId: string;
   listRef: React.RefObject<HTMLDivElement | null>;
+  imeGuardRef: React.RefObject<ImeCompositionGuard>;
+  keyboardNavActiveRef: React.RefObject<boolean>;
   unifiedRows: readonly UnifiedPaletteRow[];
   selectedIndex: number;
   setSelectedIndex: React.Dispatch<React.SetStateAction<number>>;
@@ -396,6 +428,8 @@ function useThreadSearchSelectionActions(params: {
   const {
     listboxId,
     listRef,
+    imeGuardRef,
+    keyboardNavActiveRef,
     unifiedRows,
     selectedIndex,
     setSelectedIndex,
@@ -475,7 +509,25 @@ function useThreadSearchSelectionActions(params: {
       setSearchDialogOpen,
       onSelectFile: handleSelectFile,
       onSelectHit: handleSelectHit,
+      onKeyboardNavigate: () => {
+        keyboardNavActiveRef.current = true;
+      },
+      imeGuard: imeGuardRef.current,
     });
+
+  // Ignores hover events triggered by scrollIntoView during active keyboard navigation.
+  const handleHoverRow = useCallback(
+    (index: number) => {
+      if (keyboardNavActiveRef.current) return;
+      setSelectedIndex(index);
+    },
+    [keyboardNavActiveRef, setSelectedIndex],
+  );
+
+  // Re-enables hover selection once the user genuinely moves the pointer.
+  const handleListMouseMove = useCallback(() => {
+    keyboardNavActiveRef.current = false;
+  }, [keyboardNavActiveRef]);
 
   return {
     activeSelectedIndex,
@@ -483,34 +535,24 @@ function useThreadSearchSelectionActions(params: {
     handleSelectHit,
     handleSelectFile,
     handleInputKeyDown,
+    handleHoverRow,
+    handleListMouseMove,
   };
 }
 
-// Resets query, scope default, and input focus whenever the command palette opens or closes.
+// Resets query, selection, and input focus whenever the command palette opens or closes.
 function useDialogLifecycleReset(params: {
   open: boolean;
-  activeWorkspaceId: string | null;
   inputRef: React.RefObject<HTMLInputElement | null>;
-  setScope: (scope: ThreadSearchScope) => void;
   setSelectedIndex: (index: number) => void;
   setQuery: (query: string) => void;
-  setIncludeArchived: (include: boolean) => void;
   clearSearchError: () => void;
 }) {
-  const {
-    open,
-    activeWorkspaceId,
-    inputRef,
-    setScope,
-    setSelectedIndex,
-    setQuery,
-    setIncludeArchived,
-    clearSearchError,
-  } = params;
+  const { open, inputRef, setSelectedIndex, setQuery, clearSearchError } =
+    params;
 
   useEffect(() => {
     if (open) {
-      setScope(resolveDefaultSearchScope(activeWorkspaceId));
       setSelectedIndex(0);
       clearSearchError();
       requestAnimationFrame(() => {
@@ -520,18 +562,8 @@ function useDialogLifecycleReset(params: {
       return;
     }
     setQuery("");
-    setIncludeArchived(false);
     setSelectedIndex(0);
-  }, [
-    activeWorkspaceId,
-    clearSearchError,
-    inputRef,
-    open,
-    setIncludeArchived,
-    setQuery,
-    setScope,
-    setSelectedIndex,
-  ]);
+  }, [clearSearchError, inputRef, open, setQuery, setSelectedIndex]);
 }
 
 // Resolves active workspace, threads, and worktree context for thread and file search scoping.
@@ -557,6 +589,39 @@ function useActiveSearchWorkspaceContext() {
   };
 }
 
+// Tracks active/grace-window CJK IME composition state and resets cleanly when the palette closes.
+function usePaletteImeGuard(open: boolean) {
+  const [imeComposing, setImeComposing] = useState(false);
+  const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
+  const keyboardNavActiveRef = useRef(false);
+
+  const handleCompositionStart = useCallback(() => {
+    imeGuardRef.current.onCompositionStart();
+    setImeComposing(true);
+  }, []);
+
+  const handleCompositionEnd = useCallback(() => {
+    imeGuardRef.current.onCompositionEnd();
+    setImeComposing(false);
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      imeGuardRef.current.reset();
+      setImeComposing(false);
+      keyboardNavActiveRef.current = false;
+    }
+  }, [open]);
+
+  return {
+    imeComposing,
+    imeGuardRef,
+    keyboardNavActiveRef,
+    handleCompositionStart,
+    handleCompositionEnd,
+  };
+}
+
 // Wires dialog lifecycle, search results, recent threads, command palette filtering, and keyboard controls.
 export function useThreadSearchDialogState(listboxId: string) {
   const { t } = useTranslation();
@@ -564,22 +629,22 @@ export function useThreadSearchDialogState(listboxId: string) {
   const setCommandPaletteOpen = useDialogStore(
     (state) => state.setCommandPaletteOpen,
   );
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
   const context = useActiveSearchWorkspaceContext();
 
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<ThreadSearchScope>(() =>
-    resolveDefaultSearchScope(context.activeWorkspaceId),
-  );
-  const [includeArchived, setIncludeArchived] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const resetSelection = useCallback(() => setSelectedIndex(0), []);
+  const {
+    imeComposing,
+    imeGuardRef,
+    keyboardNavActiveRef,
+    handleCompositionStart,
+    handleCompositionEnd,
+  } = usePaletteImeGuard(open);
 
-  const effectiveScope: ThreadSearchScope =
-    scope === "current" && context.activeWorkspaceId === null ? "all" : scope;
-  const scopedWorkspaceId =
-    effectiveScope === "current" ? context.activeWorkspaceId : null;
   const parsedQuery = useMemo(() => parsePaletteQuery(query), [query]);
   const trimmedQuery = parsedQuery.text;
   const hasQuery = trimmedQuery.length > 0;
@@ -588,9 +653,8 @@ export function useThreadSearchDialogState(listboxId: string) {
   const search = useDebouncedThreadFileSearch({
     open,
     shouldSearchThreads,
+    imeComposing,
     trimmedQuery,
-    scopedWorkspaceId,
-    includeArchived,
     activeWorkspaceId: context.activeWorkspaceId,
     activeWorktreePath: context.activeWorktreePath,
     errorFallback: t("threadSearch.errorFallback"),
@@ -599,18 +663,14 @@ export function useThreadSearchDialogState(listboxId: string) {
 
   useDialogLifecycleReset({
     open,
-    activeWorkspaceId: context.activeWorkspaceId,
     inputRef,
-    setScope,
     setSelectedIndex,
     setQuery,
-    setIncludeArchived,
     clearSearchError: search.clearSearchError,
   });
 
   const rows = useThreadSearchRows({
     ...context,
-    scopedWorkspaceId,
     query,
     hasQuery,
     commandOnly: parsedQuery.commandOnly,
@@ -624,6 +684,8 @@ export function useThreadSearchDialogState(listboxId: string) {
   const actions = useThreadSearchSelectionActions({
     listboxId,
     listRef,
+    imeGuardRef,
+    keyboardNavActiveRef,
     unifiedRows: rows.unifiedRows,
     selectedIndex,
     setSelectedIndex,
@@ -637,22 +699,18 @@ export function useThreadSearchDialogState(listboxId: string) {
   return {
     t,
     open,
+    isMac: platform === "macos",
     setCommandPaletteOpen,
-    activeWorkspace: context.activeWorkspace,
-    activeWorkspaceId: context.activeWorkspaceId,
     query,
     setQuery,
-    setScope,
-    includeArchived,
-    setIncludeArchived,
     response: search.response,
     loading: search.loading,
     searchError: search.searchError,
     setSelectedIndex,
+    handleCompositionStart,
+    handleCompositionEnd,
     inputRef,
     listRef,
-    effectiveScope,
-    parsedQuery,
     trimmedQuery,
     hasQuery,
     shouldSearchThreads,

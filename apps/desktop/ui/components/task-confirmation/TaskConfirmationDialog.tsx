@@ -7,7 +7,7 @@ import {
   ConfirmDialogBody,
   type ConfirmDialogBodyProps,
 } from "@/components/ConfirmDialog";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import { TaskWorkSummary } from "./TaskWorkSummary";
 
 export interface TaskConfirmationBodyProps
@@ -58,7 +58,7 @@ function content(props: TaskConfirmationBodyProps): ConfirmDialogBodyProps {
           data-testid="confirm-task-action-button"
         >
           {props.busy ? (
-            <Spinner data-icon="inline-start" />
+            <AppSpinner data-icon="inline-start" />
           ) : (
             props.confirmIcon
           )}

@@ -14,10 +14,12 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { exportDiagnosticBundle } from "@/agent/shell";
+import { Dialog } from "@/components/ui/dialog";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import {
-  DIAGNOSTIC_INCLUDED_FILES,
   DiagnosticBundleDialogBody,
+  DiagnosticBundleDialogFooter,
+  DiagnosticBundleDialogHeader,
 } from "@/features/shell/diagnostics/DiagnosticBundleDialog";
 import {
   createDiagnosticBundleController,
@@ -41,6 +43,35 @@ async function renderBody(
         state,
         onReportIssue,
       }),
+    ),
+  );
+}
+
+// Renders the full diagnostic dialog header, body, and footer shell inside an open Dialog context.
+async function renderShell(
+  state: DiagnosticBundleDialogState,
+  exporting: boolean,
+  locale: "zh-CN" | "en-US" = "zh-CN",
+): Promise<string> {
+  await i18n.changeLanguage(locale);
+  return renderToStaticMarkup(
+    createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(DiagnosticBundleDialogHeader),
+        createElement(DiagnosticBundleDialogBody, {
+          state,
+          onReportIssue: () => {},
+        }),
+        createElement(DiagnosticBundleDialogFooter, {
+          exporting,
+          onClose: () => {},
+          onConfirmExport: () => {},
+        }),
+      ),
     ),
   );
 }
@@ -164,21 +195,47 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
       },
       "zh-CN",
     );
-    for (const file of DIAGNOSTIC_INCLUDED_FILES) {
-      expect(zhHtml).toContain(file);
+    for (const label of [
+      "归档清单与截断记录",
+      "运行环境摘要",
+      "脱敏应用设置",
+      "脱敏智能体配置",
+      "脱敏 MCP 服务器状态",
+      "近期运行日志",
+      "已保存凭据",
+      "本地对话数据库",
+      "工作区源码",
+      "终端输出",
+      "敏感信息",
+      "路径脱敏",
+      "体积上限",
+    ]) {
+      expect(zhHtml).toContain(label);
     }
-    expect(zhHtml).toContain("secrets.enc");
-    expect(zhHtml).toContain("agent.sqlite3*");
-    expect(zhHtml).toContain("项目源码");
-    expect(zhHtml).toContain("终端输出");
+    expect(zhHtml).toContain(
+      '<code class="font-mono text-foreground">~</code>',
+    );
+    expect(zhHtml).toContain(
+      '<code class="font-mono text-foreground">&lt;workspace-N&gt;</code>',
+    );
+    expect(zhHtml).not.toContain("secrets.enc");
+    expect(zhHtml).not.toContain("agent.sqlite3*");
     expect(zhHtml).not.toContain("workspace source code");
     expect(zhHtml).not.toContain("terminal scrollback");
+    expect(zhHtml).not.toContain("纯离线本地保存");
+    expect(zhHtml).not.toMatch(/(?<![:\w-])text-subtle-foreground/);
+    expect(zhHtml).not.toContain("10.0 MiB");
+    expect(zhHtml).not.toContain("10 MB");
+    expect(zhHtml).toContain("10 MiB");
     expect(zhHtml).toContain("diagnostic-bundle-truncated-notice");
     expect(zhHtml).toContain("120");
     expect(zhHtml).toContain("diagnostic-bundle-export-saved");
     expect(zhHtml).toContain("~/Desktop/pamu-diagnostics.zip");
     expect(zhHtml).toContain("diagnostic-bundle-report-issue-button");
-    expect(zhHtml).toContain("前往 GitHub 反馈问题");
+    expect(zhHtml).toContain("反馈问题");
+    expect(zhHtml.indexOf("diagnostic-bundle-export-saved")).toBeLessThan(
+      zhHtml.indexOf("归档清单与截断记录"),
+    );
 
     const enSavedHtml = await renderBody(
       {
@@ -197,15 +254,24 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
       "en-US",
     );
     expect(enSavedHtml).toContain("diagnostic-bundle-report-issue-button");
-    expect(enSavedHtml).toContain("Report issue on GitHub");
-    for (const store of [
-      "secrets.enc",
-      "agent.sqlite3*",
-      "workspace source code",
-      "terminal scrollback",
+    expect(enSavedHtml).toContain("Report issue");
+    for (const label of [
+      "Redacted MCP server status",
+      "Saved credentials",
+      "Local chat database",
+      "Workspace source code",
+      "Terminal output",
+      "Secrets",
+      "Paths",
+      "Size limit",
+      "registered workspace roots",
     ]) {
-      expect(enSavedHtml).toContain(store);
+      expect(enSavedHtml).toContain(label);
     }
+    expect(enSavedHtml).not.toMatch(/(?<![:\w-])text-subtle-foreground/);
+    expect(enSavedHtml).not.toContain("10.0 MiB");
+    expect(enSavedHtml).not.toContain("10 MB");
+    expect(enSavedHtml).toContain("10 MiB");
     expect(enSavedHtml).not.toContain("diagnostic-bundle-truncated-notice");
 
     const enCancelledHtml = await renderBody(
@@ -213,7 +279,7 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
       "en-US",
     );
     expect(enCancelledHtml).toContain("diagnostic-bundle-export-cancelled");
-    expect(enCancelledHtml).toContain("Save cancelled");
+    expect(enCancelledHtml).toContain("Export cancelled");
 
     const enErrorHtml = await renderBody(
       { exportPhase: { kind: "error", message: "Permission denied" } },
@@ -221,6 +287,55 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
     );
     expect(enErrorHtml).toContain("diagnostic-bundle-export-error");
     expect(enErrorHtml).toContain("Permission denied");
+  });
+
+  test("renders header and footer shell copy and exporting disabled state in zh-CN and en-US", async () => {
+    const zhIdle = await renderShell(
+      { exportPhase: { kind: "idle" } },
+      false,
+      "zh-CN",
+    );
+    for (const text of [
+      "导出诊断包",
+      "本地生成脱敏 .zip 归档，导出后在文件管理器中定位。",
+      "纯本地处理，不上传数据",
+      "关闭",
+    ]) {
+      expect(zhIdle).toContain(text);
+    }
+    expect(zhIdle).not.toMatch(/(?<![:\w-])text-subtle-foreground/);
+
+    const zhExporting = await renderShell(
+      { exportPhase: { kind: "exporting" } },
+      true,
+      "zh-CN",
+    );
+    expect(zhExporting).toContain("正在导出…");
+    expect(zhExporting).toContain("disabled");
+
+    const enIdle = await renderShell(
+      { exportPhase: { kind: "idle" } },
+      false,
+      "en-US",
+    );
+    for (const text of [
+      "Export diagnostic bundle",
+      "Saves a redacted .zip archive locally and reveals it in your file manager.",
+      "Processed locally, no uploads",
+      "Close",
+      "Export bundle",
+    ]) {
+      expect(enIdle).toContain(text);
+    }
+    expect(enIdle).not.toMatch(/(?<![:\w-])text-subtle-foreground/);
+
+    const enExporting = await renderShell(
+      { exportPhase: { kind: "exporting" } },
+      true,
+      "en-US",
+    );
+    expect(enExporting).toContain("Exporting…");
+    expect(enExporting).toContain("disabled");
   });
 
   test("settings sidebar search locates About section via diagnostic bundle keywords", () => {

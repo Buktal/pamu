@@ -81,9 +81,9 @@ export const gitLocale = defineLocaleBundle({
       diffErrorTitle: "无法加载文件差异",
       binaryDiffDescription:
         "检测到二进制文件变更，不支持文本差异对比，可通过外部应用或文件管理器查看。",
-      truncatedDiffTitle: "文件差异超出 8 MiB 预览上限，已截取安全前段",
+      truncatedDiffTitle: "文件差异超出 8 MB 预览上限，已截取安全前段",
       truncatedDiffDescription:
-        "完整差异大小 {{size}}（上限 {{limit}}），以下仅展示前 256 KiB 纯文本内容。",
+        "完整差异大小 {{size}}（上限 {{limit}}），以下仅展示前 256 KB 纯文本内容。",
       emptyDiffTitle: "无文本差异内容",
       emptyDiffDescription:
         "该文件未产生可展示的文本差异（可能仅变更了文件模式或为空文件）。",
@@ -92,9 +92,9 @@ export const gitLocale = defineLocaleBundle({
       branchSwitcherAria: "当前 Git 分支：{{branch}}，点击切换或新建分支",
       branchSearchPlaceholder: "搜索本地分支…",
       branchClearSearch: "清除分支搜索",
-      detachedHeadLabel: "分离头指针 · {{shortOid}}",
+      detachedHeadLabel: "分离 HEAD · {{shortOid}}",
       detachedHeadHint:
-        "当前处于分离头指针（{{shortOid}}），切换分支或新建分支即可绑定。",
+        "当前处于分离 HEAD（{{shortOid}}），切换分支或新建分支即可绑定。",
       branchFallbackLabel: "Git 分支",
       loadingBranches: "正在读取本地分支…",
       branchSearchEmpty: "未找到匹配「{{query}}」的本地分支",
@@ -152,7 +152,7 @@ export const gitLocale = defineLocaleBundle({
       commitAndPushDisabledNoRemote:
         "当前仓库未配置 Git 远端，暂不可提交并推送",
       commitAndPushDisabledDetached:
-        "当前处于分离头指针，请先切换或新建分支后再推送",
+        "当前处于分离 HEAD，请先切换或新建分支后再推送",
       commitAndPushSuccess:
         "已提交 {{shortOid}} 并推送至 {{remote}}/{{branch}}",
       commitAndPushPartialTitle: "本地提交 {{shortOid}} 已创建，但推送失败",
@@ -178,7 +178,7 @@ export const gitLocale = defineLocaleBundle({
       composerPillCommitCleanTooltip: "当前没有可提交的本地更改",
       composerPillAheadSummary: "当前分支有 {{count}} 个本地提交待推送",
       detachedHeadRemoteActionTooltip:
-        "当前处于分离头指针，请先切换或新建本地分支后再执行远端操作",
+        "当前处于分离 HEAD，请先切换或新建本地分支后再执行远端操作",
       noRemoteConfiguredTooltip: "当前仓库尚未配置 Git 远端",
       viewAllChanges: "查看全部变更",
       commitChangesAction: "提交更改",
@@ -201,7 +201,7 @@ export const gitLocale = defineLocaleBundle({
       pushAheadBehindLabel: "提交状态",
       pushAheadBehindValue: "领先 {{ahead}} · 落后 {{behind}}",
       pushBehindWarning:
-        "远端分支领先本地 {{count}} 个提交，直接推送可能触发 non-fast-forward 拒绝。",
+        "远端分支领先本地 {{count}} 个提交，直接推送可能被远端拒绝（有新提交未同步）。",
       pushDirtyNotice:
         "当前工作区仍有未提交更改，这些本地修改不会包含在本次推送中。",
       pushOutgoingCommitsHeading: "待推送提交（{{count}}）",
@@ -235,7 +235,7 @@ export const gitLocale = defineLocaleBundle({
       pushFailureCopyDetails: "复制错误",
       pushFailureCopiedDetails: "已复制",
       pushFailureOutputTruncated: "（输出超过上限，已截断展示）",
-      pushFailureNonFastForwardTitle: "远端已有更新的提交（Non-fast-forward）",
+      pushFailureNonFastForwardTitle: "远端已有更新的提交",
       pushFailureNonFastForwardGuidance:
         "远端分支包含本地尚未同步的新提交。请先在终端执行 git pull / git rebase 合并远端更新后，再回到此处重试推送。",
       pushFailureAuthFailedTitle: "Git / SSH 身份认证失败",
@@ -259,9 +259,9 @@ export const gitLocale = defineLocaleBundle({
       pushFailureNoRemoteTitle: "未配置 Git 远端",
       pushFailureNoRemoteGuidance:
         "当前仓库尚未添加远端地址。请先在终端执行 git remote add origin <url> 后刷新重试。",
-      pushFailureDetachedHeadTitle: "当前处于分离头指针状态",
+      pushFailureDetachedHeadTitle: "当前处于分离 HEAD 状态",
       pushFailureDetachedHeadGuidance:
-        "分离头指针无法直接推送分支。请先切换至已有分支或新建本地分支后再推送。",
+        "分离 HEAD 无法直接推送分支。请先切换至已有分支或新建本地分支后再推送。",
       pushFailureCancelledTitle: "推送已取消",
       pushFailureCancelledGuidance:
         "本次远端推送已由用户中止，可随时重新发起推送。",
@@ -370,9 +370,9 @@ export const gitLocale = defineLocaleBundle({
       diffErrorTitle: "Unable to load diff",
       binaryDiffDescription:
         "Binary file change detected. Built-in text diff is unavailable; open it externally or in your file manager.",
-      truncatedDiffTitle: "Diff exceeds 8 MiB limit; showing safe prefix",
+      truncatedDiffTitle: "Diff exceeds 8 MB limit; showing safe prefix",
       truncatedDiffDescription:
-        "Total diff size is {{size}} (limit {{limit}}). Showing the first 256 KiB as plain text.",
+        "Total diff size is {{size}} (limit {{limit}}). Showing the first 256 KB as plain text.",
       emptyDiffTitle: "No textual diff",
       emptyDiffDescription:
         "This entry has no displayable text diff (for example, an empty file or mode-only change).",
@@ -532,8 +532,7 @@ export const gitLocale = defineLocaleBundle({
       pushFailureCopyDetails: "Copy error",
       pushFailureCopiedDetails: "Copied",
       pushFailureOutputTruncated: "(Output exceeded cap and was truncated)",
-      pushFailureNonFastForwardTitle:
-        "Remote has newer commits (Non-fast-forward)",
+      pushFailureNonFastForwardTitle: "Remote has newer commits",
       pushFailureNonFastForwardGuidance:
         "The remote branch contains commits you do not have locally. Pull or rebase in your terminal, then retry pushing.",
       pushFailureAuthFailedTitle: "Git / SSH authentication failed",

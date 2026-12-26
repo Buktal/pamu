@@ -61,7 +61,7 @@ pub use host_contracts::updater::{
 };
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
-    DatabaseRestoreRequest, DatabaseRestoreResult, NOTIFICATION_CLICKED_EVENT,
+    DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageInfo, NOTIFICATION_CLICKED_EVENT,
     NotificationClickedEvent, RUNTIME_THREAD_ACTIVITY_EVENT,
 };
 pub use marketplace::{
@@ -102,7 +102,9 @@ pub use storage::{
     create_database_snapshot_from_conn, prepare_database_restore, prune_backups,
     quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
-pub use support::time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp};
+pub use support::time::{
+    format_utc_compact_timestamp, format_utc_iso8601_timestamp, now_epoch_millis,
+};
 pub use terminal::{
     MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINAL_SHELL_CHARS, MAX_TERMINALS_PER_EXECUTION_ROOT,
     ScrollbackBuffer, TERMINAL_MAX_WRITE_BYTES, TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES,

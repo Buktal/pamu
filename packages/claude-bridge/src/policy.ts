@@ -18,26 +18,17 @@ export const CLAUDE_READ_ONLY_TOOLS = [
   "Glob",
   "Grep",
   "LS",
+  "LSP",
   "WebFetch",
   "WebSearch",
   "TodoRead",
+  "TaskGet",
+  "TaskList",
   "NotebookRead",
   "ToolSearch",
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
   "AskUserQuestion",
-] as const;
-
-// Explicitly disallowed write and execution tools reinforced in `read_only` mode.
-export const CLAUDE_READ_ONLY_DISALLOWED_TOOLS = [
-  "Bash",
-  "Edit",
-  "Write",
-  "MultiEdit",
-  "NotebookEdit",
-  "KillShell",
-  "TodoWrite",
-  "TaskCreate",
-  "TaskUpdate",
-  "Agent",
 ] as const;
 
 const READ_ONLY_TOOL_SET = new Set<string>(CLAUDE_READ_ONLY_TOOLS);
@@ -62,9 +53,6 @@ export interface ClaudeQueryPolicy {
   readOnly: boolean;
   allowDangerouslySkipPermissions: boolean;
   downgradedFromBypass: boolean;
-  tools?: string[];
-  allowedTools?: string[];
-  disallowedTools?: string[];
   modelId?: string;
   effort?: ClaudeQueryOptions["effort"];
 }
@@ -210,7 +198,7 @@ export async function resolveClaudeQueryPolicy(
   input: TurnInput,
   cwd: string,
 ): Promise<ClaudeQueryPolicy> {
-  const mode: PermissionMode = input.permissionMode ?? "read_only";
+  const mode: PermissionMode = input.permissionMode ?? "ask";
   const modelId = input.modelId?.trim() || undefined;
   const effort = normalizeClaudeEffort(input.reasoningEffort);
 
@@ -218,17 +206,11 @@ export async function resolveClaudeQueryPolicy(
   let readOnly = false;
   let allowDangerouslySkipPermissions = false;
   let downgradedFromBypass = false;
-  let tools: string[] | undefined;
-  let allowedTools: string[] | undefined;
-  let disallowedTools: string[] | undefined;
 
   switch (mode) {
     case "read_only":
-      sdkPermissionMode = "default";
+      sdkPermissionMode = "plan";
       readOnly = true;
-      tools = [...CLAUDE_READ_ONLY_TOOLS];
-      allowedTools = [...CLAUDE_READ_ONLY_TOOLS];
-      disallowedTools = [...CLAUDE_READ_ONLY_DISALLOWED_TOOLS];
       break;
     case "ask":
       sdkPermissionMode = "default";
@@ -272,9 +254,6 @@ export async function resolveClaudeQueryPolicy(
     readOnly,
     allowDangerouslySkipPermissions,
     downgradedFromBypass,
-    tools,
-    allowedTools,
-    disallowedTools,
     modelId,
     effort,
   };

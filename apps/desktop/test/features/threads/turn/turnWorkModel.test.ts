@@ -4,7 +4,6 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ToolKind, Turn, TurnItem } from "@pamu/contracts";
-import { computeAnsiScrollFollow } from "@/features/threads/turn/AnsiOutputBox";
 import {
   buildTurnWorkPresentation,
   deriveToolDisplaySummary,
@@ -12,6 +11,7 @@ import {
   formatWorkDurationParts,
   summarizeWorkItems,
 } from "@/features/threads/turn/turnWorkModel";
+import { computeAnsiScrollFollow } from "@/features/threads/turn/useTurnWorkScroll";
 
 // Builds a tool_call TurnItem fixture with sensible defaults.
 function toolItem(

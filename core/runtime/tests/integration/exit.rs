@@ -383,14 +383,19 @@ async fn hard_kill_reconciles_turns_invalidates_approvals_and_resumes_only_after
         .build()
         .unwrap();
 
-        let thread_a = new_thread(&runtime, folder.path(), "exit-crash").await;
+        let ws_a = folder.path().join("ws-a");
+        let ws_b = folder.path().join("ws-b");
+        std::fs::create_dir_all(&ws_a).unwrap();
+        std::fs::create_dir_all(&ws_b).unwrap();
+
+        let thread_a = new_thread(&runtime, &ws_a, "exit-crash").await;
         let turn_a = Uuid::new_v4();
         runtime
             .send(thread_a, turn_a, "stay-starting".into())
             .await
             .unwrap();
 
-        let thread_b = new_thread(&runtime, folder.path(), "exit-crash").await;
+        let thread_b = new_thread(&runtime, &ws_b, "exit-crash").await;
         let mut sub_b = runtime.subscribe(thread_b).await.unwrap();
         let turn_b = Uuid::new_v4();
         runtime

@@ -1,26 +1,28 @@
 /**
- * Settings -> General page: language and tray preferences, network proxy, and the three
- * path-style defaults (external editor, terminal shell, worktree copy folder), all flat and visible.
+ * Settings -> General page: single-topic cards ordered by usage frequency and domain:
+ * language, default terminal, network proxy, desktop tray behavior,
+ * and worktree storage directory.
  */
 
 import type { LanguagePreference } from "@pamu/contracts";
 import { useTranslation } from "react-i18next";
-import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSelect } from "@/components/FormField";
 import {
+  matchesSettingsRowSearch,
   SettingsCard,
   SettingsPageHeader,
   SettingsRow,
 } from "@/components/SettingsLayout";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { useSettingsStore } from "@/state";
-import { ExternalEditorSettingRow } from "./ExternalEditorSettingRow";
+import { useNavigationStore, useSettingsStore } from "@/state";
 import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
 import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
 
-// Renders the General settings section (language, tray, proxy, editor, terminal shell, worktrees).
+// Renders the General settings section (language, default terminal, proxy, tray, worktrees).
 export function GeneralSettingsSection() {
   const { t } = useTranslation();
+  const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const language = useSettingsStore((state) => state.settings.language);
   const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
@@ -35,18 +37,21 @@ export function GeneralSettingsSection() {
 
   return (
     <>
-      <SettingsPageHeader
-        title={t("settings.generalTitle")}
-        description={t("settings.generalDescription")}
-      />
+      <SettingsPageHeader title={t("settings.generalTitle")} />
 
       <div className="flex flex-col gap-4">
         <SettingsCard>
           <SettingsRow
             label={t("settings.languageLabel")}
-            controlWidth="auto"
+            description={t("settings.languageDescription")}
+            highlighted={matchesSettingsRowSearch(settingsSearch, [
+              t("settings.languageLabel"),
+              "language",
+              "locale",
+              "语言",
+            ])}
             control={
-              <SegmentedControl
+              <AppSelect
                 value={language}
                 onValueChange={(next) => void setLanguage(next)}
                 options={languageOptions}
@@ -55,13 +60,28 @@ export function GeneralSettingsSection() {
               />
             }
           />
+        </SettingsCard>
 
-          {platform !== "macos" && (
+        <SettingsCard>
+          <TerminalShellSettingRow />
+        </SettingsCard>
+
+        <SettingsCard>
+          <OutboundProxySettingRow />
+        </SettingsCard>
+
+        {platform !== "macos" && (
+          <SettingsCard>
             <SettingsRow
               testId="close-to-tray-setting-row"
               label={t("settings.general.closeToTray.label")}
               description={t("settings.general.closeToTray.description")}
               controlWidth="auto"
+              highlighted={matchesSettingsRowSearch(settingsSearch, [
+                t("settings.general.closeToTray.label"),
+                "tray",
+                "托盘",
+              ])}
               control={
                 <ToggleSwitch
                   checked={closeToTray}
@@ -71,14 +91,10 @@ export function GeneralSettingsSection() {
                 />
               }
             />
-          )}
-
-          <OutboundProxySettingRow />
-        </SettingsCard>
+          </SettingsCard>
+        )}
 
         <SettingsCard>
-          <ExternalEditorSettingRow />
-          <TerminalShellSettingRow />
           <WorktreesDirectorySettingRow />
         </SettingsCard>
       </div>

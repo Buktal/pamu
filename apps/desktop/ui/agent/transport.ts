@@ -67,6 +67,7 @@ import type {
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
+  LocalStorageInfo,
   ManagedWorktreeListResult,
   ManagedWorktreeRootsInfo,
   MarketplaceAgentEntry,
@@ -121,6 +122,7 @@ import type {
   ThreadSearchQuery,
   ThreadSearchResponse,
   ThreadSnapshot,
+  ThreadsAutoArchivedEvent,
   ThreadUsageSummary,
   TurnInput,
   TurnItemDetail,
@@ -589,6 +591,9 @@ export interface ShellTransport {
   subscribeThreadActivity(
     onEvent: (event: ThreadActivityEvent) => void,
   ): Promise<UnlistenFn>;
+  subscribeThreadsAutoArchived(
+    onEvent: (event: ThreadsAutoArchivedEvent) => void,
+  ): Promise<UnlistenFn>;
   subscribeNotificationClicked(
     onClick: (event: NotificationClickedEvent) => void,
   ): Promise<UnlistenFn>;
@@ -610,6 +615,8 @@ export interface ShellTransport {
   notifyMainWindowReady(): Promise<void>;
 
   getPendingExitSummary(): Promise<RuntimeExitSummary>;
+  getLocalStorageInfo(): Promise<LocalStorageInfo>;
+  openLocalDataDir(): Promise<void>;
   exportDatabaseSnapshot(): Promise<DataExportResult>;
   resetLocalData(): Promise<void>;
   resetCredentialsVault(): Promise<CredentialsVaultResetResult>;

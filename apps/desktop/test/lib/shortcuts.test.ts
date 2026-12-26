@@ -4,13 +4,14 @@
 import { describe, expect, test } from "bun:test";
 import { evaluateTerminalKeyEvent } from "@/features/terminal/terminalInputHelpers";
 import {
-  APP_SHORTCUTS,
   createShortcutRegistry,
   formatShortcutKeys,
+  formatShortcutLabel,
   getShortcutSpec,
   getTerminalBubbledShortcuts,
   isModEnterSubmit,
   matchAppShortcut,
+  shouldBubbleShortcutFromTerminal,
 } from "@/lib/shortcuts";
 
 // Builds a minimal KeyboardEvent-like object for pure shortcut matching and registry dispatch tests.
@@ -79,11 +80,32 @@ describe("shortcuts", () => {
       ),
     ).toBe("cycle-permission-mode");
     expect(
-      matchAppShortcut(keyEvent({ key: "m", ctrlKey: true }), "windows"),
+      matchAppShortcut(keyEvent({ key: "/", ctrlKey: true }), "windows"),
     ).toBe("open-model-picker");
     expect(
-      matchAppShortcut(keyEvent({ key: "m", metaKey: true }), "macos"),
+      matchAppShortcut(keyEvent({ key: "/", metaKey: true }), "macos"),
     ).toBe("open-model-picker");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "/", ctrlKey: true, shiftKey: true }),
+        "windows",
+      ),
+    ).toBe("open-model-picker");
+    expect(
+      matchAppShortcut(keyEvent({ key: "m", ctrlKey: true }), "windows"),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(keyEvent({ key: "m", metaKey: true }), "macos"),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(keyEvent({ key: "q", ctrlKey: true }), "windows"),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(keyEvent({ key: "q", ctrlKey: true }), "linux"),
+    ).toBe("quit-app");
+    expect(
+      matchAppShortcut(keyEvent({ key: "q", metaKey: true }), "macos"),
+    ).toBe("quit-app");
     expect(
       matchAppShortcut(keyEvent({ key: "t", ctrlKey: true }), "windows"),
     ).toBe("cycle-reasoning-effort");
@@ -96,6 +118,30 @@ describe("shortcuts", () => {
         "windows",
       ),
     ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "k", ctrlKey: true, repeat: true }),
+        "windows",
+      ),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "/", ctrlKey: true, repeat: true }),
+        "windows",
+      ),
+    ).toBeNull();
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "=", ctrlKey: true, repeat: true }),
+        "windows",
+      ),
+    ).toBe("zoom-in");
+    expect(
+      matchAppShortcut(
+        keyEvent({ key: "-", metaKey: true, repeat: true }),
+        "macos",
+      ),
+    ).toBe("zoom-out");
     expect(
       matchAppShortcut(
         keyEvent({ key: "m", ctrlKey: true, keyCode: 229 }),
@@ -247,6 +293,24 @@ describe("shortcuts", () => {
     expect(
       formatShortcutKeys(getShortcutSpec("close-view"), "windows"),
     ).toEqual(["Esc"]);
+    expect(
+      formatShortcutLabel(getShortcutSpec("open-model-picker"), "macos"),
+    ).toBe("⌘/");
+    expect(
+      formatShortcutLabel(getShortcutSpec("open-model-picker"), "windows"),
+    ).toBe("Ctrl+/");
+    expect(formatShortcutLabel(getShortcutSpec("open-settings"), "macos")).toBe(
+      "⌘,",
+    );
+    expect(formatShortcutLabel(getShortcutSpec("open-settings"), "linux")).toBe(
+      "Ctrl+,",
+    );
+    expect(
+      formatShortcutLabel(getShortcutSpec("cycle-permission-mode"), "macos"),
+    ).toBe("⌘⇧M");
+    expect(
+      formatShortcutLabel(getShortcutSpec("cycle-permission-mode"), "windows"),
+    ).toBe("Ctrl+Shift+M");
   });
 
   test("matches IME-safe Mod+Enter submit chords per platform", () => {
@@ -342,20 +406,53 @@ describe("shortcuts", () => {
     disposeThreadSecond();
   });
 
-  test("derives terminal-bubbled shortcuts directly from APP_SHORTCUTS metadata", () => {
-    const bubbled = getTerminalBubbledShortcuts();
-    const bubbledIds = [...bubbled];
-    expect(bubbledIds).toEqual(
-      APP_SHORTCUTS.filter((spec) => spec.bubbleFromTerminal).map(
-        (spec) => spec.id,
-      ),
-    );
-    expect(bubbled.has("toggle-terminal")).toBe(true);
-    expect(bubbled.has("toggle-side-pane")).toBe(true);
-    expect(bubbled.has("close-view")).toBe(false);
+  test("gates terminal-bubbled shortcuts by platform so TTY Ctrl chords stay free on Win/Linux", () => {
+    const macBubbled = getTerminalBubbledShortcuts("macos");
+    expect([...macBubbled].sort()).toEqual([
+      "open-settings",
+      "quit-app",
+      "toggle-side-pane",
+      "toggle-sidebar",
+      "toggle-terminal",
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
+    ]);
 
-    // Every derived shortcut bubbles cleanly through terminalInputHelpers on both Windows and macOS.
-    for (const id of bubbledIds) {
+    for (const platform of ["windows", "linux"] as const) {
+      const bubbled = getTerminalBubbledShortcuts(platform);
+      expect([...bubbled].sort()).toEqual([
+        "open-settings",
+        "toggle-side-pane",
+        "zoom-in",
+        "zoom-out",
+        "zoom-reset",
+      ]);
+      expect(shouldBubbleShortcutFromTerminal("toggle-sidebar", platform)).toBe(
+        false,
+      );
+      expect(
+        shouldBubbleShortcutFromTerminal("toggle-terminal", platform),
+      ).toBe(false);
+      expect(shouldBubbleShortcutFromTerminal("quit-app", platform)).toBe(
+        false,
+      );
+      expect(shouldBubbleShortcutFromTerminal("open-settings", platform)).toBe(
+        true,
+      );
+    }
+
+    expect(shouldBubbleShortcutFromTerminal("toggle-sidebar", "macos")).toBe(
+      true,
+    );
+    expect(shouldBubbleShortcutFromTerminal("toggle-terminal", "macos")).toBe(
+      true,
+    );
+    expect(shouldBubbleShortcutFromTerminal("quit-app", "macos")).toBe(true);
+    expect(shouldBubbleShortcutFromTerminal("close-view", "macos")).toBe(false);
+
+    // Every platform-safe non-TTY chord still bubbles cleanly through terminalInputHelpers.
+    for (const id of getTerminalBubbledShortcuts("windows")) {
       const spec = getShortcutSpec(id);
       expect(
         evaluateTerminalKeyEvent({
@@ -429,7 +526,7 @@ describe("shortcuts", () => {
     const allowedModalEvent = keyEvent({ key: "q", ctrlKey: true });
     expect(
       registry.dispatch(allowedModalEvent, {
-        platform: "windows",
+        platform: "linux",
         modalOpen: true,
       }),
     ).toBe("quit-app");

@@ -6,9 +6,14 @@
 import type { WorkspaceReferenceKind } from "@pamu/contracts";
 import { cn } from "cn";
 import { File, Folder, FolderOpen } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useResolvedThemeMode } from "@/lib/theme";
-import { resolveMaterialIconUrl } from "./materialFileIcons";
+import {
+  ensureMaterialIconsLoaded,
+  getMaterialIconsManifestVersion,
+  resolveMaterialIconUrl,
+  subscribeMaterialIconsManifest,
+} from "./materialFileIcons";
 
 export interface WorkspaceFileIconProps {
   name: string;
@@ -25,13 +30,28 @@ export function WorkspaceFileIcon({
   className,
 }: WorkspaceFileIconProps) {
   const themeMode = useResolvedThemeMode();
+  const manifestVersion = useSyncExternalStore(
+    subscribeMaterialIconsManifest,
+    getMaterialIconsManifestVersion,
+    getMaterialIconsManifestVersion,
+  );
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const iconUrl = resolveMaterialIconUrl({
-    name,
-    kind,
-    expanded,
-    themeMode,
-  });
+  useEffect(() => {
+    if (manifestVersion === 0) {
+      void ensureMaterialIconsLoaded().catch(() => {
+        // Keep Lucide fallback if the icon manifest chunk cannot be loaded.
+      });
+    }
+  }, [manifestVersion]);
+  const iconUrl =
+    manifestVersion > 0
+      ? resolveMaterialIconUrl({
+          name,
+          kind,
+          expanded,
+          themeMode,
+        })
+      : null;
 
   if (iconUrl && failedUrl !== iconUrl) {
     return (

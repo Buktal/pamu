@@ -553,7 +553,7 @@ mod stdio {
 mod shared_deep_modules {
     use std::path::PathBuf;
 
-    use pamu_provider_api::{ModelInfo, PermissionMode, SubagentStatus};
+    use pamu_provider_api::{CustomModelConfig, ModelInfo, PermissionMode, SubagentStatus};
     use uuid::Uuid;
 
     use crate::{
@@ -577,16 +577,37 @@ mod shared_deep_modules {
         merge_custom_models(
             &mut models,
             &[
-                "CLAUDE-SONNET-4-6".into(),
-                " default ".into(),
-                "  ".into(),
-                "custom-model-a".into(),
-                "CUSTOM-MODEL-A".into(),
+                CustomModelConfig {
+                    id: "CLAUDE-SONNET-4-6".into(),
+                    ..Default::default()
+                },
+                CustomModelConfig {
+                    id: " default ".into(),
+                    ..Default::default()
+                },
+                CustomModelConfig {
+                    id: "  ".into(),
+                    ..Default::default()
+                },
+                CustomModelConfig {
+                    id: "custom-model-a".into(),
+                    display_name: Some("Custom Model A".into()),
+                    supports_vision: true,
+                    effort_levels: vec!["LOW".into(), "high".into(), "low".into()],
+                    default_effort: Some("HIGH".into()),
+                },
+                CustomModelConfig {
+                    id: "CUSTOM-MODEL-A".into(),
+                    ..Default::default()
+                },
             ],
         );
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, vec!["claude-sonnet-4-6", "custom-model-a"]);
-        assert!(!models[1].supports_vision);
+        assert_eq!(models[1].display_name, "Custom Model A");
+        assert!(models[1].supports_vision);
+        assert_eq!(models[1].effort_levels, vec!["low", "high"]);
+        assert_eq!(models[1].default_effort.as_deref(), Some("high"));
     }
 
     /// Verifies `PermissionGate` enforces all four `PermissionMode` tiers and workspace bounds.

@@ -15,10 +15,9 @@ $ErrorActionPreference = 'Stop'
 $setup = (Resolve-Path -LiteralPath $SetupPath).Path
 $config = Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Encoding UTF8 -Raw | ConvertFrom-Json
 $defaultLocation = Join-Path $env:LOCALAPPDATA $config.productName
-$data = Join-Path $env:APPDATA $config.identifier
-$localData = Join-Path $env:LOCALAPPDATA $config.identifier
+$data = Join-Path $env:APPDATA 'pamu'
 $database = Join-Path $data 'agent.sqlite3'
-$startupLog = Join-Path $env:LOCALAPPDATA "$($config.identifier)/logs/pamu.log"
+$startupLog = Join-Path $data 'logs/pamu.log'
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($config.productName)"
 $publisher = $config.identifier.Split('.')[-2]
 $locationKey = "HKCU:\Software\$publisher\$($config.productName)"
@@ -49,7 +48,7 @@ if ($RequireMissingWebView2) {
 # Keep the smoke test from replacing a user's installed app or data.
 if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $locationKey) -or
     (Test-Path -LiteralPath $defaultLocation) -or
-    (Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath $localData) -or
+    (Test-Path -LiteralPath $data) -or
     (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
     throw 'Use an account with no existing Pamu installation or user data.'
 }
@@ -254,7 +253,7 @@ try {
         Write-Warning "Cleanup uninstall failed: $_"
     }
     if ($smokeStarted -and -not (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
-        foreach ($dir in @($testRoot, $data, $localData)) {
+        foreach ($dir in @($testRoot, $data)) {
             if (Test-Path -LiteralPath $dir) {
                 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
             }

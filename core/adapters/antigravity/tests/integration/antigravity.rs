@@ -335,7 +335,10 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
             provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
                 binary_path: Some(exe.to_string_lossy().into_owned()),
                 auth_method: AntigravityAuthMethod::GeminiApiKey,
-                custom_models: vec!["gemini-custom-preview".into()],
+                custom_models: vec![pamu_provider_api::CustomModelConfig {
+                    id: "gemini-custom-preview".into(),
+                    ..Default::default()
+                }],
                 ..AntigravityInstanceConfig::default()
             })),
             ..ProviderLaunchSpec::default()

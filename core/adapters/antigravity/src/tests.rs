@@ -404,7 +404,16 @@ mod catalog_cache {
                 instance_id: Some("agy-cache-test".into()),
                 provider_config: Some(ProviderConfig::Antigravity(AntigravityInstanceConfig {
                     auth_method: AntigravityAuthMethod::OauthPersonal,
-                    custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
+                    custom_models: vec![
+                        pamu_provider_api::CustomModelConfig {
+                            id: "gemini-2.5-pro".into(),
+                            ..Default::default()
+                        },
+                        pamu_provider_api::CustomModelConfig {
+                            id: "custom-agy-model".into(),
+                            ..Default::default()
+                        },
+                    ],
                     ..AntigravityInstanceConfig::default()
                 })),
                 ..ProviderLaunchSpec::default()

@@ -131,17 +131,19 @@ describe("workspaceCommands", () => {
     let busyDuringCreate = false;
     let receivedPermissionMode: string | null | undefined;
     let receivedModelId: string | null | undefined;
+    let capturedModes: Array<string | null | undefined> = [];
     installTestTransports({
       agent: {
         createThread: async (input) => {
           busyDuringCreate =
             useWorkspaceCommandStore.getState().pendingCount > 0;
           receivedPermissionMode = input.permissionMode;
+          capturedModes.push(input.permissionMode);
           receivedModelId = input.modelId;
           return makeThread({
             id: "thread-new",
             workspaceId: "ws-1",
-            permissionMode: input.permissionMode ?? "read_only",
+            permissionMode: input.permissionMode ?? "ask",
             modelId: input.modelId ?? null,
           });
         },
@@ -168,6 +170,26 @@ describe("workspaceCommands", () => {
     );
     expect(invalidated).toContainEqual([...WORKSPACES_QUERY_KEY]);
     expect(invalidated).toContainEqual([...THREADS_QUERY_KEY]);
+
+    // When a provider instance has no saved lastPermissionMode, new threads default to "ask".
+    useSettingsStore.setState((state) => ({
+      settings: {
+        ...state.settings,
+        providerInstances: {
+          ...state.settings.providerInstances,
+          claude: {
+            ...state.settings.providerInstances.claude,
+            lastPermissionMode: null,
+          },
+        },
+      },
+    }));
+    capturedModes = [];
+    await createWorkspaceThread(
+      { workspace: makeWorkspace(), instanceId: "claude" },
+      { queryClient },
+    );
+    expect(capturedModes).toEqual(["ask"]);
   });
 
   test("archives and deletes active threads by purging ephemeral state and selecting the next fallback thread", async () => {

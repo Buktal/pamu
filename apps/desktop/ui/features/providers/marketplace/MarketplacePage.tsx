@@ -2,27 +2,26 @@
  * Top-level three-view Agent Marketplace page (`store` / `detail` / `manage`).
  * Unifies discovery cards, single-agent detail workbench (with pre-execution confirmation,
  * secondary safe local CLI uninstall, and 3-way ACP authentication), and multi-account
- * instance management (`ProviderSetupPanel` + Custom Local ACP + Native Session Import).
+ * instance management (`ProviderSetupPanel` + Custom Local ACP).
  */
 import type {
   CliGuidanceAction,
   MarketplaceAgentEntry,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
-import { ArrowLeft, Download, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, Plus, RefreshCw } from "lucide-react";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { SettingsPageHeader } from "@/components/SettingsLayout";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import {
   DeleteProviderInstanceDialog,
   ProviderSetupPanel,
   useProviderInstances,
   useProviderTerminalRoot,
 } from "@/features/providers";
-import { openNativeSessionImportDialog } from "@/features/providers/session-import";
 import { extractErrorMessage } from "@/i18n";
 import {
   appToast,
@@ -46,23 +45,27 @@ import { useMarketplaceCatalog } from "./useMarketplaceCatalog";
 
 export interface MarketplacePageProps {
   viewOverride?: MarketplaceView;
-  onOpenNativeSessionImport?: () => void;
 }
 
-// Renders the global instance management view (`manage`) reusing ProviderSetupPanel and native session import.
+// Renders the global instance management view (`manage`) reusing ProviderSetupPanel.
 export function MarketplaceManageView({
   terminalRoot,
   viewSwitcher,
   onBackToStore,
-  onOpenNativeSessionImport = openNativeSessionImportDialog,
 }: {
   terminalRoot?: TerminalExecutionRootRef | null;
   viewSwitcher?: ReactNode;
   onBackToStore: () => void;
-  onOpenNativeSessionImport?: () => void;
 }) {
   const { t } = useTranslation();
-  const { anyProbing, recheckAll } = useProviderInstances();
+  const { instances, anyProbing, recheckAll } = useProviderInstances();
+  const editingInstanceId = useNavigationStore(
+    (state) => state.editingSettingsInstanceId,
+  );
+  const isEditingExisting = Boolean(
+    editingInstanceId &&
+      instances.some((entry) => entry.instance.id === editingInstanceId),
+  );
   const [addInstanceOpen, setAddInstanceOpen] = useState(false);
 
   return (
@@ -70,65 +73,56 @@ export function MarketplaceManageView({
       data-testid="marketplace-manage-view"
       className="mx-auto flex w-full max-w-4xl flex-col gap-6"
     >
-      {viewSwitcher ?? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="marketplace-manage-back"
-          onClick={onBackToStore}
-          className="w-fit"
-        >
-          <ArrowLeft data-icon="inline-start" />
-          {t("marketplace.backToStore")}
-        </Button>
-      )}
+      {!isEditingExisting && (
+        <>
+          <SettingsPageHeader
+            title={t("marketplace.manageTitle")}
+            actions={
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={anyProbing}
+                  data-testid="marketplace-recheck-all-button"
+                  onClick={() => void recheckAll()}
+                >
+                  {anyProbing ? (
+                    <AppSpinner data-icon="inline-start" />
+                  ) : (
+                    <RefreshCw data-icon="inline-start" />
+                  )}
+                  {t("provider.recheckAll")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  data-testid="marketplace-add-instance-button"
+                  onClick={() => setAddInstanceOpen(true)}
+                >
+                  <Plus data-icon="inline-start" />
+                  {t("marketplace.addCustomAcpAction")}
+                </Button>
+              </>
+            }
+          />
 
-      <SettingsPageHeader
-        title={t("marketplace.manageTitle")}
-        description={t("marketplace.manageDescription")}
-        actions={
-          <>
-            {onOpenNativeSessionImport && (
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                data-testid="marketplace-import-native-sessions-button"
-                onClick={onOpenNativeSessionImport}
-              >
-                <Download data-icon="inline-start" />
-                {t("sessionImport.entryAction")}
-              </Button>
-            )}
+          {viewSwitcher ?? (
             <Button
               type="button"
-              variant="outline"
-              size="lg"
-              disabled={anyProbing}
-              data-testid="marketplace-recheck-all-button"
-              onClick={() => void recheckAll()}
+              variant="ghost"
+              size="sm"
+              data-testid="marketplace-manage-back"
+              onClick={onBackToStore}
+              className="w-fit"
             >
-              {anyProbing ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <RefreshCw data-icon="inline-start" />
-              )}
-              {t("provider.recheckAll")}
+              <ArrowLeft data-icon="inline-start" />
+              {t("marketplace.backToStore")}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="lg"
-              data-testid="marketplace-add-instance-button"
-              onClick={() => setAddInstanceOpen(true)}
-            >
-              <Plus data-icon="inline-start" />
-              {t("marketplace.addCustomAcpAction")}
-            </Button>
-          </>
-        }
-      />
+          )}
+        </>
+      )}
 
       <ProviderSetupPanel
         addDialogOpen={addInstanceOpen}
@@ -168,18 +162,6 @@ function MarketplaceViewTabs({
       className="w-fit"
     />
   );
-}
-
-// Resolves whether opening a discovery entry navigates to its configured instance or the detail view.
-function resolveConfiguredBuiltinInstanceId(
-  entries: readonly MarketplaceAgentEntry[],
-  configuredInstances: readonly ProviderInstanceConfig[],
-  agentId: string,
-): string | null {
-  const entry = entries.find((item) => item.id === agentId);
-  if (entry?.origin !== "builtin") return null;
-  const instanceIds = resolveConfiguredInstanceIds(entry, configuredInstances);
-  return instanceIds[0] ?? null;
 }
 
 // Builds the create-instance payload for cloning an additional isolated account of an agent.
@@ -222,10 +204,7 @@ function dispatchMarketplaceCardAction(params: {
 }
 
 // Three-view Agent Marketplace container mounted inside the main floating shell canvas.
-export function MarketplacePage({
-  viewOverride,
-  onOpenNativeSessionImport,
-}: MarketplacePageProps) {
+export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
   const { t } = useTranslation();
   const storeView = useNavigationStore((state) => state.marketplaceView);
   const activeView = viewOverride ?? storeView;
@@ -322,7 +301,6 @@ export function MarketplacePage({
         onManage: (instanceId) =>
           openMarketplace({ view: "manage", instanceId }),
         onGuide: (target, cliAction) => {
-          selectMarketplaceAgent(target.id);
           handleTriggerCliAction(target, cliAction);
         },
       }),
@@ -331,36 +309,21 @@ export function MarketplacePage({
       handleAddAgentToPamu,
       handleTriggerCliAction,
       openMarketplace,
-      selectMarketplaceAgent,
     ],
   );
 
   const handleOpenDetail = useCallback(
     (agentId: string) => {
-      const configuredId = resolveConfiguredBuiltinInstanceId(
-        catalog.entries,
-        catalog.configuredInstances,
-        agentId,
-      );
-      if (configuredId) {
-        openMarketplace({ view: "manage", instanceId: configuredId });
-        return;
-      }
       selectMarketplaceAgent(agentId);
     },
-    [
-      catalog.configuredInstances,
-      catalog.entries,
-      openMarketplace,
-      selectMarketplaceAgent,
-    ],
+    [selectMarketplaceAgent],
   );
 
   return (
     <div
       data-testid="marketplace-page"
       data-marketplace-view={activeView}
-      className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8"
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8"
     >
       {activeView === "store" && (
         <MarketplaceStoreView
@@ -434,7 +397,6 @@ export function MarketplacePage({
             />
           }
           onBackToStore={() => setMarketplaceView("store")}
-          onOpenNativeSessionImport={onOpenNativeSessionImport}
         />
       )}
 

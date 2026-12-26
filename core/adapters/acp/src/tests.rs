@@ -25,10 +25,22 @@ mod catalog {
             provider: "acp".into(),
             provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
                 custom_models: vec![
-                    "GEMINI-2.5-PRO".into(),
-                    "  custom-acp-model  ".into(),
-                    "custom-acp-model".into(),
-                    "   ".into(),
+                    pamu_provider_api::CustomModelConfig {
+                        id: "GEMINI-2.5-PRO".into(),
+                        ..Default::default()
+                    },
+                    pamu_provider_api::CustomModelConfig {
+                        id: "  custom-acp-model  ".into(),
+                        ..Default::default()
+                    },
+                    pamu_provider_api::CustomModelConfig {
+                        id: "custom-acp-model".into(),
+                        ..Default::default()
+                    },
+                    pamu_provider_api::CustomModelConfig {
+                        id: "   ".into(),
+                        ..Default::default()
+                    },
                 ],
                 ..AcpInstanceConfig::default()
             })),
@@ -788,7 +800,10 @@ mod transport {
         let launch = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
             provider: "acp".into(),
             provider_config: Some(ProviderConfig::Acp(AcpInstanceConfig {
-                custom_models: vec!["custom-acp-model".into()],
+                custom_models: vec![pamu_provider_api::CustomModelConfig {
+                    id: "custom-acp-model".into(),
+                    ..Default::default()
+                }],
                 ..AcpInstanceConfig::default()
             })),
             ..ProviderLaunchSpec::default()

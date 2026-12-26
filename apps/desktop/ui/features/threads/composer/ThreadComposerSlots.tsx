@@ -7,8 +7,13 @@
 import { ArrowUp, Check, ListPlus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import {
   MAX_QUEUED_FOLLOWUPS,
   type ThreadFollowupQueueControls,
@@ -111,39 +116,57 @@ export function ComposerSubmitControls({
   const queuedCount = followupQueue?.items.length ?? 0;
 
   const stopButton = (isPrimary: boolean) => (
-    <Button
-      type="button"
-      variant={isPrimary ? "default" : "outline"}
-      size="icon"
-      aria-label={stopActionLabel}
-      title={stopActionLabel}
-      disabled={!activity.canInterrupt}
-      onClick={onInterrupt}
-      className="shrink-0 rounded-full"
-    >
-      {activity.isStopping ? (
-        <Spinner className="size-4" />
-      ) : (
-        <Square className="size-3 fill-current" />
-      )}
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant={isPrimary ? "default" : "outline"}
+            size="icon"
+            aria-label={stopActionLabel}
+            disabled={!activity.canInterrupt}
+            onClick={onInterrupt}
+            className="shrink-0 rounded-full"
+          />
+        }
+      >
+        {activity.isStopping ? (
+          <AppSpinner className="size-4" />
+        ) : (
+          <Square className="size-3 fill-current" />
+        )}
+      </TooltipTrigger>
+      <AppTooltipContent side="top">
+        <span className="text-sm">{stopActionLabel}</span>
+      </AppTooltipContent>
+    </Tooltip>
   );
 
   if (editingQueuedFollowup && followupQueue) {
     return (
       <div className="flex items-center gap-1.5">
-        <Button
-          type="button"
-          size="icon-sm"
-          data-testid="composer-save-queued-edit-button"
-          aria-label={t("thread.saveQueuedFollowupAction")}
-          title={t("thread.saveQueuedFollowupAction")}
-          disabled={exitSettling}
-          onClick={followupQueue.onSaveEdit}
-          className="size-7 shrink-0 rounded-full"
-        >
-          <Check className="size-3.5" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-sm"
+                data-testid="composer-save-queued-edit-button"
+                aria-label={t("thread.saveQueuedFollowupAction")}
+                disabled={exitSettling}
+                onClick={followupQueue.onSaveEdit}
+                className="size-7 shrink-0 rounded-full"
+              />
+            }
+          >
+            <Check className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="top">
+            <span className="text-sm">
+              {t("thread.saveQueuedFollowupAction")}
+            </span>
+          </AppTooltipContent>
+        </Tooltip>
         {activity.activeTurnRunning && stopButton(false)}
       </div>
     );
@@ -155,19 +178,29 @@ export function ComposerSubmitControls({
         {followupQueue &&
           hasQueueableContent &&
           queuedCount < MAX_QUEUED_FOLLOWUPS && (
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              data-testid="queue-followup-button"
-              aria-label={t("thread.queueFollowupLabel")}
-              title={t("thread.queueFollowupLabel")}
-              disabled={exitSettling}
-              onClick={followupQueue.onEnqueue}
-              className="size-7 shrink-0 rounded-full"
-            >
-              <ListPlus className="size-3.5" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    data-testid="queue-followup-button"
+                    aria-label={t("thread.queueFollowupLabel")}
+                    disabled={exitSettling}
+                    onClick={followupQueue.onEnqueue}
+                    className="size-7 shrink-0 rounded-full"
+                  />
+                }
+              >
+                <ListPlus className="size-3.5" />
+              </TooltipTrigger>
+              <AppTooltipContent side="top">
+                <span className="text-sm">
+                  {t("thread.queueFollowupLabel")}
+                </span>
+              </AppTooltipContent>
+            </Tooltip>
           )}
         {stopButton(true)}
       </div>
@@ -183,7 +216,7 @@ export function ComposerSubmitControls({
       onClick={onSend}
       className="shrink-0 rounded-full"
     >
-      {isSubmitting ? <Spinner /> : <ArrowUp />}
+      {isSubmitting ? <AppSpinner /> : <ArrowUp />}
     </Button>
   );
 }

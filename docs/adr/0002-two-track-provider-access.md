@@ -6,7 +6,7 @@
 
 ## Decision & Invariants
 
-- **实例级路由**：Runtime 全链路按 `instanceId` 路由（非 Provider 类型），同 Provider 允许并存多隔离实例。
+- **实例级路由**：Runtime 全链路按 `instanceId` 路由（非 Provider 类型），同 Provider 允许并存多隔离实例。UI 层所有已配置实例平级展示、均支持删除（不区隔「内置 / 扩展」分组），并通过每实例结构化 `custom_models`（显示名、视觉能力、思考强度档位）及 `hidden_models` / `favorite_models` 管理模型选择器偏好。
 - **原生轨道（5 家）**：
   - Claude Code：Node.js `>= 18.14` 运行 `packages/claude-bridge/` SDK 桥接。
   - Codex：`codex app-server` stdio JSON-RPC。

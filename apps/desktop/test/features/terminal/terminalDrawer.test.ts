@@ -253,7 +253,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
       }),
     );
     expect(writeTooLargeHtml).toContain('data-testid="terminal-inline-notice"');
-    expect(writeTooLargeHtml).toContain("64 KiB");
+    expect(writeTooLargeHtml).toContain("64 KB");
     // Tab select `<button role="tab">` and close `<button>` must be siblings, never nested.
     const tabButtonMatch = writeTooLargeHtml.match(
       /<button[^>]*role="tab"[^>]*>[\s\S]*?<\/button>/,

@@ -91,11 +91,11 @@ export function GitDiffViewerHeader({
           title={displayPath}
           className="flex min-w-0 items-baseline gap-1.5 overflow-hidden"
         >
-          <span className="shrink-0 truncate font-mono text-sm font-medium text-foreground">
+          <span className="min-w-0 truncate font-mono text-sm font-medium text-foreground">
             {fileName}
           </span>
           {parentDir && (
-            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+            <span className="hidden min-w-0 truncate font-mono text-xs text-muted-foreground @[440px]/diff-viewer:inline">
               {parentDir}
             </span>
           )}
@@ -130,26 +130,28 @@ export function GitDiffViewerHeader({
 
       <div className="flex shrink-0 items-center gap-1">
         {showDiffLayoutControls && (
-          <SegmentedControl
-            value={diffStyle}
-            onValueChange={onDiffStyleChange}
-            size="xs"
-            ariaLabel={t("git.diffStyleAriaLabel")}
-            options={[
-              {
-                value: "unified",
-                label: t("git.diffStyleUnified"),
-                icon: <Rows3 />,
-                testId: "git-diff-style-unified",
-              },
-              {
-                value: "split",
-                label: t("git.diffStyleSplit"),
-                icon: <Columns2 />,
-                testId: "git-diff-style-split",
-              },
-            ]}
-          />
+          <div className="hidden @[600px]/diff-viewer:inline-flex">
+            <SegmentedControl
+              value={diffStyle}
+              onValueChange={onDiffStyleChange}
+              size="xs"
+              ariaLabel={t("git.diffStyleAriaLabel")}
+              options={[
+                {
+                  value: "unified",
+                  label: t("git.diffStyleUnified"),
+                  icon: <Rows3 />,
+                  testId: "git-diff-style-unified",
+                },
+                {
+                  value: "split",
+                  label: t("git.diffStyleSplit"),
+                  icon: <Columns2 />,
+                  testId: "git-diff-style-split",
+                },
+              ]}
+            />
+          </div>
         )}
 
         {showWrapControl && (

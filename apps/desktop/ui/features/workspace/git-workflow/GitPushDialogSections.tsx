@@ -21,7 +21,7 @@ import {
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { AppCheckbox, AppTextarea } from "@/components/FormField";
+import { AppCheckbox } from "@/components/FormField";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuRadioItem,
@@ -80,7 +80,7 @@ function GitPushRemoteSelector({
         <span>{activeRemote}</span>
         <ChevronDown className="size-3 text-subtle-foreground" />
       </DropdownMenuTrigger>
-      <AppDropdownMenuContent align="end" sideOffset={4} className="w-44">
+      <AppDropdownMenuContent align="end" sideOffset={4}>
         <DropdownMenuRadioGroup
           value={activeRemote}
           onValueChange={(nextRemote) => {
@@ -145,7 +145,7 @@ export function GitPushVerificationCard({
           </span>
           <span
             data-testid="git-push-remote-url"
-            className="min-w-0 break-all text-right font-mono text-xs text-muted-foreground"
+            className="min-w-0 break-words [overflow-wrap:anywhere] text-right font-mono text-xs text-muted-foreground"
           >
             {preview.remoteUrl}
           </span>
@@ -257,7 +257,7 @@ export function GitPushCommitsSection({
       </span>
       <div
         data-testid="git-push-commits-list"
-        className="max-h-40 divide-y divide-border-subtle overflow-y-auto rounded-xl border border-border-subtle bg-card"
+        className="max-h-40 divide-y divide-border-subtle overflow-y-auto rounded-xl border border-border-subtle bg-card [scrollbar-gutter:stable]"
       >
         {visibleCommits.map((commit) => {
           const authored = formatCommitAuthoredAt(
@@ -423,11 +423,9 @@ export function GitPushFailureSection({
               </span>
             </Button>
           </div>
-          <AppTextarea
-            readOnly
-            value={details}
-            className="field-sizing-fixed max-h-36 min-h-24 w-full rounded-lg border-input-border bg-input font-mono text-xs whitespace-pre-wrap break-words text-foreground"
-          />
+          <pre className="m-0 max-h-36 min-h-16 w-full overflow-y-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground [scrollbar-gutter:stable]">
+            {details}
+          </pre>
         </div>
       )}
     </div>

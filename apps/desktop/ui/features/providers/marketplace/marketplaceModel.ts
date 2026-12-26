@@ -14,7 +14,10 @@ import {
 } from "@pamu/contracts";
 import { partition } from "es-toolkit";
 import type { TFunction } from "i18next";
-import { createDefaultProviderConfig } from "@/features/providers";
+import {
+  createDefaultProviderConfig,
+  PROVIDER_UI_CATALOG,
+} from "@/features/providers";
 import type { TranslationKey } from "@/i18n";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
 
@@ -69,12 +72,12 @@ export function isMarketplaceEntryInstalled(
   return entry.versionState !== "not_installed";
 }
 
-// Resolves configured Pamu instance IDs associated with a catalog entry by merging backend IDs with live store configs.
+// Resolves configured Pamu instance IDs associated with a catalog entry strictly from live store configs.
 export function resolveConfiguredInstanceIds(
   entry: MarketplaceAgentEntry,
   configuredInstances: readonly ProviderInstanceConfig[],
 ): string[] {
-  const ids = new Set<string>(entry.configuredInstanceIds);
+  const ids = new Set<string>();
   for (const instance of configuredInstances) {
     if (entry.origin === "builtin") {
       if (instance.providerKind === entry.providerKind) {
@@ -167,11 +170,12 @@ export function formatMarketplaceVersionSummary(
   return null;
 }
 
-// Filters catalog entries by selected pill category and live fuzzy search query (name, id, description, authors).
+// Filters catalog entries by selected pill category and live fuzzy search query (including localized built-in subtitles).
 export function filterMarketplaceEntries(
   entries: readonly MarketplaceAgentEntry[],
   filter: MarketplaceFilterKey,
   rawQuery: string,
+  t?: TFunction,
 ): MarketplaceAgentEntry[] {
   const categoryFiltered = entries.filter((entry) => {
     if (filter === "installed" && !isMarketplaceEntryInstalled(entry)) {
@@ -189,12 +193,13 @@ export function filterMarketplaceEntries(
     return true;
   });
 
-  return fuzzyFilter(
-    categoryFiltered,
-    rawQuery,
-    (entry) =>
-      `${entry.name} ${entry.id} ${entry.description} ${entry.authors.join(" ")}`,
-  );
+  return fuzzyFilter(categoryFiltered, rawQuery, (entry) => {
+    const localizedSubtitle =
+      t && entry.origin === "builtin"
+        ? t(PROVIDER_UI_CATALOG[entry.providerKind].subtitleKey)
+        : "";
+    return `${entry.name} ${entry.id} ${entry.description} ${localizedSubtitle} ${entry.authors.join(" ")}`;
+  });
 }
 
 // Partitions filtered catalog entries into Native Integrations (always first) and External Ecosystem groups.

@@ -153,7 +153,7 @@ export function TurnFailureRecoveryBanner({
           <span>{subtitle}</span>
           {!isRateLimit && (
             <span className="font-mono tabular-nums">
-              {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
+              {t("provider.failureErrorIdLabel")}: {failure.errorId}
             </span>
           )}
         </div>
@@ -169,7 +169,7 @@ export function TurnFailureRecoveryBanner({
           <X className="size-3.5" />
         </Pressable>
       }
-      className="mx-auto mb-2.5 w-full max-w-6xl rounded-2xl px-4 py-3"
+      className="mx-auto mb-2.5 w-full max-w-4xl rounded-2xl px-4 py-3"
     >
       {probeFeedback && (
         <p

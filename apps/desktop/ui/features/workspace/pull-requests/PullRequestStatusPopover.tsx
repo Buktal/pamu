@@ -84,12 +84,15 @@ function ReviewDecisionIcon({
       return (
         <XCircle
           aria-hidden="true"
-          className="size-3 shrink-0 text-destructive"
+          className="size-3 shrink-0 text-destructive-surface-foreground"
         />
       );
     case "review_required":
       return (
-        <Clock aria-hidden="true" className="size-3 shrink-0 text-warning" />
+        <Clock
+          aria-hidden="true"
+          className="size-3 shrink-0 text-warning-surface-foreground"
+        />
       );
     default:
       return null;
@@ -135,7 +138,7 @@ function PullRequestPopoverHeader({
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
             data-testid="pr-status-refresh"
             aria-label={t("pullRequests.refreshStatusAria")}
             disabled={refreshing}
@@ -390,7 +393,7 @@ export function PullRequestStatusPopover({
         align="end"
         sideOffset={6}
         data-testid="pr-status-popover"
-        className="w-96 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-composer-soft"
+        className="max-h-[min(70dvh,32rem)] w-96 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-0 shadow-composer-soft [scrollbar-gutter:stable]"
       >
         <PullRequestStatusPopoverBody
           pullRequest={pullRequest}

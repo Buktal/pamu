@@ -57,7 +57,10 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
     expect(html).toContain('data-testid="workspace-trust-path"');
     expect(html).toContain(fullPath);
     expect(html).toContain("font-mono");
+    expect(html).toContain("text-sm");
     expect(html).toContain("overflow-auto");
+    expect(html).not.toContain("完整物理路径");
+    expect(html).not.toContain("Full physical path");
     expect(html).toContain('data-testid="workspace-trust-cancel"');
     expect(html).toContain('data-default-focus="true"');
     expect(html).not.toContain("autofocus");

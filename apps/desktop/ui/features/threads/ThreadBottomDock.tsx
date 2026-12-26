@@ -23,10 +23,6 @@ import {
   QueuedFollowupsStrip,
   QueuedTurnBanner,
 } from "@/features/threads/composer";
-import {
-  PendingHandoffPreviewDivider,
-  type PendingProviderSwitchDraft,
-} from "@/features/threads/provider-switch";
 import { InteractionDock } from "./interactions/InteractionDock";
 import {
   usePruneClosedQuestionDrafts,
@@ -53,10 +49,8 @@ export interface ThreadBottomDockProps {
   showExecutionPlanCapsule: boolean;
   showComposerGitPill: boolean;
   composerGitSlot?: ReactNode;
-  activeSubagentsSlot?: ReactNode;
+  subagentsSlot?: ReactNode;
   activeTurn: Turn | null;
-  pendingSwitchDraft: PendingProviderSwitchDraft | null;
-  sourceProviderLabel: string;
   composerProps: ThreadComposerAreaProps;
 }
 
@@ -69,10 +63,8 @@ export function ThreadBottomDock({
   showExecutionPlanCapsule,
   showComposerGitPill,
   composerGitSlot,
-  activeSubagentsSlot,
+  subagentsSlot,
   activeTurn,
-  pendingSwitchDraft,
-  sourceProviderLabel,
   composerProps,
 }: ThreadBottomDockProps) {
   const { t } = useTranslation();
@@ -146,9 +138,7 @@ export function ThreadBottomDock({
   }, [activity.composerEditable, cancelPendingFocusFrame, showingInteraction]);
 
   const showCapsules =
-    showExecutionPlanCapsule ||
-    showComposerGitPill ||
-    Boolean(activeSubagentsSlot);
+    showExecutionPlanCapsule || showComposerGitPill || Boolean(subagentsSlot);
 
   const hasQueuedFollowups = Boolean(
     followupQueue && followupQueue.items.length > 0,
@@ -169,12 +159,12 @@ export function ThreadBottomDock({
           className="@container/plan-dock shrink-0 px-6 pb-4"
         >
           <StatusCapsuleGroup>
-            <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-center gap-2">
+            <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-center gap-2">
               {showExecutionPlanCapsule && (
                 <ExecutionPlanCapsule plan={executionPlan} inline />
               )}
               {showComposerGitPill && composerGitSlot}
-              {activeSubagentsSlot}
+              {subagentsSlot}
             </div>
           </StatusCapsuleGroup>
         </div>
@@ -189,31 +179,24 @@ export function ThreadBottomDock({
         />
       )}
 
-      {pendingSwitchDraft && (
-        <PendingHandoffPreviewDivider
-          sourceLabel={sourceProviderLabel}
-          draft={pendingSwitchDraft}
-        />
-      )}
-
       {activity.showInteractionDock && expiredNoticeVisible && (
         <div className="shrink-0 px-6 pb-2">
-          <div className="mx-auto w-full max-w-6xl">
+          <div className="mx-auto w-full max-w-4xl">
             <StatusAlert
               tone="neutral"
               density="compact"
               data-testid="interaction-expired-notice"
-              icon={<Info className="text-info" />}
+              icon={<Info className="text-info-surface-foreground" />}
               description={t("thread.interactionExpiredNotice")}
               className="rounded-xl text-muted-foreground"
               action={
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   aria-label={t("errors.dismiss")}
                   onClick={() => setExpiredNoticeVisible(false)}
-                  className="size-5 text-muted-foreground"
+                  className="text-muted-foreground"
                 >
                   <X />
                 </Button>
@@ -262,7 +245,7 @@ export function ThreadBottomDock({
                   : THREAD_BOTTOM_DOCK_ENTER_SEC,
                 ease: DOCK_EASE,
               }}
-              className="col-start-1 row-start-1 w-full min-w-0 origin-bottom self-end will-change-transform"
+              className="col-start-1 row-start-1 w-full min-w-0 origin-bottom self-end"
             >
               <InteractionDock
                 threadId={threadId}
@@ -292,7 +275,7 @@ export function ThreadBottomDock({
                   : THREAD_BOTTOM_DOCK_ENTER_SEC,
                 ease: DOCK_EASE,
               }}
-              className="col-start-1 row-start-1 w-full min-w-0 origin-bottom self-end will-change-transform"
+              className="col-start-1 row-start-1 w-full min-w-0 origin-bottom self-end"
             >
               <ThreadComposerArea
                 {...composerProps}

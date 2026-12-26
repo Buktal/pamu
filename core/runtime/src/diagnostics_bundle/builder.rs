@@ -436,6 +436,9 @@ fn build_static_payloads(
         terminal_shell: redactor
             .redact_optional_text(input.settings.terminal_shell.as_deref(), counters),
         auto_check_updates: input.settings.auto_check_updates,
+        auto_download_and_install_updates: input.settings.auto_download_and_install_updates,
+        auto_archive_enabled: input.settings.auto_archive_enabled,
+        auto_archive_after_days: input.settings.auto_archive_after_days,
         worktrees_directory: redactor
             .redact_optional_text(input.settings.worktrees_directory.as_deref(), counters),
         previous_worktrees_directories: input

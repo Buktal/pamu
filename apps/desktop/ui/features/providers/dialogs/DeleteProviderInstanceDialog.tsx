@@ -9,8 +9,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 
 export interface DeleteProviderInstanceDialogProps {
   instance: ProviderInstanceConfig | null;
@@ -35,7 +35,7 @@ function DeleteProviderInstanceFooter({
       <Button
         type="button"
         variant="outline"
-        size="sm"
+        size="default"
         disabled={deleting}
         onClick={onClose}
       >
@@ -44,12 +44,12 @@ function DeleteProviderInstanceFooter({
       <Button
         type="button"
         variant="destructive"
-        size="sm"
+        size="default"
         data-testid="delete-instance-confirm-button"
         disabled={deleting}
         onClick={onConfirm}
       >
-        {deleting && <Spinner data-icon="inline-start" />}
+        {deleting && <AppSpinner data-icon="inline-start" />}
         {t("provider.deleteInstanceConfirm")}
       </Button>
     </>

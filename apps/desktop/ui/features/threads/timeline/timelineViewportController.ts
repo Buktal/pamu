@@ -85,6 +85,7 @@ export interface TimelineLayoutSnapshot {
   totalSize: number;
   rowCount: number;
   tailSignature: string;
+  isStreaming: boolean;
 }
 
 export interface TimelineScrollContext {
@@ -127,6 +128,9 @@ export class TimelineViewportController {
   private pendingRestoreTop: number | null = null;
   private suppressAutoload = false;
   private manualNavJumpActive = false;
+  private isStreaming = false;
+  private needsInitialBottomSettle = false;
+  private suppressItemSizeAdjustment = false;
 
   private prevFrozenKeys: readonly string[] = [];
   private prevTotalSize = 0;
@@ -199,6 +203,7 @@ export class TimelineViewportController {
     this.prevTotalSize = snapshot.totalSize;
     this.prevRowCount = snapshot.rowCount;
     this.prevTailSignature = snapshot.tailSignature;
+    this.isStreaming = snapshot.isStreaming;
 
     // Prepend compensation takes precedence when older rows insert ahead of an unpinned reading position.
     if (prependedCount > 0 && deltaHeight > 0 && !this.anchor.pinnedToBottom) {
@@ -212,16 +217,67 @@ export class TimelineViewportController {
       return;
     }
 
-    // Keep pinned timelines glued to the bottom edge as rows stream in or grow after measurement.
+    // Keep pinned timelines at bottom on new rows/tail updates, streaming growth, or initial mount settle only.
     if (
       this.anchor.pinnedToBottom &&
       snapshot.rowCount > 0 &&
-      (totalSizeChanged || rowCountChanged || tailChanged)
+      (rowCountChanged ||
+        tailChanged ||
+        (totalSizeChanged &&
+          (snapshot.isStreaming || this.needsInitialBottomSettle)))
     ) {
       this.runProgrammaticScroll((metrics) => {
         this.port.setScrollTop(metrics.scrollHeight);
       }, true);
     }
+  }
+
+  // Handles direct-DOM virtualizer layout changes, keeping prevTotalSize fresh and honoring deferred restores.
+  public handleVirtualLayoutChange(
+    totalSize: number,
+    frozenCount: number,
+  ): void {
+    if (this.disposed) return;
+    if (frozenCount === this.prevFrozenKeys.length) {
+      this.prevTotalSize = totalSize;
+    }
+    if (this.suppressItemSizeAdjustment) return;
+    if (this.pendingRestoreTop !== null && !this.anchor.pinnedToBottom) {
+      this.applyDeferredRestore(this.pendingRestoreTop);
+      return;
+    }
+    if (
+      this.anchor.pinnedToBottom &&
+      (this.isStreaming || this.needsInitialBottomSettle)
+    ) {
+      this.runProgrammaticScroll((metrics) => {
+        this.port.setScrollTop(metrics.scrollHeight);
+      }, true);
+    }
+  }
+
+  // Marks direct user interaction (pointer/click inside timeline) so idle expand/collapse never yanks scroll.
+  public markUserInteraction(): void {
+    if (this.disposed) return;
+    this.needsInitialBottomSettle = false;
+  }
+
+  // Determines whether TanStack Virtual should shift scrollOffset when an item changes size.
+  public shouldAdjustScrollForItemSizeChange(
+    itemEnd: number,
+    scrollOffset: number,
+  ): boolean {
+    if (
+      this.disposed ||
+      this.suppressItemSizeAdjustment ||
+      this.inProgrammaticAction ||
+      this.anchor.pinnedToBottom ||
+      this.pendingRestoreTop !== null ||
+      this.manualNavJumpActive
+    ) {
+      return false;
+    }
+    return itemEnd <= scrollOffset;
   }
 
   // Processes container scroll events, guarding programmatic scrolls, updating pin state, and triggering top autoload.
@@ -237,6 +293,7 @@ export class TimelineViewportController {
 
     if (!isProgrammatic) {
       this.pendingRestoreTop = null;
+      this.needsInitialBottomSettle = false;
       if (context.hasAnchoredTurn) {
         this.clearAnchorTimer();
         this.callbacks.onClearAnchoredTurn?.();
@@ -275,16 +332,22 @@ export class TimelineViewportController {
 
   // Unpins immediately on upward wheel gestures so streaming deltas never pull the user back down.
   public handleWheel(deltaY: number): void {
+    this.needsInitialBottomSettle = false;
     this.completeManualNavigationScroll();
     if (deltaY < 0) {
       this.unpinImmediately();
     }
   }
 
-  // Unpins immediately on upward keyboard navigation while yielding to active CJK IME composition.
+  // Unpins immediately on upward keyboard navigation and clears initial bottom settle on disclosure toggle keys.
   public handleKeyDown(key: string, isComposing: boolean): void {
     if (isComposing) return;
+    if (key === "Enter" || key === " ") {
+      this.needsInitialBottomSettle = false;
+      return;
+    }
     if (UPWARD_SCROLL_KEYS.has(key)) {
+      this.needsInitialBottomSettle = false;
       this.completeManualNavigationScroll();
       this.unpinImmediately();
     }
@@ -294,6 +357,7 @@ export class TimelineViewportController {
   public unpinImmediately(): void {
     if (this.disposed) return;
     this.pendingRestoreTop = null;
+    this.needsInitialBottomSettle = false;
     const metrics = this.port.getScrollMetrics();
     if (!metrics || !this.anchor.pinnedToBottom) return;
     if (metrics.scrollHeight <= metrics.clientHeight) return;
@@ -328,6 +392,7 @@ export class TimelineViewportController {
     this.completeManualNavigationScroll();
     this.clearAutoloadFrame();
     this.pendingRestoreTop = null;
+    this.needsInitialBottomSettle = false;
     this.unpinImmediately();
     this.suppressAutoload = true;
     this.manualNavJumpActive = true;
@@ -350,7 +415,7 @@ export class TimelineViewportController {
     }, true);
   }
 
-  // Invalidates cached row heights and triggers re-measurement when viewport width changes materially.
+  // Invalidates cached row heights and triggers re-measurement when content column width changes materially.
   public handleViewportResize(widthPx: number): void {
     if (this.disposed) return;
     const width = Math.round(widthPx);
@@ -359,11 +424,33 @@ export class TimelineViewportController {
       this.lastViewportWidth > 0 &&
       width !== this.lastViewportWidth
     ) {
-      this.heightCache.clear();
-      this.port.remeasureFrozenRows();
+      this.remeasureWithoutScrollJump();
     }
     if (width > 0) {
       this.lastViewportWidth = width;
+    }
+  }
+
+  // Invalidates cached row heights and safely re-measures mounted rows after UI font-size changes.
+  public handleTypographyResize(): void {
+    if (this.disposed) return;
+    this.remeasureWithoutScrollJump();
+  }
+
+  // Clears height cache and remeasures mounted rows while suppressing scroll jumps and preserving bottom pin.
+  private remeasureWithoutScrollJump(): void {
+    const wasPinned = this.anchor.pinnedToBottom;
+    this.heightCache.clear();
+    this.suppressItemSizeAdjustment = true;
+    try {
+      this.port.remeasureFrozenRows();
+    } finally {
+      this.suppressItemSizeAdjustment = false;
+    }
+    if (wasPinned) {
+      this.runProgrammaticScroll((metrics) => {
+        this.port.setScrollTop(metrics.scrollHeight);
+      }, true);
     }
   }
 
@@ -427,6 +514,7 @@ export class TimelineViewportController {
 
     this.clearSearchJumpFrame();
     this.pendingRestoreTop = null;
+    this.needsInitialBottomSettle = false;
 
     const didExpand =
       activeMatch.expandKeys.length > 0
@@ -514,12 +602,14 @@ export class TimelineViewportController {
     this.prevTotalSize = snapshot.totalSize;
     this.prevRowCount = snapshot.rowCount;
     this.prevTailSignature = snapshot.tailSignature;
+    this.isStreaming = snapshot.isStreaming;
     this.lastScrolledAnchorKey = null;
 
     const saved = this.memory.getScroll(snapshot.threadId) ?? {
       pinnedToBottom: true,
       scrollTop: 0,
     };
+    this.needsInitialBottomSettle = saved.pinnedToBottom;
     this.pendingRestoreTop = saved.pinnedToBottom ? null : saved.scrollTop;
 
     this.runProgrammaticScroll(

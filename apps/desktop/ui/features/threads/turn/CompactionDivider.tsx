@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
 import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
-import { Spinner } from "@/components/ui/spinner";
+import { AppSpinner } from "@/components/Spinner";
 import { formatCompactTokenCount } from "@/features/threads/composer";
 import { useThreadDisclosure } from "@/features/threads/threadViewMemory";
 import type { TranslationKey } from "@/i18n";
@@ -152,7 +152,7 @@ export function CompactionDivider({
     item.status === "queued" ? (
       <Clock className="size-3 shrink-0 text-subtle-foreground" />
     ) : item.status === "failed" ? (
-      <AlertCircle className="size-3 shrink-0 text-destructive" />
+      <AlertCircle className="size-3 shrink-0 text-destructive-surface-foreground" />
     ) : item.status === "cancelled" ? (
       <Ban className="size-3 shrink-0 text-subtle-foreground" />
     ) : (
@@ -166,7 +166,7 @@ export function CompactionDivider({
         className={cn(
           "truncate",
           isRunning && "pamu-shimmer-text",
-          item.status === "failed" && "text-destructive",
+          item.status === "failed" && "text-destructive-surface-foreground",
         )}
       >
         {label}
@@ -226,7 +226,7 @@ export function CompactionDivider({
               onClick={onCancel}
               className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
             >
-              {cancelling && <Spinner className="size-3" />}
+              {cancelling && <AppSpinner className="size-3" />}
               <span>{t("thread.compactionCancelAction")}</span>
             </Pressable>
           )}
@@ -248,7 +248,7 @@ export function CompactionDivider({
       {item.status === "failed" && item.error && (
         <p
           data-testid="compaction-error-detail"
-          className="max-w-4xl text-center text-xs whitespace-pre-wrap break-words text-destructive"
+          className="max-w-4xl text-center text-xs whitespace-pre-wrap break-words text-destructive-surface-foreground"
         >
           {item.error}
         </p>

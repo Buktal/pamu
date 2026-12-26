@@ -17,7 +17,8 @@ use crate::{PermissionMode, ProviderCapabilities};
 
 pub use configs::{
     AcpInstanceConfig, AntigravityAuthEvent, AntigravityInstanceConfig, ClaudeInstanceConfig,
-    CodexInstanceConfig, OpenCodeInstanceConfig, PiInstanceConfig, ProviderConfig,
+    CodexInstanceConfig, CustomModelConfig, OpenCodeInstanceConfig, PiInstanceConfig,
+    ProviderConfig,
 };
 pub use patch::{
     AcpRegistryLaunchHint, CreateProviderInstanceInput, InstanceResolveError,
@@ -49,6 +50,12 @@ pub const MAX_CONFIG_PATH_LEN: usize = 4096;
 
 /// Maximum number of custom model entries on a single provider instance.
 pub const MAX_CUSTOM_MODELS_PER_INSTANCE: usize = 64;
+
+/// Maximum number of reasoning effort levels declared on one custom model entry.
+pub const MAX_CUSTOM_MODEL_EFFORT_LEVELS: usize = 8;
+
+/// Maximum number of hidden or favorite model identifiers saved per provider instance.
+pub const MAX_MODEL_PREFERENCES_PER_INSTANCE: usize = 256;
 
 /// Maximum number of literal command arguments on a generic ACP instance.
 pub const MAX_ACP_COMMAND_ARGS: usize = 128;
@@ -360,6 +367,8 @@ pub enum ProviderAccentColor {
     Violet,
     Cyan,
     Orange,
+    Pink,
+    Indigo,
     Slate,
 }
 
@@ -374,6 +383,8 @@ impl ProviderAccentColor {
             Self::Violet => "violet",
             Self::Cyan => "cyan",
             Self::Orange => "orange",
+            Self::Pink => "pink",
+            Self::Indigo => "indigo",
             Self::Slate => "slate",
         }
     }
@@ -388,6 +399,8 @@ impl ProviderAccentColor {
             "violet" => Some(Self::Violet),
             "cyan" => Some(Self::Cyan),
             "orange" => Some(Self::Orange),
+            "pink" => Some(Self::Pink),
+            "indigo" => Some(Self::Indigo),
             "slate" => Some(Self::Slate),
             _ => None,
         }
@@ -449,6 +462,10 @@ pub struct ProviderInstanceConfig {
     pub environment: Vec<ProviderEnvVarEntry>,
     pub config: ProviderConfig,
     #[serde(default)]
+    pub hidden_models: Vec<String>,
+    #[serde(default)]
+    pub favorite_models: Vec<String>,
+    #[serde(default)]
     pub last_permission_mode: Option<PermissionMode>,
     #[serde(default)]
     pub last_model_id: Option<String>,
@@ -506,6 +523,8 @@ pub fn default_builtin_instances() -> BTreeMap<String, ProviderInstanceConfig> {
                 builtin_default: true,
                 environment: Vec::new(),
                 config: provider_kind.default_config(),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 last_permission_mode: None,
                 last_model_id: None,
                 last_reasoning_effort: None,

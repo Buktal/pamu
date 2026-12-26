@@ -31,10 +31,12 @@ import {
   draftFromExternalMcpConfig,
   ExternalMcpFormDialogBody,
   ExternalMcpSectionBody,
+  formatMcpServerSummary,
   groupMcpServers,
   McpFailureDiagnosticBody,
   McpToolsListPanel,
   NativeMcpImportDialogBody,
+  redactMcpDisplayUrl,
   runMcpBusyMutation,
   suggestUniqueNativeImportName,
   validateExternalMcpDraft,
@@ -220,7 +222,35 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     );
 
     expect(html).toContain('data-testid="mcp-scope-selector"');
+    const scopeTriggerTag =
+      html.match(/<button[^>]*data-testid="mcp-scope-selector"[^>]*>/)?.[0] ??
+      "";
+    expect(scopeTriggerTag).toContain("rounded-lg");
+    expect(scopeTriggerTag).toContain("border-input-border");
+    expect(scopeTriggerTag).toContain("bg-input");
+    expect(scopeTriggerTag).not.toContain("rounded-full");
+    expect(html).not.toContain('data-testid="mcp-total-count"');
     expect(html).toContain("pamu-demo");
+    const headerHtml = html.match(/<header[\s\S]*?<\/header>/)?.[0] ?? "";
+    expect(headerHtml).not.toContain('data-testid="mcp-add-server-btn"');
+    const addBtnTag =
+      html.match(/<button[^>]*data-testid="mcp-add-server-btn"[^>]*>/)?.[0] ??
+      "";
+    expect(addBtnTag).toContain('data-variant="outline"');
+    expect(html).toContain('data-testid="mcp-refresh-btn"');
+    const userSectionTag =
+      html.match(/<div[^>]*data-testid="mcp-user-section"[^>]*>/)?.[0] ?? "";
+    expect(userSectionTag).toContain("bg-card");
+    expect(userSectionTag).toContain("border-border");
+    const workspaceSectionTag =
+      html.match(/<div[^>]*data-testid="mcp-workspace-section"[^>]*>/)?.[0] ??
+      "";
+    expect(workspaceSectionTag).toContain("bg-card");
+    expect(workspaceSectionTag).toContain("border-border");
+    const nativeSectionTag =
+      html.match(/<div[^>]*data-testid="mcp-native-section"[^>]*>/)?.[0] ?? "";
+    expect(nativeSectionTag).toContain("bg-card");
+    expect(nativeSectionTag).toContain("border-border");
     expect(html).not.toContain('data-testid="external-mcp-unsupported-notice"');
     expect(html).toContain('data-testid="mcp-worktree-shared-banner"');
     expect(html).toContain('data-testid="mcp-native-config-notices"');
@@ -234,14 +264,24 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(html).toContain('data-testid="mcp-stale-badge-workspace:repo-mcp"');
     // Untrusted workspace list row must NEVER leak redacted JSON or env key details inline.
     expect(html).not.toContain("SECRET_API_KEY");
-    // Provider-native row is strictly read-only (no toggle, edit, delete, or probe buttons).
+    // User MCP rows expose click-to-edit pressable, icon probe, overflow menu, and toggle switch.
+    expect(html).toContain('data-slot="pressable"');
+    expect(html).toContain('data-testid="mcp-probe-btn-user-gh"');
+    expect(html).toContain('data-testid="mcp-more-btn-user-gh"');
+    expect(html).toContain('data-testid="mcp-toggle-user-gh"');
+    // Provider-native row is strictly read-only (no toggle, edit, overflow menu, or probe buttons).
     expect(html).not.toContain('data-testid="mcp-toggle-native:claude:github"');
     expect(html).not.toContain(
       'data-testid="mcp-edit-btn-native:claude:github"',
     );
     expect(html).not.toContain(
+      'data-testid="mcp-more-btn-native:claude:github"',
+    );
+    expect(html).not.toContain(
       'data-testid="mcp-probe-btn-native:claude:github"',
     );
+    expect(html).toContain("stdio · Claude (~/.claude.json)");
+    expect(html).not.toContain("未连接");
     // Failed server row includes inline summary and diagnostic popover trigger.
     expect(html).toContain('data-testid="mcp-inline-failure-row"');
     expect(html).toContain('data-testid="mcp-diagnostic-trigger"');
@@ -370,6 +410,8 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const acpHtml = renderHtml(
       createElement(ExternalMcpSectionBody, {
@@ -566,7 +608,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       ...emptyDraft,
       name: "fs",
       command: "npx",
-      argsText: "-y\n@modelcontextprotocol/server-filesystem\n.",
+      args: ["-y", "  ", "@modelcontextprotocol/server-filesystem", "."],
     });
     expect(validStdio.transport).toEqual({
       type: "stdio",
@@ -794,13 +836,17 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     // Dialog renders extracted config, preserved `${env:VAR}`, conflict warning, rename suggestion, overwrite checkbox, and secret input.
     await i18n.changeLanguage("zh-CN");
     const zhDialogHtml = renderHtml(
-      createElement(NativeMcpImportDialogBody, {
-        preview,
-        existingUserServers: [{ id: "user-gh", name: "github" }],
-        workspaceServers: [{ name: "github" }],
-        onSubmitImport: NOOP,
-        onCancel: NOOP,
-      }),
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(NativeMcpImportDialogBody, {
+          preview,
+          existingUserServers: [{ id: "user-gh", name: "github" }],
+          workspaceServers: [{ name: "github" }],
+          onSubmitImport: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
     );
     expect(zhDialogHtml).toContain(
       'data-testid="native-mcp-import-dialog-body"',
@@ -828,19 +874,23 @@ describe("Settings -> Extensions -> External MCP UI", () => {
 
     await i18n.changeLanguage("en-US");
     const enDialogHtml = renderHtml(
-      createElement(NativeMcpImportDialogBody, {
-        preview,
-        existingUserServers: [{ id: "user-gh", name: "github" }],
-        workspaceServers: [],
-        onSubmitImport: NOOP,
-        onCancel: NOOP,
-      }),
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(NativeMcpImportDialogBody, {
+          preview,
+          existingUserServers: [{ id: "user-gh", name: "github" }],
+          workspaceServers: [],
+          onSubmitImport: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
     );
     expect(enDialogHtml).toContain("Import MCP server");
     expect(enDialogHtml).toContain("Keys in the original file were cleared");
   });
 
-  test("keeps header Add button outline and omits empty MCP groups when another group has servers", () => {
+  test("keeps section Add button outline and shows dashed empty state with single filled CTA when no user servers exist", () => {
     const nativeOnlySnapshot: WorkspaceExtensionsSnapshot = {
       ...SAMPLE_SNAPSHOT,
       mcpServers: SAMPLE_SNAPSHOT.mcpServers.filter(
@@ -866,16 +916,371 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       }),
     );
 
-    const addBtnTag =
-      html.match(/<button[^>]*data-testid="mcp-add-server-btn"[^>]*>/)?.[0] ??
-      "";
-    expect(addBtnTag).toContain('data-variant="outline"');
+    expect(html).not.toContain('data-testid="mcp-add-server-btn"');
+    expect(html).toContain('data-testid="mcp-refresh-btn"');
+    expect(html).toContain('data-testid="mcp-user-empty-state"');
+    const emptyAddBtnTag =
+      html.match(
+        /<button[^>]*data-testid="mcp-empty-add-server-btn"[^>]*>/,
+      )?.[0] ?? "";
+    expect(emptyAddBtnTag).toContain('data-variant="default"');
     expect(html).toContain('data-testid="mcp-native-section"');
     expect(html).not.toContain('data-testid="mcp-user-section"');
     expect(html).not.toContain('data-testid="mcp-workspace-section"');
+    const nativeSectionTag =
+      html.match(/<div[^>]*data-testid="mcp-native-section"[^>]*>/)?.[0] ?? "";
+    expect(nativeSectionTag).toContain("bg-card");
+    expect(nativeSectionTag).toContain("border-border");
   });
 
-  test("gates ExternalMcpFormDialogBody primary submit on validity and renders flush AppDialogFooter", () => {
+  test("formats clean single-line technical metadata from userConfigs and hides decorative transport badges", () => {
+    const userConfigs: ExternalMcpServerConfig[] = [
+      {
+        id: "user-gh",
+        name: "github",
+        enabled: true,
+        transport: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "@modelcontextprotocol/server-github"],
+          cwd: null,
+          env: [],
+        },
+      },
+      {
+        id: "user-broken",
+        name: "broken-remote",
+        enabled: true,
+        transport: {
+          type: "streamable_http",
+          url: "https://mcp.example.com/api",
+          headers: [],
+          auth: { kind: "none" },
+        },
+      },
+    ];
+    const html = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        userConfigs,
+        snapshot: SAMPLE_SNAPSHOT,
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
+    );
+
+    expect(html).toContain(
+      "stdio · npx -y @modelcontextprotocol/server-github",
+    );
+    expect(html).toContain("HTTP · https://mcp.example.com/api");
+    expect(html).toContain("stdio · Claude (~/.claude.json)");
+    expect(html).not.toContain("本地命令 (stdio)");
+    expect(html).not.toContain('data-slot="badge" >Claude (~/.claude.json)');
+
+    expect(
+      formatMcpServerSummary({
+        server: SAMPLE_SERVERS[0] as McpServerState,
+        userConfig: userConfigs[0],
+        statusLabel: "已连接",
+      }),
+    ).toEqual({
+      text: "stdio · npx -y @modelcontextprotocol/server-github",
+      mono: true,
+      title: "npx -y @modelcontextprotocol/server-github",
+    });
+    expect(
+      formatMcpServerSummary({
+        server: SAMPLE_SERVERS[1] as McpServerState,
+        userConfig: userConfigs[1],
+        statusLabel: "失败",
+      }),
+    ).toEqual({
+      text: "HTTP · https://mcp.example.com/api",
+      mono: true,
+      title: "https://mcp.example.com/api",
+    });
+    expect(
+      formatMcpServerSummary({
+        server: {
+          ...(SAMPLE_SERVERS[1] as McpServerState),
+          transportKind: "sse",
+        },
+        userConfig: {
+          id: "user-sse",
+          name: "sse-srv",
+          enabled: true,
+          transport: {
+            type: "sse",
+            url: "https://sse.example.com/events",
+            headers: [],
+            auth: { kind: "none" },
+          },
+        },
+        statusLabel: "已连接",
+      }),
+    ).toEqual({
+      text: "SSE · https://sse.example.com/events",
+      mono: true,
+      title: "https://sse.example.com/events",
+    });
+    expect(
+      formatMcpServerSummary({
+        server: SAMPLE_SERVERS[0] as McpServerState,
+        statusLabel: "已连接",
+      }),
+    ).toEqual({
+      text: "stdio · 已连接",
+      mono: false,
+    });
+    expect(
+      formatMcpServerSummary({
+        server: {
+          ...(SAMPLE_SERVERS[2] as McpServerState),
+          status: "connected",
+          trustStatus: "trusted",
+        },
+        statusLabel: "已连接",
+      }),
+    ).toEqual({
+      text: "stdio · 已连接",
+      mono: false,
+    });
+    expect(
+      formatMcpServerSummary({
+        server: {
+          ...(SAMPLE_SERVERS[2] as McpServerState),
+          status: "disconnected",
+          trustStatus: "trusted",
+        },
+        statusLabel: "未连接",
+      }),
+    ).toEqual({
+      text: "stdio",
+      mono: false,
+    });
+    expect(
+      formatMcpServerSummary({
+        server: SAMPLE_SERVERS[3] as McpServerState,
+        statusLabel: "未连接",
+      }),
+    ).toEqual({
+      text: "stdio · Claude (~/.claude.json)",
+      mono: false,
+      title: "~/.claude.json",
+    });
+    expect(
+      redactMcpDisplayUrl(
+        "https://user:token@mcp.example.com/api?api_key=secret#frag",
+      ),
+    ).toBe("https://mcp.example.com/api");
+    expect(
+      formatMcpServerSummary({
+        server: SAMPLE_SERVERS[1] as McpServerState,
+        userConfig: {
+          id: "user-broken",
+          name: "broken-remote",
+          enabled: true,
+          transport: {
+            type: "streamable_http",
+            url: "https://user:token@mcp.example.com/api?api_key=secret#frag",
+            headers: [],
+            auth: { kind: "none" },
+          },
+        },
+        statusLabel: "失败",
+      }),
+    ).toEqual({
+      text: "HTTP · https://mcp.example.com/api",
+      mono: true,
+      title: "https://mcp.example.com/api",
+    });
+  });
+
+  test("renders MCP diagnostics banner in workspace scope, hides workspace alerts in global scope, styles disabled rows, searches redacted config text, and renders AppSelect in form", () => {
+    const diagSnapshot: WorkspaceExtensionsSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      diagnostics: [
+        {
+          domain: "mcp",
+          code: "workspace_mcp_parse_failed",
+          severity: "warning",
+          path: ".mcp.json",
+          message: "Failed to parse .mcp.json",
+        },
+      ],
+    };
+
+    const workspaceHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        snapshot: diagSnapshot,
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
+    );
+    expect(workspaceHtml).toContain(
+      'data-testid="extensions-diagnostics-banner"',
+    );
+    expect(workspaceHtml).toContain("MCP 配置诊断：0 个错误，1 个警告");
+
+    const globalHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: null,
+        onSelectWorkspace: NOOP,
+        snapshot: diagSnapshot,
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
+    );
+    expect(globalHtml).not.toContain(
+      'data-testid="extensions-diagnostics-banner"',
+    );
+    expect(globalHtml).not.toContain(
+      'data-testid="mcp-worktree-shared-banner"',
+    );
+    expect(globalHtml).not.toContain('data-testid="mcp-untrusted-banner"');
+    expect(globalHtml).not.toContain('data-testid="mcp-native-config-notices"');
+
+    const disabledHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: null,
+        onSelectWorkspace: NOOP,
+        snapshot: {
+          ...SAMPLE_SNAPSHOT,
+          diagnostics: [],
+          mcpServers: [
+            {
+              ...(SAMPLE_SERVERS[0] as McpServerState),
+              enabled: false,
+              status: "disabled",
+            },
+          ],
+        },
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+      }),
+    );
+    expect(disabledHtml).toContain("border-control-border");
+    expect(disabledHtml).toContain("text-muted-foreground");
+
+    const userConfigById = new Map<string, ExternalMcpServerConfig>([
+      [
+        "user-gh",
+        {
+          id: "user-gh",
+          name: "github",
+          enabled: true,
+          transport: {
+            type: "stdio",
+            command: "uvx",
+            args: ["server-github"],
+            cwd: null,
+            env: [],
+          },
+        },
+      ],
+      [
+        "user-broken",
+        {
+          id: "user-broken",
+          name: "broken-remote",
+          enabled: true,
+          transport: {
+            type: "streamable_http",
+            url: "https://user:token@mcp.example.com/api?api_key=secret#frag",
+            headers: [],
+            auth: { kind: "none" },
+          },
+        },
+      ],
+    ]);
+    expect(
+      groupMcpServers(SAMPLE_SERVERS, "uvx", userConfigById).userPamu.map(
+        (s) => s.id,
+      ),
+    ).toEqual(["user-gh"]);
+    expect(
+      groupMcpServers(
+        SAMPLE_SERVERS,
+        "mcp.example.com",
+        userConfigById,
+      ).userPamu.map((s) => s.id),
+    ).toEqual(["user-broken"]);
+    expect(
+      groupMcpServers(SAMPLE_SERVERS, "secret", userConfigById).userPamu,
+    ).toHaveLength(0);
+
+    const formStdioHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "create",
+          initialDraft: createEmptyExternalMcpDraft(),
+          onSubmitCreate: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(formStdioHtml).toContain('data-testid="mcp-form-transport"');
+
+    const formRemoteHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "create",
+          initialDraft: {
+            ...createEmptyExternalMcpDraft(),
+            transportKind: "streamable_http",
+          },
+          onSubmitCreate: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    expect(formRemoteHtml).toContain('data-testid="mcp-form-auth"');
+  });
+
+  test("keeps create submit clickable for inline validation, disables clean edit submit, and renders flush AppDialogFooter", () => {
     const emptyCreateHtml = renderHtml(
       createElement(
         Dialog,
@@ -889,12 +1294,36 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       ),
     );
     expect(emptyCreateHtml).toContain('data-slot="dialog-footer"');
-    const disabledSubmitTag =
+    const createSubmitTag =
       emptyCreateHtml.match(
         /<button[^>]*data-testid="mcp-form-submit"[^>]*>/,
       )?.[0] ?? "";
-    expect(disabledSubmitTag).toContain('data-variant="outline"');
-    expect(disabledSubmitTag).toContain('disabled=""');
+    expect(createSubmitTag).toContain('data-variant="default"');
+    expect(createSubmitTag).not.toContain('disabled=""');
+
+    const cleanEditHtml = renderHtml(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(ExternalMcpFormDialogBody, {
+          mode: "edit",
+          editingServerId: "srv-1",
+          initialDraft: {
+            ...createEmptyExternalMcpDraft(),
+            name: "github",
+            command: "npx",
+          },
+          onSubmitUpdate: NOOP,
+          onCancel: NOOP,
+        }),
+      ),
+    );
+    const cleanEditSubmitTag =
+      cleanEditHtml.match(
+        /<button[^>]*data-testid="mcp-form-submit"[^>]*>/,
+      )?.[0] ?? "";
+    expect(cleanEditSubmitTag).toContain('data-variant="outline"');
+    expect(cleanEditSubmitTag).toContain('disabled=""');
 
     const validCreateHtml = renderHtml(
       createElement(

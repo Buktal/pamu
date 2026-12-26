@@ -49,11 +49,21 @@ describe("SecretFieldPatch zero-plaintext-echo invariant", () => {
         binaryPath: null,
         serverUrl: "https://opencode.internal:4096",
         serverPasswordSecretRef: "sec_opencode_server_pw",
-        customModels: ["gpt-5"],
+        customModels: [
+          {
+            id: "gpt-5",
+            displayName: "GPT-5",
+            supportsVision: true,
+            effortLevels: ["low", "medium", "high"],
+            defaultEffort: "medium",
+          },
+        ],
       },
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
 
     const draft = createInstanceFormDraft(opencodeInstance);
@@ -216,6 +226,8 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const toggledOffInstance: ProviderInstanceConfig = {
       ...baseInstance,
@@ -259,6 +271,90 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
     expect(
       compileUpdateInstanceInput(toggledOffInstance, reconciledDirty).enabled,
     ).toBe(false);
+
+    // Dirty form + external customModels update preserves unsaved edits while syncing customModels.
+    const modelAddedInstance: ProviderInstanceConfig = {
+      ...baseInstance,
+      config: {
+        ...baseInstance.config,
+        customModels: [
+          {
+            id: "claude-opus-custom",
+            displayName: "Opus Custom",
+            supportsVision: true,
+            effortLevels: ["low", "high"],
+            defaultEffort: "high",
+          },
+        ],
+      },
+    };
+    const reconciledModels = reconcileInstanceFormDraft({
+      previousInstance: baseInstance,
+      nextInstance: modelAddedInstance,
+      currentDraft: dirtyDraft,
+    });
+    expect(reconciledModels.displayName).toBe("Edited Claude Name");
+    expect(reconciledModels.customModels).toEqual([
+      {
+        id: "claude-opus-custom",
+        displayName: "Opus Custom",
+        supportsVision: true,
+        effortLevels: ["low", "high"],
+        defaultEffort: "high",
+      },
+    ]);
+
+    // Dirty form + external environment update (e.g., ACP env_var secret save) preserves unsaved edits while merging new secret.
+    const acpEnvBase: ProviderInstanceConfig = {
+      ...baseInstance,
+      environment: [
+        {
+          name: "KEEP_FLAG",
+          sensitive: false,
+          value: "1",
+          secretRef: null,
+        },
+        {
+          name: "REMOVE_ME",
+          sensitive: false,
+          value: "old",
+          secretRef: null,
+        },
+      ],
+    };
+    const acpEnvUpdated: ProviderInstanceConfig = {
+      ...acpEnvBase,
+      environment: [
+        {
+          name: "KEEP_FLAG",
+          sensitive: false,
+          value: "1",
+          secretRef: null,
+        },
+        {
+          name: "ACP_API_KEY",
+          sensitive: true,
+          value: null,
+          secretRef: "sec_acp_key_1",
+        },
+      ],
+    };
+    const dirtyEnvDraft = {
+      ...createInstanceFormDraft(acpEnvBase),
+      displayName: "Edited ACP Name",
+    };
+    const reconciledEnv = reconcileInstanceFormDraft({
+      previousInstance: acpEnvBase,
+      nextInstance: acpEnvUpdated,
+      currentDraft: dirtyEnvDraft,
+    });
+    expect(reconciledEnv.displayName).toBe("Edited ACP Name");
+    expect(reconciledEnv.environment.map((row) => row.name)).toEqual([
+      "KEEP_FLAG",
+      "ACP_API_KEY",
+    ]);
+    expect(reconciledEnv.environment[1]?.hasStoredSecret).toBe(true);
+    expect(reconciledEnv.environment[1]?.secretMode).toBe("keep");
 
     // Switching to another instance resets the draft even when dirty.
     const switchedDraft = reconcileInstanceFormDraft({

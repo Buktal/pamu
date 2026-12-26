@@ -19,10 +19,14 @@ export const MAX_CODE_FONT_SIZE = 20;
 export const MAX_DISABLED_USER_SKILLS = 256;
 export const MAX_EXTERNAL_EDITOR_CHARS = 512;
 export const MAX_PROVIDER_INSTANCES = 64;
+export const MAX_CUSTOM_MODELS_PER_INSTANCE = 64;
+export const MAX_CUSTOM_MODEL_EFFORT_LEVELS = 8;
+export const MAX_MODEL_PREFERENCES_PER_INSTANCE = 256;
 export const MAX_SUBAGENT_TRACE_ITEMS = 128;
 export const MAX_SUBAGENT_TRACE_ITEM_BYTES = 4096;
 export const MAX_SUBAGENT_TRACE_TOTAL_BYTES = 65536;
 export const MAX_OPEN_SUBAGENT_TABS = 8;
+export const MAX_CAPSULE_SUBAGENT_ENTRIES = 32;
 export const MAX_CONNECTION_NOTICES = 16;
 export const MAX_THREAD_TITLE_CHARS = 120;
 export const AUTO_THREAD_TITLE_MAX_CHARS = 80;
@@ -72,6 +76,10 @@ export const PR_CACHE_TTL_MS = 60000;
 export const DIAGNOSTIC_BUNDLE_MAX_BYTES = 10485760;
 export const AUTO_UPDATE_STARTUP_DELAY_MS = 15000;
 export const AUTO_UPDATE_CHECK_INTERVAL_MS = 21600000;
+export const DEFAULT_AUTO_ARCHIVE_AFTER_DAYS = 30;
+export const AUTO_ARCHIVE_STARTUP_DELAY_MS = 10000;
+export const AUTO_ARCHIVE_SCAN_INTERVAL_MS = 300000;
+export const AUTO_ARCHIVE_MAX_BATCH_THREADS = 256;
 export const CONTEXT_HANDOFF_MAX_TOKENS = 16000;
 export const CONTEXT_HANDOFF_MAX_BYTES = 65536;
 export const CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW = 128000;
@@ -133,11 +141,16 @@ export const NOTIFICATION_CLICKED_EVENT = "pamu://notification-clicked";
 export const PROVIDER_AUTH_CHANGED_EVENT = "pamu://provider-auth-changed";
 export const RUNTIME_QUOTA_UPDATED_EVENT = "pamu://runtime-quota-updated";
 export const RUNTIME_THREAD_ACTIVITY_EVENT = "pamu://runtime-thread-activity";
+export const THREADS_AUTO_ARCHIVED_EVENT = "pamu://threads-auto-archived";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
 export const WORKTREE_CREATION_PROGRESS_EVENT = "pamu://worktree-creation-progress";
+export const AUTO_ARCHIVE_ALLOWED_DAYS = [3, 7, 14, 30] as const;
 export const DESKTOP_SETTINGS_KEYS = [
+  "autoArchiveAfterDays",
+  "autoArchiveEnabled",
   "autoCheckUpdates",
+  "autoDownloadAndInstallUpdates",
   "closeToTray",
   "codeFontSize",
   "defaultProviderInstanceId",

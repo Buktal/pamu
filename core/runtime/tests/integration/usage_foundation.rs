@@ -275,6 +275,21 @@ async fn idempotent_turn_dedup_workspace_filter_and_cross_view_reconciliation() 
     assert_eq!(all.summary.tokens.total_tokens, daily_tokens);
     assert_eq!(all.summary.tokens.total_tokens, provider_tokens);
     assert_eq!(all.summary.tokens.total_tokens, model_tokens);
+    let daily_model_sum: u64 = all
+        .daily_series
+        .iter()
+        .flat_map(|d| d.models.iter().map(|m| m.total_tokens))
+        .sum();
+    assert_eq!(daily_model_sum, daily_tokens);
+    for day in &all.daily_series {
+        for pair in day.models.windows(2) {
+            assert!(
+                pair[0].total_tokens > pair[1].total_tokens
+                    || (pair[0].total_tokens == pair[1].total_tokens
+                        && pair[0].model_id <= pair[1].model_id)
+            );
+        }
+    }
     assert_eq!(all.summary.total_turns, 3);
     assert_eq!(all.summary.tokens.total_tokens, 4_000 + 1_050 + 13_000);
 

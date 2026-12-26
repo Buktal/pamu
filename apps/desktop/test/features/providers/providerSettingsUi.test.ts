@@ -2,9 +2,8 @@
  * Component & integration tests for provider settings multi-instance management:
  * 1. Multi-instance CRUD (built-in multi-account, OpenCode remote, generic ACP local command),
  *    enable/disable, clone, delete confirmation, and strict 64-instance ceiling blocking.
- * 2. One-click Installer/Upgrade queued -> running -> logs -> cancel -> succeeded lifecycle,
- *    read-only external package manager manual update guidance, Claude/OpenCode 1.x diagnostics,
- *    and Antigravity 4-method auth + in-app OAuth login/cancel/logout/model-refresh UI.
+ * 2. Read-only official-channel CLI command guidance, Claude/OpenCode 1.x diagnostics,
+ *    and Antigravity 4-method auth + in-app OAuth login/cancel/logout UI.
  * 3. Secret & sensitive env var zero-plaintext-echo redaction (keep/set/clear) and honest Capability Matrix.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -43,6 +42,7 @@ import { subscribeProviderAuthChanged } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { shouldShowAcpAuthPanel } from "@/features/providers";
+import { AntigravityAuthFields } from "@/features/providers/config/AntigravityAuthFields";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
   compileCreateInstanceInput,
@@ -58,12 +58,14 @@ import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddP
 import { DeleteProviderInstanceDialogBody } from "@/features/providers/dialogs/DeleteProviderInstanceDialog";
 import { buildMarketplaceInstanceInput } from "@/features/providers/marketplace";
 import { ProviderDetailSection } from "@/features/providers/ProviderDetailSection";
+import { ProviderQuotaAndFailureRows } from "@/features/providers/ProviderQuotaAndFailureRows";
 import { ProviderSetupPanelView } from "@/features/providers/ProviderSetupPanel";
+import { ProviderStatusConnectionCard } from "@/features/providers/ProviderStatusConnectionCard";
 import {
   ALL_PROVIDER_IDS,
   BUILTIN_PROVIDER_IDS,
-  groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
+  orderProviderInstances,
   PROVIDER_UI_CATALOG,
 } from "@/features/providers/providerDescriptorUi";
 import {
@@ -162,8 +164,17 @@ function createScopedInstanceCrudStub(): Partial<ShellTransport> {
     Object.entries(createDefaultBuiltinInstances()),
   );
   let seq = 1;
+  let defaultInstanceId: string | null = null;
 
   return {
+    setDefaultProviderInstance: async (instanceId: string | null) => {
+      defaultInstanceId = instanceId;
+      return {
+        ...useSettingsStore.getState().settings,
+        providerInstances: Object.fromEntries(store.entries()),
+        defaultProviderInstanceId: defaultInstanceId,
+      };
+    },
     createProviderInstance: async (
       input: CreateProviderInstanceInput,
     ): Promise<ProviderInstanceConfig> => {
@@ -191,6 +202,8 @@ function createScopedInstanceCrudStub(): Partial<ShellTransport> {
         lastPermissionMode: null,
         lastModelId: null,
         lastReasoningEffort: null,
+        hiddenModels: [],
+        favoriteModels: [],
       };
       store.set(id, created);
       return created;
@@ -237,12 +250,6 @@ function createScopedInstanceCrudStub(): Partial<ShellTransport> {
         throw createCommandFailure(
           "provider_instance_not_found",
           `Unknown instance: ${instanceId}`,
-        );
-      }
-      if (existing.builtinDefault) {
-        throw createCommandFailure(
-          "provider_instance_invalid",
-          "Built-in default provider instances cannot be deleted",
         );
       }
       store.delete(instanceId);
@@ -357,22 +364,21 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
       throw new Error("expected created provider instances");
     }
 
-    // Verify ProviderSetupPanelView renders both groups + all newly added instances
+    // Verify ProviderSetupPanelView renders one flat unified list card + detail page
     const allStored = Object.values(
       useSettingsStore.getState().settings.providerInstances,
     );
-    const groupedConfigs = groupProviderInstances(allStored);
-    const builtinStates = groupedConfigs.builtin.map((inst) =>
+    const allStates = orderProviderInstances(allStored).map((inst) =>
       makeInstanceState(inst),
     );
-    const acpStates = groupedConfigs.acp.map((inst) => makeInstanceState(inst));
     const panelHtml = renderToStaticMarkup(
       createElement(ProviderSetupPanelView, {
-        grouped: { builtin: builtinStates, acp: acpStates },
-        active: builtinStates[0],
+        instances: allStates,
+        editingInstance: undefined,
         atInstanceLimit: false,
         hostActionsAvailable: true,
-        onSelectInstance: () => {},
+        onConfigureInstance: () => {},
+        onBackToList: () => {},
         onToggleEnabled: () => {},
         onOpenAddDialog: () => {},
         onRecheck: async () => {},
@@ -387,6 +393,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     expect(panelHtml).toContain(`provider-instance-row-${workClaude.id}`);
     expect(panelHtml).toContain(`provider-instance-row-${remoteOc.id}`);
     expect(panelHtml).toContain(`provider-instance-row-${customAcp.id}`);
+    expect(panelHtml).toContain("provider-list-card");
     expect(panelHtml).toContain("Claude Work");
     expect(panelHtml).toContain("DeepSeek Harness");
 
@@ -409,11 +416,23 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     expect(deleteHtml).toContain("DeepSeek Harness");
     expect(deleteHtml).toContain("delete-instance-confirm-button");
 
-    // Built-in default instance cannot be deleted; custom instance deletes cleanly
+    // Deleting the default instance promotes the lexicographically smallest remaining enabled ID.
+    await useSettingsStore.getState().setDefaultProviderInstance("claude");
     const builtInDeleted = await useSettingsStore
       .getState()
       .deleteProviderInstance("claude");
-    expect(builtInDeleted).toBe(false);
+    expect(builtInDeleted).toBe(true);
+    expect(
+      useSettingsStore.getState().settings.providerInstances.claude,
+    ).toBeUndefined();
+    const expectedPromoted = Object.values(
+      useSettingsStore.getState().settings.providerInstances,
+    )
+      .filter((inst) => inst.enabled)
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0]?.id;
+    expect(useSettingsStore.getState().settings.defaultProviderInstanceId).toBe(
+      expectedPromoted ?? null,
+    );
 
     const customDeleted = await useSettingsStore
       .getState()
@@ -935,7 +954,8 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
     );
     expect(formHtml).not.toContain("provider-advanced-config-toggle");
     expect(formHtml).not.toContain('data-slot="collapsible"');
-    expect(formHtml).toContain('data-testid="provider-path-input"');
+    expect(formHtml).not.toContain('data-testid="provider-path-input"');
+    expect(formHtml).toContain('data-testid="provider-custom-path-button"');
     expect(formHtml).toContain('data-testid="provider-home-path-input"');
     expect(formHtml).not.toContain("(ANTHROPIC_API_KEY)");
     expect(formHtml).not.toContain("(CLAUDE_CONFIG_DIR)");
@@ -959,15 +979,13 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
       hint: "Complete Google sign-in in your browser",
       error: null,
       isLoggingOut: false,
-      isRefreshingModels: false,
       refreshedModelCount: 4,
       startLogin: () => {},
       cancelLogin: () => {},
       logout: () => {},
-      refreshModels: () => {},
     };
 
-    // 1. OAuth Personal with active browser login + fallback URL in login row + 4 auth methods flat in config
+    // 1. OAuth Personal with active browser login + fallback URL in login row + 4 auth methods dropdown
     const oauthLoginHtml = renderToStaticMarkup(
       createElement(
         I18nextProvider,
@@ -983,38 +1001,28 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
             }),
           },
           createElement(AntigravityLoginStatus, {
-            authMethod: "oauth-personal",
-            authenticated: false,
             controller: inProgressController,
           }),
         ),
       ),
     );
-    const oauthFormHtml = renderToStaticMarkup(
+    const oauthFieldsHtml = renderToStaticMarkup(
       createElement(
         I18nextProvider,
         { i18n },
-        createElement(ProviderConfigForm, {
-          active: activeAgy,
+        createElement(AntigravityAuthFields, {
           draft: { ...agyDraft, authMethod: "oauth-personal" },
-          isDirty: false,
-          hostActionsAvailable: true,
-          saving: false,
+          disabled: false,
           onDraftChange: () => {},
-          onBrowseExecutable: async () => null,
-          onBrowseDirectory: async () => null,
-          onSave: async () => {},
-          onResetDraft: () => {},
         }),
       ),
     );
-    expect(oauthFormHtml).toContain("agy-auth-method-oauth-personal");
-    expect(oauthFormHtml).toContain("agy-auth-method-oauth-business");
-    expect(oauthFormHtml).toContain("agy-auth-method-gemini-api-key");
-    expect(oauthFormHtml).toContain("agy-auth-method-agent-platform");
+    expect(oauthFieldsHtml).toContain('data-testid="agy-auth-fields"');
+    expect(oauthFieldsHtml).toContain('data-auth-method="oauth-personal"');
+    expect(oauthFieldsHtml).toContain('data-testid="agy-auth-method-select"');
     expect(oauthLoginHtml).toContain("agy-cancel-login-button");
     expect(oauthLoginHtml).toContain("agy-auth-url-box");
-    expect(oauthLoginHtml).toContain("agy-refresh-models-button");
+    expect(oauthLoginHtml).not.toContain("agy-refresh-models-button");
     expect(oauthLoginHtml).toContain("agy-refreshed-models-count");
 
     // 2. Enterprise Agent Platform renders GCP Project/Location + masked API key (never plaintext)
@@ -1025,12 +1033,10 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
       hint: null,
       error: null,
       isLoggingOut: false,
-      isRefreshingModels: false,
       refreshedModelCount: null,
       startLogin: () => {},
       cancelLogin: () => {},
       logout: () => {},
-      refreshModels: () => {},
     };
     const enterpriseLoginHtml = renderToStaticMarkup(
       createElement(
@@ -1046,12 +1052,11 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
         }),
       ),
     );
-    const enterpriseFormHtml = renderToStaticMarkup(
+    const enterpriseFieldsHtml = renderToStaticMarkup(
       createElement(
         I18nextProvider,
         { i18n },
-        createElement(ProviderConfigForm, {
-          active: activeAgy,
+        createElement(AntigravityAuthFields, {
           draft: {
             ...agyDraft,
             authMethod: "agent-platform",
@@ -1059,20 +1064,14 @@ describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Met
             gcpProject: "my-corp-gcp",
             gcpLocation: "us-central1",
           },
-          isDirty: false,
-          hostActionsAvailable: true,
-          saving: false,
+          disabled: false,
           onDraftChange: () => {},
-          onBrowseExecutable: async () => null,
-          onBrowseDirectory: async () => null,
-          onSave: async () => {},
-          onResetDraft: () => {},
         }),
       ),
     );
-    expect(enterpriseFormHtml).toContain("agy-gcp-project-input");
-    expect(enterpriseFormHtml).toContain("agy-gcp-location-input");
-    expect(enterpriseFormHtml).toContain("agy-apikey-masked-badge");
+    expect(enterpriseFieldsHtml).toContain("agy-gcp-project-input");
+    expect(enterpriseFieldsHtml).toContain("agy-gcp-location-input");
+    expect(enterpriseFieldsHtml).toContain("agy-apikey-masked-badge");
     expect(enterpriseLoginHtml).not.toContain("agy-login-button");
 
     // 3. Scoped ShellTransport auth event subscription + command handlers round-trip cleanly
@@ -1225,7 +1224,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     expect(cleared?.environment[0]?.secretRef).toBeNull();
   });
 
-  test("renders capability-driven external MCP unsupported notice for unprobed/disabled/probed Pi and negotiated-false ACP", () => {
+  test("keeps Status & connection free of capability matrices and MCP protocol flags", () => {
     const builtins = createDefaultBuiltinInstances();
     if (!builtins.pi || !builtins.claude) {
       throw new Error("expected builtin pi and claude instances");
@@ -1254,87 +1253,24 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
         ),
       );
 
-    // 1. Probed Pi
-    const piDetailHtml = renderDetail(makeInstanceState(builtins.pi));
-    expect(piDetailHtml).toContain(
-      'data-testid="external-mcp-unsupported-notice"',
-    );
-    expect(piDetailHtml).not.toContain("Pi 1.0");
-    expect(piDetailHtml).not.toContain("provider-capability-matrix");
-    expect(piDetailHtml).not.toContain("capability-row-");
-
-    // 2. Unprobed / CLI-missing Pi (static baseline fallback)
-    const unprobedPi = buildProviderInstanceState({
-      instance: builtins.pi,
-      query: undefined,
-      providerBaselines: {},
-      defaultProviderInstanceId: "claude",
-    });
-    expect(renderDetail(unprobedPi)).toContain(
-      'data-testid="external-mcp-unsupported-notice"',
-    );
-
-    // 3. Disabled Pi (static baseline fallback)
-    const disabledPi = buildProviderInstanceState({
-      instance: { ...builtins.pi, enabled: false },
-      query: undefined,
-      providerBaselines: {},
-      defaultProviderInstanceId: "claude",
-    });
-    expect(renderDetail(disabledPi)).toContain(
-      'data-testid="external-mcp-unsupported-notice"',
-    );
-
-    // 4. Generic ACP dynamically negotiated `externalMcp: false`
-    const acpNoMcp = buildProviderInstanceState({
-      instance: {
-        id: "acp-no-mcp",
-        providerKind: "acp",
-        displayName: "No-MCP ACP",
-        accentColor: "slate",
-        enabled: true,
-        builtinDefault: false,
-        environment: [],
-        config: {
-          providerKind: "acp",
-          source: "local",
-          agentId: null,
-          commandPath: "/usr/bin/custom-acp",
-          commandArgs: [],
-          authMethodId: null,
-          distribution: null,
-          customModels: [],
-        },
-        lastPermissionMode: null,
-        lastModelId: null,
-        lastReasoningEffort: null,
-      },
-      query: {
-        data: {
-          status: "available",
-          version: "1.0.0",
-          executablePath: "/usr/bin/custom-acp",
-          auth: { status: "unknown", detail: null },
-          capabilities: {
-            ...DEFAULT_PROVIDER_CAPABILITIES.acp,
-            externalMcp: false,
-          },
-        },
-      },
-      providerBaselines: {},
-      defaultProviderInstanceId: "claude",
-    });
-    expect(renderDetail(acpNoMcp)).toContain(
-      'data-testid="external-mcp-unsupported-notice"',
-    );
-
-    // 5. Claude (`externalMcp: true`) hides the notice
-    const claudeDetailHtml = renderDetail(makeInstanceState(builtins.claude));
-    expect(claudeDetailHtml).not.toContain(
-      'data-testid="external-mcp-unsupported-notice"',
-    );
-    expect(claudeDetailHtml).not.toContain("provider-capability-matrix");
-    expect(claudeDetailHtml).not.toContain('data-slot="collapsible"');
+    for (const entry of [
+      makeInstanceState(builtins.pi),
+      buildProviderInstanceState({
+        instance: builtins.pi,
+        query: undefined,
+        providerBaselines: {},
+        defaultProviderInstanceId: "claude",
+      }),
+      makeInstanceState(builtins.claude),
+    ]) {
+      const detailHtml = renderDetail(entry);
+      expect(detailHtml).not.toContain(
+        'data-testid="external-mcp-unsupported-notice"',
+      );
+      expect(detailHtml).not.toContain("provider-capability-matrix");
+      expect(detailHtml).not.toContain("capability-row-");
+      expect(detailHtml).not.toContain('data-slot="collapsible"');
+    }
   });
 
   test("persists unsaved Antigravity auth draft before Sign In / Refresh Models and aborts on save failure", async () => {
@@ -1485,6 +1421,8 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
 
     const authMethods: AcpAuthMethodInfo[] = [
@@ -1591,5 +1529,350 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     expect(html).toContain(
       'data-testid="acp-auth-method-api-key" data-auth-kind="env_var"',
     );
+  });
+
+  test("ProviderQuotaAndFailureRows stays hidden when healthy and surfaces quota windows and failures on demand", async () => {
+    await i18n.changeLanguage("en-US");
+    const renderRows = (
+      runtimeItem: Parameters<
+        typeof ProviderQuotaAndFailureRows
+      >[0]["runtimeItem"],
+    ) =>
+      renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(ProviderQuotaAndFailureRows, {
+            runtimeItem,
+            nowMs: 1_765_000_000_000,
+          }),
+        ),
+      );
+
+    expect(renderRows(null)).toBe("");
+    expect(
+      renderRows({
+        instanceId: "claude",
+        displayName: "Claude Code",
+        provider: "claude",
+        enabled: true,
+        available: true,
+        unavailableKind: null,
+        statusMessage: null,
+        latestModelId: "claude-sonnet-4-6",
+        lastProbeAtMs: 1_765_000_000_000,
+        lastFailure: null,
+        quotaWindows: [],
+      }),
+    ).toBe("");
+
+    const activeHtml = renderRows({
+      instanceId: "claude",
+      displayName: "Claude Code",
+      provider: "claude",
+      enabled: true,
+      available: true,
+      unavailableKind: null,
+      statusMessage: null,
+      latestModelId: "claude-sonnet-4-6",
+      lastProbeAtMs: 1_765_000_000_000,
+      quotaWindows: [
+        {
+          windowId: "five_hour",
+          label: "5h",
+          usedPercent: 82,
+          resetAtMs: 1_765_000_000_000 + 3_600_000,
+        },
+      ],
+      lastFailure: {
+        category: "rate_limit",
+        code: "rate_limit_exceeded",
+        summary: "Rate limit exceeded on Claude API",
+        errorId: "PM-RL-4029",
+        retryable: true,
+        occurredAtMs: 1_765_000_000_000,
+        resetAtMs: 1_765_000_180_000,
+        retryAfterMs: null,
+        threadId: null,
+      },
+    });
+    expect(activeHtml).toContain('data-testid="provider-quota-windows"');
+    expect(activeHtml).toContain("82% used");
+    expect(activeHtml).toContain(
+      'data-testid="provider-runtime-failure-alert"',
+    );
+    expect(activeHtml).toContain("Rate limit exceeded on Claude API");
+    expect(activeHtml).toContain("PM-RL-4029");
+    expect(activeHtml).toContain("Resets in ~3m");
+
+    const authHtml = renderRows({
+      instanceId: "codex",
+      displayName: "Codex",
+      provider: "codex",
+      enabled: true,
+      available: false,
+      unavailableKind: "other",
+      statusMessage: "Token expired",
+      latestModelId: null,
+      lastProbeAtMs: 1_765_000_000_000,
+      quotaWindows: [],
+      lastFailure: {
+        category: "auth",
+        code: "unauthorized",
+        summary: "Invalid API key",
+        errorId: "PM-AUTH-1001",
+        retryable: false,
+        occurredAtMs: 1_765_000_000_000,
+        resetAtMs: null,
+        retryAfterMs: null,
+        threadId: null,
+      },
+    });
+    expect(authHtml).not.toContain('data-testid="provider-quota-windows"');
+    expect(authHtml).toContain('data-testid="provider-runtime-failure-alert"');
+    expect(authHtml).toContain("Invalid API key");
+    expect(authHtml).toContain("PM-AUTH-1001");
+  });
+
+  test("ProviderStatusConnectionCard renders unified header Re-check, calm optional update pill, API key diagnostics, and Antigravity auth ordering", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const claudeInstance = createDefaultBuiltinInstances().claude;
+    const agyInstance = createDefaultBuiltinInstances().antigravity;
+    if (!claudeInstance || !agyInstance) {
+      throw new Error("expected default claude and antigravity instances");
+    }
+    const idleAgyController = {
+      phase: "idle" as const,
+      isLoginInProgress: false,
+      authUrl: null,
+      hint: null,
+      error: null,
+      isLoggingOut: false,
+      refreshedModelCount: null,
+      startLogin: () => {},
+      cancelLogin: () => {},
+      logout: () => {},
+    };
+    const renderCard = (
+      props: Parameters<typeof ProviderStatusConnectionCard>[0],
+    ) =>
+      renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(ProviderStatusConnectionCard, props),
+        ),
+      );
+
+    // 1. Healthy Claude with optional update: single Re-check in header, concise left status, right update pill.
+    const upgradeHtml = renderCard({
+      active: makeInstanceState(claudeInstance),
+      hostActionsAvailable: true,
+      cliGuidance: {
+        guidance: {
+          targetId: "claude",
+          displayName: "Claude Code",
+          action: "upgrade",
+          channelKind: "cli_self_update",
+          templateKind: "claude_upgrade",
+          command: "claude update",
+          docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
+        },
+        latestVersion: "2.1.358",
+      },
+      connection: {
+        supportsApiKeySwitch: true,
+        mode: "account",
+        persistedMode: "account",
+        onModeChange: () => {},
+      },
+      form: {
+        draft: createInstanceFormDraft(claudeInstance),
+        isDirty: false,
+        saving: false,
+        onDraftChange: () => {},
+      },
+      runtimeStatus: null,
+      agyController: idleAgyController,
+      onRecheck: async () => {},
+      onUpdate: async () => null,
+      onOpenDocs: async () => {},
+    });
+    expect(upgradeHtml).toContain(
+      'data-testid="provider-status-connection-card"',
+    );
+    expect(
+      upgradeHtml.match(/data-testid="provider-recheck-button"/g),
+    ).toHaveLength(1);
+    expect(upgradeHtml).toContain("已就绪 · v2.1.0");
+    expect(upgradeHtml).not.toContain("已就绪 · v2.1.0 · 新版本");
+    expect(upgradeHtml).toContain("新版本 v2.1.358");
+    expect(upgradeHtml).toContain("claude update");
+    expect(upgradeHtml).not.toContain("provider-cli-guidance-run-terminal");
+    expect(upgradeHtml).not.toContain("在终端运行以下命令升级");
+
+    // 2. Persisted Claude API key mode surfaces inline unauthenticated diagnostics alongside credential rows.
+    const apiKeyDraft = {
+      ...createInstanceFormDraft(claudeInstance),
+      environment: [
+        {
+          rowId: "key-1",
+          name: "ANTHROPIC_API_KEY",
+          sensitive: true,
+          value: "",
+          hasStoredSecret: true,
+          secretMode: "keep" as const,
+        },
+      ],
+    };
+    const apiKeyFailedState = makeInstanceState(claudeInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "available",
+          version: "2.1.0",
+          executablePath: "/usr/local/bin/claude",
+          auth: {
+            status: "unauthenticated",
+            detail: "Remote OpenCode server rejected the password",
+          },
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+    const apiKeyHtml = renderCard({
+      active: apiKeyFailedState,
+      hostActionsAvailable: true,
+      cliGuidance: { guidance: null, latestVersion: null },
+      connection: {
+        supportsApiKeySwitch: true,
+        mode: "api-key",
+        persistedMode: "api-key",
+        onModeChange: () => {},
+      },
+      form: {
+        draft: apiKeyDraft,
+        isDirty: false,
+        saving: false,
+        onDraftChange: () => {},
+      },
+      runtimeStatus: null,
+      agyController: idleAgyController,
+      onRecheck: async () => {},
+      onUpdate: async () => null,
+      onOpenDocs: async () => {},
+    });
+    expect(apiKeyHtml).toContain(
+      'data-testid="provider-connection-mode-control"',
+    );
+    expect(apiKeyHtml).toContain(
+      'data-testid="provider-api-credentials-panel"',
+    );
+    expect(apiKeyHtml).toContain('data-testid="provider-preset-select"');
+    expect(apiKeyHtml).toContain(
+      'data-testid="provider-firstclass-apikey-masked"',
+    );
+    expect(apiKeyHtml).toContain(
+      'data-testid="provider-firstclass-baseurl-input"',
+    );
+    expect(apiKeyHtml).toContain('data-testid="provider-auth-state"');
+
+    // 3. Antigravity switching from persisted gemini-api-key to unsaved oauth-personal renders Sign in (not Sign out).
+    const agyApiKeyPersisted = {
+      ...agyInstance,
+      config: {
+        ...agyInstance.config,
+        providerKind: "antigravity" as const,
+        authMethod: "gemini-api-key" as const,
+        apiKeySecretRef: null,
+        gcpProject: null,
+        gcpLocation: null,
+        binaryPath: null,
+        customModels: [],
+      },
+    };
+    const agySwitchedToOauthHtml = renderCard({
+      active: makeInstanceState(agyApiKeyPersisted),
+      hostActionsAvailable: true,
+      cliGuidance: { guidance: null, latestVersion: null },
+      connection: {
+        supportsApiKeySwitch: false,
+        mode: "account",
+        persistedMode: "account",
+        onModeChange: () => {},
+      },
+      form: {
+        draft: {
+          ...createInstanceFormDraft(agyApiKeyPersisted),
+          authMethod: "oauth-personal",
+        },
+        isDirty: true,
+        saving: false,
+        onDraftChange: () => {},
+      },
+      runtimeStatus: null,
+      agyController: idleAgyController,
+      onRecheck: async () => {},
+      onUpdate: async () => null,
+      onOpenDocs: async () => {},
+    });
+    expect(
+      agySwitchedToOauthHtml.indexOf('data-testid="agy-auth-fields"'),
+    ).toBeLessThan(
+      agySwitchedToOauthHtml.indexOf('data-testid="provider-auth-section"'),
+    );
+    expect(agySwitchedToOauthHtml).toContain('data-testid="agy-login-button"');
+    expect(agySwitchedToOauthHtml).not.toContain(
+      'data-testid="agy-logout-button"',
+    );
+    expect(agySwitchedToOauthHtml).not.toContain("agy-refresh-models-button");
+
+    // 4. Persisted Antigravity gemini-api-key surfaces localized auth failure detail inline.
+    const agyApiKeyFailed = makeInstanceState(agyApiKeyPersisted, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "available",
+          version: "1.0.0",
+          executablePath: "/usr/bin/agy",
+          auth: {
+            status: "unauthenticated",
+            detail: "Configure a Gemini API key",
+          },
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+    const agyApiKeyHtml = renderCard({
+      active: agyApiKeyFailed,
+      hostActionsAvailable: true,
+      cliGuidance: { guidance: null, latestVersion: null },
+      connection: {
+        supportsApiKeySwitch: false,
+        mode: "account",
+        persistedMode: "account",
+        onModeChange: () => {},
+      },
+      form: {
+        draft: {
+          ...createInstanceFormDraft(agyApiKeyPersisted),
+          authMethod: "gemini-api-key",
+        },
+        isDirty: false,
+        saving: false,
+        onDraftChange: () => {},
+      },
+      runtimeStatus: null,
+      agyController: idleAgyController,
+      onRecheck: async () => {},
+      onUpdate: async () => null,
+      onOpenDocs: async () => {},
+    });
+    expect(agyApiKeyHtml).toContain('data-testid="agy-apikey-input"');
+    expect(agyApiKeyHtml).toContain('data-testid="provider-auth-state"');
+    expect(agyApiKeyHtml).toContain("请填写 Gemini API 密钥");
+    expect(agyApiKeyHtml).not.toContain('data-testid="provider-auth-section"');
   });
 });

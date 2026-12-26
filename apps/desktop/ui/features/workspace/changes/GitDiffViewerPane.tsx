@@ -18,20 +18,20 @@ import {
   FolderOpen,
   RefreshCw,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { CodeView } from "@/components/code-view";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Spinner } from "@/components/ui/spinner";
 import { formatFileByteSize } from "@/features/workspace/file-preview";
 import {
-  classifyGitDiffView,
   type GitDiffViewStyle,
   splitChangePath,
 } from "@/features/workspace/git";
+import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier";
 import { GitDiffViewerHeader } from "./GitDiffViewerHeader";
 
 export interface GitDiffViewerPaneProps {
@@ -73,6 +73,22 @@ export function GitDiffViewerPane({
   onCloseDiff,
 }: GitDiffViewerPaneProps) {
   const { t } = useTranslation();
+  const paneRef = useRef<HTMLElement | null>(null);
+  const [isNarrowPane, setIsNarrowPane] = useState(false);
+
+  // Degrades persisted split diffs to unified below 600px where the Split toggle is hidden.
+  useEffect(() => {
+    const node = paneRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const width = node.getBoundingClientRect().width;
+      setIsNarrowPane(width > 0 && width < 600);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const classified = useMemo(
     () => (diff ? classifyGitDiffView(diff) : null),
@@ -104,9 +120,10 @@ export function GitDiffViewerPane({
 
   return (
     <section
+      ref={paneRef}
       data-testid="git-diff-viewer-pane"
       aria-label={t("git.diffViewerAriaLabel", { path: displayPath })}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      className="@container/diff-viewer flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <GitDiffViewerHeader
         entry={entry}
@@ -135,14 +152,16 @@ export function GitDiffViewerPane({
             data-testid="git-diff-loading"
             className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
           >
-            <Spinner className="size-4" />
+            <AppSpinner className="size-4" />
             <span>{t("git.loadingDiff")}</span>
           </div>
         ) : error ? (
           <EmptyState
             compact
             data-testid="git-diff-error"
-            icon={<AlertCircle className="size-4 text-destructive" />}
+            icon={
+              <AlertCircle className="size-4 text-destructive-surface-foreground" />
+            }
             title={t("git.diffErrorTitle")}
             description={error}
             action={
@@ -184,7 +203,7 @@ export function GitDiffViewerPane({
                   className="size-5"
                 />
               }
-              title={<span className="break-all">{fileName}</span>}
+              title={<span className="truncate">{fileName}</span>}
               description={t("git.binaryDiffDescription")}
               action={
                 canOpenWorkspaceFile ? (
@@ -276,7 +295,7 @@ export function GitDiffViewerPane({
             type="diff"
             fileDiffs={classified.fileDiffs}
             patch={classified.rawPatch}
-            diffStyle={diffStyle}
+            diffStyle={isNarrowPane ? "unified" : diffStyle}
             wrapLines={wrapLines}
             showFileHeader={false}
           />

@@ -216,6 +216,7 @@ describe("TimelineViewportController", () => {
       totalSize: 2000,
       rowCount: 2,
       tailSignature: "t-1:assistant:10:completed",
+      isStreaming: false,
     });
     expect(controller.getPinnedToBottom()).toBe(true);
     expect(fake.scrollTop).toBe(1500);
@@ -287,6 +288,7 @@ describe("TimelineViewportController", () => {
       totalSize: 500,
       rowCount: 2,
       tailSignature: "t-1:assistant:20:running",
+      isStreaming: true,
     });
     expect(fake.scrollTop).toBe(500);
 
@@ -304,6 +306,7 @@ describe("TimelineViewportController", () => {
       totalSize: 500,
       rowCount: 2,
       tailSignature: "t-1:assistant:180:running",
+      isStreaming: true,
     });
     expect(fake.scrollTop).toBe(1300);
 
@@ -325,6 +328,7 @@ describe("TimelineViewportController", () => {
       totalSize: 500,
       rowCount: 2,
       tailSignature: "t-1:assistant:500:running",
+      isStreaming: true,
     });
     expect(fake.scrollTop).toBe(300);
     expect(heightCache.get("t-1:assistant")).toBe(900);
@@ -361,6 +365,7 @@ describe("TimelineViewportController", () => {
       totalSize: 1500,
       rowCount: 4,
       tailSignature: "t-4:assistant:50:completed",
+      isStreaming: false,
     });
     fake.flushAnimationFrames();
 
@@ -382,6 +387,7 @@ describe("TimelineViewportController", () => {
       totalSize: 2400,
       rowCount: 6,
       tailSignature: "t-4:assistant:50:completed",
+      isStreaming: false,
     });
     expect(fake.scrollTop).toBe(980);
 
@@ -429,6 +435,7 @@ describe("TimelineViewportController", () => {
       totalSize: 3000,
       rowCount: 2,
       tailSignature: "a-1:assistant:10:completed",
+      isStreaming: false,
     });
     fake.flushAnimationFrames();
     fake.setMetrics({ scrollTop: 640 });
@@ -450,6 +457,7 @@ describe("TimelineViewportController", () => {
       totalSize: 1200,
       rowCount: 2,
       tailSignature: "b-1:assistant:10:completed",
+      isStreaming: false,
     });
     expect(controller.getPinnedToBottom()).toBe(false);
     expect(fake.scrollTop).toBe(700);
@@ -467,6 +475,7 @@ describe("TimelineViewportController", () => {
       totalSize: 2600,
       rowCount: 2,
       tailSignature: "b-1:assistant:10:completed",
+      isStreaming: false,
     });
     expect(fake.scrollTop).toBe(1800);
 
@@ -478,6 +487,7 @@ describe("TimelineViewportController", () => {
       totalSize: 3000,
       rowCount: 2,
       tailSignature: "a-1:assistant:10:completed",
+      isStreaming: false,
     });
     expect(fake.scrollTop).toBe(640);
     expect(controller.getPinnedToBottom()).toBe(false);
@@ -516,6 +526,7 @@ describe("TimelineViewportController", () => {
       totalSize: 1200,
       rowCount: rows.length,
       tailSignature: "t-2:16:running",
+      isStreaming: true,
     });
 
     // Anchor jump to frozen turn row (index 0) routes through frozen virtualizer.
@@ -606,6 +617,7 @@ describe("TimelineViewportController", () => {
       totalSize: 1000,
       rowCount: rows.length,
       tailSignature: "t-2:assistant:15:running",
+      isStreaming: true,
     });
 
     // Jump to a frozen match carrying expandKeys -> expands disclosures and waits 2 frames before target centering.
@@ -652,6 +664,7 @@ describe("TimelineViewportController", () => {
       totalSize: 3000,
       rowCount: rows.length,
       tailSignature: "t-2:15:running",
+      isStreaming: true,
     });
     expect(fake.scrollTop).toBe(topAfterJump);
 
@@ -734,6 +747,7 @@ describe("TimelineViewportController", () => {
       totalSize: 2000,
       rowCount: 2,
       tailSignature: "t-1:assistant:10:completed",
+      isStreaming: false,
     });
 
     expect(controller.getPinnedToBottom()).toBe(true);
@@ -787,6 +801,7 @@ describe("TimelineViewportController", () => {
       totalSize: 2000,
       rowCount: 1,
       tailSignature: "t-1:user:5",
+      isStreaming: false,
     });
     expect(fake.scrollTop).toBe(400);
 
@@ -845,6 +860,7 @@ describe("TimelineViewportController", () => {
       totalSize: 4500,
       rowCount: 2,
       tailSignature: "t-2:user:10",
+      isStreaming: false,
     });
     tallFake.flushAnimationFrames();
 
@@ -871,5 +887,191 @@ describe("TimelineViewportController", () => {
       hasAnchoredTurn: false,
     });
     expect(autoloadCalls).toBe(1);
+  });
+
+  test("does not yank idle pinned viewport on expand/collapse after user interaction and preserves prepend delta across virtual layout notifications", () => {
+    const fake = createFakeTimelineViewportPort({
+      clientHeight: 500,
+      scrollHeight: 2000,
+      scrollTop: 0,
+    });
+    const memory = new ThreadViewMemory();
+    const heightCache = new TimelineRowHeightCache();
+    const controller = new TimelineViewportController({
+      port: fake.port,
+      memory,
+      heightCache,
+      initialThreadId: "thread-idle",
+    });
+
+    // Initial mount settles pinned bottom while needsInitialBottomSettle is active.
+    controller.syncLayout({
+      threadId: "thread-idle",
+      frozenRowKeys: ["t-1", "t-2"],
+      totalSize: 2000,
+      rowCount: 2,
+      tailSignature: "t-2:10:completed",
+      isStreaming: false,
+    });
+    expect(fake.scrollTop).toBe(1500);
+    fake.setMetrics({ scrollHeight: 2200 });
+    controller.handleVirtualLayoutChange(2200, 2);
+    expect(fake.scrollTop).toBe(1700);
+
+    // Once user clicks inside timeline (e.g. expanding a thinking block), idle height changes must NOT yank scroll.
+    controller.markUserInteraction();
+    fake.flushAnimationFrames();
+    fake.setMetrics({ scrollHeight: 2600 });
+    controller.handleVirtualLayoutChange(2600, 2);
+    controller.syncLayout({
+      threadId: "thread-idle",
+      frozenRowKeys: ["t-1", "t-2"],
+      totalSize: 2600,
+      rowCount: 2,
+      tailSignature: "t-2:10:completed",
+      isStreaming: false,
+    });
+    expect(fake.scrollTop).toBe(1700);
+
+    // Unpin, expand an item (same frozenCount refreshes prevTotalSize), then prepend and verify exact deltaHeight.
+    fake.setMetrics({ scrollTop: 300 });
+    controller.handleScroll({
+      hasMoreHistory: true,
+      loadingOlder: false,
+      hasAnchoredTurn: false,
+    });
+    fake.setMetrics({ scrollHeight: 2800 });
+    controller.handleVirtualLayoutChange(2800, 2);
+    expect(fake.scrollTop).toBe(300);
+    // Prepend raises frozenCount from 2 -> 3, so handleVirtualLayoutChange leaves prevTotalSize (2800) for syncLayout.
+    fake.setMetrics({ scrollHeight: 3600 });
+    controller.handleVirtualLayoutChange(3600, 3);
+    controller.syncLayout({
+      threadId: "thread-idle",
+      frozenRowKeys: ["t-0", "t-1", "t-2"],
+      totalSize: 3600,
+      rowCount: 3,
+      tailSignature: "t-2:10:completed",
+      isStreaming: false,
+    });
+    expect(fake.scrollTop).toBe(1100);
+  });
+
+  test("settles deferred restore and clears initial bottom settle on keyboard toggles while preserving bottom pin on resize", () => {
+    const fake = createFakeTimelineViewportPort({
+      clientHeight: 500,
+      scrollHeight: 1200,
+      scrollTop: 0,
+    });
+    const memory = new ThreadViewMemory();
+    memory.saveScroll("thread-restore", {
+      pinnedToBottom: false,
+      scrollTop: 1400,
+    });
+    const controller = new TimelineViewportController({
+      port: fake.port,
+      memory,
+      heightCache: new TimelineRowHeightCache(),
+      initialThreadId: "thread-restore",
+    });
+    controller.syncLayout({
+      threadId: "thread-restore",
+      frozenRowKeys: ["r-1", "r-2"],
+      totalSize: 1200,
+      rowCount: 2,
+      tailSignature: "r-2:10:completed",
+      isStreaming: false,
+    });
+    expect(fake.scrollTop).toBe(700);
+
+    // Under directDomUpdates, handleVirtualLayoutChange applies pendingRestoreTop without waiting for React.
+    fake.setMetrics({ scrollHeight: 2200 });
+    controller.handleVirtualLayoutChange(2200, 2);
+    expect(fake.scrollTop).toBe(1400);
+
+    // Keyboard Enter/Space clears needsInitialBottomSettle on an idle pinned thread.
+    const kbFake = createFakeTimelineViewportPort({
+      clientHeight: 500,
+      scrollHeight: 2000,
+      scrollTop: 0,
+    });
+    const kbController = new TimelineViewportController({
+      port: kbFake.port,
+      memory: new ThreadViewMemory(),
+      heightCache: new TimelineRowHeightCache(),
+      initialThreadId: "thread-kb",
+    });
+    kbController.syncLayout({
+      threadId: "thread-kb",
+      frozenRowKeys: ["k-1", "k-2"],
+      totalSize: 2000,
+      rowCount: 2,
+      tailSignature: "k-2:10:completed",
+      isStreaming: false,
+    });
+    kbController.handleViewportResize(800);
+    expect(kbFake.scrollTop).toBe(1500);
+
+    // Resize keeps pinned viewport glued to the bottom edge after remeasure.
+    kbFake.setMetrics({ scrollHeight: 2400 });
+    kbController.handleViewportResize(640);
+    expect(kbFake.scrollTop).toBe(1900);
+    expect(kbController.getPinnedToBottom()).toBe(true);
+
+    kbController.handleKeyDown("Enter", false);
+    kbFake.flushAnimationFrames();
+    kbFake.setMetrics({ scrollHeight: 2800 });
+    kbController.handleVirtualLayoutChange(2800, 2);
+    expect(kbFake.scrollTop).toBe(1900);
+  });
+
+  test("gates shouldAdjustScrollForItemSizeChange and remeasures cleanly on typography changes", () => {
+    const fake = createFakeTimelineViewportPort({
+      clientHeight: 500,
+      scrollHeight: 2000,
+      scrollTop: 500,
+    });
+    const memory = new ThreadViewMemory();
+    const heightCache = new TimelineRowHeightCache();
+    heightCache.set("t-1", 240);
+
+    const controller = new TimelineViewportController({
+      port: fake.port,
+      memory,
+      heightCache,
+      initialThreadId: "thread-adjust",
+    });
+
+    controller.syncLayout({
+      threadId: "thread-adjust",
+      frozenRowKeys: ["t-1", "t-2"],
+      totalSize: 2000,
+      rowCount: 2,
+      tailSignature: "t-2:10:completed",
+      isStreaming: false,
+    });
+    // While pinned to bottom, item-size adjustment must stay disabled.
+    expect(controller.shouldAdjustScrollForItemSizeChange(400, 600)).toBe(
+      false,
+    );
+
+    // Unpinned: adjust only rows completely above scrollOffset.
+    fake.flushAnimationFrames();
+    fake.setMetrics({ scrollTop: 600 });
+    controller.handleScroll({
+      hasMoreHistory: false,
+      loadingOlder: false,
+      hasAnchoredTurn: false,
+    });
+    expect(controller.shouldAdjustScrollForItemSizeChange(400, 600)).toBe(true);
+    expect(controller.shouldAdjustScrollForItemSizeChange(600, 600)).toBe(true);
+    expect(controller.shouldAdjustScrollForItemSizeChange(650, 600)).toBe(
+      false,
+    );
+
+    // Typography change clears height cache and triggers safe remeasure.
+    controller.handleTypographyResize();
+    expect(heightCache.size).toBe(0);
+    expect(fake.remeasureCalls).toBe(1);
   });
 });

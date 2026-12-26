@@ -100,9 +100,24 @@ function trimTrailingSeparators(pathStr: string): string {
   return trimmed.length > 0 ? trimmed : pathStr;
 }
 
+// Strips a trailing `.pamu/worktrees` suffix so picking the derived root resolves to its base folder.
+function stripWorktreesSuffix(pathStr: string): string {
+  return pathStr.replace(/[\\/]\.pamu[\\/]worktrees$/i, "");
+}
+
+// Normalizes a base directory path for equality comparisons against the host default root.
+function normalizeComparableBasePath(raw: string): string {
+  const cleaned = stripWorktreesSuffix(trimTrailingSeparators(raw));
+  if (/^(?:[A-Za-z]:|\\\\)/.test(cleaned)) {
+    return cleaned.replace(/\//g, "\\").toLowerCase();
+  }
+  return cleaned;
+}
+
 // Validates and normalizes an optional managed worktree root directory against Rust boundary rules.
 export function validateWorktreesDirectoryInput(
   raw: string,
+  defaultBaseDirectory?: string | null,
 ): WorktreesDirectoryValidationResult {
   if (raw.includes("\0")) {
     return {
@@ -158,21 +173,56 @@ export function validateWorktreesDirectoryInput(
     };
   }
 
-  return { ok: true, value: trimTrailingSeparators(normalized) };
+  const withoutSuffix = stripWorktreesSuffix(
+    trimTrailingSeparators(normalized),
+  );
+  if (withoutSuffix.length === 0 || /^[A-Za-z]:$/.test(withoutSuffix)) {
+    return {
+      ok: false,
+      reason: "filesystemRoot",
+      errorKey: "settings.general.worktreesDirectory.errorFilesystemRoot",
+    };
+  }
+  if (isFilesystemRootPath(withoutSuffix)) {
+    return {
+      ok: false,
+      reason: "filesystemRoot",
+      errorKey: "settings.general.worktreesDirectory.errorFilesystemRoot",
+    };
+  }
+
+  const normalizedDefault = defaultBaseDirectory
+    ? normalizePathInput(defaultBaseDirectory)
+    : null;
+  if (
+    normalizedDefault &&
+    normalizeComparableBasePath(withoutSuffix) ===
+      normalizeComparableBasePath(normalizedDefault)
+  ) {
+    return { ok: true, value: null };
+  }
+
+  return { ok: true, value: withoutSuffix };
 }
 
 // Creates a framework-agnostic controller coordinating directory validation, native picking, save/rollback, and info refresh.
 export function createWorktreesDirectorySettingController(): WorktreesDirectorySettingController {
+  let defaultBaseDir: string | null = null;
   return createPathSettingController<
     ManagedWorktreeRootsInfo,
     WorktreesDirectoryErrorKey
   >({
     readSaved: () => useSettingsStore.getState().settings.worktreesDirectory,
-    validate: validateWorktreesDirectoryInput,
+    validate: (raw) => validateWorktreesDirectoryInput(raw, defaultBaseDir),
     persist: (value) =>
       useSettingsStore.getState().setWorktreesDirectory(value),
     pickPath: pickWorkspaceDirectory,
-    loadInfo: getWorktreesDirectoryInfo,
+    loadInfo: async () => {
+      const info = await getWorktreesDirectoryInfo();
+      defaultBaseDir = info.defaultBaseDirectory;
+      return info;
+    },
     saveFailedErrorKey: "settings.general.worktreesDirectory.errorSaveFailed",
+    commitOnPick: false,
   });
 }

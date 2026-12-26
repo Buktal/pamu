@@ -1,12 +1,12 @@
 /**
  * Public exports for the desktop auto-updater feature module (store, view-model, TitleBar pill, and modal dialog).
  */
-export { UpdaterErrorBanner } from "./UpdaterErrorBanner";
-export { UpdateStatusButton } from "./UpdateStatusButton";
-export { UpdateStatusDialog } from "./UpdateStatusDialog";
+export { hasUpdaterError, UpdaterErrorBanner } from "./UpdaterErrorBanner";
 export {
   formatPackagingKindLabel,
   formatReleaseDate,
+  getUpdateErrorContextKey,
+  resolveTargetUpdateVersion,
 } from "./updaterFormat";
 export { useUpdaterStore } from "./updaterStore";
 export {

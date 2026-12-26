@@ -119,6 +119,7 @@ function makeSyntheticKeyEvent(
   return {
     ...nativeEvent,
     nativeEvent,
+    target: null,
     preventDefault: () => {},
     stopPropagation: () => {},
   };

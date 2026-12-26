@@ -38,10 +38,10 @@ export function McpFailureDiagnosticBody({
   return (
     <div
       data-testid="mcp-failure-diagnostic-body"
-      className="flex flex-col gap-3 p-3.5 text-xs"
+      className="flex flex-col gap-3 p-3.5 text-sm"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
-        <span className="font-medium text-foreground">
+        <span className="text-base font-medium text-foreground">
           {t("extensions.mcp.diagnosticTitle")}
         </span>
         <span
@@ -56,27 +56,16 @@ export function McpFailureDiagnosticBody({
         {cleanedSummary}
       </p>
 
-      <div className="grid grid-cols-1 gap-2 rounded-lg bg-surface p-2.5">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">
-            {t("extensions.mcp.diagnosticStageLabel")}
-          </span>
-          <span
-            data-testid="mcp-diagnostic-stage"
-            className="font-medium text-foreground"
-          >
-            {t(`extensions.mcp.stageLabel.${diagnostic.failedStage}`)}
-          </span>
-        </div>
-
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">
-            {t("extensions.mcp.diagnosticErrorIdLabel")}
-          </span>
-          <span className="font-mono text-foreground">
-            {diagnostic.errorId}
-          </span>
-        </div>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-muted-foreground">
+          {t("extensions.mcp.diagnosticStageLabel")}
+        </span>
+        <span
+          data-testid="mcp-diagnostic-stage"
+          className="font-medium text-foreground"
+        >
+          {t(`extensions.mcp.stageLabel.${diagnostic.failedStage}`)}
+        </span>
       </div>
 
       <div className="flex flex-col gap-1">
@@ -136,7 +125,7 @@ export function McpFailureDiagnosticBody({
           </div>
           <pre
             data-testid="mcp-diagnostic-stderr"
-            className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-surface p-2.5 font-mono text-xs text-foreground"
+            className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-border-subtle bg-surface p-2.5 font-mono text-xs text-foreground"
           >
             {diagnostic.stderrTail}
           </pre>
@@ -174,7 +163,7 @@ export function McpFailureDiagnosticPopover({
   return (
     <div
       data-testid="mcp-inline-failure-row"
-      className="flex items-center gap-1.5 text-xs text-destructive"
+      className="flex items-center gap-1.5 text-sm text-destructive-surface-foreground"
     >
       <span className="truncate">
         {stripWindowsVerbatimPrefix(diagnostic.summary)}
@@ -189,13 +178,17 @@ export function McpFailureDiagnosticPopover({
                 name: serverName,
               })}
               onClick={(event) => event.stopPropagation()}
-              className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive transition-colors hover:bg-destructive-surface"
+              className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-destructive-surface-foreground transition-colors hover:bg-destructive-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           }
         >
           <Info className="size-3.5" />
         </PopoverTrigger>
-        <AppPopoverContent align="start" side="bottom" className="w-96 p-0">
+        <AppPopoverContent
+          align="start"
+          side="bottom"
+          className="w-96 max-w-[calc(100vw-2rem)] p-0"
+        >
           <McpFailureDiagnosticBody
             diagnostic={diagnostic}
             copied={copied}

@@ -1,218 +1,73 @@
 /**
- * Stateful container for Settings -> Data & Stats -> Usage Stats.
- * Uses `@tanstack/react-query` for dashboard & runtime-status queries, manages origin filtering,
- * date range, dual tabs (`app-usage | runtime-status`), pricing sync, external CLI scanning,
- * instance re-probing, and `ConfirmDialog`-protected local usage reset.
+ * Stateful container for Settings -> Data & usage -> Usage.
+ * Owns strictly usage analytics: bare heading, optional multi-workspace filter,
+ * lifetime + ranged dashboard queries, and unified Refresh (local queries + remote pricing).
  */
-import type {
-  PricingSyncStatus,
-  RuntimeStatusSnapshot,
-  UsageDateRange,
-  Workspace,
-} from "@pamu/contracts";
+import type { UsageDateRange, Workspace } from "@pamu/contracts";
 import {
   keepPreviousData,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { cn } from "cn";
-import { Check, ChevronDown, Folder, Globe, RefreshCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Folder, Globe } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { probeProviderInstance } from "@/agent/client";
-import {
-  getRuntimeStatus,
-  getUsageDashboard,
-  resetUsageStats,
-  subscribeRuntimeQuotaUpdated,
-  syncModelPricing,
-} from "@/agent/usage";
+import { getUsageDashboard, syncModelPricing } from "@/agent/usage";
 import { Button } from "@/components/Button";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import {
-  AppDropdownMenuContent,
-  AppDropdownMenuItem,
-} from "@/components/Overlays";
-import { SegmentedControl } from "@/components/SegmentedControl";
-import { SettingsCard } from "@/components/SettingsLayout";
+import { AppSelect } from "@/components/FormField";
+import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
-import {
-  DropdownMenu,
-  DropdownMenuGroup,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { extractErrorMessage } from "@/i18n";
-import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import {
-  providerProbeQueryKey,
   resolveExistingWorkspaceId,
-  type UsageSettingsTab,
   usageQueryKey,
-  useNavigationStore,
   useWorkspacesQuery,
 } from "@/state";
-import { AppUsageBody } from "./AppUsageBody";
-import { RuntimeStatusBody } from "./RuntimeStatusBody";
+import { UsageDashboardBody } from "./UsageDashboardBody";
 
-// Shows the loading placeholder whenever the currently visible usage tab still lacks data.
-export function shouldShowUsageTabLoading(params: {
-  activeTab: UsageSettingsTab;
-  loading: boolean;
-  hasDashboard: boolean;
-  hasRuntimeStatus: boolean;
-}): boolean {
-  if (!params.loading) return false;
-  return params.activeTab === "app-usage"
-    ? !params.hasDashboard
-    : !params.hasRuntimeStatus;
-}
+const ALL_WORKSPACES_VALUE = "__all__";
 
-const USAGE_TABS: readonly {
-  value: UsageSettingsTab;
-  labelKey: "usage.tabAppUsage" | "usage.tabRuntimeStatus";
-}[] = [
-  { value: "app-usage", labelKey: "usage.tabAppUsage" },
-  { value: "runtime-status", labelKey: "usage.tabRuntimeStatus" },
-];
-
-// Renders the inline title, pill tabs, workspace filter, pricing sync button, and sync status pill.
+// Renders the bare page heading and optional workspace filter (shown only with > 1 workspace).
 function UsageStatsHeader({
-  activeTab,
-  onTabChange,
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
-  syncingPricing,
-  pricingStatus,
-  onSyncPricing,
 }: {
-  activeTab: UsageSettingsTab;
-  onTabChange: (tab: UsageSettingsTab) => void;
   workspaces: readonly Workspace[];
   selectedWorkspaceId: string | null;
   onSelectWorkspace: (workspaceId: string | null) => void;
-  syncingPricing: boolean;
-  pricingStatus?: PricingSyncStatus;
-  onSyncPricing: () => void;
 }) {
   const { t } = useTranslation();
-  const selectedWorkspace =
-    workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null;
 
   return (
-    <div className="flex flex-col gap-2">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground lg:text-3xl">
-            {t("usage.pageTitle")}
-          </h1>
-          <SegmentedControl<UsageSettingsTab>
-            value={activeTab}
-            onValueChange={onTabChange}
-            ariaLabel={t("usage.pageTitle")}
-            testId="usage-tabs-control"
-            options={USAGE_TABS.map((tab) => ({
-              value: tab.value,
-              label: t(tab.labelKey),
-            }))}
+    <SettingsPageHeader
+      title={t("usage.pageTitle")}
+      actions={
+        workspaces.length > 1 ? (
+          <AppSelect
+            value={selectedWorkspaceId ?? ALL_WORKSPACES_VALUE}
+            onValueChange={(next) =>
+              onSelectWorkspace(next === ALL_WORKSPACES_VALUE ? null : next)
+            }
+            ariaLabel={t("usage.workspaceFilterLabel")}
+            testId="usage-workspace-filter"
+            triggerClassName="w-52"
+            options={[
+              {
+                value: ALL_WORKSPACES_VALUE,
+                label: t("usage.workspaceAll"),
+                icon: <Globe />,
+              },
+              ...workspaces.map((ws) => ({
+                value: ws.id,
+                label: ws.name,
+                icon: <Folder />,
+              })),
+            ]}
           />
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {activeTab === "app-usage" && workspaces.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="lg"
-                    data-testid="usage-workspace-filter"
-                    aria-label={t("usage.workspaceFilterLabel")}
-                    className="font-normal"
-                  />
-                }
-              >
-                {selectedWorkspace ? (
-                  <Folder data-icon="inline-start" />
-                ) : (
-                  <Globe data-icon="inline-start" />
-                )}
-                <span className="max-w-44 truncate">
-                  {selectedWorkspace
-                    ? selectedWorkspace.name
-                    : t("usage.workspaceAll")}
-                </span>
-                <ChevronDown data-icon="inline-end" />
-              </DropdownMenuTrigger>
-              <AppDropdownMenuContent align="end" className="min-w-48">
-                <DropdownMenuGroup>
-                  <AppDropdownMenuItem
-                    onClick={() => onSelectWorkspace(null)}
-                    className="justify-between gap-2"
-                  >
-                    <span className="flex items-center gap-2 truncate">
-                      <Globe className="size-3.5 text-muted-foreground" />
-                      {t("usage.workspaceAll")}
-                    </span>
-                    {selectedWorkspaceId === null && (
-                      <Check className="size-3.5 text-foreground" />
-                    )}
-                  </AppDropdownMenuItem>
-                  {workspaces.map((ws) => (
-                    <AppDropdownMenuItem
-                      key={ws.id}
-                      onClick={() => onSelectWorkspace(ws.id)}
-                      className="justify-between gap-2"
-                    >
-                      <span className="flex items-center gap-2 truncate">
-                        <Folder className="size-3.5 text-muted-foreground" />
-                        <span className="truncate">{ws.name}</span>
-                      </span>
-                      {selectedWorkspaceId === ws.id && (
-                        <Check className="size-3.5 text-foreground" />
-                      )}
-                    </AppDropdownMenuItem>
-                  ))}
-                </DropdownMenuGroup>
-              </AppDropdownMenuContent>
-            </DropdownMenu>
-          )}
-
-          <Button
-            type="button"
-            variant="outline"
-            size="lg"
-            disabled={syncingPricing}
-            onClick={onSyncPricing}
-          >
-            <RefreshCw
-              data-icon="inline-start"
-              className={cn(syncingPricing && "animate-spin")}
-            />
-            {syncingPricing
-              ? t("usage.syncingPricing")
-              : t("usage.syncPricing")}
-          </Button>
-        </div>
-      </header>
-
-      {pricingStatus && (
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge tone="neutral" className="font-normal">
-            {pricingStatus.modelCount > 0
-              ? t("usage.pricingSyncedModels", {
-                  count: pricingStatus.modelCount.toLocaleString(),
-                })
-              : t("usage.pricingUnsynced")}
-            {pricingStatus.usingCachedFallback
-              ? ` · ${t("usage.pricingCachedFallback")}`
-              : ""}
-          </StatusBadge>
-        </div>
-      )}
-    </div>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -224,34 +79,34 @@ export function resolveUsageErrorMessage(
   return extractErrorMessage(error) ?? fallback;
 }
 
-// Top-level Settings -> Usage Stats section wiring react-query and backend IPC commands to AppUsageBody & RuntimeStatusBody.
+// Top-level Settings -> Usage section wiring react-query and usage IPC commands to UsageDashboardBody.
 export function UsageStatsSection() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const activeTab = useNavigationStore((s) => s.usageSettingsTab);
-  const setUsageSettingsTab = useNavigationStore((s) => s.setUsageSettingsTab);
-  const selectThread = useNavigationStore((s) => s.selectThread);
-  const openProviderSettings = useNavigationStore(
-    (s) => s.openProviderSettings,
-  );
 
   const { workspaces } = useWorkspacesQuery();
-  const [dateRange, setDateRange] = useState<UsageDateRange>("30d");
+  const [dateRange, setDateRange] = useState<UsageDateRange>("7d");
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [syncingPricing, setSyncingPricing] = useState(false);
-  const [probingInstanceIds, setProbingInstanceIds] = useState<
-    ReadonlySet<string>
-  >(() => new Set());
-  const probingRef = useRef<Set<string>>(new Set());
-  const [resetDialogOpen, setResetDialogOpen] = useState(false);
-  const [resetting, setResetting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const effectiveWorkspaceId = resolveExistingWorkspaceId(
     workspaceId,
     workspaces,
   );
 
+  const lifetimeQuery = useQuery({
+    queryKey: usageQueryKey({
+      kind: "dashboard",
+      dateRange: "all",
+      workspaceId: effectiveWorkspaceId,
+    }),
+    queryFn: () =>
+      getUsageDashboard({
+        dateRange: "all",
+        workspaceId: effectiveWorkspaceId,
+      }),
+    placeholderData: keepPreviousData,
+  });
   const dashboardQuery = useQuery({
     queryKey: usageQueryKey({
       kind: "dashboard",
@@ -262,118 +117,44 @@ export function UsageStatsSection() {
       getUsageDashboard({ dateRange, workspaceId: effectiveWorkspaceId }),
     placeholderData: keepPreviousData,
   });
-  const runtimeStatusQuery = useQuery({
-    queryKey: usageQueryKey({ kind: "runtime-status" }),
-    queryFn: () => getRuntimeStatus(),
-  });
-
-  // Applies throttled passive or refreshed quota-window events into the live Runtime Status cache.
-  useEffect(() => {
-    return attachAsyncSubscription(
-      (isActive) =>
-        subscribeRuntimeQuotaUpdated((event) => {
-          if (!isActive()) return;
-          queryClient.setQueryData<RuntimeStatusSnapshot>(
-            usageQueryKey({ kind: "runtime-status" }),
-            (prev) => {
-              if (!prev) return prev;
-              let matched = false;
-              const instances = prev.instances.map((item) => {
-                if (item.instanceId !== event.instanceId) return item;
-                matched = true;
-                return { ...item, quotaWindows: event.quotaWindows };
-              });
-              return matched ? { ...prev, instances } : prev;
-            },
-          );
-        }),
-      {
-        onError: () => {
-          // Subscription registration failure degrades cleanly without crashing Usage Stats.
-        },
-      },
-    );
-  }, [queryClient]);
 
   const invalidateAllUsage = async () => {
     await queryClient.invalidateQueries({ queryKey: usageQueryKey() });
   };
 
-  const handleSyncPricing = async () => {
-    setSyncingPricing(true);
-    setActionError(null);
+  // Syncs remote pricing first, then refreshes local usage aggregates once without letting offline pricing block.
+  const handleRefresh = async () => {
+    setRefreshing(true);
     try {
-      await syncModelPricing();
+      await syncModelPricing().catch(() => undefined);
       await invalidateAllUsage();
-    } catch (error) {
-      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
     } finally {
-      setSyncingPricing(false);
-    }
-  };
-
-  const handleReprobe = async (instanceId: string) => {
-    if (probingRef.current.has(instanceId)) return;
-    probingRef.current.add(instanceId);
-    setProbingInstanceIds(new Set(probingRef.current));
-    setActionError(null);
-    try {
-      await probeProviderInstance(instanceId);
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: usageQueryKey({ kind: "runtime-status" }),
-        }),
-        queryClient.invalidateQueries({
-          queryKey: providerProbeQueryKey(instanceId),
-        }),
-      ]);
-    } catch (error) {
-      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
-    } finally {
-      probingRef.current.delete(instanceId);
-      setProbingInstanceIds(new Set(probingRef.current));
-    }
-  };
-
-  const handleConfirmReset = async () => {
-    setResetting(true);
-    setActionError(null);
-    try {
-      await resetUsageStats();
-      setResetDialogOpen(false);
-      await invalidateAllUsage();
-    } catch (error) {
-      setActionError(resolveUsageErrorMessage(error, t("usage.actionError")));
-    } finally {
-      setResetting(false);
+      setRefreshing(false);
     }
   };
 
   const dashboard = dashboardQuery.data ?? null;
-  const runtimeStatus = runtimeStatusQuery.data ?? null;
-  const activeQuery =
-    activeTab === "app-usage" ? dashboardQuery : runtimeStatusQuery;
-  const queryError = activeQuery.isError
-    ? resolveUsageErrorMessage(activeQuery.error, t("usage.loadError"))
-    : null;
-  const loading = activeQuery.isLoading;
+  const lifetimeSnapshot = lifetimeQuery.data ?? null;
+  const rawError = lifetimeQuery.isError
+    ? lifetimeQuery.error
+    : dashboardQuery.isError
+      ? dashboardQuery.error
+      : null;
+  const queryError =
+    rawError !== null
+      ? resolveUsageErrorMessage(rawError, t("usage.loadError"))
+      : null;
+  const isInitialLoading =
+    (lifetimeQuery.isLoading && lifetimeSnapshot === null) ||
+    (dashboardQuery.isLoading && dashboard === null);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       <UsageStatsHeader
-        activeTab={activeTab}
-        onTabChange={setUsageSettingsTab}
         workspaces={workspaces}
         selectedWorkspaceId={effectiveWorkspaceId}
         onSelectWorkspace={setWorkspaceId}
-        syncingPricing={syncingPricing}
-        pricingStatus={dashboard?.pricingStatus ?? runtimeStatus?.pricingStatus}
-        onSyncPricing={() => void handleSyncPricing()}
       />
-
-      {actionError && (
-        <StatusAlert tone="destructive" role="alert" title={actionError} />
-      )}
 
       {queryError ? (
         <StatusAlert
@@ -391,64 +172,20 @@ export function UsageStatsSection() {
             </Button>
           }
         />
-      ) : shouldShowUsageTabLoading({
-          activeTab,
-          loading,
-          hasDashboard: dashboard !== null,
-          hasRuntimeStatus: runtimeStatus !== null,
-        }) ? (
-        <SettingsCard
-          divided={false}
-          className="items-center justify-center p-8 text-center text-sm text-muted-foreground"
-        >
+      ) : isInitialLoading ? (
+        <section className="flex items-center justify-center rounded-xl bg-surface p-8 text-center text-sm text-muted-foreground">
           {t("usage.loading")}
-        </SettingsCard>
-      ) : activeTab === "app-usage" && dashboard ? (
-        <AppUsageBody
+        </section>
+      ) : dashboard && lifetimeSnapshot ? (
+        <UsageDashboardBody
+          lifetimeSnapshot={lifetimeSnapshot}
           snapshot={dashboard}
           dateRange={dateRange}
           onDateRangeChange={setDateRange}
-          onOpenThread={(threadId) => selectThread(threadId)}
-          onRequestReset={() => setResetDialogOpen(true)}
-        />
-      ) : activeTab === "runtime-status" && runtimeStatus ? (
-        <RuntimeStatusBody
-          snapshot={runtimeStatus}
-          probingInstanceIds={probingInstanceIds}
-          onReprobe={(id) => void handleReprobe(id)}
-          onOpenMarketplace={(id) => openProviderSettings(id)}
+          refreshing={refreshing}
+          onRefresh={() => void handleRefresh()}
         />
       ) : null}
-
-      <ConfirmDialog
-        open={resetDialogOpen}
-        onOpenChange={setResetDialogOpen}
-        tone="destructive"
-        busy={resetting}
-        locked={resetting}
-        title={t("usage.resetDialogTitle")}
-        description={t("usage.resetDialogDescription")}
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={resetting}
-              onClick={() => setResetDialogOpen(false)}
-            >
-              {t("usage.resetCancel")}
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={resetting}
-              onClick={() => void handleConfirmReset()}
-            >
-              {resetting ? t("usage.resetting") : t("usage.resetConfirm")}
-            </Button>
-          </>
-        }
-      />
     </div>
   );
 }

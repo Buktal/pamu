@@ -9,7 +9,7 @@ import { cn } from "cn";
 import { FolderGit2, FolderOpen, GitFork } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable } from "@/components/Button";
+import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -17,12 +17,12 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import {
   DropdownMenu,
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Spinner } from "@/components/ui/spinner";
 import type { ForkAvailability } from "./forkModel";
 
 export interface ForkDestinationMenuProps {
@@ -52,24 +52,14 @@ export function ForkDestinationMenu({
       : t("thread.forkFromTurnAction");
 
   const triggerButtonClass = cn(
-    "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors",
-    disabled
-      ? "cursor-not-allowed opacity-50"
-      : "cursor-pointer hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-    open && "bg-surface text-foreground",
+    "text-muted-foreground hover:text-foreground",
+    open && "bg-selected text-foreground",
   );
 
-  const triggerContent = (
-    <>
-      {isForking ? (
-        <Spinner className="size-3 shrink-0" />
-      ) : (
-        <GitFork className="size-3 shrink-0" />
-      )}
-      <span>
-        {isForking ? t("thread.forkCreating") : t("thread.forkFromTurnAction")}
-      </span>
-    </>
+  const triggerContent = isForking ? (
+    <AppSpinner className="size-3.5 shrink-0" />
+  ) : (
+    <GitFork className="size-3.5 shrink-0" />
   );
 
   // Disabled state or non-Git plain folder uses a direct button wrapped in an explanatory Tooltip.
@@ -79,8 +69,10 @@ export function ForkDestinationMenu({
         <TooltipTrigger
           render={
             <span className="inline-flex">
-              <Pressable
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 data-testid="turn-fork-button"
                 data-turn-id={turnId}
                 disabled={disabled}
@@ -94,7 +86,7 @@ export function ForkDestinationMenu({
                 className={triggerButtonClass}
               >
                 {triggerContent}
-              </Pressable>
+              </Button>
             </span>
           }
         />
@@ -112,8 +104,10 @@ export function ForkDestinationMenu({
           render={
             <DropdownMenuTrigger
               render={
-                <Pressable
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-sm"
                   data-testid="turn-fork-button"
                   data-turn-id={turnId}
                   aria-label={t("thread.forkFromTurnAction")}

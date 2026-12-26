@@ -10,21 +10,31 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
-  FileText,
-  Folder,
+  ExternalLink,
   FolderGit2,
+  FolderTree,
+  GitCompareArrows,
+  Info,
   MessageSquareText,
+  PanelLeft,
+  PanelRight,
+  PlusCircle,
+  RotateCcw,
   Settings,
   Sparkles,
+  SquareTerminal,
+  SunMoon,
   Terminal,
   User,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { ShortcutKbd } from "@/components/FormField";
+import { WorkspaceFileIcon } from "@/components/file-icon/WorkspaceFileIcon";
 import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
 import { formatRelativeTime } from "@/lib/format";
 import type {
   CommandPaletteEntry,
@@ -66,32 +76,47 @@ export function HighlightedSnippet({
   );
 }
 
-// Maps a search match kind to its localized StatusBadge label and icon.
-function MatchKindBadge({ kind }: { kind: ThreadSearchMatchKind }) {
-  const { t } = useTranslation();
-  if (kind === "title") {
-    return (
-      <StatusBadge tone="neutral" className="shrink-0 gap-1 font-normal">
-        <MessageSquareText className="size-3" />
-        <span>{t("threadSearch.kindTitle")}</span>
-      </StatusBadge>
-    );
-  }
+// Maps a search match kind to its quiet leading icon aligned with command and file rows.
+function MatchKindIcon({ kind }: { kind: ThreadSearchMatchKind }) {
   if (kind === "user") {
     return (
-      <StatusBadge tone="neutral" className="shrink-0 gap-1 font-normal">
-        <User className="size-3" />
-        <span>{t("threadSearch.kindUser")}</span>
-      </StatusBadge>
+      <User
+        aria-hidden="true"
+        className="size-4 shrink-0 text-subtle-foreground"
+      />
+    );
+  }
+  if (kind === "assistant") {
+    return (
+      <Sparkles
+        aria-hidden="true"
+        className="size-4 shrink-0 text-subtle-foreground"
+      />
     );
   }
   return (
-    <StatusBadge tone="neutral" className="shrink-0 gap-1 font-normal">
-      <Sparkles className="size-3" />
-      <span>{t("threadSearch.kindAssistant")}</span>
-    </StatusBadge>
+    <MessageSquareText
+      aria-hidden="true"
+      className="size-4 shrink-0 text-subtle-foreground"
+    />
   );
 }
+
+const ACTION_ICON_BY_ID: Readonly<Record<string, typeof Terminal>> = {
+  "action:new-thread": PlusCircle,
+  "action:toggle-sidebar": PanelLeft,
+  "action:toggle-side-pane": PanelRight,
+  "action:toggle-terminal": SquareTerminal,
+  "action:open-settings": Settings,
+  "action:open-external-editor": ExternalLink,
+  "action:open-files-pane": FolderTree,
+  "action:open-changes-pane": GitCompareArrows,
+  "action:cycle-theme": SunMoon,
+  "action:zoom-in": ZoomIn,
+  "action:zoom-out": ZoomOut,
+  "action:zoom-reset": RotateCcw,
+  "action:open-about": Info,
+};
 
 // Renders one selectable command, workspace switch, or settings jump row.
 export function CommandPaletteEntryRow({
@@ -100,6 +125,7 @@ export function CommandPaletteEntryRow({
   linearIndex,
   isSelected,
   query,
+  isMac = false,
   onHover,
 }: {
   entry: CommandPaletteEntry;
@@ -107,6 +133,7 @@ export function CommandPaletteEntryRow({
   linearIndex: number;
   isSelected: boolean;
   query: string;
+  isMac?: boolean;
   onHover: (index: number) => void;
 }) {
   const { t } = useTranslation();
@@ -115,7 +142,7 @@ export function CommandPaletteEntryRow({
       ? FolderGit2
       : entry.kind === "settings"
         ? Settings
-        : Terminal;
+        : (ACTION_ICON_BY_ID[entry.id] ?? Terminal);
   const primaryLabel = entry.kind === "workspace" ? entry.name : entry.label;
 
   return (
@@ -131,13 +158,13 @@ export function CommandPaletteEntryRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={entry.execute}
       className={cn(
-        "flex min-h-8 w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
           ? "bg-menu-hover text-foreground"
           : "text-foreground hover:bg-menu-hover",
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <Icon className="size-4 shrink-0 text-subtle-foreground" />
         <span className="min-w-0 truncate text-base font-normal text-foreground">
           {query ? (
@@ -150,16 +177,21 @@ export function CommandPaletteEntryRow({
       <div className="flex shrink-0 items-center gap-2 text-xs text-subtle-foreground">
         {entry.kind === "workspace" && (
           <>
-            <span className="max-w-40 truncate font-mono">{entry.path}</span>
+            <span className="max-w-48 truncate font-mono">{entry.path}</span>
             {entry.isActive && (
-              <StatusBadge tone="info">
+              <span className="text-xs font-medium text-muted-foreground">
                 {t("threadSearch.activeBadge")}
-              </StatusBadge>
+              </span>
             )}
           </>
         )}
         {entry.kind === "action" && entry.shortcutHint && (
-          <ShortcutKbd className="inline-flex h-5 min-w-6 items-center justify-center rounded-sm border-0 bg-surface px-1.5 font-sans text-xs leading-none text-muted-foreground">
+          <ShortcutKbd
+            className={cn(
+              "h-5 shrink-0 border-0 bg-tag px-1.5 text-xs font-medium text-muted-foreground",
+              isMac ? "font-sans tracking-normal" : "font-mono",
+            )}
+          >
             {entry.shortcutHint}
           </ShortcutKbd>
         )}
@@ -208,15 +240,15 @@ export function ThreadSearchHitRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={() => onSelect(hit)}
       className={cn(
-        "flex min-h-8 w-full flex-col justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
           ? "bg-menu-hover text-foreground"
           : "text-foreground hover:bg-menu-hover",
       )}
     >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          {hasQuery && <MatchKindBadge kind={hit.kind} />}
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <MatchKindIcon kind={hit.kind} />
           <span className="min-w-0 truncate text-base font-normal text-foreground">
             {hasQuery && hit.kind === "title" ? (
               <HighlightedSnippet text={titleText} query={trimmedQuery} />
@@ -226,13 +258,13 @@ export function ThreadSearchHitRow({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2 text-xs text-subtle-foreground">
-          <span className="max-w-28 truncate">{workspaceLabel}</span>
+          <span className="max-w-32 truncate">{workspaceLabel}</span>
           <span className="font-sans tabular-nums">{timestamp}</span>
         </div>
       </div>
 
       {isMessageHit && (
-        <p className="line-clamp-2 pl-0.5 text-sm text-muted-foreground">
+        <p className="line-clamp-2 pl-6.5 text-sm text-muted-foreground">
           <HighlightedSnippet text={hit.snippet} query={trimmedQuery} />
         </p>
       )}
@@ -258,7 +290,6 @@ export function WorkspaceFileHitRow({
   onHover: (index: number) => void;
   onSelect: (entry: WorkspaceFileEntry) => void;
 }) {
-  const Icon = entry.kind === "directory" ? Folder : FileText;
   return (
     <Pressable
       id={`${listboxId}-option-${linearIndex}`}
@@ -271,19 +302,23 @@ export function WorkspaceFileHitRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={() => onSelect(entry)}
       className={cn(
-        "flex min-h-8 w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
           ? "bg-menu-hover text-foreground"
           : "text-foreground hover:bg-menu-hover",
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Icon className="size-4 shrink-0 text-subtle-foreground" />
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <WorkspaceFileIcon
+          name={entry.label}
+          kind={entry.kind}
+          className="size-4 shrink-0"
+        />
         <span className="min-w-0 truncate text-base font-normal text-foreground">
           <HighlightedSnippet text={entry.label} query={trimmedQuery} />
         </span>
       </div>
-      <span className="max-w-56 shrink-0 truncate font-mono text-xs text-subtle-foreground">
+      <span className="max-w-64 shrink-0 truncate font-mono text-xs text-subtle-foreground">
         <HighlightedSnippet text={entry.relativePath} query={trimmedQuery} />
       </span>
     </Pressable>
@@ -300,6 +335,7 @@ export function CommandPaletteResultsList({
   threadSearchError = null,
   trimmedQuery,
   activeSelectedIndex,
+  isMac = false,
   onHover,
   onSelectHit,
   onSelectFile,
@@ -312,6 +348,7 @@ export function CommandPaletteResultsList({
   threadSearchError?: string | null;
   trimmedQuery: string;
   activeSelectedIndex: number;
+  isMac?: boolean;
   onHover: (index: number) => void;
   onSelectHit: (hit: ThreadSearchHit) => void;
   onSelectFile?: (entry: WorkspaceFileEntry) => void;
@@ -329,7 +366,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-actions"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
+          <div className="px-2.5 pt-2 pb-1 text-sm font-medium text-subtle-foreground">
             {t("threadSearch.commandsHeading")}
           </div>
           {groupedCommands.actions.map((entry, idx) => (
@@ -340,6 +377,7 @@ export function CommandPaletteResultsList({
               linearIndex={idx}
               isSelected={idx === activeSelectedIndex}
               query={trimmedQuery}
+              isMac={isMac}
               onHover={onHover}
             />
           ))}
@@ -351,7 +389,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-workspaces"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
+          <div className="px-2.5 pt-2 pb-1 text-sm font-medium text-subtle-foreground">
             {t("threadSearch.workspacesHeading")}
           </div>
           {groupedCommands.workspaces.map((entry, idx) => (
@@ -362,6 +400,7 @@ export function CommandPaletteResultsList({
               linearIndex={workspacesOffset + idx}
               isSelected={workspacesOffset + idx === activeSelectedIndex}
               query={trimmedQuery}
+              isMac={isMac}
               onHover={onHover}
             />
           ))}
@@ -373,7 +412,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-settings"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
+          <div className="px-2.5 pt-2 pb-1 text-sm font-medium text-subtle-foreground">
             {t("threadSearch.settingsHeading")}
           </div>
           {groupedCommands.settings.map((entry, idx) => (
@@ -384,6 +423,7 @@ export function CommandPaletteResultsList({
               linearIndex={settingsOffset + idx}
               isSelected={settingsOffset + idx === activeSelectedIndex}
               query={trimmedQuery}
+              isMac={isMac}
               onHover={onHover}
             />
           ))}
@@ -392,7 +432,7 @@ export function CommandPaletteResultsList({
 
       {!shouldSearchThreads && groupedHits.flatHits.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
+          <div className="px-2.5 pt-2 pb-1 text-sm font-medium text-subtle-foreground">
             {t("threadSearch.recentHeading")}
           </div>
           {groupedHits.flatHits.map((hit, idx) => (
@@ -426,7 +466,7 @@ export function CommandPaletteResultsList({
           data-testid="thread-search-group-title"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
+          <div className="px-2.5 pt-2 pb-1 text-sm font-medium text-subtle-foreground">
             {t("threadSearch.titleMatchesHeading")}
           </div>
           {groupedHits.titleHits.map((hit, idx) => (
@@ -450,7 +490,7 @@ export function CommandPaletteResultsList({
           data-testid="thread-search-group-messages"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
+          <div className="px-2.5 pt-2 pb-1 text-sm font-medium text-subtle-foreground">
             {t("threadSearch.messageMatchesHeading")}
           </div>
           {groupedHits.messageHits.map((hit, idx) => (
@@ -477,7 +517,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-files"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1.5 text-sm font-medium text-muted-foreground">
+          <div className="px-2.5 pt-2 pb-1 text-sm font-medium text-subtle-foreground">
             {t("threadSearch.filesHeading")}
           </div>
           {fileHits.map((entry, idx) => (

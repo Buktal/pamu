@@ -1,9 +1,9 @@
 /**
  * Behavioral tests for the shared GitHub bug-report host action (`buildCurrentBugReportUrl` / `openBugReport`)
  * and click-to-URL wiring across all desktop entry points:
- * generic entry points (TitleBarHelpMenu, AboutDialog, AboutSettingsSection, DiagnosticBundleDialog) omit `area`,
- * while error surfaces (TurnFailureCard, UpdaterErrorBanner / AboutSettingsSection / UpdateStatusDialog) pre-fill
- * their exact area and traceable Pamu Error ID.
+ * generic entry points (TitleBarHelpMenu, AboutDialog, AboutSettingsSection, DiagnosticBundleDialog) pre-fill
+ * combined version and OS/packaging metadata in `environment`, while error surfaces (TurnFailureCard,
+ * UpdaterErrorBanner / AboutSettingsSection / UpdateStatusDialog) append the traceable Pamu Error ID.
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { DesktopUpdateState, FailureDetail } from "@pamu/contracts";
@@ -177,8 +177,20 @@ afterEach(() => {
   });
 });
 
+// Verifies a pre-filled GitHub Bug Report URL carries only `template` and the expected `environment` summary.
+function expectBugReportUrl(href: string, expectedEnvironment: string): void {
+  const parsed = new URL(href);
+  expect(`${parsed.origin}${parsed.pathname}`).toBe(PAMU_BUG_REPORT_BASE_URL);
+  expect([...parsed.searchParams.keys()].sort()).toEqual([
+    "environment",
+    "template",
+  ]);
+  expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
+  expect(parsed.searchParams.get("environment")).toBe(expectedEnvironment);
+}
+
 describe("buildCurrentBugReportUrl and openBugReport", () => {
-  test("generic openBugReport() omits area and error_id while pre-filling template, version, and environment", () => {
+  test("generic openBugReport() pre-fills template and combined environment without Error ID", () => {
     const opened: string[] = [];
     installTestTransports({
       shell: {
@@ -194,13 +206,7 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
     });
 
     expect(opened).toHaveLength(1);
-    const parsed = new URL(opened[0]);
-    expect(`${parsed.origin}${parsed.pathname}`).toBe(PAMU_BUG_REPORT_BASE_URL);
-    expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-    expect(parsed.searchParams.get("version")).toBe("0.1.0");
-    expect(parsed.searchParams.get("environment")).toBe("Windows (NSIS)");
-    expect(parsed.searchParams.has("area")).toBe(false);
-    expect(parsed.searchParams.has("error_id")).toBe(false);
+    expectBugReportUrl(opened[0], "Pamu 0.1.0, Windows (NSIS)");
   });
 
   test("reads live Zustand hostInfo and updater state by default and falls back to hostInfo.version", () => {
@@ -209,15 +215,10 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
       hostInfo: { version: "0.2.3", platform: "macos", logDir: null },
     });
 
-    const parsed = new URL(buildCurrentBugReportUrl());
-    expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-    expect(parsed.searchParams.get("version")).toBe("0.2.3");
-    expect(parsed.searchParams.get("environment")).toBe("macOS (DMG)");
-    expect(parsed.searchParams.has("area")).toBe(false);
-    expect(parsed.searchParams.has("error_id")).toBe(false);
+    expectBugReportUrl(buildCurrentBugReportUrl(), "Pamu 0.2.3, macOS (DMG)");
   });
 
-  test("TurnFailureCard context pre-fills exact area=Thread & Turn Execution and error_id", () => {
+  test("openBugReport({ errorId }) appends Pamu Error ID inside environment", () => {
     const opened: string[] = [];
     installTestTransports({
       shell: {
@@ -227,7 +228,7 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
       },
     });
     openBugReport(
-      { area: "Thread & Turn Execution", errorId: "PAMU-TURN-01" },
+      { errorId: "PAMU-TURN-01" },
       {
         version: "0.1.0",
         platform: "linux",
@@ -236,44 +237,15 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
     );
 
     expect(opened).toHaveLength(1);
-    const parsed = new URL(opened[0]);
-    expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-    expect(parsed.searchParams.get("version")).toBe("0.1.0");
-    expect(parsed.searchParams.get("environment")).toBe("Linux (AppImage)");
-    expect(parsed.searchParams.get("area")).toBe("Thread & Turn Execution");
-    expect(parsed.searchParams.get("error_id")).toBe("PAMU-TURN-01");
-  });
-
-  test("UpdaterErrorBanner context pre-fills exact area=Auto-Updater & Diagnostics and error_id", () => {
-    const opened: string[] = [];
-    installTestTransports({
-      shell: {
-        openExternalUrl: async (url) => {
-          opened.push(url);
-        },
-      },
-    });
-    openBugReport(
-      { area: "Auto-Updater & Diagnostics", errorId: "PAMU-UPD-01" },
-      {
-        version: "0.1.0",
-        platform: "macos",
-        packagingKind: "dmg",
-      },
+    expectBugReportUrl(
+      opened[0],
+      "Pamu 0.1.0, Linux (AppImage), Error ID: PAMU-TURN-01",
     );
-
-    expect(opened).toHaveLength(1);
-    const parsed = new URL(opened[0]);
-    expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-    expect(parsed.searchParams.get("version")).toBe("0.1.0");
-    expect(parsed.searchParams.get("environment")).toBe("macOS (DMG)");
-    expect(parsed.searchParams.get("area")).toBe("Auto-Updater & Diagnostics");
-    expect(parsed.searchParams.get("error_id")).toBe("PAMU-UPD-01");
   });
 });
 
 describe("component click-to-URL Report Issue wiring", () => {
-  test("generic entry points (TitleBarHelpMenu, AboutDialog, AboutSettingsSection, DiagnosticBundleDialog) open URL without area", () => {
+  test("generic entry points (TitleBarHelpMenu, AboutDialog, AboutSettingsSection, DiagnosticBundleDialog) open URL with combined environment", () => {
     const opened: string[] = [];
     installTestTransports({
       shell: {
@@ -345,16 +317,11 @@ describe("component click-to-URL Report Issue wiring", () => {
 
     expect(opened).toHaveLength(4);
     for (const href of opened) {
-      const parsed = new URL(href);
-      expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-      expect(parsed.searchParams.get("version")).toBe("0.1.0");
-      expect(parsed.searchParams.get("environment")).toBe("Windows (NSIS)");
-      expect(parsed.searchParams.has("area")).toBe(false);
-      expect(parsed.searchParams.has("error_id")).toBe(false);
+      expectBugReportUrl(href, "Pamu 0.1.0, Windows (NSIS)");
     }
   });
 
-  test("TurnFailureCard default click opens URL with area=Thread & Turn Execution and detail.errorId, and honors injected onReportIssue", () => {
+  test("TurnFailureCard default click opens URL with combined environment and detail.errorId, and honors injected onReportIssue", () => {
     const opened: string[] = [];
     installTestTransports({
       shell: {
@@ -388,12 +355,10 @@ describe("component click-to-URL Report Issue wiring", () => {
     );
 
     expect(opened).toHaveLength(1);
-    const parsed = new URL(opened[0]);
-    expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-    expect(parsed.searchParams.get("area")).toBe("Thread & Turn Execution");
-    expect(parsed.searchParams.get("error_id")).toBe("PAMU-TURN-01");
-    expect(parsed.searchParams.get("version")).toBe("0.1.0");
-    expect(parsed.searchParams.get("environment")).toBe("Windows (NSIS)");
+    expectBugReportUrl(
+      opened[0],
+      "Pamu 0.1.0, Windows (NSIS), Error ID: PAMU-TURN-01",
+    );
 
     let customCalls = 0;
     clickByTestId(
@@ -412,7 +377,7 @@ describe("component click-to-URL Report Issue wiring", () => {
     expect(opened).toHaveLength(1);
   });
 
-  test("UpdaterErrorBanner omits button without onReportIssue, and AboutSettingsSection + UpdateStatusDialog wire area=Auto-Updater & Diagnostics + errorId", () => {
+  test("UpdaterErrorBanner omits button without onReportIssue, and AboutSettingsSection + UpdateStatusDialog wire combined environment + errorId", () => {
     const opened: string[] = [];
     installTestTransports({
       shell: {
@@ -471,14 +436,10 @@ describe("component click-to-URL Report Issue wiring", () => {
 
     expect(opened).toHaveLength(2);
     for (const href of opened) {
-      const parsed = new URL(href);
-      expect(parsed.searchParams.get("template")).toBe("bug_report.yml");
-      expect(parsed.searchParams.get("version")).toBe("0.1.0");
-      expect(parsed.searchParams.get("environment")).toBe("Windows (NSIS)");
-      expect(parsed.searchParams.get("area")).toBe(
-        "Auto-Updater & Diagnostics",
+      expectBugReportUrl(
+        href,
+        "Pamu 0.1.0, Windows (NSIS), Error ID: PAMU-UPD-01",
       );
-      expect(parsed.searchParams.get("error_id")).toBe("PAMU-UPD-01");
     }
   });
 });

@@ -339,6 +339,8 @@ describe("providerFieldSchema — 6-provider completeness and Add/Edit parity", 
       lastPermissionMode: null,
       lastModelId: null,
       lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
     };
     const badAcpEdit = createInstanceFormDraft(acpBase);
     expect(validateEditInstanceDraft("acp", badAcpEdit)).toBe(
@@ -400,6 +402,8 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
         lastPermissionMode: null,
         lastModelId: null,
         lastReasoningEffort: null,
+        hiddenModels: [],
+        favoriteModels: [],
       },
     };
 
@@ -507,15 +511,9 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
       }),
     );
     expect(cleanHtml).not.toContain("provider-unsaved-badge");
-    expect(cleanHtml).toMatch(
-      /data-testid="provider-reset-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-reset-button"/,
-    );
-    expect(cleanHtml).toMatch(
-      /data-testid="provider-save-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-save-button"/,
-    );
-    expect(cleanHtml).toMatch(
-      /data-variant="outline"[^>]*data-testid="provider-save-button"|data-testid="provider-save-button"[^>]*data-variant="outline"/,
-    );
+    expect(cleanHtml).not.toContain("provider-save-bar");
+    expect(cleanHtml).not.toContain("provider-reset-button");
+    expect(cleanHtml).not.toContain("provider-save-button");
 
     const dirtyDraft = { ...cleanDraft, homePath: "/tmp/claude-work" };
     const dirtyHtml = renderToStaticMarkup(
@@ -533,6 +531,7 @@ describe("Provider form components — SSR rendering across all 6 drivers & dirt
       }),
     );
     expect(dirtyHtml).toContain("provider-unsaved-badge");
+    expect(dirtyHtml).toContain("provider-save-bar");
     expect(dirtyHtml).not.toMatch(
       /data-testid="provider-reset-button"[^>]*disabled=""|disabled=""[^>]*data-testid="provider-reset-button"/,
     );

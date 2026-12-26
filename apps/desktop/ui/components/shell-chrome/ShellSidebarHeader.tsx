@@ -12,6 +12,7 @@ import { BrandBadge } from "./BrandMark";
 
 export interface ShellSidebarHeaderProps {
   platform: HostPlatform;
+  hideBrandBadge?: boolean;
   children?: ReactNode;
   className?: string;
   testId?: string;
@@ -20,6 +21,7 @@ export interface ShellSidebarHeaderProps {
 // Shared top-left drag header keeping brand emblem placement fixed across Workspace and Settings sidebars.
 export function ShellSidebarHeader({
   platform,
+  hideBrandBadge = false,
   children,
   className,
   testId = "shell-sidebar-header",
@@ -39,11 +41,12 @@ export function ShellSidebarHeader({
         className,
       )}
     >
-      {children ?? (
-        <span className="flex size-7 items-center justify-center">
-          <BrandBadge />
-        </span>
-      )}
+      {children ??
+        (!hideBrandBadge && (
+          <span className="flex size-7 items-center justify-center">
+            <BrandBadge />
+          </span>
+        ))}
     </div>
   );
 }

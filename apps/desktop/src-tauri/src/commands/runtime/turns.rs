@@ -125,7 +125,7 @@ pub async fn agent_get_thread_history_around_turn(
         .map_err(HostCommandError::from)
 }
 
-/// Fetches the full retained payload (up to 64 KiB / 32 KiB) of one historical reasoning or tool item on demand.
+/// Fetches the full retained payload (up to 64 KiB terminal tail / 2 MiB structured head) of one historical reasoning or tool item on demand.
 #[tauri::command]
 pub async fn agent_get_turn_item_detail(
     _main: MainWindow,

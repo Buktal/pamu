@@ -19,9 +19,9 @@ import {
   AppDialogDescription,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { Spinner } from "@/components/ui/spinner";
 
 import { useWorkspacesQuery } from "@/features/workspace";
 import {
@@ -80,7 +80,7 @@ function ManagedWorktreesDialogHeader({
           onClick={onReload}
           className="shrink-0 text-muted-foreground hover:text-foreground"
         >
-          {loading ? <Spinner className="size-3.5" /> : <RefreshCw />}
+          {loading ? <AppSpinner className="size-3.5" /> : <RefreshCw />}
         </Button>
       </div>
       <AppDialogDescription className="break-words">
@@ -120,7 +120,7 @@ export function ManagedWorktreesDialogBody({
         onReload={onReload}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [scrollbar-gutter:stable]">
         {loadError && (
           <StatusAlert
             tone="destructive"
@@ -149,7 +149,7 @@ export function ManagedWorktreesDialogBody({
             data-testid="managed-worktrees-loading"
             className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"
           >
-            <Spinner className="size-4" />
+            <AppSpinner className="size-4" />
             <span>{t("worktreeManage.loading")}</span>
           </div>
         )}

@@ -58,15 +58,17 @@ export const CODE_VIEW_UNSAFE_CSS = `
   align-items: center !important;
   font-family: var(--font-sans) !important;
   font-size: var(--code-header-font-size) !important;
-  line-height: 1 !important;
-  height: 32px !important;
-  min-height: 32px !important;
-  padding-block: 0 !important;
+  line-height: 1.25 !important;
+  height: auto !important;
+  min-height: max(32px, calc(var(--code-header-font-size) * 2.2)) !important;
+  padding-block: 6px !important;
   padding-inline: 10px 12px !important;
 }
 
 :is([data-separator="line-info"], [data-separator="line-info-basic"]) {
-  height: 24px !important;
+  height: auto !important;
+  min-height: max(24px, calc(var(--code-separator-font-size) * 1.9)) !important;
+  padding-block: 4px !important;
   margin-block: 0 !important;
   --diffs-bg-separator: color-mix(in srgb, var(--code-background) 96%, var(--code-foreground));
 }

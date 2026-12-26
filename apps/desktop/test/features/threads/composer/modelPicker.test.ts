@@ -28,6 +28,7 @@ import {
   ModelPickerContent,
   ModelPickerPopover,
 } from "@/features/threads/composer-catalog/ModelPickerPopover";
+import { ModelPickerInstanceList } from "@/features/threads/composer-catalog/ModelPickerSections";
 import {
   filterCatalogModels,
   findSelectedCatalogModel,
@@ -117,7 +118,7 @@ describe("modelCatalogUtils filtering, effort resolution, cycling, and seed inhe
     expect(
       resolveProviderSeedExecutionSettings(DEFAULT_DESKTOP_SETTINGS, "claude"),
     ).toEqual({
-      permissionMode: "read_only",
+      permissionMode: "ask",
       modelId: null,
       reasoningEffort: null,
     });
@@ -136,7 +137,7 @@ describe("modelCatalogUtils filtering, effort resolution, cycling, and seed inhe
       reasoningEffort: "max",
     });
     expect(resolveProviderSeedExecutionSettings(saved, "codex")).toEqual({
-      permissionMode: "read_only",
+      permissionMode: "ask",
       modelId: null,
       reasoningEffort: null,
     });
@@ -362,6 +363,11 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     expect(html).toContain("aria-valuetext=");
     // Single-element array value must render exactly one slider thumb (never Base UI's 2-thumb range fallback).
     expect(html.match(/data-slot="slider-thumb"/g)).toHaveLength(1);
+    expect(html).toContain('data-testid="reasoning-effort-thumb"');
+    expect(html).toContain("top-0.5 size-7");
+    expect(html).toContain("rounded-l-full");
+    expect(html).toContain('data-max="true"');
+    expect(html).toContain("pamu-effort-slider-control");
     expect(html).toContain("Ctrl+T");
   });
 
@@ -546,5 +552,40 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     ]);
     expect(inFlightRef.current).toBe(false);
     await i18n.changeLanguage("zh-CN");
+  });
+
+  test("ModelPickerInstanceList deduplicates identical names and moves settings action to footer in floating submenu mode", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModelPickerInstanceList, {
+        compactSubmenu: true,
+        onBack: () => {},
+        onOpenProviderSettings: () => {},
+        switcher: {
+          currentInstanceId: "claude",
+          onSelectInstance: () => {},
+          options: [
+            {
+              instanceId: "claude",
+              displayName: "Claude Code",
+              provider: "claude",
+            },
+            {
+              instanceId: "claude-work",
+              displayName: "Work Claude",
+              provider: "claude",
+            },
+          ],
+        },
+      }),
+    );
+    expect(html.match(/Claude Code/g)).toHaveLength(2);
+    expect(html).toContain("Work Claude");
+    expect(html).not.toContain('data-testid="model-picker-instance-back"');
+    expect(html).toContain(
+      'data-testid="model-picker-submenu-manage-providers"',
+    );
+    expect(html.indexOf("provider-switch-option-claude-work")).toBeLessThan(
+      html.indexOf("model-picker-submenu-manage-providers"),
+    );
   });
 });

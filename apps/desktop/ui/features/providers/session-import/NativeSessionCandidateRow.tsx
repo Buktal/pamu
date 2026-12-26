@@ -15,11 +15,11 @@ import {
   MessageSquare,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { AppCheckbox } from "@/components/FormField";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Spinner } from "@/components/ui/spinner";
 import { truncatePathMiddle } from "@/lib/executionRoot";
 import { formatRelativeTime } from "@/lib/format";
 import {
@@ -79,7 +79,7 @@ function CandidateExternalLockBanner({
           className="shrink-0 gap-1 border-warning/30 bg-card text-foreground"
         >
           {importingCopy ? (
-            <Spinner className="size-3" />
+            <AppSpinner className="size-3" />
           ) : (
             <CopyPlus className="size-3" />
           )}
@@ -117,6 +117,57 @@ export function NativeSessionCandidateRow({
   const lockPid = getCandidateExternalLockPid(candidate);
   const selectable = isCandidateDirectlySelectable(candidate);
 
+  const rowSummary = (
+    <>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate text-base font-medium text-foreground">
+          {title}
+        </span>
+        <span
+          title={candidate.nativeSession}
+          className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-xs text-subtle-foreground"
+        >
+          {shortId}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {candidate.workspacePath && (
+          <span
+            title={candidate.workspacePath}
+            className="inline-flex min-w-0 items-center gap-1"
+          >
+            <FolderOpen className="size-3 shrink-0 text-subtle-foreground" />
+            <span className="truncate font-mono">
+              {truncatePathMiddle(candidate.workspacePath, 42)}
+            </span>
+          </span>
+        )}
+        {candidate.updatedAt !== null && (
+          <span className="inline-flex shrink-0 items-center gap-1">
+            <Clock className="size-3 shrink-0 text-subtle-foreground" />
+            <span>{formatRelativeTime(candidate.updatedAt, locale)}</span>
+          </span>
+        )}
+        {candidate.messageCount !== null && (
+          <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+            <MessageSquare className="size-3 shrink-0 text-subtle-foreground" />
+            <span>
+              {t("sessionImport.messageCountBadge", {
+                count: candidate.messageCount,
+              })}
+            </span>
+          </span>
+        )}
+        {candidate.modelId && (
+          <StatusBadge tone="neutral" className="font-mono">
+            {candidate.modelId}
+          </StatusBadge>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div
       data-testid={`native-session-row-${candidate.nativeSession}`}
@@ -141,77 +192,39 @@ export function NativeSessionCandidateRow({
           />
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-base font-medium text-foreground">
-                {title}
-              </span>
-              <span
-                title={candidate.nativeSession}
-                className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-xs text-subtle-foreground"
-              >
-                {shortId}
-              </span>
-            </div>
+        {selectable && !importing ? (
+          <Pressable
+            type="button"
+            aria-label={t("sessionImport.checkboxAria", { label: title })}
+            onClick={() => onToggleSelect(candidate.nativeSession)}
+            className="flex min-w-0 flex-1 flex-col gap-1 rounded-md text-left"
+          >
+            {rowSummary}
+          </Pressable>
+        ) : (
+          <div className="flex min-w-0 flex-1 flex-col gap-1">{rowSummary}</div>
+        )}
 
-            {candidate.existingThreadId !== null && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                data-testid={`native-session-jump-${candidate.nativeSession}`}
-                onClick={() =>
-                  candidate.existingThreadId &&
-                  onJumpExisting(candidate.existingThreadId)
-                }
-                className="shrink-0 gap-1 border-success/30 bg-success-surface text-success-surface-foreground hover:bg-success-surface"
-              >
-                <span>
-                  {candidate.existingThreadArchived
-                    ? t("sessionImport.alreadyImportedArchivedBadge")
-                    : t("sessionImport.alreadyImportedBadge")}
-                </span>
-                <ArrowUpRight className="size-3 shrink-0" />
-              </Button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            {candidate.workspacePath && (
-              <span
-                title={candidate.workspacePath}
-                className="inline-flex min-w-0 items-center gap-1"
-              >
-                <FolderOpen className="size-3 shrink-0 text-subtle-foreground" />
-                <span className="truncate font-mono">
-                  {truncatePathMiddle(candidate.workspacePath, 42)}
-                </span>
-              </span>
-            )}
-            {candidate.updatedAt !== null && (
-              <span className="inline-flex shrink-0 items-center gap-1">
-                <Clock className="size-3 shrink-0 text-subtle-foreground" />
-                <span>{formatRelativeTime(candidate.updatedAt, locale)}</span>
-              </span>
-            )}
-            {candidate.messageCount !== null && (
-              <span className="inline-flex shrink-0 items-center gap-1">
-                <MessageSquare className="size-3 shrink-0 text-subtle-foreground" />
-                <span>
-                  {t("sessionImport.messageCountBadge", {
-                    count: candidate.messageCount,
-                  })}
-                </span>
-              </span>
-            )}
-            {candidate.modelId && (
-              <StatusBadge tone="neutral" className="font-mono">
-                {candidate.modelId}
-              </StatusBadge>
-            )}
-          </div>
-        </div>
+        {candidate.existingThreadId !== null && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid={`native-session-jump-${candidate.nativeSession}`}
+            onClick={() =>
+              candidate.existingThreadId &&
+              onJumpExisting(candidate.existingThreadId)
+            }
+            className="shrink-0 gap-1 border-success/30 bg-success-surface text-success-surface-foreground transition-colors hover:border-success/50 hover:bg-success-surface/80"
+          >
+            <span>
+              {candidate.existingThreadArchived
+                ? t("sessionImport.alreadyImportedArchivedBadge")
+                : t("sessionImport.alreadyImportedBadge")}
+            </span>
+            <ArrowUpRight className="size-3 shrink-0" />
+          </Button>
+        )}
       </div>
 
       {externallyLocked && !alreadyImported && (

@@ -522,7 +522,10 @@ async fn connects_to_remote_v2_server_with_basic_auth_and_remote_workspace() {
             binary_path: None,
             server_url: Some(url),
             server_password_secret_ref: Some("sec_remote_pw_test01".into()),
-            custom_models: vec!["custom-org/remote-model".into()],
+            custom_models: vec![pamu_provider_api::CustomModelConfig {
+                id: "custom-org/remote-model".into(),
+                ..Default::default()
+            }],
         },
         Vec::new(),
         Some(password.into()),

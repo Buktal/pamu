@@ -1,8 +1,9 @@
 /**
  * Confirmation modal for one-click import of a read-only provider-native MCP configuration
  * into Pamu's managed user external MCP list.
- * Displays extracted config fields, preserves `${env:VAR}` references, prompts explicit secret
- * filling for redacted literal credentials, and guards same-name conflicts with rename or overwrite.
+ * Uses a structured `p-0 gap-0` dialog shell with a single recessed config summary container,
+ * preserves `${env:VAR}` references, prompts explicit secret fills inline for redacted literal
+ * credentials, and guards same-name conflicts with rename or explicit overwrite.
  */
 import type {
   ExternalMcpServerConfig,
@@ -12,14 +13,17 @@ import type {
   NativeMcpKeyValueEntry,
   NativeMcpSecretFill,
 } from "@pamu/contracts";
-import { AlertTriangle, Download, KeyRound, ShieldAlert } from "lucide-react";
+import { Download, Eye, EyeOff, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppCheckbox, FormFieldLabel } from "@/components/FormField";
 import {
+  AppDialogBody,
   AppDialogContent,
+  AppDialogDescription,
   AppDialogFooter,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
@@ -143,7 +147,7 @@ export function buildNativeImportRequest(params: {
   };
 }
 
-// Renders one list of non-redacted preserved env vars or HTTP headers (including `${env:VAR}` refs).
+// Renders hairline-divided preserved env vars or HTTP headers (including `${env:VAR}` refs).
 function PreservedKeyValueList({
   label,
   entries,
@@ -153,26 +157,26 @@ function PreservedKeyValueList({
 }) {
   if (entries.length === 0) return null;
   return (
-    <div className="flex flex-col gap-1">
-      <span className="font-medium text-muted-foreground">{label}</span>
-      <ul className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5 border-t border-border/50 pt-2.5">
+      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      <dl className="flex flex-col divide-y divide-border/50">
         {entries.map((entry) => (
-          <li
+          <div
             key={entry.name}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1 font-mono"
+            className="flex flex-wrap items-baseline justify-between gap-2 py-1 font-mono text-xs first:pt-0 last:pb-0"
           >
-            <span className="font-medium text-foreground">{entry.name}</span>
-            <span className="truncate text-muted-foreground">
+            <dt className="font-medium text-foreground">{entry.name}</dt>
+            <dd className="min-w-0 truncate text-muted-foreground">
               {entry.value ?? ""}
-            </span>
-          </li>
+            </dd>
+          </div>
         ))}
-      </ul>
+      </dl>
     </div>
   );
 }
 
-// Renders password fill inputs for one group of redacted env vars or HTTP headers.
+// Renders secret fill inputs with show/hide toggles (helpful when entering `${env:VAR}` refs).
 function RedactedSecretInputs({
   entries,
   idPrefix,
@@ -190,33 +194,70 @@ function RedactedSecretInputs({
   disabled: boolean;
   onChangeValue: (name: string, nextValue: string) => void;
 }) {
+  const { t } = useTranslation();
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const toggleReveal = (name: string) => {
+    setRevealed((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
   return (
     <>
-      {entries.map((entry) => (
-        <div key={entry.name} className="flex flex-col gap-1">
-          <FormFieldLabel
-            htmlFor={`${idPrefix}-${entry.name}`}
-            className="font-mono text-xs text-foreground"
-          >
-            {entry.name}
-          </FormFieldLabel>
-          <Input
-            id={`${idPrefix}-${entry.name}`}
-            type="password"
-            data-testid={`${testIdPrefix}-${entry.name}`}
-            value={values[entry.name] ?? ""}
-            disabled={disabled}
-            placeholder={placeholder}
-            onChange={(event) => onChangeValue(entry.name, event.target.value)}
-            className="font-mono text-xs"
-          />
-        </div>
-      ))}
+      {entries.map((entry) => {
+        const isShown = revealed.has(entry.name);
+        return (
+          <div key={entry.name} className="flex flex-col gap-1.5">
+            <FormFieldLabel
+              htmlFor={`${idPrefix}-${entry.name}`}
+              className="font-mono text-sm text-foreground"
+            >
+              {entry.name}
+            </FormFieldLabel>
+            <div className="flex items-center gap-1.5">
+              <Input
+                id={`${idPrefix}-${entry.name}`}
+                type={isShown ? "text" : "password"}
+                data-testid={`${testIdPrefix}-${entry.name}`}
+                value={values[entry.name] ?? ""}
+                disabled={disabled}
+                placeholder={placeholder}
+                onChange={(event) =>
+                  onChangeValue(entry.name, event.target.value)
+                }
+                className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-md"
+                disabled={disabled}
+                aria-label={
+                  isShown
+                    ? t("extensions.mcp.importDialog.secretHideValue")
+                    : t("extensions.mcp.importDialog.secretShowValue")
+                }
+                data-testid={`${testIdPrefix}-toggle-${entry.name}`}
+                onClick={() => toggleReveal(entry.name)}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                {isShown ? <EyeOff /> : <Eye />}
+              </Button>
+            </div>
+          </div>
+        );
+      })}
     </>
   );
 }
 
-// Renders the read-only extracted config summary (command/args/cwd or URL plus preserved entries).
+// Single recessed summary block for the extracted native config without nested pills or sub-cards.
 function ExtractedConfigPreviewCard({
   preview,
 }: {
@@ -225,59 +266,61 @@ function ExtractedConfigPreviewCard({
   const { t } = useTranslation();
   const preservedEnv = preview.env.filter((entry) => !entry.redacted);
   const preservedHeaders = preview.headers.filter((entry) => !entry.redacted);
+  const commandSummary = [preview.command ?? "", ...preview.args]
+    .filter((part) => part.length > 0)
+    .join(" ");
 
   return (
     <div
       data-testid="native-import-config-preview"
-      className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-panel p-3.5 text-xs"
+      className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-surface p-3.5 text-sm"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-md bg-surface px-2 py-0.5 font-medium text-foreground">
-            {preview.sourceLabel}
-          </span>
-          <span className="rounded-md bg-surface px-2 py-0.5 text-muted-foreground">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="font-medium text-foreground">
+          {preview.sourceLabel}
+          <span className="mx-1.5 text-subtle-foreground">·</span>
+          <span className="font-normal text-muted-foreground">
             {t(`extensions.mcp.transportLabel.${preview.transportKind}`)}
           </span>
-        </div>
-        <span className="truncate font-mono text-subtle-foreground">
+        </span>
+        <span className="truncate font-mono text-xs text-subtle-foreground">
           {preview.sourcePath}
         </span>
       </div>
 
-      {preview.transportKind === "stdio" ? (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <span className="shrink-0 font-medium text-muted-foreground">
-              {t("extensions.mcp.form.commandLabel")}:
-            </span>
-            <code className="min-w-0 break-all rounded-md bg-surface px-1.5 py-0.5 font-mono text-foreground">
-              {[preview.command ?? "", ...preview.args]
-                .filter((part) => part.length > 0)
-                .join(" ")}
-            </code>
-          </div>
-          {preview.cwd && (
+      <dl className="flex flex-col gap-1.5 border-t border-border/50 pt-2.5">
+        {preview.transportKind === "stdio" ? (
+          <>
             <div className="flex flex-wrap items-baseline gap-2">
-              <span className="shrink-0 font-medium text-muted-foreground">
-                {t("extensions.mcp.form.cwdLabel")}:
-              </span>
-              <code className="min-w-0 break-all font-mono text-foreground">
-                {preview.cwd}
-              </code>
+              <dt className="shrink-0 text-muted-foreground">
+                {t("extensions.mcp.form.commandLabel")}:
+              </dt>
+              <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
+                {commandSummary}
+              </dd>
             </div>
-          )}
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-baseline gap-2">
-          <span className="shrink-0 font-medium text-muted-foreground">
-            {t("extensions.mcp.form.urlLabel")}:
-          </span>
-          <code className="min-w-0 break-all rounded-md bg-surface px-1.5 py-0.5 font-mono text-foreground">
-            {preview.url ?? ""}
-          </code>
-        </div>
-      )}
+            {preview.cwd && (
+              <div className="flex flex-wrap items-baseline gap-2">
+                <dt className="shrink-0 text-muted-foreground">
+                  {t("extensions.mcp.form.cwdLabel")}:
+                </dt>
+                <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
+                  {preview.cwd}
+                </dd>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="flex flex-wrap items-baseline gap-2">
+            <dt className="shrink-0 text-muted-foreground">
+              {t("extensions.mcp.form.urlLabel")}:
+            </dt>
+            <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
+              {preview.url ?? ""}
+            </dd>
+          </div>
+        )}
+      </dl>
 
       <PreservedKeyValueList
         label={t("extensions.mcp.importDialog.preservedEnvLabel")}
@@ -359,30 +402,27 @@ export function NativeMcpImportDialogBody({
   return (
     <div
       data-testid="native-mcp-import-dialog-body"
-      className="flex flex-col gap-4"
+      className="flex min-h-0 flex-1 flex-col"
     >
-      <div className="flex flex-col gap-1">
-        <h2 className="text-xl font-semibold text-foreground">
+      <AppDialogHeader className="shrink-0 border-b border-border px-5 pt-4 pb-3.5 pr-12">
+        <AppDialogTitle>
           {t("extensions.mcp.importDialog.title")}
-        </h2>
-        <p className="text-sm text-muted-foreground">
+        </AppDialogTitle>
+        <AppDialogDescription>
           {t("extensions.mcp.importDialog.description")}
-        </p>
-      </div>
+        </AppDialogDescription>
+      </AppDialogHeader>
 
-      <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto pr-1">
+      <AppDialogBody className="flex flex-col gap-4 px-5 py-4">
         <ExtractedConfigPreviewCard preview={preview} />
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
-            <FormFieldLabel
-              htmlFor="native-mcp-import-name"
-              className="text-sm"
-            >
+            <FormFieldLabel htmlFor="native-mcp-import-name">
               {t("extensions.mcp.importDialog.targetNameLabel")}
             </FormFieldLabel>
             <div className="inline-flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">
+              <span className="text-sm text-muted-foreground">
                 {t("extensions.mcp.form.enabledLabel")}
               </span>
               <ToggleSwitch
@@ -400,6 +440,7 @@ export function NativeMcpImportDialogBody({
             value={targetName}
             disabled={submitting}
             placeholder={t("extensions.mcp.form.namePlaceholder")}
+            className="h-8 border-input-border bg-input text-base text-foreground placeholder:text-subtle-foreground"
             onChange={(event) => {
               setTargetName(event.target.value);
               setOverwriteExisting(false);
@@ -408,34 +449,35 @@ export function NativeMcpImportDialogBody({
         </div>
 
         {conflict.matchingUserServer && (
-          <StatusAlert
-            tone="warning"
-            data-testid="native-import-conflict-alert"
-            icon={<ShieldAlert />}
-            title={t("extensions.mcp.importDialog.conflictTitle", {
-              name: conflict.matchingUserServer.name,
-            })}
-            description={t("extensions.mcp.importDialog.conflictDescription")}
-            className="rounded-xl p-3.5"
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={submitting}
-                data-testid="native-import-rename-suggestion"
-                onClick={() => {
-                  setTargetName(conflict.suggestedUniqueName);
-                  setOverwriteExisting(false);
-                }}
-              >
-                {t("extensions.mcp.importDialog.useSuggestedName", {
-                  name: conflict.suggestedUniqueName,
-                })}
-              </Button>
-            }
-          >
-            <div className="mt-1 inline-flex items-center gap-2">
+          <div className="flex flex-col gap-2.5">
+            <StatusAlert
+              tone="warning"
+              density="compact"
+              data-testid="native-import-conflict-alert"
+              icon={<ShieldAlert />}
+              title={t("extensions.mcp.importDialog.conflictTitle", {
+                name: conflict.matchingUserServer.name,
+              })}
+              description={t("extensions.mcp.importDialog.conflictDescription")}
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={submitting}
+                  data-testid="native-import-rename-suggestion"
+                  onClick={() => {
+                    setTargetName(conflict.suggestedUniqueName);
+                    setOverwriteExisting(false);
+                  }}
+                >
+                  {t("extensions.mcp.importDialog.useSuggestedName", {
+                    name: conflict.suggestedUniqueName,
+                  })}
+                </Button>
+              }
+            />
+            <div className="inline-flex items-center gap-2">
               <AppCheckbox
                 id="native-import-overwrite-checkbox"
                 data-testid="native-import-overwrite-checkbox"
@@ -447,20 +489,20 @@ export function NativeMcpImportDialogBody({
               />
               <FormFieldLabel
                 htmlFor="native-import-overwrite-checkbox"
-                className="cursor-pointer text-xs font-medium text-warning-surface-foreground"
+                className="cursor-pointer text-sm font-normal text-foreground"
               >
                 {t("extensions.mcp.importDialog.overwriteCheckboxLabel", {
                   name: conflict.matchingUserServer.name,
                 })}
               </FormFieldLabel>
             </div>
-          </StatusAlert>
+          </div>
         )}
 
         {(conflict.sameNameAsNative || conflict.shadowsWorkspaceServer) && (
           <div
             data-testid="native-import-relation-notice"
-            className="flex flex-col gap-1 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs text-muted-foreground"
+            className="flex flex-col gap-1 text-sm text-subtle-foreground"
           >
             {conflict.sameNameAsNative && (
               <p className="m-0">
@@ -487,24 +529,21 @@ export function NativeMcpImportDialogBody({
         {hasAnyRedaction && (
           <div
             data-testid="native-import-redacted-section"
-            className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-3.5"
+            className="flex flex-col gap-3 border-t border-border-subtle pt-4"
           >
-            <StatusAlert
-              tone="warning"
-              density="compact"
-              icon={<KeyRound />}
-              title={t("extensions.mcp.importDialog.redactedTitle")}
-              description={t("extensions.mcp.importDialog.redactedDescription")}
-            />
-
-            {hasUrlRedaction && (
-              <div className="flex items-start gap-2 rounded-lg bg-surface px-2.5 py-2 text-xs text-muted-foreground">
-                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" />
-                <span>
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-medium text-foreground">
+                {t("extensions.mcp.importDialog.redactedTitle")}
+              </span>
+              <p className="m-0 text-sm text-muted-foreground">
+                {t("extensions.mcp.importDialog.redactedDescription")}
+              </p>
+              {hasUrlRedaction && (
+                <p className="m-0 text-sm text-warning-surface-foreground">
                   {t("extensions.mcp.importDialog.redactedUrlOrArgsHint")}
-                </span>
-              </div>
-            )}
+                </p>
+              )}
+            </div>
 
             <RedactedSecretInputs
               entries={redactedEnvEntries}
@@ -534,13 +573,13 @@ export function NativeMcpImportDialogBody({
             />
           </div>
         )}
-      </div>
+      </AppDialogBody>
 
-      <AppDialogFooter className="gap-2">
+      <AppDialogFooter flush={false} className="shrink-0 gap-2">
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="default"
           disabled={submitting}
           data-testid="native-import-cancel-btn"
           onClick={onCancel}
@@ -550,7 +589,7 @@ export function NativeMcpImportDialogBody({
         <Button
           type="button"
           variant={canSubmit ? "default" : "outline"}
-          size="sm"
+          size="default"
           disabled={!canSubmit}
           data-testid="native-import-submit-btn"
           onClick={handleConfirm}
@@ -578,8 +617,6 @@ export function NativeMcpImportDialog({
   onSubmitImport,
   onClose,
 }: NativeMcpImportDialogProps) {
-  const { t } = useTranslation();
-
   return (
     <Dialog
       open={open && preview !== null}
@@ -589,10 +626,7 @@ export function NativeMcpImportDialog({
         }
       }}
     >
-      <AppDialogContent className="sm:max-w-xl">
-        <AppDialogTitle className="sr-only">
-          {t("extensions.mcp.importDialog.title")}
-        </AppDialogTitle>
+      <AppDialogContent className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         {preview && (
           <NativeMcpImportDialogBody
             key={`${preview.provider}:${preview.sourceName}`}

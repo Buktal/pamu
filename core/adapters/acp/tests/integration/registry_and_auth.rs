@@ -328,7 +328,10 @@ async fn registry_acp_delivers_token_usage_over_stdio_and_preserves_custom_model
             source: AcpSourceKind::Registry,
             agent_id: Some("demo-registry".into()),
             command_path: Some(fixture),
-            custom_models: vec!["custom-acp-model".into()],
+            custom_models: vec![pamu_provider_api::CustomModelConfig {
+                id: "custom-acp-model".into(),
+                ..Default::default()
+            }],
             ..AcpInstanceConfig::default()
         })),
         ..ProviderLaunchSpec::default()

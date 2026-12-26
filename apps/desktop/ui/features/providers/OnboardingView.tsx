@@ -1,45 +1,35 @@
 /**
  * First-launch agent onboarding stage inside the floating rounded canvas.
- * Lists the 5 built-in agents with live status, shows the selected agent's one-line status and sign-in
- * state with the single relevant fix (install command or login command), and unlocks the workbench
- * once any agent is ready.
+ * Lists the 5 built-in agents with brand icons, subtitles, and live status, shows the selected
+ * agent's one-line status and sign-in controls (including Antigravity inline OAuth), and unlocks
+ * the workbench once any agent is ready.
  */
 
-import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { ArrowRight, Globe, Settings } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { registerWorkspace } from "@/agent/client";
-import { pickWorkspaceDirectory } from "@/agent/shell";
 import { Button, Pressable } from "@/components/Button";
-import { BrandWatermark } from "@/components/shell-chrome";
-import { Spinner } from "@/components/ui/spinner";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { AppSpinner } from "@/components/Spinner";
+import { useNavigationStore, useSettingsStore } from "@/state";
+import { AgentBrandIcon } from "./marketplace/AgentBrandIcon";
 import {
-  type TerminalExecutionRootRef,
-  useNavigationStore,
-  useSettingsStore,
-  WORKSPACES_QUERY_KEY,
-} from "@/state";
-import { resolveAccentDotClass } from "./providerDescriptorUi";
+  AntigravityLoginButtons,
+  AntigravityLoginStatus,
+} from "./status/AntigravityLoginActions";
 import { ProviderLoginLine } from "./status/ProviderLoginLine";
 import { ProviderStatusLine } from "./status/ProviderStatusLine";
 import {
   CHECKING_READINESS,
   readinessBadgeSpec,
 } from "./status/providerReadiness";
+import { useAntigravityAuth } from "./status/useAntigravityAuth";
 import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
-import {
-  useProviderInstances,
-  useProviderTerminalRoot,
-} from "./status/useProviderInstances";
+import { useProviderInstances } from "./status/useProviderInstances";
 
-// Centered first-launch onboarding canvas covering all 5 built-in Coding Agents with one-click install.
+// Centered first-launch onboarding canvas covering all 5 built-in Coding Agents.
 export function OnboardingView() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  const terminalRoot = useProviderTerminalRoot();
   const completeOnboarding = useSettingsStore(
     (state) => state.completeOnboarding,
   );
@@ -56,35 +46,44 @@ export function OnboardingView() {
     openDocs,
   } = useProviderInstances();
 
-  const builtinDefaults = grouped.builtin.filter(
-    (entry) => entry.instance.builtinDefault,
-  );
+  const builtinEntries = grouped.builtin;
   const [selectedId, setSelectedId] = useState<string>(activeInstanceId);
 
   const selectedEntry =
-    builtinDefaults.find((entry) => entry.instance.id === selectedId) ??
-    builtinDefaults[0];
+    builtinEntries.find((entry) => entry.instance.id === selectedId) ??
+    builtinEntries[0];
+  const isAntigravity = selectedEntry?.instance.providerKind === "antigravity";
 
   const guidance = useProviderCliGuidance({
     providerKind: selectedEntry?.instance.providerKind ?? "claude",
     readiness: selectedEntry?.readiness ?? CHECKING_READINESS,
   });
 
-  // Prompts for a workspace folder when onboarding has none yet so CLI commands can still run in-app.
-  const handleResolveTerminalRoot =
-    async (): Promise<TerminalExecutionRootRef | null> => {
-      if (terminalRoot) return terminalRoot;
-      const picked = await pickWorkspaceDirectory();
-      if (!picked) return null;
-      const workspace = await registerWorkspace(picked);
-      await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
-      useNavigationStore.getState().selectWorkspace(workspace.id);
-      return {
-        workspaceId: workspace.id,
-        worktreePath: null,
-        rootKey: buildExecutionRootKey(workspace.id, null),
-      };
-    };
+  const agyAuth = useAntigravityAuth({
+    instanceId: selectedEntry?.instance.id ?? "antigravity",
+    enabled: Boolean(isAntigravity),
+    onAuthChanged: (id) => {
+      void recheckInstance(id);
+    },
+  });
+  const agyAuthMethod =
+    selectedEntry?.instance.config.providerKind === "antigravity"
+      ? selectedEntry.instance.config.authMethod
+      : "oauth-personal";
+  const agyAuthenticated =
+    selectedEntry?.readiness.auth?.status === "authenticated";
+  const agyController = {
+    phase: agyAuth.phase,
+    isLoginInProgress: agyAuth.isLoginInProgress,
+    authUrl: agyAuth.authUrl,
+    hint: agyAuth.hint,
+    error: agyAuth.error,
+    isLoggingOut: agyAuth.isLoggingOut,
+    refreshedModelCount: agyAuth.refreshedModelCount,
+    startLogin: () => void agyAuth.startLogin(),
+    cancelLogin: () => void agyAuth.cancelLogin(),
+    logout: () => void agyAuth.logout(),
+  };
 
   // Atomically persists the chosen ready instance and dismisses onboarding in a single settings write.
   const handleEnterWorkbench = async () => {
@@ -99,16 +98,14 @@ export function OnboardingView() {
   return (
     <div
       data-testid="onboarding-view"
-      className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-8 pt-6 pb-12"
+      className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-6 py-8 [scrollbar-gutter:stable]"
     >
-      <BrandWatermark className="pointer-events-none absolute top-8 size-56" />
-
-      <div className="relative z-10 flex w-full max-w-3xl flex-col gap-6">
-        <div className="flex flex-col gap-1.5 text-center">
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+      <div className="@container relative z-10 my-auto flex w-full max-w-3xl flex-col gap-6">
+        <div className="relative flex flex-col gap-1.5 text-center">
+          <h1 className="relative z-10 text-2xl font-semibold tracking-tight text-foreground">
             {t("onboarding.title")}
           </h1>
-          <p className="text-sm text-muted-foreground">
+          <p className="relative z-10 text-sm text-muted-foreground">
             {t("onboarding.description")}
           </p>
         </div>
@@ -116,9 +113,9 @@ export function OnboardingView() {
         {/* 5 built-in first-class providers selector grid */}
         <div
           data-testid="onboarding-provider-grid"
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5"
+          className="grid grid-cols-1 gap-2.5 @md:grid-cols-2 @2xl:grid-cols-5"
         >
-          {builtinDefaults.map((entry) => {
+          {builtinEntries.map((entry) => {
             const badge = readinessBadgeSpec(entry.readiness.kind);
             const isSelected = selectedEntry?.instance.id === entry.instance.id;
             return (
@@ -129,32 +126,32 @@ export function OnboardingView() {
                 aria-pressed={isSelected}
                 onClick={() => setSelectedId(entry.instance.id)}
                 className={cn(
-                  "flex flex-col gap-2 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "flex min-w-0 flex-col gap-2 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isSelected
-                    ? "border-border-hover bg-selected"
+                    ? "border-primary bg-selected"
                     : "border-border bg-card hover:border-border-hover hover:bg-surface-hover",
                 )}
               >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="inline-flex min-w-0 items-center gap-1.5">
-                    <span
-                      className={cn(
-                        "size-2 shrink-0 rounded-full",
-                        resolveAccentDotClass(
-                          entry.instance.accentColor,
-                          entry.instance.providerKind,
-                        ),
-                      )}
-                    />
-                    <span className="truncate text-sm font-medium text-foreground">
-                      {t(entry.meta.shortNameKey)}
-                    </span>
+                <div className="flex min-w-0 items-center gap-2">
+                  <AgentBrandIcon
+                    name={t(entry.meta.shortNameKey)}
+                    iconUrl={null}
+                    origin="builtin"
+                    providerKind={entry.instance.providerKind}
+                    size="sm"
+                  />
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {t(entry.meta.shortNameKey)}
                   </span>
                 </div>
 
+                <p className="line-clamp-1 text-xs text-muted-foreground">
+                  {t(entry.meta.subtitleKey)}
+                </p>
+
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   {entry.isProbing ? (
-                    <Spinner className="size-3 shrink-0" />
+                    <AppSpinner className="size-3 shrink-0" />
                   ) : (
                     <span
                       className={cn(
@@ -173,16 +170,12 @@ export function OnboardingView() {
         {/* Selected agent status and sign-in summary with the one relevant fix action */}
         {selectedEntry && (
           <div className="flex flex-col gap-3">
-            <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border bg-card">
+            <div className="@container flex flex-col divide-y divide-border-subtle rounded-xl border border-border bg-card">
               <ProviderStatusLine
                 active={selectedEntry}
                 hostActionsAvailable={hostActionsAvailable}
                 guidance={guidance.guidance}
                 latestVersion={guidance.latestVersion}
-                terminalRoot={terminalRoot}
-                onResolveTerminalRoot={
-                  hostActionsAvailable ? handleResolveTerminalRoot : undefined
-                }
                 onRecheck={() =>
                   void recheckInstance(selectedEntry.instance.id)
                 }
@@ -191,7 +184,22 @@ export function OnboardingView() {
                 }
               />
               {selectedEntry.readiness.cliAvailable && (
-                <ProviderLoginLine active={selectedEntry} />
+                <ProviderLoginLine
+                  active={selectedEntry}
+                  action={
+                    isAntigravity ? (
+                      <AntigravityLoginButtons
+                        authMethod={agyAuthMethod}
+                        authenticated={agyAuthenticated}
+                        controller={agyController}
+                      />
+                    ) : undefined
+                  }
+                >
+                  {isAntigravity ? (
+                    <AntigravityLoginStatus controller={agyController} />
+                  ) : undefined}
+                </ProviderLoginLine>
               )}
             </div>
 

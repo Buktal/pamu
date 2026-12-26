@@ -11,13 +11,23 @@ import type {
 import { cn } from "cn";
 import { debounce } from "es-toolkit";
 import { CaseSensitive, ExternalLink, Regex, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { grepWorkspaceFiles } from "@/agent/workspaceClient";
 import { Button, Pressable } from "@/components/Button";
+import {
+  AppInputGroup,
+  AppInputGroupInput,
+  InputGroupAddon,
+  InputGroupButton,
+} from "@/components/FormField";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 
@@ -98,17 +108,25 @@ export function GrepMatchGroupCard({
               {match.lineText.trim()}
             </span>
           </Pressable>
-          <Pressable
-            type="button"
-            aria-label={t("files.grepOpenLineExternal")}
-            title={t("files.grepOpenLineExternal")}
-            onClick={() =>
-              onOpenLineExternal(group.relativePath, match.lineNumber)
-            }
-            className="shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/match:opacity-100 focus-visible:opacity-100"
-          >
-            <ExternalLink className="size-3" />
-          </Pressable>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Pressable
+                  type="button"
+                  aria-label={t("files.grepOpenLineExternal")}
+                  onClick={() =>
+                    onOpenLineExternal(group.relativePath, match.lineNumber)
+                  }
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/match:opacity-100 focus-visible:opacity-100"
+                />
+              }
+            >
+              <ExternalLink className="size-3.5" />
+            </TooltipTrigger>
+            <AppTooltipContent side="left">
+              <span className="text-sm">{t("files.grepOpenLineExternal")}</span>
+            </AppTooltipContent>
+          </Tooltip>
         </div>
       ))}
     </div>
@@ -125,11 +143,16 @@ export function WorkspaceGrepPanel({
   const [query, setQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [regex, setRegex] = useState(false);
+  const [composing, setComposing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [response, setResponse] = useState<WorkspaceGrepResponse | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (composing) {
+      return;
+    }
     const trimmed = query.trim();
     if (!trimmed) {
       setResponse(null);
@@ -170,6 +193,7 @@ export function WorkspaceGrepPanel({
     };
   }, [
     caseSensitive,
+    composing,
     executionRoot.workspaceId,
     executionRoot.worktreePath,
     query,
@@ -187,59 +211,95 @@ export function WorkspaceGrepPanel({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2.5 py-2">
-        <div className="relative flex min-w-0 flex-1 items-center">
-          <Search className="pointer-events-none absolute left-2 size-3.5 text-subtle-foreground" />
-          <Input
+        <AppInputGroup className="h-7 min-w-0 flex-1 rounded-md">
+          <InputGroupAddon align="inline-start">
+            <Search
+              aria-hidden="true"
+              className="size-3.5 text-subtle-foreground"
+            />
+          </InputGroupAddon>
+          <AppInputGroupInput
+            ref={inputRef}
             data-testid="workspace-grep-input"
             value={query}
+            onCompositionStart={() => {
+              setComposing(true);
+            }}
+            onCompositionEnd={(event) => {
+              setQuery(event.currentTarget.value);
+              setComposing(false);
+            }}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("files.grepPlaceholder")}
             aria-label={t("files.grepToggleLabel")}
-            className="h-7 bg-input pr-6 pl-7 text-sm"
+            className="text-sm"
           />
           {query && (
-            <Pressable
-              type="button"
-              aria-label={t("files.clearSearch")}
-              onClick={() => setQuery("")}
-              className="absolute right-1.5 rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-            >
-              <X className="size-3" />
-            </Pressable>
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("files.clearSearch")}
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                className="size-6 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </InputGroupButton>
+            </InputGroupAddon>
           )}
-        </div>
+        </AppInputGroup>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={t("files.grepCaseSensitive")}
-          aria-pressed={caseSensitive}
-          title={t("files.grepCaseSensitive")}
-          onClick={() => setCaseSensitive((v) => !v)}
-          className={cn(
-            "text-muted-foreground",
-            caseSensitive && "bg-selected text-foreground",
-          )}
-        >
-          <CaseSensitive className="size-3.5" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("files.grepCaseSensitive")}
+                aria-pressed={caseSensitive}
+                onClick={() => setCaseSensitive((v) => !v)}
+                className={cn(
+                  "text-muted-foreground",
+                  caseSensitive && "bg-selected text-foreground",
+                )}
+              />
+            }
+          >
+            <CaseSensitive className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">{t("files.grepCaseSensitive")}</span>
+          </AppTooltipContent>
+        </Tooltip>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={t("files.grepRegex")}
-          aria-pressed={regex}
-          title={t("files.grepRegex")}
-          onClick={() => setRegex((v) => !v)}
-          className={cn(
-            "text-muted-foreground",
-            regex && "bg-selected text-foreground",
-          )}
-        >
-          <Regex className="size-3.5" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("files.grepRegex")}
+                aria-pressed={regex}
+                onClick={() => setRegex((v) => !v)}
+                className={cn(
+                  "text-muted-foreground",
+                  regex && "bg-selected text-foreground",
+                )}
+              />
+            }
+          >
+            <Regex className="size-3.5" />
+          </TooltipTrigger>
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">{t("files.grepRegex")}</span>
+          </AppTooltipContent>
+        </Tooltip>
       </div>
 
       {response && !loading && (
@@ -258,14 +318,16 @@ export function WorkspaceGrepPanel({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 [scrollbar-gutter:stable]">
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-            <Spinner className="size-3.5" />
+            <AppSpinner className="size-3.5" />
             <span>{t("files.grepSearching")}</span>
           </div>
         ) : error ? (
-          <p className="px-2 py-4 text-xs text-destructive">{error}</p>
+          <p className="px-2 py-4 text-xs text-destructive-surface-foreground">
+            {error}
+          </p>
         ) : !query.trim() ? (
           <p className="px-2 py-6 text-center text-xs text-muted-foreground">
             {t("files.grepEmptyPrompt")}

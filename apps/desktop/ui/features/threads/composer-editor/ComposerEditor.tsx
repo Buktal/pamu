@@ -45,12 +45,14 @@ import {
   useState,
 } from "react";
 import { stepPromptHistory } from "@/features/threads/submission/followupQueueStore";
+import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
 import {
   buildInvalidReferenceIssueMap,
   PROGRAMMATIC_UPDATE_TAG,
 } from "./referenceMarkdown";
+import { $createSkillMentionNode, SkillMentionNode } from "./SkillMentionNode";
 import { SkillMentionPlugin } from "./SkillMentionPlugin";
 import { shouldSubmitComposerEnter } from "./tokenTriggers";
 import { WorkspaceMentionPlugin } from "./WorkspaceMentionPlugin";
@@ -104,8 +106,11 @@ export function replaceEditorWithPlainText(
 
 const ASCII_EMAIL_LOCAL_CHAR = /[A-Za-z0-9._%+-]/;
 
-// Inserts an `@` mention trigger at the caret (adding a separating space after ASCII identifier chars) to open the `@` popover.
-export function insertMentionTriggerInEditor(editor: LexicalEditor): void {
+// Inserts a trigger character (`@` or `$`) at the caret (adding a separating space after ASCII identifier chars).
+function insertTriggerCharInEditor(
+  editor: LexicalEditor,
+  trigger: "@" | "$",
+): void {
   editor.update(
     () => {
       const selection = $getSelection();
@@ -123,7 +128,7 @@ export function insertMentionTriggerInEditor(editor: LexicalEditor): void {
             .charAt(selection.anchor.offset - 1);
           needsLeadingSpace = ASCII_EMAIL_LOCAL_CHAR.test(prevChar);
         }
-        selection.insertText(needsLeadingSpace ? " @" : "@");
+        selection.insertText(needsLeadingSpace ? ` ${trigger}` : trigger);
         return;
       }
 
@@ -141,15 +146,84 @@ export function insertMentionTriggerInEditor(editor: LexicalEditor): void {
         const content = lastLeaf.getTextContent();
         const prevChar = content.length > 0 ? content[content.length - 1] : "";
         const prefix =
-          prevChar && ASCII_EMAIL_LOCAL_CHAR.test(prevChar) ? " @" : "@";
+          prevChar && ASCII_EMAIL_LOCAL_CHAR.test(prevChar)
+            ? ` ${trigger}`
+            : trigger;
         const nextText = `${content}${prefix}`;
         lastLeaf.setTextContent(nextText);
         lastLeaf.select(nextText.length, nextText.length);
       } else {
-        const node = $createTextNode("@");
+        const node = $createTextNode(trigger);
         last.append(node);
         node.select(1, 1);
       }
+    },
+    { discrete: true },
+  );
+}
+
+// Inserts an `@` mention trigger at the caret (adding a separating space after ASCII identifier chars) to open the `@` popover.
+export function insertMentionTriggerInEditor(editor: LexicalEditor): void {
+  insertTriggerCharInEditor(editor, "@");
+}
+
+// Inserts a `$` skill trigger at the caret (adding a separating space after ASCII identifier chars) to open the `$` popover.
+export function insertSkillTriggerInEditor(editor: LexicalEditor): void {
+  insertTriggerCharInEditor(editor, "$");
+}
+
+// Inserts an atomic `$<skillName>` inline skill mention chip followed by a trailing space, adding a leading space after ASCII identifier chars.
+export function insertSkillMentionInEditor(
+  editor: LexicalEditor,
+  skillName: string,
+): void {
+  editor.update(
+    () => {
+      const skillNode = $createSkillMentionNode({ name: skillName });
+      const trailingSpace = $createTextNode(" ");
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) {
+        const anchorNode = selection.anchor.getNode();
+        let needsLeadingSpace = false;
+        if (
+          selection.isCollapsed() &&
+          selection.anchor.type === "text" &&
+          $isTextNode(anchorNode) &&
+          selection.anchor.offset > 0
+        ) {
+          const prevChar = anchorNode
+            .getTextContent()
+            .charAt(selection.anchor.offset - 1);
+          needsLeadingSpace = ASCII_EMAIL_LOCAL_CHAR.test(prevChar);
+        }
+        selection.insertNodes(
+          needsLeadingSpace
+            ? [$createTextNode(" "), skillNode, trailingSpace]
+            : [skillNode, trailingSpace],
+        );
+        trailingSpace.selectEnd();
+        return;
+      }
+      const root = $getRoot();
+      const last = root.getLastChild();
+      if ($isElementNode(last)) {
+        const lastLeaf = last.getLastChild();
+        const content = $isTextNode(lastLeaf) ? lastLeaf.getTextContent() : "";
+        const prevChar = content.length > 0 ? content[content.length - 1] : "";
+        const needsLeadingSpace = Boolean(
+          prevChar && ASCII_EMAIL_LOCAL_CHAR.test(prevChar),
+        );
+        last.append(
+          ...(needsLeadingSpace
+            ? [$createTextNode(" "), skillNode, trailingSpace]
+            : [skillNode, trailingSpace]),
+        );
+      } else {
+        const paragraph = $createParagraphNode();
+        paragraph.append(skillNode, trailingSpace);
+        root.append(paragraph);
+      }
+      trailingSpace.selectEnd();
     },
     { discrete: true },
   );
@@ -297,6 +371,12 @@ function buildComposerEditorHandle(
     },
     insertMentionTrigger: () =>
       scheduleFocusedEditorAction(editor, insertMentionTriggerInEditor),
+    insertSkillTrigger: () =>
+      scheduleFocusedEditorAction(editor, insertSkillTriggerInEditor),
+    insertSkillMention: (skillName: string) =>
+      scheduleFocusedEditorAction(editor, (ed) =>
+        insertSkillMentionInEditor(ed, skillName),
+      ),
     insertSlashTrigger: () =>
       scheduleFocusedEditorAction(editor, insertSlashTriggerInEditor),
     insertText: (text: string) => insertNormalizedTextInEditor(editor, text),
@@ -350,6 +430,7 @@ function ComposerInnerBridge({
 }: ComposerInnerBridgeProps) {
   const [editor] = useLexicalComposerContext();
   const composingRef = useRef(false);
+  const imeGuardRef = useRef(createImeCompositionGuard());
   const lastEmittedTextRef = useRef<string>(value);
   const lastHydratedKeyRef = useRef<string | null>(null);
   const historyCursorRef = useRef<number | null>(null);
@@ -364,12 +445,13 @@ function ComposerInnerBridge({
     editor.setEditable(!disabled);
   }, [disabled, editor]);
 
-  // Tracks Lexical composition events for CJK IME Enter protection.
+  // Tracks Lexical composition events for CJK IME Enter protection with post-composition grace window.
   useEffect(() => {
     const unregisterStart = editor.registerCommand(
       COMPOSITION_START_COMMAND,
       () => {
         composingRef.current = true;
+        imeGuardRef.current.onCompositionStart();
         return false;
       },
       COMMAND_PRIORITY_LOW,
@@ -378,6 +460,7 @@ function ComposerInnerBridge({
       COMPOSITION_END_COMMAND,
       () => {
         composingRef.current = false;
+        imeGuardRef.current.onCompositionEnd();
         return false;
       },
       COMMAND_PRIORITY_LOW,
@@ -494,7 +577,8 @@ function ComposerInnerBridge({
         const composing =
           composingRef.current ||
           editor.isComposing() ||
-          Boolean(event && isImeComposing(event));
+          imeGuardRef.current.isComposingOrRecentlyEnded() ||
+          Boolean(event && isSubmitEnterBlocked(event, imeGuardRef.current));
         const snapshot = readEditorSnapshot(editor);
         const shouldSubmit = shouldSubmitComposerEnter({
           shiftKey: event?.shiftKey,
@@ -568,12 +652,12 @@ export const ComposerEditor = forwardRef<
   const [initialConfig] = useState(() => ({
     namespace: "pamu-composer",
     editable: !disabled,
-    nodes: [WorkspaceReferenceNode, ...extraNodes],
+    nodes: [WorkspaceReferenceNode, SkillMentionNode, ...extraNodes],
     onError: (error: Error) => {
       throw error;
     },
     theme: {
-      paragraph: "m-0 leading-6",
+      paragraph: "m-0 leading-[1.6]",
     },
   }));
 
@@ -634,7 +718,7 @@ export const ComposerEditor = forwardRef<
                 aria-placeholder={placeholder}
                 data-testid="composer-lexical-input"
                 placeholder={
-                  <div className="pointer-events-none absolute top-0 right-0 left-0 select-none text-base text-subtle-foreground">
+                  <div className="pointer-events-none absolute top-0 right-0 left-0 select-none text-base text-placeholder-foreground">
                     {placeholder}
                   </div>
                 }
