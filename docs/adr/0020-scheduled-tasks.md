@@ -9,7 +9,7 @@
 ### 同进程子系统与单基线存储
 
 - `ScheduledTaskService` 作为 `RuntimeServices` 第 8 个同级子系统与 `agent.sqlite3` 共存，零独立调度子进程、零第二 SQLite 库。
-- `agent.sqlite3` 新增 `scheduled_tasks`（`workspace_id` 使用 `ON DELETE RESTRICT`，并将 `schedule_kind` 与 `worktree_mode` 提升为显式受约束列，与 `schedule_json`/`worktree_config_json` 并存）与 `scheduled_task_runs` 两张 `STRICT` 表（单一基线共 17 表）；保存 Lexical 结构化 `rich_prompt_json` 与 `references_json`，完整保留 `/` 命令、`$` 技能与 `@` 工作区引用。
+- `agent.sqlite3` 新增 `scheduled_tasks`（`workspace_id` 使用 `ON DELETE RESTRICT`，并将 `schedule_kind` 与 `worktree_mode` 提升为显式受约束列，与 `schedule_json`/`worktree_config_json` 并存）与 `scheduled_task_runs` 两张 `STRICT` 表（单一基线共 18 表，含 `thread_session_cursors`）；保存 Lexical 结构化 `rich_prompt_json` 与 `references_json`，完整保留 `/` 命令、`$` 技能与 `@` 工作区引用。
 - 启动对账将残留 `running` 的 `scheduled_task_runs` 结算为 `interrupted`，同步回填所属任务 `last_run_status`。
 - 绑定工作区迁移/合并时重归属 `scheduled_tasks`；非空检查与空工作区驱逐均保护持有定时任务的工作区。
 

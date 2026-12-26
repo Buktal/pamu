@@ -36,7 +36,7 @@
 ## 核心编排不变量
 
 - **锁内零阻塞 I/O**：持有 `tokio::sync::Mutex<State>` 期间严禁执行任何磁盘、SQLite、Git 或网络阻塞 I/O；信任摘要哈希、附件拷贝/删除与 SQLite 读写全部在锁外经 `spawn_blocking` 完成。
-- **存储并发隔离**：`agent.sqlite3`（17 表 `STRICT` / schema v1）经 `StoreHandle` 拆分单专用写线程与 `r2d2_sqlite` 读连接池；规范化路径防重复登记（`MAX_WORKSPACES = 200`）。
+- **存储并发隔离**：`agent.sqlite3`（18 表 `STRICT` / schema v1）经 `StoreHandle` 拆分单专用写线程与 `r2d2_sqlite` 读连接池；规范化路径防重复登记（`MAX_WORKSPACES = 200`）。
 - **单流与活动广播**：单线程事件缓冲 512 条（`seq` 断档重拉快照），独立广播轻量全局线程活动流；重启时未终结轮次统一对账为 `interrupted`。
 - **凭据脱敏与内存水合**：落库、广播与导出前按实例活跃凭据全量脱敏（`[REDACTED]`）；宿主经 `DesktopInstanceResolver` / `DesktopExternalMcpResolver` 在调用前内存水合 `secrets.enc` 凭据。
 - **流订阅追踪**：桌面宿主以泛型 `StreamSubscriptionRegistry<T>` 托管线程与终端流转发协程，统一纳入 `ExitCoordinator` 的 `TaskTracker` 与 `CancellationToken`。
@@ -48,7 +48,7 @@
 | 工作区与受管 Worktree        | `workspace/`、`worktrees/`                                                                                                         | 以 `git worktree list --porcelain -z` 与两级受管布局为唯一事实源；`.worktreeinclude` 复制、`.pamu/worktree-setup.json` 发现、共享 `Arc<GitCli>`、同步拆除闸门与拆除前监听清理（ADR 0011）                     |
 | 工作区检查点                 | `checkpoints/`                                                                                                                     | 隐藏 Git ref `refs/pamu/checkpoints/...` 零污染快照、共享 `Arc<GitCli>`、冲突分级预览、TOCTOU 复核与 `pre-restore` 单调用回滚（ADR 0012）                                                                     |
 | 本地 Git、推送与 PR          | `git_delivery/`、`git/`、`pull_requests/`                                                                                          | 纯叶模块 `git_delivery/` 断开 `git/` 与 `pull_requests/` 双向耦合；共享异步 `ManagedChild` `GitCli`，受 `GitWriteLeaseGate` + `WorktreeRemovalGate` 互斥；本地 Git、非强推与 `gh` CLI 集成（ADR 0007 / 0013） |
-| 会话进阶操作                 | `runtime/compaction/`、`runtime/session_ops/`、`storage/session_ops/`                                                              | 单活跃绑定、压缩、分叉、安全导入、单向确定性交接与内嵌有界子 Agent 轨迹（ADR 0014）                                                                                                                           |
+| 会话进阶操作                 | `runtime/compaction/`、`runtime/session_ops/`、`storage/session_ops/`                                                              | 有界驻留会话游标（`A → B → A` `delta_resume`）、压缩、分叉、安全导入、结构化交接与内嵌有界子 Agent 轨迹（ADR 0014）                                                                                           |
 | 规则技能与外部 MCP           | `extensions/`                                                                                                                      | `ExtensionsCoordinator` 只读发现规则与技能（绝不代拼提示词）、独立有界缓存、SHA-256 摘要信任门禁、6 家陌生工作区拦截、按会话原生直传与 `rmcp` 按需探活（ADR 0015）                                            |
 | 用量、定价与配额             | `usage/`、`storage/usage/`                                                                                                         | `UsageCoordinator` 维护 Pamu 单源明细与自然日滚存、`models.dev` 纳美元动态定价与三态可信度、被动带内配额窗口（ADR 0016）                                                                                      |
 | 灾备、终端、文件、附件与诊断 | `storage/backup/snapshot.rs`、`storage/backup/recovery.rs`、`terminal/`、`workspace_files/`、`attachments/`、`diagnostics_bundle/` | 在线快照与冷替换、托管 PTY 与 `vte` 裁剪、只读预览、`nucleo-matcher` 无锁索引、ripgrep 搜索、`BatchingDebouncer` 共享防抖监听、两阶段附件、离线脱敏诊断包（ADR 0006–0009 / 0017）                             |

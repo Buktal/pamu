@@ -26,17 +26,18 @@
 
 ### 线程、历史分页、检索与草稿
 
-| 常量                                                             | 值                    |
-| ---------------------------------------------------------------- | --------------------- |
-| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`         | `120` / `80` 字符     |
-| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`              | `200` 轮 / `2 MiB`    |
-| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS` | `500` 轮 / `400` 段   |
-| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）            | `64` 条               |
-| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                     | `50` 条               |
-| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                | `200` / `3` 字符      |
-| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                | `50` / `240`          |
-| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                   | `256 KiB` / `64` 线程 |
-| `MAX_WORKSPACES`（`storage/workspaces.rs`）                      | `200`                 |
+| 常量                                                                     | 值                    |
+| ------------------------------------------------------------------------ | --------------------- |
+| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                 | `120` / `80` 字符     |
+| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                      | `200` 轮 / `2 MiB`    |
+| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`         | `500` 轮 / `400` 段   |
+| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                    | `64` 条               |
+| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                             | `50` 条               |
+| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                        | `200` / `3` 字符      |
+| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                        | `50` / `240`          |
+| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                           | `256 KiB` / `64` 线程 |
+| `MAX_QUEUED_FOLLOWUPS` / `MAX_QUEUED_THREADS`（`followupQueueStore.ts`） | `16` 条 / `64` 线程   |
+| `MAX_WORKSPACES`（`storage/workspaces.rs`）                              | `200`                 |
 
 ### 本地定时任务
 
@@ -103,6 +104,7 @@
 | 元素拾取轮询（`browser_preview/mod.rs`）：间隔 / 最大次数（总超时）                                                 | `75 ms` / `4,000`（`5 min`）           |
 | `MAX_SELECTION_QUOTE_CHARS` / `MAX_SELECTION_QUOTES_TOTAL_CHARS`                                                    | `8,000` / `16,000` 字符                |
 | `MAX_PPTX_ELEMENT_COMMENT_CHARS`                                                                                    | `1,000` 字符                           |
+| `MAX_THREAD_SESSION_CURSORS`                                                                                        | `16` 条                                |
 | `CONTEXT_HANDOFF_MAX_TOKENS` / `CONTEXT_HANDOFF_MAX_BYTES`                                                          | `16,000` / `64 KiB`                    |
 | `CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW` / `CONTEXT_HANDOFF_MIN_RESERVE_TOKENS` / `CONTEXT_HANDOFF_RESERVE_PERCENT` | `128,000` / `16,000` / `25%`           |
 | `CONTEXT_HANDOFF_MAX_MESSAGE_BYTES` / `CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES`                                      | `6 KiB` / `512 B`                      |
@@ -120,7 +122,7 @@
 | `MAX_USER_EXTERNAL_MCP_SERVERS` / `MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`                 | `64` / `64`                    |
 | `MAX_WORKSPACE_EXTENSION_TRUST_RECORDS`                                                | `256`                          |
 | `MAX_WORKSPACE_PROJECT_RULES` / `MAX_PROJECT_RULE_PREVIEW_BYTES`                       | `32` / `100 KiB`               |
-| `MAX_WORKSPACE_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`                                 | `128` / `250` 字符             |
+| `MAX_WORKSPACE_SKILLS` / `MAX_TURN_SKILLS` / `MAX_SKILL_DESCRIPTION_CHARS`             | `128` / `16` / `250` 字符      |
 | `EXTERNAL_MCP_STDERR_MAX_BYTES` / `EXTERNAL_MCP_PROBE_MAX_CONCURRENCY`                 | `4 KiB` / `4`                  |
 | `EXTERNAL_MCP_PROBE_TIMEOUT_MS` / `EXTERNAL_MCP_PING_TIMEOUT_MS`                       | `30 s` / `5 s`                 |
 | `ACP_REGISTRY_MAX_BYTES` / `ACP_REGISTRY_MAX_AGENTS` / `ACP_REGISTRY_FETCH_TIMEOUT_MS` | `1 MiB` / `512` / `15 s`       |

@@ -15,7 +15,7 @@ AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边�
 - [ADR 0011 · 受管 Worktree 与执行根目录](0011-managed-worktree-isolation-and-execution-root.md) — **触发域**：`ExecutionRoot`、`threads.worktree_path`、`git worktree list`、两级布局、`.worktreeinclude`、Setup 钩子、Windows junction 安全拆除
 - [ADR 0012 · 工作区检查点与安全恢复](0012-workspace-checkpoints-and-file-restore.md) — **触发域**：隐藏 ref `refs/pamu/checkpoints/...`、临时 index 预热、冲突分级、TOCTOU 复核、`pre-restore` 自动回滚
 - [ADR 0013 · Git 远端交付与 PR 审查](0013-git-remote-delivery-and-pull-request-review.md) — **触发域**：`GitStatusSummary`、受控推送、`GitPushFailureKind`、`GitHubCliProvider`/`gh`、CI 分组去重、`thread_pull_requests`
-- [ADR 0014 · 会话进阶操作与单向交接](0014-native-session-operations-and-provider-handoff.md) — **触发域**：单活跃绑定、`<earlier_conversation>` 交接、`/compact`、分叉、安全导入、`TurnItem::SubagentSummary`
+- [ADR 0014 · 会话进阶操作、驻留游标与增量交接](0014-native-session-operations-and-provider-handoff.md) — **触发域**：`thread_session_cursors`、`A → B → A` `delta_resume`、`TurnInput.handoff_context`、`/compact`、分叉、安全导入、`TurnItem::SubagentSummary`
 - [ADR 0015 · 规则技能、摘要信任与外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md) — **触发域**：只读规则/技能、`disabledUserSkills`、SHA-256 摘要信任、`.mcp.json`、原生直传 MCP、OpenCode `ServerKey`、`rmcp` 探活
 - [ADR 0016 · 单源用量、动态定价与配额](0016-usage-telemetry-pricing-and-runtime-status.md) — **触发域**：`usage_records`、`models.dev` 纳美元定价、`CostConfidence`、`usage_daily_rollups`、范围索引、带内 `quota_windows`
 - [ADR 0017 · 退出屏障、快照灾备与卸载边界](0017-complete-exit-recovery-and-uninstall.md) — **触发域**：`ExitCoordinator`、`rusqlite::backup`、冷替换、启动损坏/锁冲突原生弹窗、`hooks.nsi` 保留 `worktrees/`
