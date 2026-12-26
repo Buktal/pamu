@@ -264,7 +264,8 @@ describe("ADR 0001 Settings -> Providers convergence", () => {
     ).toEqual(["providers"]);
   });
 
-  test("navigation store routes store, detail, and manage sub-views inside Settings -> Providers", () => {
+  test("navigation store routes store, detail, and manage sub-views inside Settings -> Providers", async () => {
+    await i18n.changeLanguage("zh-CN");
     const nav = useNavigationStore.getState();
     nav.openMarketplace({ view: "store" });
     expect(useNavigationStore.getState().activeView).toBe("settings");

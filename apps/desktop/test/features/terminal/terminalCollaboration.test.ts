@@ -18,7 +18,10 @@ import type { IBufferCell, IBufferLine } from "@xterm/xterm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { installTestTransports } from "#test/support/transportHarness";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -151,6 +154,7 @@ function makeWideBufferLine(
 }
 
 afterEach(async () => {
+  resetTestTransports();
   useDraftStore.getState().reset();
   useLayoutStore.getState().setSidePaneOpen(false);
   useWorkbenchSyncStore.setState(useWorkbenchSyncStore.getInitialState(), true);

@@ -15,6 +15,7 @@ import {
 import {
   notifyMainWindowReady,
   reportUiFailure,
+  resetUiFailureReporting,
   watchUiFailures,
 } from "@/agent/startup";
 
@@ -182,6 +183,7 @@ describe("startup lifecycle host gate", () => {
       disposeRebound();
       expect(listeners).toEqual([]);
     } finally {
+      resetUiFailureReporting();
       fake.restore();
     }
   });

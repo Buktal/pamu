@@ -34,7 +34,10 @@ import {
   RemoveWorktreeConfirmDialogBody,
 } from "@/features/workspace/worktree-manage";
 import i18n from "@/i18n";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
+import {
+  buildExecutionRootKey,
+  createExecutionRootTarget,
+} from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
 import { useWorkbenchSyncStore } from "@/state";
 
@@ -134,10 +137,20 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     const clean = makeWorktree({ bucket: "1111aaaa" });
     let items = [clean];
     const removeCalls: RemoveManagedWorktreeRequest[] = [];
-    const closeSpy = spyOn(
-      useWorkspaceFilePreviewStore.getState(),
-      "closeExecutionRootTabs",
-    );
+    const removedRootKey = buildExecutionRootKey("ws-1", clean.path);
+    useWorkspaceFilePreviewStore.setState({
+      byRoot: {
+        [removedRootKey]: {
+          target: createExecutionRootTarget({
+            workspaceId: "ws-1",
+            worktreePath: clean.path,
+            workspacePath: "/repo/pamu",
+          }),
+          tabs: [],
+          activeTabPath: null,
+        },
+      },
+    });
     const invalidateSpy = spyOn(appQueryClient, "invalidateQueries");
 
     installTestTransports({
@@ -193,12 +206,11 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       ]);
       expect(store.getState().confirmTarget).toBeNull();
       expect(store.getState().list?.worktrees).toHaveLength(0);
-      expect(closeSpy).toHaveBeenCalledWith(
-        buildExecutionRootKey("ws-1", clean.path),
-      );
+      expect(
+        useWorkspaceFilePreviewStore.getState().byRoot[removedRootKey],
+      ).toBeUndefined();
       expect(invalidateSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
     } finally {
-      closeSpy.mockRestore();
       invalidateSpy.mockRestore();
     }
   });

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { GitStatusSnapshot } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { decodeHtml } from "#test/support/html";
 import { Dialog } from "@/components/ui/dialog";
 import { GitBranchSwitchAssistDialogBody } from "@/features/workspace/git-workflow/GitBranchSwitchAssistDialog";
 import { GitCommitDialogBody } from "@/features/workspace/git-workflow/GitCommitDialog";
@@ -133,14 +134,6 @@ function extractButtonTag(html: string, testId: string): string {
     throw new Error(`Expected button with data-testid="${testId}"`);
   }
   return match[0];
-}
-
-// Decodes React `renderToStaticMarkup` HTML character entities for localized string assertions.
-function decodeHtml(html: string): string {
-  return html
-    .replace(/&#x27;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, "&");
 }
 
 afterEach(async () => {
