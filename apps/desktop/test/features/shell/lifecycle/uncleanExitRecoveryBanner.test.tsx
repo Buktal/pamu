@@ -48,6 +48,7 @@ describe("Idle unclean exit recovery banner", () => {
       reconciledTurns: [],
       uncleanExit: null,
       uncleanExitDismissed: false,
+      dismissedUncleanRunId: null,
     });
     useDialogStore.setState({
       diagnosticBundleOpen: false,
@@ -99,13 +100,15 @@ describe("Idle unclean exit recovery banner", () => {
     expect(html).toContain('data-testid="unclean-exit-dismiss"');
   });
 
-  test("banner action handlers open diagnostic bundle dialog and hide container until next startup recovery", async () => {
+  test("banner action handlers open diagnostic bundle dialog, notify host on dismiss, and keep same runId suppressed", async () => {
+    let dismissCalls = 0;
     useLifecycleStore.setState({
       reconciledTurns: [],
       uncleanExit: {
         previousRunId: "run-idle-456",
       },
       uncleanExitDismissed: false,
+      dismissedUncleanRunId: null,
     });
 
     const viewHtml = renderBannerView("run-idle-456");
@@ -114,7 +117,27 @@ describe("Idle unclean exit recovery banner", () => {
     openUncleanExitDiagnostics();
     expect(useDialogStore.getState().diagnosticBundleOpen).toBe(true);
 
+    installTestTransports({
+      shell: {
+        dismissUncleanExit: async () => {
+          dismissCalls += 1;
+        },
+        getStartupRecovery: async () => ({
+          reconciledTurns: [],
+          uncleanExit: {
+            previousRunId: "run-idle-456",
+          },
+        }),
+      },
+    });
     dismissUncleanExitBanner();
+    await Bun.sleep(0);
+    expect(dismissCalls).toBe(1);
+    expect(useLifecycleStore.getState().uncleanExitDismissed).toBe(true);
+    expect(selectVisibleUncleanExit(useLifecycleStore.getState())).toBeNull();
+
+    // Re-loading the exact same previousRunId remains suppressed.
+    await useLifecycleStore.getState().loadStartupRecovery();
     expect(useLifecycleStore.getState().uncleanExitDismissed).toBe(true);
     expect(selectVisibleUncleanExit(useLifecycleStore.getState())).toBeNull();
 

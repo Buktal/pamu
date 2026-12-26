@@ -25,10 +25,20 @@ import {
   useWorkspacesQuery,
 } from "@/features/workspace/useWorkspaces";
 import { useHomeWorktreeState } from "@/features/workspace/worktree-creation";
-import { useNavigationStore } from "@/state";
+import {
+  parsePromptSelectionQuotes,
+  type SelectionQuoteItem,
+} from "@/lib/selection-quotes";
+import {
+  HOME_COMPOSER_SCOPE,
+  useNavigationStore,
+  useSelectionQuoteStore,
+} from "@/state";
 import { greetingKeyForHour, useAdaptiveGreeting } from "./useAdaptiveGreeting";
 import { useHomeExecutionPresets } from "./useHomeExecutionPresets";
 import { useHomeSubmission } from "./useHomeSubmission";
+
+const EMPTY_QUOTES: readonly SelectionQuoteItem[] = [];
 
 type HomeTranslator = TFunction;
 type ActiveProviderEntry = ReturnType<
@@ -97,10 +107,16 @@ function useHomeDraftState() {
     clearAttachmentsRef.current();
   }, []);
 
-  // Restores a discarded Worktree launch's prompt and rich tokens back into HomeView's composer.
+  // Releases submitted Home quotes after a Worktree first turn succeeds (even without attachments).
+  const handleClearSubmittedWorktreeQuotes = useCallback(() => {
+    useSelectionQuoteStore.getState().clearQuotes(HOME_COMPOSER_SCOPE);
+  }, []);
+
+  // Restores a discarded Worktree launch's visible prompt and rich tokens back into HomeView's composer.
   const handleRestoreWorktreeDraft = useCallback(
     (promptText: string, nextRichDraft: ComposerRichDraftPayload | null) => {
-      setDraft(promptText);
+      const { visiblePrompt } = parsePromptSelectionQuotes(promptText);
+      setDraft(visiblePrompt);
       setRichDraft(nextRichDraft);
       setComposerError(null);
       setComposerRestoreNonce((nonce) => nonce + 1);
@@ -125,6 +141,7 @@ function useHomeDraftState() {
     clearAttachmentsRef,
     handleClearSubmittedWorktreeDraft,
     handleClearSubmittedWorktreeAttachments,
+    handleClearSubmittedWorktreeQuotes,
     handleRestoreWorktreeDraft,
   };
 }
@@ -180,6 +197,7 @@ export function useHomeComposerState() {
     onClearSubmittedHomeDraft: draftState.handleClearSubmittedWorktreeDraft,
     onClearSubmittedHomeAttachments:
       draftState.handleClearSubmittedWorktreeAttachments,
+    onClearSubmittedHomeQuotes: draftState.handleClearSubmittedWorktreeQuotes,
     onRestoreHomeDraft: draftState.handleRestoreWorktreeDraft,
     onHandoffFailedSubmission: handoffFailedHomeSubmission,
   });
@@ -211,10 +229,14 @@ export function useHomeComposerState() {
   draftState.clearAttachmentsRef.current =
     attachments.clearSubmittedAttachments;
 
+  const quotes = useSelectionQuoteStore(
+    (state) => state.quotesByScope[HOME_COMPOSER_SCOPE] ?? EMPTY_QUOTES,
+  );
   const hasDraft =
     draftState.draft.trim().length > 0 ||
     (draftState.richDraft?.references.length ?? 0) > 0 ||
-    attachments.readyMetas.length > 0;
+    attachments.readyMetas.length > 0 ||
+    quotes.length > 0;
   const status = useHomeGreetingAndNotice({
     activeWorkspace,
     resolvedActiveInstance: presets.resolvedActiveInstance,
@@ -258,6 +280,7 @@ export function useHomeComposerState() {
     worktreeState,
     selectedExistingWorktreePath,
     attachments,
+    quotes,
     hasDraft,
     busy,
     ...status,

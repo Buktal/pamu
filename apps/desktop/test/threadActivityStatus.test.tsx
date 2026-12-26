@@ -423,7 +423,7 @@ describe("sidebar thread activity store & status dots", () => {
     expect(failedHtml).toContain("bg-destructive");
   });
 
-  test("keeps relative timestamp visible after pointer selection and omits export actions from SidebarThreadRow", () => {
+  test("keeps relative timestamp visible at rest and swaps to quick Archive button on hover/focus", () => {
     const thread = makeThread("t-selected");
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -440,9 +440,35 @@ describe("sidebar thread activity store & status dots", () => {
       </I18nextProvider>,
     );
     expect(html).toContain('data-testid="sidebar-thread-timestamp"');
+    expect(html).toContain('data-testid="sidebar-thread-hover-archive"');
     expect(html).toContain("h-8");
     expect(html).toContain("group-has-[:focus-visible]/thread:opacity-0");
     expect(html).not.toContain("group-focus-within/thread:opacity-0");
+    expect(html).not.toContain('aria-label="更多对话操作"');
     expect(html).not.toContain("sidebar-export-markdown");
+  });
+
+  test("marks hover Archive button aria-disabled while running or awaiting approval", () => {
+    const thread = makeThread("t-running");
+    for (const status of ["running", "pending-approval"] as const) {
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SidebarThreadRow
+            thread={thread}
+            isSelected={false}
+            liveStatus={status}
+            locale="zh-CN"
+            onSelect={() => {}}
+            onRename={async () => true}
+            onTogglePin={async () => {}}
+            onArchive={async () => {}}
+            onRequestDelete={() => {}}
+          />
+        </I18nextProvider>,
+      );
+      expect(html).toContain('data-testid="sidebar-thread-hover-archive"');
+      expect(html).toContain('aria-disabled="true"');
+      expect(html).toContain("cursor-not-allowed");
+    }
   });
 });

@@ -129,7 +129,7 @@ describe("i18n domain locality, parity, and terminology", () => {
 
   test("narrows only leaf translation keys in isTranslationKey and rejects branch objects", () => {
     expect(isTranslationKey("errors.codes.unknown_provider")).toBe(true);
-    expect(isTranslationKey("composer.slashBadgeLocal")).toBe(true);
+    expect(isTranslationKey("composer.slashSectionTitle")).toBe(true);
     expect(isTranslationKey("errors")).toBe(false);
     expect(isTranslationKey("errors.codes")).toBe(false);
     expect(isTranslationKey("errors.codes.not_a_real_code")).toBe(false);

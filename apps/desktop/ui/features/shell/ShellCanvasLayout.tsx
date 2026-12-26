@@ -3,10 +3,21 @@
  * - `ShellWorkspaceBody`: routes between Settings, first-launch Onboarding, and the workspace stage + terminal drawer.
  * - `ShellHorizontalCanvas`: pairs the floating main sheet beside the sibling `WorkspaceSidePane`.
  */
-import type { ProviderCapabilities, Workspace } from "@pamu/contracts";
+import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
+import {
+  MarkdownWorkspaceContext,
+  type MarkdownWorkspaceContextValue,
+} from "@/components/markdown";
 import { useAnimatedResizablePanel } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
 import {
@@ -19,21 +30,25 @@ import {
   MAX_TERMINAL_DRAWER_SIZE,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { SubagentStatusAvatar } from "@/features/threads/turn/SubagentSummaryRow";
+import { SubagentSidePaneTabIcon } from "@/features/threads/turn/SubagentSummaryRow";
+import { useBrowserTabsLifecycle } from "@/features/workspace/browser/useBrowserTabsLifecycle";
 import type { useWorkspaceGitSync } from "@/features/workspace/git";
 import {
   deleteArchivedWorkspaceThreads,
   deleteWorkspaceThread,
   restoreWorkspaceThread,
 } from "@/features/workspace/workspaceCommands";
+import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import {
   deriveCommandTargetExecutionRoot,
   type ExecutionRootContext,
 } from "@/lib/executionRoot";
+import { formatSideChatTabTitle } from "@/lib/selection-quotes";
 import {
   type ShellView,
   type TerminalExecutionRootRef,
   useLayoutStore,
+  useSelectionQuoteStore,
   useWorkspacesQuery,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
@@ -104,6 +119,21 @@ const DiffWorkerPoolProvider = lazy(() =>
 const SubagentDetailPane = lazy(() =>
   import("@/features/threads/turn/SubagentDetailPane").then((m) => ({
     default: m.SubagentDetailPane,
+  })),
+);
+const SubagentDirectoryPane = lazy(() =>
+  import("@/features/threads/subagents").then((m) => ({
+    default: m.SubagentDirectoryPane,
+  })),
+);
+const SideChatPane = lazy(() =>
+  import("@/features/threads/side-chat").then((m) => ({
+    default: m.SideChatPane,
+  })),
+);
+const BrowserPreviewPane = lazy(() =>
+  import("@/features/workspace/browser/BrowserPreviewPane").then((m) => ({
+    default: m.BrowserPreviewPane,
   })),
 );
 
@@ -389,8 +419,95 @@ export interface ShellHorizontalCanvasProps {
   suppressSidePaneAnimation?: boolean;
   sidePaneReservedRightSlot?: "none" | "toggle" | "window-controls" | "both";
   activeExecutionRoot: ExecutionRootContext | null;
+  activeThread?: Thread | null;
   gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
   mainSheet: ReactNode;
+}
+
+// Renders the mounted right sibling side pane wired to lazy domain tab views.
+function SidePaneCanvasContent({
+  showRightSidePane,
+  sidePaneReservedRightSlot,
+  activeExecutionRoot,
+  activeThread,
+  gitStatusByPath,
+  sidePaneMarkdownCtx,
+  onOpenCodeComment,
+}: {
+  showRightSidePane: boolean;
+  sidePaneReservedRightSlot: "none" | "toggle" | "window-controls" | "both";
+  activeExecutionRoot: ExecutionRootContext | null;
+  activeThread: Thread | null;
+  gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
+  sidePaneMarkdownCtx: MarkdownWorkspaceContextValue | null;
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
+}) {
+  return (
+    <div
+      aria-hidden={!showRightSidePane}
+      inert={!showRightSidePane || undefined}
+      className="flex h-full min-h-0 w-full min-w-0 flex-1"
+    >
+      <Suspense fallback={<ShellPaneFallback />}>
+        <DiffWorkerPoolProvider>
+          <MarkdownWorkspaceContext.Provider value={sidePaneMarkdownCtx}>
+            <WorkspaceSidePane
+              executionRoot={activeExecutionRoot}
+              showCloseButton={false}
+              showWindowControls={false}
+              reservedRightSlot={sidePaneReservedRightSlot}
+              filesSlot={
+                <Suspense fallback={<ShellPaneFallback />}>
+                  <WorkspaceFilesPane
+                    executionRoot={activeExecutionRoot}
+                    gitStatusByPath={gitStatusByPath}
+                  />
+                </Suspense>
+              }
+              changesSlot={
+                <Suspense fallback={<ShellPaneFallback />}>
+                  <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
+                </Suspense>
+              }
+              renderSubagentTabIcon={(tab) => (
+                <SubagentSidePaneTabIcon tab={tab} />
+              )}
+              renderSubagentDetailPane={(tab) => (
+                <Suspense fallback={<ShellPaneFallback />}>
+                  <SubagentDetailPane
+                    key={tab.tabId}
+                    tab={tab}
+                    executionPath={activeExecutionRoot?.executionPath ?? null}
+                    onOpenCodeComment={onOpenCodeComment}
+                  />
+                </Suspense>
+              )}
+              renderSubagentDirectoryPane={(threadId) => (
+                <Suspense fallback={<ShellPaneFallback />}>
+                  <SubagentDirectoryPane threadId={threadId} />
+                </Suspense>
+              )}
+              renderSideChatPane={(tab) => (
+                <Suspense fallback={<ShellPaneFallback />}>
+                  <SideChatPane
+                    key={tab.tabId}
+                    tab={tab}
+                    parentThread={activeThread}
+                  />
+                </Suspense>
+              )}
+              renderBrowserPane={(tab) => (
+                <Suspense fallback={<ShellPaneFallback />}>
+                  <BrowserPreviewPane key={tab.tabId} tab={tab} />
+                </Suspense>
+              )}
+            />
+          </MarkdownWorkspaceContext.Provider>
+        </DiffWorkerPoolProvider>
+      </Suspense>
+    </div>
+  );
 }
 
 // Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane with 200ms smooth open/close.
@@ -399,7 +516,9 @@ export function ShellHorizontalCanvas({
   suppressSidePaneAnimation = false,
   sidePaneReservedRightSlot = "none",
   activeExecutionRoot,
+  activeThread = null,
   gitStatusByPath,
+  onOpenCodeComment,
   mainSheet,
 }: ShellHorizontalCanvasProps) {
   const { t } = useTranslation();
@@ -409,8 +528,36 @@ export function ShellHorizontalCanvas({
   const setSidePaneResizing = useLayoutStore(
     (state) => state.setSidePaneResizing,
   );
+  const pendingSideChatRequest = useSelectionQuoteStore(
+    (state) => state.pendingSideChatRequest,
+  );
   const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
     useState(false);
+
+  useBrowserTabsLifecycle({
+    showRightSidePane,
+    activeThreadId: activeThread?.id ?? null,
+  });
+
+  // Consumes pending "Ask in side chat" handoffs from timelines and Markdown previews.
+  useEffect(() => {
+    if (!pendingSideChatRequest) return;
+    useSelectionQuoteStore
+      .getState()
+      .consumePendingSideChatRequest(pendingSideChatRequest.seq);
+    const tabTitle = formatSideChatTabTitle(
+      pendingSideChatRequest.quote.text,
+      t("sideChat.defaultTabTitle"),
+    );
+    const tabId = useLayoutStore.getState().openSideChatTab({
+      parentThreadId: pendingSideChatRequest.parentThreadId,
+      childThreadId: null,
+      title: tabTitle,
+    });
+    useSelectionQuoteStore
+      .getState()
+      .appendQuote(tabId, pendingSideChatRequest.quote);
+  }, [pendingSideChatRequest, t]);
 
   useEffect(() => {
     if (!isDraggingSidePaneResize) return;
@@ -432,6 +579,20 @@ export function ShellHorizontalCanvas({
     setSidePaneResizing(sidePaneResizingActive);
     return () => setSidePaneResizing(false);
   }, [setSidePaneResizing, sidePaneResizingActive]);
+
+  const sidePaneMarkdownCtx = useMemo<MarkdownWorkspaceContextValue | null>(
+    () =>
+      activeExecutionRoot
+        ? {
+            workspaceId: activeExecutionRoot.workspaceId,
+            worktreePath: activeExecutionRoot.worktreePath,
+            rootKey: activeExecutionRoot.rootKey,
+            executionPath: activeExecutionRoot.executionPath,
+            isGitRepo: activeExecutionRoot.isGitRepo,
+          }
+        : null,
+    [activeExecutionRoot],
+  );
 
   // Unmounts side-pane watchers/workers only after animated close settles (immediately when suppressed for Settings).
   const sidePaneMounted =
@@ -492,49 +653,15 @@ export function ShellHorizontalCanvas({
         )}
       >
         {sidePaneMounted && (
-          <div
-            aria-hidden={!showRightSidePane}
-            inert={!showRightSidePane || undefined}
-            className="flex h-full min-h-0 w-full min-w-0 flex-1"
-          >
-            <Suspense fallback={<ShellPaneFallback />}>
-              <DiffWorkerPoolProvider>
-                <WorkspaceSidePane
-                  executionRoot={activeExecutionRoot}
-                  showCloseButton={false}
-                  showWindowControls={false}
-                  reservedRightSlot={sidePaneReservedRightSlot}
-                  filesSlot={
-                    <Suspense fallback={<ShellPaneFallback />}>
-                      <WorkspaceFilesPane
-                        executionRoot={activeExecutionRoot}
-                        gitStatusByPath={gitStatusByPath}
-                      />
-                    </Suspense>
-                  }
-                  changesSlot={
-                    <Suspense fallback={<ShellPaneFallback />}>
-                      <WorkspaceChangesPane
-                        executionRoot={activeExecutionRoot}
-                      />
-                    </Suspense>
-                  }
-                  renderSubagentTabIcon={(tab) => (
-                    <SubagentStatusAvatar
-                      name={tab.role || tab.title.split(" · ")[0] || tab.title}
-                      status="running"
-                      showResultBadge={false}
-                    />
-                  )}
-                  renderSubagentDetailPane={(tab) => (
-                    <Suspense fallback={<ShellPaneFallback />}>
-                      <SubagentDetailPane key={tab.tabId} tab={tab} />
-                    </Suspense>
-                  )}
-                />
-              </DiffWorkerPoolProvider>
-            </Suspense>
-          </div>
+          <SidePaneCanvasContent
+            showRightSidePane={showRightSidePane}
+            sidePaneReservedRightSlot={sidePaneReservedRightSlot}
+            activeExecutionRoot={activeExecutionRoot}
+            activeThread={activeThread}
+            gitStatusByPath={gitStatusByPath}
+            sidePaneMarkdownCtx={sidePaneMarkdownCtx}
+            onOpenCodeComment={onOpenCodeComment}
+          />
         )}
       </ResizablePanel>
     </ResizablePanelGroup>

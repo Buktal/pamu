@@ -95,11 +95,15 @@ describe("markdownSafety", () => {
       classifyMarkdownImageSource("blob:http://localhost:1420/abc"),
     ).toMatchObject({ kind: "inline-safe" });
 
+    expect(classifyMarkdownImageSource("file:///C:/secret.png")).toEqual({
+      kind: "workspace-local",
+      rawPath: "file:///C:/secret.png",
+    });
+
     for (const blocked of [
       "data:image/svg+xml,<svg onload=alert(1)>",
       "data:text/html,<script>alert(1)</script>",
       "javascript:alert(1)",
-      "file:///C:/secret.png",
       "not-a-url",
       "",
       undefined,

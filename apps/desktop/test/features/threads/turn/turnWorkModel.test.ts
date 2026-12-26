@@ -372,3 +372,84 @@ describe("computeAnsiScrollFollow", () => {
     expect(resumed.following).toBe(true);
   });
 });
+
+describe("redundant subagent wrapper tool suppression", () => {
+  test("hides duplicate Agent/Task wrapper tool rows when the turn has a subagent_summary", () => {
+    const withSubagent = makeTurn({
+      status: "running",
+      items: [
+        toolItem("wrap-agent", "other", {
+          toolName: "Agent",
+          status: "running",
+          title: "Launch reviewer",
+        }),
+        toolItem("wrap-task", "other", {
+          toolName: "Task",
+          status: "completed",
+          title: "Run sub-task",
+        }),
+        toolItem("real-read", "file_read", {
+          toolName: "Read",
+          status: "completed",
+          title: "Read file",
+        }),
+        {
+          kind: "subagent_summary",
+          id: "sub-1",
+          subagentId: "uuid-sub-1",
+          nativeSubagentId: "native-sub-1",
+          name: "Reviewer",
+          role: "explore",
+          taskTitle: "Review code",
+          promptPreview: "Check bugs",
+          status: "running",
+          canCancel: true,
+          hasDetailedStream: true,
+          summary: "",
+          error: null,
+          traceItems: [],
+          traceOmittedCount: 0,
+          startedAt: 10_300,
+          endedAt: null,
+        },
+      ],
+    });
+    const suppressedView = buildTurnWorkPresentation(withSubagent);
+    expect(
+      suppressedView.segments.some(
+        (seg) => seg.kind === "tool_call" && seg.item.id === "wrap-agent",
+      ),
+    ).toBe(false);
+    expect(
+      suppressedView.segments.some(
+        (seg) => seg.kind === "tool_call" && seg.item.id === "wrap-task",
+      ),
+    ).toBe(false);
+    expect(
+      suppressedView.segments.some((seg) => seg.kind === "subagent_summary"),
+    ).toBe(true);
+    expect(
+      suppressedView.segments.some(
+        (seg) => seg.kind === "tool_call" && seg.item.id === "real-read",
+      ),
+    ).toBe(true);
+
+    // Without a subagent_summary, Agent wrapper remains visible.
+    const withoutSubagent = makeTurn({
+      status: "running",
+      items: [
+        toolItem("wrap-only", "other", {
+          toolName: "Agent",
+          status: "running",
+          title: "Launch reviewer",
+        }),
+      ],
+    });
+    const plainView = buildTurnWorkPresentation(withoutSubagent);
+    expect(
+      plainView.segments.some(
+        (seg) => seg.kind === "tool_call" && seg.item.id === "wrap-only",
+      ),
+    ).toBe(true);
+  });
+});

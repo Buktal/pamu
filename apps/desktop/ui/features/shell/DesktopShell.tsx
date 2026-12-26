@@ -24,6 +24,7 @@ import { BrandBadge, WindowControls } from "@/components/shell-chrome";
 import { SettingsSidebar } from "@/features/settings/SettingsSidebar";
 import { ThreadExportMenu } from "@/features/threads/export";
 import { useActiveBranchPullRequest } from "@/features/workspace/delivery/executionRootDelivery";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import {
   ComposerGitChangesPill,
   GitBranchSwitcher,
@@ -41,6 +42,7 @@ import {
   rebuildMissingThreadWorktree,
 } from "@/features/workspace/worktree-creation";
 import type { SimpleTranslateFn } from "@/i18n";
+import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import {
   buildExecutionRootKey,
   type ExecutionRootContext,
@@ -49,6 +51,7 @@ import {
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
   resolvePlatformShellChrome,
+  type ThreadStageMode,
   useLayoutStore,
   useNavigationStore,
 } from "@/state";
@@ -65,6 +68,8 @@ import {
   TitleBar,
   type TitleBarThreadChrome,
 } from "./titlebar/TitleBar";
+import type { TitleBarThreadTitleMenuConfig } from "./titlebar/TitleBarThreadTitle";
+import { useTitleBarThreadMenu } from "./titlebar/useTitleBarThreadMenu";
 import { useAppShellStage } from "./useAppShellStage";
 
 const NEW_THREAD_SPEC = getShortcutSpec("new-thread");
@@ -74,6 +79,16 @@ const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
 const ThreadView = lazy(() =>
   import("@/features/threads/ThreadView").then((m) => ({
     default: m.ThreadView,
+  })),
+);
+const ThreadTraceView = lazy(() =>
+  import("@/features/threads/trace").then((m) => ({
+    default: m.ThreadTraceView,
+  })),
+);
+const SchedulesStage = lazy(() =>
+  import("./schedules/SchedulesStage").then((m) => ({
+    default: m.SchedulesStage,
   })),
 );
 
@@ -259,8 +274,11 @@ function buildTitleBarThreadChrome(params: {
   activeThreadWorkspace: Workspace | null;
   activeExecutionRoot: ExecutionRootContext | null;
   isRecovering: boolean;
+  stageMode: ThreadStageMode;
+  onStageModeChange: (mode: ThreadStageMode) => void;
   threadSearchOpen: boolean;
   toggleThreadSearch: () => void;
+  threadMenu: TitleBarThreadTitleMenuConfig | null;
   t: SimpleTranslateFn;
 }): TitleBarThreadChrome | null {
   const {
@@ -269,8 +287,11 @@ function buildTitleBarThreadChrome(params: {
     activeThreadWorkspace,
     activeExecutionRoot,
     isRecovering,
+    stageMode,
+    onStageModeChange,
     threadSearchOpen,
     toggleThreadSearch,
+    threadMenu,
     t,
   } = params;
   if (!stageThreadId || !projectedActiveThread) return null;
@@ -304,15 +325,11 @@ function buildTitleBarThreadChrome(params: {
     gitBranchSlot: <GitBranchSwitcher variant="titlebar" />,
     isArchived: projectedActiveThread.archivedAt !== null,
     isRecovering,
+    stageMode,
+    onStageModeChange,
     searchOpen: threadSearchOpen,
     onToggleSearch: toggleThreadSearch,
-    extraActions: (
-      <ThreadExportMenu
-        thread={projectedActiveThread}
-        variant="icon"
-        testId="titlebar-thread-export"
-      />
-    ),
+    threadMenu,
   };
 }
 
@@ -337,6 +354,24 @@ export function DesktopShell() {
         stage.activeExecutionRoot.worktreePath,
       )
     : null;
+  const handleOpenCodeComment = (comment: CodeReviewCommentTarget) => {
+    const root = stage.activeExecutionRoot;
+    if (!root || !activeRootKey) return;
+    useLayoutStore.getState().openSidePaneTab("files");
+    void useWorkspaceFilePreviewStore.getState().openFileTab({
+      rootKey: activeRootKey,
+      executionRootKey: root.executionRootKey,
+      workspaceId: root.workspaceId,
+      workspaceName: root.workspaceName,
+      workspacePath: root.workspacePath,
+      worktreePath: root.worktreePath,
+      executionPath: root.executionPath,
+      relativePath: comment.relativePath,
+      targetLine: comment.startLine,
+      targetEndLine: comment.endLine,
+      reviewComment: comment,
+    });
+  };
   const composerGitSlot =
     activeRootKey !== null &&
     gitRootKey === activeRootKey &&
@@ -344,48 +379,81 @@ export function DesktopShell() {
       <ComposerGitChangesPill />
     ) : null;
 
+  const titleBarThreadMenu = useTitleBarThreadMenu({
+    thread: stage.stageThreadId ? stage.projectedActiveThread : null,
+    snapshot: stage.activeThreadProjection?.snapshot ?? null,
+    workspace: stage.activeThreadWorkspace,
+    workspaceAvailable:
+      stage.activeExecutionRoot?.available ??
+      stage.projectedActiveThread?.executionRootAvailable ??
+      true,
+    isGitRepo:
+      stage.activeExecutionRoot?.isGitRepo ??
+      stage.activeThreadWorkspace?.isGitRepo ??
+      false,
+    onRequestDelete: setPendingBannerDelete,
+  });
+
   const titleBarThreadChrome = buildTitleBarThreadChrome({
     stageThreadId: stage.stageThreadId,
     projectedActiveThread: stage.projectedActiveThread,
     activeThreadWorkspace: stage.activeThreadWorkspace,
     activeExecutionRoot: stage.activeExecutionRoot,
     isRecovering: stage.activeThreadProjection?.status === "recovering",
+    stageMode: stage.threadStageMode,
+    onStageModeChange: stage.setThreadStageMode,
     threadSearchOpen: stage.threadSearchOpen,
     toggleThreadSearch: stage.toggleThreadSearch,
+    threadMenu: titleBarThreadMenu,
     t,
   });
 
-  const workspaceStageContent = stage.activeThread ? (
-    <Suspense fallback={<ThreadStageFallback />}>
-      <ThreadView
-        key={stage.activeThread.id}
-        thread={stage.activeThread}
-        workspace={stage.activeThreadWorkspace}
-        providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
-        onRelocateWorkspace={relocateWorkspaceWithPicker}
-        onRestoreThread={restoreWorkspaceThread}
-        onRequestDeleteThread={setPendingBannerDelete}
-        writeLeaseBusy={writeLeaseBusy}
-        composerGitSlot={composerGitSlot}
-        threadPullRequestsSlot={
-          <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
-        }
-        onRebuildWorktree={rebuildMissingThreadWorktree}
-        renderMissingWorktreeBanner={(params) => (
-          <MissingWorktreeBanner {...params} />
-        )}
-        archivedBannerExtraActions={
-          <ThreadExportMenu
+  const workspaceStageContent =
+    stage.activeView === "schedules" ? (
+      <Suspense fallback={<ThreadStageFallback />}>
+        <SchedulesStage />
+      </Suspense>
+    ) : stage.activeThread ? (
+      <Suspense fallback={<ThreadStageFallback />}>
+        {stage.threadStageMode === "trace" ? (
+          <ThreadTraceView
+            key={`trace:${stage.activeThread.id}`}
             thread={stage.projectedActiveThread ?? stage.activeThread}
-            buttonVariant="outline"
-            testId="archived-banner-export"
           />
-        }
-      />
-    </Suspense>
-  ) : (
-    <HomeView />
-  );
+        ) : (
+          <ThreadView
+            key={stage.activeThread.id}
+            thread={stage.activeThread}
+            workspace={stage.activeThreadWorkspace}
+            providerCapabilitiesByInstance={
+              stage.providerCapabilitiesByInstance
+            }
+            onRelocateWorkspace={relocateWorkspaceWithPicker}
+            onRestoreThread={restoreWorkspaceThread}
+            onRequestDeleteThread={setPendingBannerDelete}
+            writeLeaseBusy={writeLeaseBusy}
+            composerGitSlot={composerGitSlot}
+            threadPullRequestsSlot={
+              <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
+            }
+            onRebuildWorktree={rebuildMissingThreadWorktree}
+            renderMissingWorktreeBanner={(params) => (
+              <MissingWorktreeBanner {...params} />
+            )}
+            onOpenCodeComment={handleOpenCodeComment}
+            archivedBannerExtraActions={
+              <ThreadExportMenu
+                thread={stage.projectedActiveThread ?? stage.activeThread}
+                buttonVariant="outline"
+                testId="archived-banner-export"
+              />
+            }
+          />
+        )}
+      </Suspense>
+    ) : (
+      <HomeView />
+    );
 
   const shellChrome = resolvePlatformShellChrome(stage.platform);
   const isSettingsView = stage.activeView === "settings";
@@ -479,10 +547,12 @@ export function DesktopShell() {
       >
         <ShellHorizontalCanvas
           showRightSidePane={stage.showRightSidePane}
-          suppressSidePaneAnimation={isSettingsView}
+          suppressSidePaneAnimation={stage.activeView !== "home"}
           sidePaneReservedRightSlot={reservedRightSlot}
           activeExecutionRoot={stage.activeExecutionRoot}
+          activeThread={stage.projectedActiveThread ?? stage.activeThread}
           gitStatusByPath={stage.gitStatusByPath}
+          onOpenCodeComment={handleOpenCodeComment}
           mainSheet={mainWorkspaceSheet}
         />
       </div>

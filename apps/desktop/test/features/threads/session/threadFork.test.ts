@@ -307,7 +307,86 @@ describe("fork availability gating", () => {
       }).disabledReasonKey,
     ).toBe("thread.forkDisabledInstanceDeleted");
 
-    // Active turn/compaction/interaction blocks forking with an explicit reason.
+    // Completed historical turn may fork while a later standard turn streams; active compaction or running target still blocks.
+    const activeTurn = makeTurn({
+      id: "t4",
+      ordinal: 4,
+      status: "running",
+      instanceId: "claude-default",
+      provider: "claude",
+    });
+    const codexCaps: ProviderCapabilities = {
+      ...getDefaultProviderCapabilities("codex"),
+      forkAtTurn: true,
+    };
+    expect(
+      evaluateTurnForkAvailability({
+        thread: makeThread({
+          provider: {
+            provider: "codex",
+            instanceId: "claude-default",
+            executablePath: null,
+            serverUrl: null,
+            providerConfig: null,
+          },
+        }),
+        turn: makeTurn({
+          id: "turn3-codex",
+          ordinal: 3,
+          status: "completed",
+          instanceId: "claude-default",
+          provider: "codex",
+        }),
+        turns: [...turns, activeTurn],
+        workspace,
+        liveCapabilities: codexCaps,
+        hasActiveWork: true,
+        hasActiveCompaction: false,
+        availableInstanceIds: new Set(["claude-default", "acp-1"]),
+      }),
+    ).toEqual({
+      allowed: true,
+      disabledReasonKey: null,
+      requiresTurnFork: true,
+    });
+
+    expect(
+      evaluateTurnForkAvailability({
+        thread,
+        turn: makeTurn({
+          id: "t3-done",
+          ordinal: 3,
+          status: "completed",
+          instanceId: "claude-default",
+          provider: "claude",
+        }),
+        turns: [...turns, activeTurn],
+        workspace,
+        liveCapabilities: codexCaps,
+        hasActiveWork: true,
+        hasActiveCompaction: false,
+        hasPendingInteraction: true,
+        availableInstanceIds: new Set(["claude-default", "acp-1"]),
+      }),
+    ).toEqual({
+      allowed: false,
+      disabledReasonKey: "thread.forkDisabledActiveTurn",
+      requiresTurnFork: true,
+    });
+
+    expect(
+      evaluateTurnForkAvailability({
+        thread,
+        turn: activeTurn,
+        turns: [...turns, activeTurn],
+        workspace,
+        liveCapabilities: getDefaultProviderCapabilities("claude"),
+        hasActiveWork: true,
+        hasActiveCompaction: false,
+        availableInstanceIds: new Set(["claude-default", "acp-1"]),
+      }).disabledReasonKey,
+    ).toBe("thread.forkDisabledActiveTurn");
+
     expect(
       evaluateTurnForkAvailability({
         thread,
@@ -316,6 +395,7 @@ describe("fork availability gating", () => {
         workspace,
         liveCapabilities: getDefaultProviderCapabilities("claude"),
         hasActiveWork: true,
+        hasActiveCompaction: true,
         availableInstanceIds: new Set(["claude-default", "acp-1"]),
       }).disabledReasonKey,
     ).toBe("thread.forkDisabledActiveTurn");

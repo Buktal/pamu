@@ -1,0 +1,401 @@
+/**
+ * State controller hook managing `SchedulesView` list filters, push create/edit mode,
+ * `config | history` detail tabs, template prefill, dirty tracking, validation, and delete dialog.
+ */
+
+import type { ScheduledTask } from "@pamu/contracts";
+import type { TFunction } from "i18next";
+import { useCallback, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  appToast,
+  buildWorkspaceInstanceScopeKey,
+  clampGlobalSeedPermissionMode,
+  useSettingsStore,
+} from "@/state";
+import {
+  buildScheduleFromDraft,
+  createBlankEditorDraft,
+  filterScheduledTasks,
+  type ScheduleDetailTab,
+  type ScheduleEditorDraft,
+  type SchedulePromptComposerValue,
+  type ScheduleStatusFilter,
+  type ScheduleTemplateSpec,
+  taskToEditorDraft,
+} from "./schedulesModel";
+import {
+  useScheduledTaskMutations,
+  useScheduledTaskRunsQuery,
+  useScheduledTasksQuery,
+} from "./useSchedulesQueries";
+
+export interface UseSchedulesControllerParams {
+  defaultWorkspaceId: string | null;
+  defaultInstanceId: string;
+  defaultModelId: string | null;
+  defaultReasoningEffort: string | null;
+  resolveWorkspaceDefaults?: (workspaceId: string | null) => {
+    instanceId: string;
+    permissionMode: import("@pamu/contracts").PermissionMode;
+    modelId: string | null;
+    reasoningEffort: string | null;
+  };
+  validateComposerBeforeSave?: (
+    value: SchedulePromptComposerValue,
+  ) => Promise<string | null>;
+}
+
+// Validates draft fields and returns either the API payload or a localized error message.
+async function buildValidatedPayload(
+  editorDraft: ScheduleEditorDraft,
+  t: TFunction,
+  validateComposerBeforeSave?: (
+    value: SchedulePromptComposerValue,
+  ) => Promise<string | null>,
+) {
+  if (!editorDraft.title.trim()) {
+    return {
+      ok: false as const,
+      error: t("schedules.validationTitleRequired"),
+    };
+  }
+  if (!editorDraft.composer.workspaceId) {
+    return {
+      ok: false as const,
+      error: t("schedules.validationWorkspaceRequired"),
+    };
+  }
+  const hasPrompt =
+    editorDraft.composer.prompt.trim().length > 0 ||
+    (editorDraft.composer.richDraft?.references.length ?? 0) > 0;
+  if (!hasPrompt) {
+    return {
+      ok: false as const,
+      error: t("schedules.validationPromptRequired"),
+    };
+  }
+  const scheduleBuilt = buildScheduleFromDraft(editorDraft, Date.now());
+  if (!scheduleBuilt.ok) {
+    return { ok: false as const, error: t(scheduleBuilt.errorKey) };
+  }
+  if (validateComposerBeforeSave) {
+    const composerError = await validateComposerBeforeSave(
+      editorDraft.composer,
+    );
+    if (composerError) {
+      return { ok: false as const, error: composerError };
+    }
+  }
+  return {
+    ok: true as const,
+    payload: {
+      workspaceId: editorDraft.composer.workspaceId,
+      title: editorDraft.title.trim(),
+      prompt: editorDraft.composer.prompt,
+      richPromptJson: editorDraft.composer.richDraft?.editorStateJson ?? null,
+      references: editorDraft.composer.richDraft?.references ?? [],
+      schedule: scheduleBuilt.schedule,
+      destinationMode: editorDraft.destinationMode,
+      worktreeConfig: editorDraft.composer.worktreeConfig,
+      instanceId: editorDraft.composer.instanceId,
+      modelId: editorDraft.composer.modelId,
+      reasoningEffort: editorDraft.composer.reasoningEffort,
+      permissionMode: editorDraft.composer.permissionMode,
+      gateCommand: editorDraft.gateCommand.trim() || null,
+      enabled: editorDraft.enabled,
+    },
+  };
+}
+
+// Manages list filtering state and derived filtered tasks for `SchedulesView`.
+function useScheduleListFilters(tasks: readonly ScheduledTask[]) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [workspaceFilter, setWorkspaceFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
+  const enabledCount = useMemo(
+    () => tasks.filter((task) => task.enabled).length,
+    [tasks],
+  );
+  const filteredTasks = useMemo(
+    () =>
+      filterScheduledTasks(tasks, searchQuery, workspaceFilter, statusFilter),
+    [searchQuery, statusFilter, tasks, workspaceFilter],
+  );
+  return {
+    searchQuery,
+    setSearchQuery,
+    workspaceFilter,
+    setWorkspaceFilter,
+    statusFilter,
+    setStatusFilter,
+    enabledCount,
+    filteredTasks,
+  };
+}
+
+// Builds a new blank or template-prefilled schedule draft seeded with workspace presets.
+function buildInitialScheduleDraft(
+  params: UseSchedulesControllerParams,
+  template: ScheduleTemplateSpec | undefined,
+  t: TFunction,
+): ScheduleEditorDraft {
+  const wsDefaults = params.resolveWorkspaceDefaults?.(
+    params.defaultWorkspaceId,
+  );
+  const workspaceEfforts =
+    useSettingsStore.getState().settings.workspaceReasoningEfforts;
+  const instanceId = wsDefaults?.instanceId ?? params.defaultInstanceId;
+  const scopedEffort = params.defaultWorkspaceId
+    ? workspaceEfforts[
+        buildWorkspaceInstanceScopeKey(params.defaultWorkspaceId, instanceId)
+      ]
+    : undefined;
+  return createBlankEditorDraft({
+    workspaceId: params.defaultWorkspaceId,
+    instanceId,
+    permissionMode: clampGlobalSeedPermissionMode(wsDefaults?.permissionMode),
+    modelId: wsDefaults ? wsDefaults.modelId : params.defaultModelId,
+    reasoningEffort:
+      scopedEffort ??
+      wsDefaults?.reasoningEffort ??
+      params.defaultReasoningEffort,
+    template: template
+      ? {
+          title: t(template.titleKey),
+          prompt: t(template.promptKey),
+          timeOfDay: template.timeOfDay,
+          weekdays: template.weekdays,
+          gateCommand: template.gateCommand,
+        }
+      : undefined,
+  });
+}
+
+// Manages create/edit draft state, dirty comparison, and validated save persistence.
+function useScheduleEditorState(
+  params: UseSchedulesControllerParams,
+  mutations: ReturnType<typeof useScheduledTaskMutations>,
+  t: TFunction,
+) {
+  const [editorDraft, setEditorDraft] = useState<ScheduleEditorDraft | null>(
+    null,
+  );
+  const [initialSnapshot, setInitialSnapshot] = useState("");
+  const [editorNonce, setEditorNonce] = useState(0);
+  const [detailTab, setDetailTab] = useState<ScheduleDetailTab>("config");
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const isDirty = useMemo(
+    () =>
+      editorDraft !== null && JSON.stringify(editorDraft) !== initialSnapshot,
+    [editorDraft, initialSnapshot],
+  );
+
+  const openCreate = useCallback(
+    (template?: ScheduleTemplateSpec) => {
+      const draft = buildInitialScheduleDraft(params, template, t);
+      setEditorDraft(draft);
+      setInitialSnapshot(template ? "" : JSON.stringify(draft));
+      setEditorNonce((n) => n + 1);
+      setDetailTab("config");
+      setFormError(null);
+    },
+    [params, t],
+  );
+
+  const openEdit = useCallback(
+    (task: ScheduledTask, tab: ScheduleDetailTab = "config") => {
+      const draft = taskToEditorDraft(task);
+      setEditorDraft(draft);
+      setInitialSnapshot(JSON.stringify(draft));
+      setEditorNonce((n) => n + 1);
+      setDetailTab(tab);
+      setFormError(null);
+    },
+    [],
+  );
+
+  const closeEditor = useCallback(() => {
+    setEditorDraft(null);
+    setFormError(null);
+  }, []);
+
+  const handleSave = useCallback(async () => {
+    if (!editorDraft) return;
+    setFormError(null);
+    try {
+      const validated = await buildValidatedPayload(
+        editorDraft,
+        t,
+        params.validateComposerBeforeSave,
+      );
+      if (!validated.ok) {
+        setFormError(validated.error);
+        return;
+      }
+      const saved = editorDraft.id
+        ? await mutations.updateMutation.mutateAsync({
+            id: editorDraft.id,
+            ...validated.payload,
+          })
+        : await mutations.createMutation.mutateAsync(validated.payload);
+      appToast.success(
+        editorDraft.id
+          ? t("schedules.savedToast")
+          : t("schedules.createdToast"),
+      );
+      const nextDraft = taskToEditorDraft(saved);
+      setEditorDraft(nextDraft);
+      setInitialSnapshot(JSON.stringify(nextDraft));
+      setEditorNonce((n) => n + 1);
+    } catch (error) {
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    }
+  }, [editorDraft, mutations, params.validateComposerBeforeSave, t]);
+
+  return {
+    editorDraft,
+    setEditorDraft,
+    editorNonce,
+    detailTab,
+    setDetailTab,
+    formError,
+    setFormError,
+    isDirty,
+    saving:
+      mutations.createMutation.isPending || mutations.updateMutation.isPending,
+    openCreate,
+    openEdit,
+    closeEditor,
+    handleSave,
+  };
+}
+
+// Manages row-level toggle, manual run, delete confirmation, and close-to-tray actions.
+function useScheduleRowActions(
+  mutations: ReturnType<typeof useScheduledTaskMutations>,
+  editorDraftId: string | null,
+  onClearDeletedEditor: () => void,
+  t: TFunction,
+) {
+  const setCloseToTray = useSettingsStore((state) => state.setCloseToTray);
+  const [pendingDelete, setPendingDelete] = useState<ScheduledTask | null>(
+    null,
+  );
+
+  const handleToggle = useCallback(
+    async (task: ScheduledTask, enabled: boolean) => {
+      try {
+        await mutations.toggleMutation.mutateAsync({
+          taskId: task.id,
+          enabled,
+        });
+        appToast.success(
+          enabled ? t("schedules.enabledToast") : t("schedules.pausedToast"),
+        );
+      } catch (error) {
+        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+      }
+    },
+    [mutations.toggleMutation, t],
+  );
+
+  const handleRunNow = useCallback(
+    async (task: ScheduledTask) => {
+      try {
+        await mutations.runNowMutation.mutateAsync(task.id);
+        appToast.success(t("schedules.runNowStarted", { title: task.title }));
+      } catch (error) {
+        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+      }
+    },
+    [mutations.runNowMutation, t],
+  );
+
+  const handleConfirmDelete = useCallback(async () => {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    try {
+      await mutations.deleteMutation.mutateAsync(target.id);
+      setPendingDelete(null);
+      if (editorDraftId === target.id) onClearDeletedEditor();
+      appToast.success(t("schedules.deletedToast"));
+    } catch (error) {
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    }
+  }, [
+    editorDraftId,
+    mutations.deleteMutation,
+    onClearDeletedEditor,
+    pendingDelete,
+    t,
+  ]);
+
+  const handleEnableCloseToTray = useCallback(async () => {
+    const ok = await setCloseToTray(true);
+    if (ok) {
+      appToast.success(t("schedules.closeToTrayEnabledToast"));
+    }
+  }, [setCloseToTray, t]);
+
+  return {
+    pendingDelete,
+    setPendingDelete,
+    deleting: mutations.deleteMutation.isPending,
+    runningTaskId: mutations.runNowMutation.isPending
+      ? (mutations.runNowMutation.variables ?? null)
+      : null,
+    handleToggle,
+    handleRunNow,
+    handleConfirmDelete,
+    handleEnableCloseToTray,
+  };
+}
+
+// Manages list filtering, editor lifecycle, mutations, and inline validation for `SchedulesView`.
+export function useSchedulesController(params: UseSchedulesControllerParams) {
+  const { t } = useTranslation();
+  const tasksQuery = useScheduledTasksQuery(true);
+  const mutations = useScheduledTaskMutations();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const closeToTray = useSettingsStore((state) => state.settings.closeToTray);
+
+  const tasks = tasksQuery.data ?? [];
+  const filters = useScheduleListFilters(tasks);
+  const editor = useScheduleEditorState(params, mutations, t);
+  const rowActions = useScheduleRowActions(
+    mutations,
+    editor.editorDraft?.id ?? null,
+    () => editor.setEditorDraft(null),
+    t,
+  );
+
+  const activeTask = useMemo(
+    () =>
+      editor.editorDraft?.id
+        ? (tasks.find((item) => item.id === editor.editorDraft?.id) ?? null)
+        : null,
+    [editor.editorDraft?.id, tasks],
+  );
+  const runsQuery = useScheduledTaskRunsQuery(
+    editor.editorDraft?.id && editor.detailTab === "history"
+      ? editor.editorDraft.id
+      : null,
+  );
+
+  return {
+    tasks,
+    ...filters,
+    activeTask,
+    loading: tasksQuery.isLoading,
+    refreshing: tasksQuery.isFetching,
+    refresh: () => void tasksQuery.refetch(),
+    runs: runsQuery.data ?? [],
+    runsLoading: runsQuery.isLoading,
+    showCloseToTrayWarning:
+      platform !== "macos" && filters.enabledCount > 0 && !closeToTray,
+    ...editor,
+    ...rowActions,
+  };
+}

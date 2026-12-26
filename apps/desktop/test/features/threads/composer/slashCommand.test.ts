@@ -21,12 +21,14 @@ import {
 import {
   createPromptStartSlashSnapshot,
   extractPromptStartSlashTrigger,
+  formatSlashCommandDescription,
   isSlashPopupSuppressedByUpdateTags,
   mergeSlashCommandCandidates,
   normalizeLeadingChineseSlash,
   rankSlashCommandCandidates,
   shouldNormalizeLeadingChineseSlash,
 } from "@/features/threads/composer-editor/slashCommandHelpers";
+import { extractActiveSkillTrigger } from "@/features/threads/composer-editor/tokenTriggers";
 import {
   createTokenPopoverKeyController,
   resolveSafeSelectedIndex,
@@ -386,5 +388,32 @@ describe("SlashCommandNode headless Lexical serialization & chip rendering", () 
 
     expect(controller.escape(fakeEvent)).toBe(true);
     expect(dismissed).toBe(true);
+  });
+
+  test("strips redundant (plugin) prefixes from slash descriptions and accepts yen aliases for skill triggers", () => {
+    expect(
+      formatSlashCommandDescription(
+        "frontend-design:frontend-design",
+        "(frontend-design) Guidance for distinctive visual design",
+        "[brief]",
+      ),
+    ).toBe("Guidance for distinctive visual design");
+    expect(formatSlashCommandDescription("compact", "", "[focus]")).toBe(
+      "[focus]",
+    );
+    expect(
+      formatSlashCommandDescription("compact", "Summarize chat", "[focus]"),
+    ).toBe("Summarize chat");
+
+    expect(extractActiveSkillTrigger("¥review")).toEqual({
+      trigger: "$",
+      query: "review",
+    });
+    expect(extractActiveSkillTrigger("请用￥")).toEqual({
+      trigger: "$",
+      query: "",
+    });
+    expect(extractActiveSkillTrigger("$100")).toBeNull();
+    expect(extractActiveSkillTrigger("¥100")).toBeNull();
   });
 });

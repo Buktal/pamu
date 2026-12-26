@@ -1,0 +1,332 @@
+/**
+ * Unit and component tests for selection-quote serialization/validation, bounded quote queues,
+ * right-pane Side Chat tab LRU caps, floating selection toolbar modes, and user bubble rendering.
+ */
+import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  MAX_OPEN_SIDE_CHAT_TABS,
+  MAX_SELECTION_QUOTE_CHARS,
+  MAX_SELECTION_QUOTES_PER_TURN,
+  MAX_SELECTION_QUOTES_TOTAL_CHARS,
+} from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import "@/i18n";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { SelectionActionFloatingBar } from "@/components/selection-bar";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
+import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
+import { WorkspaceSidePaneView } from "@/features/workspace/pane/WorkspaceSidePane";
+import {
+  formatSideChatTabTitle,
+  parsePromptSelectionQuotes,
+  type SelectionQuoteItem,
+  serializePromptWithQuotes,
+} from "@/lib/selection-quotes";
+import { MAX_CACHED_THREADS } from "@/lib/utils";
+import { useLayoutStore, useSelectionQuoteStore } from "@/state";
+
+beforeEach(() => {
+  resetAppStateForTests();
+});
+
+describe("selection-quote prompt serialization & validation", () => {
+  test("round-trips quotes while keeping user prompt prefix intact for auto-titling", () => {
+    const quotes: SelectionQuoteItem[] = [
+      {
+        id: "q-1",
+        text: "const answer = 42;",
+        sourceKind: "assistant",
+      },
+      {
+        id: "q-2",
+        text: "Guide excerpt",
+        sourceKind: "file",
+        path: "docs/guide.md",
+      },
+    ];
+    const wire = serializePromptWithQuotes("Explain these snippets", quotes);
+    expect(wire.startsWith("Explain these snippets\n\n```pamu-quote\n")).toBe(
+      true,
+    );
+
+    const parsed = parsePromptSelectionQuotes(wire);
+    expect(parsed.visiblePrompt).toBe("Explain these snippets");
+    expect(parsed.quotes).toEqual([
+      { text: "const answer = 42;", sourceKind: "assistant" },
+      { text: "Guide excerpt", sourceKind: "file", path: "docs/guide.md" },
+    ]);
+  });
+
+  test("rejects malformed or oversized quote blocks cleanly without throwing", () => {
+    const badJson = "Hi\n\n```pamu-quote\n{not json}\n```";
+    expect(parsePromptSelectionQuotes(badJson)).toEqual({
+      visiblePrompt: badJson,
+      quotes: [],
+    });
+
+    const oversized = `Hi\n\n\`\`\`pamu-quote\n${JSON.stringify([
+      {
+        text: "x".repeat(MAX_SELECTION_QUOTE_CHARS + 1),
+        sourceKind: "assistant",
+      },
+    ])}\n\`\`\``;
+    expect(parsePromptSelectionQuotes(oversized)).toEqual({
+      visiblePrompt: oversized,
+      quotes: [],
+    });
+  });
+});
+
+describe("useSelectionQuoteStore bounds", () => {
+  test("enforces single-quote length, per-turn count, total chars, deduplication, and 64-scope LRU", () => {
+    const store = useSelectionQuoteStore.getState();
+
+    // Single limit
+    expect(
+      store.appendQuote("t-1", {
+        id: "big",
+        text: "a".repeat(MAX_SELECTION_QUOTE_CHARS + 1),
+        sourceKind: "assistant",
+      }),
+    ).toEqual({ ok: false, reason: "single_limit" });
+
+    // Deduplication
+    expect(
+      store.appendQuote("t-1", {
+        id: "d1",
+        text: "dup text",
+        sourceKind: "assistant",
+      }),
+    ).toMatchObject({ ok: true, duplicate: false });
+    expect(
+      store.appendQuote("t-1", {
+        id: "d2",
+        text: "dup text",
+        sourceKind: "assistant",
+      }),
+    ).toMatchObject({ ok: true, duplicate: true });
+    expect(useSelectionQuoteStore.getState().quotesByScope["t-1"]?.length).toBe(
+      1,
+    );
+
+    // Total limit (two 8000-char quotes fit = 16000; third 1-char quote exceeds total)
+    store.clearQuotes("t-1");
+    expect(
+      store.appendQuote("t-1", {
+        id: "l1",
+        text: "a".repeat(MAX_SELECTION_QUOTE_CHARS),
+        sourceKind: "assistant",
+      }).ok,
+    ).toBe(true);
+    expect(
+      store.appendQuote("t-1", {
+        id: "l2",
+        text: "b".repeat(MAX_SELECTION_QUOTE_CHARS),
+        sourceKind: "assistant",
+      }).ok,
+    ).toBe(true);
+    expect(
+      store.appendQuote("t-1", {
+        id: "l3",
+        text: "c",
+        sourceKind: "assistant",
+      }),
+    ).toEqual({ ok: false, reason: "total_limit" });
+    expect(
+      MAX_SELECTION_QUOTE_CHARS * 2 === MAX_SELECTION_QUOTES_TOTAL_CHARS,
+    ).toBe(true);
+
+    // Count limit
+    store.clearQuotes("t-count");
+    for (let i = 0; i < MAX_SELECTION_QUOTES_PER_TURN; i += 1) {
+      expect(
+        store.appendQuote("t-count", {
+          id: `c-${i}`,
+          text: `snippet-${i}`,
+          sourceKind: "assistant",
+        }).ok,
+      ).toBe(true);
+    }
+    expect(
+      store.appendQuote("t-count", {
+        id: "c-extra",
+        text: "overflow",
+        sourceKind: "assistant",
+      }),
+    ).toEqual({ ok: false, reason: "count_limit" });
+
+    // LRU cap across scopes
+    for (let i = 0; i < MAX_CACHED_THREADS + 5; i += 1) {
+      store.appendQuote(`scope-${i}`, {
+        id: `s-${i}`,
+        text: `text-${i}`,
+        sourceKind: "user",
+      });
+    }
+    expect(
+      useSelectionQuoteStore.getState().scopeOrder.length,
+    ).toBeLessThanOrEqual(MAX_CACHED_THREADS);
+  });
+});
+
+describe("layoutStore Side Chat tabs", () => {
+  test("enforces MAX_OPEN_SIDE_CHAT_TABS LRU eviction, binding, closing, and thread pruning", () => {
+    const layout = useLayoutStore.getState();
+    const firstTabId = layout.openSideChatTab({
+      parentThreadId: "p-1",
+      title: "First",
+      draftKey: "d-0",
+    });
+    for (let i = 1; i < MAX_OPEN_SIDE_CHAT_TABS + 2; i += 1) {
+      layout.openSideChatTab({
+        parentThreadId: "p-1",
+        title: `Tab ${i}`,
+        draftKey: `d-${i}`,
+      });
+    }
+    const tabs = useLayoutStore.getState().sideChatTabs;
+    expect(tabs.length).toBe(MAX_OPEN_SIDE_CHAT_TABS);
+    expect(tabs.some((tab) => tab.tabId === firstTabId)).toBe(false);
+
+    const lastTab = tabs[tabs.length - 1];
+    expect(lastTab).toBeDefined();
+    if (lastTab) {
+      layout.bindSideChatTabThread(lastTab.tabId, "child-1", "Bound Title");
+      expect(
+        useLayoutStore
+          .getState()
+          .sideChatTabs.find((tab) => tab.tabId === lastTab.tabId),
+      ).toMatchObject({ childThreadId: "child-1", title: "Bound Title" });
+
+      layout.closeSideChatTab(lastTab.tabId);
+      expect(useLayoutStore.getState().sideChatTabs.length).toBe(
+        MAX_OPEN_SIDE_CHAT_TABS - 1,
+      );
+    }
+
+    layout.pruneSubagentTabsForThread("other-thread");
+    expect(useLayoutStore.getState().sideChatTabs).toEqual([]);
+  });
+});
+
+describe("selection bar, quote strips, user bubble, and side pane view", () => {
+  test("returns empty markup when selection is null and moves draft quotes atomically", () => {
+    const emptyHtml = renderToStaticMarkup(
+      createElement(SelectionActionFloatingBar, {
+        selection: null,
+        onQuote: () => {},
+        onAskInSideChat: () => {},
+      }),
+    );
+    expect(emptyHtml).toBe("");
+
+    expect(formatSideChatTabTitle("   hello\n\nworld   ", "Side chat")).toBe(
+      "hello world",
+    );
+    expect(formatSideChatTabTitle("   ", "Side chat")).toBe("Side chat");
+    expect(
+      formatSideChatTabTitle("a".repeat(30), "Side chat", 24).endsWith("…"),
+    ).toBe(true);
+
+    const store = useSelectionQuoteStore.getState();
+    store.appendQuote("side-chat:draft", {
+      id: "q-move",
+      text: "Preserve across failed first send",
+      sourceKind: "assistant",
+    });
+    store.moveQuotes("side-chat:draft", "child-thread-1");
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope["side-chat:draft"],
+    ).toBeUndefined();
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope["child-thread-1"],
+    ).toHaveLength(1);
+  });
+
+  test("renders SelectionQuotesStrip and hides raw pamu-quote fence in UserMessageRow", () => {
+    const stripHtml = renderToStaticMarkup(
+      createElement(SelectionQuotesStrip, {
+        quotes: [
+          {
+            id: "q-1",
+            text: "Key architecture constraint",
+            sourceKind: "file",
+            path: "docs/arch.md",
+          },
+          {
+            id: "q-2",
+            text: "Pathless file excerpt",
+            sourceKind: "file",
+          },
+        ],
+        onRemove: () => {},
+      }),
+    );
+    expect(stripHtml).toContain('data-testid="selection-quotes-strip"');
+    expect(stripHtml).toContain("Key architecture constraint");
+    expect(stripHtml).toContain("Pathless file excerpt");
+
+    const wirePrompt = serializePromptWithQuotes("Please explain", [
+      { id: "q-1", text: "Quoted snippet", sourceKind: "assistant" },
+    ]);
+    const bubbleHtml = renderToStaticMarkup(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(UserMessageRow, {
+          threadId: "t-1",
+          turnId: "turn-1",
+          text: wirePrompt,
+          matches: [],
+          activeMatchIndex: -1,
+        }),
+      ),
+    );
+    expect(bubbleHtml).toContain('data-testid="sent-selection-quotes"');
+    expect(bubbleHtml).toContain("Please explain");
+    expect(bubbleHtml).toContain("Quoted snippet");
+    expect(bubbleHtml).not.toContain("```pamu-quote");
+  });
+
+  test("renders an active Side Chat tab inside WorkspaceSidePaneView", () => {
+    const tab = {
+      tabId: "side-chat:p-1:d-1",
+      parentThreadId: "p-1",
+      childThreadId: null,
+      title: "Explain parser",
+      lastAccessedAt: 1,
+    };
+    const paneHtml = renderToStaticMarkup(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(WorkspaceSidePaneView, {
+          executionRoot: null,
+          sidePaneTab: "files",
+          activeSidePaneTabId: tab.tabId,
+          subagentTabs: [],
+          sideChatTabs: [tab],
+          browserTabs: [],
+          subagentDirectoryThreadId: null,
+          platform: "windows",
+          onSelectTab: () => {},
+          onCloseSubagentTab: () => {},
+          onCloseSideChatTab: () => {},
+          onOpenBrowserTab: () => {},
+          onCloseBrowserTab: () => {},
+          onCloseSubagentDirectoryTab: () => {},
+          onClosePane: () => {},
+          renderSideChatPane: () =>
+            createElement("div", { "data-testid": "mock-side-chat-body" }),
+        }),
+      ),
+    );
+    expect(paneHtml).toContain(
+      `data-testid="side-pane-tab-side-chat-${tab.tabId}"`,
+    );
+    expect(paneHtml).toContain('data-testid="mock-side-chat-body"');
+    expect(paneHtml).toContain("Explain parser");
+  });
+});

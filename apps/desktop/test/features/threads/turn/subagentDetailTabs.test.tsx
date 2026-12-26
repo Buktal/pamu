@@ -15,9 +15,11 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { AssistantCodeCommentCards } from "@/features/threads/code-comments";
 import { SubagentDetailPaneContent } from "@/features/threads/turn/SubagentDetailPane";
 import {
   resolveSubagentTabTitle,
+  SubagentStatusAvatar,
   SubagentSummaryRow,
   type SubagentSummaryRowItem,
 } from "@/features/threads/turn/SubagentSummaryRow";
@@ -98,14 +100,15 @@ afterEach(() => {
     sidePaneTab: "files",
     activeSidePaneTabId: "files",
     subagentTabs: [],
+    subagentDirectoryThreadId: null,
   });
 });
 
 describe("Single-source subagent capacity contracts and LRU side-pane tab management", () => {
   test("exports Rust single-source capacity constants to @pamu/contracts", () => {
     expect(MAX_SUBAGENT_TRACE_ITEMS).toBe(128);
-    expect(MAX_SUBAGENT_TRACE_ITEM_BYTES).toBe(4096);
-    expect(MAX_SUBAGENT_TRACE_TOTAL_BYTES).toBe(65536);
+    expect(MAX_SUBAGENT_TRACE_ITEM_BYTES).toBe(65536);
+    expect(MAX_SUBAGENT_TRACE_TOTAL_BYTES).toBe(262144);
     expect(MAX_OPEN_SUBAGENT_TABS).toBe(8);
     expect(MAX_CAPSULE_SUBAGENT_ENTRIES).toBe(32);
   });
@@ -377,9 +380,16 @@ describe("SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and Wo
         sidePaneTab={state.sidePaneTab}
         activeSidePaneTabId={tabId}
         subagentTabs={state.subagentTabs}
+        sideChatTabs={state.sideChatTabs}
+        browserTabs={[]}
+        subagentDirectoryThreadId={null}
         platform="windows"
         onSelectTab={() => {}}
         onCloseSubagentTab={() => {}}
+        onCloseSubagentDirectoryTab={() => {}}
+        onCloseSideChatTab={() => {}}
+        onOpenBrowserTab={() => {}}
+        onCloseBrowserTab={() => {}}
         onClosePane={() => {}}
         renderSubagentDetailPane={(tab) => (
           <div data-testid="injected-subagent-slot">{tab.title}</div>
@@ -392,5 +402,94 @@ describe("SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and Wo
     expect(html).toContain('data-testid="side-pane-tab-subagent-uuid-1"');
     expect(html).toContain('data-testid="side-pane-close-subagent-uuid-1"');
     expect(html).toContain('data-testid="injected-subagent-slot"');
+  });
+
+  test("opens closable subagent directory tab, renders outer bottom-left SVG outcome badge, and renders settled capsule count", () => {
+    const dirTabId = useLayoutStore
+      .getState()
+      .openSubagentDirectoryTab("thread-1");
+    const state = useLayoutStore.getState();
+    expect(state.subagentDirectoryThreadId).toBe("thread-1");
+    expect(state.activeSidePaneTabId).toBe(dirTabId);
+
+    const paneHtml = renderHtml(
+      <WorkspaceSidePaneView
+        executionRoot={null}
+        sidePaneTab={state.sidePaneTab}
+        activeSidePaneTabId={dirTabId}
+        subagentTabs={state.subagentTabs}
+        sideChatTabs={state.sideChatTabs}
+        browserTabs={[]}
+        subagentDirectoryThreadId={state.subagentDirectoryThreadId}
+        platform="windows"
+        onSelectTab={() => {}}
+        onCloseSubagentTab={() => {}}
+        onCloseSubagentDirectoryTab={() =>
+          useLayoutStore.getState().closeSubagentDirectoryTab()
+        }
+        onCloseSideChatTab={() => {}}
+        onOpenBrowserTab={() => {}}
+        onCloseBrowserTab={() => {}}
+        onClosePane={() => {}}
+        renderSubagentDirectoryPane={(threadId) => (
+          <div data-testid="injected-directory-slot">{threadId}</div>
+        )}
+      />,
+    );
+    expect(paneHtml).toContain(
+      'data-testid="side-pane-tab-subagent-directory"',
+    );
+    expect(paneHtml).toContain(
+      'data-testid="side-pane-close-subagent-directory"',
+    );
+    expect(paneHtml).toContain('data-testid="injected-directory-slot"');
+
+    const avatarHtml = renderHtml(
+      <SubagentStatusAvatar
+        name="reviewer"
+        status="completed"
+        showResultBadge
+        motionPaused
+      />,
+    );
+    expect(avatarHtml).toContain('cx="3"');
+    expect(avatarHtml).toContain('cy="17"');
+    expect(avatarHtml).toContain('r="5.5"');
+
+    const settledHtml = renderHtml(
+      <SubagentsStatusCapsule
+        threadId="thread-1"
+        entries={[
+          {
+            turnId: "turn-1",
+            item: makeSubagentItem({ status: "completed", canCancel: false }),
+          },
+        ]}
+      />,
+    );
+    expect(settledHtml).toContain(i18n.t("subagents.settledCapsuleShortLabel"));
+    expect(settledHtml).toContain(">1</span>");
+
+    const commentCardsHtml = renderHtml(
+      <AssistantCodeCommentCards
+        cards={[
+          {
+            id: "c-1",
+            relativePath: "src/app.ts",
+            title: "Guard null input",
+            body: "Return early when null.",
+            startLine: 12,
+            endLine: 15,
+            priority: 1,
+          },
+        ]}
+      />,
+    );
+    expect(commentCardsHtml).toContain(
+      'data-testid="assistant-code-comment-cards"',
+    );
+    expect(commentCardsHtml).toContain(
+      i18n.t("thread.codeCommentsCountOne", { count: 1 }),
+    );
   });
 });

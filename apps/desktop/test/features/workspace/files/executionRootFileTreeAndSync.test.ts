@@ -8,9 +8,9 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { createFileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
 import { createWorkspaceFileTreeController } from "@/features/workspace/file-tree/workspaceFileTreeController";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
+import { useWorkbenchSyncStore } from "@/state";
 
 afterEach(() => {
   resetTestTransports();
@@ -109,19 +109,30 @@ describe("ExecutionRoot file tree & external directory sync isolation", () => {
     expect(controller.getState().tree.rootKey).toBe(wtRoot.rootKey);
   });
 
-  test("scopes fileTreeRevealStore requests by execution rootKey", () => {
-    const revealStore = createFileTreeRevealStore();
+  test("scopes workbenchSyncStore reveal requests by execution rootKey and consumes monotonically", () => {
     const wtRoot = createExecutionRootTarget({
       workspaceId: "ws-1",
       workspacePath: "/repos/pamu",
       worktreePath: "/wt/a/pamu",
     });
-    revealStore.getState().requestReveal(wtRoot, "src/app.ts");
-    expect(revealStore.getState().pendingReveal).toMatchObject({
+    useWorkbenchSyncStore.getState().requestRevealWorkspaceEntry({
+      workspaceId: wtRoot.workspaceId,
+      worktreePath: wtRoot.worktreePath,
+      rootKey: wtRoot.rootKey,
+      relativePath: "src/app.ts",
+      kind: "file",
+    });
+    const first = useWorkbenchSyncStore.getState().pendingFolderReveal;
+    expect(first).toMatchObject({
       workspaceId: "ws-1",
       worktreePath: "/wt/a/pamu",
       rootKey: wtRoot.rootKey,
-      path: "src/app.ts",
+      relativePath: "src/app.ts",
+      kind: "file",
     });
+    useWorkbenchSyncStore
+      .getState()
+      .consumePendingFolderReveal(first?.seq ?? -1);
+    expect(useWorkbenchSyncStore.getState().pendingFolderReveal).toBeNull();
   });
 });

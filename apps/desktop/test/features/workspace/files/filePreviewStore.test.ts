@@ -418,3 +418,52 @@ test("openFileTab propagates targetLine to new and existing tabs and switches to
   expect(updatedTab?.targetLine?.line).toBe(77);
   expect((updatedTab?.targetLine?.nonce ?? 0) > firstNonce).toBe(true);
 });
+
+test("openFileTab switches Markdown tabs to source view for file-level reviewComment without startLine", async () => {
+  installTestTransports({
+    agent: {
+      readWorkspaceFilePreview: async (request) =>
+        textPreview(request.relativePath, "# Heading\nBody"),
+    },
+  });
+  const store = createWorkspaceFilePreviewStore();
+
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "NOTES.md",
+    reviewComment: {
+      id: "comment-file-level",
+      relativePath: "NOTES.md",
+      title: "Tighten wording",
+      body: "Clarify scope.",
+    },
+  });
+
+  const tab = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(tab?.viewMode).toBe("source");
+  expect(tab?.reviewComment?.id).toBe("comment-file-level");
+
+  // Reopening an existing tab with a file-level comment clears stale targetLine ranges.
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "NOTES.md",
+    targetLine: 42,
+  });
+  expect(
+    store.getState().byRoot[mainRoot.rootKey]?.tabs[0]?.targetLine?.line,
+  ).toBe(42);
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "NOTES.md",
+    reviewComment: {
+      id: "comment-file-level-2",
+      relativePath: "NOTES.md",
+      title: "Whole file note",
+      body: "Clarify heading.",
+    },
+  });
+  const reopened = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(reopened?.viewMode).toBe("source");
+  expect(reopened?.targetLine).toBeUndefined();
+  expect(reopened?.reviewComment?.id).toBe("comment-file-level-2");
+});

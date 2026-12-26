@@ -34,6 +34,8 @@ import {
   resolveProviderSeedPermissionMode,
 } from "@/features/threads/composer/permission/permissionModes";
 import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
+import { persistTurnExecutionDefaults } from "@/features/threads/submission/turnSubmission";
+import { clampGlobalSeedPermissionMode, useSettingsStore } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
@@ -113,6 +115,68 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
     expect(resolveProviderSeedPermissionMode(withTheme, "codex")).toBe(
       "auto_edit",
     );
+
+    // full_access must never propagate globally as a seed to unconfigured directories.
+    const withFullAccess = applySettingsPatch(withSeed, {
+      providerDefaults: {
+        instanceId: "codex",
+        lastPermissionMode: "full_access",
+      },
+    });
+    expect(resolveProviderSeedPermissionMode(withFullAccess, "codex")).toBe(
+      "ask",
+    );
+    expect(clampGlobalSeedPermissionMode("full_access")).toBe("ask");
+    expect(clampGlobalSeedPermissionMode("read_only")).toBe("read_only");
+  });
+
+  test("persistTurnExecutionDefaults skips writing full_access onto global provider defaults", async () => {
+    const prev = useSettingsStore.getState().settings;
+    const seenPatches: unknown[] = [];
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          seenPatches.push(patch);
+          return applySettingsPatch(
+            useSettingsStore.getState().settings,
+            patch,
+          );
+        },
+      },
+    });
+    useSettingsStore.setState({
+      settings: applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
+        providerDefaults: {
+          instanceId: "codex",
+          lastPermissionMode: "auto_edit",
+        },
+      }),
+    });
+    try {
+      await persistTurnExecutionDefaults({
+        instanceId: "codex",
+        permissionMode: "full_access",
+        modelId: "gpt-5.4",
+        reasoningEffort: "high",
+      });
+      expect(seenPatches).toEqual([
+        {
+          providerDefaults: {
+            instanceId: "codex",
+            lastModelId: "gpt-5.4",
+            lastReasoningEffort: "high",
+          },
+        },
+      ]);
+      const codex =
+        useSettingsStore.getState().settings.providerInstances.codex;
+      expect(codex?.lastPermissionMode).toBe("auto_edit");
+      expect(codex?.lastModelId).toBe("gpt-5.4");
+      expect(codex?.lastReasoningEffort).toBe("high");
+    } finally {
+      resetTestTransports();
+      useSettingsStore.setState({ settings: prev });
+    }
   });
 });
 
@@ -431,6 +495,7 @@ describe("PermissionModeSelector, FullAccessConfirmDialog, and QueuedTurnBanner 
     expect(html).toContain('data-testid="full-access-risk-checkbox"');
     expect(html).toContain("bg-surface");
     expect(html).toContain("divide-y");
+    expect(html).not.toContain("border-border-subtle");
     expect(html).not.toContain('role="alert"');
   });
 });

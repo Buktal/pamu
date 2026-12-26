@@ -141,6 +141,10 @@ export function useAppShellStage() {
     (state) => state.activeWorkspaceId,
   );
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+  const threadStageMode = useNavigationStore((state) => state.threadStageMode);
+  const setThreadStageMode = useNavigationStore(
+    (state) => state.setThreadStageMode,
+  );
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
   const terminalDrawerOpen = useTerminalStore((state) => state.drawerOpen);
@@ -233,6 +237,8 @@ export function useAppShellStage() {
     activeSidePaneWorkspace,
     activeExecutionRoot,
     gitStatusByPath,
+    threadStageMode,
+    setThreadStageMode,
     threadSearchOpen,
     toggleThreadSearch,
     handleToggleTerminal,

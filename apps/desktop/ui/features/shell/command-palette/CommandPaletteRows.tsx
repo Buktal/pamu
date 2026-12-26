@@ -10,6 +10,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
+  Clock,
   ExternalLink,
   FolderGit2,
   FolderTree,
@@ -104,6 +105,7 @@ function MatchKindIcon({ kind }: { kind: ThreadSearchMatchKind }) {
 
 const ACTION_ICON_BY_ID: Readonly<Record<string, typeof Terminal>> = {
   "action:new-thread": PlusCircle,
+  "action:open-schedules": Clock,
   "action:toggle-sidebar": PanelLeft,
   "action:toggle-side-pane": PanelRight,
   "action:toggle-terminal": SquareTerminal,

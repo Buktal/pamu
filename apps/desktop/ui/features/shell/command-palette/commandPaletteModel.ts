@@ -62,6 +62,7 @@ export const DEFAULT_QUICK_ACTION_LIMIT = 5;
 
 export interface CommandPaletteActionLabels {
   newThread: string;
+  openSchedules: string;
   toggleSidebar: string;
   toggleSidePane: string;
   openFilesPane: string;
@@ -79,6 +80,7 @@ export interface CommandPaletteActionLabels {
 
 export interface CommandPaletteActionHandlers {
   onNewThread: () => void;
+  onOpenSchedules: () => void;
   onToggleSidebar?: () => void;
   onToggleSidePane: () => void;
   onOpenFilesPane: () => void;
@@ -137,6 +139,12 @@ const ACTION_SPECS: readonly ActionSpec[] = [
     shortcutKey: "newThread",
     keywords: ["new", "thread", "新建", "线程"],
     resolveHandler: (h) => h.onNewThread,
+  },
+  {
+    id: "action:open-schedules",
+    labelKey: "openSchedules",
+    keywords: ["schedule", "scheduled", "timer", "auto", "定时", "任务"],
+    resolveHandler: (h) => h.onOpenSchedules,
   },
   {
     id: "action:toggle-sidebar",

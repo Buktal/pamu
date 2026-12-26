@@ -16,7 +16,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { searchThreads } from "@/agent/client";
 import { searchWorkspaceFiles } from "@/agent/workspaceClient";
-import { fileTreeRevealStore } from "@/features/workspace/file-tree";
 import {
   useActiveThread,
   useActiveWorkspace,
@@ -33,6 +32,7 @@ import {
   useLayoutStore,
   useNavigationStore,
   useSettingsStore,
+  useWorkbenchSyncStore,
 } from "@/state";
 import {
   buildUnifiedPaletteRows,
@@ -488,14 +488,13 @@ function useThreadSearchSelectionActions(params: {
       if (!activeWorkspaceId) return;
       setSearchDialogOpen(false);
       useNavigationStore.getState().setActiveView("home");
-      fileTreeRevealStore.getState().requestReveal(
-        {
-          workspaceId: activeWorkspaceId,
-          worktreePath: activeWorktreePath,
-          rootKey: buildExecutionRootKey(activeWorkspaceId, activeWorktreePath),
-        },
-        entry.relativePath,
-      );
+      useWorkbenchSyncStore.getState().requestRevealWorkspaceEntry({
+        workspaceId: activeWorkspaceId,
+        worktreePath: activeWorktreePath,
+        rootKey: buildExecutionRootKey(activeWorkspaceId, activeWorktreePath),
+        relativePath: entry.relativePath,
+        kind: "file",
+      });
       useLayoutStore.getState().openSidePaneTab("files");
     },
     [activeWorkspaceId, activeWorktreePath, setSearchDialogOpen],

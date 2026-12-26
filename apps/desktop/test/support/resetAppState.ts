@@ -1,5 +1,5 @@
 /**
- * Single test-only seam resetting all 27 module-global desktop Zustand stores, the shared
+ * Single test-only seam resetting all singleton desktop Zustand stores, the shared
  * React Query cache, shell lifecycle coordinator, and Tauri/transport overrides between tests.
  * Imported exclusively by `apps/desktop/test/**` suites and never by production code.
  */
@@ -7,6 +7,7 @@
 import { threadProjectionStore } from "@/agent/projection";
 import { resetUiFailureReporting } from "@/agent/startup";
 import { disposeDiffWorkerPool } from "@/components/code-view/useDiffWorkerPool";
+import { clearDocumentAttachmentPreviewCache } from "@/components/document-preview/documentPreviewModel";
 import { clearCodeHighlightCache } from "@/components/markdown/code/shikiHighlighter";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
 import {
@@ -28,7 +29,6 @@ import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import { timelineRowHeightCache } from "@/features/threads/timeline/timelineRowHeightCache";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
-import { fileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
 import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
@@ -45,9 +45,11 @@ import {
   unmountToastHost,
   useDialogStore,
   useDraftStore,
+  useImageComposerTargetStore,
   useLayoutStore,
   useLifecycleStore,
   useNavigationStore,
+  useSelectionQuoteStore,
   useSettingsStore,
   useThreadActivityStore,
   useWorkbenchSyncStore,
@@ -156,6 +158,8 @@ export function resetAppStateForTests(): void {
     sidePaneTab: "files",
     activeSidePaneTabId: "files",
     subagentTabs: [],
+    sideChatTabs: [],
+    browserTabs: [],
     sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
     windowMaximized: false,
   });
@@ -164,6 +168,8 @@ export function resetAppStateForTests(): void {
 
   resetStoreState(useDialogStore);
   useDraftStore.getState().reset();
+  useImageComposerTargetStore.getState().reset();
+  useSelectionQuoteStore.getState().reset();
   resetStoreState(useWorkbenchSyncStore);
   useWorkspaceTrustStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
@@ -172,7 +178,6 @@ export function resetAppStateForTests(): void {
   useProviderSwitchStore.getState().reset();
   useSessionImportDialogStore.getState().reset();
   checkpointRestoreDialogStore.getState().reset();
-  fileTreeRevealStore.getState().reset();
   workspaceGitStore.getState().reset();
   resetStoreState(workspaceWriteLeaseStore);
   gitWorkflowStore.getState().reset();
@@ -186,6 +191,7 @@ export function resetAppStateForTests(): void {
   appShortcutRegistry.clear();
   clearEditAndResendValidation();
   clearTurnAttachmentPreviewCache();
+  clearDocumentAttachmentPreviewCache();
   clearCodeHighlightCache();
   disposeDiffWorkerPool();
   useLifecycleStore.setState(useLifecycleStore.getInitialState(), true);

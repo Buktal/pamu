@@ -1,12 +1,17 @@
 /**
- * Acceptance tests for Workspace Default Presets UI and persistence:
- * draft creation/clearing, `agent_update_workspace_defaults` invocation + `WORKSPACES_QUERY_KEY`
- * cache invalidation, `errorId` preservation on failure, and sidebar/dialog markup.
+ * Acceptance tests for automatic sticky workspace execution presets:
+ * `resolveWorkspaceQuickThreadOptions` with `workspaceReasoningEfforts`, serialized FIFO
+ * persistence with optimistic rollback, cross-workspace reconciliation cache, and sidebar markup
+ * without the retired WorkspaceDefaultsDialog trigger.
  */
 
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { CommandFailureEnvelope, Workspace } from "@pamu/contracts";
-import { QueryClient } from "@tanstack/react-query";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  type CommandFailureEnvelope,
+  type DesktopSettings,
+  MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+  type Workspace,
+} from "@pamu/contracts";
 import { Mutex } from "es-toolkit";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createToastCapture } from "#test/support/toastCapture";
@@ -14,7 +19,6 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   createPersistedWorkspaceDefaultsCache,
@@ -23,17 +27,13 @@ import {
   pruneWorkspaceInstanceOverride,
   reconcilePersistedWorkspaceDefaults,
 } from "@/features/shell/home/useHomeExecutionPresets";
-import { WorkspaceDefaultsDialogBody } from "@/features/shell/sidebar/WorkspaceDefaultsDialog";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
-import {
-  createClearedWorkspaceDefaultsDraft,
-  createWorkspaceDefaultsDraft,
-  resolveEffectiveDefaultsModelInstance,
-  resolveWorkspaceQuickThreadOptions,
-  saveWorkspaceDefaults,
-} from "@/features/shell/sidebar/workspaceDefaultsModel";
+import { resolveWorkspaceQuickThreadOptions } from "@/features/shell/sidebar/workspaceDefaultsModel";
 import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
-import { WORKSPACES_QUERY_KEY } from "@/state";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/state/settings/desktopSettingsModel";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -51,117 +51,12 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   };
 }
 
-describe("Workspace default presets model, IPC save, and dialog UI", () => {
+describe("Sticky workspace execution presets and sidebar UI", () => {
   afterEach(() => {
     resetTestTransports();
   });
 
-  test("creates editable and cleared workspace defaults drafts", () => {
-    const workspace = makeWorkspace();
-    expect(createWorkspaceDefaultsDraft(workspace)).toEqual({
-      defaultInstanceId: "codex-main",
-      defaultModelId: "gpt-5.4",
-      defaultPermissionMode: "auto_edit",
-    });
-    expect(createClearedWorkspaceDefaultsDraft()).toEqual({
-      defaultInstanceId: null,
-      defaultModelId: null,
-      defaultPermissionMode: null,
-    });
-  });
-
-  test("persists workspace defaults via IPC, invalidates WORKSPACES_QUERY_KEY, and shows success toast", async () => {
-    const toastCapture = createToastCapture();
-    const receivedParams: Array<{
-      workspaceId: string;
-      defaultInstanceId: string | null;
-      defaultModelId: string | null;
-      defaultPermissionMode: string | null;
-    }> = [];
-    const updatedWorkspace = makeWorkspace({
-      defaultInstanceId: null,
-      defaultModelId: null,
-      defaultPermissionMode: "read_only",
-    });
-
-    installTestTransports({
-      agent: {
-        updateWorkspaceDefaults: async (params) => {
-          receivedParams.push(params);
-          return updatedWorkspace;
-        },
-      },
-    });
-
-    const queryClient = new QueryClient();
-    const invalidateSpy = spyOn(queryClient, "invalidateQueries");
-
-    try {
-      const saved = await saveWorkspaceDefaults({
-        workspaceId: updatedWorkspace.id,
-        draft: {
-          defaultInstanceId: null,
-          defaultModelId: null,
-          defaultPermissionMode: "read_only",
-        },
-        queryClient,
-        savedToastMessage: "Workspace defaults saved",
-      });
-
-      expect(saved).toEqual(updatedWorkspace);
-      expect(receivedParams).toEqual([
-        {
-          workspaceId: "ws-defaults-1",
-          defaultInstanceId: null,
-          defaultModelId: null,
-          defaultPermissionMode: "read_only",
-        },
-      ]);
-      expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: WORKSPACES_QUERY_KEY,
-      });
-      expect(toastCapture.latestNotice()).toBe("Workspace defaults saved");
-    } finally {
-      invalidateSpy.mockRestore();
-      toastCapture.dispose();
-    }
-  });
-
-  test("preserves CommandFailure errorId toast when updateWorkspaceDefaults fails", async () => {
-    const toastCapture = createToastCapture();
-    const failure: CommandFailureEnvelope = {
-      code: "invalid_path",
-      message: "Workspace record missing",
-      errorId: "err-ws-defaults-999",
-    };
-
-    installTestTransports({
-      agent: {
-        updateWorkspaceDefaults: async () => {
-          throw failure;
-        },
-      },
-    });
-
-    try {
-      const saved = await saveWorkspaceDefaults({
-        workspaceId: "ws-missing",
-        draft: createClearedWorkspaceDefaultsDraft(),
-        queryClient: new QueryClient(),
-        savedToastMessage: "Saved",
-      });
-
-      expect(saved).toBeNull();
-      const latest = toastCapture.toasts[toastCapture.toasts.length - 1];
-      expect(latest?.data?.failureEnvelope?.errorId).toBe(
-        "err-ws-defaults-999",
-      );
-    } finally {
-      toastCapture.dispose();
-    }
-  });
-
-  test("renders workspace defaults trigger in WorkspaceSidebarGroup and controls in WorkspaceDefaultsDialogBody", () => {
+  test("renders WorkspaceSidebarGroup cleanly without a workspace-defaults dialog trigger", () => {
     const workspace = makeWorkspace();
     const sidebarHtml = renderToStaticMarkup(
       <TooltipProvider>
@@ -177,7 +72,6 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
           onToggleCollapse={() => {}}
           onSelectThread={() => {}}
           onQuickNewThread={() => {}}
-          onEditDefaults={() => {}}
           onRelocate={() => {}}
           onRemoveEmpty={() => {}}
           onRenameThread={async () => true}
@@ -188,38 +82,10 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
       </TooltipProvider>,
     );
     expect(sidebarHtml).toContain('data-testid="workspace-more-actions"');
-
-    const dialogHtml = renderToStaticMarkup(
-      <TooltipProvider>
-        <Dialog open={true}>
-          <WorkspaceDefaultsDialogBody
-            workspace={workspace}
-            instances={[]}
-            draft={createWorkspaceDefaultsDraft(workspace)}
-            onDraftChange={() => {}}
-            onSave={() => {}}
-            onCancel={() => {}}
-          />
-        </Dialog>
-      </TooltipProvider>,
-    );
-    expect(dialogHtml).toContain(
-      'data-testid="workspace-defaults-dialog-body"',
-    );
-    expect(dialogHtml).toContain(
-      'data-testid="workspace-defaults-instance-trigger"',
-    );
-    expect(dialogHtml).toContain(
-      'data-testid="workspace-defaults-clear-model"',
-    );
-    expect(dialogHtml).toContain(
-      'data-testid="workspace-defaults-clear-permission"',
-    );
-    expect(dialogHtml).toContain('data-testid="workspace-defaults-reset-all"');
-    expect(dialogHtml).toContain('data-testid="workspace-defaults-save"');
+    expect(sidebarHtml).not.toContain("workspace-defaults");
   });
 
-  test("renders unset PermissionModeSelector cleanly and resolves quick-new-thread presets safely", () => {
+  test("renders unset PermissionModeSelector cleanly and resolves sticky reasoning effort + defaults safely", () => {
     const unsetHtml = renderToStaticMarkup(
       <TooltipProvider>
         <PermissionModeSelector
@@ -239,15 +105,31 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
       defaultModelId: "claude-sonnet-4",
       defaultPermissionMode: "ask",
     });
+    const settings = {
+      workspaceReasoningEfforts: {
+        "ws-defaults-1:claude-alt": "high",
+      },
+      providerInstances: [
+        {
+          id: "claude-alt",
+          lastModelId: "fallback-model",
+          lastReasoningEffort: "low",
+          lastPermissionMode: "read_only",
+        },
+      ],
+    } as unknown as DesktopSettings;
+
     expect(
       resolveWorkspaceQuickThreadOptions({
         workspace: ws,
         fallbackInstanceId: "codex-main",
         enabledInstanceIds: enabledIds,
+        settings,
       }),
     ).toEqual({
       instanceId: "claude-alt",
       modelId: "claude-sonnet-4",
+      reasoningEffort: "high",
       permissionMode: "ask",
     });
 
@@ -268,7 +150,6 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
       permissionMode: "full_access",
     });
 
-    // Home override pruning removes only the updated workspace's stale entries.
     expect(
       pruneWorkspaceInstanceOverride(
         { "ws-1": "codex", "ws-2": "claude" },
@@ -281,24 +162,6 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
         "ws-1",
       ),
     ).toEqual({ "ws-2:codex": "gpt-5.4" });
-
-    // Following global default picks the global active instance ahead of `enabledInstances[0]`.
-    const codexFirst = { instance: { id: "codex-first", enabled: true } };
-    const claudeActive = { instance: { id: "claude-active", enabled: true } };
-    expect(
-      resolveEffectiveDefaultsModelInstance({
-        instances: [codexFirst, claudeActive],
-        defaultInstanceId: null,
-        globalActiveInstance: claudeActive,
-      }),
-    ).toBe(claudeActive);
-    expect(
-      resolveEffectiveDefaultsModelInstance({
-        instances: [codexFirst, claudeActive],
-        defaultInstanceId: "codex-first",
-        globalActiveInstance: claudeActive,
-      }),
-    ).toBe(codexFirst);
   });
 
   test("reconciles cross-workspace persisted defaults across workspace switches with bounded eviction", () => {
@@ -316,7 +179,6 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
       permissionChanged: false,
     });
 
-    // Switching to Workspace B does not drop Workspace A's baseline.
     expect(
       reconcilePersistedWorkspaceDefaults(cache, {
         workspaceId: "ws-b",
@@ -330,7 +192,6 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
       permissionChanged: false,
     });
 
-    // Returning to Workspace A after external edits detects changed defaults so stale overrides prune.
     expect(
       reconcilePersistedWorkspaceDefaults(cache, {
         workspaceId: "ws-a",
@@ -344,7 +205,6 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
       permissionChanged: true,
     });
 
-    // Filling past the 128-workspace bound evicts the oldest tracked workspace cleanly.
     for (let index = 0; index < 128; index += 1) {
       reconcilePersistedWorkspaceDefaults(cache, {
         workspaceId: `ws-${index}`,
@@ -412,5 +272,35 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
     } finally {
       toastCapture.dispose();
     }
+  });
+
+  test("bounds workspaceReasoningEfforts at MAX_WORKSPACE_REASONING_EFFORT_ENTRIES (256) in applySettingsPatch", () => {
+    const filled = Object.fromEntries(
+      Array.from(
+        { length: MAX_WORKSPACE_REASONING_EFFORT_ENTRIES },
+        (_, idx) => [`ws-${String(idx).padStart(3, "0")}:codex`, "high"],
+      ),
+    );
+    const atLimit = {
+      ...DEFAULT_DESKTOP_SETTINGS,
+      workspaceReasoningEfforts: filled,
+    };
+    expect(Object.keys(atLimit.workspaceReasoningEfforts)).toHaveLength(
+      MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+    );
+
+    const overflowed = applySettingsPatch(atLimit, {
+      workspaceReasoningEffort: {
+        scopeKey: "ws-new:codex",
+        reasoningEffort: "low",
+      },
+    });
+    expect(Object.keys(overflowed.workspaceReasoningEfforts)).toHaveLength(
+      MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+    );
+    expect(overflowed.workspaceReasoningEfforts["ws-new:codex"]).toBe("low");
+    expect(
+      overflowed.workspaceReasoningEfforts["ws-000:codex"],
+    ).toBeUndefined();
   });
 });

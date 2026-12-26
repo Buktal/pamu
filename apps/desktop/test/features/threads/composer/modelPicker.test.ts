@@ -588,4 +588,44 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
       html.indexOf("model-picker-submenu-manage-providers"),
     );
   });
+
+  test("ModelPickerContent renders aligned AgentAvatar in header and keeps instance switcher inline", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModelPickerContent, {
+        providerLabel: "Work Claude",
+        providerKind: "claude",
+        providerAccentColor: "emerald",
+        snapshot: {
+          models: [...SAMPLE_MODELS],
+          slashCommands: [],
+          fetchedAt: 1_500,
+          stale: false,
+          error: null,
+        },
+        isLoading: false,
+        isRefreshing: false,
+        modelId: "claude-opus-4-6",
+        reasoningEffort: "high",
+        effortShortcutLabel: "Ctrl+T",
+        onSelectModel: () => {},
+        onSelectEffort: () => {},
+        onRefresh: () => {},
+        providerSwitcher: {
+          currentInstanceId: "claude-work",
+          onSelectInstance: () => {},
+          options: [
+            {
+              instanceId: "claude-work",
+              displayName: "Work Claude",
+              provider: "claude",
+              providerKind: "claude",
+              accentColor: "emerald",
+            },
+          ],
+        },
+      }),
+    );
+    expect(html).toContain("data-agent-avatar");
+    expect(html).toContain("Work Claude");
+  });
 });

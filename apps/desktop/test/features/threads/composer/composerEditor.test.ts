@@ -602,7 +602,74 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
     );
     expect(popoverHtml).toContain('data-testid="composer-token-popover"');
     expect(popoverHtml).toContain('data-trigger="@"');
+    expect(popoverHtml).toContain("rounded-2xl");
     expect(popoverHtml).toContain("No matches");
+
+    const slashHtml = renderToStaticMarkup(
+      createElement(ComposerTokenPopover, {
+        open: true,
+        trigger: "/",
+        title: "Commands",
+        showHeader: true,
+        hasQuery: false,
+        searchHint: "Type to search commands",
+        items: [
+          {
+            id: "native:compact",
+            label: "/compact",
+            secondary: "Compact conversation history",
+            kind: "command",
+            hideIcon: true,
+          },
+        ],
+        selectedIndex: 0,
+        emptyText: "No commands",
+        onSelect: () => {},
+      }),
+    );
+    expect(slashHtml).toContain("pamu-scrollbar-hidden");
+    expect(slashHtml).toContain('data-testid="composer-token-popover-hint"');
+    expect(slashHtml).toContain("Type to search commands");
+    expect(slashHtml).not.toContain("lucide-terminal");
+
+    const filteredSlashHtml = renderToStaticMarkup(
+      createElement(ComposerTokenPopover, {
+        open: true,
+        trigger: "/",
+        title: "Commands",
+        showHeader: true,
+        hasQuery: true,
+        searchHint: "Type to search commands",
+        items: [],
+        selectedIndex: 0,
+        emptyText: "No matches",
+        onSelect: () => {},
+      }),
+    );
+    expect(filteredSlashHtml).not.toContain(
+      'data-testid="composer-token-popover-hint"',
+    );
+
+    const emptySlashHtml = renderToStaticMarkup(
+      createElement(ComposerTokenPopover, {
+        open: true,
+        trigger: "/",
+        title: "Commands",
+        showHeader: true,
+        hasQuery: false,
+        searchHint: "Type to search commands",
+        items: [],
+        selectedIndex: 0,
+        emptyText: "No commands",
+        onSelect: () => {},
+      }),
+    );
+    expect(emptySlashHtml).toContain(
+      'data-testid="composer-token-popover-empty"',
+    );
+    expect(emptySlashHtml).not.toContain(
+      'data-testid="composer-token-popover-hint"',
+    );
 
     const rows = buildTimelineRows([
       {

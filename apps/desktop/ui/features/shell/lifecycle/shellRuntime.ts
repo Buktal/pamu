@@ -103,7 +103,7 @@ export function registerGlobalShellShortcuts(
       "close-view",
       () => {
         const nav = useNavigationStore.getState();
-        if (nav.activeView !== "settings") {
+        if (nav.activeView === "home") {
           return false;
         }
         nav.setActiveView("home");

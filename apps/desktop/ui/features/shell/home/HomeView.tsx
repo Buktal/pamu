@@ -14,11 +14,13 @@ import {
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { ComposerTray } from "@/features/threads/composer";
+import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
 import {
   openWorkspaceWithPicker,
   relocateWorkspaceWithPicker,
 } from "@/features/workspace/workspaceCommands";
 import { WorktreeCreationStage } from "@/features/workspace/worktree-creation";
+import { HOME_COMPOSER_SCOPE, useSelectionQuoteStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";
 import { HomeStarterChips } from "./HomeStarterChips";
 import { useHomeComposerState } from "./useHomeComposerState";
@@ -46,6 +48,7 @@ export function HomeView() {
     worktreeState,
     selectedExistingWorktreePath,
     attachments,
+    quotes,
     hasDraft,
     busy,
     adaptiveGreeting,
@@ -161,11 +164,21 @@ export function HomeView() {
             providerSwitcher={providerSwitcher}
             className="relative flex flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
-              noticeVisible && needsSetup ? (
-                <div className="border-b border-border-subtle pb-2 text-xs text-warning-surface-foreground">
-                  {noticeText}
-                </div>
-              ) : null
+              <>
+                {noticeVisible && needsSetup ? (
+                  <div className="border-b border-border-subtle pb-2 text-xs text-warning-surface-foreground">
+                    {noticeText}
+                  </div>
+                ) : null}
+                <SelectionQuotesStrip
+                  quotes={quotes}
+                  onRemove={(quoteId) =>
+                    useSelectionQuoteStore
+                      .getState()
+                      .removeQuote(HOME_COMPOSER_SCOPE, quoteId)
+                  }
+                />
+              </>
             }
             errorMessage={composerError}
             errorTestId="home-composer-error"

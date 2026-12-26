@@ -35,7 +35,12 @@ import {
   type StartNewWorktreeCreationRequest,
   validateWorktreeCustomBranchName,
 } from "@/features/workspace/worktree-creation";
-import { useDraftStore } from "@/state";
+import { serializePromptWithQuotes } from "@/lib/selection-quotes";
+import {
+  HOME_COMPOSER_SCOPE,
+  useDraftStore,
+  useSelectionQuoteStore,
+} from "@/state";
 
 export interface UseHomeSubmissionParams {
   busy: boolean;
@@ -157,11 +162,19 @@ export async function executeHomeNewWorktreeSubmission(
       validatedReferences = refCheck.references;
     }
 
+    const pendingQuotes =
+      useSelectionQuoteStore.getState().quotesByScope[HOME_COMPOSER_SCOPE] ??
+      [];
+    const promptWithQuotes = serializePromptWithQuotes(
+      snapshot.prompt,
+      pendingQuotes,
+    );
+
     onStartNewWorktreeCreation({
       workspace: activeWorkspace,
       startRef: worktreeSelection.startRef,
       branchName: validatedBranch.branchName,
-      promptText: hasDraft ? snapshot.prompt : "",
+      promptText: hasDraft ? promptWithQuotes : "",
       richDraft: hasDraft ? snapshot.richDraft : null,
       hasDraft,
       attachments: hasDraft ? readyAttachments : [],
@@ -243,6 +256,7 @@ async function submitHomeDraftTurn(
     workspacePath: targetWorktreePath ?? activeWorkspace.path,
     workspaceId: activeWorkspace.id,
     worktreePath: targetWorktreePath,
+    quoteScopeId: HOME_COMPOSER_SCOPE,
     execution: {
       instanceId,
       permissionMode,
