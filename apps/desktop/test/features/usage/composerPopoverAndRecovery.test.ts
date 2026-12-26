@@ -123,8 +123,9 @@ describe("Composer Context + Thread Usage Popover", () => {
     expect(html).toContain("81.5K");
     expect(html).toContain("42%");
     expect(html).toContain("$0.24");
-    expect(html).toContain('data-confidence="known"');
-    expect(html).toContain("Reasoning 1.5K");
+    expect(html).toContain('data-testid="popover-thread-usage-cost"');
+    expect(html).toContain("Reasoning");
+    expect(html).toContain("1.5K");
     expect(html).toContain('data-testid="popover-view-full-stats"');
     expect(html).toContain("View full stats");
   });
@@ -156,8 +157,10 @@ describe("Composer Context + Thread Usage Popover", () => {
         onOpenFullStats: () => {},
       }),
     );
-    expect(unknownHtml).toContain('data-confidence="unknown"');
-    expect(unknownHtml).not.toContain(">$0.00<");
+    expect(unknownHtml).not.toContain(
+      'data-testid="popover-thread-usage-cost"',
+    );
+    expect(unknownHtml).not.toContain("$0.00");
 
     const emptyHtml = await renderInLocale(
       "en-US",

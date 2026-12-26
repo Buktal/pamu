@@ -26,14 +26,11 @@ export const usageLocale = defineLocaleBundle({
       activeDaysValue: "{{count}} 天",
       activeDaysSummaryHint:
         "累计 {{turns}} 次回复 · 当前连续 {{current}} 天 · 最长连续 {{longest}} 天",
-      cardTurnsCount: "{{count}} 次回复",
       cardCacheSavings: "缓存预估节省 {{amount}}",
       cardNoCacheHits: "暂无缓存命中",
       cardUnknownCostHint: "暂无该模型定价",
       cardMixedConfidenceHint:
         "含 {{known}} 条已知 + {{estimated}} 条估算 + {{unknown}} 条未知",
-      confidenceKnown: "已知",
-      confidenceEstimated: "估算",
       confidenceUnknown: "未知",
       bucketInput: "输入",
       bucketOutput: "输出",
@@ -71,6 +68,9 @@ export const usageLocale = defineLocaleBundle({
       popoverThreadUsageTitle: "当前对话累计用量",
       popoverNoThreadUsage: "当前对话暂无用量记录",
       popoverViewFullStats: "查看全部统计",
+      popoverAvgCacheHitRate: "平均缓存命中率",
+      popoverRemainingQuotaTitle: "剩余额度",
+      popoverTotalSummary: "累计 {{total}} · {{turns}} 次回复",
       recoveryRateLimitTitle: "已达到智能体额度上限",
       recoveryRateLimitWaiting:
         "等待额度窗口恢复后可手动重试，或切换其他智能体继续。",
@@ -108,14 +108,11 @@ export const usageLocale = defineLocaleBundle({
       activeDaysValue: "{{count}}d",
       activeDaysSummaryHint:
         "{{turns}} replies · {{current}}d current streak · {{longest}}d longest",
-      cardTurnsCount: "{{count}} replies",
       cardCacheSavings: "Est. cache savings {{amount}}",
       cardNoCacheHits: "No cache hits yet",
       cardUnknownCostHint: "Pricing unavailable for this model",
       cardMixedConfidenceHint:
         "{{known}} known · {{estimated}} estimated · {{unknown}} unknown",
-      confidenceKnown: "Known",
-      confidenceEstimated: "Estimated",
       confidenceUnknown: "Unknown",
       bucketInput: "Input",
       bucketOutput: "Output",
@@ -153,6 +150,9 @@ export const usageLocale = defineLocaleBundle({
       popoverThreadUsageTitle: "Chat Cumulative Usage",
       popoverNoThreadUsage: "No usage recorded in this chat yet",
       popoverViewFullStats: "View full stats",
+      popoverAvgCacheHitRate: "Avg. cache hit rate",
+      popoverRemainingQuotaTitle: "Remaining quota",
+      popoverTotalSummary: "{{total}} total · {{turns}} replies",
       recoveryRateLimitTitle: "Agent quota limit reached",
       recoveryRateLimitWaiting:
         "Wait for the quota window to reset to retry manually, or switch to another agent.",

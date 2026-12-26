@@ -7,6 +7,7 @@ import {
   type ArchivedThreadsQuery,
   type HistoryPageDirection,
   commands as ipcCommands,
+  SCHEDULED_TASKS_CHANGED_EVENT,
   type StreamMessage,
   type Thread,
   type ThreadExecutionSettingsPatch,
@@ -14,6 +15,7 @@ import {
 } from "@pamu/contracts";
 import {
   createChannel,
+  listenEvent,
   randomUUID,
   unwrapCommand,
   unwrapVoidCommand,
@@ -49,6 +51,10 @@ export const listProviderCatalog = bindCommand(
 // Threads
 export const listThreads = bindCommand("listThreads", () =>
   unwrapCommand(() => ipcCommands.agentThreads()),
+);
+
+export const listSideChats = bindCommand("listSideChats", (parentThreadId) =>
+  unwrapCommand(() => ipcCommands.agentListSideChats(parentThreadId)),
 );
 
 export const searchThreads = bindCommand("searchThreads", (query) =>
@@ -252,6 +258,10 @@ export const getThreadHistoryAroundTurn = bindCommand(
     ),
 );
 
+export const getThreadTrace = bindCommand("getThreadTrace", (threadId) =>
+  unwrapCommand(() => ipcCommands.agentGetThreadTrace(threadId)),
+);
+
 export const getTurnItemDetail = bindCommand("getTurnItemDetail", (params) =>
   unwrapCommand(() =>
     ipcCommands.agentGetTurnItemDetail(
@@ -355,4 +365,48 @@ export const commitProviderSwitch = bindCommand(
   "commitProviderSwitch",
   (request) =>
     unwrapCommand(() => ipcCommands.agentCommitProviderSwitch(request)),
+);
+
+// Scheduled tasks
+export const listScheduledTasks = bindCommand(
+  "listScheduledTasks",
+  (workspaceId) =>
+    unwrapCommand(() => ipcCommands.agentListScheduledTasks(workspaceId)),
+);
+
+export const createScheduledTask = bindCommand("createScheduledTask", (input) =>
+  unwrapCommand(() => ipcCommands.agentCreateScheduledTask(input)),
+);
+
+export const updateScheduledTask = bindCommand("updateScheduledTask", (input) =>
+  unwrapCommand(() => ipcCommands.agentUpdateScheduledTask(input)),
+);
+
+export const setScheduledTaskEnabled = bindCommand(
+  "setScheduledTaskEnabled",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentSetScheduledTaskEnabled(params.taskId, params.enabled),
+    ),
+);
+
+export const deleteScheduledTask = bindCommand(
+  "deleteScheduledTask",
+  (taskId) => unwrapCommand(() => ipcCommands.agentDeleteScheduledTask(taskId)),
+);
+
+export const runScheduledTaskNow = bindCommand(
+  "runScheduledTaskNow",
+  (taskId) => unwrapCommand(() => ipcCommands.agentRunScheduledTaskNow(taskId)),
+);
+
+export const listScheduledTaskRuns = bindCommand(
+  "listScheduledTaskRuns",
+  (taskId) =>
+    unwrapCommand(() => ipcCommands.agentListScheduledTaskRuns(taskId)),
+);
+
+export const onScheduledTasksChanged = bindCommand(
+  "onScheduledTasksChanged",
+  (onEvent) => listenEvent(SCHEDULED_TASKS_CHANGED_EVENT, onEvent),
 );

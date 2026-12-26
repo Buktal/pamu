@@ -7,21 +7,17 @@ import { Mutex } from "es-toolkit";
 import { Code2, Maximize2, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { MarkdownCopyIconButton } from "@/components/markdown/MarkdownCopyIconButton";
 import { trimTrailingSingleNewline } from "@/components/markdown/markdownSafety";
 import {
-  AppDialogBody,
-  AppDialogContent,
-  AppDialogHeader,
-  AppDialogTitle,
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { Dialog } from "@/components/ui/dialog";
 import { useCopyFeedback } from "@/lib/clipboard";
+import { MermaidZoomDialog } from "./MermaidZoomDialog";
 import type { CodeThemeMode } from "./shikiHighlighter";
 
 interface MarkdownMermaidBlockProps {
@@ -182,9 +178,13 @@ export function MarkdownMermaidBlock({
       </div>
 
       {showingDiagram ? (
-        <div
+        <Pressable
+          type="button"
           data-testid="markdown-mermaid-svg"
-          className="overflow-x-auto bg-background p-4 [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
+          title={t("markdown.doubleClickToExpand")}
+          aria-label={t("markdown.expandDiagram")}
+          onDoubleClick={() => setFullscreenOpen(true)}
+          className="block w-full cursor-zoom-in overflow-x-auto bg-background p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
           // Mermaid renders sanitized SVG under `securityLevel: "strict"`.
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid strict-mode SVG output is explicitly sandboxed by Mermaid's built-in DOMPurify sanitizer.
           dangerouslySetInnerHTML={{ __html: svg }}
@@ -202,25 +202,13 @@ export function MarkdownMermaidBlock({
         </div>
       )}
 
-      <Dialog open={fullscreenOpen} onOpenChange={setFullscreenOpen}>
-        <AppDialogContent className="flex max-h-[85dvh] max-w-[min(92vw,72rem)] flex-col gap-0 overflow-hidden p-5 sm:max-w-[min(92vw,72rem)]">
-          <AppDialogHeader className="shrink-0 pb-3">
-            <AppDialogTitle className="text-base font-medium">
-              {t("markdown.expandDiagram")}
-            </AppDialogTitle>
-          </AppDialogHeader>
-          <AppDialogBody className="rounded-xl border border-border bg-background p-6">
-            {svg && (
-              <div
-                className="overflow-auto [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:min-w-[min(100%,40rem)]"
-                // Mermaid renders sanitized SVG under `securityLevel: "strict"`.
-                // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid strict-mode SVG output is explicitly sandboxed by Mermaid's built-in DOMPurify sanitizer.
-                dangerouslySetInnerHTML={{ __html: svg }}
-              />
-            )}
-          </AppDialogBody>
-        </AppDialogContent>
-      </Dialog>
+      <MermaidZoomDialog
+        open={fullscreenOpen}
+        onOpenChange={setFullscreenOpen}
+        svg={svg}
+        copied={copied}
+        onCopySource={() => void copyCode(normalizedCode)}
+      />
     </div>
   );
 }

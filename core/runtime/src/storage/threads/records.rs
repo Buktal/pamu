@@ -23,7 +23,7 @@ use crate::{
 /// Single-source SQL expression computing a thread's display title with first-prompt fallback.
 macro_rules! thread_title_sql {
     () => {
-        "COALESCE(\n    t.title,\n    (SELECT substr(prompt, 1, 80) FROM turns WHERE thread_id = t.id ORDER BY ordinal ASC, id ASC LIMIT 1)\n)"
+        "COALESCE(\n    t.title,\n    (SELECT CASE WHEN ltrim(prompt) LIKE '```pamu-quote%' THEN NULL ELSE substr(prompt, 1, 80) END FROM turns WHERE thread_id = t.id ORDER BY ordinal ASC, id ASC LIMIT 1)\n)"
     };
 }
 
@@ -34,7 +34,7 @@ pub(crate) const THREAD_TITLE_SQL: &str = thread_title_sql!();
 pub(crate) const THREAD_SELECT: &str = concat!(
     "SELECT t.id, t.workspace_id, t.workspace, t.worktree_path, t.worktree_branch,\n",
     "     t.provider, t.executable_path, t.native_session,\n",
-    "     t.forked_from_thread_id, t.forked_from_turn_id, t.forked_from_turn_ordinal,\n",
+    "     t.forked_from_thread_id, t.forked_from_turn_id, t.forked_from_turn_ordinal, t.side_chat_parent_thread_id,\n",
     "     t.import_source_provider, t.import_history_truncated, t.imported_at,\n",
     "     t.context_used_tokens, t.context_max_tokens, t.context_usage_pending,\n",
     "     t.server_url, t.instance_id, t.instance_display_name, t.instance_accent_color, t.instance_config_snapshot,\n",
@@ -131,11 +131,11 @@ impl Store {
                  provider, executable_path, server_url, instance_id, instance_display_name,
                  instance_accent_color, instance_config_snapshot, title, title_locked,
                  native_session, forked_from_thread_id, forked_from_turn_id,
-                 forked_from_turn_ordinal, import_source_provider, import_history_truncated, imported_at,
+                 forked_from_turn_ordinal, side_chat_parent_thread_id, import_source_provider, import_history_truncated, imported_at,
                  context_used_tokens, context_max_tokens, context_usage_pending,
                  permission_mode, model_id, reasoning_effort, created_at, updated_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(params![
             thread.id,
@@ -166,6 +166,7 @@ impl Store {
             thread.forked_from_thread_id,
             thread.forked_from_turn_id,
             thread.forked_from_turn_ordinal.map(i64::from),
+            thread.side_chat_parent_thread_id,
             thread.import_source_provider,
             thread.import_history_truncated as i64,
             thread.imported_at,
@@ -291,15 +292,40 @@ impl Store {
         Ok(updated)
     }
 
-    /// Lists all active (non-archived) threads ordered pinned-first (most recently pinned first), then by recency.
+    /// Lists all active primary (non-archived, non-side-chat) threads ordered pinned-first, then by recency.
     pub fn list_threads(&self) -> Result<Vec<Thread>, RuntimeError> {
         let mut statement = self.connection.prepare_cached(&format!(
             "{THREAD_SELECT}
-             WHERE t.archived_at IS NULL
+             WHERE t.archived_at IS NULL AND t.side_chat_parent_thread_id IS NULL
              ORDER BY (t.pinned_at IS NOT NULL) DESC, t.pinned_at DESC, t.updated_at DESC, t.id DESC"
         ))?;
         Ok(statement
             .query_map([], read_thread)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Lists all active read-only side-chat threads anchored to `parent_thread_id`, newest first.
+    pub fn list_side_chats(&self, parent_thread_id: Uuid) -> Result<Vec<Thread>, RuntimeError> {
+        let mut statement = self.connection.prepare_cached(&format!(
+            "{THREAD_SELECT}
+             WHERE t.side_chat_parent_thread_id = ? AND t.archived_at IS NULL
+             ORDER BY t.updated_at DESC, t.id DESC"
+        ))?;
+        Ok(statement
+            .query_map([parent_thread_id], read_thread)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Returns all persisted side-chat thread IDs owned by `parent_thread_id` for cascade cleanup.
+    pub fn list_side_chat_thread_ids(
+        &self,
+        parent_thread_id: Uuid,
+    ) -> Result<Vec<Uuid>, RuntimeError> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT id FROM threads WHERE side_chat_parent_thread_id = ?")?;
+        Ok(statement
+            .query_map([parent_thread_id], |row| row.get(0))?
             .collect::<Result<_, _>>()?)
     }
 
@@ -374,6 +400,81 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+
+    /// Clears `native_session` and context-usage counters on an idle thread so a `fresh_session`
+    /// scheduled run starts with a clean provider session while keeping the same thread container.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "fresh scheduled run reset updates binding, display metadata, and execution settings atomically"
+    )]
+    pub(crate) fn reset_thread_for_fresh_scheduled_run(
+        &mut self,
+        thread_id: Uuid,
+        provider: &ProviderLaunchSpec,
+        instance_id: &str,
+        instance_display_name: Option<&str>,
+        instance_accent_color: Option<ProviderAccentColor>,
+        permission_mode: PermissionMode,
+        model_id: Option<&str>,
+        reasoning_effort: Option<&str>,
+        seq: i64,
+    ) -> Result<Thread, RuntimeError> {
+        let tx = self.write_tx()?;
+        let sanitized_snapshot = provider
+            .provider_config
+            .as_ref()
+            .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
+            .transpose()
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let exe_str = provider
+            .executable_path
+            .as_deref()
+            .map(|p| {
+                p.to_str().ok_or(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::InvalidPath,
+                ))
+            })
+            .transpose()?;
+        let updated = tx.execute(
+            "UPDATE threads
+             SET provider = ?2,
+                 executable_path = ?3,
+                 server_url = ?4,
+                 instance_id = ?5,
+                 instance_display_name = ?6,
+                 instance_accent_color = ?7,
+                 instance_config_snapshot = ?8,
+                 native_session = NULL,
+                 context_used_tokens = NULL,
+                 context_max_tokens = NULL,
+                 context_usage_pending = 0,
+                 permission_mode = ?9,
+                 model_id = ?10,
+                 reasoning_effort = ?11
+             WHERE id = ?1",
+            params![
+                thread_id,
+                provider.provider,
+                exe_str,
+                provider.server_url,
+                instance_id,
+                instance_display_name,
+                instance_accent_color.map(ProviderAccentColor::as_str),
+                sanitized_snapshot,
+                permission_mode.as_str(),
+                model_id,
+                reasoning_effort,
+            ],
+        )?;
+        if updated == 0 {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ThreadNotFound,
+            ));
+        }
+        advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
+        tx.commit()?;
+        self.thread(thread_id)
+    }
 }
 
 /// Maps a `threads` query row into the public `Thread` model.
@@ -433,6 +534,7 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         forked_from_turn_ordinal: row
             .get::<_, Option<i64>>("forked_from_turn_ordinal")?
             .map(|value| value.max(0) as u32),
+        side_chat_parent_thread_id: row.get("side_chat_parent_thread_id")?,
         import_source_provider: row.get("import_source_provider")?,
         import_history_truncated: row.get::<_, i64>("import_history_truncated")? != 0,
         imported_at,

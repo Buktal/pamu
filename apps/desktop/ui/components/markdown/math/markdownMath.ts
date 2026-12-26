@@ -3,7 +3,8 @@
  * while ordinary currency ranges ($5-$10) and shell environment variables ($HOME ... $PATH) stay plain text.
  */
 
-const MARKDOWN_FENCE_PATTERN = /^(?: {0,3})(`{3,}|~{3,})(.*)$/;
+import { mapMarkdownProseOutsideCode } from "@/lib/markdown-links";
+
 const LIKELY_MATH_SYNTAX_PATTERN =
   /[\\{}^_=+\-*/<>|()[\]∇∂∫∑√∞≈≠≤≥±×÷πΠα-ωΑ-Ω]/u;
 const TEX_COMMAND_PATTERN = /\\[A-Za-z]+/;
@@ -15,38 +16,6 @@ const COMPACT_CURRENCY_AMOUNT_START_PATTERN = /^(?:\d|\.\d)/;
 const SHELL_ENV_VAR_PATH_PREFIX_PATTERN =
   /^[A-Z_][A-Z0-9_]+(?:[/:\\.-][^\s$]*)?$/;
 const SHELL_ENV_VAR_START_PATTERN = /^[A-Z_][A-Z0-9_]+/;
-
-// Parses an opening CommonMark fenced code block line (rejecting backticks inside backtick info strings).
-function parseOpeningFence(
-  line: string,
-): { marker: "`" | "~"; length: number } | null {
-  const match = MARKDOWN_FENCE_PATTERN.exec(line);
-  if (!match) return null;
-  const sequence = match[1] ?? "";
-  const marker = sequence[0] as "`" | "~";
-  const infoString = match[2] ?? "";
-  if (marker === "`" && infoString.includes("`")) {
-    return null;
-  }
-  return { marker, length: sequence.length };
-}
-
-// Reports whether line validly closes activeFence (matching fence marker, >= length, whitespace-only tail).
-function isClosingFence(
-  line: string,
-  activeFence: { marker: "`" | "~"; length: number },
-): boolean {
-  const match = MARKDOWN_FENCE_PATTERN.exec(line);
-  if (!match) return false;
-  const sequence = match[1] ?? "";
-  if (
-    sequence[0] !== activeFence.marker ||
-    sequence.length < activeFence.length
-  ) {
-    return false;
-  }
-  return /^[ \t\r]*$/.test(match[2] ?? "");
-}
 
 // Reports whether the character at index is preceded by an odd number of backslashes.
 function isEscapedCharacter(text: string, index: number): boolean {
@@ -174,67 +143,6 @@ function normalizeSingleDollarSegment(
   return output;
 }
 
-// Finds the next contiguous backtick run matching targetLength exactly per CommonMark inline code rules.
-function findExactBacktickRun(
-  text: string,
-  fromIndex: number,
-  targetLength: number,
-): number {
-  let cursor = fromIndex;
-  while (cursor < text.length) {
-    const runStart = text.indexOf("`", cursor);
-    if (runStart === -1) return -1;
-    let runEnd = runStart + 1;
-    while (text[runEnd] === "`") {
-      runEnd += 1;
-    }
-    if (runEnd - runStart === targetLength) {
-      return runStart;
-    }
-    cursor = runEnd;
-  }
-  return -1;
-}
-
-// Applies single-dollar normalization to one line while preserving inline backtick code spans.
-function normalizeLineOutsideInlineCode(
-  line: string,
-  state: { hasMath: boolean },
-): string {
-  let output = "";
-  let cursor = 0;
-
-  while (cursor < line.length) {
-    const codeStart = line.indexOf("`", cursor);
-    if (codeStart === -1) {
-      output += normalizeSingleDollarSegment(line.slice(cursor), state);
-      break;
-    }
-
-    output += normalizeSingleDollarSegment(
-      line.slice(cursor, codeStart),
-      state,
-    );
-
-    let runEnd = codeStart + 1;
-    while (line[runEnd] === "`") {
-      runEnd += 1;
-    }
-    const runLength = runEnd - codeStart;
-    const closeIndex = findExactBacktickRun(line, runEnd, runLength);
-    if (closeIndex === -1) {
-      output += line.slice(codeStart, runEnd);
-      cursor = runEnd;
-      continue;
-    }
-
-    output += line.slice(codeStart, closeIndex + runLength);
-    cursor = closeIndex + runLength;
-  }
-
-  return output;
-}
-
 export interface NormalizedMarkdownMath {
   markdown: string;
   hasMath: boolean;
@@ -245,37 +153,11 @@ export function normalizeMarkdownMath(
   markdown: string,
 ): NormalizedMarkdownMath {
   if (!markdown.includes("$")) return { markdown, hasMath: false };
-
   const state = { hasMath: false };
-  let output = "";
-  let cursor = 0;
-  let activeFence: { marker: "`" | "~"; length: number } | null = null;
-
-  while (cursor < markdown.length) {
-    const newlineIndex = markdown.indexOf("\n", cursor);
-    const lineEnd = newlineIndex === -1 ? markdown.length : newlineIndex;
-    const line = markdown.slice(cursor, lineEnd);
-    const newline = newlineIndex === -1 ? "" : "\n";
-
-    if (activeFence) {
-      output += line + newline;
-      if (isClosingFence(line, activeFence)) {
-        activeFence = null;
-      }
-    } else {
-      const openingFence = parseOpeningFence(line);
-      if (openingFence) {
-        output += line + newline;
-        activeFence = openingFence;
-      } else {
-        output += normalizeLineOutsideInlineCode(line, state) + newline;
-      }
-    }
-
-    cursor = lineEnd + newline.length;
-  }
-
-  return { markdown: output, hasMath: state.hasMath };
+  const normalized = mapMarkdownProseOutsideCode(markdown, (segment) =>
+    normalizeSingleDollarSegment(segment, state),
+  );
+  return { markdown: normalized, hasMath: state.hasMath };
 }
 
 // Protects prose currency ranges and environment variables from single-dollar math while skipping code blocks.

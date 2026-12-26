@@ -8,11 +8,13 @@
 import type { LanguagePreference } from "@pamu/contracts";
 import i18n, { type ParseKeys } from "i18next";
 import { initReactI18next } from "react-i18next";
+import { documentPreviewLocale } from "@/components/document-preview/i18n";
 import { markdownLocale } from "@/components/markdown/i18n";
 import { extensionsLocale } from "@/features/extensions/i18n";
 import { providersLocale } from "@/features/providers/i18n";
 import { marketplaceLocale } from "@/features/providers/marketplace/i18n";
 import { sessionImportLocale } from "@/features/providers/session-import/i18n";
+import { schedulesLocale } from "@/features/schedules/i18n";
 import { settingsLocale } from "@/features/settings/i18n";
 import { storageLocale } from "@/features/settings/storage/i18n";
 import { updaterLocale } from "@/features/settings/updater/i18n";
@@ -22,7 +24,9 @@ import { checkpointsLocale } from "@/features/threads/checkpoints/i18n";
 import { composerLocale } from "@/features/threads/composer/i18n";
 import { threadsLocale } from "@/features/threads/i18n";
 import { providerSwitchLocale } from "@/features/threads/provider-switch/i18n";
+import { traceLocale } from "@/features/threads/trace/i18n";
 import { usageLocale } from "@/features/usage/i18n";
+import { browserPreviewLocale } from "@/features/workspace/browser/i18n";
 import { gitLocale } from "@/features/workspace/git/i18n";
 import { workspacePaneLocale } from "@/features/workspace/pane/i18n";
 import { pullRequestsLocale } from "@/features/workspace/pull-requests/i18n";
@@ -36,6 +40,7 @@ export const DOMAIN_LOCALE_BUNDLES = {
   shell: shellLocale,
   terminal: terminalLocale,
   workspacePane: workspacePaneLocale,
+  browserPreview: browserPreviewLocale,
   worktreeFlow: worktreeFlowLocale,
   git: gitLocale,
   pullRequests: pullRequestsLocale,
@@ -45,13 +50,16 @@ export const DOMAIN_LOCALE_BUNDLES = {
   providers: providersLocale,
   providerSwitch: providerSwitchLocale,
   threads: threadsLocale,
+  trace: traceLocale,
   markdown: markdownLocale,
+  documentPreview: documentPreviewLocale,
   storage: storageLocale,
   composer: composerLocale,
   extensions: extensionsLocale,
   worktreeManage: worktreeManageLocale,
   checkpoints: checkpointsLocale,
   sessionImport: sessionImportLocale,
+  schedules: schedulesLocale,
   usage: usageLocale,
   errors: errorsLocale,
 } as const;
@@ -60,6 +68,7 @@ const zhTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.shell["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.terminal["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.workspacePane["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.browserPreview["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeFlow["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.git["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.pullRequests["zh-CN"],
@@ -69,13 +78,16 @@ const zhTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.providers["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.providerSwitch["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.threads["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.trace["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.markdown["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.documentPreview["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.storage["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.composer["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.extensions["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeManage["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.checkpoints["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.sessionImport["zh-CN"],
+  ...DOMAIN_LOCALE_BUNDLES.schedules["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.usage["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.errors["zh-CN"],
 };
@@ -84,6 +96,7 @@ const enTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.shell["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.terminal["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.workspacePane["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.browserPreview["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeFlow["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.git["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.pullRequests["en-US"],
@@ -93,13 +106,16 @@ const enTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.providers["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.providerSwitch["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.threads["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.trace["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.markdown["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.documentPreview["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.storage["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.composer["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.extensions["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.worktreeManage["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.checkpoints["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.sessionImport["en-US"],
+  ...DOMAIN_LOCALE_BUNDLES.schedules["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.usage["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.errors["en-US"],
 };

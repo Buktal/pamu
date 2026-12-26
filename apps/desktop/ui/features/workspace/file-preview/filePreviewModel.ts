@@ -3,9 +3,12 @@
  * Routes `WorkspaceFilePreview` DTOs into code, high-line plain text, Markdown, safe base64 SVG,
  * static raster image, oversized image, and binary preview descriptors without ever emitting inline SVG DOM.
  */
-import type { WorkspaceFilePreview } from "@pamu/contracts";
+import type {
+  WorkspaceDocumentPreviewKind,
+  WorkspaceFilePreview,
+} from "@pamu/contracts";
 import { HIGH_LINE_COUNT_THRESHOLD } from "@/components/code-view/codeViewModel";
-import { formatByteSize } from "@/lib/format";
+import { encodeUtf8ToBase64, formatByteSize } from "@/lib/format";
 
 export type PreviewViewMode = "rendered" | "source";
 
@@ -58,6 +61,22 @@ export type ClassifiedFilePreview =
       limitBytes: number;
     }
   | {
+      kind: "document";
+      relativePath: string;
+      documentKind: WorkspaceDocumentPreviewKind;
+      mimeType: string;
+      byteLength: number;
+      dataBase64: string;
+    }
+  | {
+      kind: "too_large_document";
+      relativePath: string;
+      documentKind: WorkspaceDocumentPreviewKind;
+      mimeType: string;
+      byteLength: number;
+      limitBytes: number;
+    }
+  | {
       kind: "binary";
       relativePath: string;
       byteLength: number;
@@ -66,18 +85,6 @@ export type ClassifiedFilePreview =
     };
 
 const MARKDOWN_EXTENSIONS = new Set(["md", "mdx", "markdown"]);
-
-// Encodes arbitrary UTF-8 strings (including CJK and emoji) to standard base64 safely in browser and Bun runtimes.
-export function encodeUtf8ToBase64(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const slice = bytes.subarray(offset, offset + chunkSize);
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
-}
 
 // Extracts a normalized lowercase extension from an optional extension field or relative path.
 function resolveExtension(
@@ -110,6 +117,26 @@ export function classifyWorkspaceFilePreview(
     return {
       kind: "too_large_image",
       relativePath: preview.relativePath,
+      mimeType: preview.mimeType,
+      byteLength: preview.byteLength,
+      limitBytes: preview.limitBytes,
+    };
+  }
+  if (preview.kind === "document") {
+    return {
+      kind: "document",
+      relativePath: preview.relativePath,
+      documentKind: preview.documentKind,
+      mimeType: preview.mimeType,
+      byteLength: preview.byteLength,
+      dataBase64: preview.dataBase64,
+    };
+  }
+  if (preview.kind === "too_large_document") {
+    return {
+      kind: "too_large_document",
+      relativePath: preview.relativePath,
+      documentKind: preview.documentKind,
       mimeType: preview.mimeType,
       byteLength: preview.byteLength,
       limitBytes: preview.limitBytes,

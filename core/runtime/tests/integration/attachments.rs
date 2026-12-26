@@ -137,6 +137,7 @@ fn create_thread_input(workspace: PathBuf) -> CreateThread {
         permission_mode: Some(PermissionMode::ReadOnly),
         model_id: None,
         reasoning_effort: None,
+        side_chat_parent_thread_id: None,
     }
 }
 

@@ -39,11 +39,12 @@ const JETBRAINS_LINE_STEMS: &[&str] = &[
     "rider64",
 ];
 
-/// Builds editor-specific CLI arguments for opening `target` with optional 1-based `line` jump.
+/// Builds editor-specific CLI arguments for opening `target` with optional 1-based `line` and `column` jumps.
 pub(in crate::commands) fn build_external_editor_args(
     editor_name_or_path: &str,
     target: &Path,
     line: Option<u32>,
+    column: Option<u32>,
 ) -> Vec<String> {
     let target_str = target.to_string_lossy().into_owned();
     let file_name = editor_name_or_path
@@ -58,13 +59,31 @@ pub(in crate::commands) fn build_external_editor_args(
     let Some(line_num) = line.filter(|n| *n > 0) else {
         return vec![target_str];
     };
+    let col_num = column.filter(|n| *n > 0);
     let s = stem.as_str();
     if VSCODE_GOTO_STEMS.contains(&s) {
-        vec!["--goto".to_string(), format!("{target_str}:{line_num}")]
+        let loc = match col_num {
+            Some(col) => format!("{target_str}:{line_num}:{col}"),
+            None => format!("{target_str}:{line_num}"),
+        };
+        vec!["--goto".to_string(), loc]
     } else if LINE_SUFFIX_STEMS.contains(&s) {
-        vec![format!("{target_str}:{line_num}")]
+        let loc = match col_num {
+            Some(col) => format!("{target_str}:{line_num}:{col}"),
+            None => format!("{target_str}:{line_num}"),
+        };
+        vec![loc]
     } else if JETBRAINS_LINE_STEMS.contains(&s) {
-        vec!["--line".to_string(), line_num.to_string(), target_str]
+        match col_num {
+            Some(col) => vec![
+                "--line".to_string(),
+                line_num.to_string(),
+                "--column".to_string(),
+                col.to_string(),
+                target_str,
+            ],
+            None => vec!["--line".to_string(), line_num.to_string(), target_str],
+        }
     } else {
         vec![target_str]
     }

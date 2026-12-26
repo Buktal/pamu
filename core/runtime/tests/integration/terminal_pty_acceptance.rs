@@ -950,6 +950,7 @@ async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
             permission_mode: Some(pamu_provider_api::PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

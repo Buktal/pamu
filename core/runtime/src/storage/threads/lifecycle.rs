@@ -28,12 +28,46 @@ const MAX_VACUUM_BATCHES_PER_DELETE: usize = 8;
 /// Maximum number of incremental vacuum batches run immediately after a batch deletion.
 const MAX_VACUUM_BATCHES_PER_BATCH_DELETE: usize = 64;
 
-/// Removes one thread's FTS5 index entries (trigger `trg_thread_search_docs_ad`) and cascades its child rows.
-fn delete_thread_rows_in_tx(tx: &Transaction<'_>, thread_id: Uuid) -> Result<(), rusqlite::Error> {
-    tx.prepare_cached("DELETE FROM thread_search_docs WHERE thread_id = ?")?
-        .execute([thread_id])?;
+/// Removes one thread's (and its cascaded side chats') FTS5 entries before deleting the parent row.
+fn delete_thread_rows_in_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+    now_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    reconcile_bound_scheduled_tasks_on_thread_inactive_tx(tx, thread_id, now_ms)?;
+    tx.prepare_cached(
+        "DELETE FROM thread_search_docs
+         WHERE thread_id = ?1
+            OR thread_id IN (SELECT id FROM threads WHERE side_chat_parent_thread_id = ?1)",
+    )?
+    .execute([thread_id])?;
     tx.prepare_cached("DELETE FROM threads WHERE id = ?")?
         .execute([thread_id])?;
+    Ok(())
+}
+
+/// Pauses `continue_thread` scheduled tasks and clears stale bindings when a bound thread is archived or deleted.
+fn reconcile_bound_scheduled_tasks_on_thread_inactive_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+    now_ms: i64,
+) -> Result<(), rusqlite::Error> {
+    tx.prepare_cached(
+        "UPDATE scheduled_tasks
+         SET enabled = 0,
+             lifecycle_status = 'paused',
+             next_run_at = NULL,
+             bound_thread_id = NULL,
+             updated_at = MAX(updated_at, ?1)
+         WHERE bound_thread_id = ?2 AND destination_mode = 'continue_thread'",
+    )?
+    .execute(params![now_ms, thread_id])?;
+    tx.prepare_cached(
+        "UPDATE scheduled_tasks
+         SET bound_thread_id = NULL
+         WHERE bound_thread_id = ?1 AND destination_mode != 'continue_thread'",
+    )?
+    .execute([thread_id])?;
     Ok(())
 }
 
@@ -84,9 +118,60 @@ pub(crate) fn normalize_and_validate_title(raw: &str) -> Result<String, RuntimeE
     Ok(trimmed.to_string())
 }
 
-/// Derives an unlocked automatic title prefix (up to 80 Unicode scalar chars) from the first prompt.
+/// Extracts a clean single-line fallback title from a leading `pamu-quote` JSON fence payload.
+fn extract_quote_title_fallback(json_block: &str) -> Option<String> {
+    let items: Vec<serde_json::Value> = serde_json::from_str(json_block).ok()?;
+    let first = items.first()?;
+    let candidate = first
+        .pointer("/pptxElement/comment")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            let tag = first
+                .pointer("/webElement/tagName")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let selector = first
+                .pointer("/webElement/selector")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            Some(format!("<{tag}> {selector}"))
+        })
+        .or_else(|| {
+            first
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+        })?;
+    let collapsed = candidate.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!collapsed.is_empty()).then_some(collapsed)
+}
+
+/// Derives an unlocked automatic title prefix (up to 80 Unicode scalar chars) from the first prompt,
+/// extracting quote metadata instead of raw JSON when a turn contains only a `pamu-quote` block.
 pub(in crate::storage) fn derive_auto_title(prompt: &str) -> String {
-    prompt.chars().take(AUTO_THREAD_TITLE_MAX_CHARS).collect()
+    let source = if let Some(fence_idx) = prompt.rfind("```pamu-quote") {
+        let prefix = prompt[..fence_idx].trim();
+        if !prefix.is_empty() {
+            prefix.to_string()
+        } else {
+            let after_open = &prompt[fence_idx + "```pamu-quote".len()..];
+            let body = after_open
+                .strip_prefix("\r\n")
+                .or_else(|| after_open.strip_prefix('\n'))
+                .and_then(|rest| rest.trim_end().strip_suffix("```"))
+                .map(str::trim)
+                .and_then(extract_quote_title_fallback);
+            body.unwrap_or_else(|| prompt.to_string())
+        }
+    } else {
+        prompt.to_string()
+    };
+    source.chars().take(AUTO_THREAD_TITLE_MAX_CHARS).collect()
 }
 
 impl Store {
@@ -188,6 +273,7 @@ impl Store {
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ));
         }
+        reconcile_bound_scheduled_tasks_on_thread_inactive_tx(&tx, thread_id, archived_at)?;
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
         self.thread(thread_id)
@@ -227,7 +313,9 @@ impl Store {
         }
         let mut stmt = self.connection.prepare_cached(
             "SELECT id FROM threads
-             WHERE archived_at IS NULL AND pinned_at IS NULL AND updated_at < ?1
+             WHERE archived_at IS NULL AND pinned_at IS NULL
+               AND side_chat_parent_thread_id IS NULL
+               AND updated_at < ?1
              ORDER BY updated_at ASC, rowid ASC
              LIMIT ?2",
         )?;
@@ -255,6 +343,7 @@ impl Store {
         if updated == 0 {
             return Ok(None);
         }
+        reconcile_bound_scheduled_tasks_on_thread_inactive_tx(&tx, thread_id, archived_at)?;
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
         Ok(Some(self.thread(thread_id)?))
@@ -275,13 +364,15 @@ impl Store {
         };
         let rows: Vec<Thread> = if let Some(workspace_id) = query.workspace_id {
             let sql = format!(
-                "{THREAD_SELECT} WHERE t.archived_at IS NOT NULL AND t.workspace_id = ? {order_by}"
+                "{THREAD_SELECT} WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL AND t.workspace_id = ? {order_by}"
             );
             let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([workspace_id], read_thread)?
                 .collect::<Result<_, _>>()?
         } else {
-            let sql = format!("{THREAD_SELECT} WHERE t.archived_at IS NOT NULL {order_by}");
+            let sql = format!(
+                "{THREAD_SELECT} WHERE t.archived_at IS NOT NULL AND t.side_chat_parent_thread_id IS NULL {order_by}"
+            );
             let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([], read_thread)?.collect::<Result<_, _>>()?
         };
@@ -354,7 +445,8 @@ impl Store {
             ));
         }
         // Delete FTS5 mapping rows and cascade all thread child rows in one write transaction.
-        delete_thread_rows_in_tx(&tx, thread_id)?;
+        let now_ms = crate::support::now_epoch_millis();
+        delete_thread_rows_in_tx(&tx, thread_id, now_ms)?;
         tx.commit()?;
 
         self.reclaim_freed_pages(
@@ -369,8 +461,9 @@ impl Store {
             return Ok(0);
         }
         let tx = self.write_tx()?;
+        let now_ms = crate::support::now_epoch_millis();
         for &thread_id in thread_ids {
-            delete_thread_rows_in_tx(&tx, thread_id)?;
+            delete_thread_rows_in_tx(&tx, thread_id, now_ms)?;
         }
         tx.commit()?;
 

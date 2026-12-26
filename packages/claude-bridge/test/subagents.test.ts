@@ -2,15 +2,18 @@
 // nested parent_tool_use_id trace isolation, interaction origin attribution, and stopTask cancellation.
 import { describe, expect, spyOn, test } from "bun:test";
 import * as claudeSdk from "@anthropic-ai/claude-agent-sdk";
+import { LRUCache } from "lru-cache";
 import { type BridgeEvent, bindSession, emit, runtime, session } from "@/state";
 import { ClaudeSubagentTracker } from "@/subagents";
 import {
   MAX_SUBAGENT_ALIASES,
+  MAX_SUBAGENT_HYDRATED_KEYS,
   MAX_SUBAGENT_INTERACTION_ORIGINS,
   MAX_SUBAGENT_PENDING_HYDRATIONS,
   MAX_SUBAGENT_PER_AGENT_BLOCKS,
   MAX_TRACKED_SUBAGENTS,
 } from "@/subagents/bounds";
+import { hydrateClaudeSubagentHistory } from "@/subagents/history";
 import { ClaudeMessageBlockDeduper } from "@/turn/blockDeduper";
 import {
   appendBoundedBlockTrack,
@@ -714,6 +717,355 @@ describe("ClaudeSubagentTracker", () => {
       }
     } finally {
       runtime.current = prevCurrent;
+    }
+  });
+
+  test("ignores synthetic heartbeat and Agent/Task tool_progress frames", async () => {
+    const tracker = new ClaudeSubagentTracker();
+    const turn = createTurn("turn-heartbeat");
+    const events = await captureEmitted(() => {
+      tracker.registerAgentToolCall(turn, "call-agent-hb", "Agent", {
+        subagent_type: "general-purpose",
+        description: "Review SVG animation",
+        prompt: "Review pelican-bicycle.html",
+      });
+      tracker.consumeNestedToolProgress(turn, {
+        type: "tool_progress",
+        parent_tool_use_id: "call-agent-hb",
+        tool_use_id: "call-agent-hb-heartbeat-0",
+        tool_name: "Agent",
+        elapsed_time_seconds: 25,
+        uuid: "u-hb-0",
+        session_id: "sess-hb",
+      } as never);
+      tracker.consumeNestedToolProgress(turn, {
+        type: "tool_progress",
+        parent_tool_use_id: "call-agent-hb",
+        tool_use_id: "call-agent-hb-heartbeat-1",
+        tool_name: "Agent",
+        elapsed_time_seconds: 50,
+        uuid: "u-hb-1",
+        session_id: "sess-hb",
+      } as never);
+    });
+    const toolDeltas = events.filter(
+      (ev) => ev.type === "subagentItemDelta" && ev.delta.kind === "tool_call",
+    );
+    expect(toolDeltas).toHaveLength(0);
+    const lifecycles = events.filter((ev) => ev.type === "subagentLifecycle");
+    expect(
+      lifecycles.some((ev) => ev.update.currentStepSummary === "Agent"),
+    ).toBe(false);
+  });
+
+  test("hydrates thinking, tool_result, and assistant text even after Read tool_progress", async () => {
+    const prevSession = session();
+    bindSession("sess-hyd-rich");
+    const hydrationSpy = spyOn(
+      claudeSdk,
+      "getSubagentMessages",
+    ).mockImplementation(async () => [
+      {
+        type: "assistant",
+        message: {
+          content: [
+            {
+              type: "thinking",
+              thinking: "Checking SVG coordinates carefully.",
+            },
+            {
+              type: "tool_use",
+              id: "read-1",
+              name: "Read",
+              input: { file_path: "/workspace/demo-animation.html" },
+            },
+            {
+              type: "text",
+              text: "Found 2 coordinate issues in the animation.",
+            },
+          ],
+        },
+      } as never,
+      {
+        type: "user",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "read-1",
+              content: "<svg>...</svg>",
+              is_error: false,
+            },
+          ],
+        },
+      } as never,
+    ]);
+    try {
+      const tracker = new ClaudeSubagentTracker();
+      const turn = createTurn("turn-hyd-rich");
+      const events = await captureEmitted(async () => {
+        tracker.consumeTaskSystemMessage(turn, {
+          type: "system",
+          subtype: "task_started",
+          task_id: "agent-rich-1",
+          tool_use_id: "call-rich-1",
+          description: "Review HTML",
+          uuid: "u-rich-start",
+          session_id: "sess-hyd-rich",
+        });
+        tracker.consumeNestedToolProgress(turn, {
+          type: "tool_progress",
+          parent_tool_use_id: "call-rich-1",
+          tool_use_id: "read-1",
+          tool_name: "Read",
+          elapsed_time_seconds: 1,
+          uuid: "u-rich-prog",
+          session_id: "sess-hyd-rich",
+        } as never);
+        tracker.consumeTaskSystemMessage(turn, {
+          type: "system",
+          subtype: "task_notification",
+          task_id: "agent-rich-1",
+          tool_use_id: "call-rich-1",
+          status: "completed",
+          output_file: "",
+          summary: "Done",
+          uuid: "u-rich-end",
+          session_id: "sess-hyd-rich",
+        });
+        await tracker.settlePendingHydrations(500);
+      });
+      const deltas = events.filter((ev) => ev.type === "subagentItemDelta");
+      expect(
+        deltas.some(
+          (ev) =>
+            ev.delta.kind === "reasoning" &&
+            ev.delta.textDelta === "Checking SVG coordinates carefully.",
+        ),
+      ).toBe(true);
+      expect(
+        deltas.some(
+          (ev) =>
+            ev.delta.kind === "assistant_text" &&
+            ev.delta.textDelta ===
+              "Found 2 coordinate issues in the animation.",
+        ),
+      ).toBe(true);
+      expect(
+        deltas.some(
+          (ev) =>
+            ev.delta.kind === "tool_call" &&
+            ev.delta.status === "completed" &&
+            ev.delta.title === "Read demo-animation.html" &&
+            ev.delta.outputDelta === "<svg>...</svg>",
+        ),
+      ).toBe(true);
+    } finally {
+      hydrationSpy.mockRestore();
+      bindSession(prevSession ?? "");
+    }
+  });
+
+  test("emits final-summary assistant_text fallback when hydrated history contains no text", async () => {
+    const prevSession = session();
+    bindSession("sess-hyd-fallback");
+    const hydrationSpy = spyOn(
+      claudeSdk,
+      "getSubagentMessages",
+    ).mockImplementation(async () => []);
+    try {
+      const tracker = new ClaudeSubagentTracker();
+      const turn = createTurn("turn-hyd-fallback");
+      const events = await captureEmitted(async () => {
+        tracker.consumeTaskSystemMessage(turn, {
+          type: "system",
+          subtype: "task_started",
+          task_id: "agent-fb-1",
+          tool_use_id: "call-fb-1",
+          description: "Review",
+          uuid: "u-fb-start",
+          session_id: "sess-hyd-fallback",
+        });
+        tracker.completeAgentToolCall(
+          turn,
+          "call-fb-1",
+          false,
+          "Complete review report body.",
+        );
+        await tracker.settlePendingHydrations(500);
+      });
+      expect(
+        events.some(
+          (ev) =>
+            ev.type === "subagentItemDelta" &&
+            ev.delta.itemId === "final-summary" &&
+            ev.delta.kind === "assistant_text" &&
+            ev.delta.textDelta === "Complete review report body.",
+        ),
+      ).toBe(true);
+    } finally {
+      hydrationSpy.mockRestore();
+      bindSession(prevSession ?? "");
+    }
+  });
+
+  test("caps subagent hydratedKeys deduplication LRU at MAX_SUBAGENT_HYDRATED_KEYS", async () => {
+    const prevSession = session();
+    bindSession("sess-hyd-lru");
+    const hydrationSpy = spyOn(
+      claudeSdk,
+      "getSubagentMessages",
+    ).mockImplementation(
+      async () =>
+        [
+          {
+            type: "assistant",
+            message: { content: [{ type: "text", text: "Hello" }] },
+          },
+        ] as never,
+    );
+    try {
+      const hydratedKeys = new LRUCache<string, true>({
+        max: MAX_SUBAGENT_HYDRATED_KEYS,
+      });
+      await captureEmitted(async () => {
+        await hydrateClaudeSubagentHistory(
+          "turn-hyd-lru",
+          "agent-lru-1",
+          "agent-lru-1",
+          () => true,
+          {
+            hydratedKeys,
+            knownToolIds: new Set(),
+            emittedAssistantText: false,
+          },
+        );
+      });
+      expect(hydratedKeys.has("hydrated-text:0:0")).toBe(true);
+      for (let i = 0; i <= MAX_SUBAGENT_HYDRATED_KEYS; i += 1) {
+        hydratedKeys.set(`k-${i}`, true);
+      }
+      expect(hydratedKeys.size).toBe(MAX_SUBAGENT_HYDRATED_KEYS);
+      expect(hydratedKeys.has("k-0")).toBe(false);
+      expect(hydratedKeys.has(`k-${MAX_SUBAGENT_HYDRATED_KEYS}`)).toBe(true);
+    } finally {
+      hydrationSpy.mockRestore();
+      bindSession(prevSession ?? "");
+    }
+  });
+
+  test("skips history hydration after live nested stream events so blocks and tool outputs never duplicate", async () => {
+    const prevSession = session();
+    bindSession("sess-hyd-skip-live");
+    let hydrateCalls = 0;
+    const hydrationSpy = spyOn(
+      claudeSdk,
+      "getSubagentMessages",
+    ).mockImplementation(async () => {
+      hydrateCalls += 1;
+      return [
+        {
+          type: "assistant",
+          message: {
+            content: [
+              { type: "thinking", thinking: "duplicate thinking" },
+              {
+                type: "tool_use",
+                id: "live-tool-1",
+                name: "Read",
+                input: { file_path: "/ws/a.ts" },
+              },
+              { type: "text", text: "duplicate text" },
+            ],
+          },
+        },
+        {
+          type: "user",
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "live-tool-1",
+                content: "file body",
+                is_error: false,
+              },
+            ],
+          },
+        },
+      ] as never;
+    });
+    try {
+      const tracker = new ClaudeSubagentTracker();
+      const turn = createTurn("turn-hyd-skip-live");
+      const events = await captureEmitted(async () => {
+        tracker.consumeTaskSystemMessage(turn, {
+          type: "system",
+          subtype: "task_started",
+          task_id: "agent-live-1",
+          tool_use_id: "call-live-1",
+          description: "Live stream",
+          uuid: "u-live-start",
+          session_id: "sess-hyd-skip-live",
+        });
+        tracker.consumeNestedAssistantMessage(turn, {
+          type: "assistant",
+          parent_tool_use_id: "call-live-1",
+          session_id: "sess-hyd-skip-live",
+          uuid: "u-live-a1",
+          message: {
+            id: "msg-live-1",
+            content: [
+              { type: "thinking", thinking: "live thinking" },
+              {
+                type: "tool_use",
+                id: "live-tool-1",
+                name: "Read",
+                input: { file_path: "/ws/a.ts" },
+              },
+              { type: "text", text: "live text" },
+            ],
+          },
+        } as never);
+        tracker.consumeNestedUserMessage(turn, {
+          type: "user",
+          parent_tool_use_id: "call-live-1",
+          session_id: "sess-hyd-skip-live",
+          uuid: "u-live-u1",
+          message: {
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "live-tool-1",
+                content: "file body",
+                is_error: false,
+              },
+            ],
+          },
+        } as never);
+        tracker.consumeTaskSystemMessage(turn, {
+          type: "system",
+          subtype: "task_notification",
+          task_id: "agent-live-1",
+          tool_use_id: "call-live-1",
+          status: "completed",
+          output_file: "",
+          summary: "Done",
+          uuid: "u-live-end",
+          session_id: "sess-hyd-skip-live",
+        });
+        await tracker.settlePendingHydrations(500);
+      });
+      expect(hydrateCalls).toBe(0);
+      const outputDeltas = events.filter(
+        (ev) =>
+          ev.type === "subagentItemDelta" &&
+          ev.delta.kind === "tool_call" &&
+          ev.delta.outputDelta === "file body",
+      );
+      expect(outputDeltas).toHaveLength(1);
+    } finally {
+      hydrationSpy.mockRestore();
+      bindSession(prevSession ?? "");
     }
   });
 });

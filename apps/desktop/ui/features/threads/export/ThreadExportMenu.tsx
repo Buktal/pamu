@@ -1,6 +1,6 @@
 /**
- * Reusable single-thread export trigger menu and action hook offering Markdown (`.md`) and JSON (`.json`) formats.
- * Used across the thread title bar, archived banner, and read-only recovery surfaces.
+ * Reusable single-thread export trigger menu offering Markdown (`.md`) and JSON (`.json`) formats.
+ * Used on archived banners and read-only recovery surfaces.
  */
 
 import type { Thread } from "@pamu/contracts";
@@ -10,9 +10,6 @@ import { Button } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import {
@@ -24,7 +21,6 @@ import { useThreadExport } from "./useThreadExport";
 
 interface ThreadExportMenuProps {
   thread: Thread;
-  variant?: "button" | "icon";
   label?: string;
   buttonVariant?: "outline" | "secondary" | "ghost";
   align?: "start" | "end";
@@ -35,7 +31,6 @@ interface ThreadExportMenuProps {
 // Renders a compact dropdown button that exports one thread's complete history as Markdown or JSON.
 export function ThreadExportMenu({
   thread,
-  variant = "button",
   label,
   buttonVariant = "outline",
   align = "end",
@@ -47,33 +42,8 @@ export function ThreadExportMenu({
   const busy = exportingThreadId === thread.id;
   const triggerLabel = label ?? t("export.action");
 
-  const triggerButton =
-    variant === "icon" ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  data-testid={testId}
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={disabled || busy}
-                  aria-label={triggerLabel}
-                  className="text-muted-foreground"
-                />
-              }
-            />
-          }
-        >
-          {busy ? <AppSpinner /> : <Download />}
-        </TooltipTrigger>
-        <AppTooltipContent side="bottom">
-          <span className="text-sm">{triggerLabel}</span>
-        </AppTooltipContent>
-      </Tooltip>
-    ) : (
+  return (
+    <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button
@@ -89,11 +59,6 @@ export function ThreadExportMenu({
         {busy ? <AppSpinner /> : <Download />}
         <span>{busy ? t("export.exporting") : triggerLabel}</span>
       </DropdownMenuTrigger>
-    );
-
-  return (
-    <DropdownMenu>
-      {triggerButton}
       <AppDropdownMenuContent align={align} side="bottom" sideOffset={4}>
         <DropdownMenuGroup>
           <AppDropdownMenuItem

@@ -9,7 +9,7 @@
 ### 契约、命令与适配器边界
 
 - **Rust SSOT（`@pamu/contracts`）**：DTO、常量、IPC 命令包装与事件名经 `tauri-specta` v2 + `specta` 生成至 `@pamu/contracts`，由 CI 比对与 `bun test` 运行时覆盖断言守护；前端禁手写 DTO 或镜像常量。
-- **双前缀命令与失败信封**：全部 `#[tauri::command]` 归 `apps/desktop/src-tauri/src/commands/`，仅用 `shell_*`（宿主壳层）与 `agent_*`（Runtime/执行根目录）双前缀，默认强制 `MainWindow` 提取器守卫并于 `lib.rs` 注册。IPC 拒绝返回 `CommandFailureEnvelope`（`命令失败码` + `Pamu 错误编号` + 脱敏兜底 message）；前端按 `code` 经 i18n 本地化，禁字符串子串匹配。
+- **双前缀命令与失败信封**：全部 `#[tauri::command]` 归 `apps/desktop/src-tauri/src/commands/`，仅用 `shell_*`（宿主壳层，含右侧非特权子 WebView 与按需本机 `127.0.0.1` 只读 `.html` 预览）与 `agent_*`（Runtime/执行根目录）双前缀，默认强制 `MainWindow` 提取器守卫并于 `lib.rs` 注册。IPC 拒绝返回 `CommandFailureEnvelope`（`命令失败码` + `Pamu 错误编号` + 脱敏兜底 message）；前端按 `code` 经 i18n 本地化，禁字符串子串匹配。
 - **单一 IPC 入口**：`apps/desktop/ui/agent/bridge.ts` 为 `@tauri-apps/api` 唯一入口；禁业务 Store 叠加 `*Transport`/`*Deps` 透传层，禁生产代码保留测试钩子（`resetForTests`、`getToastSnapshot` 等）。
 
 ### 打包、驻留、进程树与退出
@@ -21,7 +21,7 @@
 ### 标准件与前端收敛
 
 - **Rust 标准件**：`tauri-plugin-dialog`、`tauri-plugin-opener`、`rusqlite`、`semver`、`tempfile`、`jiff`、`vte`、`which`、`lru`、`ignore`、`grep-searcher`、`notify-debouncer-full`、`tokio-util`（含 `codec`）、`tokio-stream`、`r2d2_sqlite`、`chacha20poly1305`、`shlex`、`dunce`、`aho-corasick`、`regex`、`dirs`、`nucleo-matcher`。
-- **前端栈收敛**：保留 `motion`、`es-toolkit`（`Mutex`/`Semaphore`/`Queue`/`isEqual`/`clamp`）、`cn`、`lru-cache`（Zustand 用 `upsertLruRecord`）、懒加载 `recharts`、`@tanstack/react-virtual`（整轮虚拟行与文件树）、`@base-ui/react`（含 Toast 与 `Mod+K` 命令面板）、`react-error-boundary`、`@leeoniya/ufuzzy`。`ui/features/` 收敛为 8 业务域 + `shell/` 唯一装配根，`biome.json` 与 `scripts/check-repo-invariants.ts` 守分层、零循环与禁兄弟域互引，零模块导入期 `.subscribe()` 与全局可变回调表。
+- **前端栈收敛**：保留 `motion`、`es-toolkit`（`Mutex`/`Semaphore`/`Queue`/`isEqual`/`clamp`）、`cn`、`lru-cache`（Zustand 用 `upsertLruRecord`）、懒加载 `recharts`、`@tanstack/react-virtual`（整轮虚拟行与文件树）、`@base-ui/react`（含 Toast 与 `Mod+K` 命令面板）、`react-error-boundary`、`@leeoniya/ufuzzy`。`ui/features/` 收敛为 9 业务域 + `shell/` 唯一装配根，`biome.json` 与 `scripts/check-repo-invariants.ts` 守分层、零循环与禁兄弟域互引，零模块导入期 `.subscribe()` 与全局可变回调表。
 
 ## Rejected & Trade-offs
 

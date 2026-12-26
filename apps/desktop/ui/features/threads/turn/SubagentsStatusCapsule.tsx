@@ -6,9 +6,10 @@
 
 import { MAX_CAPSULE_SUBAGENT_ENTRIES, type Turn } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { AlertCircle, CircleStop } from "lucide-react";
+import { AlertCircle, ChevronRight, CircleStop } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
@@ -164,7 +165,7 @@ function SubagentCapsuleRow({
           status={item.status}
           showResultBadge={!isActive}
           motionPaused={!isActive}
-          ringClassName="ring-popover"
+          badgeStrokeColor="var(--popover)"
         />
       </span>
       <div className="pointer-events-none relative z-[1] flex min-w-0 flex-1 flex-col gap-1">
@@ -311,8 +312,8 @@ export function SubagentsStatusCapsule({
                   !hasActive && entry.item.status === "completed"
                 }
                 motionPaused={!hasActive}
-                ringClassName="ring-input"
-                className="size-4 ring-1 ring-input"
+                badgeStrokeColor="var(--input)"
+                className="size-4"
               />
             </span>
           ))}
@@ -323,11 +324,9 @@ export function SubagentsStatusCapsule({
               ? t("subagents.activeCapsuleShortLabel")
               : t("subagents.settledCapsuleShortLabel")}
           </span>
-          {hasActive && (
-            <span className="ml-1 text-sm text-subtle-foreground">
-              {activeEntries.length}
-            </span>
-          )}
+          <span className="ml-1 text-sm text-subtle-foreground">
+            {hasActive ? activeEntries.length : settledEntries.length}
+          </span>
           {failedCount > 0 && (
             <>
               <span className="mx-1 text-subtle-foreground" aria-hidden="true">
@@ -363,6 +362,30 @@ export function SubagentsStatusCapsule({
             />
           ))}
         </ul>
+        <div className="mt-1 border-t border-border-subtle pt-1">
+          <Pressable
+            type="button"
+            data-testid="subagent-popover-open-directory"
+            onClick={() => {
+              setOpen(false);
+              useLayoutStore.getState().openSubagentDirectoryTab(threadId);
+            }}
+            className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2 text-left text-base text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <AgentAvatar
+              color="slate"
+              motionPaused
+              className="size-4 shrink-0"
+            />
+            <span className="min-w-0 flex-1 truncate">
+              {t("subagents.directoryTitle")}
+            </span>
+            <span className="shrink-0 text-sm tabular-nums text-subtle-foreground">
+              {entries.length}
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-subtle-foreground" />
+          </Pressable>
+        </div>
       </AppPopoverContent>
     </Popover>
   );

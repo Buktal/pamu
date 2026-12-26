@@ -136,6 +136,10 @@ fn merge_workspace_records_tx(
         "DELETE FROM usage_daily_rollups WHERE workspace_id = ?",
         [from_ws],
     )?;
+    tx.execute(
+        "UPDATE scheduled_tasks SET workspace_id = ? WHERE workspace_id = ?",
+        params![existing_id, workspace_id],
+    )?;
     migrate_workspace_extensions_tx(tx, workspace_id, existing_id)?;
     tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
     tx.execute(
@@ -280,7 +284,12 @@ impl Store {
             [workspace_id],
             |row| row.get(0),
         )?;
-        if thread_count > 0 {
+        let task_count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM scheduled_tasks WHERE workspace_id = ?",
+            [workspace_id],
+            |row| row.get(0),
+        )?;
+        if thread_count > 0 || task_count > 0 {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::WorkspaceHasThreads,
             ));
@@ -325,6 +334,7 @@ pub(super) fn upsert_workspace_in_tx(
             .query_row(
                 "SELECT w.id FROM workspaces w
                  WHERE NOT EXISTS (SELECT 1 FROM threads t WHERE t.workspace_id = w.id)
+                   AND NOT EXISTS (SELECT 1 FROM scheduled_tasks s WHERE s.workspace_id = w.id)
                  ORDER BY w.last_opened_at ASC, w.rowid ASC
                  LIMIT 1",
                 [],

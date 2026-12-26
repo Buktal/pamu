@@ -54,7 +54,7 @@ export function FullAccessConfirmDialogBody({
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-3">
-      <ul className="divide-y divide-border/50 rounded-xl border border-border-subtle bg-surface px-3.5">
+      <ul className="divide-y divide-border/50 rounded-xl bg-surface px-3.5">
         {CAPABILITY_ROWS.map(
           ({ key, icon: Icon, titleKey, descriptionKey }) => (
             <li key={key} className="flex items-start gap-3 py-2.5">
@@ -63,10 +63,10 @@ export function FullAccessConfirmDialogBody({
                 className="mt-0.5 size-4 shrink-0 text-muted-foreground"
               />
               <div className="min-w-0">
-                <p className="text-sm font-medium text-foreground">
+                <p className="text-base font-medium text-foreground">
                   {t(titleKey)}
                 </p>
-                <p className="text-sm text-subtle-foreground">
+                <p className="text-sm text-muted-foreground">
                   {t(descriptionKey)}
                 </p>
               </div>

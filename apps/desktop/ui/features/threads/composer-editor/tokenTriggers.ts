@@ -43,11 +43,11 @@ const ACTIVE_MENTION_TRIGGER_RE =
 // Triggers `/` at start of input or start of a line for the slash command panel.
 const ACTIVE_SLASH_TRIGGER_RE = /(^|\n)(\/)([^\s/]*)$/;
 
-// Triggers `$` at line start, after whitespace, or after CJK characters/punctuation for skill selection.
-// Explicitly rejects numeric currency patterns such as `$5`, `$100`, or `$0.99` by requiring the
-// query after `$` to be empty or start with an ASCII letter or underscore.
+// Triggers `$` (plus Chinese IME currency aliases `¥`/`￥`) at line start, after whitespace,
+// or after CJK characters/punctuation for skill selection. Rejects numeric currency patterns
+// (`$5`, `$100`, `¥50`, `$0.99`) by requiring the query to be empty or start with ASCII letter/underscore.
 const ACTIVE_SKILL_TRIGGER_RE =
-  /(^|[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef])(\$)([A-Za-z_][A-Za-z0-9._-]*|)$/u;
+  /(^|[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef])([$¥￥])([A-Za-z_][A-Za-z0-9._-]*|)$/u;
 
 // Extracts an active `@` workspace mention trigger from text immediately preceding the caret.
 export function extractActiveMentionTrigger(

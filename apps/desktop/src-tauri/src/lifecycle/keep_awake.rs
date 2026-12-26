@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pamu_agent_runtime::{AgentRuntime, diagnostics, diagnostics::stage};
+use pamu_agent_runtime::{AgentRuntime, ScheduledTaskService, diagnostics, diagnostics::stage};
 use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc, oneshot};
 
@@ -187,7 +187,11 @@ impl OsSleepGuard {
 
 /// Spawns an event-driven background monitor syncing OS sleep prevention with runtime thread activity
 /// and exact grace-deadline expiration (zero idle polling).
-pub(super) fn spawn_keep_awake_monitor(app: &AppHandle, runtime: AgentRuntime) {
+pub(super) fn spawn_keep_awake_monitor(
+    app: &AppHandle,
+    runtime: AgentRuntime,
+    scheduled_tasks: ScheduledTaskService,
+) {
     let host = app.state::<DesktopHost>();
     let shutdown = host.exit.shutdown_token();
     host.exit.track_background_task(async move {
@@ -195,8 +199,10 @@ pub(super) fn spawn_keep_awake_monitor(app: &AppHandle, runtime: AgentRuntime) {
         let mut guard = OsSleepGuard::default();
         // Subscribe before reading initial active_turn_count so no transition is missed.
         let mut activity_rx = runtime.subscribe_thread_activity();
+        let mut schedule_rx = scheduled_tasks.subscribe_changed();
         loop {
-            let active = runtime.active_turn_count().await;
+            let active =
+                runtime.active_turn_count().await + scheduled_tasks.active_pre_turn_count();
             let hold = tracker.evaluate(active, Instant::now());
             guard.set_active(hold).await;
 
@@ -210,12 +216,22 @@ pub(super) fn spawn_keep_awake_monitor(app: &AppHandle, runtime: AgentRuntime) {
                                 break;
                             }
                         }
+                        recv = schedule_rx.recv() => {
+                            if matches!(recv, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                                break;
+                            }
+                        }
                     }
                 }
                 None => {
                     tokio::select! {
                         _ = shutdown.cancelled() => break,
                         recv = activity_rx.recv() => {
+                            if matches!(recv, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                                break;
+                            }
+                        }
+                        recv = schedule_rx.recv() => {
                             if matches!(recv, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
                                 break;
                             }

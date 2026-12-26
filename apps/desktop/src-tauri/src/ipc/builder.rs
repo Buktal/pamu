@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 157 Tauri commands and 12 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 176 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 157 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 176 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -28,6 +28,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::lifecycle::shell_cancel_exit,
             commands::lifecycle::shell_confirm_exit,
             commands::lifecycle::shell_startup_recovery,
+            commands::lifecycle::shell_dismiss_unclean_exit,
             commands::lifecycle::shell_get_pending_exit_summary,
             // Data recovery
             commands::data_recovery::shell_get_storage_info,
@@ -49,6 +50,16 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::shell::system_ops::shell_reveal_workspace_path,
             commands::shell::system_ops::shell_open_in_external_editor,
             commands::shell::system_ops::shell_request_unfocused_attention,
+            // Right-pane built-in browser preview & element picker
+            commands::shell::browser_ops::shell_browser_navigate,
+            commands::shell::browser_ops::shell_browser_sync_bounds,
+            commands::shell::browser_ops::shell_browser_reload,
+            commands::shell::browser_ops::shell_browser_go_back,
+            commands::shell::browser_ops::shell_browser_go_forward,
+            commands::shell::browser_ops::shell_browser_start_element_picker,
+            commands::shell::browser_ops::shell_browser_cancel_element_picker,
+            commands::shell::browser_ops::shell_browser_close,
+            commands::shell::browser_ops::shell_browser_prepare_workspace_file,
             // Native file/directory pickers
             commands::dialogs::shell_pick_terminal_shell,
             commands::dialogs::shell_pick_provider_executable,
@@ -153,6 +164,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::workspaces::agent_remove_workspace,
             // Runtime: threads
             commands::runtime::threads::agent_threads,
+            commands::runtime::threads::agent_list_side_chats,
             commands::runtime::threads::agent_search_threads,
             commands::runtime::threads::agent_create_thread,
             commands::runtime::threads::agent_set_thread_execution_settings,
@@ -173,6 +185,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::turns::agent_snapshot,
             commands::runtime::turns::agent_get_thread_history_page,
             commands::runtime::turns::agent_get_thread_history_around_turn,
+            commands::runtime::turns::agent_get_thread_trace,
             commands::runtime::turns::agent_get_turn_item_detail,
             commands::runtime::turns::agent_send,
             commands::runtime::turns::agent_interrupt,
@@ -199,6 +212,14 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::usage::agent_get_runtime_status,
             commands::runtime::usage::agent_reset_usage_stats,
             commands::runtime::usage::agent_sync_model_pricing,
+            // Scheduled tasks
+            commands::scheduled_tasks::agent_list_scheduled_tasks,
+            commands::scheduled_tasks::agent_create_scheduled_task,
+            commands::scheduled_tasks::agent_update_scheduled_task,
+            commands::scheduled_tasks::agent_set_scheduled_task_enabled,
+            commands::scheduled_tasks::agent_delete_scheduled_task,
+            commands::scheduled_tasks::agent_run_scheduled_task_now,
+            commands::scheduled_tasks::agent_list_scheduled_task_runs,
         ])
         .events(collect_ipc_events())
 }

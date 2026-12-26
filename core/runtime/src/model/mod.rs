@@ -3,15 +3,20 @@
 
 mod exit;
 mod subagent;
+mod trace;
 
 pub use exit::{
-    ActiveLocalGitWriteSummary, ActiveTerminalSummary, ActiveTurnSummary, ExitBlockerSource,
-    LocalGitWriteKind, PendingInteractionKind, PendingInteractionSummary, ReconciledTurn,
-    RuntimeExitSummary,
+    ActiveLocalGitWriteSummary, ActiveScheduledPreTurnSummary, ActiveTerminalSummary,
+    ActiveTurnSummary, ExitBlockerSource, LocalGitWriteKind, PendingInteractionKind,
+    PendingInteractionSummary, ReconciledTurn, RuntimeExitSummary,
 };
 pub use subagent::{
     MAX_CAPSULE_SUBAGENT_ENTRIES, MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES,
     MAX_SUBAGENT_TRACE_ITEMS, MAX_SUBAGENT_TRACE_TOTAL_BYTES, SubagentTraceEntry,
+};
+pub use trace::{
+    MAX_THREAD_TRACE_TURNS, MAX_THREAD_TRACE_WATERFALL_SEGMENTS, ThreadTraceSnapshot,
+    TurnTraceUsage,
 };
 
 use std::path::PathBuf;
@@ -30,6 +35,36 @@ use crate::session_ops::{CompactionStatus, ContextHandoffStrategy, TurnKind};
 use crate::worktrees::{
     ExclusiveWorktreeDeletePreview, RemoveManagedWorktreeResult, ThreadWorktreeStrategy,
 };
+
+/// Maximum number of closable read-only side-chat tabs retained simultaneously per parent thread.
+pub const MAX_OPEN_SIDE_CHAT_TABS: usize = 8;
+
+/// Maximum UTF-16 character length allowed for a single quoted text excerpt.
+pub const MAX_SELECTION_QUOTE_CHARS: usize = 8_000;
+
+/// Maximum aggregate UTF-16 character length across all selection quotes attached to one turn.
+pub const MAX_SELECTION_QUOTES_TOTAL_CHARS: usize = 16_000;
+
+/// Maximum number of quoted excerpts attached simultaneously to one composer turn.
+pub const MAX_SELECTION_QUOTES_PER_TURN: usize = 8;
+
+/// Maximum number of vector annotations held on a single image lightbox session.
+pub const MAX_IMAGE_ANNOTATIONS: usize = 200;
+
+/// Maximum number of undo history snapshots retained during image annotation editing.
+pub const MAX_IMAGE_ANNOTATION_HISTORY: usize = 64;
+
+/// Maximum natural pixel count (`width * height`) allowed when exporting annotated PNGs.
+pub const MAX_IMAGE_ANNOTATION_EXPORT_PIXELS: usize = 32_000_000;
+
+/// Maximum character length allowed for a single text annotation placed on an image.
+pub const MAX_IMAGE_ANNOTATION_TEXT_CHARS: usize = 200;
+
+/// Maximum sampled points retained for a single freehand pen stroke on an image annotation.
+pub const MAX_IMAGE_ANNOTATION_PEN_POINTS: usize = 2_048;
+
+/// Maximum character length allowed for an optional instruction note attached to a PPTX reference.
+pub const MAX_PPTX_ELEMENT_COMMENT_CHARS: usize = 1_000;
 
 /// Persisted per-thread composer draft snapshot stored in SQLite (`composer_drafts`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -76,6 +111,8 @@ pub struct CreateThread {
     pub model_id: Option<String>,
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub side_chat_parent_thread_id: Option<Uuid>,
 }
 
 /// Partial execution settings patch for one thread (`apply_on_next_turn`).
@@ -137,6 +174,9 @@ pub struct Thread {
     pub forked_from_turn_id: Option<Uuid>,
     #[serde(default)]
     pub forked_from_turn_ordinal: Option<u32>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub side_chat_parent_thread_id: Option<Uuid>,
     #[serde(default)]
     pub import_source_provider: Option<String>,
     #[serde(default)]

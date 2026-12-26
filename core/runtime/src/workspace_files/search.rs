@@ -59,7 +59,11 @@ pub(super) fn build_workspace_walker(canonical_root: &Path) -> ignore::Walk {
         .require_git(false)
         .follow_links(false)
         .max_depth(Some(MAX_TRAVERSAL_DEPTH))
-        .sort_by_file_name(|left, right| left.cmp(right))
+        .sort_by_file_name(|left, right| {
+            let left_hidden = left.to_string_lossy().starts_with('.');
+            let right_hidden = right.to_string_lossy().starts_with('.');
+            left_hidden.cmp(&right_hidden).then_with(|| left.cmp(right))
+        })
         .filter_entry(|entry| {
             if entry.depth() == 0 {
                 return true;
@@ -193,7 +197,30 @@ pub(super) fn rank_entries(
 ) -> (Vec<WorkspaceFileEntry>, bool) {
     if normalized_query.is_empty() {
         let total = cached.entries.len();
-        let results = cached.entries.iter().take(limit).cloned().collect();
+        let is_hidden_entry = |entry: &&WorkspaceFileEntry| {
+            entry
+                .relative_path
+                .split('/')
+                .any(|seg| seg.starts_with('.'))
+        };
+        let mut results: Vec<WorkspaceFileEntry> = cached
+            .entries
+            .iter()
+            .filter(|entry| !is_hidden_entry(entry))
+            .take(limit)
+            .cloned()
+            .collect();
+        if results.len() < limit {
+            let remaining = limit - results.len();
+            results.extend(
+                cached
+                    .entries
+                    .iter()
+                    .filter(is_hidden_entry)
+                    .take(remaining)
+                    .cloned(),
+            );
+        }
         return (results, cached.truncated_index || total > limit);
     }
 

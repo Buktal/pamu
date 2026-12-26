@@ -87,7 +87,8 @@ impl Store {
                     t.updated_at AS thread_updated_at
              FROM threads t
              LEFT JOIN workspaces w ON w.id = t.workspace_id
-             WHERE (?3 = 1 OR t.archived_at IS NULL)
+             WHERE t.side_chat_parent_thread_id IS NULL
+               AND (?3 = 1 OR t.archived_at IS NULL)
                AND (?1 IS NULL OR t.workspace_id = ?1)
              ORDER BY t.updated_at DESC, t.rowid DESC
              LIMIT ?2"
@@ -141,6 +142,7 @@ impl Store {
              LEFT JOIN workspaces w ON w.id = t.workspace_id
              LEFT JOIN turns tu ON tu.thread_id = d.thread_id AND tu.id = d.turn_id
              WHERE d.doc_kind IN ('prompt', 'assistant')
+               AND t.side_chat_parent_thread_id IS NULL
                AND (?3 = 1 OR t.archived_at IS NULL)
                AND (?1 IS NULL OR t.workspace_id = ?1)
                AND (?4 IS NULL OR d.doc_id < ?4)

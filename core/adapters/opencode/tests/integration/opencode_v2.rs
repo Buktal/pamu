@@ -444,6 +444,7 @@ async fn shares_single_local_server_across_threads_and_isolates_instances() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -459,6 +460,7 @@ async fn shares_single_local_server_across_threads_and_isolates_instances() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -474,6 +476,7 @@ async fn shares_single_local_server_across_threads_and_isolates_instances() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -576,6 +579,7 @@ async fn connects_to_remote_v2_server_with_basic_auth_and_remote_workspace() {
             permission_mode: Some(PermissionMode::Ask),
             model_id: Some("anthropic/claude-sonnet-4".into()),
             reasoning_effort: Some("high".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -625,6 +629,7 @@ async fn streams_reasoning_tools_plan_and_structured_failures() {
             permission_mode: Some(PermissionMode::FullAccess),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -799,6 +804,7 @@ async fn supports_model_hot_switch_slash_commands_and_attachments() {
             permission_mode: Some(PermissionMode::Ask),
             model_id: Some("anthropic/claude-sonnet-4".into()),
             reasoning_effort: Some("medium".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -975,6 +981,7 @@ async fn enforces_four_tier_permission_modes_and_hot_switching() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

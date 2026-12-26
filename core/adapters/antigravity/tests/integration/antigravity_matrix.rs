@@ -121,6 +121,7 @@ async fn create_antigravity_thread(
             permission_mode: Some(permission_mode),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

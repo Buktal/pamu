@@ -14,6 +14,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { SelectionActionFloatingBar } from "@/components/selection-bar";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import type { ThreadForkContext } from "@/features/threads/fork";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
@@ -23,18 +24,21 @@ import {
   AssistantMessageRow,
   UserMessageRow,
 } from "@/features/threads/turn/TurnMessageRows";
+import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import {
   ThreadHistoryBottomBar,
   ThreadHistoryTopBar,
 } from "./ThreadHistoryControls";
 import { TurnNavigatorRail } from "./TurnNavigatorRail";
 import type { TimelineRow, TimelineSearchMatch } from "./timelineModel";
+import { useTimelineSelectionActions } from "./useTimelineSelectionActions";
 import { useTimelineViewport } from "./useTimelineViewport";
 
 interface ConversationTimelineProps {
   threadId: string;
   rows: readonly TimelineRow[];
   isStreaming: boolean;
+  isSideChat?: boolean;
   retryDisabled: boolean;
   onRetryTurn: (turnId: string, prompt: string) => void;
   latestTurnId?: string | null;
@@ -61,6 +65,8 @@ interface ConversationTimelineProps {
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
+  executionPath?: string | null;
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
   onEditAndResend?: (source: EditAndResendSource) => void;
 }
 
@@ -97,6 +103,8 @@ function TimelineTurnRow({
   onCancelCompaction,
   subagentControls,
   forkContext,
+  executionPath,
+  onOpenCodeComment,
   onEditAndResend,
 }: {
   threadId: string;
@@ -114,6 +122,8 @@ function TimelineTurnRow({
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
+  executionPath?: string | null;
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
   onEditAndResend?: (source: EditAndResendSource) => void;
 }) {
   const userMatches =
@@ -127,6 +137,7 @@ function TimelineTurnRow({
 
   return (
     <div
+      data-turn-selectable-scope={row.turnId}
       className={cn(
         "flex flex-col gap-5 pb-5",
         row.showUserRow ? (isFirstRow ? "pt-6" : "pt-10") : "pt-0",
@@ -162,6 +173,8 @@ function TimelineTurnRow({
         onCancelCompaction={onCancelCompaction}
         subagentControls={subagentControls}
         forkContext={forkContext}
+        executionPath={executionPath}
+        onOpenCodeComment={onOpenCodeComment}
       />
     </div>
   );
@@ -172,6 +185,7 @@ export function ConversationTimeline({
   threadId,
   rows,
   isStreaming,
+  isSideChat = false,
   retryDisabled,
   onRetryTurn,
   latestTurnId = null,
@@ -198,6 +212,8 @@ export function ConversationTimeline({
   onCancelCompaction,
   subagentControls,
   forkContext,
+  executionPath = null,
+  onOpenCodeComment,
   onEditAndResend,
 }: ConversationTimelineProps) {
   const { t } = useTranslation();
@@ -234,6 +250,13 @@ export function ConversationTimeline({
     anchorNonce,
     onClearAnchoredTurn,
     onLoadOlderHistory,
+  });
+
+  const selectionBar = useTimelineSelectionActions({
+    threadId,
+    rootRef: scrollContainerRef,
+    enabled: rows.length > 0,
+    isSideChat,
   });
 
   const scrollButtonLabel = isStreaming
@@ -320,6 +343,8 @@ export function ConversationTimeline({
                       onCancelCompaction={onCancelCompaction}
                       subagentControls={subagentControls}
                       forkContext={forkContext}
+                      executionPath={executionPath}
+                      onOpenCodeComment={onOpenCodeComment}
                       onEditAndResend={onEditAndResend}
                     />
                   </div>
@@ -369,6 +394,8 @@ export function ConversationTimeline({
                       onCancelCompaction={onCancelCompaction}
                       subagentControls={subagentControls}
                       forkContext={forkContext}
+                      executionPath={executionPath}
+                      onOpenCodeComment={onOpenCodeComment}
                       onEditAndResend={onEditAndResend}
                     />
                   </div>
@@ -418,6 +445,12 @@ export function ConversationTimeline({
           </Tooltip>
         </div>
       )}
+
+      <SelectionActionFloatingBar
+        selection={selectionBar.selection}
+        onQuote={selectionBar.handleQuote}
+        onAskInSideChat={selectionBar.handleAskInSideChat}
+      />
     </div>
   );
 }

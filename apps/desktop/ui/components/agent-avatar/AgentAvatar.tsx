@@ -90,11 +90,67 @@ function AgentFaceEyes() {
   );
 }
 
+export type AgentAvatarBadge = "completed" | "failed" | "stopped";
+
+// Renders a compact bottom-left SVG outcome badge outside the eye zone so both eyes remain uncovered.
+function AgentResultBadge({
+  badge,
+  strokeColor,
+}: {
+  badge: AgentAvatarBadge;
+  strokeColor: string;
+}) {
+  const fill =
+    badge === "completed"
+      ? "var(--success)"
+      : badge === "failed"
+        ? "var(--destructive-solid)"
+        : "var(--subtle-foreground)";
+  const foreground =
+    badge === "failed" ? "var(--destructive-foreground)" : "var(--background)";
+
+  return (
+    <g
+      data-agent-result-badge={badge}
+      data-subagent-completion-badge={badge === "completed" ? "" : undefined}
+    >
+      <circle cx={3} cy={17} r={5.5} fill={strokeColor} />
+      <circle
+        cx={3}
+        cy={17}
+        r={5.5}
+        fill={fill}
+        stroke={strokeColor}
+        strokeWidth={1.5}
+      />
+      {badge === "completed" ? (
+        <path
+          d="m0.5 17 1.7 1.7 3.3-3.4"
+          fill="none"
+          stroke={foreground}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : badge === "stopped" ? (
+        <rect x={1} y={15} width={4} height={4} rx={0.5} fill={foreground} />
+      ) : (
+        <g fill={foreground}>
+          <rect x={2.25} y={13.7} width={1.5} height={4} rx={0.75} />
+          <circle cx={3} cy={19.4} r={0.8} />
+        </g>
+      )}
+    </g>
+  );
+}
+
 interface AgentAvatarProps {
   color?: ProviderAccentColor | null;
   providerKind?: ProviderKind;
   state?: AgentFaceState;
   motionPaused?: boolean;
+  badge?: AgentAvatarBadge | null;
+  badgeStrokeColor?: string;
   className?: string;
 }
 
@@ -104,6 +160,8 @@ export function AgentAvatar({
   providerKind,
   state = "idle",
   motionPaused = false,
+  badge = null,
+  badgeStrokeColor = "var(--background)",
   className,
 }: AgentAvatarProps) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -144,6 +202,9 @@ export function AgentAvatar({
         fill="var(--pamu-face-body)"
       />
       <AgentFaceEyes />
+      {badge && (
+        <AgentResultBadge badge={badge} strokeColor={badgeStrokeColor} />
+      )}
     </svg>
   );
 }

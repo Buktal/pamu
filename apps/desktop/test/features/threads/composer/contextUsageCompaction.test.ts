@@ -156,7 +156,7 @@ describe("ContextUsageButton and ContextUsagePopoverBody", () => {
         onCompact: () => {},
       }),
     );
-    expect(popoverHtml).toContain("148k / 200k tokens (74%)");
+    expect(popoverHtml).toContain("148k / 200k (74%)");
     expect(popoverHtml).toContain('data-testid="context-usage-pending-badge"');
     expect(popoverHtml).toContain(
       'data-testid="context-popover-compact-button"',
@@ -280,9 +280,51 @@ describe("ContextUsageButton and ContextUsagePopoverBody", () => {
     expect(nullUsageBodyHtml).not.toContain(
       'data-testid="context-usage-summary"',
     );
+    expect(nullUsageBodyHtml).not.toContain(
+      'data-testid="cost-confidence-unknown"',
+    );
+    expect(nullUsageBodyHtml).not.toContain(
+      'data-testid="popover-thread-usage-cost"',
+    );
     expect(nullUsageBodyHtml).toContain(
       'data-testid="popover-view-full-stats"',
     );
+
+    const quotaHtml = await renderInLocale(
+      "zh-CN",
+      createElement(ContextUsagePopoverBody, {
+        usage: { usedTokens: 89_000, maxTokens: 350_000 },
+        pending: false,
+        model: deriveContextUsageRingModel(
+          { usedTokens: 89_000, maxTokens: 350_000 },
+          false,
+        ),
+        compactSupported: true,
+        hasCompletedTurns: true,
+        activeTurnRunning: false,
+        compactionState: "idle",
+        onCompact: () => {},
+        quotaWindows: [
+          {
+            windowId: "5h",
+            label: "5 小时",
+            usedPercent: 1,
+            resetAtMs: Date.now() + 3_600_000,
+          },
+          {
+            windowId: "weekly",
+            label: "每周",
+            usedPercent: 25,
+            resetAtMs: Date.now() + 86_400_000 * 3,
+          },
+        ],
+      }),
+    );
+    expect(quotaHtml).toContain('data-testid="context-popover-quota-windows"');
+    expect(quotaHtml).toContain("99%");
+    expect(quotaHtml).toContain("75%");
+    expect(quotaHtml).toContain("width:99%");
+    expect(quotaHtml).toContain("width:75%");
 
     const cachedState = {
       threadId: "thread-a",

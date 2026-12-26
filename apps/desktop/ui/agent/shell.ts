@@ -3,6 +3,9 @@
  * alongside client-side external URL protocol validation.
  */
 import {
+  BROWSER_PREVIEW_EVENT,
+  type BrowserPreviewEventPayload,
+  type BrowserViewportBounds,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   commands as ipcCommands,
@@ -146,23 +149,25 @@ export const openInExternalEditor = bindCommand(
   (params) => {
     if ("userExtensionPath" in params) {
       return unwrapVoidCommand(() =>
-        ipcCommands.shellOpenInExternalEditor(
-          null,
-          null,
-          params.line ?? null,
-          null,
-          params.userExtensionPath,
-        ),
+        ipcCommands.shellOpenInExternalEditor({
+          workspaceId: null,
+          relativePath: null,
+          line: params.line ?? null,
+          column: params.column ?? null,
+          worktreePath: null,
+          userExtensionPath: params.userExtensionPath,
+        }),
       );
     }
     return unwrapVoidCommand(() =>
-      ipcCommands.shellOpenInExternalEditor(
-        params.workspaceId,
-        params.relativePath ?? null,
-        params.line ?? null,
-        params.worktreePath ?? null,
-        null,
-      ),
+      ipcCommands.shellOpenInExternalEditor({
+        workspaceId: params.workspaceId,
+        relativePath: params.relativePath ?? null,
+        line: params.line ?? null,
+        column: params.column ?? null,
+        worktreePath: params.worktreePath ?? null,
+        userExtensionPath: null,
+      }),
     );
   },
 );
@@ -302,6 +307,10 @@ export const getStartupRecovery = bindCommand("getStartupRecovery", () =>
   unwrapCommand(() => ipcCommands.shellStartupRecovery()),
 );
 
+export const dismissUncleanExit = bindCommand("dismissUncleanExit", () =>
+  unwrapVoidCommand(() => ipcCommands.shellDismissUncleanExit()),
+);
+
 export const requestAppExit = bindCommand("requestAppExit", () =>
   unwrapVoidCommand(() => ipcCommands.shellRequestExit()),
 );
@@ -358,4 +367,79 @@ export const resetLocalData = bindCommand("resetLocalData", () =>
 
 export const resetCredentialsVault = bindCommand("resetCredentialsVault", () =>
   unwrapCommand(() => ipcCommands.shellResetCredentialsVault()),
+);
+
+// Right-pane built-in browser preview & cross-origin DOM element picker
+export const navigateBrowserPreview = bindCommand(
+  "navigateBrowserPreview",
+  (params: { tabId: string; url: string; bounds: BrowserViewportBounds }) =>
+    unwrapCommand(() =>
+      ipcCommands.shellBrowserNavigate(params.tabId, params.url, params.bounds),
+    ),
+);
+
+export const syncBrowserPreviewBounds = bindCommand(
+  "syncBrowserPreviewBounds",
+  (params: { tabId: string; bounds: BrowserViewportBounds }) =>
+    unwrapVoidCommand(() =>
+      ipcCommands.shellBrowserSyncBounds(params.tabId, params.bounds),
+    ),
+);
+
+export const reloadBrowserPreview = bindCommand(
+  "reloadBrowserPreview",
+  (tabId: string) =>
+    unwrapVoidCommand(() => ipcCommands.shellBrowserReload(tabId)),
+);
+
+export const browserPreviewGoBack = bindCommand(
+  "browserPreviewGoBack",
+  (tabId: string) =>
+    unwrapVoidCommand(() => ipcCommands.shellBrowserGoBack(tabId)),
+);
+
+export const browserPreviewGoForward = bindCommand(
+  "browserPreviewGoForward",
+  (tabId: string) =>
+    unwrapVoidCommand(() => ipcCommands.shellBrowserGoForward(tabId)),
+);
+
+export const startBrowserElementPicker = bindCommand(
+  "startBrowserElementPicker",
+  (tabId: string) =>
+    unwrapVoidCommand(() => ipcCommands.shellBrowserStartElementPicker(tabId)),
+);
+
+export const cancelBrowserElementPicker = bindCommand(
+  "cancelBrowserElementPicker",
+  (tabId: string) =>
+    unwrapVoidCommand(() => ipcCommands.shellBrowserCancelElementPicker(tabId)),
+);
+
+export const closeBrowserPreview = bindCommand(
+  "closeBrowserPreview",
+  (tabId: string) =>
+    unwrapVoidCommand(() => ipcCommands.shellBrowserClose(tabId)),
+);
+
+export const prepareBrowserWorkspaceFile = bindCommand(
+  "prepareBrowserWorkspaceFile",
+  (params: {
+    workspaceId: string;
+    relativePath: string;
+    worktreePath?: string | null;
+  }) =>
+    unwrapCommand(() =>
+      ipcCommands.shellBrowserPrepareWorkspaceFile(
+        params.workspaceId,
+        params.relativePath,
+        params.worktreePath ?? null,
+      ),
+    ),
+);
+
+export const subscribeBrowserPreviewEvents = bindCommand(
+  "subscribeBrowserPreviewEvents",
+  (onEvent: (event: BrowserPreviewEventPayload) => void) =>
+    listenEvent(BROWSER_PREVIEW_EVENT, onEvent),
 );

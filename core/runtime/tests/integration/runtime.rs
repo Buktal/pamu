@@ -400,6 +400,7 @@ async fn workspace_registration_deduplication_and_relocation() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -420,6 +421,7 @@ async fn workspace_registration_deduplication_and_relocation() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

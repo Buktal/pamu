@@ -14,6 +14,7 @@ import {
   type DesktopSettings,
   type DesktopSettingsPatch,
   MAX_PREVIOUS_WORKTREE_DIRS,
+  MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { uniq } from "es-toolkit";
@@ -89,6 +90,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
     noProxy: null,
   },
   disabledUserSkills: [],
+  workspaceReasoningEfforts: {},
 };
 
 // Trims whitespace and one outer pair of matching quotes from a user-entered path.
@@ -173,6 +175,28 @@ export function applySettingsPatch(
       };
     }
   }
+  const workspaceReasoningEfforts = patch.workspaceReasoningEffort
+    ? (() => {
+        const nextMap = { ...current.workspaceReasoningEfforts };
+        const key = patch.workspaceReasoningEffort.scopeKey.trim();
+        const effort =
+          patch.workspaceReasoningEffort.reasoningEffort?.trim() || "";
+        if (!key) return nextMap;
+        if (!effort) {
+          delete nextMap[key];
+          return nextMap;
+        }
+        nextMap[key] = effort;
+        const keys = Object.keys(nextMap).sort();
+        while (keys.length > MAX_WORKSPACE_REASONING_EFFORT_ENTRIES) {
+          const victim = keys.find((candidate) => candidate !== key);
+          if (!victim) break;
+          delete nextMap[victim];
+          keys.splice(keys.indexOf(victim), 1);
+        }
+        return nextMap;
+      })()
+    : current.workspaceReasoningEfforts;
   const { worktreesDirectory, previousWorktreesDirectories } =
     patchWorktreesDirectory(
       current.worktreesDirectory,
@@ -231,5 +255,6 @@ export function applySettingsPatch(
               .filter((entry) => entry.length > 0),
           ).sort()
         : current.disabledUserSkills,
+    workspaceReasoningEfforts,
   };
 }

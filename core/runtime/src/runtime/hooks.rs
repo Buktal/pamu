@@ -46,12 +46,14 @@ pub(super) type ShutdownHook =
 pub(super) type WorkspaceRemovedHook =
     Arc<dyn Fn(Uuid) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
-/// Registry of weak sibling callbacks invoked by `AgentRuntime` during shutdown and workspace removal.
+/// Registry of weak sibling callbacks invoked by `AgentRuntime` during shutdown,
+/// workspace removal, and thread archive/delete invalidation.
 /// Populated strictly once at composition time inside `RuntimeBuilder::build_services`.
 #[derive(Default)]
 pub(super) struct LifecycleHooks {
     shutdown: Vec<ShutdownHook>,
     workspace_removed: Vec<WorkspaceRemovedHook>,
+    threads_inactivated: Vec<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl LifecycleHooks {
@@ -65,6 +67,11 @@ impl LifecycleHooks {
         self.workspace_removed.push(hook);
     }
 
+    /// Registers a synchronous callback invoked after one or more threads are archived or deleted.
+    pub(super) fn push_threads_inactivated(&mut self, hook: Arc<dyn Fn() + Send + Sync>) {
+        self.threads_inactivated.push(hook);
+    }
+
     /// Clones all registered shutdown hooks for lock-free execution.
     pub(super) fn snapshot_shutdown(&self) -> Vec<ShutdownHook> {
         self.shutdown.clone()
@@ -73,6 +80,13 @@ impl LifecycleHooks {
     /// Clones all registered workspace-removed hooks for lock-free execution.
     pub(super) fn snapshot_workspace_removed(&self) -> Vec<WorkspaceRemovedHook> {
         self.workspace_removed.clone()
+    }
+
+    /// Invokes every registered thread-inactivation callback without holding locks.
+    pub(super) fn notify_threads_inactivated(&self) {
+        for hook in &self.threads_inactivated {
+            hook();
+        }
     }
 }
 

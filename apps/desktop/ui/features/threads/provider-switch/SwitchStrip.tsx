@@ -1,12 +1,12 @@
 /**
- * Compact SwitchStrip docked above the composer tray while a same-thread
- * provider instance switch is staged. Displays source -> target routing, deterministic context
- * handoff strategy, carry-context toggle, active-subagent warning, and zero-cost Undo action.
+ * Compact single-line SwitchStrip docked above the composer tray while a same-thread
+ * provider instance switch is staged. Displays target avatar, source -> target route,
+ * concise plain-language context handoff hint, carry-context toggle, and Undo action.
  */
 
-import { cn } from "cn";
-import { ArrowRight, RotateCcw, Sparkles } from "lucide-react";
+import { ArrowRight, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { Button } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
 import type { PendingProviderSwitchDraft } from "./providerSwitchStore";
@@ -51,25 +51,41 @@ export function SwitchStrip({
   return (
     <div
       data-testid="provider-switch-strip"
-      className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs"
+      className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1 rounded-xl border border-border-subtle bg-surface px-3 py-1.5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-          <Sparkles className="size-3.5 shrink-0 text-info-surface-foreground" />
-          <span className="truncate text-muted-foreground">{sourceLabel}</span>
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <AgentAvatar
+            color={draft.targetAccentColor ?? undefined}
+            providerKind={draft.targetProviderKind}
+            motionPaused
+            className="size-4 shrink-0"
+          />
+          <span className="shrink-0 truncate text-muted-foreground">
+            {sourceLabel}
+          </span>
           <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
-          <span className="truncate text-foreground">
+          <span className="shrink-0 truncate font-medium text-foreground">
             {draft.targetDisplayName}
           </span>
           {draft.targetModelId && (
-            <span className="truncate rounded-md bg-panel px-1.5 py-0.5 font-mono text-xs font-normal text-muted-foreground">
+            <span className="shrink-0 truncate font-mono text-xs text-subtle-foreground">
               {draft.targetModelId}
             </span>
           )}
           {draft.loadingPreview && <AppSpinner className="size-3 shrink-0" />}
+          <span className="shrink-0 text-subtle-foreground" aria-hidden="true">
+            ·
+          </span>
+          <span
+            data-testid="switch-strip-hint"
+            className="min-w-0 truncate text-sm text-subtle-foreground"
+          >
+            {strategyHint}
+          </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {showCarryToggle && (
             <Button
               type="button"
@@ -79,12 +95,7 @@ export function SwitchStrip({
               aria-pressed={draft.carryContext}
               disabled={draft.committing}
               onClick={() => onToggleCarryContext(!draft.carryContext)}
-              className={cn(
-                "text-xs",
-                draft.carryContext
-                  ? "text-foreground"
-                  : "text-muted-foreground",
-              )}
+              className="text-xs"
             >
               {draft.carryContext
                 ? t("providerSwitch.stripCarryContextOn")
@@ -107,13 +118,6 @@ export function SwitchStrip({
           )}
         </div>
       </div>
-
-      <p
-        data-testid="switch-strip-hint"
-        className="text-xs text-muted-foreground"
-      >
-        {strategyHint}
-      </p>
 
       {(draft.previewError || draft.commitError) && (
         <div

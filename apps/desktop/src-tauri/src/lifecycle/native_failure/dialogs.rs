@@ -64,7 +64,7 @@ pub(crate) fn show_cold_data_failure(
     summary: &str,
     id: Uuid,
 ) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+    if let Some(window) = app.get_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
     let english = resolve_native_english(app, Some(data_dir));

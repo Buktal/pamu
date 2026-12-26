@@ -5,7 +5,9 @@
 import { FileCode2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { EmptyState } from "@/components/EmptyState";
+import { openWorkspaceHtmlInBrowser } from "@/components/markdown/links/workspaceLinkOpener";
 import { FileTreeToggleButton } from "@/features/workspace/file-tree/FileTreeToggleButton";
+import { isHtmlWorkspacePath } from "@/lib/browser-preview";
 import {
   type ActivePreviewPaneModel,
   useCopyPreview,
@@ -55,6 +57,15 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
   const copy = useCopyPreview(model.onNotice, model.onError);
   const reveal = () => model.paths.revealPathInFileManager(activePath);
   const open = () => model.paths.openPathExternal(activePath);
+  const previewInBrowser = isHtmlWorkspacePath(activePath)
+    ? () =>
+        openWorkspaceHtmlInBrowser({
+          workspaceId: model.workspaceId,
+          relativePath: activePath,
+          worktreePath: model.worktreePath,
+          title: display.fileName,
+        })
+    : undefined;
 
   return (
     <section
@@ -89,6 +100,7 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
         onCopyContent={() => {
           if (display.content !== null) void copy.copy(display.content);
         }}
+        onPreviewInBrowser={previewInBrowser}
         onRevealInFileManager={reveal}
         onOpenExternal={open}
       />
@@ -100,6 +112,10 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
         viewMode={tab.viewMode}
         wrapLines={tab.wrapLines}
         targetLine={tab.targetLine ?? null}
+        reviewComment={tab.reviewComment ?? null}
+        onDismissReviewComment={() =>
+          actions.clearTabReviewComment(rootKey, activePath)
+        }
         imageDimensions={model.imageDimensions}
         onImageDimensionsChange={model.setImageDimensions}
         onRevealInFileManager={reveal}

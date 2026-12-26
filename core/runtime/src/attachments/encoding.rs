@@ -62,6 +62,7 @@ fn mime_from_extension(file_name: &str) -> Option<&'static str> {
     match ext.as_str() {
         "jsonl" => Some("application/json"),
         "ts" | "tsx" | "jsx" => Some("text/typescript"),
+        "xlsm" => Some("application/vnd.ms-excel.sheet.macroenabled.12"),
         "env" | "rs" | "py" | "go" | "java" | "c" | "cpp" | "h" | "hpp" | "sh" | "ps1" | "toml"
         | "yaml" | "yml" | "sql" => Some("text/plain"),
         _ => mime_guess::from_path(file_name).first_raw(),

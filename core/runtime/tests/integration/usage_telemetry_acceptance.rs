@@ -281,6 +281,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
             model_id: None,
             reasoning_effort: None,
             worktree_strategy: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("live thread");
@@ -295,6 +296,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
             model_id: None,
             reasoning_effort: None,
             worktree_strategy: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("doomed thread");
@@ -522,6 +524,7 @@ async fn usage_interrupted_partial_usage_and_offline_pricing_fallback() {
             model_id: None,
             reasoning_effort: None,
             worktree_strategy: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("thread");
@@ -615,6 +618,7 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
                 model_id: None,
                 reasoning_effort: None,
                 worktree_strategy: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .expect("thread");

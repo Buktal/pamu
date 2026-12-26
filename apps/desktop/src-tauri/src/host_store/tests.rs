@@ -442,6 +442,7 @@ mod settings_tests {
             "codeFontSize",
             "outboundProxy",
             "disabledUserSkills",
+            "workspaceReasoningEfforts",
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(SETTINGS_FILE_NAME);
@@ -1955,6 +1956,74 @@ mod external_mcp_store_tests {
         assert_eq!(
             clone_secrets.get(&after_reset_ref).unwrap().as_deref(),
             Some("post-reset-secret")
+        );
+    }
+
+    /// Verifies `workspaceReasoningEfforts` accepts exactly `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`,
+    /// rejects `MAX + 1` in direct `SettingsStore::update`, and evicts on patch overflow.
+    #[test]
+    fn enforces_workspace_reasoning_effort_bounds_and_patch_eviction() {
+        use super::super::settings::{MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, SettingsError};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+
+        let saved = store
+            .update(|settings| {
+                settings.workspace_reasoning_efforts = (0..MAX_WORKSPACE_REASONING_EFFORT_ENTRIES)
+                    .map(|idx| (format!("ws-{idx:03}:codex"), "high".into()))
+                    .collect();
+            })
+            .unwrap();
+        assert_eq!(
+            saved.workspace_reasoning_efforts.len(),
+            MAX_WORKSPACE_REASONING_EFFORT_ENTRIES
+        );
+        let reloaded = SettingsStore::load(dir.path()).unwrap();
+        assert_eq!(
+            reloaded.current().workspace_reasoning_efforts.len(),
+            MAX_WORKSPACE_REASONING_EFFORT_ENTRIES
+        );
+
+        let err = store
+            .update(|settings| {
+                settings
+                    .workspace_reasoning_efforts
+                    .insert("ws-overflow:codex".into(), "medium".into());
+            })
+            .unwrap_err();
+        assert_eq!(err, SettingsError::InvalidSettings);
+
+        let mut patched = saved;
+        super::super::settings_patch::apply_desktop_settings_patch(
+            &mut patched,
+            pamu_agent_runtime::host_contracts::DesktopSettingsPatch {
+                workspace_reasoning_effort: Some(
+                    pamu_agent_runtime::host_contracts::WorkspaceReasoningEffortPatch {
+                        scope_key: "ws-new:codex".into(),
+                        reasoning_effort: Some("low".into()),
+                    },
+                ),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            patched.workspace_reasoning_efforts.len(),
+            MAX_WORKSPACE_REASONING_EFFORT_ENTRIES
+        );
+        assert_eq!(
+            patched
+                .workspace_reasoning_efforts
+                .get("ws-new:codex")
+                .map(String::as_str),
+            Some("low")
+        );
+        assert!(
+            !patched
+                .workspace_reasoning_efforts
+                .contains_key("ws-000:codex")
         );
     }
 }

@@ -9,6 +9,7 @@ pub(crate) mod drafts;
 mod extensions;
 mod handle;
 mod pull_requests;
+pub(crate) mod scheduled_tasks;
 mod schema;
 pub(crate) mod search;
 mod session_ops;
@@ -29,6 +30,9 @@ pub use self::backup::{
 };
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
 pub(crate) use self::handle::{PendingStoreWrite, StoreHandle};
+pub(crate) use self::scheduled_tasks::{
+    CompleteScheduledTaskRunRow, InsertScheduledTaskRow, InsertScheduledTaskRunRow,
+};
 pub use self::schema::{
     CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
     INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,

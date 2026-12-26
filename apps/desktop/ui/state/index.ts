@@ -4,7 +4,9 @@
 
 export {
   isBlockingModalOpen,
+  selectIsNativeWebviewOccluded,
   useDialogStore,
+  useFloatingOverlayScope,
   useModalScope,
 } from "./dialogStore";
 export {
@@ -21,6 +23,13 @@ export {
   useDraftStore,
 } from "./draft/draftStore";
 export {
+  captureActiveImageComposerTarget,
+  useCanAppendImageToComposer,
+  useImageComposerTargetStore,
+} from "./imageComposerTargetStore";
+export {
+  type BrowserSidePaneTab,
+  buildSubagentDirectoryTabId,
   buildSubagentTabId,
   clampSidebarWidth,
   clampSidePaneSize,
@@ -34,6 +43,7 @@ export {
   resolveMaxSidebarWidth,
   resolvePlatformShellChrome,
   SIDEBAR_KEYBOARD_STEP,
+  type SideChatSidePaneTab,
   type SidePaneTab,
   type SubagentSidePaneTab,
   useLayoutStore,
@@ -50,6 +60,7 @@ export {
   type PrimedThreadSearch,
   type SettingsSection,
   type ShellView,
+  type ThreadStageMode,
   useNavigationStore,
 } from "./navigationStore";
 export {
@@ -73,7 +84,13 @@ export {
   WORKSPACES_QUERY_KEY,
 } from "./queries";
 export {
+  createSelectionQuoteId,
+  HOME_COMPOSER_SCOPE,
+  useSelectionQuoteStore,
+} from "./selectionQuoteStore";
+export {
   buildCurrentBugReportUrl,
+  buildThreadBugReportContext,
   openBugReport,
 } from "./settings/bugReport";
 export {
@@ -86,6 +103,12 @@ export {
   subscribeSettingsThemeSync,
   useSettingsStore,
 } from "./settings/settingsStore";
+export {
+  buildWorkspaceInstanceScopeKey,
+  clampGlobalSeedPermissionMode,
+  persistStickyWorkspaceAndProviderPresets,
+  persistWorkspaceDefaultsSerialized,
+} from "./settings/workspaceExecutionPresets";
 export {
   ORDERED_SETTINGS_SECTIONS,
   SETTINGS_SECTION_KEYWORDS,
@@ -114,6 +137,7 @@ export {
   type UseProviderCatalogQueryResult,
   useProviderCatalogQuery,
 } from "./useProviderCatalogQuery";
+export { useProviderRuntimeQuota } from "./useProviderRuntimeQuota";
 export {
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,

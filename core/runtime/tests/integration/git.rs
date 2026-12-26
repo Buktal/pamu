@@ -790,6 +790,7 @@ async fn active_agent_write_lease_blocks_git_writes_while_allowing_reads() {
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1201,6 +1202,7 @@ async fn active_agent_write_lease_blocks_git_writes_across_sibling_repo_workspac
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

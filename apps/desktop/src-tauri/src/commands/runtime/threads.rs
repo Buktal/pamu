@@ -22,7 +22,7 @@ use crate::{
     host::DesktopHost,
 };
 
-/// Lists all active threads persisted in the local runtime store.
+/// Lists all active primary threads persisted in the local runtime store.
 #[tauri::command]
 pub async fn agent_threads(
     _main: MainWindow,
@@ -31,6 +31,20 @@ pub async fn agent_threads(
     host.require_services()?
         .runtime
         .threads()
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Lists all active read-only side-chat threads anchored to `parent_thread_id`.
+#[tauri::command]
+pub async fn agent_list_side_chats(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    parent_thread_id: Uuid,
+) -> HostResult<Vec<Thread>> {
+    host.require_services()?
+        .runtime
+        .list_side_chats(parent_thread_id)
         .await
         .map_err(HostCommandError::from)
 }

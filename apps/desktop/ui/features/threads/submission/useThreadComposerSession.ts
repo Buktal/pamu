@@ -11,7 +11,7 @@ import type {
   ComposerEditorChange,
   ComposerEditorHandle,
 } from "@/features/threads/composer-editor/ComposerEditor";
-import { useDraftStore } from "@/state";
+import { useDraftStore, useSelectionQuoteStore } from "@/state";
 import {
   followupEditAttachmentScope,
   useFollowupQueueStore,
@@ -85,6 +85,18 @@ export function useThreadComposerSession(params: {
   const realUnsentAttachmentCount = useComposerAttachmentStore(
     (state) => state.scopes[threadId]?.length ?? 0,
   );
+  const pendingQuoteCount = useSelectionQuoteStore(
+    (state) => state.quotesByScope[threadId]?.length ?? 0,
+  );
+  const quoteFocusSeq = useSelectionQuoteStore(
+    (state) => state.focusSeqByScope[threadId] ?? 0,
+  );
+
+  useEffect(() => {
+    if (quoteFocusSeq > 0) {
+      params.composerEditorRef.current?.focus();
+    }
+  }, [params.composerEditorRef, quoteFocusSeq]);
   const activeAttachmentScope = editingQueuedSession
     ? followupEditAttachmentScope(threadId)
     : threadId;
@@ -130,7 +142,10 @@ export function useThreadComposerSession(params: {
     editingQueuedSession,
     attachments,
     readReadyAttachments,
-    hasSubmitContent: hasTextOrRefs || attachments.readyMetas.length > 0,
+    hasSubmitContent:
+      hasTextOrRefs ||
+      attachments.readyMetas.length > 0 ||
+      pendingQuoteCount > 0,
     hasUnsentDraft: hasTextOrRefs || realUnsentAttachmentCount > 0,
     applyDraftChange: (
       change: ComposerEditorChange,

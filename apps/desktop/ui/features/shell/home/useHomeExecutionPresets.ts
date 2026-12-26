@@ -9,7 +9,6 @@ import { Mutex } from "es-toolkit";
 import type { TFunction } from "i18next";
 import { LRUCache } from "lru-cache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { updateWorkspaceDefaults } from "@/agent/client";
 import {
   buildInstanceProviderSettings,
   resolveInstanceSwitcherLabel,
@@ -23,7 +22,11 @@ import {
   resolveProviderSeedExecutionSettings,
 } from "@/features/threads/composer";
 import { WORKSPACES_QUERY_KEY } from "@/features/workspace/workspaceCommands";
-import { appToast, useSettingsStore } from "@/state";
+import {
+  buildWorkspaceInstanceScopeKey,
+  persistWorkspaceDefaultsSerialized,
+  useSettingsStore,
+} from "@/state";
 
 type HomeTranslator = TFunction;
 type EnabledProviderEntries = ReturnType<
@@ -115,7 +118,7 @@ export function reconcilePersistedWorkspaceDefaults(
 }
 
 // Serializes one workspace preset update under `mutex`, invalidates workspaces on success, or rolls back on failure.
-export async function persistWorkspacePresetSerialized(params: {
+export function persistWorkspacePresetSerialized(params: {
   mutex: Mutex;
   workspaceId: string;
   defaultInstanceId: string;
@@ -124,32 +127,7 @@ export async function persistWorkspacePresetSerialized(params: {
   onSuccess: () => Promise<unknown> | unknown;
   onFailureRollback?: () => void;
 }): Promise<boolean> {
-  const {
-    mutex,
-    workspaceId,
-    defaultInstanceId,
-    defaultModelId,
-    defaultPermissionMode,
-    onSuccess,
-    onFailureRollback,
-  } = params;
-  await mutex.acquire();
-  try {
-    await updateWorkspaceDefaults({
-      workspaceId,
-      defaultInstanceId,
-      defaultModelId,
-      defaultPermissionMode,
-    });
-    await onSuccess();
-    return true;
-  } catch (error) {
-    onFailureRollback?.();
-    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-    return false;
-  } finally {
-    mutex.release();
-  }
+  return persistWorkspaceDefaultsSerialized(params);
 }
 
 // Applies an optimistic scoped override and returns a sequence-guarded rollback closure.
@@ -222,8 +200,10 @@ function buildHomeProviderSwitcher(params: {
       );
       return {
         instanceId: entry.instance.id,
-        displayName: display.label,
+        displayName: entry.instance.displayName.trim() || display.label,
         provider: t(entry.meta.shortNameKey),
+        providerKind: entry.instance.providerKind,
+        accentColor: entry.instance.accentColor,
         dotClass: readinessBadgeSpec(entry.readiness.kind).dotClass,
         defaultModelId: entry.instance.lastModelId,
       };
@@ -237,7 +217,7 @@ function buildHomeProviderSwitcher(params: {
         }));
         persistWorkspacePreset({
           instanceId: option.instanceId,
-          modelId: null,
+          modelId: option.defaultModelId ?? null,
         });
       } else {
         void selectDefaultInstance(option.instanceId);
@@ -277,7 +257,10 @@ function resolveWorkspaceExecutionDefaults(params: {
       ? enabledInstances.find((entry) => entry.instance.id === preferredId)
       : undefined) ?? activeInstance;
   const activeInstanceId = resolvedActiveInstance.instance.id;
-  const overrideScopeKey = `${activeWorkspaceKey}:${activeInstanceId}`;
+  const overrideScopeKey = buildWorkspaceInstanceScopeKey(
+    activeWorkspaceKey,
+    activeInstanceId,
+  );
   const seed = resolveProviderSeedExecutionSettings(settings, activeInstanceId);
   const matchesInstance =
     !activeWorkspace?.defaultInstanceId ||
@@ -299,7 +282,8 @@ function resolveWorkspaceExecutionDefaults(params: {
     selectedReasoningEffort:
       overrideScopeKey in reasoningOverrides
         ? (reasoningOverrides[overrideScopeKey] ?? null)
-        : seed.reasoningEffort,
+        : (settings.workspaceReasoningEfforts?.[overrideScopeKey] ??
+          seed.reasoningEffort),
   };
 }
 
@@ -416,6 +400,92 @@ function useSyncPersistedWorkspaceOverrides(params: {
   ]);
 }
 
+// Builds permission and execution mutation handlers with optimistic rollback and sticky persistence.
+function buildHomePresetMutationHandlers(params: {
+  activeWorkspace: Workspace | null;
+  hostActionsAvailable: boolean;
+  activeInstanceId: string;
+  overrideScopeKey: string;
+  selectedModelId: string | null;
+  permissionOverrides: Record<string, PermissionMode>;
+  modelOverrides: Record<string, string | null>;
+  overrideSeqRef: React.MutableRefObject<Record<string, number>>;
+  setPermissionOverrides: React.Dispatch<
+    React.SetStateAction<Record<string, PermissionMode>>
+  >;
+  setModelOverrides: React.Dispatch<
+    React.SetStateAction<Record<string, string | null>>
+  >;
+  setReasoningOverrides: React.Dispatch<
+    React.SetStateAction<Record<string, string | null>>
+  >;
+  persistWorkspacePreset: ReturnType<typeof usePersistWorkspacePreset>;
+}) {
+  const {
+    activeWorkspace,
+    hostActionsAvailable,
+    activeInstanceId,
+    overrideScopeKey,
+    selectedModelId,
+    permissionOverrides,
+    modelOverrides,
+    overrideSeqRef,
+    setPermissionOverrides,
+    setModelOverrides,
+    setReasoningOverrides,
+    persistWorkspacePreset,
+  } = params;
+  return {
+    handlePermissionModeChange: (nextMode: PermissionMode) => {
+      const rollback = updateScopedOverrideWithRollback({
+        seqRef: overrideSeqRef,
+        seqKey: `perm:${overrideScopeKey}`,
+        scopeKey: overrideScopeKey,
+        currentMap: permissionOverrides,
+        nextValue: nextMode,
+        setter: setPermissionOverrides,
+      });
+      persistWorkspacePreset({ permissionMode: nextMode }, rollback);
+      if (nextMode !== "full_access") {
+        void useSettingsStore
+          .getState()
+          .setProviderExecutionDefaults(activeInstanceId, {
+            lastPermissionMode: nextMode,
+          });
+      }
+    },
+    handleExecutionSettingsChange: (next: HomeExecutionOverride) => {
+      setReasoningOverrides((prev) => ({
+        ...prev,
+        [overrideScopeKey]: next.reasoningEffort,
+      }));
+      if (activeWorkspace && hostActionsAvailable) {
+        void useSettingsStore
+          .getState()
+          .setWorkspaceReasoningEffort(overrideScopeKey, next.reasoningEffort);
+      }
+      if (hostActionsAvailable) {
+        void useSettingsStore
+          .getState()
+          .setProviderExecutionDefaults(activeInstanceId, {
+            lastModelId: next.modelId,
+            lastReasoningEffort: next.reasoningEffort,
+          });
+      }
+      if (next.modelId === selectedModelId) return;
+      const rollback = updateScopedOverrideWithRollback({
+        seqRef: overrideSeqRef,
+        seqKey: `model:${overrideScopeKey}`,
+        scopeKey: overrideScopeKey,
+        currentMap: modelOverrides,
+        nextValue: next.modelId,
+        setter: setModelOverrides,
+      });
+      persistWorkspacePreset({ modelId: next.modelId }, rollback);
+    },
+  };
+}
+
 // Manages workspace-scoped provider instance, model, reasoning, and permission overrides with SQLite persistence.
 export function useHomeExecutionPresets(params: {
   activeWorkspace: Workspace | null;
@@ -472,11 +542,13 @@ export function useHomeExecutionPresets(params: {
   const activeBadge = readinessBadgeSpec(
     defaults.resolvedActiveInstance.readiness.kind,
   );
-  const activeShortName = resolveInstanceSwitcherLabel(
-    defaults.resolvedActiveInstance.instance,
-    enabledInstances.map((entry) => entry.instance),
-    t(defaults.resolvedActiveInstance.meta.shortNameKey),
-  ).label;
+  const activeShortName =
+    defaults.resolvedActiveInstance.instance.displayName.trim() ||
+    resolveInstanceSwitcherLabel(
+      defaults.resolvedActiveInstance.instance,
+      enabledInstances.map((entry) => entry.instance),
+      t(defaults.resolvedActiveInstance.meta.shortNameKey),
+    ).label;
   const providerSwitcher = useMemo(
     () =>
       buildHomeProviderSwitcher({
@@ -499,6 +571,20 @@ export function useHomeExecutionPresets(params: {
       t,
     ],
   );
+  const handlers = buildHomePresetMutationHandlers({
+    activeWorkspace,
+    hostActionsAvailable,
+    activeInstanceId: defaults.activeInstanceId,
+    overrideScopeKey: defaults.overrideScopeKey,
+    selectedModelId: defaults.selectedModelId,
+    permissionOverrides,
+    modelOverrides,
+    overrideSeqRef,
+    setPermissionOverrides,
+    setModelOverrides,
+    setReasoningOverrides,
+    persistWorkspacePreset,
+  });
 
   return {
     ...defaults,
@@ -506,32 +592,6 @@ export function useHomeExecutionPresets(params: {
     activeBadge,
     activeShortName,
     providerSwitcher,
-    handlePermissionModeChange: (nextMode: PermissionMode) => {
-      const rollback = updateScopedOverrideWithRollback({
-        seqRef: overrideSeqRef,
-        seqKey: `perm:${defaults.overrideScopeKey}`,
-        scopeKey: defaults.overrideScopeKey,
-        currentMap: permissionOverrides,
-        nextValue: nextMode,
-        setter: setPermissionOverrides,
-      });
-      persistWorkspacePreset({ permissionMode: nextMode }, rollback);
-    },
-    handleExecutionSettingsChange: (next: HomeExecutionOverride) => {
-      setReasoningOverrides((prev) => ({
-        ...prev,
-        [defaults.overrideScopeKey]: next.reasoningEffort,
-      }));
-      if (next.modelId === defaults.selectedModelId) return;
-      const rollback = updateScopedOverrideWithRollback({
-        seqRef: overrideSeqRef,
-        seqKey: `model:${defaults.overrideScopeKey}`,
-        scopeKey: defaults.overrideScopeKey,
-        currentMap: modelOverrides,
-        nextValue: next.modelId,
-        setter: setModelOverrides,
-      });
-      persistWorkspacePreset({ modelId: next.modelId }, rollback);
-    },
+    ...handlers,
   };
 }

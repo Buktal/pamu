@@ -4,3 +4,7 @@
  * never pulls React or `@pierre/diffs` into its worker chunk.
  */
 export { CodeView } from "./CodeView";
+export {
+  type CodeViewReviewAnnotation,
+  codeCommentPriorityBadgeClass,
+} from "./codeViewModel";

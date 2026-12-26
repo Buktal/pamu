@@ -62,6 +62,7 @@ async fn claude_replays_structured_events_subagent_filtering_and_failures() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -246,6 +247,7 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -350,6 +352,7 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
             permission_mode: Some(PermissionMode::FullAccess),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -454,6 +457,7 @@ async fn claude_discovers_catalog_switches_model_effort_and_passes_slash_command
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("claude-sonnet-4-6".into()),
             reasoning_effort: Some("medium".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -546,6 +550,7 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -1133,6 +1138,7 @@ async fn claude_live_session_isolates_config_dir_and_env() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -1293,6 +1299,7 @@ async fn claude_idle_settings_change_and_reopen_apply_updated_policy_on_compact_
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("claude-sonnet-4-6".into()),
             reasoning_effort: Some("low".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

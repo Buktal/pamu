@@ -12,18 +12,18 @@
 
 ## 用户数据目录清单
 
-| 路径                                | 写入方         | 用途                                                               | 重置本地数据 | 卸载勾选清理 |
-| ----------------------------------- | -------------- | ------------------------------------------------------------------ | ------------ | ------------ |
-| `agent.sqlite3`（含 `-wal`/`-shm`） | Rust Runtime   | 线程、轮次、工作区、FTS5、草稿、用量与扩展授权（15 表，schema v1） | 清理         | 清理         |
-| `settings.json`                     | 桌面宿主       | 非敏感桌面设置、Provider 实例与外部 MCP 元数据（v1）               | 保留         | 清理         |
-| `secrets.enc`                       | 桌面宿主       | `XChaCha20Poly1305` 加密凭据                                       | 保留         | 清理         |
-| `running`                           | 桌面宿主       | 运行中与异常退出检测标记                                           | 清理         | 清理         |
-| `attachments/`                      | Rust Runtime   | 暂存与线程已认领附件                                               | 清理         | 清理         |
-| `backups/`                          | Rust Runtime   | 恢复前 `pre-restore-*.sqlite3` 一致性安全点                        | 清理         | 清理         |
-| `cache/`                            | 宿主 / Runtime | `acp-registry.json`、`model-pricing.json`、`quota-windows.json`    | 保留         | 清理         |
-| `logs/`                             | 桌面宿主       | `pamu.log` 轮转 JSONL 日志、`crash.log` 与 `crash.previous.log`    | 保留         | 清理         |
-| `EBWebView/`                        | WebView2       | Windows 桌面端内置 WebView2 运行态与缓存目录                       | 保留         | 清理         |
-| `providers/` / `antigravity-tmp/`   | 适配器 / 宿主  | Provider 隔离运行态与临时目录                                      | 保留         | 清理         |
+| 路径                                | 写入方         | 用途                                                                         | 重置本地数据 | 卸载勾选清理 |
+| ----------------------------------- | -------------- | ---------------------------------------------------------------------------- | ------------ | ------------ |
+| `agent.sqlite3`（含 `-wal`/`-shm`） | Rust Runtime   | 线程、轮次、工作区、FTS5、草稿、用量、扩展授权与定时任务（17 表，schema v1） | 清理         | 清理         |
+| `settings.json`                     | 桌面宿主       | 非敏感桌面设置、Provider 实例与外部 MCP 元数据（v1）                         | 保留         | 清理         |
+| `secrets.enc`                       | 桌面宿主       | `XChaCha20Poly1305` 加密凭据                                                 | 保留         | 清理         |
+| `running`                           | 桌面宿主       | 运行中与异常退出检测标记                                                     | 清理         | 清理         |
+| `attachments/`                      | Rust Runtime   | 暂存与线程已认领附件                                                         | 清理         | 清理         |
+| `backups/`                          | Rust Runtime   | 恢复前 `pre-restore-*.sqlite3` 一致性安全点                                  | 清理         | 清理         |
+| `cache/`                            | 宿主 / Runtime | `acp-registry.json`、`model-pricing.json`、`quota-windows.json`              | 保留         | 清理         |
+| `logs/`                             | 桌面宿主       | `pamu.log` 轮转 JSONL 日志、`crash.log` 与 `crash.previous.log`              | 保留         | 清理         |
+| `EBWebView/`                        | WebView2       | Windows 桌面端内置 WebView2 运行态与缓存目录                                 | 保留         | 清理         |
+| `providers/` / `antigravity-tmp/`   | 适配器 / 宿主  | Provider 隔离运行态与临时目录                                                | 保留         | 清理         |
 
 ## 受管 Worktree 目录
 

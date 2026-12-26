@@ -5,13 +5,7 @@
  */
 
 import { cn } from "cn";
-import {
-  FolderGit2,
-  FolderOpen,
-  MessageCirclePlus,
-  Search,
-  SquareTerminal,
-} from "lucide-react";
+import { MessageCirclePlus, Search, SquareTerminal } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,8 +23,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { AppSpinner } from "@/components/Spinner";
-import { StatusBadge } from "@/components/StatusBadge";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import {
   BrandBadge,
   resolveRightHeaderReserveClass,
@@ -38,10 +31,18 @@ import {
 } from "@/components/shell-chrome";
 import { UpdateStatusButton } from "@/features/settings/updater/UpdateStatusButton";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
+import {
+  TitleBarThreadTitle,
+  type TitleBarThreadTitleMenuConfig,
+} from "@/features/shell/titlebar/TitleBarThreadTitle";
 import { TitleBarWorkspaceBadge } from "@/features/workspace/worktree-creation";
-import { normalizeWorktreePath } from "@/lib/executionRoot";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
-import { useLayoutStore, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  type ThreadStageMode,
+  useLayoutStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 
 const NEW_THREAD_SPEC = getShortcutSpec("new-thread");
 const FIND_IN_THREAD_SPEC = getShortcutSpec("find-in-thread");
@@ -65,10 +66,12 @@ export interface TitleBarThreadChrome {
   gitBranchSlot?: ReactNode;
   isArchived?: boolean;
   isRecovering: boolean;
+  stageMode?: ThreadStageMode;
+  onStageModeChange?: (mode: ThreadStageMode) => void;
   searchOpen: boolean;
   onToggleSearch: () => void;
   onOpenManageWorktrees?: (workspaceId: string) => void;
-  extraActions?: ReactNode;
+  threadMenu?: TitleBarThreadTitleMenuConfig | null;
 }
 
 interface TitleBarProps {
@@ -170,8 +173,6 @@ export function TitleBar({
   const showCollapsedBrandControls =
     !hideCollapsedBrandControls && !sidebarOpen && activeView !== "settings";
   const hostActionsAvailable = isDesktopHost();
-  const threadHasWorktree =
-    normalizeWorktreePath(threadChrome?.worktreePath) !== null;
   const newThreadShortcutLabel = formatShortcutLabel(NEW_THREAD_SPEC, platform);
   const findShortcutLabel = formatShortcutLabel(FIND_IN_THREAD_SPEC, platform);
   const sidebarShortcutLabel = formatShortcutLabel(
@@ -261,27 +262,37 @@ export function TitleBar({
         </AnimatePresence>
 
         {threadChrome && (
-          <div className="flex min-w-0 items-center gap-2 pl-1">
-            {threadHasWorktree ? (
-              <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
-            ) : (
-              <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+          <>
+            <TitleBarThreadTitle
+              key={threadChrome.threadMenu?.thread.id ?? threadChrome.title}
+              title={threadChrome.title}
+              isArchived={threadChrome.isArchived}
+              isRecovering={threadChrome.isRecovering}
+              threadMenu={threadChrome.threadMenu}
+            />
+            {threadChrome.onStageModeChange && (
+              <SegmentedControl<ThreadStageMode>
+                value={threadChrome.stageMode ?? "chat"}
+                onValueChange={threadChrome.onStageModeChange}
+                ariaLabel={t("trace.modeSwitchAria")}
+                size="xs"
+                testId="titlebar-thread-mode-switch"
+                className="shrink-0"
+                options={[
+                  {
+                    value: "chat",
+                    label: t("trace.modeChat"),
+                    testId: "titlebar-mode-chat",
+                  },
+                  {
+                    value: "trace",
+                    label: t("trace.modeTrace"),
+                    testId: "titlebar-mode-trace",
+                  },
+                ]}
+              />
             )}
-            <h1 className="truncate text-base font-semibold text-foreground">
-              {threadChrome.title}
-            </h1>
-            {threadChrome.isArchived && (
-              <StatusBadge tone="neutral" className="h-5 shrink-0 font-normal">
-                {t("archive.archivedBadge")}
-              </StatusBadge>
-            )}
-            {threadChrome.isRecovering && (
-              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-info-surface-foreground">
-                <AppSpinner className="size-3" />
-                <span>{t("thread.recoveringStream")}</span>
-              </span>
-            )}
-          </div>
+          </>
         )}
       </div>
 
@@ -312,35 +323,36 @@ export function TitleBar({
               </div>
             )}
 
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-md"
-                    aria-label={t("thread.searchToggle")}
-                    aria-expanded={threadChrome.searchOpen}
-                    onClick={threadChrome.onToggleSearch}
-                    className={cn(
-                      "text-foreground hover:bg-hover hover:text-foreground",
-                      threadChrome.searchOpen && "bg-selected text-foreground",
-                    )}
+            {threadChrome.stageMode !== "trace" && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-md"
+                      aria-label={t("thread.searchToggle")}
+                      aria-expanded={threadChrome.searchOpen}
+                      onClick={threadChrome.onToggleSearch}
+                      className={cn(
+                        "text-foreground hover:bg-hover hover:text-foreground",
+                        threadChrome.searchOpen &&
+                          "bg-selected text-foreground",
+                      )}
+                    />
+                  }
+                >
+                  <Search />
+                </TooltipTrigger>
+                <AppTooltipContent side="bottom">
+                  <ShortcutTooltipContent
+                    label={t("thread.searchToggle")}
+                    shortcut={findShortcutLabel}
+                    isMac={isMac}
                   />
-                }
-              >
-                <Search />
-              </TooltipTrigger>
-              <AppTooltipContent side="bottom">
-                <ShortcutTooltipContent
-                  label={t("thread.searchToggle")}
-                  shortcut={findShortcutLabel}
-                  isMac={isMac}
-                />
-              </AppTooltipContent>
-            </Tooltip>
-
-            {threadChrome.extraActions}
+                </AppTooltipContent>
+              </Tooltip>
+            )}
           </div>
         )}
 

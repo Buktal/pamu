@@ -65,6 +65,11 @@ impl ManagedWorktreeService {
                 start_ref,
                 branch_name,
             }) => {
+                if input.side_chat_parent_thread_id.is_some() {
+                    return Err(RuntimeError::Core(
+                        crate::error::RuntimeCoreError::CommandConflict,
+                    ));
+                }
                 self.inner.runtime.ensure_not_shutting_down().await?;
                 let workspace = self
                     .inner
@@ -430,7 +435,10 @@ impl ManagedWorktreeService {
             .await?;
         let workspace_associated: Vec<Thread> = associated
             .into_iter()
-            .filter(|candidate| candidate.workspace_id == Some(workspace_id))
+            .filter(|candidate| {
+                candidate.workspace_id == Some(workspace_id)
+                    && candidate.side_chat_parent_thread_id != Some(thread_id)
+            })
             .collect();
         if workspace_associated.len() != 1 || workspace_associated[0].id != thread_id {
             return Ok(preview);

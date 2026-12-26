@@ -3,3 +3,4 @@
  */
 
 export { ThreadExportMenu } from "./ThreadExportMenu";
+export { useThreadExport } from "./useThreadExport";

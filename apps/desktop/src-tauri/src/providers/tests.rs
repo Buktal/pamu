@@ -645,6 +645,7 @@ mod instances_tests {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -662,6 +663,7 @@ mod instances_tests {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap_err();

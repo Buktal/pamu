@@ -77,9 +77,10 @@ pub use session_ops::{
 };
 pub use tools::{classify_tool_kind, classify_tool_kind_with_hint};
 pub use turn::{
-    ExecutionPlan, FailureCategory, FailureDetail, PermissionMode, PlanStep, PlanStepStatus,
-    ProviderFailure, ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta,
-    TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
+    ExecutionPlan, FailureCategory, FailureDetail, INLINE_CODE_COMMENT_INSTRUCTIONS,
+    PermissionMode, PlanStep, PlanStepStatus, ProviderFailure, ToolCallStatus, ToolKind,
+    TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
+    WorkspaceReference, WorkspaceReferenceKind,
 };
 pub use usage::{
     CostConfidence, DEFAULT_PRICING_CATALOG_URL, PRICING_CATALOG_MAX_BYTES,

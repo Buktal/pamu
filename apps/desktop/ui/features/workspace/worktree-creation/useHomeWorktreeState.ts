@@ -42,6 +42,7 @@ export interface UseHomeWorktreeStateParams {
   activeWorkspaceId: string | null;
   onClearSubmittedHomeDraft: () => void;
   onClearSubmittedHomeAttachments: () => void;
+  onClearSubmittedHomeQuotes?: () => void;
   onRestoreHomeDraft: (
     promptText: string,
     richDraft: ComposerRichDraftPayload | null,
@@ -171,6 +172,7 @@ interface WorktreeCreationSharedParams {
   setCreationActionBusy: React.Dispatch<React.SetStateAction<boolean>>;
   onClearSubmittedHomeDraft: () => void;
   onClearSubmittedHomeAttachments: () => void;
+  onClearSubmittedHomeQuotes?: () => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
 }
 
@@ -185,6 +187,7 @@ async function executeCreationAttempt(
     | "setCreationActionBusy"
     | "onClearSubmittedHomeDraft"
     | "onClearSubmittedHomeAttachments"
+    | "onClearSubmittedHomeQuotes"
     | "onHandoffFailedSubmission"
   >,
   operationId: string,
@@ -227,6 +230,9 @@ async function executeCreationAttempt(
       if (hasAttachments) {
         params.onClearSubmittedHomeAttachments();
       }
+      if (request.hasDraft) {
+        params.onClearSubmittedHomeQuotes?.();
+      }
     },
     onHandoffFailedSubmission: params.onHandoffFailedSubmission,
   });
@@ -256,6 +262,7 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
     setCreationActionBusy,
     onClearSubmittedHomeDraft,
     onClearSubmittedHomeAttachments,
+    onClearSubmittedHomeQuotes,
     onHandoffFailedSubmission,
   } = params;
 
@@ -270,6 +277,7 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
           setCreationActionBusy,
           onClearSubmittedHomeDraft,
           onClearSubmittedHomeAttachments,
+          onClearSubmittedHomeQuotes,
           onHandoffFailedSubmission,
         },
         operationId,
@@ -279,6 +287,7 @@ function useWorktreeCreationRunner(params: WorktreeCreationSharedParams) {
       mountedRef,
       onClearSubmittedHomeAttachments,
       onClearSubmittedHomeDraft,
+      onClearSubmittedHomeQuotes,
       onHandoffFailedSubmission,
       pendingPayloadRef,
       setCreationActionBusy,
@@ -348,6 +357,7 @@ function useWorktreeCreationRecovery(
     setCreationActionBusy,
     onClearSubmittedHomeDraft,
     onClearSubmittedHomeAttachments,
+    onClearSubmittedHomeQuotes,
     onRestoreHomeDraft,
     onHandoffFailedSubmission,
   } = params;
@@ -369,6 +379,9 @@ function useWorktreeCreationRecovery(
       onFirstTurnSucceeded: (_thread, hasAttachments) => {
         if (hasAttachments) {
           onClearSubmittedHomeAttachments();
+        }
+        if (pendingCreation.hasDraft) {
+          onClearSubmittedHomeQuotes?.();
         }
       },
       onHandoffFailedSubmission,
@@ -397,6 +410,7 @@ function useWorktreeCreationRecovery(
     mountedRef,
     onClearSubmittedHomeAttachments,
     onClearSubmittedHomeDraft,
+    onClearSubmittedHomeQuotes,
     onHandoffFailedSubmission,
     pendingCreation,
     pendingPayloadRef,

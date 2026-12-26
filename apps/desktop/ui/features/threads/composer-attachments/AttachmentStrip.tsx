@@ -13,9 +13,15 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import {
+  AttachmentDocumentPreviewDialog,
+  detectDocumentPreviewKind,
+} from "@/components/document-preview";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { ImageLightboxDialog } from "@/components/image-preview";
 import {
   AppTooltipContent,
   Tooltip,
@@ -24,12 +30,14 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import type { TranslationKey } from "@/i18n";
+import { useNavigationStore } from "@/state";
 import {
   type ComposerAttachmentItem,
   formatAttachmentBytes,
   isImageAttachmentMime,
   type ProviderAttachmentWarning,
 } from "./attachmentModel";
+import { HOME_ATTACHMENT_SCOPE } from "./composerAttachmentStore";
 
 interface AttachmentStripProps {
   items: readonly ComposerAttachmentItem[];
@@ -52,138 +60,221 @@ function AttachmentCard({
   onRetry: (id: string) => void;
 }) {
   const { t } = useTranslation();
+  const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [docPreviewOpen, setDocPreviewOpen] = useState(false);
   const isImage = isImageAttachmentMime(item.mimeType);
   const isPending = item.status === "queued" || item.status === "staging";
   const isFailed = item.status === "failed";
+  const docKind = !isImage
+    ? detectDocumentPreviewKind(item.fileName, item.mimeType)
+    : null;
+  const canOpenDocPreview = Boolean(
+    docKind && !isFailed && !isPending && item.stagedId,
+  );
+  const canOpenLightbox =
+    isImage && !isFailed && !isPending && Boolean(item.thumbnailDataUrl);
 
   if (isImage && !isFailed) {
     return (
+      <>
+        <div
+          data-testid={`attachment-item-${item.id}`}
+          data-attachment-kind="image"
+          data-attachment-status={item.status}
+          title={`${item.fileName}${item.sizeBytes > 0 ? ` (${formatAttachmentBytes(item.sizeBytes)})` : ""}`}
+          className="group relative size-12 shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-surface"
+        >
+          {item.thumbnailDataUrl ? (
+            <Pressable
+              type="button"
+              data-testid={`attachment-preview-${item.id}`}
+              aria-label={t("imageAnnotation.openPreview")}
+              disabled={!canOpenLightbox}
+              onClick={() => {
+                if (canOpenLightbox) setLightboxOpen(true);
+              }}
+              className="size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+            >
+              <img
+                src={item.thumbnailDataUrl}
+                alt={item.fileName}
+                className="size-full object-cover"
+              />
+            </Pressable>
+          ) : (
+            <div className="flex size-full items-center justify-center text-muted-foreground">
+              <ImageIcon className="size-4" />
+            </div>
+          )}
+
+          {isPending && (
+            <div
+              data-testid={`attachment-progress-${item.id}`}
+              className="absolute inset-0 flex items-center justify-center bg-drop-overlay"
+            >
+              <AppSpinner className="size-4 text-foreground" />
+            </div>
+          )}
+
+          <Pressable
+            type="button"
+            data-testid={`attachment-remove-${item.id}`}
+            aria-label={t("attachments.removeAction", { name: item.fileName })}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRemove(item.id);
+            }}
+            className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 transition-opacity after:absolute after:-inset-1.5 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+          >
+            <X className="size-2.5" />
+          </Pressable>
+        </div>
+        {canOpenLightbox && (
+          <ImageLightboxDialog
+            open={lightboxOpen}
+            onOpenChange={setLightboxOpen}
+            src={item.thumbnailDataUrl}
+            title={item.fileName}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <>
       <div
         data-testid={`attachment-item-${item.id}`}
-        data-attachment-kind="image"
+        data-attachment-kind={isImage ? "image" : "file"}
         data-attachment-status={item.status}
-        title={`${item.fileName}${item.sizeBytes > 0 ? ` (${formatAttachmentBytes(item.sizeBytes)})` : ""}`}
-        className="group relative size-12 shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-surface"
+        title={item.error ? `${item.fileName}: ${item.error}` : item.fileName}
+        className={cn(
+          "group relative flex h-12 max-w-56 shrink-0 items-center gap-2 rounded-lg border px-2.5 pr-7 transition-colors",
+          isFailed
+            ? "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground"
+            : "border-border-subtle bg-surface text-foreground",
+          canOpenDocPreview ? "hover:border-border-hover" : undefined,
+        )}
       >
-        {item.thumbnailDataUrl ? (
-          <img
-            src={item.thumbnailDataUrl}
-            alt={item.fileName}
-            className="size-full object-cover"
-          />
+        {canOpenDocPreview ? (
+          <Pressable
+            type="button"
+            data-testid={`attachment-preview-${item.id}`}
+            aria-label={item.fileName}
+            onClick={() => setDocPreviewOpen(true)}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground">
+              <WorkspaceFileIcon
+                name={item.fileName}
+                kind="file"
+                className="size-4 shrink-0"
+              />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-medium">
+                {item.fileName}
+              </span>
+              <span className="truncate text-xs tabular-nums text-muted-foreground">
+                {formatAttachmentBytes(item.sizeBytes)}
+              </span>
+            </div>
+          </Pressable>
         ) : (
-          <div className="flex size-full items-center justify-center text-muted-foreground">
-            <ImageIcon className="size-4" />
-          </div>
+          <>
+            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground">
+              {isPending ? (
+                <AppSpinner className="size-3.5 text-foreground" />
+              ) : isFailed ? (
+                <AlertCircle className="size-3.5 text-destructive-surface-foreground" />
+              ) : (
+                <WorkspaceFileIcon
+                  name={item.fileName}
+                  kind="file"
+                  className="size-4 shrink-0"
+                />
+              )}
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-medium">
+                {item.fileName}
+              </span>
+              <span
+                className={cn(
+                  "truncate text-xs tabular-nums",
+                  isFailed
+                    ? "text-destructive-surface-foreground"
+                    : "text-muted-foreground",
+                )}
+              >
+                {isFailed
+                  ? (item.error ?? t("attachments.stageFailedShort"))
+                  : isPending
+                    ? t("attachments.stagingStatus")
+                    : formatAttachmentBytes(item.sizeBytes)}
+              </span>
+            </div>
+          </>
         )}
 
-        {isPending && (
-          <div
-            data-testid={`attachment-progress-${item.id}`}
-            className="absolute inset-0 flex items-center justify-center bg-drop-overlay"
-          >
-            <AppSpinner className="size-4 text-foreground" />
-          </div>
+        {isFailed && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Pressable
+                  type="button"
+                  data-testid={`attachment-retry-${item.id}`}
+                  aria-label={t("attachments.retryAction", {
+                    name: item.fileName,
+                  })}
+                  onClick={() => onRetry(item.id)}
+                  className="relative flex size-6 shrink-0 items-center justify-center rounded-md text-destructive-surface-foreground hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              }
+            >
+              <RotateCcw className="size-3.5" />
+            </TooltipTrigger>
+            <AppTooltipContent side="top">
+              <span className="text-sm">
+                {t("attachments.retryAction", { name: item.fileName })}
+              </span>
+            </AppTooltipContent>
+          </Tooltip>
         )}
 
         <Pressable
           type="button"
           data-testid={`attachment-remove-${item.id}`}
           aria-label={t("attachments.removeAction", { name: item.fileName })}
-          onClick={() => onRemove(item.id)}
-          className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 transition-opacity after:absolute after:-inset-1.5 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove(item.id);
+          }}
+          className={cn(
+            "absolute top-1 right-1 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground transition-opacity after:absolute after:-inset-1.5 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            isFailed || isPending
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100",
+          )}
         >
           <X className="size-2.5" />
         </Pressable>
       </div>
-    );
-  }
-
-  return (
-    <div
-      data-testid={`attachment-item-${item.id}`}
-      data-attachment-kind={isImage ? "image" : "file"}
-      data-attachment-status={item.status}
-      title={item.error ? `${item.fileName}: ${item.error}` : item.fileName}
-      className={cn(
-        "group relative flex h-12 max-w-56 shrink-0 items-center gap-2 rounded-lg border px-2.5 pr-7 transition-colors",
-        isFailed
-          ? "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground"
-          : "border-border-subtle bg-surface text-foreground",
+      {canOpenDocPreview && docKind && (
+        <AttachmentDocumentPreviewDialog
+          open={docPreviewOpen}
+          onOpenChange={setDocPreviewOpen}
+          threadId={null}
+          attachmentId={item.stagedId}
+          fileName={item.fileName}
+          documentKind={docKind}
+          sizeBytes={item.sizeBytes}
+          targetScopeId={activeThreadId ?? HOME_ATTACHMENT_SCOPE}
+        />
       )}
-    >
-      <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground">
-        {isPending ? (
-          <AppSpinner className="size-3.5 text-foreground" />
-        ) : isFailed ? (
-          <AlertCircle className="size-3.5 text-destructive-surface-foreground" />
-        ) : (
-          <WorkspaceFileIcon
-            name={item.fileName}
-            kind="file"
-            className="size-4 shrink-0"
-          />
-        )}
-      </div>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium">{item.fileName}</span>
-        <span
-          className={cn(
-            "truncate text-xs tabular-nums",
-            isFailed
-              ? "text-destructive-surface-foreground"
-              : "text-muted-foreground",
-          )}
-        >
-          {isFailed
-            ? (item.error ?? t("attachments.stageFailedShort"))
-            : isPending
-              ? t("attachments.stagingStatus")
-              : formatAttachmentBytes(item.sizeBytes)}
-        </span>
-      </div>
-
-      {isFailed && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Pressable
-                type="button"
-                data-testid={`attachment-retry-${item.id}`}
-                aria-label={t("attachments.retryAction", {
-                  name: item.fileName,
-                })}
-                onClick={() => onRetry(item.id)}
-                className="relative flex size-6 shrink-0 items-center justify-center rounded-md text-destructive-surface-foreground hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            }
-          >
-            <RotateCcw className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent side="top">
-            <span className="text-sm">
-              {t("attachments.retryAction", { name: item.fileName })}
-            </span>
-          </AppTooltipContent>
-        </Tooltip>
-      )}
-
-      <Pressable
-        type="button"
-        data-testid={`attachment-remove-${item.id}`}
-        aria-label={t("attachments.removeAction", { name: item.fileName })}
-        onClick={() => onRemove(item.id)}
-        className={cn(
-          "absolute top-1 right-1 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground transition-opacity after:absolute after:-inset-1.5 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          isFailed || isPending
-            ? "opacity-100"
-            : "opacity-0 group-hover:opacity-100",
-        )}
-      >
-        <X className="size-2.5" />
-      </Pressable>
-    </div>
+    </>
   );
 }
 

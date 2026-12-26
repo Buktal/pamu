@@ -97,6 +97,7 @@ impl Store {
              LEFT JOIN workspaces w ON w.id = t.workspace_id
              LEFT JOIN turns tu ON tu.thread_id = d.thread_id AND tu.id = d.turn_id
              WHERE thread_search_fts MATCH ?1
+               AND t.side_chat_parent_thread_id IS NULL
                AND (?4 = 1 OR t.archived_at IS NULL)
                AND (?2 IS NULL OR t.workspace_id = ?2)
              ORDER BY f.rowid DESC

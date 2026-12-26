@@ -70,6 +70,21 @@ pub fn shell_startup_recovery(
     Ok(collect_startup_recovery(&host))
 }
 
+/// Acknowledges and clears the in-memory unclean exit recovery notice for the current run.
+#[tauri::command]
+pub fn shell_dismiss_unclean_exit(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+) -> HostResult<()> {
+    if let Some(marker) = host
+        .services()
+        .and_then(|services| services.run_marker.as_ref())
+    {
+        marker.acknowledge_unclean_exit();
+    }
+    Ok(())
+}
+
 /// Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs.
 #[tauri::command]
 pub async fn shell_get_pending_exit_summary(

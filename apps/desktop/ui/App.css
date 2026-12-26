@@ -118,6 +118,12 @@
   --ref-command: rgb(86 98 112 / 10%);
   --ref-command-hover: rgb(86 98 112 / 16%);
   --ref-command-foreground: #566270;
+  /* Image lightbox vector annotation swatches */
+  --annotation-swatch-red: #ef4444;
+  --annotation-swatch-amber: #f59e0b;
+  --annotation-swatch-green: #22c55e;
+  --annotation-swatch-blue: #3b82f6;
+  --annotation-swatch-white: #ffffff;
   --ref-subagent: rgb(111 122 47 / 10%);
   --ref-subagent-hover: rgb(111 122 47 / 16%);
   --ref-subagent-foreground: #55601c;

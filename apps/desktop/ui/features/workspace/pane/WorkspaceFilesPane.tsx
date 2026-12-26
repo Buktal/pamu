@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { openWorkspaceHtmlInBrowser } from "@/components/markdown/links/workspaceLinkOpener";
 import {
   AppTooltipContent,
   Tooltip,
@@ -31,10 +32,6 @@ import {
   type WorkspaceFilePreviewStoreState,
 } from "@/features/workspace/file-preview/filePreviewStore";
 import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
-import {
-  fileTreeRevealStore,
-  useFileTreeRevealStore,
-} from "@/features/workspace/file-tree/fileTreeRevealStore";
 import { useWorkspaceFileTree } from "@/features/workspace/file-tree/useWorkspaceFileTree";
 import { WorkspaceFileSearchBar } from "@/features/workspace/file-tree/WorkspaceFileSearchBar";
 import { WorkspaceFileTree } from "@/features/workspace/file-tree/WorkspaceFileTree";
@@ -231,9 +228,9 @@ export function WorkspaceFilesPane({
   );
   const hasOpenTabs = previewSlice.tabs.length > 0;
 
-  // Opens or focuses a clicked file (optionally targeting a source line) inside the persistent multi-file tab store.
+  // Opens or focuses a clicked file (optionally targeting a source line range) inside the persistent multi-file tab store.
   const handleSelectFile = useCallback(
-    (relativePath: string, lineNumber?: number) => {
+    (relativePath: string, lineNumber?: number, endLineNumber?: number) => {
       if (!executionRoot) return;
       void openFileTab({
         workspaceId: executionRoot.workspaceId,
@@ -245,6 +242,7 @@ export function WorkspaceFilesPane({
         executionPath: executionRoot.executionPath,
         relativePath,
         targetLine: lineNumber,
+        targetEndLine: endLineNumber,
       });
     },
     [executionRoot, openFileTab],
@@ -256,37 +254,47 @@ export function WorkspaceFilesPane({
     onSelectFile: handleSelectFile,
   });
 
-  const pendingFileReveal = useFileTreeRevealStore(
-    (state) => state.pendingReveal,
-  );
-
   const pendingFileOpen = useWorkbenchSyncStore(
     (state) => state.pendingFileOpen,
   );
+  const pendingFolderReveal = useWorkbenchSyncStore(
+    (state) => state.pendingFolderReveal,
+  );
 
-  // Consumes cross-domain file open requests (such as clicked terminal path links) for this execution root.
+  // Consumes cross-domain file open requests (such as clicked message/terminal path links) for this execution root.
   useEffect(() => {
     if (!executionRoot || !pendingFileOpen) return;
     if (pendingFileOpen.rootKey !== executionRoot.rootKey) return;
     useWorkbenchSyncStore
       .getState()
       .consumePendingFileOpen(pendingFileOpen.seq);
-    handleSelectFile(pendingFileOpen.relativePath, pendingFileOpen.line);
+    handleSelectFile(
+      pendingFileOpen.relativePath,
+      pendingFileOpen.line,
+      pendingFileOpen.endLine,
+    );
   }, [executionRoot, handleSelectFile, pendingFileOpen]);
 
-  // Consumes cross-pane "Reveal in File Tree" requests triggered from the Changes tab for this execution root.
+  // Consumes cross-domain file/folder reveal requests triggered from Changes, palette, links, and `@` chips.
   useEffect(() => {
-    if (!executionRoot || !pendingFileReveal) return;
-    if (pendingFileReveal.rootKey !== executionRoot.rootKey) return;
-    fileTreeRevealStore.getState().clearPendingReveal(pendingFileReveal.nonce);
+    if (!executionRoot || !pendingFolderReveal) return;
+    if (pendingFolderReveal.rootKey !== executionRoot.rootKey) return;
+    useWorkbenchSyncStore
+      .getState()
+      .consumePendingFolderReveal(pendingFolderReveal.seq);
+    if (previewStore.getState().fileTreeCollapsed) {
+      previewStore.getState().setFileTreeCollapsed(false);
+    }
+    if (!pendingFolderReveal.relativePath) return;
     const leafName =
-      pendingFileReveal.path.split("/").pop() ?? pendingFileReveal.path;
+      pendingFolderReveal.relativePath.split("/").pop() ??
+      pendingFolderReveal.relativePath;
     void tree.revealMatch({
-      relativePath: pendingFileReveal.path,
+      relativePath: pendingFolderReveal.relativePath,
       label: leafName,
-      kind: "file",
+      kind: pendingFolderReveal.kind ?? "directory",
     });
-  }, [executionRoot, pendingFileReveal, tree.revealMatch]);
+  }, [executionRoot, pendingFolderReveal, previewStore, tree.revealMatch]);
 
   // Copies a POSIX relative path from the tree context menu.
   const handleCopyRelativePath = useCallback(
@@ -389,6 +397,14 @@ export function WorkspaceFilesPane({
           onCopyAbsolutePath={handleCopyAbsolutePath}
           onRevealInFileManager={handleRevealInFileManager}
           onOpenExternal={handleOpenExternal}
+          onPreviewHtml={(entry) =>
+            openWorkspaceHtmlInBrowser({
+              workspaceId: executionRoot.workspaceId,
+              relativePath: entry.relativePath,
+              worktreePath: executionRoot.worktreePath,
+              title: entry.name,
+            })
+          }
           onInsertMention={handleInsertMention}
           onRetryRoot={() => void tree.refreshAll()}
         />

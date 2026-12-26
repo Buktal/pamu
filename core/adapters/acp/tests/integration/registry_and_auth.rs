@@ -194,6 +194,7 @@ async fn registry_acp_survives_unknown_session_update_and_completes_full_runtime
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread");
@@ -354,6 +355,7 @@ async fn registry_acp_delivers_token_usage_over_stdio_and_preserves_custom_model
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread");

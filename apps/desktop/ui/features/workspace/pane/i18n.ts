@@ -21,7 +21,6 @@ export const workspacePaneLocale = defineLocaleBundle({
       changesEmptyTitle: "本地变更",
       changesEmptyDescription:
         "已就绪查看「{{name}}」的工作区变更与本地 Git 状态。",
-      plainFolderHint: "普通目录",
     },
     files: {
       searchLabel: "按路径搜索工作区文件",
@@ -75,6 +74,8 @@ export const workspacePaneLocale = defineLocaleBundle({
       previewErrorTitle: "无法读取文件预览",
       tooLargeImageDescription:
         "图片体积为 {{size}}，已超过 {{limit}} 只读预览上限，请使用外部应用打开查看。",
+      tooLargeDocumentDescription:
+        "文档体积为 {{size}}，已超过 {{limit}} 只读预览上限，请使用外部应用打开查看。",
       binaryFileDescription:
         "检测到二进制文件（{{type}}，{{size}}），不支持内置文本预览。",
       binaryUnknownType: "未知类型",
@@ -85,6 +86,9 @@ export const workspacePaneLocale = defineLocaleBundle({
       expandFileTree: "展开文件树",
       openTabsAriaLabel: "已打开的工作区文件标签",
       closeFileTab: "关闭文件标签 {{name}}",
+      reviewCommentLineSingle: "评论第 {{line}} 行",
+      reviewCommentLineRange: "评论第 {{start}} 行到第 {{end}} 行",
+      reviewCommentFileLabel: "文件评论",
     },
   },
   "en-US": {
@@ -103,7 +107,6 @@ export const workspacePaneLocale = defineLocaleBundle({
       changesEmptyTitle: "Local changes",
       changesEmptyDescription:
         "Ready to inspect working-tree diffs and local Git status for {{name}}.",
-      plainFolderHint: "Plain folder",
     },
     files: {
       searchLabel: "Search workspace files by path",
@@ -159,6 +162,8 @@ export const workspacePaneLocale = defineLocaleBundle({
       previewErrorTitle: "Unable to load file preview",
       tooLargeImageDescription:
         "Image is {{size}}, exceeding the {{limit}} preview cap. Open it in an external app to view.",
+      tooLargeDocumentDescription:
+        "Document is {{size}}, exceeding the {{limit}} preview cap. Open it in an external app to view.",
       binaryFileDescription:
         "Binary file detected ({{type}}, {{size}}). Built-in text preview is unavailable.",
       binaryUnknownType: "Unknown type",
@@ -170,6 +175,9 @@ export const workspacePaneLocale = defineLocaleBundle({
       expandFileTree: "Expand file tree",
       openTabsAriaLabel: "Open workspace file tabs",
       closeFileTab: "Close file tab {{name}}",
+      reviewCommentLineSingle: "Comment on line {{line}}",
+      reviewCommentLineRange: "Comment on lines {{start}}–{{end}}",
+      reviewCommentFileLabel: "File comment",
     },
   },
 });

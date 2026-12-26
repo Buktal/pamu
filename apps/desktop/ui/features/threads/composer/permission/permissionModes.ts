@@ -4,6 +4,7 @@
  */
 import type { DesktopSettings, PermissionMode } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
+import { clampGlobalSeedPermissionMode } from "@/state";
 
 export interface PermissionModeSpec {
   id: PermissionMode;
@@ -78,10 +79,12 @@ export function getNextPermissionMode(current: PermissionMode): PermissionMode {
   return ORDERED_PERMISSION_SPECS[nextIndex]?.id ?? "ask";
 }
 
-// Resolves a provider's persisted permission mode seed for new threads, defaulting to ask.
+// Resolves a provider's persisted permission mode seed for new threads, clamping full_access to ask.
 export function resolveProviderSeedPermissionMode(
   settings: DesktopSettings,
   providerId: string,
 ): PermissionMode {
-  return settings.providerInstances[providerId]?.lastPermissionMode ?? "ask";
+  return clampGlobalSeedPermissionMode(
+    settings.providerInstances[providerId]?.lastPermissionMode,
+  );
 }

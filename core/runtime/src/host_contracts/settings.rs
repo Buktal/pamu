@@ -43,6 +43,9 @@ pub const MAX_CODE_FONT_SIZE: u16 = 20;
 /// Maximum number of globally disabled user-level skill names persisted in `settings.json`.
 pub const MAX_DISABLED_USER_SKILLS: usize = 256;
 
+/// Maximum number of `<workspaceId>:<instanceId>` reasoning effort memories persisted in `settings.json`.
+pub const MAX_WORKSPACE_REASONING_EFFORT_ENTRIES: usize = 256;
+
 /// Maximum character length for a persisted external editor identifier or custom command path.
 pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
 
@@ -183,6 +186,7 @@ pub struct DesktopSettings {
     pub preferred_external_editor: Option<String>,
     pub outbound_proxy: OutboundProxySettings,
     pub disabled_user_skills: Vec<String>,
+    pub workspace_reasoning_efforts: BTreeMap<String, String>,
 }
 
 impl Default for DesktopSettings {
@@ -211,6 +215,7 @@ impl Default for DesktopSettings {
             preferred_external_editor: None,
             outbound_proxy: OutboundProxySettings::default(),
             disabled_user_skills: Vec::new(),
+            workspace_reasoning_efforts: BTreeMap::new(),
         }
     }
 }
@@ -241,6 +246,15 @@ pub struct ProviderDefaultsPatch {
     #[serde(default, with = "double_option")]
     #[specta(optional, type = Option<String>)]
     pub last_reasoning_effort: Option<Option<String>>,
+}
+
+/// Per-workspace, per-instance sticky reasoning effort update patch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceReasoningEffortPatch {
+    pub scope_key: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
 }
 
 /// Partial update sent by the UI when the user changes desktop shell preferences or turn defaults.
@@ -287,4 +301,6 @@ pub struct DesktopSettingsPatch {
     pub outbound_proxy: Option<OutboundProxySettings>,
     #[serde(default)]
     pub disabled_user_skills: Option<Vec<String>>,
+    #[serde(default)]
+    pub workspace_reasoning_effort: Option<WorkspaceReasoningEffortPatch>,
 }

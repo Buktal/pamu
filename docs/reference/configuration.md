@@ -28,6 +28,7 @@
 | `preferredExternalEditor`       | `string \| null`                                                   | `null`（`≤ 512` 字符）       | 首选外部 IDE / 编辑器命令或绝对路径                                   |
 | `outboundProxy`                 | `{ mode: "system" \| "direct" \| "custom", customUrl?, noProxy? }` | `mode: "system"`             | 全局出站代理（`customUrl` 禁内嵌 `user:pass@`）                       |
 | `disabledUserSkills`            | `string[]`                                                         | `[]`（上限 `256`）           | 用户全局禁用的技能标识列表                                            |
+| `workspaceReasoningEfforts`     | `Record<string, string>`                                           | `{}`（上限 `256`）           | 按 `<workspaceId>:<instanceId>` 记忆的思考强度                        |
 
 ## 仓库与工作区配置文件
 

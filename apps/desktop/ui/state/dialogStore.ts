@@ -13,17 +13,19 @@ export interface DialogStoreState {
   aboutOpen: boolean;
   diagnosticBundleOpen: boolean;
   activeModalScopes: ReadonlySet<string>;
+  activeFloatingOverlays: ReadonlySet<string>;
   setCommandPaletteOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
   setDiagnosticBundleOpen: (open: boolean) => void;
   enterModalScope: (scopeId: string) => void;
   leaveModalScope: (scopeId: string) => void;
   setModalScope: (scopeId: string, open: boolean) => void;
+  enterFloatingOverlay: (scopeId: string) => void;
+  leaveFloatingOverlay: (scopeId: string) => void;
 }
 
-// Single authoritative check returning whether any blocking modal dialog is currently open across the app.
-export function isBlockingModalOpen(): boolean {
-  const state = useDialogStore.getState();
+// Reusable Zustand selector checking whether any blocking modal dialog is currently open.
+export function selectIsBlockingModalOpen(state: DialogStoreState): boolean {
   return (
     state.commandPaletteOpen ||
     state.aboutOpen ||
@@ -32,12 +34,27 @@ export function isBlockingModalOpen(): boolean {
   );
 }
 
+// Reusable selector checking whether any blocking modal or floating menu/popover occludes native child WebViews.
+export function selectIsNativeWebviewOccluded(
+  state: DialogStoreState,
+): boolean {
+  return (
+    selectIsBlockingModalOpen(state) || state.activeFloatingOverlays.size > 0
+  );
+}
+
+// Single authoritative check returning whether any blocking modal dialog is currently open across the app.
+export function isBlockingModalOpen(): boolean {
+  return selectIsBlockingModalOpen(useDialogStore.getState());
+}
+
 // Zustand store tracking shell modal visibility and active modal scopes across all features.
 export const useDialogStore = create<DialogStoreState>((set) => ({
   commandPaletteOpen: false,
   aboutOpen: false,
   diagnosticBundleOpen: false,
   activeModalScopes: new Set<string>(),
+  activeFloatingOverlays: new Set<string>(),
 
   // Opens or closes the global Mod+K command palette and thread/file search dialog.
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -80,6 +97,24 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
       }
       return { activeModalScopes: next };
     }),
+
+  // Marks one floating popover, select, or menu overlay open to hide native child WebViews beneath it.
+  enterFloatingOverlay: (scopeId) =>
+    set((state) => {
+      if (state.activeFloatingOverlays.has(scopeId)) return state;
+      const next = new Set(state.activeFloatingOverlays);
+      next.add(scopeId);
+      return { activeFloatingOverlays: next };
+    }),
+
+  // Releases a floating overlay token when it closes or unmounts.
+  leaveFloatingOverlay: (scopeId) =>
+    set((state) => {
+      if (!state.activeFloatingOverlays.has(scopeId)) return state;
+      const next = new Set(state.activeFloatingOverlays);
+      next.delete(scopeId);
+      return { activeFloatingOverlays: next };
+    }),
 }));
 
 // Registers a modal scope token on `useDialogStore` and returns its idempotent cleanup disposer.
@@ -96,5 +131,18 @@ export function useModalScope(scopeId: string, open: boolean): void {
   useEffect(() => {
     if (!open) return;
     return activateModalScope(`${scopeId}:${instanceId}`);
+  }, [instanceId, open, scopeId]);
+}
+
+// React hook registering an open floating overlay (popover/menu/select) without blocking global shortcuts.
+export function useFloatingOverlayScope(scopeId: string, open: boolean): void {
+  const instanceId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const token = `${scopeId}:${instanceId}`;
+    useDialogStore.getState().enterFloatingOverlay(token);
+    return () => {
+      useDialogStore.getState().leaveFloatingOverlay(token);
+    };
   }, [instanceId, open, scopeId]);
 }

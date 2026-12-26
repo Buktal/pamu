@@ -99,7 +99,12 @@ export const extensionsLocale = defineLocaleBundle({
       composerSkillPopoverTitle: "工作区技能",
       composerSkillNoMatches: "未找到匹配「{{token}}」的技能",
       composerSkillEmpty: "当前工作区暂无可用技能",
-      composerSkillKeyboardHint: "↑↓ 选择 · Enter / Tab 插入 · Esc 关闭",
+      composerSkillSearchHint: "输入内容以搜索技能",
+      skillScopeInline: {
+        user_global: "用户",
+        workspace: "工作区",
+        provider_native: "内置",
+      },
       mcp: {
         title: "MCP 服务器",
         addServer: "添加 MCP 服务器",
@@ -392,7 +397,12 @@ export const extensionsLocale = defineLocaleBundle({
       composerSkillPopoverTitle: "Workspace Skills",
       composerSkillNoMatches: 'No skills matching "{{token}}"',
       composerSkillEmpty: "No skills available in this workspace",
-      composerSkillKeyboardHint: "↑↓ Navigate · Enter / Tab Insert · Esc Close",
+      composerSkillSearchHint: "Type to search skills",
+      skillScopeInline: {
+        user_global: "User",
+        workspace: "Workspace",
+        provider_native: "Built-in",
+      },
       mcp: {
         title: "MCP servers",
         addServer: "Add MCP server",

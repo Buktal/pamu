@@ -1,8 +1,8 @@
 //! Deterministic `@pamu/contracts` exporter and end-to-end Tauri `mock_app` IPC contract tests.
 //! Verifies byte-for-byte determinism and zero drift for `packages/contracts/bindings.ts` and
 //! `packages/contracts/constants.ts` (rewriting them only when `PAMU_UPDATE_CONTRACTS=1`), complete
-//! 157-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
-//! and all 13 typed events.
+//! 176-command registration, zero `MainWindow` leakage, real `tauri::test::mock_builder` dispatch,
+//! and all 15 typed events.
 
 #![expect(
     clippy::too_many_lines,
@@ -22,10 +22,11 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     git::GitChangedEvent,
     host_contracts::{
-        ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, EXIT_PROMPT_EVENT,
-        EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT, MENU_ACTION_EVENT, MenuAction,
-        NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent, PROVIDER_AUTH_CHANGED_EVENT,
-        ProviderAuthChangedEvent, RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT,
+        ANTIGRAVITY_AUTH_EVENT, AntigravityAuthEventPayload, BROWSER_PREVIEW_EVENT,
+        BrowserPreviewEventPayload, EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT, GIT_CHANGED_EVENT,
+        MENU_ACTION_EVENT, MenuAction, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
+        PROVIDER_AUTH_CHANGED_EVENT, ProviderAuthChangedEvent, RUNTIME_QUOTA_UPDATED_EVENT,
+        RUNTIME_THREAD_ACTIVITY_EVENT, SCHEDULED_TASKS_CHANGED_EVENT, ScheduledTasksChangedEvent,
         THREADS_AUTO_ARCHIVED_EVENT, ThreadActivityEvent, ThreadActivityStatus,
         ThreadsAutoArchivedEvent, UPDATER_STATE_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
         WORKTREE_CREATION_PROGRESS_EVENT,
@@ -56,11 +57,11 @@ use uuid::Uuid;
 
 use super::{
     events::{
-        AntigravityAuthPushEvent, ExitPromptEvent, ExitSettlingEvent, GitChangedPushEvent,
-        MenuActionEvent, NotificationClickedPushEvent, ProviderAuthChangedPushEvent,
-        RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent, ThreadsAutoArchivedPushEvent,
-        UpdaterStateEvent, WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent,
-        collect_ipc_events,
+        AntigravityAuthPushEvent, BrowserPreviewPushEvent, ExitPromptEvent, ExitSettlingEvent,
+        GitChangedPushEvent, MenuActionEvent, NotificationClickedPushEvent,
+        ProviderAuthChangedPushEvent, RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent,
+        ScheduledTasksChangedPushEvent, ThreadsAutoArchivedPushEvent, UpdaterStateEvent,
+        WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent, collect_ipc_events,
     },
     ipc_builder,
 };
@@ -586,7 +587,7 @@ fn export_contracts() {
     }
 
     // Verify every `#[tauri::command]` lives strictly under `src/commands/` (0 outside) and
-    // matches the exact 157 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
+    // matches the exact 176 exported `shell_*`/`agent_*` commands in `ipc_builder()`.
     let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut source_commands = BTreeSet::new();
     collect_tauri_command_names(&src_root.join("commands"), &mut source_commands);
@@ -598,8 +599,8 @@ fn export_contracts() {
     );
     assert_eq!(
         source_commands.len(),
-        157,
-        "expected exact 157 Tauri IPC commands under src/commands/"
+        176,
+        "expected exact 176 Tauri IPC commands under src/commands/"
     );
 
     let mut exported_commands = BTreeSet::new();
@@ -672,6 +673,7 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
         permission_mode: None,
         model_id: Some("claude-sonnet".into()),
         reasoning_effort: None,
+        side_chat_parent_thread_id: None,
     }))
     .expect("seed thread");
 
@@ -810,13 +812,50 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
         serde_json::json!({ "subscriptionId": subscription_id }),
     )
     .expect("unsubscribe active channel");
+
+    // 9. Attaching a child WebView to `main` makes `is_webview_window()` false, yet `MainWindow`
+    // must continue accepting `main` while rejecting the child WebView itself.
+    let child_webview = main_win
+        .as_ref()
+        .window()
+        .add_child(
+            tauri::webview::WebviewBuilder::new(
+                "browser-preview-test",
+                tauri::WebviewUrl::default(),
+            ),
+            tauri::LogicalPosition::new(0.0, 0.0),
+            tauri::LogicalSize::new(320.0, 240.0),
+        )
+        .expect("attach child browser webview");
+    assert!(
+        main_win.as_ref().window().webviews().len() >= 2,
+        "window should own both the primary webview and the attached child webview"
+    );
+    let after_child = invoke_value(&main_win, "mock_agent_threads", serde_json::json!({}))
+        .expect("main window must still satisfy MainWindow extractor after add_child");
+    assert_eq!(after_child.as_array().expect("threads array").len(), 1);
+    struct WebviewRef<'a>(&'a tauri::Webview<MockRuntime>);
+    impl AsRef<tauri::Webview<MockRuntime>> for WebviewRef<'_> {
+        fn as_ref(&self) -> &tauri::Webview<MockRuntime> {
+            self.0
+        }
+    }
+    let child_denied = get_ipc_response(
+        &WebviewRef(&child_webview),
+        ipc_request("mock_agent_threads", serde_json::json!({})),
+    )
+    .expect_err("child webview inside main window must be rejected");
+    let child_envelope =
+        serde_json::from_value::<CommandFailureEnvelope>(child_denied).expect("envelope");
+    assert_eq!(child_envelope.code, CommandFailureCode::MainWindowRequired);
 }
 
-/// Mounts all 13 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
+/// Mounts all 15 typed `tauri-specta` events on `tauri::test::mock_builder`, verifies exact name
 /// parity with `host_contracts::*_EVENT`, and confirms `Event::emit_to` -> `Event::listen` round-trip.
 #[test]
-fn mock_app_emits_and_receives_all_13_typed_events() {
+fn mock_app_emits_and_receives_all_15_typed_events() {
     assert_eq!(AntigravityAuthPushEvent::NAME, ANTIGRAVITY_AUTH_EVENT);
+    assert_eq!(BrowserPreviewPushEvent::NAME, BROWSER_PREVIEW_EVENT);
     assert_eq!(ExitPromptEvent::NAME, EXIT_PROMPT_EVENT);
     assert_eq!(ExitSettlingEvent::NAME, EXIT_SETTLING_EVENT);
     assert_eq!(GitChangedPushEvent::NAME, GIT_CHANGED_EVENT);
@@ -836,6 +875,10 @@ fn mock_app_emits_and_receives_all_13_typed_events() {
     assert_eq!(
         RuntimeThreadActivityPushEvent::NAME,
         RUNTIME_THREAD_ACTIVITY_EVENT
+    );
+    assert_eq!(
+        ScheduledTasksChangedPushEvent::NAME,
+        SCHEDULED_TASKS_CHANGED_EVENT
     );
     assert_eq!(
         ThreadsAutoArchivedPushEvent::NAME,
@@ -884,6 +927,16 @@ fn mock_app_emits_and_receives_all_13_typed_events() {
         |ev: &AntigravityAuthPushEvent| assert!(matches!(
             &ev.0,
             AntigravityAuthEventPayload::Started { instance_id } if instance_id == "ag-1"
+        ))
+    );
+    verify_event!(
+        BrowserPreviewPushEvent,
+        BrowserPreviewPushEvent(BrowserPreviewEventPayload::PickerCancelled {
+            tab_id: "browser:tab-1".into(),
+        }),
+        |ev: &BrowserPreviewPushEvent| assert!(matches!(
+            &ev.0,
+            BrowserPreviewEventPayload::PickerCancelled { tab_id } if tab_id == "browser:tab-1"
         ))
     );
     verify_event!(
@@ -954,6 +1007,11 @@ fn mock_app_emits_and_receives_all_13_typed_events() {
         )
     );
     verify_event!(
+        ScheduledTasksChangedPushEvent,
+        ScheduledTasksChangedPushEvent(ScheduledTasksChangedEvent { task_id: Some(id) }),
+        move |ev: &ScheduledTasksChangedPushEvent| assert_eq!(ev.0.task_id, Some(id))
+    );
+    verify_event!(
         ThreadsAutoArchivedPushEvent,
         ThreadsAutoArchivedPushEvent(ThreadsAutoArchivedEvent {
             thread_ids: vec![id],
@@ -1019,7 +1077,7 @@ fn mock_app_emits_and_receives_all_13_typed_events() {
     let fired = received.lock().expect("lock");
     assert_eq!(
         fired.len(),
-        13,
-        "all 13 typed events must fire and deserialize"
+        15,
+        "all 15 typed events must fire and deserialize"
     );
 }

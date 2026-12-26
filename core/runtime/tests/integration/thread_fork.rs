@@ -53,6 +53,7 @@ fn make_create_thread(
         permission_mode: None,
         model_id: None,
         reasoning_effort: None,
+        side_chat_parent_thread_id: None,
     }
 }
 
@@ -493,12 +494,17 @@ async fn fork_blocks_active_turns_and_enforces_honest_capabilities() {
     let mut gated_adapter = MockForkAdapter::new("whole-only", true, false);
     gated_adapter.turn_started_tx = Some(started_tx);
     let gated_adapter = Arc::new(gated_adapter);
+    let (turn_started_tx, mut turn_started_rx) = mpsc::unbounded_channel();
+    let mut turn_gated_adapter = MockForkAdapter::new("turn-fork-active", true, true);
+    turn_gated_adapter.turn_started_tx = Some(turn_started_tx);
+    let turn_gated_adapter = Arc::new(turn_gated_adapter);
     let no_fork_adapter = Arc::new(MockForkAdapter::new("no-fork", false, false));
 
     let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         temp.path().join("agent.sqlite3"),
         [
             Arc::clone(&gated_adapter) as Arc<dyn ProviderAdapter>,
+            Arc::clone(&turn_gated_adapter) as Arc<dyn ProviderAdapter>,
             Arc::clone(&no_fork_adapter) as Arc<dyn ProviderAdapter>,
         ],
     )
@@ -582,6 +588,66 @@ async fn fork_blocks_active_turns_and_enforces_honest_capabilities() {
     let _ = gate_tx.send(());
     assert_eq!(
         wait_turn_terminal(&runtime, thread.id, active_turn_id).await,
+        TurnStatus::Completed
+    );
+
+    // Earlier terminal turn fork succeeds while a later standard turn is still active,
+    // forcing `up_to_turn_ordinal` to slice strictly at the completed historical boundary.
+    let active_thread = runtime
+        .create_thread(make_create_thread(
+            workspace.clone(),
+            "turn-fork-active",
+            None,
+        ))
+        .await
+        .unwrap();
+    let completed_t1 = run_completed_turn(&runtime, active_thread.id, "done 1").await;
+    while turn_started_rx.try_recv().is_ok() {}
+    let (active_gate_tx, active_gate_rx) = oneshot::channel();
+    *turn_gated_adapter.hold_next_turn.lock().unwrap() = Some(active_gate_rx);
+    let running_t2 = Uuid::new_v4();
+    runtime
+        .send_turn(
+            active_thread.id,
+            running_t2,
+            TurnInput {
+                prompt: "still running 2".into(),
+                ..TurnInput::default()
+            },
+        )
+        .await
+        .unwrap();
+    let started_t2 = tokio::time::timeout(Duration::from_secs(3), turn_started_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(started_t2, running_t2);
+
+    let forked_during_active = runtime
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: active_thread.id,
+            up_to_turn_id: Some(completed_t1),
+            target: ForkThreadTarget::CurrentRoot,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: Some("Historical Fork While Streaming".into()),
+        })
+        .await
+        .expect("historical terminal turn fork should succeed while a later turn runs");
+    assert_eq!(
+        forked_during_active.thread.forked_from_turn_id,
+        Some(completed_t1)
+    );
+    assert_eq!(
+        turn_gated_adapter
+            .forks()
+            .last()
+            .and_then(|req| req.up_to_turn_ordinal),
+        Some(1)
+    );
+    let _ = active_gate_tx.send(());
+    assert_eq!(
+        wait_turn_terminal(&runtime, active_thread.id, running_t2).await,
         TurnStatus::Completed
     );
 }

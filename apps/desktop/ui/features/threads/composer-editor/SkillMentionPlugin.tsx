@@ -14,7 +14,7 @@ import {
   type EditorState,
   type TextNode,
 } from "lexical";
-import { Sparkles } from "lucide-react";
+import { WandSparkles } from "lucide-react";
 import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { filterEnabledSkills, rankComposerSkills } from "@/lib/skillUtils";
@@ -180,14 +180,19 @@ export function SkillMentionPlugin({
 
   const popoverItems = useMemo<ComposerTokenPopoverItem[]>(
     () =>
-      rankedSkills.map((skill) => ({
-        id: skill.id,
-        label: `$${skill.name}`,
-        secondary: skill.description || skill.sourceLabel,
-        kind: "command",
-        badge: t(`extensions.scopeBadge.${skill.scope}`),
-        icon: <Sparkles className="size-3.5 shrink-0 text-muted-foreground" />,
-      })),
+      rankedSkills.map((skill) => {
+        const scopeLabel = t(`extensions.skillScopeInline.${skill.scope}`);
+        const detail = skill.description.trim();
+        return {
+          id: skill.id,
+          label: skill.name,
+          secondary: detail ? `${scopeLabel} · ${detail}` : scopeLabel,
+          kind: "command",
+          icon: (
+            <WandSparkles className="size-4 shrink-0 text-muted-foreground" />
+          ),
+        };
+      }),
     [rankedSkills, t],
   );
 
@@ -196,6 +201,7 @@ export function SkillMentionPlugin({
       open={popover.isOpen}
       trigger="$"
       title={t("extensions.composerSkillPopoverTitle")}
+      showHeader={false}
       items={popoverItems}
       selectedIndex={popover.selectedIndex}
       loading={isLoading}
@@ -207,7 +213,8 @@ export function SkillMentionPlugin({
             })
           : t("extensions.composerSkillEmpty")
       }
-      footerHint={t("extensions.composerSkillKeyboardHint")}
+      hasQuery={activeQuery.length > 0}
+      searchHint={t("extensions.composerSkillSearchHint")}
       onSelect={commitCandidate}
       onHover={popover.setSelectedIndex}
     />

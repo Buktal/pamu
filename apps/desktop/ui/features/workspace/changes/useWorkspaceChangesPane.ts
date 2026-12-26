@@ -4,9 +4,8 @@
  * and execution-root path actions while keeping `WorkspaceChangesPane.tsx` focused on layout.
  */
 import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { fileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
 import {
   useMutationWriteLeaseBlocked,
   useWorkspaceGitStore,
@@ -21,7 +20,7 @@ import {
   usePullRequestStore,
 } from "@/features/workspace/pull-requests";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { appToast, useLayoutStore } from "@/state";
+import { appToast, useLayoutStore, useWorkbenchSyncStore } from "@/state";
 
 // Reads workspace Git, write-lease, and branch PR selectors for the active execution root.
 function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
@@ -242,9 +241,13 @@ function useChangesPathHandlers(
   const handleRevealInTree = useCallback(
     (entry: GitChangeEntry) => {
       if (!executionRoot || !entry.workspaceRelativePath) return;
-      fileTreeRevealStore
-        .getState()
-        .requestReveal(executionRoot, entry.workspaceRelativePath);
+      useWorkbenchSyncStore.getState().requestRevealWorkspaceEntry({
+        workspaceId: executionRoot.workspaceId,
+        worktreePath: executionRoot.worktreePath,
+        rootKey: executionRoot.rootKey,
+        relativePath: entry.workspaceRelativePath,
+        kind: "file",
+      });
       useLayoutStore.getState().openSidePaneTab("files");
     },
     [executionRoot],
@@ -292,11 +295,69 @@ function useChangesPathHandlers(
   };
 }
 
+// Consumes queued Changes diff open requests, falling back to Files preview when the file is clean.
+function usePendingChangesFileOpen(
+  executionRoot: ExecutionRootContext | null,
+  storeState: ReturnType<typeof useChangesStoreState>,
+) {
+  const pendingChangesFileOpen = useWorkbenchSyncStore(
+    (state) => state.pendingChangesFileOpen,
+  );
+
+  useEffect(() => {
+    if (
+      !executionRoot ||
+      !pendingChangesFileOpen ||
+      pendingChangesFileOpen.rootKey !== executionRoot.rootKey ||
+      storeState.loading ||
+      storeState.status === null
+    ) {
+      return;
+    }
+    const sync = useWorkbenchSyncStore.getState();
+    sync.consumePendingChangesFileOpen(pendingChangesFileOpen.seq);
+    const rel = pendingChangesFileOpen.relativePath.replace(/\\/g, "/");
+    const matchesEntry = (entry: GitChangeEntry) =>
+      entry.workspaceRelativePath === rel ||
+      entry.path === rel ||
+      entry.path.endsWith(`/${rel}`);
+    const unstagedMatch = storeState.unstagedEntries.find(matchesEntry);
+    if (unstagedMatch) {
+      void workspaceGitStore
+        .getState()
+        .selectChange(unstagedMatch.path, "unstaged");
+      return;
+    }
+    const stagedMatch = storeState.stagedEntries.find(matchesEntry);
+    if (stagedMatch) {
+      void workspaceGitStore
+        .getState()
+        .selectChange(stagedMatch.path, "staged");
+      return;
+    }
+    useLayoutStore.getState().openSidePaneTab("files");
+    sync.requestOpenWorkspaceFile({
+      workspaceId: executionRoot.workspaceId,
+      worktreePath: executionRoot.worktreePath,
+      rootKey: executionRoot.rootKey,
+      relativePath: rel,
+    });
+  }, [
+    executionRoot,
+    pendingChangesFileOpen,
+    storeState.loading,
+    storeState.stagedEntries,
+    storeState.status,
+    storeState.unstagedEntries,
+  ]);
+}
+
 // Composes all reactive state, layout measurements, and action handlers for `WorkspaceChangesPane`.
 export function useWorkspaceChangesPane(
   executionRoot: ExecutionRootContext | null,
 ) {
   const storeState = useChangesStoreState(executionRoot);
+  usePendingChangesFileOpen(executionRoot, storeState);
   const { containerRef, isWideLayout } = useWideSplitPane();
   const discard = useDiscardConfirmation();
   const gitActions = useChangesGitActions(

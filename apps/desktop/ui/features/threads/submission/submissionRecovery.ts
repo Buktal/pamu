@@ -335,6 +335,7 @@ export async function submitThreadComposerTurn(
     workspacePath: params.workspacePath,
     workspaceId: params.workspaceId,
     worktreePath: params.worktreePath,
+    quoteScopeId: params.threadId,
     execution: params.execution,
     readSnapshot: () => submittedSnapshot,
     readReadyAttachments: params.readReadyAttachments,

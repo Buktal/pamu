@@ -180,7 +180,9 @@ async function finishCreatedThreadHandoff(params: {
     void useSettingsStore
       .getState()
       .setProviderExecutionDefaults(execution.instanceId, {
-        lastPermissionMode: execution.permissionMode,
+        ...(execution.permissionMode !== "full_access"
+          ? { lastPermissionMode: execution.permissionMode }
+          : {}),
         lastModelId: execution.modelId,
         lastReasoningEffort: execution.reasoningEffort,
       })

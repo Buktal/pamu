@@ -647,6 +647,14 @@ describe("components/ composition layer", () => {
       return self + countOverlayScopes(el.props?.children);
     };
     expect(countOverlayScopes(alertEl)).toBe(1);
+    const alertPopup = Array.isArray(alertEl.props.children)
+      ? alertEl.props.children[1]
+      : null;
+    const alertPopupClass =
+      (alertPopup as { props?: { className?: string } } | null)?.props
+        ?.className ?? "";
+    expect(alertPopupClass).toContain("flex-col");
+    expect(alertPopupClass).not.toContain("grid ");
     const alertBackdrop = Array.isArray(alertEl.props.children)
       ? alertEl.props.children[0]
       : null;

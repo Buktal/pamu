@@ -351,60 +351,77 @@ mod shell_tests {
         assert_eq!(cleared.last_reasoning_effort, None);
     }
 
-    /// Verifies editor-specific file/line CLI handoff arguments across VSCode, Zed, JetBrains, and generic editors.
+    /// Verifies editor-specific file/line/column CLI handoff arguments across VSCode, Zed, JetBrains, and generic editors.
     #[test]
     fn builds_external_editor_line_handoff_args() {
         let path = std::path::Path::new("/repo/src/main.rs");
         assert_eq!(
-            build_external_editor_args("code", path, Some(42)),
+            build_external_editor_args("code", path, Some(42), None),
             vec!["--goto", "/repo/src/main.rs:42"]
         );
         assert_eq!(
-            build_external_editor_args(r"C:\Tools\Cursor.exe", path, Some(12)),
+            build_external_editor_args("code", path, Some(42), Some(7)),
+            vec!["--goto", "/repo/src/main.rs:42:7"]
+        );
+        assert_eq!(
+            build_external_editor_args(r"C:\Tools\Cursor.exe", path, Some(12), None),
             vec!["--goto", "/repo/src/main.rs:12"]
         );
         assert_eq!(
-            build_external_editor_args("zed", path, Some(7)),
+            build_external_editor_args("zed", path, Some(7), None),
             vec!["/repo/src/main.rs:7"]
         );
         assert_eq!(
-            build_external_editor_args("rustrover", path, Some(9)),
+            build_external_editor_args("zed", path, Some(7), Some(3)),
+            vec!["/repo/src/main.rs:7:3"]
+        );
+        assert_eq!(
+            build_external_editor_args("rustrover", path, Some(9), None),
             vec!["--line", "9", "/repo/src/main.rs"]
         );
         assert_eq!(
-            build_external_editor_args("code", path, None),
+            build_external_editor_args("rustrover", path, Some(9), Some(4)),
+            vec!["--line", "9", "--column", "4", "/repo/src/main.rs"]
+        );
+        assert_eq!(
+            build_external_editor_args("code", path, None, Some(5)),
             vec!["/repo/src/main.rs"]
         );
         assert_eq!(
-            build_external_editor_args("notepad", path, Some(5)),
+            build_external_editor_args("notepad", path, Some(5), Some(2)),
             vec!["/repo/src/main.rs"]
         );
         assert_eq!(
-            build_external_editor_args(r"C:\Apps\Code - Insiders.exe", path, Some(88)),
+            build_external_editor_args(r"C:\Apps\Code - Insiders.exe", path, Some(88), None),
             vec!["--goto", "/repo/src/main.rs:88"]
         );
         assert_eq!(
-            build_external_editor_args(r"C:\Apps\VSCodium.exe", path, Some(15)),
+            build_external_editor_args(r"C:\Apps\VSCodium.exe", path, Some(15), None),
             vec!["--goto", "/repo/src/main.rs:15"]
         );
         assert_eq!(
-            build_external_editor_args(r"C:\JetBrains\idea64.exe", path, Some(19)),
+            build_external_editor_args(r"C:\JetBrains\idea64.exe", path, Some(19), None),
             vec!["--line", "19", "/repo/src/main.rs"]
         );
         assert_eq!(
-            build_external_editor_args(r"C:\JetBrains\rustrover64.exe", path, Some(21)),
+            build_external_editor_args(r"C:\JetBrains\rustrover64.exe", path, Some(21), None),
             vec!["--line", "21", "/repo/src/main.rs"]
         );
         assert_eq!(
-            build_external_editor_args("/Applications/Visual Studio Code.app", path, Some(33)),
+            build_external_editor_args(
+                "/Applications/Visual Studio Code.app",
+                path,
+                Some(33),
+                None
+            ),
             vec!["--goto", "/repo/src/main.rs:33"]
         );
         assert_eq!(
-            build_external_editor_args("/Applications/Sublime Text.app", path, Some(44)),
+            build_external_editor_args("/Applications/Sublime Text.app", path, Some(44), None),
             vec!["/repo/src/main.rs:44"]
         );
         assert_eq!(
-            build_external_editor_args("/Applications/IntelliJ IDEA.app", path, Some(55)),
+            build_external_editor_args("/Applications/IntelliJ IDEA.app", path, Some(55), None),
             vec!["--line", "55", "/repo/src/main.rs"]
         );
 
@@ -1490,6 +1507,7 @@ mod ipc_glue_and_state_injection_tests {
                     permission_mode: None,
                     model_id: None,
                     reasoning_effort: None,
+                    side_chat_parent_thread_id: None,
                 })
                 .await
                 .unwrap();
@@ -1542,6 +1560,7 @@ mod ipc_glue_and_state_injection_tests {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();

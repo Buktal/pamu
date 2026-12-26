@@ -5,11 +5,12 @@ use std::sync::{Arc, OnceLock};
 
 use pamu_agent_runtime::{
     AgentRuntime, AttachmentService, CheckpointService, CommandFailureCode, GitService,
-    ManagedWorktreeService, PullRequestService, TerminalManager, WorkspaceFilesService,
-    diagnostics::stage,
+    ManagedWorktreeService, PullRequestService, ScheduledTaskService, TerminalManager,
+    WorkspaceFilesService, diagnostics::stage,
 };
 
 use crate::{
+    browser_preview::BrowserPreviewManager,
     commands::{HostCommandError, HostResult},
     host_store::{secrets::InstanceSecretStore, settings::SettingsStore},
     lifecycle::{
@@ -41,6 +42,7 @@ pub struct OpenedHostServices {
     pub attachments: AttachmentService,
     pub worktrees: ManagedWorktreeService,
     pub checkpoints: CheckpointService,
+    pub scheduled_tasks: ScheduledTaskService,
     pub thread_subscriptions: ThreadSubscriptions,
     pub terminal_subscriptions: TerminalSubscriptions,
     pub codex_auth_watcher: CodexAuthWatcher,
@@ -56,6 +58,7 @@ pub struct DesktopHost {
     pub exit: ExitCoordinator,
     pub tray: TrayState,
     pub antigravity_auth: AntigravityAuthManager,
+    pub browser_preview: BrowserPreviewManager,
     pub marketplace: MarketplaceManager,
     local_logs: OnceLock<LocalLogs>,
     updater: OnceLock<UpdateManager>,

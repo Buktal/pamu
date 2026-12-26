@@ -1212,6 +1212,24 @@ mod exit_tests {
             ExitRequestDecision::Prompt(summary) if summary.active_local_git_writes.len() == 1
         ));
         coordinator.cancel_prompt();
+
+        let pre_turn = pamu_agent_runtime::ActiveScheduledPreTurnSummary {
+            run_id: uuid::Uuid::new_v4(),
+            task_id: uuid::Uuid::new_v4(),
+            task_title: "Morning check".into(),
+            workspace_id: uuid::Uuid::new_v4(),
+        };
+        assert!(matches!(
+            coordinator.evaluate_exit_request(
+                RuntimeExitSummary {
+                    active_scheduled_pre_turns: vec![pre_turn],
+                    ..RuntimeExitSummary::default()
+                },
+                true,
+            ),
+            ExitRequestDecision::Prompt(summary) if summary.active_scheduled_pre_turns.len() == 1
+        ));
+        coordinator.cancel_prompt();
     }
 
     // Verifies tracked lifecycle background tasks cancel cleanly via shutdown_token and drain before timeout.

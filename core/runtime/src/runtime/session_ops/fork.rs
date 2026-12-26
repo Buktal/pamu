@@ -281,6 +281,7 @@ fn build_forked_child_records(
         forked_from_thread_id: Some(plan.source_thread.id),
         forked_from_turn_id: plan.source_turn_id,
         forked_from_turn_ordinal: plan.source_turn_ordinal,
+        side_chat_parent_thread_id: None,
         import_source_provider: None,
         import_history_truncated: false,
         imported_at: None,
@@ -309,6 +310,40 @@ fn build_forked_child_records(
     (child_thread, fork_notice)
 }
 
+/// Checks thread mutability, blocks compaction or whole-thread active-turn forks, and returns
+/// negotiated capabilities plus whether a later standard turn is currently live.
+async fn check_fork_turn_state(
+    runtime: &AgentRuntime,
+    request: &ForkThreadRequest,
+) -> Result<(Option<pamu_provider_api::ProviderCapabilities>, bool), RuntimeError> {
+    let state = runtime.inner.state.lock().await;
+    state.ensure_thread_mutable(request.source_thread_id)?;
+    let work_status = state.thread_work_status(request.source_thread_id);
+    let has_compaction_work = work_status.compaction_active
+        || work_status.compaction_starting
+        || work_status.compaction_queued
+        || work_status.compaction_promoting
+        || work_status.post_compaction_queued;
+    let live_work = work_status.has_any_blocking_work();
+    // Whole-thread forks require idle state; historical turn forks may run alongside a
+    // later standard turn as long as no compaction or pending interaction is active.
+    if has_compaction_work
+        || work_status.pending_interaction
+        || (request.up_to_turn_id.is_none() && live_work)
+    {
+        return Err(RuntimeError::SessionOps(
+            SessionOpsError::ForkActiveTurnBlocked,
+        ));
+    }
+    Ok((
+        state
+            .connections
+            .get(&request.source_thread_id)
+            .and_then(|conn| conn.negotiated_capabilities),
+        live_work,
+    ))
+}
+
 impl AgentRuntime {
     /// Performs full pre-flight validation for `request` without mutating SQLite or disk state.
     /// Rejects active turns/compactions/interactions, missing bindings, deleted historical instances,
@@ -325,19 +360,7 @@ impl AgentRuntime {
             .map(normalize_and_validate_title)
             .transpose()?;
 
-        let negotiated_caps = {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(request.source_thread_id)?;
-            if state.has_blocking_thread_work(request.source_thread_id) {
-                return Err(RuntimeError::SessionOps(
-                    SessionOpsError::ForkActiveTurnBlocked,
-                ));
-            }
-            state
-                .connections
-                .get(&request.source_thread_id)
-                .and_then(|conn| conn.negotiated_capabilities)
-        };
+        let (negotiated_caps, has_live_turn_work) = check_fork_turn_state(self, request).await?;
         let source_thread_id = request.source_thread_id;
         let full = self
             .inner
@@ -391,8 +414,8 @@ impl AgentRuntime {
         };
         let binding_total_turns = count_instance_turns(&all_turns[segment_start..]);
         let binding_copied_turns = count_instance_turns(&copied_turns[segment_start..]);
-        let is_earlier_turn =
-            request.up_to_turn_id.is_some() && binding_copied_turns < binding_total_turns;
+        let is_earlier_turn = request.up_to_turn_id.is_some()
+            && (has_live_turn_work || binding_copied_turns < binding_total_turns);
         let up_to_turn_ordinal = is_earlier_turn.then_some(binding_copied_turns.max(1) as u32);
         let effective_negotiated = (target_instance_id == source_thread.instance_id)
             .then_some(negotiated_caps)

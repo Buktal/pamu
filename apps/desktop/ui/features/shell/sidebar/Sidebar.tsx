@@ -6,10 +6,12 @@
 import type {
   DeleteThreadOptions,
   ForkThreadTarget,
+  HostPlatform,
   Thread,
+  ThreadExportFormat,
   Workspace,
 } from "@pamu/contracts";
-import { MessageCirclePlus, Search } from "lucide-react";
+import { Clock, MessageCirclePlus, Search } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewThreadDelete } from "@/agent/client";
@@ -27,7 +29,13 @@ import {
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
 import { useProviderInstances } from "@/features/providers/status";
+import { useScheduledTasksSubscription } from "@/features/schedules";
+import {
+  archiveThreadWithUndoToast,
+  resolveActiveLogFilePath,
+} from "@/features/shell/thread-menu";
 import { BrandSidebarToggleButton } from "@/features/shell/titlebar/TitleBar";
+import { useThreadExport } from "@/features/threads/export";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
@@ -38,7 +46,6 @@ import {
   useWorkspacesQuery,
 } from "@/features/workspace/useWorkspaces";
 import {
-  archiveWorkspaceThread,
   createWorkspaceThread,
   deleteWorkspaceThread,
   relocateWorkspaceWithPicker,
@@ -66,19 +73,18 @@ const ThreadDeleteDialog = lazy(() =>
     default: m.ThreadDeleteDialog,
   })),
 );
-const WorkspaceDefaultsDialog = lazy(() =>
-  import("./WorkspaceDefaultsDialog").then((m) => ({
-    default: m.WorkspaceDefaultsDialog,
-  })),
-);
 
-// Renders the primary New Thread action row at the top of the sidebar.
+// Renders the primary New Thread and Scheduled tasks action rows at the top of the sidebar.
 function SidebarPrimaryActions({
   newThreadShortcut,
+  schedulesActive,
   onStartNewThread,
+  onOpenSchedules,
 }: {
   newThreadShortcut: string;
+  schedulesActive: boolean;
   onStartNewThread: () => void;
+  onOpenSchedules: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -95,6 +101,23 @@ function SidebarPrimaryActions({
         </span>
         <span className="font-sans text-xs font-normal text-placeholder-foreground">
           {newThreadShortcut}
+        </span>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        data-testid="sidebar-schedules-button"
+        aria-current={schedulesActive ? "page" : undefined}
+        onClick={onOpenSchedules}
+        className={
+          schedulesActive
+            ? "h-8 w-full min-w-0 justify-start rounded-lg bg-sidebar-accent px-2.5 text-base font-medium text-sidebar-accent-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            : "h-8 w-full min-w-0 justify-start rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        }
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <Clock className="size-4 shrink-0 text-sidebar-foreground" />
+          <span className="truncate">{t("sidebar.schedules")}</span>
         </span>
       </Button>
     </div>
@@ -167,16 +190,19 @@ function SidebarWorkspaceList({
   archivedWorkspaceIds,
   availableInstanceIds,
   forkingThreadId,
+  exportingThreadId,
   locale,
+  platform,
+  logFilePath,
   hostActionsAvailable,
   onToggleCollapse,
   onSelectThread,
   onQuickNewThread,
-  onEditDefaults,
   onRenameThread,
   onForkThread,
   onTogglePinThread,
   onArchiveThread,
+  onExportThread,
   onRequestDeleteThread,
 }: {
   groups: ReadonlyArray<{ workspace: Workspace; threads: Thread[] }>;
@@ -186,16 +212,19 @@ function SidebarWorkspaceList({
   archivedWorkspaceIds: ReadonlySet<string>;
   availableInstanceIds: ReadonlySet<string>;
   forkingThreadId: string | null;
+  exportingThreadId: string | null;
   locale: string;
+  platform: HostPlatform;
+  logFilePath: string | null;
   hostActionsAvailable: boolean;
   onToggleCollapse: (workspaceId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string) => void;
   onQuickNewThread: (workspace: Workspace) => void;
-  onEditDefaults: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
   onForkThread: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
+  onExportThread: (thread: Thread, format: ThreadExportFormat) => void;
   onRequestDeleteThread: (thread: Thread) => void;
 }) {
   return (
@@ -212,11 +241,12 @@ function SidebarWorkspaceList({
           isCollapsed={Boolean(collapsedIds[workspace.id])}
           hasArchivedThreads={archivedWorkspaceIds.has(workspace.id)}
           locale={locale}
+          platform={platform}
+          logFilePath={logFilePath}
           hostActionsAvailable={hostActionsAvailable}
           onToggleCollapse={() => onToggleCollapse(workspace.id)}
           onSelectThread={(thread) => onSelectThread(thread.id, workspace.id)}
           onQuickNewThread={() => onQuickNewThread(workspace)}
-          onEditDefaults={() => onEditDefaults(workspace)}
           onManageWorktrees={() => openManagedWorktreesDialog(workspace.id)}
           onRelocate={() => void relocateWorkspaceWithPicker(workspace.id)}
           onRemoveEmpty={() => {
@@ -232,8 +262,10 @@ function SidebarWorkspaceList({
             })
           }
           forkingThreadId={forkingThreadId}
+          exportingThreadId={exportingThreadId}
           onTogglePinThread={onTogglePinThread}
           onArchiveThread={onArchiveThread}
+          onExportThread={onExportThread}
           onRequestDeleteThread={onRequestDeleteThread}
         />
       ))}
@@ -248,12 +280,17 @@ export function Sidebar({
   showHeaderToggle?: boolean;
 }) {
   const { t, i18n } = useTranslation();
-  const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const hostInfo = useSettingsStore((state) => state.hostInfo);
+  const platform = hostInfo.platform;
+  const logFilePath = resolveActiveLogFilePath(hostInfo.logDir);
+  const { exportingThreadId, runExport } = useThreadExport();
+  const activeView = useNavigationStore((state) => state.activeView);
   const activeWorkspaceId = useNavigationStore(
     (state) => state.activeWorkspaceId,
   );
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const setActiveView = useNavigationStore((state) => state.setActiveView);
+  const openSchedules = useNavigationStore((state) => state.openSchedules);
   const selectThread = useNavigationStore((state) => state.selectThread);
   const startNewThread = useNavigationStore((state) => state.startNewThread);
   const commandPaletteOpen = useDialogStore(
@@ -265,6 +302,7 @@ export function Sidebar({
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const theme = useSettingsStore((state) => state.settings.theme);
+  const settings = useSettingsStore((state) => state.settings);
   const cycleTheme = useSettingsStore((state) => state.cycleTheme);
 
   const { activeInstance, instances } = useProviderInstances();
@@ -285,14 +323,13 @@ export function Sidebar({
   const { threads } = useThreadsQuery();
   const { archivedThreads } = useArchivedThreadsQuery();
   const hostActionsAvailable = isDesktopHost();
+  useScheduledTasksSubscription(hostActionsAvailable);
 
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [forkingThreadId, setForkingThreadId] = useState<string | null>(null);
   const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(
     null,
   );
-  const [pendingDefaultsWorkspace, setPendingDefaultsWorkspace] =
-    useState<Workspace | null>(null);
 
   const isMac = platform === "macos";
   const sidebarToggleShortcut = formatShortcutLabel(
@@ -331,6 +368,7 @@ export function Sidebar({
       workspace,
       fallbackInstanceId: activeInstance.instance.id,
       enabledInstanceIds,
+      settings,
     });
     void createWorkspaceThread({
       workspace,
@@ -374,12 +412,20 @@ export function Sidebar({
     [],
   );
 
-  // Archives an idle thread from the sidebar row menu.
+  // Archives an idle thread from the sidebar row hover action or context menu with an Undo toast.
   const handleArchiveThread = useCallback(
     async (thread: Thread): Promise<void> => {
-      await archiveWorkspaceThread(thread);
+      await archiveThreadWithUndoToast(thread);
     },
     [],
+  );
+
+  // Exports a sidebar thread directly from its right-click context menu.
+  const handleExportThread = useCallback(
+    (thread: Thread, format: ThreadExportFormat) => {
+      void runExport(thread, format);
+    },
+    [runExport],
   );
 
   // Executes confirmed deletion for the thread currently staged in the confirmation modal.
@@ -411,7 +457,9 @@ export function Sidebar({
 
       <SidebarPrimaryActions
         newThreadShortcut={newThreadShortcut}
+        schedulesActive={activeView === "schedules"}
         onStartNewThread={() => startNewThread()}
+        onOpenSchedules={openSchedules}
       />
 
       <div aria-hidden="true" className="mx-3.5 border-t border-border/50" />
@@ -431,21 +479,26 @@ export function Sidebar({
             <SidebarWorkspaceList
               groups={grouped.groups}
               collapsedIds={collapsedIds}
-              activeWorkspaceId={activeWorkspaceId}
-              activeThreadId={activeThreadId}
+              activeWorkspaceId={
+                activeView === "home" ? activeWorkspaceId : null
+              }
+              activeThreadId={activeView === "home" ? activeThreadId : null}
               archivedWorkspaceIds={archivedWorkspaceIds}
               availableInstanceIds={availableInstanceIds}
               forkingThreadId={forkingThreadId}
+              exportingThreadId={exportingThreadId}
               locale={i18n.language}
+              platform={platform}
+              logFilePath={logFilePath}
               hostActionsAvailable={hostActionsAvailable}
               onToggleCollapse={toggleWorkspaceCollapsed}
               onSelectThread={selectThread}
               onQuickNewThread={handleQuickNewThread}
-              onEditDefaults={setPendingDefaultsWorkspace}
               onRenameThread={handleRenameThread}
               onForkThread={handleForkThread}
               onTogglePinThread={handleTogglePinThread}
               onArchiveThread={handleArchiveThread}
+              onExportThread={handleExportThread}
               onRequestDeleteThread={setPendingDeleteThread}
             />
           )}
@@ -466,13 +519,6 @@ export function Sidebar({
             onInspectImpact={previewThreadDelete}
             onConfirmDelete={handleConfirmDeleteThread}
             onClose={() => setPendingDeleteThread(null)}
-          />
-        )}
-
-        {pendingDefaultsWorkspace !== null && (
-          <WorkspaceDefaultsDialog
-            workspace={pendingDefaultsWorkspace}
-            onClose={() => setPendingDefaultsWorkspace(null)}
           />
         )}
       </Suspense>

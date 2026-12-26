@@ -178,8 +178,15 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
       sidePaneTab: "files" as const,
       activeSidePaneTabId: "files",
       subagentTabs: [],
+      sideChatTabs: [],
+      browserTabs: [],
+      subagentDirectoryThreadId: null,
       onSelectTab: () => {},
       onCloseSubagentTab: () => {},
+      onCloseSubagentDirectoryTab: () => {},
+      onCloseSideChatTab: () => {},
+      onOpenBrowserTab: () => {},
+      onCloseBrowserTab: () => {},
       onClosePane: () => {},
     };
     const winPaneHtml = renderToStaticMarkup(

@@ -29,6 +29,7 @@ import { useNavigationStore } from "@/state";
 
 const SAMPLE_LABELS: CommandPaletteActionLabels = {
   newThread: "New thread",
+  openSchedules: "Scheduled tasks",
   toggleSidebar: "Toggle sidebar",
   toggleSidePane: "Toggle right side pane",
   openFilesPane: "Open Files pane",
@@ -108,6 +109,7 @@ describe("unified Mod+K Command Palette", () => {
       shortcuts: { newThread: "Ctrl+N" },
       handlers: {
         onNewThread: () => invoked.push("new-thread"),
+        onOpenSchedules: () => invoked.push("schedules"),
         onToggleSidebar: () => invoked.push("sidebar"),
         onToggleSidePane: () => invoked.push("side-pane"),
         onOpenFilesPane: () => invoked.push("files"),
@@ -150,6 +152,7 @@ describe("unified Mod+K Command Palette", () => {
       activeWorkspaceId: "ws-alpha",
       handlers: {
         onNewThread: noop,
+        onOpenSchedules: noop,
         onToggleSidebar: noop,
         onToggleSidePane: noop,
         onOpenFilesPane: noop,

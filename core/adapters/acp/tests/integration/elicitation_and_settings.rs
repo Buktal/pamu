@@ -119,6 +119,7 @@ async fn acp_live_and_fork_send_full_client_initialize_capabilities() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -195,6 +196,7 @@ async fn acp_handles_standard_form_elicitation_and_declines_url_mode() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -335,6 +337,7 @@ async fn acp_compaction_syncs_thread_model_and_permission_mode_on_fresh_session(
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -467,6 +470,7 @@ async fn acp_explicit_hot_switch_rejection_and_timeout_fail_turn_explicitly() {
                     permission_mode: mode,
                     model_id: model.map(str::to_string),
                     reasoning_effort: effort.map(str::to_string),
+                    side_chat_parent_thread_id: None,
                 })
                 .await
                 .unwrap()
@@ -542,6 +546,7 @@ async fn acp_emits_visible_notice_for_unsupported_http_and_sse_external_mcp() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

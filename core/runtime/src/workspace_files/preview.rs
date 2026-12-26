@@ -1,7 +1,7 @@
-//! 8 MiB hard-bounded read-only file preview under the unified workspace path boundary.
-//! Uses streaming `Read::take` reads, NUL-byte + truncation-tolerant UTF-8 binary detection
-//! (trimming 1–3 incomplete trailing UTF-8 bytes at the read cap so split multi-byte CJK/emoji
-//! characters are never misclassified as binary), base64 raster image delivery, and UTF-8 SVG text.
+//! Hard-bounded read-only file preview under the unified workspace path boundary (8 MiB text/image,
+//! 25 MiB binary documents). Uses streaming `Read::take` reads, NUL-byte + truncation-tolerant UTF-8
+//! binary detection (trimming 1–3 incomplete trailing UTF-8 bytes at the read cap so split multi-byte
+//! CJK/emoji characters are never misclassified as binary), base64 raster/document delivery, and SVG text.
 
 use std::{
     fs::File,
@@ -14,12 +14,15 @@ use pamu_provider_api::util::encode_base64;
 use crate::RuntimeError;
 
 use super::{
-    WorkspaceFilePreview, canonicalize_workspace_root,
+    WorkspaceDocumentPreviewKind, WorkspaceFilePreview, canonicalize_workspace_root,
     validate::{issue_to_runtime_error, resolve_workspace_path},
 };
 
 /// Hard upper bound (8 MiB) on full text or raster image preview payloads.
 pub const WORKSPACE_PREVIEW_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Hard upper bound (25 MiB) on read-only binary document previews (PDF/DOCX/XLSX/PPTX).
+pub const WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES: u64 = 25 * 1024 * 1024;
 
 /// Maximum UTF-8 prefix bytes (256 KiB) returned when a text file exceeds the 8 MiB preview bound.
 pub const WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES: usize = 256 * 1024;
@@ -67,6 +70,17 @@ pub(crate) fn read_workspace_file_preview_with_limits(
     let reported_size = metadata.len();
 
     let extension = extract_lowercase_extension(&resolved.canonical_path);
+
+    if let Some((document_kind, mime_type)) = extension.as_deref().and_then(document_preview_kind) {
+        return read_document_preview(
+            file,
+            resolved.relative_path,
+            document_kind,
+            mime_type.to_string(),
+            reported_size,
+            WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES,
+        );
+    }
 
     if let Some(mime_type) = extension.as_deref().and_then(raster_image_mime_type) {
         return read_raster_image_preview(
@@ -127,6 +141,45 @@ pub(crate) fn read_workspace_file_preview_with_limits(
     )
 }
 
+enum BoundedBase64Outcome {
+    Encoded {
+        byte_length: u64,
+        data_base64: String,
+    },
+    TooLarge {
+        byte_length: u64,
+    },
+}
+
+/// Streams at most `max_bytes + 1` bytes and base64-encodes the payload when within `max_bytes`.
+fn read_bounded_base64_file(
+    file: File,
+    reported_size: u64,
+    max_bytes: u64,
+) -> Result<BoundedBase64Outcome, RuntimeError> {
+    if reported_size > max_bytes {
+        return Ok(BoundedBase64Outcome::TooLarge {
+            byte_length: reported_size,
+        });
+    }
+    let mut bytes = Vec::with_capacity((reported_size as usize).min(256 * 1024));
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| {
+            RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)
+        })?;
+    if bytes.len() as u64 > max_bytes {
+        return Ok(BoundedBase64Outcome::TooLarge {
+            byte_length: reported_size.max(bytes.len() as u64),
+        });
+    }
+    let byte_length = bytes.len() as u64;
+    Ok(BoundedBase64Outcome::Encoded {
+        byte_length,
+        data_base64: encode_base64(&bytes),
+    })
+}
+
 /// Reads and base64-encodes a supported static raster image when within `max_bytes`, otherwise returns `TooLargeImage`.
 fn read_raster_image_preview(
     file: File,
@@ -135,39 +188,23 @@ fn read_raster_image_preview(
     reported_size: u64,
     max_bytes: u64,
 ) -> Result<WorkspaceFilePreview, RuntimeError> {
-    if reported_size > max_bytes {
-        return Ok(WorkspaceFilePreview::TooLargeImage {
+    match read_bounded_base64_file(file, reported_size, max_bytes)? {
+        BoundedBase64Outcome::TooLarge { byte_length } => Ok(WorkspaceFilePreview::TooLargeImage {
             relative_path,
             mime_type,
-            byte_length: reported_size,
+            byte_length,
             limit_bytes: max_bytes,
-        });
-    }
-
-    let mut bytes = Vec::with_capacity((reported_size as usize).min(256 * 1024));
-    file.take(max_bytes + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| {
-            RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)
-        })?;
-
-    if bytes.len() as u64 > max_bytes {
-        return Ok(WorkspaceFilePreview::TooLargeImage {
+        }),
+        BoundedBase64Outcome::Encoded {
+            byte_length,
+            data_base64,
+        } => Ok(WorkspaceFilePreview::Image {
             relative_path,
             mime_type,
-            byte_length: reported_size.max(bytes.len() as u64),
-            limit_bytes: max_bytes,
-        });
+            byte_length,
+            data_base64,
+        }),
     }
-
-    let byte_length = bytes.len() as u64;
-    let data_base64 = encode_base64(&bytes);
-    Ok(WorkspaceFilePreview::Image {
-        relative_path,
-        mime_type,
-        byte_length,
-        data_base64,
-    })
 }
 
 /// Classifies a bounded byte buffer as UTF-8 text or binary using NUL check + truncation-tolerant UTF-8 decoding.
@@ -228,6 +265,66 @@ fn extract_lowercase_extension(path: &Path) -> Option<String> {
         .map(str::trim)
         .filter(|ext| !ext.is_empty())
         .map(str::to_lowercase)
+}
+
+/// Reads and base64-encodes a supported binary document when within `max_bytes`, otherwise returns `TooLargeDocument`.
+pub(super) fn read_document_preview(
+    file: File,
+    relative_path: String,
+    document_kind: WorkspaceDocumentPreviewKind,
+    mime_type: String,
+    reported_size: u64,
+    max_bytes: u64,
+) -> Result<WorkspaceFilePreview, RuntimeError> {
+    match read_bounded_base64_file(file, reported_size, max_bytes)? {
+        BoundedBase64Outcome::TooLarge { byte_length } => {
+            Ok(WorkspaceFilePreview::TooLargeDocument {
+                relative_path,
+                document_kind,
+                mime_type,
+                byte_length,
+                limit_bytes: max_bytes,
+            })
+        }
+        BoundedBase64Outcome::Encoded {
+            byte_length,
+            data_base64,
+        } => Ok(WorkspaceFilePreview::Document {
+            relative_path,
+            document_kind,
+            mime_type,
+            byte_length,
+            data_base64,
+        }),
+    }
+}
+
+/// Maps supported read-only document preview extensions to their preview kind and canonical MIME type.
+fn document_preview_kind(ext: &str) -> Option<(WorkspaceDocumentPreviewKind, &'static str)> {
+    match ext {
+        "pdf" => Some((WorkspaceDocumentPreviewKind::Pdf, "application/pdf")),
+        "docx" => Some((
+            WorkspaceDocumentPreviewKind::Docx,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )),
+        "xlsx" => Some((
+            WorkspaceDocumentPreviewKind::Xlsx,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )),
+        "xlsm" => Some((
+            WorkspaceDocumentPreviewKind::Xlsx,
+            "application/vnd.ms-excel.sheet.macroenabled.12",
+        )),
+        "xls" => Some((
+            WorkspaceDocumentPreviewKind::Xlsx,
+            "application/vnd.ms-excel",
+        )),
+        "pptx" => Some((
+            WorkspaceDocumentPreviewKind::Pptx,
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        )),
+        _ => None,
+    }
 }
 
 /// Maps supported static raster image extensions to their MIME types (SVG is intentionally handled as text).

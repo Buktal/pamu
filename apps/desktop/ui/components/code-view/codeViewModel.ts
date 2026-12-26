@@ -7,6 +7,7 @@ import {
   type CodeViewDiffItem,
   type CodeViewFileItem,
   type FileDiffMetadata,
+  type LineAnnotation,
   parsePatchFiles,
   type SupportedLanguages,
 } from "@pierre/diffs";
@@ -125,15 +126,46 @@ function buildPatchCacheKey(patch: string, scope: string): string {
   return `${scope}:${patch.length}:${primary}:${secondary}`;
 }
 
-// Builds one controlled `CodeViewFileItem` with deterministic cache key and version hash.
-export function buildFileCodeViewItem(params: {
+/** Metadata rendered as an inline review annotation card beneath a target file line. */
+export interface CodeViewReviewAnnotation {
+  id: string;
+  rangeLabel: string;
+  title: string;
+  body: string;
+  priority?: 0 | 1 | 2 | 3;
+  onDismiss?: () => void;
+}
+
+// Returns subtle semantic styling for inline review severity badges (P0..P3).
+export function codeCommentPriorityBadgeClass(
+  priority: 0 | 1 | 2 | 3 | undefined,
+): string {
+  if (priority === 0) {
+    return "border-destructive/35 bg-destructive-surface text-destructive-surface-foreground";
+  }
+  if (priority === 1) {
+    return "border-warning/35 bg-warning-surface text-warning-surface-foreground";
+  }
+  return "border-border bg-surface text-muted-foreground";
+}
+
+// Builds one controlled `CodeViewFileItem` with deterministic cache key, version hash, and optional annotations.
+export function buildFileCodeViewItem<LAnnotation = undefined>(params: {
   id?: string;
   path: string;
   content: string;
   lang?: SupportedLanguages;
-}): CodeViewFileItem<undefined> {
-  const version = fnv1a32(`${params.path}\u0000${params.content}`);
-  const cacheKey = `file:${params.path}:${params.content.length}:${version.toString(36)}`;
+  lineAnnotations?: LineAnnotation<LAnnotation>[];
+}): CodeViewFileItem<LAnnotation> {
+  const annotationKey = params.lineAnnotations
+    ? params.lineAnnotations
+        .map((entry) => `${entry.lineNumber}:${JSON.stringify(entry.metadata)}`)
+        .join("|")
+    : "";
+  const version = fnv1a32(
+    `${params.path}\u0000${params.content}\u0000${annotationKey}`,
+  );
+  const cacheKey = `file:${params.path}:${params.content.length}:${fnv1a32(params.content).toString(36)}`;
   return {
     id: params.id ?? `file:${params.path}`,
     type: "file",
@@ -144,6 +176,9 @@ export function buildFileCodeViewItem(params: {
       cacheKey,
       ...(params.lang ? { lang: params.lang } : {}),
     },
+    ...(params.lineAnnotations && params.lineAnnotations.length > 0
+      ? { lineAnnotations: params.lineAnnotations }
+      : {}),
   };
 }
 

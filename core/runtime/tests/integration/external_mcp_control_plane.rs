@@ -503,6 +503,7 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1207,6 +1208,7 @@ async fn graded_fail_closed_excludes_broken_mcp_and_surfaces_diagnostic() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

@@ -11,6 +11,7 @@ import type {
 import { create } from "zustand";
 import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
 import type { ComposerRichDraftPayload } from "@/features/threads/composer-editor/WorkspaceReferenceNode";
+import { projectAssistantCodeComments } from "@/lib/code-comments";
 import { upsertLruRecord } from "@/lib/utils";
 import type { DirectPromptSendExtras } from "./submissionRecovery";
 
@@ -625,12 +626,21 @@ export function buildThreadPromptHistory(turns: readonly Turn[]): string[] {
 export function extractAssistantTurnMarkdown(turn: Turn): string {
   const chunks: string[] = [];
   for (const item of turn.items) {
-    if (item.kind === "assistant_text" && item.text.trim().length > 0) {
-      chunks.push(item.text.trim());
+    if (item.kind === "assistant_text") {
+      const visible = projectAssistantCodeComments(item.text, {
+        streaming: false,
+      }).visibleText.trim();
+      if (visible.length > 0) {
+        chunks.push(visible);
+      }
     }
   }
   if (chunks.length > 0) {
     return chunks.join("\n\n");
   }
-  return turn.response?.trim() ?? "";
+  return turn.response
+    ? projectAssistantCodeComments(turn.response, {
+        streaming: false,
+      }).visibleText.trim()
+    : "";
 }

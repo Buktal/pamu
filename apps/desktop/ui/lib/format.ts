@@ -359,14 +359,37 @@ export function resolveRemainingRateLimitMs(
   return null;
 }
 
-// Returns DESIGN.md semantic badge classes for each three-state CostConfidence level.
-export function confidenceBadgeClass(confidence: CostConfidence): string {
-  switch (confidence) {
-    case "known":
-      return "bg-success-surface text-success-surface-foreground";
-    case "estimated":
-      return "bg-info-surface text-info-surface-foreground";
-    case "unknown":
-      return "bg-warning-surface text-warning-surface-foreground";
+/** Maximum byte size for generating inline base64 image thumbnail previews in the renderer. */
+export const INLINE_IMAGE_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
+
+// Encodes raw bytes to standard base64 safely without overflowing call stacks on large buffers.
+export function encodeBytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const slice = bytes.subarray(offset, offset + chunkSize);
+    binary += String.fromCharCode(...slice);
   }
+  return btoa(binary);
+}
+
+// Encodes arbitrary UTF-8 strings (including CJK and emoji) to standard base64 safely in browser and Bun runtimes.
+export function encodeUtf8ToBase64(text: string): string {
+  return encodeBytesToBase64(new TextEncoder().encode(text));
+}
+
+// Formats a structured JSON string with 2-space indentation when valid, falling back to raw text.
+export function formatStructuredJsonText(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
 }

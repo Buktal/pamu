@@ -169,9 +169,7 @@ export function ConfirmDialogBody({
 
       {children ? (
         withinAlertDialog ? (
-          <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-            {children}
-          </div>
+          <div className="min-h-0 overflow-y-auto">{children}</div>
         ) : (
           children
         )
@@ -232,10 +230,7 @@ export function ConfirmDialog({
         ref={popupRef}
         data-testid={contentTestId}
         initialFocus={resolvedInitialFocus}
-        className={cn(
-          "flex max-h-[85dvh] flex-col overflow-hidden",
-          contentClassName,
-        )}
+        className={contentClassName}
       >
         <ConfirmDialogBody
           {...bodyProps}

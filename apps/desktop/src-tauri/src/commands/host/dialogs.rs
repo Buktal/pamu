@@ -33,7 +33,7 @@ pub async fn shell_pick_workspace_directory(main: MainWindow) -> HostResult<Opti
     main.app_handle()
         .dialog()
         .file()
-        .set_parent(main.webview_window())
+        .set_parent(main.window())
         .pick_folder(move |selection| {
             let _ = tx.send(selection);
         });
@@ -48,7 +48,7 @@ pub async fn shell_pick_attachments(main: MainWindow) -> HostResult<Vec<String>>
     main.app_handle()
         .dialog()
         .file()
-        .set_parent(main.webview_window())
+        .set_parent(main.window())
         .pick_files(move |selection| {
             let _ = tx.send(selection);
         });
@@ -73,7 +73,7 @@ pub(crate) async fn pick_save_file_path(
     main.app_handle()
         .dialog()
         .file()
-        .set_parent(main.webview_window())
+        .set_parent(main.window())
         .set_file_name(suggested_file_name)
         .add_filter(filter_label, extensions)
         .save_file(move |selection| {
@@ -90,11 +90,7 @@ async fn pick_single_executable_file(
     extensions: &[&str],
 ) -> HostResult<Option<String>> {
     let (tx, rx) = oneshot::channel();
-    let dialog = main
-        .app_handle()
-        .dialog()
-        .file()
-        .set_parent(main.webview_window());
+    let dialog = main.app_handle().dialog().file().set_parent(main.window());
     #[cfg(target_os = "windows")]
     let dialog = dialog
         .add_filter(filter_label, extensions)

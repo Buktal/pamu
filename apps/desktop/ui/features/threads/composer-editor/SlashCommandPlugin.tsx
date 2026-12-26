@@ -16,7 +16,6 @@ import {
   $isTextNode,
   type EditorState,
 } from "lexical";
-import { SlidersHorizontal, Terminal } from "lucide-react";
 import { useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useProviderCatalog } from "@/features/threads/composer-catalog/useProviderCatalog";
@@ -27,13 +26,13 @@ import {
 import { $createSlashCommandNode } from "./SlashCommandNode";
 import {
   createPromptStartSlashSnapshot,
+  formatSlashCommandDescription,
   isSlashPopupSuppressedByUpdateTags,
   type LocalSlashCommandAction,
   mergeSlashCommandCandidates,
   normalizeLeadingChineseSlash,
   rankSlashCommandCandidates,
   shouldNormalizeLeadingChineseSlash,
-  slashCommandBadgeKey,
 } from "./slashCommandHelpers";
 import {
   type ActiveComposerTokenSnapshot,
@@ -282,34 +281,26 @@ export function SlashCommandPlugin({
 
   const popoverItems = useMemo<ComposerTokenPopoverItem[]>(
     () =>
-      rankedCandidates.map((candidate) => {
-        const secondaryParts = [
-          candidate.argumentHint,
+      rankedCandidates.map((candidate) => ({
+        id: candidate.id,
+        label: `/${candidate.name}`,
+        secondary: formatSlashCommandDescription(
+          candidate.name,
           candidate.description,
-        ].filter((part): part is string => Boolean(part && part.length > 0));
-        return {
-          id: candidate.id,
-          label: `/${candidate.name}`,
-          secondary:
-            secondaryParts.length > 0 ? secondaryParts.join(" · ") : undefined,
-          kind: "command",
-          badge: t(slashCommandBadgeKey(candidate.source)),
-          icon:
-            candidate.source === "local" ? (
-              <SlidersHorizontal className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <Terminal className="size-3.5 shrink-0 text-muted-foreground" />
-            ),
-        };
-      }),
-    [rankedCandidates, t],
+          candidate.argumentHint,
+        ),
+        kind: "command",
+        hideIcon: true,
+      })),
+    [rankedCandidates],
   );
 
   return (
     <ComposerTokenPopover
       open={popover.isOpen}
       trigger="/"
-      title={t("composer.slashPopoverTitle")}
+      title={t("composer.slashSectionTitle")}
+      showHeader={true}
       items={popoverItems}
       selectedIndex={popover.selectedIndex}
       loading={isLoading}
@@ -319,7 +310,8 @@ export function SlashCommandPlugin({
           ? t("composer.slashNoMatches", { query: activeQuery })
           : t("composer.slashEmpty")
       }
-      footerHint={t("composer.slashKeyboardHint")}
+      hasQuery={activeQuery.length > 0}
+      searchHint={t("composer.slashSearchHint")}
       onSelect={commitCandidate}
       onHover={popover.setSelectedIndex}
     />

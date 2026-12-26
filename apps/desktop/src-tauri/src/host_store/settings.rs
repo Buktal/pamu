@@ -17,8 +17,9 @@ use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 pub use pamu_agent_runtime::host_contracts::{
     AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
     LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
-    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE,
-    MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, ThemePreference, WindowState,
+    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
+    MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo,
+    ThemePreference, WindowState,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -513,14 +514,7 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
     {
         return Err(SettingsError::InvalidSettings);
     }
-    if settings.disabled_user_skills.len() > MAX_DISABLED_USER_SKILLS
-        || settings.disabled_user_skills.iter().any(|name| {
-            let trimmed = name.trim();
-            trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control)
-        })
-    {
-        return Err(SettingsError::InvalidSettings);
-    }
+    validate_user_preset_maps(settings)?;
 
     let mut seen_secret_refs = HashSet::new();
     for (key, instance) in &settings.provider_instances {
@@ -549,6 +543,33 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
                 return Err(SettingsError::InvalidSettings);
             }
         }
+    }
+    Ok(())
+}
+
+/// Validates bounded disabled skill lists and per-workspace reasoning effort overrides.
+fn validate_user_preset_maps(settings: &DesktopSettings) -> Result<(), SettingsError> {
+    if settings.disabled_user_skills.len() > MAX_DISABLED_USER_SKILLS
+        || settings.disabled_user_skills.iter().any(|name| {
+            let trimmed = name.trim();
+            trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control)
+        })
+    {
+        return Err(SettingsError::InvalidSettings);
+    }
+    if settings.workspace_reasoning_efforts.len() > MAX_WORKSPACE_REASONING_EFFORT_ENTRIES
+        || settings.workspace_reasoning_efforts.iter().any(|(k, v)| {
+            let kt = k.trim();
+            let vt = v.trim();
+            kt.is_empty()
+                || kt.len() > 256
+                || kt.chars().any(char::is_control)
+                || vt.is_empty()
+                || vt.len() > 64
+                || vt.chars().any(char::is_control)
+        })
+    {
+        return Err(SettingsError::InvalidSettings);
     }
     Ok(())
 }

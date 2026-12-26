@@ -208,6 +208,7 @@ async fn create_search_thread(runtime: &AgentRuntime, workspace: &Path) -> Threa
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create search thread")

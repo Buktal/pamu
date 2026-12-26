@@ -88,3 +88,80 @@ fn sanitize_file_name_blocks_windows_reserved_device_bypass_inputs() {
         "report.pdf"
     );
 }
+
+/// Verifies on-demand `read_preview` returns base64 data URLs for staged and claimed PDF/PPTX
+/// attachments while keeping unsupported binary files suppressed.
+#[tokio::test]
+async fn read_preview_supports_staged_and_claimed_pdf_and_pptx_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let manager = AttachmentManager::for_database(&db_path);
+
+    let pdf_path = dir.path().join("notes.pdf");
+    std::fs::write(&pdf_path, b"%PDF-1.4\n%%EOF").unwrap();
+    let staged_pdf = manager
+        .stage(
+            "scope-doc".into(),
+            None,
+            StageAttachmentInput::LocalFile {
+                path: pdf_path.to_string_lossy().into_owned(),
+                source: TurnAttachmentSource::Picker,
+            },
+        )
+        .await
+        .unwrap();
+    let staged_url = manager.read_preview(None, &staged_pdf.id).unwrap();
+    assert!(
+        staged_url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("data:application/pdf;base64,"))
+    );
+
+    let pptx_bytes = b"PK\x03\x04pptx-preview";
+    let staged_pptx = manager
+        .stage(
+            "scope-doc".into(),
+            None,
+            StageAttachmentInput::InlineBytes {
+                file_name: "slides.pptx".into(),
+                mime_type: None,
+                data_base64: encoding::encode_base64(pptx_bytes),
+                source: TurnAttachmentSource::Drop,
+            },
+        )
+        .await
+        .unwrap();
+    let pptx_url = manager.read_preview(None, &staged_pptx.id).unwrap();
+    assert!(pptx_url.as_deref().is_some_and(|url| {
+        url.starts_with(
+            "data:application/vnd.openxmlformats-officedocument.presentationml.presentation;base64,",
+        )
+    }));
+
+    // Claimed thread attachment retains its `.pptx` extension so `read_preview` resolves without sidecar.
+    let thread_id = Uuid::new_v4();
+    let thread_dir = manager.thread_dir(thread_id);
+    std::fs::create_dir_all(&thread_dir).unwrap();
+    std::fs::write(thread_dir.join("att-1.pptx"), pptx_bytes).unwrap();
+    let claimed_url = manager.read_preview(Some(thread_id), "att-1.pptx").unwrap();
+    assert!(claimed_url.is_some());
+
+    // Macro-enabled `.xlsm` workbooks must also be previewable on demand.
+    let xlsm_path = dir.path().join("macro.xlsm");
+    std::fs::write(&xlsm_path, b"PK\x03\x04xlsm-preview").unwrap();
+    let staged_xlsm = manager
+        .stage(
+            "scope-doc".into(),
+            None,
+            StageAttachmentInput::LocalFile {
+                path: xlsm_path.to_string_lossy().into_owned(),
+                source: TurnAttachmentSource::Picker,
+            },
+        )
+        .await
+        .unwrap();
+    let xlsm_url = manager.read_preview(None, &staged_xlsm.id).unwrap();
+    assert!(xlsm_url.as_deref().is_some_and(|url| {
+        url.starts_with("data:application/vnd.ms-excel.sheet.macroenabled.12;base64,")
+    }));
+}

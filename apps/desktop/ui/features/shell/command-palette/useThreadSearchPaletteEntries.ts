@@ -12,6 +12,7 @@ import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import {
   appToast,
   type SettingsSection,
+  type ShellView,
   useDialogStore,
   useLayoutStore,
   useNavigationStore,
@@ -25,6 +26,7 @@ type SearchTranslator = TFunction;
 function buildPaletteLabels(t: SearchTranslator) {
   return {
     newThread: t("threadSearch.actionNewThread"),
+    openSchedules: t("threadSearch.actionOpenSchedules"),
     toggleSidebar: t("threadSearch.actionToggleSidebar"),
     toggleSidePane: t("threadSearch.actionToggleSidePane"),
     openFilesPane: t("threadSearch.actionOpenFilesPane"),
@@ -55,7 +57,7 @@ function buildPaletteLabels(t: SearchTranslator) {
 
 // Builds command palette action handlers that close the dialog before invoking each action.
 function buildPaletteHandlers(params: {
-  activeView: "home" | "settings";
+  activeView: ShellView;
   activeWorkspace: Workspace | null;
   activeWorktreePath: string | null;
   closeAndRun: (action: () => void) => void;
@@ -65,6 +67,8 @@ function buildPaletteHandlers(params: {
   return {
     onNewThread: () =>
       closeAndRun(() => useNavigationStore.getState().startNewThread()),
+    onOpenSchedules: () =>
+      closeAndRun(() => useNavigationStore.getState().openSchedules()),
     onToggleSidebar:
       activeView === "settings"
         ? undefined

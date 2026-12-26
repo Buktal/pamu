@@ -206,44 +206,56 @@ impl AgentRuntime {
             })
             .await?;
 
-        let (target_ids, skipped_ids, detached_connections) = {
+        let (target_ids, skipped_ids) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
             let mut targets = Vec::new();
             let mut skipped = Vec::new();
-            let mut connections = Vec::new();
-
             for (thread_id, is_archived) in archived_flags {
                 if !is_archived || state.deleting_threads.contains(&thread_id) {
                     skipped.push(thread_id);
                     continue;
                 }
                 state.deleting_threads.insert(thread_id);
-                state.live_turns.remove(&thread_id);
-                state.pre_dispatch_turns.remove(&thread_id);
-                clear_transient_thread_state_for_delete(&mut state, thread_id);
-                if let Some(connection) = state.connections.remove(&thread_id) {
-                    connections.push((connection.turn, connection.commands, connection.closed));
-                }
                 targets.push(thread_id);
             }
-            (targets, skipped, connections)
+            (targets, skipped)
         };
-
-        let mut delete_guard =
+        let mut parent_guard =
             DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), target_ids.clone());
+
+        let targets_for_children = target_ids.clone();
+        let cascade_ids = self
+            .inner
+            .store
+            .read(move |store| {
+                let mut ids = targets_for_children.clone();
+                for parent_id in targets_for_children {
+                    ids.extend(store.list_side_chat_thread_ids(parent_id)?);
+                }
+                Ok(ids)
+            })
+            .await?;
+
+        let detached_connections = self
+            .detach_connections_for_delete(&mut parent_guard, &cascade_ids)
+            .await;
+
+        let delete_guard =
+            DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), cascade_ids.clone());
         for (active_turn, commands, closed) in detached_connections {
             teardown_provider_connection(active_turn, commands, closed).await;
         }
 
         let target_ids_for_db = target_ids.clone();
+        let cascade_ids_for_refs = cascade_ids.clone();
         let (reclaimed_pages, collected_refs) = self
             .inner
             .store
             .write(move |store| {
                 let mut refs = Vec::new();
-                for &thread_id in &target_ids_for_db {
-                    if let Ok(thread_refs) = store.collect_thread_checkpoint_refs(thread_id) {
+                for &id in &cascade_ids_for_refs {
+                    if let Ok(thread_refs) = store.collect_thread_checkpoint_refs(id) {
                         refs.extend(thread_refs);
                     }
                 }
@@ -252,22 +264,13 @@ impl AgentRuntime {
             })
             .await?;
 
-        delete_attachment_dirs_off_lock(&self.inner, target_ids.clone()).await;
-
-        let persist = {
-            let mut state = self.inner.state.lock().await;
-            delete_guard.disarm();
-            finalize_deleted_threads_in_state(&mut state, &target_ids);
-            state.take_persist_batch()
-        };
-        let _ = persist.finish(&self.inner).await;
-
-        if let Some(hook) = self.checkpoint_lifecycle_hook()
-            && !target_ids.is_empty()
-        {
-            hook.cleanup_threads(target_ids.clone(), collected_refs)
-                .await;
-        }
+        self.finalize_cascade_thread_delete(
+            delete_guard,
+            cascade_ids,
+            collected_refs,
+            !target_ids.is_empty(),
+        )
+        .await;
 
         Ok(BatchDeleteThreadsResult {
             deleted_thread_ids: target_ids,
@@ -327,99 +330,155 @@ impl AgentRuntime {
         })
     }
 
+    /// Transitions reserved parent/side-chat threads into `deleting_threads` and detaches live connections.
+    async fn detach_connections_for_delete(
+        &self,
+        parent_guard: &mut DeletingThreadsGuard,
+        cascade_ids: &[Uuid],
+    ) -> Vec<(
+        Option<crate::runtime::state::ActiveTurn>,
+        tokio::sync::mpsc::Sender<pamu_provider_api::ProviderCommand>,
+        tokio::sync::watch::Receiver<()>,
+    )> {
+        let mut state = self.inner.state.lock().await;
+        parent_guard.disarm();
+        let mut connections = Vec::new();
+        for &id in cascade_ids {
+            state.deleting_threads.insert(id);
+            state.live_turns.remove(&id);
+            state.pre_dispatch_turns.remove(&id);
+            clear_transient_thread_state_for_delete(&mut state, id);
+            if let Some(connection) = state.connections.remove(&id) {
+                connections.push((connection.turn, connection.commands, connection.closed));
+            }
+        }
+        connections
+    }
+
+    /// Runs off-lock attachment removal, runtime state settlement, checkpoint cleanup, and hooks after SQLite deletion.
+    async fn finalize_cascade_thread_delete(
+        &self,
+        mut delete_guard: DeletingThreadsGuard,
+        cascade_ids: Vec<Uuid>,
+        collected_refs: Vec<crate::storage::StoredCheckpointRef>,
+        notify_inactivated: bool,
+    ) {
+        delete_attachment_dirs_off_lock(&self.inner, cascade_ids.clone()).await;
+
+        let persist = {
+            let mut state = self.inner.state.lock().await;
+            delete_guard.disarm();
+            finalize_deleted_threads_in_state(&mut state, &cascade_ids);
+            state.take_persist_batch()
+        };
+        let _ = persist.finish(&self.inner).await;
+
+        if let Some(hook) = self.checkpoint_lifecycle_hook()
+            && !cascade_ids.is_empty()
+        {
+            hook.cleanup_threads(cascade_ids, collected_refs).await;
+        }
+        if notify_inactivated && let Some(bindings) = self.inner.sibling_bindings.get() {
+            bindings.lifecycle_hooks.notify_threads_inactivated();
+        }
+    }
+
     /// Safely stops any active turn (including pre-dispatch `Starting` turns) and pending
     /// interactions, reclaims its provider subprocess, then hard-deletes SQLite records and
     /// thread attachments strictly outside `Mutex<State>`.
     pub async fn delete_thread(&self, thread_id: Uuid) -> Result<DeleteThreadResult, RuntimeError> {
         {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(thread_id)?;
-        }
-        let workspace_id = self
-            .inner
-            .store
-            .read(move |store| Ok(store.thread(thread_id)?.workspace_id))
-            .await?;
-
-        let (stopped_active_turn, closed_pending_interactions, active_connection) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
+            // Reserve `thread_id` before listing side chats so `create_thread` cannot spawn a racing child.
             state.deleting_threads.insert(thread_id);
+        }
+        let mut parent_guard =
+            DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), vec![thread_id]);
+        let (workspace_id, cascade_ids) = self
+            .inner
+            .store
+            .read(move |store| {
+                let ws_id = store.thread(thread_id)?.workspace_id;
+                let mut ids = store.list_side_chat_thread_ids(thread_id)?;
+                ids.push(thread_id);
+                Ok((ws_id, ids))
+            })
+            .await?;
 
-            // Detach the connection and record any active/starting live turn before removing it.
-            let detached = state.connections.remove(&thread_id);
-            let had_active_live_turn = state.live_turns.remove(&thread_id).is_some_and(|live| {
-                !live.status().is_terminal() && live.status() != TurnStatus::Queued
-            });
-            let had_pre_dispatch = state.pre_dispatch_turns.remove(&thread_id).is_some();
-            let stopped_queued = clear_transient_thread_state_for_delete(&mut state, thread_id);
-            state.emit_thread_activity(
-                thread_id,
-                crate::runtime::activity::WorkspaceHint::Known(workspace_id),
-                None,
-                ThreadActivityStatus::Idle,
-                None,
-            );
-
-            if let Some(connection) = detached {
-                let stopped = connection.turn.is_some()
-                    || had_active_live_turn
-                    || had_pre_dispatch
-                    || stopped_queued;
-                let closed_count = connection.requests.len();
-                for request in &connection.requests {
-                    state.broadcast_change(
-                        thread_id,
-                        ThreadChange::InteractionClosed {
-                            request_id: request.id,
-                        },
-                    );
-                }
-                (
-                    stopped,
-                    closed_count,
-                    Some((connection.turn, connection.commands, connection.closed)),
-                )
-            } else {
-                (
-                    had_active_live_turn || had_pre_dispatch || stopped_queued,
-                    0,
-                    None,
-                )
+        let (stopped_active_turn, closed_pending_interactions, detached_connections) = {
+            let mut state = self.inner.state.lock().await;
+            parent_guard.disarm();
+            for &id in &cascade_ids {
+                state.deleting_threads.insert(id);
             }
+
+            let mut stopped_any = false;
+            let mut closed_total = 0usize;
+            let mut connections = Vec::new();
+            for &id in &cascade_ids {
+                let detached = state.connections.remove(&id);
+                let had_active_live_turn = state.live_turns.remove(&id).is_some_and(|live| {
+                    !live.status().is_terminal() && live.status() != TurnStatus::Queued
+                });
+                let had_pre_dispatch = state.pre_dispatch_turns.remove(&id).is_some();
+                let stopped_queued = clear_transient_thread_state_for_delete(&mut state, id);
+                state.emit_thread_activity(
+                    id,
+                    crate::runtime::activity::WorkspaceHint::Known(workspace_id),
+                    None,
+                    ThreadActivityStatus::Idle,
+                    None,
+                );
+                if let Some(connection) = detached {
+                    if connection.turn.is_some()
+                        || had_active_live_turn
+                        || had_pre_dispatch
+                        || stopped_queued
+                    {
+                        stopped_any = true;
+                    }
+                    closed_total += connection.requests.len();
+                    for request in &connection.requests {
+                        state.broadcast_change(
+                            id,
+                            ThreadChange::InteractionClosed {
+                                request_id: request.id,
+                            },
+                        );
+                    }
+                    connections.push((connection.turn, connection.commands, connection.closed));
+                } else if had_active_live_turn || had_pre_dispatch || stopped_queued {
+                    stopped_any = true;
+                }
+            }
+            (stopped_any, closed_total, connections)
         };
 
-        let mut delete_guard =
-            DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), vec![thread_id]);
-        if let Some((active_turn, commands, closed)) = active_connection {
+        let delete_guard =
+            DeletingThreadsGuard::new(std::sync::Arc::downgrade(&self.inner), cascade_ids.clone());
+        for (active_turn, commands, closed) in detached_connections {
             teardown_provider_connection(active_turn, commands, closed).await;
         }
 
+        let ids_for_refs = cascade_ids.clone();
         let (reclaimed_pages, collected_refs) = self
             .inner
             .store
             .write(move |store| {
-                let refs = store
-                    .collect_thread_checkpoint_refs(thread_id)
-                    .unwrap_or_default();
+                let mut refs = Vec::new();
+                for &id in &ids_for_refs {
+                    if let Ok(thread_refs) = store.collect_thread_checkpoint_refs(id) {
+                        refs.extend(thread_refs);
+                    }
+                }
                 let reclaimed = store.delete_thread(thread_id)?;
                 Ok((reclaimed, refs))
             })
             .await?;
 
-        delete_attachment_dirs_off_lock(&self.inner, vec![thread_id]).await;
-
-        let persist = {
-            let mut state = self.inner.state.lock().await;
-            delete_guard.disarm();
-            finalize_deleted_threads_in_state(&mut state, &[thread_id]);
-            state.take_persist_batch()
-        };
-        let _ = persist.finish(&self.inner).await;
-
-        if let Some(hook) = self.checkpoint_lifecycle_hook() {
-            hook.cleanup_threads(vec![thread_id], collected_refs).await;
-        }
+        self.finalize_cascade_thread_delete(delete_guard, cascade_ids, collected_refs, true)
+            .await;
 
         Ok(DeleteThreadResult {
             thread_id,

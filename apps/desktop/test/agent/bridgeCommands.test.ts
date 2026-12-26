@@ -57,6 +57,7 @@ import { importNativeMcpServer } from "@/agent/extensions";
 import {
   cancelAppExit,
   confirmAppExit,
+  dismissUncleanExit,
   getStartupRecovery,
   openLocalLogDir,
   openProviderDocs,
@@ -573,6 +574,7 @@ describe("In-memory desktop bridge command wrappers", () => {
       reconciledTurns: reconciled,
       uncleanExit: null,
     });
+    await dismissUncleanExit();
     await openLocalLogDir();
     await openProviderDocs("antigravity");
     expect(await pickProviderExecutable()).toBe("C:/Tools/agy.exe");
@@ -609,6 +611,7 @@ describe("In-memory desktop bridge command wrappers", () => {
       { command: "shell_cancel_exit", args: undefined },
       { command: "shell_confirm_exit", args: undefined },
       { command: "shell_startup_recovery", args: undefined },
+      { command: "shell_dismiss_unclean_exit", args: undefined },
       { command: "shell_open_log_dir", args: undefined },
       {
         command: "shell_open_provider_docs",

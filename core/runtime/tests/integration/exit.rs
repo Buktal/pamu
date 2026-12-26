@@ -297,6 +297,7 @@ async fn exit_summary_and_cooperative_shutdown_block_new_work() {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await,
         Err(RuntimeError::Core(

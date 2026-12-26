@@ -909,6 +909,7 @@ async fn session_ops_compaction_boundary_matrix() {
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

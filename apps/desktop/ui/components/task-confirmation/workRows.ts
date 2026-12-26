@@ -6,6 +6,7 @@ import type {
 } from "@pamu/contracts";
 import type { TFunction } from "i18next";
 import {
+  Clock,
   CloudUpload,
   FolderGit2,
   GitBranch,
@@ -241,6 +242,23 @@ function serviceSections(
           status: t("exit.localGitWriteStatus"),
           tone: "warning",
           testId: `exit-local-git-write-${item.operationId}`,
+        }),
+      ),
+    },
+    {
+      id: "scheduled-pre-turns",
+      heading: "exit.activeScheduledPreTurnsHeading",
+      icon: Clock,
+      tone: "warning",
+      testId: "exit-scheduled-pre-turns-section",
+      rows: (summary.activeScheduledPreTurns ?? []).map(
+        (item): WorkRow => ({
+          id: item.runId,
+          title: item.taskTitle,
+          detail: item.workspaceId,
+          status: t("exit.scheduledPreTurnStatus"),
+          tone: "warning",
+          testId: `exit-scheduled-pre-turn-${item.runId}`,
         }),
       ),
     },

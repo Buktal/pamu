@@ -1,0 +1,226 @@
+//! Unit tests for `jiff`-backed schedule validation, interval stepping,
+//! weekday filtering, IANA timezone resolution, and DST transitions.
+
+use std::time::Duration;
+
+use super::{
+    MIN_SCHEDULE_INTERVAL_MS, SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES, ScheduledTaskError,
+    TaskSchedule, compute_next_run_at, normalize_and_validate_gate_command,
+    normalize_and_validate_schedule, normalize_and_validate_task_title, run_gate_command,
+    validate_task_prompt,
+};
+
+#[test]
+fn validates_once_schedule_future_and_paused_rules() {
+    let now_ms = 1_700_000_000_000;
+    let past = TaskSchedule::Once {
+        run_at_ms: now_ms - 1_000,
+    };
+    let future = TaskSchedule::Once {
+        run_at_ms: now_ms + 60_000,
+    };
+    assert_eq!(
+        normalize_and_validate_schedule(&past, now_ms, true),
+        Err(ScheduledTaskError::PastOnceTime)
+    );
+    assert!(normalize_and_validate_schedule(&past, now_ms, false).is_ok());
+    assert!(normalize_and_validate_schedule(&future, now_ms, true).is_ok());
+    assert_eq!(
+        compute_next_run_at(&future, now_ms).unwrap(),
+        Some(now_ms + 60_000)
+    );
+    assert_eq!(compute_next_run_at(&future, now_ms + 60_000).unwrap(), None);
+}
+
+#[test]
+fn rejects_short_intervals_and_steps_without_drift() {
+    let now_ms = 1_700_000_000_000;
+    let too_short = TaskSchedule::Interval {
+        every_ms: MIN_SCHEDULE_INTERVAL_MS - 1,
+        anchor_ms: now_ms,
+    };
+    assert_eq!(
+        normalize_and_validate_schedule(&too_short, now_ms, true),
+        Err(ScheduledTaskError::InvalidSchedule)
+    );
+
+    let anchored = TaskSchedule::Interval {
+        every_ms: 300_000,
+        anchor_ms: 1_000_000,
+    };
+    assert!(normalize_and_validate_schedule(&anchored, 1_000_000, true).is_ok());
+    // When multiple intervals elapse while offline, next slot stays aligned to anchor_ms + k * every_ms.
+    assert_eq!(
+        compute_next_run_at(&anchored, 1_750_000).unwrap(),
+        Some(1_900_000)
+    );
+    assert_eq!(
+        compute_next_run_at(&anchored, 1_000_000).unwrap(),
+        Some(1_300_000)
+    );
+    assert_eq!(
+        compute_next_run_at(&anchored, 500_000).unwrap(),
+        Some(1_000_000)
+    );
+}
+
+#[test]
+fn validates_and_deduplicates_fixed_time_weekdays_and_timezone() {
+    let now_ms = 1_700_000_000_000;
+    let bad_days = TaskSchedule::FixedTime {
+        hour: 9,
+        minute: 0,
+        weekdays: vec![],
+        timezone: None,
+    };
+    assert_eq!(
+        normalize_and_validate_schedule(&bad_days, now_ms, true),
+        Err(ScheduledTaskError::InvalidSchedule)
+    );
+
+    let out_of_range = TaskSchedule::FixedTime {
+        hour: 9,
+        minute: 0,
+        weekdays: vec![0],
+        timezone: None,
+    };
+    assert_eq!(
+        normalize_and_validate_schedule(&out_of_range, now_ms, true),
+        Err(ScheduledTaskError::InvalidSchedule)
+    );
+
+    let bad_tz = TaskSchedule::FixedTime {
+        hour: 9,
+        minute: 0,
+        weekdays: vec![1],
+        timezone: Some("Mars/Olympus".to_string()),
+    };
+    assert_eq!(
+        normalize_and_validate_schedule(&bad_tz, now_ms, true),
+        Err(ScheduledTaskError::InvalidSchedule)
+    );
+
+    let valid = TaskSchedule::FixedTime {
+        hour: 9,
+        minute: 30,
+        weekdays: vec![5, 1, 5, 3],
+        timezone: Some("UTC".to_string()),
+    };
+    let normalized = normalize_and_validate_schedule(&valid, now_ms, true).unwrap();
+    assert_eq!(
+        normalized,
+        TaskSchedule::FixedTime {
+            hour: 9,
+            minute: 30,
+            weekdays: vec![1, 3, 5],
+            timezone: Some("UTC".to_string()),
+        }
+    );
+}
+
+#[test]
+fn computes_fixed_time_weekday_rollover_and_dst_spring_forward() {
+    // 2025-03-09 is US spring-forward DST day in America/New_York (02:00 jumps to 03:00 EDT).
+    let before_dst: jiff::Timestamp = "2025-03-09T06:00:00Z".parse().unwrap();
+    let dst_schedule = TaskSchedule::FixedTime {
+        hour: 2,
+        minute: 30,
+        weekdays: vec![7],
+        timezone: Some("America/New_York".to_string()),
+    };
+    let next_ms = compute_next_run_at(&dst_schedule, before_dst.as_millisecond())
+        .unwrap()
+        .unwrap();
+    // jiff `compatible()` resolves non-existent 02:30 EST -> 03:30 EDT (07:30 UTC).
+    let expected: jiff::Timestamp = "2025-03-09T07:30:00Z".parse().unwrap();
+    assert_eq!(next_ms, expected.as_millisecond());
+
+    // Friday after 09:00 UTC skips weekend to Monday 09:00 UTC when weekdays = Mon..Fri.
+    let fri_after: jiff::Timestamp = "2025-03-07T10:00:00Z".parse().unwrap();
+    let weekday_schedule = TaskSchedule::FixedTime {
+        hour: 9,
+        minute: 0,
+        weekdays: vec![1, 2, 3, 4, 5],
+        timezone: Some("UTC".to_string()),
+    };
+    let next_weekday = compute_next_run_at(&weekday_schedule, fri_after.as_millisecond())
+        .unwrap()
+        .unwrap();
+    let expected_mon: jiff::Timestamp = "2025-03-10T09:00:00Z".parse().unwrap();
+    assert_eq!(next_weekday, expected_mon.as_millisecond());
+}
+
+#[test]
+fn normalizes_title_prompt_and_gate_command_boundaries() {
+    assert_eq!(
+        normalize_and_validate_task_title("  Morning\nSummary  ").unwrap(),
+        "Morning Summary"
+    );
+    assert_eq!(
+        normalize_and_validate_task_title("   "),
+        Err(ScheduledTaskError::EmptyTitle)
+    );
+    assert_eq!(
+        normalize_and_validate_task_title(&"a".repeat(121)),
+        Err(ScheduledTaskError::TitleTooLong)
+    );
+    assert!(validate_task_prompt("", true).is_ok());
+    assert!(validate_task_prompt("", false).is_err());
+    assert!(validate_task_prompt(&"x".repeat(262_145), false).is_err());
+    assert_eq!(
+        normalize_and_validate_gate_command(Some("   ")).unwrap(),
+        None
+    );
+    assert_eq!(
+        normalize_and_validate_gate_command(Some("git status")).unwrap(),
+        Some("git status".to_string())
+    );
+    assert_eq!(
+        normalize_and_validate_gate_command(Some("echo\0bad")),
+        Err(ScheduledTaskError::InvalidGateCommand)
+    );
+}
+
+#[tokio::test]
+async fn gate_command_bounds_output_at_and_above_max_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let at_bound_script = if cfg!(windows) {
+        "for /l %i in (1,1,1024) do @echo 123456"
+    } else {
+        "i=0; while [ $i -lt 1024 ]; do printf '1234567\\n'; i=$((i+1)); done"
+    };
+    let at_bound = run_gate_command(
+        at_bound_script,
+        dir.path(),
+        Duration::from_secs(10),
+        SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
+    assert!(at_bound.passed);
+    assert_eq!(at_bound.failure_message, None);
+    let at_text = at_bound.output.expect("at-bound output should be captured");
+    assert!(at_text.len() <= SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES);
+    assert_eq!(at_text.lines().count(), 1024);
+
+    let over_bound_script = if cfg!(windows) {
+        "(for /l %i in (1,1,1200) do @echo 12345678) & (for /l %i in (1,1,100) do @echo err12345 1>&2)"
+    } else {
+        "i=0; while [ $i -lt 1200 ]; do echo 12345678; i=$((i+1)); done; j=0; while [ $j -lt 100 ]; do echo err12345 >&2; j=$((j+1)); done"
+    };
+    let over_bound = run_gate_command(
+        over_bound_script,
+        dir.path(),
+        Duration::from_secs(10),
+        SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
+    assert!(over_bound.passed);
+    assert_eq!(over_bound.failure_message, None);
+    let over_text = over_bound
+        .output
+        .expect("over-bound output should be captured");
+    assert!(!over_text.is_empty());
+    assert!(over_text.len() <= SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES);
+}

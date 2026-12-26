@@ -16,6 +16,7 @@
 | `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`          | `14` / `12` / `20` px  |
 | `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`    | `13` / `12` / `20` px  |
 | `MAX_DISABLED_USER_SKILLS`                                                | `256`                  |
+| `MAX_WORKSPACE_REASONING_EFFORT_ENTRIES`                                  | `256`                  |
 | `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
 | `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
 | `MAX_CONNECTION_NOTICES`                                                  | `16`                   |
@@ -25,22 +26,44 @@
 
 ### 线程、历史分页、检索与草稿
 
-| 常量                                                     | 值                    |
-| -------------------------------------------------------- | --------------------- |
-| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS` | `120` / `80` 字符     |
-| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`      | `200` 轮 / `2 MiB`    |
-| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`        | `200` / `3` 字符      |
-| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`        | `50` / `240`          |
-| `COMPOSER_DRAFT_MAX_BYTES` / `MAX_COMPOSER_DRAFTS`       | `256 KiB` / `64` 线程 |
-| `MAX_WORKSPACES`（`storage/workspaces.rs`）              | `200`                 |
+| 常量                                                             | 值                    |
+| ---------------------------------------------------------------- | --------------------- |
+| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`         | `120` / `80` 字符     |
+| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`              | `200` 轮 / `2 MiB`    |
+| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS` | `500` 轮 / `400` 段   |
+| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）            | `64` 条               |
+| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                     | `50` 条               |
+| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                | `200` / `3` 字符      |
+| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                | `50` / `240`          |
+| `COMPOSER_DRAFT_MAX_BYTES` / `MAX_COMPOSER_DRAFTS`               | `256 KiB` / `64` 线程 |
+| `MAX_WORKSPACES`（`storage/workspaces.rs`）                      | `200`                 |
+
+### 本地定时任务
+
+| 常量                                                                        | 值                     |
+| --------------------------------------------------------------------------- | ---------------------- |
+| `MAX_SCHEDULED_TASKS` / `MAX_RUNS_PER_SCHEDULED_TASK`                       | `100` / `100`          |
+| `SCHEDULED_TASK_RUN_RETENTION_DAYS` / `MAX_CONCURRENT_SCHEDULED_DISPATCHES` | `90` 天 / `3`          |
+| `MIN_SCHEDULE_INTERVAL_MS` / `SCHEDULED_TASK_MISFIRE_GRACE_MS`              | `60 s` / `15 min`      |
+| `SCHEDULED_TASK_WAKE_SETTLE_MS`                                             | `15 s`                 |
+| `MAX_SCHEDULED_TASK_TITLE_CHARS` / `MAX_SCHEDULED_TASK_PROMPT_BYTES`        | `120` 字符 / `256 KiB` |
+| `MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES` / `MAX_SCHEDULED_TASK_REFERENCES`    | `512 KiB` / `64` 条    |
+| `MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS`                                     | `2,048` 字符           |
+| `SCHEDULED_TASK_GATE_TIMEOUT_MS` / `SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES`   | `60 s` / `8 KiB`       |
 
 ### 附件与工作区浏览
 
-| 常量                                                                             | 值                       |
-| -------------------------------------------------------------------------------- | ------------------------ |
-| `MAX_TURN_ATTACHMENTS` / `MAX_TURN_ATTACHMENTS_TOTAL_BYTES`                      | `8` 个 / `50 MiB`        |
-| `OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES` / `MAX_STAGING_CONCURRENCY_PER_SCOPE`     | `15 KiB` / `2`           |
-| `WORKSPACE_DIR_MAX_ENTRIES` / `WORKSPACE_PREVIEW_MAX_BYTES` / `MAX_WATCHED_DIRS` | `2,000` / `8 MiB` / `64` |
+| 常量                                                                             | 值                           |
+| -------------------------------------------------------------------------------- | ---------------------------- |
+| `MAX_TURN_ATTACHMENTS` / `MAX_TURN_ATTACHMENTS_TOTAL_BYTES`                      | `8` 个 / `50 MiB`            |
+| `MAX_IMAGE_ANNOTATIONS` / `MAX_IMAGE_ANNOTATION_HISTORY`                         | `200` 条 / `64` 步           |
+| `MAX_IMAGE_ANNOTATION_EXPORT_PIXELS` / `MAX_IMAGE_ANNOTATION_TEXT_CHARS`         | `32,000,000` px / `200` 字符 |
+| `MAX_IMAGE_ANNOTATION_PEN_POINTS`                                                | `2,048` 点                   |
+| `OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES` / `MAX_STAGING_CONCURRENCY_PER_SCOPE`     | `15 KiB` / `2`               |
+| `WORKSPACE_DIR_MAX_ENTRIES` / `WORKSPACE_PREVIEW_MAX_BYTES` / `MAX_WATCHED_DIRS` | `2,000` / `8 MiB` / `64`     |
+| `WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES`                                           | `25 MiB`                     |
+| `MAX_DOCUMENT_ATTACHMENT_CACHE_ENTRIES` / `MAX_DOCUMENT_ATTACHMENT_CACHE_BYTES`  | `16` 条 / `64 MiB`           |
+| `MAX_LINK_RESOLUTION_CACHE` / `LINK_RESOLUTION_TTL_MS`                           | `512` 条 / `15 s`            |
 
 ### 受管 Worktree、检查点与远端交付
 
@@ -67,19 +90,28 @@
 
 ### 会话进阶操作与子 Agent
 
-| 常量                                                                                                                | 值                           |
-| ------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `MAX_SUBAGENT_TRACE_ITEMS` / `MAX_SUBAGENT_TRACE_ITEM_BYTES`                                                        | `128` / `4 KiB`              |
-| `MAX_SUBAGENT_TRACE_TOTAL_BYTES` / `MAX_OPEN_SUBAGENT_TABS` / `MAX_CAPSULE_SUBAGENT_ENTRIES`                        | `64 KiB` / `8` / `32`        |
-| `CONTEXT_HANDOFF_MAX_TOKENS` / `CONTEXT_HANDOFF_MAX_BYTES`                                                          | `16,000` / `64 KiB`          |
-| `CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW` / `CONTEXT_HANDOFF_MIN_RESERVE_TOKENS` / `CONTEXT_HANDOFF_RESERVE_PERCENT` | `128,000` / `16,000` / `25%` |
-| `CONTEXT_HANDOFF_MAX_MESSAGE_BYTES` / `CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES`                                      | `6 KiB` / `512 B`            |
-| `NATIVE_SESSION_SCAN_PAGE_SIZE` / `NATIVE_SESSION_SCAN_MAX_TOTAL`                                                   | `100` / `500`                |
-| `NATIVE_SESSION_META_MAX_LINES` / `NATIVE_SESSION_META_MAX_BYTES`                                                   | `16` / `64 KiB`              |
-| `NATIVE_SESSION_FILE_TIMEOUT_MS` / `NATIVE_SESSION_SCAN_TIMEOUT_MS`                                                 | `5 s` / `30 s`               |
-| `NATIVE_SESSION_IMPORT_MAX_TURNS` / `NATIVE_SESSION_IMPORT_MAX_BYTES`                                               | `200` / `4 MiB`              |
-| `CONTEXT_COMPACTION_TIMEOUT_MS` / `CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS`                                        | `180 s` / `15 s`             |
-| `MAX_QUEUED_COMPACTIONS_PER_THREAD` / `THREAD_FORK_NATIVE_TIMEOUT_MS`                                               | `1` / `30 s`                 |
+| 常量                                                                                                                | 值                                     |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `MAX_SUBAGENT_TRACE_ITEMS` / `MAX_SUBAGENT_TRACE_ITEM_BYTES`                                                        | `128` / `64 KiB`                       |
+| `MAX_SUBAGENT_TRACE_TOTAL_BYTES` / `MAX_OPEN_SUBAGENT_TABS` / `MAX_CAPSULE_SUBAGENT_ENTRIES`                        | `256 KiB` / `8` / `32`                 |
+| `MAX_HYDRATED_SUBAGENT_MESSAGES`（`packages/claude-bridge/src/subagents/bounds.ts`）                                | `100` 条                               |
+| `MAX_OPEN_SIDE_CHAT_TABS` / `MAX_SELECTION_QUOTES_PER_TURN`                                                         | `8` / `8`                              |
+| `MAX_OPEN_BROWSER_TABS` / `MAX_BROWSER_LOCAL_ASSET_BYTES`                                                           | `4` / `32 MiB`                         |
+| `MAX_BROWSER_URL_CHARS`                                                                                             | `4,096` 字符                           |
+| `MAX_WEB_ELEMENT_TEXT_CHARS` / `MAX_WEB_ELEMENT_HTML_CHARS`                                                         | `2,000` / `4,000` 字符                 |
+| 本地 HTML 预览服务（`local_server.rs`）：Token LRU / 并发连接 / 请求头 / 读超时 / 写超时                            | `32` / `32` / `8 KiB` / `5 s` / `15 s` |
+| 元素拾取轮询（`browser_preview/mod.rs`）：间隔 / 最大次数（总超时）                                                 | `75 ms` / `4,000`（`5 min`）           |
+| `MAX_SELECTION_QUOTE_CHARS` / `MAX_SELECTION_QUOTES_TOTAL_CHARS`                                                    | `8,000` / `16,000` 字符                |
+| `MAX_PPTX_ELEMENT_COMMENT_CHARS`                                                                                    | `1,000` 字符                           |
+| `CONTEXT_HANDOFF_MAX_TOKENS` / `CONTEXT_HANDOFF_MAX_BYTES`                                                          | `16,000` / `64 KiB`                    |
+| `CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW` / `CONTEXT_HANDOFF_MIN_RESERVE_TOKENS` / `CONTEXT_HANDOFF_RESERVE_PERCENT` | `128,000` / `16,000` / `25%`           |
+| `CONTEXT_HANDOFF_MAX_MESSAGE_BYTES` / `CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES`                                      | `6 KiB` / `512 B`                      |
+| `NATIVE_SESSION_SCAN_PAGE_SIZE` / `NATIVE_SESSION_SCAN_MAX_TOTAL`                                                   | `100` / `500`                          |
+| `NATIVE_SESSION_META_MAX_LINES` / `NATIVE_SESSION_META_MAX_BYTES`                                                   | `16` / `64 KiB`                        |
+| `NATIVE_SESSION_FILE_TIMEOUT_MS` / `NATIVE_SESSION_SCAN_TIMEOUT_MS`                                                 | `5 s` / `30 s`                         |
+| `NATIVE_SESSION_IMPORT_MAX_TURNS` / `NATIVE_SESSION_IMPORT_MAX_BYTES`                                               | `200` / `4 MiB`                        |
+| `CONTEXT_COMPACTION_TIMEOUT_MS` / `CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS`                                        | `180 s` / `15 s`                       |
+| `MAX_QUEUED_COMPACTIONS_PER_THREAD` / `THREAD_FORK_NATIVE_TIMEOUT_MS`                                               | `1` / `30 s`                           |
 
 ### 扩展、外部 MCP、市场与用量定价
 

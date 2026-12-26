@@ -531,6 +531,7 @@ impl LiveTurnState {
                     status,
                     can_cancel,
                     ended_at,
+                    trace_items,
                     ..
                 } if (*status != SubagentStatus::Idle && !status.is_terminal())
                     || (*status == SubagentStatus::Idle
@@ -545,6 +546,7 @@ impl LiveTurnState {
                     if ended_at.is_none() {
                         *ended_at = Some(now_ms);
                     }
+                    crate::turn::subagent::settle_open_subagent_trace_items(trace_items, *status);
                     self.dirty_item_indices.insert(idx);
                     self.dirty_for_disk = true;
                     updated.push(item.clone());

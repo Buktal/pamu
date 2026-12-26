@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   ANTIGRAVITY_AUTH_EVENT,
+  BROWSER_PREVIEW_EVENT,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
   GIT_CHANGED_EVENT,
@@ -16,6 +17,7 @@ import {
   PROVIDER_AUTH_CHANGED_EVENT,
   RUNTIME_QUOTA_UPDATED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
+  SCHEDULED_TASKS_CHANGED_EVENT,
   THREADS_AUTO_ARCHIVED_EVENT,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
@@ -48,6 +50,7 @@ import {
   getGitDiff,
   getGitStatus,
   getThreadHistoryAroundTurn,
+  getThreadTrace,
   getTurnItemDetail,
   importNativeSessions,
   interruptTurn,
@@ -56,6 +59,7 @@ import {
   listNativeSessions,
   listProviderCatalog,
   listPullRequestLinkedThreads,
+  listSideChats,
   listTerminals,
   listWorkspaceDirectory,
   listWorkspaces,
@@ -90,7 +94,11 @@ import {
   writeTerminal,
 } from "@/agent/client";
 import {
+  browserPreviewGoBack,
+  browserPreviewGoForward,
+  cancelBrowserElementPicker,
   checkForUpdates,
+  closeBrowserPreview,
   createProviderInstance,
   deleteProviderInstance,
   downloadUpdate,
@@ -104,14 +112,19 @@ import {
   getUpdateState,
   getWorktreesDirectoryInfo,
   installUpdateAndRestart,
+  navigateBrowserPreview,
   openInExternalEditor,
   openLocalDataDir,
   pickAttachments,
   pickDatabaseSnapshot,
   pickTerminalShell,
   pickWorkspaceDirectory,
+  prepareBrowserWorkspaceFile,
+  reloadBrowserPreview,
   resetLocalData,
   restoreDatabaseSnapshot,
+  startBrowserElementPicker,
+  syncBrowserPreviewBounds,
   updateDesktopSettings,
   updateProviderInstance,
 } from "@/agent/shell";
@@ -155,6 +168,26 @@ describe("generated IPC bindings dispatch coverage", () => {
     await pickTerminalShell();
     await pickWorkspaceDirectory();
     await pickAttachments();
+    await navigateBrowserPreview({
+      tabId: "browser:1",
+      url: "http://localhost:5173/",
+      bounds: { x: 0, y: 0, width: 400, height: 300, visible: true },
+    });
+    await syncBrowserPreviewBounds({
+      tabId: "browser:1",
+      bounds: { x: 0, y: 0, width: 400, height: 300, visible: false },
+    });
+    await reloadBrowserPreview("browser:1");
+    await browserPreviewGoBack("browser:1");
+    await browserPreviewGoForward("browser:1");
+    await startBrowserElementPicker("browser:1");
+    await cancelBrowserElementPicker("browser:1");
+    await closeBrowserPreview("browser:1");
+    await prepareBrowserWorkspaceFile({
+      workspaceId: "ws-1",
+      relativePath: "index.html",
+      worktreePath: null,
+    });
     await createProviderInstance({
       providerKind: "claude",
       displayName: "Claude Custom",
@@ -195,6 +228,15 @@ describe("generated IPC bindings dispatch coverage", () => {
         "shell_pick_terminal_shell",
         "shell_pick_workspace_directory",
         "shell_pick_attachments",
+        "shell_browser_navigate",
+        "shell_browser_sync_bounds",
+        "shell_browser_reload",
+        "shell_browser_go_back",
+        "shell_browser_go_forward",
+        "shell_browser_start_element_picker",
+        "shell_browser_cancel_element_picker",
+        "shell_browser_close",
+        "shell_browser_prepare_workspace_file",
         "shell_create_provider_instance",
         "shell_update_provider_instance",
         "shell_delete_provider_instance",
@@ -208,15 +250,21 @@ describe("generated IPC bindings dispatch coverage", () => {
     const openEditorUser = fake.invokes.find(
       (entry) =>
         entry.command === "shell_open_in_external_editor" &&
-        (entry.args as Record<string, unknown>)?.userExtensionPath ===
-          "~/.claude/CLAUDE.md",
+        (
+          (entry.args as Record<string, unknown>)?.request as
+            | Record<string, unknown>
+            | undefined
+        )?.userExtensionPath === "~/.claude/CLAUDE.md",
     );
     expect(openEditorUser?.args).toEqual({
-      workspaceId: null,
-      relativePath: null,
-      line: 10,
-      worktreePath: null,
-      userExtensionPath: "~/.claude/CLAUDE.md",
+      request: {
+        workspaceId: null,
+        relativePath: null,
+        line: 10,
+        column: null,
+        worktreePath: null,
+        userExtensionPath: "~/.claude/CLAUDE.md",
+      },
     });
   });
 
@@ -387,6 +435,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       workspacePath: "/repo/pamu",
     });
     await searchThreads({ query: "needle" });
+    await listSideChats("parent-1");
     await createThread({
       workspace: "/repo/pamu",
       provider: {
@@ -414,6 +463,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     await deleteComposerDraft("th-1");
     await fetchThreadSnapshot("th-1");
     await getThreadHistoryAroundTurn({ threadId: "th-1", turnId: "turn-1" });
+    await getThreadTrace("th-1");
     await getTurnItemDetail({
       threadId: "th-1",
       turnId: "turn-1",
@@ -446,6 +496,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "agent_list_provider_catalog",
       "agent_search_threads",
+      "agent_list_side_chats",
       "agent_create_thread",
       "agent_set_thread_execution_settings",
       "agent_archive_thread",
@@ -457,6 +508,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_delete_composer_draft",
       "agent_snapshot",
       "agent_get_thread_history_around_turn",
+      "agent_get_thread_trace",
       "agent_get_turn_item_detail",
       "agent_interrupt",
       "agent_stage_attachment",
@@ -468,7 +520,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     ]);
   });
 
-  test("all 13 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
+  test("all 15 generated tauri-specta host event bindings subscribe, deliver payloads, and unlisten cleanly", async () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
@@ -476,6 +528,10 @@ describe("generated IPC bindings dispatch coverage", () => {
       {
         name: ANTIGRAVITY_AUTH_EVENT,
         payload: { type: "started", instanceId: "ag-1" },
+      },
+      {
+        name: BROWSER_PREVIEW_EVENT,
+        payload: { type: "picker_cancelled", tabId: "browser:1" },
       },
       { name: EXIT_PROMPT_EVENT, payload: { activeTurns: [] } },
       { name: EXIT_SETTLING_EVENT, payload: null },
@@ -506,6 +562,10 @@ describe("generated IPC bindings dispatch coverage", () => {
           hasPendingInteraction: false,
           completedAt: 1,
         },
+      },
+      {
+        name: SCHEDULED_TASKS_CHANGED_EVENT,
+        payload: { taskId: "task-1" },
       },
       {
         name: THREADS_AUTO_ARCHIVED_EVENT,

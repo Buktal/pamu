@@ -135,7 +135,16 @@ impl AgentRuntime {
                 crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
             ));
         }
-        let next_mode = permission_mode.unwrap_or(existing.permission_mode);
+        let next_mode = if existing.side_chat_parent_thread_id.is_some() {
+            if permission_mode.is_some_and(|mode| mode != PermissionMode::ReadOnly) {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::CommandConflict,
+                ));
+            }
+            PermissionMode::ReadOnly
+        } else {
+            permission_mode.unwrap_or(existing.permission_mode)
+        };
         let next_model = match model_id {
             Some(value) => value
                 .as_deref()
@@ -303,6 +312,9 @@ impl AgentRuntime {
         };
         self.teardown_idle_connection(thread_id, idle_connection, drained_subagents, now_ms)
             .await;
+        if let Some(bindings) = self.inner.sibling_bindings.get() {
+            bindings.lifecycle_hooks.notify_threads_inactivated();
+        }
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(Some(updated))
     }
@@ -455,5 +467,116 @@ impl AgentRuntime {
             .await?;
         self.annotate_threads_instance_status(&mut threads).await;
         Ok(threads)
+    }
+
+    /// Returns whether `thread_id` currently has any active/queued turn, interaction, or subagent.
+    pub(crate) async fn is_thread_busy(&self, thread_id: Uuid) -> bool {
+        let state = self.inner.state.lock().await;
+        state.thread_work_status(thread_id).has_any_blocking_work()
+    }
+
+    /// Resolves and sanitizes a provider instance launch spec for scheduled task validation/dispatch.
+    pub(crate) fn resolve_instance_for_scheduled_task(
+        &self,
+        instance_id: &str,
+    ) -> Result<pamu_provider_api::ProviderLaunchSpec, RuntimeError> {
+        let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
+        let adapter = self.provider(&resolved.runtime_launch.spec.provider)?;
+        adapter
+            .normalize_settings(resolved.runtime_launch.spec)
+            .map_err(|err| {
+                RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
+            })
+    }
+
+    /// Resets an idle thread's `native_session` and context counters before a `fresh_session` scheduled run.
+    pub(crate) async fn prepare_thread_for_fresh_scheduled_run(
+        &self,
+        thread_id: Uuid,
+        instance_id: &str,
+        permission_mode: PermissionMode,
+        model_id: Option<String>,
+        reasoning_effort: Option<String>,
+    ) -> Result<Thread, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+            if state.thread_work_status(thread_id).has_any_blocking_work() {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::TurnInProgress,
+                ));
+            }
+        }
+        let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
+        let adapter = self.provider(&resolved.runtime_launch.spec.provider)?;
+        let provider_spec = adapter
+            .normalize_settings(resolved.runtime_launch.spec)
+            .map_err(|err| {
+                RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
+            })?;
+        self.inner.ensure_thread_seq(thread_id).await?;
+        let now_ms = now_epoch_millis();
+        let (idle_connection, drained_subagents) = {
+            let mut state = self.inner.state.lock().await;
+            if state.thread_work_status(thread_id).has_any_blocking_work() {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::TurnInProgress,
+                ));
+            }
+            detach_idle_connection(&mut state, thread_id)
+        };
+        self.teardown_idle_connection(thread_id, idle_connection, drained_subagents, now_ms)
+            .await;
+
+        let inst_id = resolved.instance_id;
+        let display_name = resolved.display_name;
+        let accent_color = resolved.accent_color;
+        let mut updated = self
+            .inner
+            .store
+            .write(move |store| {
+                store.reset_thread_for_fresh_scheduled_run(
+                    thread_id,
+                    &provider_spec,
+                    &inst_id,
+                    Some(display_name.as_str()),
+                    accent_color,
+                    permission_mode,
+                    model_id.as_deref(),
+                    reasoning_effort.as_deref(),
+                    0,
+                )
+            })
+            .await?;
+        {
+            let mut state = self.inner.state.lock().await;
+            state.cache_thread_meta(&updated);
+            let _ = state.broadcast_change(
+                thread_id,
+                ThreadChange::ProviderBindingUpdated {
+                    provider: updated.provider.clone(),
+                    instance_id: updated.instance_id.clone(),
+                    instance_display_name: updated.instance_display_name.clone(),
+                    instance_accent_color: updated.instance_accent_color,
+                    instance_deleted: false,
+                    native_session: updated.native_session.clone(),
+                },
+            );
+            let _ = state.broadcast_change(
+                thread_id,
+                ThreadChange::ContextUsageUpdated {
+                    usage: None,
+                    pending: false,
+                },
+            );
+            let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
+            self.inner
+                .store
+                .enqueue_write_detached("advance thread seq", move |store| {
+                    store.advance_thread_seq(thread_id, next_seq)
+                });
+        }
+        self.annotate_thread_instance_status(&mut updated).await;
+        Ok(updated)
     }
 }

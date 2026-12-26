@@ -11,21 +11,36 @@ import {
   FolderOpen,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { CodeView } from "@/components/code-view";
+import {
+  CodeView,
+  type CodeViewReviewAnnotation,
+} from "@/components/code-view";
+import { DocumentPreviewSurface } from "@/components/document-preview";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { MarkdownContent } from "@/components/markdown";
+import {
+  MarkdownContent,
+  MarkdownWorkspaceContext,
+  type MarkdownWorkspaceContextValue,
+  useMarkdownWorkspaceContext,
+} from "@/components/markdown";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
+import { SelectionActionFloatingBar } from "@/components/selection-bar";
+import type { CodeReviewCommentTarget } from "@/lib/code-comments";
+import { getParentRelativeDir } from "@/lib/executionRoot";
+import { HOME_COMPOSER_SCOPE, useNavigationStore } from "@/state";
 import {
   type ClassifiedFilePreview,
   formatFileByteSize,
   type PreviewViewMode,
   resolvePendingPreviewLineScroll,
 } from "./filePreviewModel";
+import { usePreviewSelectionActions } from "./usePreviewSelectionActions";
+import { WorkspaceImagePreviewStage } from "./WorkspaceImagePreviewStage";
 
 export interface WorkspaceFilePreviewBodyProps {
   fileName: string;
@@ -34,12 +49,135 @@ export interface WorkspaceFilePreviewBodyProps {
   classified: ClassifiedFilePreview | null;
   viewMode: PreviewViewMode;
   wrapLines: boolean;
-  targetLine?: { line: number; nonce: number } | null;
+  targetLine?: { line: number; endLine?: number; nonce: number } | null;
+  reviewComment?: CodeReviewCommentTarget | null;
+  onDismissReviewComment?: () => void;
   imageDimensions: { width: number; height: number } | null;
   onImageDimensionsChange: (dims: { width: number; height: number }) => void;
   onRevealInFileManager: () => void;
   onOpenExternal: () => void;
   onRetry: () => void;
+}
+
+// Wraps rendered Markdown previews with a file-scoped workspace context for relative link/image resolution.
+function PreviewMarkdownContent({
+  relativePath,
+  content,
+}: {
+  relativePath: string;
+  content: string;
+}) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const parentWorkspaceCtx = useMarkdownWorkspaceContext();
+  const markdownPreviewCtx = useMemo<MarkdownWorkspaceContextValue | null>(
+    () =>
+      parentWorkspaceCtx
+        ? {
+            ...parentWorkspaceCtx,
+            baseDir: getParentRelativeDir(relativePath),
+          }
+        : null,
+    [parentWorkspaceCtx, relativePath],
+  );
+  const selectionBar = usePreviewSelectionActions(rootRef, relativePath);
+  return (
+    <div
+      ref={rootRef}
+      data-testid="workspace-file-preview-markdown"
+      data-conversation-selectable="file"
+      data-selection-source-path={relativePath}
+      className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]"
+    >
+      <MarkdownWorkspaceContext.Provider value={markdownPreviewCtx}>
+        <MarkdownContent content={content} />
+      </MarkdownWorkspaceContext.Provider>
+      {selectionBar.activeThreadId ? (
+        <SelectionActionFloatingBar
+          selection={selectionBar.selection}
+          onQuote={selectionBar.handleQuote}
+          onAskInSideChat={selectionBar.handleAskInSideChat}
+        />
+      ) : (
+        <SelectionActionFloatingBar
+          selection={selectionBar.selection}
+          onQuote={selectionBar.handleQuote}
+        />
+      )}
+    </div>
+  );
+}
+
+// Renders binary and oversized image/document fallback cards with external-open actions.
+function PreviewFallbackCard({
+  fileName,
+  classified,
+  onOpenExternal,
+  onRevealInFileManager,
+}: {
+  fileName: string;
+  classified: Extract<
+    ClassifiedFilePreview,
+    { kind: "binary" | "too_large_image" | "too_large_document" }
+  >;
+  onOpenExternal: () => void;
+  onRevealInFileManager: () => void;
+}) {
+  const { t } = useTranslation();
+  const description =
+    classified.kind === "too_large_image"
+      ? t("files.tooLargeImageDescription", {
+          size: formatFileByteSize(classified.byteLength),
+          limit: formatFileByteSize(classified.limitBytes),
+        })
+      : classified.kind === "too_large_document"
+        ? t("files.tooLargeDocumentDescription", {
+            size: formatFileByteSize(classified.byteLength),
+            limit: formatFileByteSize(classified.limitBytes),
+          })
+        : t("files.binaryFileDescription", {
+            size: formatFileByteSize(classified.byteLength),
+            type:
+              classified.mimeType ??
+              classified.extension?.toUpperCase() ??
+              t("files.binaryUnknownType"),
+          });
+  return (
+    <div
+      data-testid={`workspace-file-preview-${classified.kind}`}
+      className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8"
+    >
+      <EmptyState
+        icon={
+          <WorkspaceFileIcon name={fileName} kind="file" className="size-5" />
+        }
+        title={<span className="break-words">{fileName}</span>}
+        description={description}
+        action={
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onOpenExternal}
+            >
+              <ExternalLink />
+              <span>{t("files.openExternal")}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onRevealInFileManager}
+            >
+              <FolderOpen />
+              <span>{t("files.revealInFileManager")}</span>
+            </Button>
+          </div>
+        }
+        className="w-full max-w-sm flex-none rounded-xl border border-border-subtle bg-panel p-6"
+      />
+    </div>
+  );
 }
 
 // Routes classified file preview states to the appropriate read-only viewer or fallback card.
@@ -51,6 +189,8 @@ export function WorkspaceFilePreviewBody({
   viewMode,
   wrapLines,
   targetLine = null,
+  reviewComment = null,
+  onDismissReviewComment,
   imageDimensions,
   onImageDimensionsChange,
   onRevealInFileManager,
@@ -58,8 +198,9 @@ export function WorkspaceFilePreviewBody({
   onRetry,
 }: WorkspaceFilePreviewBodyProps) {
   const { t } = useTranslation();
+  const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const [codeViewerHandle, setCodeViewerHandle] = useState<CodeViewHandle<
-    undefined,
+    CodeViewReviewAnnotation | undefined,
     undefined
   > | null>(null);
   const lastAppliedScrollKeyRef = useRef<string | null>(null);
@@ -153,93 +294,45 @@ export function WorkspaceFilePreviewBody({
     return null;
   }
 
-  if (classified.kind === "binary" || classified.kind === "too_large_image") {
+  if (
+    classified.kind === "binary" ||
+    classified.kind === "too_large_image" ||
+    classified.kind === "too_large_document"
+  ) {
     return (
-      <div
-        data-testid={`workspace-file-preview-${classified.kind}`}
-        className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8"
-      >
-        <EmptyState
-          icon={
-            <WorkspaceFileIcon name={fileName} kind="file" className="size-5" />
-          }
-          title={<span className="break-words">{fileName}</span>}
-          description={
-            classified.kind === "too_large_image"
-              ? t("files.tooLargeImageDescription", {
-                  size: formatFileByteSize(classified.byteLength),
-                  limit: formatFileByteSize(classified.limitBytes),
-                })
-              : t("files.binaryFileDescription", {
-                  size: formatFileByteSize(classified.byteLength),
-                  type:
-                    classified.mimeType ??
-                    classified.extension?.toUpperCase() ??
-                    t("files.binaryUnknownType"),
-                })
-          }
-          action={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onOpenExternal}
-              >
-                <ExternalLink />
-                <span>{t("files.openExternal")}</span>
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onRevealInFileManager}
-              >
-                <FolderOpen />
-                <span>{t("files.revealInFileManager")}</span>
-              </Button>
-            </div>
-          }
-          className="w-full max-w-sm flex-none rounded-xl border border-border-subtle bg-panel p-6"
-        />
-      </div>
+      <PreviewFallbackCard
+        fileName={fileName}
+        classified={classified}
+        onOpenExternal={onOpenExternal}
+        onRevealInFileManager={onRevealInFileManager}
+      />
+    );
+  }
+
+  if (classified.kind === "document") {
+    return (
+      <DocumentPreviewSurface
+        documentKind={classified.documentKind}
+        fileName={fileName}
+        relativePath={classified.relativePath}
+        dataBase64={classified.dataBase64}
+        targetScopeId={activeThreadId ?? HOME_COMPOSER_SCOPE}
+        onOpenExternal={onOpenExternal}
+      />
     );
   }
 
   if (classified.kind === "image") {
     return (
-      <div
-        data-testid="workspace-file-preview-image"
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
-      >
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-panel p-6">
-          <img
-            src={classified.dataUrl}
-            alt={fileName}
-            onLoad={(event) => {
-              const img = event.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                onImageDimensionsChange({
-                  width: img.naturalWidth,
-                  height: img.naturalHeight,
-                });
-              }
-            }}
-            className="max-h-full max-w-full rounded-lg border border-border-subtle object-contain"
-          />
-        </div>
-        <footer className="flex h-8 shrink-0 items-center justify-between border-t border-border-subtle px-3 font-mono text-xs text-muted-foreground">
-          <span>{classified.mimeType}</span>
-          <div className="flex items-center gap-3">
-            {imageDimensions && (
-              <span>
-                {imageDimensions.width} × {imageDimensions.height}
-              </span>
-            )}
-            <span>{formatFileByteSize(classified.byteLength)}</span>
-          </div>
-        </footer>
-      </div>
+      <WorkspaceImagePreviewStage
+        kind="image"
+        fileName={fileName}
+        src={classified.dataUrl}
+        mimeType={classified.mimeType}
+        byteLength={classified.byteLength}
+        imageDimensions={imageDimensions}
+        onImageDimensionsChange={onImageDimensionsChange}
+      />
     );
   }
 
@@ -271,26 +364,20 @@ export function WorkspaceFilePreviewBody({
       ) : null}
 
       {classified.kind === "markdown" && viewMode === "rendered" ? (
-        <div
-          data-testid="workspace-file-preview-markdown"
-          className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]"
-        >
-          <MarkdownContent content={classified.content} />
-        </div>
+        <PreviewMarkdownContent
+          relativePath={classified.relativePath}
+          content={classified.content}
+        />
       ) : classified.kind === "svg" &&
         viewMode === "rendered" &&
         classified.safeDataUrl ? (
-        <div
-          data-testid="workspace-file-preview-svg"
-          className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-panel p-6"
-        >
-          {/* Security: always render SVG via sandboxed <img> base64 data URI, never inline DOM/HTML. */}
-          <img
-            src={classified.safeDataUrl}
-            alt={fileName}
-            className="max-h-full max-w-full rounded-lg border border-border-subtle bg-card p-4 object-contain"
-          />
-        </div>
+        <WorkspaceImagePreviewStage
+          kind="svg"
+          fileName={fileName}
+          src={classified.safeDataUrl}
+          mimeType="image/svg+xml"
+          byteLength={classified.byteLength}
+        />
       ) : (
         <CodeView
           type="file"
@@ -300,6 +387,45 @@ export function WorkspaceFilePreviewBody({
           lineCount={classified.lineCount}
           wrapLines={wrapLines}
           showFileHeader={false}
+          selectedLineRange={
+            reviewComment?.startLine
+              ? {
+                  start: reviewComment.startLine,
+                  end: reviewComment.endLine ?? reviewComment.startLine,
+                }
+              : targetLine
+                ? {
+                    start: targetLine.line,
+                    end: targetLine.endLine ?? targetLine.line,
+                  }
+                : null
+          }
+          reviewAnnotation={
+            reviewComment
+              ? {
+                  id: reviewComment.id,
+                  lineNumber:
+                    reviewComment.endLine ?? reviewComment.startLine ?? 1,
+                  rangeLabel:
+                    reviewComment.startLine &&
+                    reviewComment.endLine &&
+                    reviewComment.endLine !== reviewComment.startLine
+                      ? t("files.reviewCommentLineRange", {
+                          start: reviewComment.startLine,
+                          end: reviewComment.endLine,
+                        })
+                      : reviewComment.startLine
+                        ? t("files.reviewCommentLineSingle", {
+                            line: reviewComment.startLine,
+                          })
+                        : t("files.reviewCommentFileLabel"),
+                  title: reviewComment.title,
+                  body: reviewComment.body,
+                  priority: reviewComment.priority,
+                  onDismiss: onDismissReviewComment,
+                }
+              : null
+          }
         />
       )}
     </div>

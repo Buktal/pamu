@@ -134,6 +134,8 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     const multiHtml = renderToStaticMarkup(
       createElement(ModelPickerContent, {
         providerLabel: workDisplay.label,
+        providerAccentColor: "violet",
+        providerKind: "claude",
         providerDotClass: "bg-provider-accent-violet",
         snapshot: emptySnapshot,
         isLoading: false,
@@ -154,6 +156,9 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
               inst.displayName,
             ).label,
             provider: inst.providerKind,
+            providerKind: inst.providerKind,
+            accentColor:
+              inst.id === "claude-work" ? ("violet" as const) : undefined,
             dotClass:
               inst.id === "claude-work"
                 ? "bg-provider-accent-violet"
@@ -164,7 +169,8 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
       }),
     );
     expect(multiHtml).toContain("Claude Work");
-    expect(multiHtml).toContain("bg-provider-accent-violet");
+    expect(multiHtml).toContain("data-agent-avatar");
+    expect(multiHtml).toContain("var(--agent-avatar-violet)");
   });
 
   test("binds newly created threads to the selected multi-account instanceId and isolates catalog query keys by instanceId", async () => {

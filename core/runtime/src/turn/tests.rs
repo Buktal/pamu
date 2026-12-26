@@ -265,7 +265,8 @@ mod terminal {
 
 mod subagent_trace_bounds_tests {
     use pamu_provider_api::{
-        SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus, ToolKind,
+        SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus,
+        ToolCallStatus, ToolKind,
     };
     use uuid::Uuid;
 
@@ -332,9 +333,9 @@ mod subagent_trace_bounds_tests {
         }
     }
 
-    /// Verifies incremental merging by item_id, UTF-8 safe 4 KiB field truncation, 128-item cap, and 64 KiB total cap.
+    /// Verifies incremental merging by item_id, UTF-8 safe 64 KiB field truncation, 128-item cap, and 256 KiB total cap.
     #[test]
-    fn enforces_per_field_4kib_128_items_and_64kib_total_trace_bounds() {
+    fn enforces_per_field_64kib_128_items_and_256kib_total_trace_bounds() {
         let turn_id = Uuid::new_v4();
         let mut current = merge_subagent_lifecycle_item(
             None,
@@ -356,8 +357,8 @@ mod subagent_trace_bounds_tests {
             1_000,
         );
 
-        // Incremental merge into the same item_id with multibyte UTF-8 exceeding 4 KiB.
-        let cjk_chunk = "汉".repeat(1_000); // 3000 bytes
+        // Incremental merge into the same item_id with multibyte UTF-8 exceeding 64 KiB.
+        let cjk_chunk = "汉".repeat(12_000); // 36,000 bytes
         let mut tool_delta = make_delta("tool-1", Some(&cjk_chunk), Some(&cjk_chunk));
         tool_delta.kind = SubagentItemKind::ToolCall;
         tool_delta.tool_name = Some("shell".into());
@@ -404,8 +405,8 @@ mod subagent_trace_bounds_tests {
             panic!("expected SubagentSummary");
         }
 
-        // Exceed 64 KiB aggregate byte cap with 30 x 3 KiB items (~90 KiB).
-        let big_text = "x".repeat(3 * 1024);
+        // Exceed 256 KiB aggregate byte cap with 30 x 12 KiB items (~360 KiB).
+        let big_text = "x".repeat(12 * 1024);
         let mut byte_bounded = current;
         for idx in 0..30 {
             let delta = make_delta(&format!("big-{idx}"), Some(&big_text), None);
@@ -428,6 +429,43 @@ mod subagent_trace_bounds_tests {
                 trace_items.last().map(|entry| entry.item_id.as_str()),
                 Some("big-29")
             );
+        } else {
+            panic!("expected SubagentSummary");
+        }
+    }
+
+    /// Verifies terminal subagent lifecycle updates settle any still-running trace entries immediately.
+    #[test]
+    fn settles_open_trace_entries_when_subagent_reaches_terminal_status() {
+        let turn_id = Uuid::new_v4();
+        let mut running_tool = make_delta("tool-open", None, None);
+        running_tool.kind = SubagentItemKind::ToolCall;
+        running_tool.status = Some(ToolCallStatus::Running);
+        running_tool.completed = false;
+        let item = merge_subagent_delta_item(None, turn_id, &running_tool, &[], 1_000);
+        let settled = merge_subagent_lifecycle_item(
+            Some(item),
+            turn_id,
+            &SubagentLifecycleUpdate {
+                native_subagent_id: "sub-1".into(),
+                parent_tool_call_id: None,
+                name: "Reviewer".into(),
+                role: Some("general-purpose".into()),
+                task_title: Some("Review file".into()),
+                prompt_preview: None,
+                status: SubagentStatus::Completed,
+                can_cancel: false,
+                has_detailed_stream: true,
+                current_step_summary: Some("Done".into()),
+                error: None,
+            },
+            &[],
+            2_000,
+        );
+        if let TurnItem::SubagentSummary { trace_items, .. } = settled {
+            assert_eq!(trace_items.len(), 1);
+            assert!(trace_items[0].completed);
+            assert_eq!(trace_items[0].status, Some(ToolCallStatus::Completed));
         } else {
             panic!("expected SubagentSummary");
         }
@@ -459,10 +497,10 @@ mod subagent_trace_bounds_tests {
             panic!("expected SubagentSummary");
         }
 
-        // Fill just below the 64 KiB cap while trace_items[0] is still present, then grow
+        // Fill just below the 256 KiB cap while trace_items[0] is still present, then grow
         // trace_items[0] past the cap so eviction removes older non-protected entries instead of index 0.
-        let chunk = "b".repeat(3 * 1024);
-        for idx in 0..19 {
+        let chunk = "b".repeat(9 * 1024);
+        for idx in 0..21 {
             let mut delta = make_delta(&format!("filler-{idx}"), Some(&chunk), None);
             delta.title = None;
             item = merge_subagent_delta_item(Some(item), turn_id, &delta, &[], 2_000 + idx);
@@ -814,5 +852,92 @@ mod subagent_trace_bounds_tests {
         let serialized = serde_json::to_string(&item).unwrap();
         assert!(!serialized.contains(secret));
         assert!(serialized.contains("[REDACTED]"));
+    }
+
+    /// Verifies settling unfinished items on parent-turn completion also settles open subagent trace entries.
+    #[test]
+    fn settle_unfinished_items_closes_open_subagent_trace_entries() {
+        let turn_id = Uuid::new_v4();
+        let turn = crate::model::Turn {
+            id: turn_id,
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: Some("claude".into()),
+            provider: Some("claude".into()),
+            model_id: None,
+            prompt: "review".into(),
+            response: String::new(),
+            status: pamu_provider_api::TurnStatus::Running,
+            permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: 100,
+            completed_at: None,
+        };
+        let mut live = crate::turn::live::LiveTurnState::new(&turn);
+        live.upsert_subagent_summary(
+            &pamu_provider_api::SubagentLifecycleUpdate {
+                native_subagent_id: "sub-1".into(),
+                parent_tool_call_id: None,
+                name: "Reviewer".into(),
+                role: Some("reviewer".into()),
+                task_title: Some("Audit".into()),
+                prompt_preview: None,
+                status: pamu_provider_api::SubagentStatus::Running,
+                can_cancel: false,
+                has_detailed_stream: true,
+                current_step_summary: Some("Reading".into()),
+                error: None,
+            },
+            &[],
+            110,
+        );
+        live.update_subagent_step_summary(
+            &pamu_provider_api::SubagentItemDelta {
+                native_subagent_id: "sub-1".into(),
+                item_id: "tool-1".into(),
+                kind: pamu_provider_api::SubagentItemKind::ToolCall,
+                title: Some("Read file".into()),
+                tool_name: Some("Read".into()),
+                tool_kind: Some(ToolKind::FileRead),
+                status: Some(pamu_provider_api::ToolCallStatus::Running),
+                text_delta: None,
+                input_preview: None,
+                output_delta: None,
+                error: None,
+                completed: false,
+            },
+            &[],
+            120,
+        );
+
+        let settled = live.settle_open_items(pamu_provider_api::TurnStatus::Completed, 200);
+        let subagent = settled
+            .iter()
+            .find(|item| matches!(item, crate::model::TurnItem::SubagentSummary { .. }))
+            .expect("settled subagent summary");
+        match subagent {
+            crate::model::TurnItem::SubagentSummary {
+                status,
+                trace_items,
+                ended_at,
+                ..
+            } => {
+                assert!(status.is_terminal());
+                assert_eq!(*ended_at, Some(200));
+                assert_eq!(trace_items.len(), 1);
+                assert!(trace_items[0].completed);
+                assert_eq!(
+                    trace_items[0].status,
+                    Some(pamu_provider_api::ToolCallStatus::Completed)
+                );
+            }
+            _ => unreachable!(),
+        }
     }
 }

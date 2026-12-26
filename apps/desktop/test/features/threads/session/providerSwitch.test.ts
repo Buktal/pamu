@@ -161,6 +161,7 @@ describe("provider switch & transparent handoff UI", () => {
       }),
     );
     expect(stripHtml).toContain('data-testid="provider-switch-strip"');
+    expect(stripHtml).toContain("data-agent-avatar");
     expect(stripHtml).toContain("Claude Work");
     expect(stripHtml).toContain("Codex Local");
     expect(stripHtml).toContain("gpt-5-codex");
@@ -168,6 +169,7 @@ describe("provider switch & transparent handoff UI", () => {
     expect(stripHtml).toContain('data-testid="switch-strip-undo"');
     expect(stripHtml).toContain("5");
     expect(stripHtml).toContain("3");
+    expect(stripHtml).not.toContain("新建外部对话");
 
     const repairStripHtml = renderWithI18n(
       createElement(SwitchStrip, {
@@ -179,6 +181,19 @@ describe("provider switch & transparent handoff UI", () => {
     );
     expect(repairStripHtml).toContain('data-testid="provider-switch-strip"');
     expect(repairStripHtml).not.toContain('data-testid="switch-strip-undo"');
+
+    // English Layer B terminology uses "reply(s)" rather than Layer A "turn(s)".
+    expect(
+      i18n.getFixedT("en-US")("providerSwitch.stripFullSummaryHint", {
+        count: 5,
+      }),
+    ).toContain("reply(s)");
+    expect(
+      i18n.getFixedT("en-US")("providerSwitch.stripFullSummaryOmittedHint", {
+        count: 5,
+        omitted: 3,
+      }),
+    ).toContain("reply(s)");
   });
 
   test("HandoffDividerBody renders route, strategy, and expandable verbatim handoff text", () => {
@@ -313,7 +328,12 @@ describe("provider switch & transparent handoff UI", () => {
         instanceId: "codex-a",
         displayName: "Codex Local",
         provider: "codex",
+        defaultReasoningEffort: "high",
       });
+      expect(
+        useProviderSwitchStore.getState().draftsByThread["thread-1"]
+          ?.targetReasoningEffort,
+      ).toBe("high");
       expect(
         useProviderSwitchStore.getState().draftsByThread["thread-1"]?.preview
           ?.strategy,

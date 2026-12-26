@@ -681,6 +681,7 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -774,6 +775,7 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1103,6 +1105,7 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

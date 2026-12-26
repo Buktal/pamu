@@ -1,13 +1,18 @@
 /**
  * 14px SVG context-usage ring icon and 320px hover preview card body showing real token occupancy,
- * cumulative thread usage buckets, cache hit rate, honest 3-state cost confidence, and compaction CTA.
+ * cumulative thread usage buckets, cache hit rate, passive remaining quota windows, and footer actions.
  */
 
-import type { ContextUsage, ThreadUsageSummary } from "@pamu/contracts";
+import type {
+  ContextUsage,
+  QuotaWindowSlot,
+  ThreadUsageSummary,
+} from "@pamu/contracts";
 import { cn } from "cn";
-import { Minimize2, X } from "lucide-react";
+import { clamp } from "es-toolkit";
+import { ChevronRight, Minimize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
@@ -20,6 +25,12 @@ import { ThreadUsagePopoverSection } from "./ThreadUsagePopoverSection";
 
 const RING_RADIUS = 10;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const QUOTA_BAR_TONES = [
+  "[&_[data-slot=progress-indicator]]:bg-chart-1",
+  "[&_[data-slot=progress-indicator]]:bg-chart-2",
+  "[&_[data-slot=progress-indicator]]:bg-chart-3",
+  "[&_[data-slot=progress-indicator]]:bg-chart-4",
+] as const;
 
 // Maps semantic context ring tone to a foreground text class inherited by SVG stroke-current.
 function ringToneClass(tone: ContextUsageRingModel["tone"]): string {
@@ -38,6 +49,189 @@ function barToneIndicatorClass(tone: ContextUsageRingModel["tone"]): string {
   if (tone === "pending")
     return "[&_[data-slot=progress-indicator]]:bg-subtle-foreground";
   return "[&_[data-slot=progress-indicator]]:bg-primary";
+}
+
+// Formats a quota window reset timestamp compactly (`HH:mm` today, else short month/day).
+function formatQuotaResetStamp(
+  resetAtMs: number | null,
+  locale: string,
+): string | null {
+  if (resetAtMs === null || !Number.isFinite(resetAtMs)) return null;
+  const target = new Date(resetAtMs);
+  const now = new Date();
+  const sameDay =
+    target.getFullYear() === now.getFullYear() &&
+    target.getMonth() === now.getMonth() &&
+    target.getDate() === now.getDate();
+  if (sameDay) {
+    return target.toLocaleTimeString(locale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  }
+  return target.toLocaleDateString(locale, { month: "short", day: "numeric" });
+}
+
+// Renders passive remaining-quota window progress bars when reported by the active instance.
+function ContextQuotaWindowsSection({
+  windows,
+}: {
+  windows: readonly QuotaWindowSlot[];
+}) {
+  const { t, i18n } = useTranslation();
+  const colsClass =
+    windows.length >= 3
+      ? "grid-cols-3"
+      : windows.length === 2
+        ? "grid-cols-2"
+        : "grid-cols-1";
+
+  return (
+    <div
+      data-testid="context-popover-quota-windows"
+      className="flex flex-col gap-2.5 border-t border-border-subtle pt-3"
+    >
+      <span className="text-base font-medium text-foreground">
+        {t("usage.popoverRemainingQuotaTitle")}
+      </span>
+      <div className={cn("grid gap-3", colsClass)}>
+        {windows.map((slot, index) => {
+          const remaining =
+            slot.usedPercent !== null
+              ? 100 - clamp(Math.round(slot.usedPercent), 0, 100)
+              : null;
+          const resetStamp = formatQuotaResetStamp(
+            slot.resetAtMs,
+            i18n.language,
+          );
+          const barToneClass =
+            QUOTA_BAR_TONES[index % QUOTA_BAR_TONES.length] ??
+            QUOTA_BAR_TONES[0];
+          return (
+            <div key={slot.windowId} className="flex min-w-0 flex-col gap-1">
+              <span className="truncate text-sm text-muted-foreground">
+                {slot.label}
+              </span>
+              <span className="truncate font-mono text-xs tabular-nums text-foreground">
+                {remaining !== null ? `${remaining}%` : "—"}
+                {resetStamp && (
+                  <span className="text-subtle-foreground">
+                    {" "}
+                    · {resetStamp}
+                  </span>
+                )}
+              </span>
+              <Progress
+                value={remaining ?? 0}
+                aria-label={slot.label}
+                className={cn(
+                  "w-full gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:rounded-full [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:rounded-full",
+                  barToneClass,
+                )}
+              />
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// Renders the compact bottom action footer for context compaction and full usage navigation.
+function ContextPopoverFooter({
+  compactSupported,
+  canTriggerCompact,
+  hasCompletedTurns,
+  activeTurnRunning,
+  compactionState,
+  disabled,
+  busy,
+  onCompact,
+  onCancelCompaction,
+  onOpenFullStats,
+}: {
+  compactSupported: boolean;
+  canTriggerCompact: boolean;
+  hasCompletedTurns: boolean;
+  activeTurnRunning: boolean;
+  compactionState: ComposerCompactionState;
+  disabled: boolean;
+  busy: boolean;
+  onCompact: () => void;
+  onCancelCompaction?: () => void;
+  onOpenFullStats?: () => void;
+}) {
+  const { t } = useTranslation();
+  if (!compactSupported && !onOpenFullStats) return null;
+
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
+      <div className="flex items-center justify-between gap-2">
+        {compactSupported ? (
+          compactionState === "idle" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="context-popover-compact-button"
+              disabled={!canTriggerCompact}
+              onClick={onCompact}
+              className="gap-1.5 px-2 text-muted-foreground hover:text-foreground"
+            >
+              {busy ? <AppSpinner /> : <Minimize2 className="size-3.5" />}
+              <span>
+                {activeTurnRunning
+                  ? t("composer.contextCompactQueueAction")
+                  : t("composer.contextCompactAction")}
+              </span>
+            </Button>
+          ) : onCancelCompaction ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="context-popover-cancel-button"
+              disabled={disabled || busy}
+              onClick={onCancelCompaction}
+              className="gap-1.5 px-2 text-muted-foreground hover:text-foreground"
+            >
+              {busy ? <AppSpinner /> : <X className="size-3.5" />}
+              <span>{t("composer.contextCompactCancelAction")}</span>
+            </Button>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              {compactionState === "queued"
+                ? t("composer.contextCompactQueuedHint")
+                : t("composer.contextCompactRunningHint")}
+            </span>
+          )
+        ) : (
+          <span />
+        )}
+
+        {onOpenFullStats && (
+          <Pressable
+            type="button"
+            data-testid="popover-view-full-stats"
+            onClick={onOpenFullStats}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-1.5 py-1 text-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>{t("usage.popoverViewFullStats")}</span>
+            <ChevronRight className="size-3.5" />
+          </Pressable>
+        )}
+      </div>
+      {compactSupported &&
+        compactionState === "idle" &&
+        !hasCompletedTurns &&
+        !activeTurnRunning && (
+          <p className="m-0 px-2 text-xs text-subtle-foreground">
+            {t("composer.contextCompactEmptyHint")}
+          </p>
+        )}
+    </div>
+  );
 }
 
 // Renders the refined 14px circular SVG progress ring representing reported context window occupancy.
@@ -105,10 +299,11 @@ export interface ContextUsagePopoverBodyProps {
   onCancelCompaction?: () => void;
   threadUsage?: ThreadUsageSummary | null;
   threadUsageLoading?: boolean;
+  quotaWindows?: readonly QuotaWindowSlot[];
   onOpenFullStats?: () => void;
 }
 
-// Renders the 320px hover preview card interior showing token usage, pending notice, stats, and compaction CTA.
+// Renders the 320px hover preview card interior showing capacity, breakdown, quota, and footer actions.
 export function ContextUsagePopoverBody({
   usage,
   pending,
@@ -123,6 +318,7 @@ export function ContextUsagePopoverBody({
   onCancelCompaction,
   threadUsage,
   threadUsageLoading = false,
+  quotaWindows,
   onOpenFullStats,
 }: ContextUsagePopoverBodyProps) {
   const { t } = useTranslation();
@@ -131,22 +327,21 @@ export function ContextUsagePopoverBody({
     usage && usage.maxTokens !== null
       ? formatCompactTokenCount(usage.maxTokens)
       : null;
-  const canCompactHistory = hasCompletedTurns || activeTurnRunning;
   const canTriggerCompact =
     compactSupported &&
     !disabled &&
     !busy &&
-    canCompactHistory &&
+    (hasCompletedTurns || activeTurnRunning) &&
     compactionState === "idle";
 
   return (
     <div
       data-testid="context-usage-popover"
-      className="flex w-80 flex-col gap-3 p-3"
+      className="flex w-80 flex-col gap-3 p-3.5"
     >
       {usage !== null && model !== null && usedLabel !== null && (
-        <div className="space-y-2">
-          <div className="mb-3 flex min-w-0 items-center gap-3">
+        <div className="space-y-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 text-base font-medium text-foreground">
               {t("composer.contextUsageTitle")}
             </span>
@@ -178,77 +373,42 @@ export function ContextUsagePopoverBody({
               value={Math.round(model.ratio * 100)}
               aria-label={t("composer.contextUsageTitle")}
               className={cn(
-                "w-full gap-0 [&_[data-slot=progress-track]]:h-2 [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:min-w-2 [&_[data-slot=progress-indicator]]:transition-[width]",
+                "w-full gap-0 [&_[data-slot=progress-track]]:h-2 [&_[data-slot=progress-track]]:rounded-full [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:min-w-2 [&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-indicator]]:transition-[width]",
                 barToneIndicatorClass(model.tone),
               )}
             />
           )}
           {pending && (
-            <p className="text-sm leading-snug text-subtle-foreground">
+            <p className="m-0 text-sm leading-snug text-subtle-foreground">
               {t("composer.contextUsagePendingHint")}
             </p>
           )}
         </div>
       )}
 
-      {compactSupported && (
-        <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
-          {compactionState === "idle" ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-testid="context-popover-compact-button"
-                disabled={!canTriggerCompact}
-                onClick={onCompact}
-                className="w-full justify-center gap-1.5"
-              >
-                {busy ? <AppSpinner /> : <Minimize2 />}
-                <span>
-                  {activeTurnRunning
-                    ? t("composer.contextCompactQueueAction")
-                    : t("composer.contextCompactAction")}
-                </span>
-              </Button>
-              {!canCompactHistory && (
-                <p className="text-xs leading-snug text-subtle-foreground">
-                  {t("composer.contextCompactEmptyHint")}
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <p className="text-xs leading-snug text-muted-foreground">
-                {compactionState === "queued"
-                  ? t("composer.contextCompactQueuedHint")
-                  : t("composer.contextCompactRunningHint")}
-              </p>
-              {onCancelCompaction && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid="context-popover-cancel-button"
-                  disabled={disabled || busy}
-                  onClick={onCancelCompaction}
-                  className="w-full justify-center gap-1.5"
-                >
-                  {busy ? <AppSpinner /> : <X />}
-                  <span>{t("composer.contextCompactCancelAction")}</span>
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {(threadUsage !== undefined || onOpenFullStats !== undefined) && (
+      {threadUsage !== undefined && (
         <ThreadUsagePopoverSection
           summary={threadUsage ?? null}
           loading={threadUsageLoading}
-          onOpenFullStats={onOpenFullStats}
         />
       )}
+
+      {quotaWindows && quotaWindows.length > 0 && (
+        <ContextQuotaWindowsSection windows={quotaWindows} />
+      )}
+
+      <ContextPopoverFooter
+        compactSupported={compactSupported}
+        canTriggerCompact={canTriggerCompact}
+        hasCompletedTurns={hasCompletedTurns}
+        activeTurnRunning={activeTurnRunning}
+        compactionState={compactionState}
+        disabled={disabled}
+        busy={busy}
+        onCompact={onCompact}
+        onCancelCompaction={onCancelCompaction}
+        onOpenFullStats={onOpenFullStats}
+      />
     </div>
   );
 }

@@ -91,3 +91,57 @@ export function SegmentedControl<T extends string>({
     </ToggleGroup>
   );
 }
+
+export interface MultiSelectToggleOption<T extends string> {
+  value: T;
+  label: React.ReactNode;
+  ariaLabel?: string;
+  disabled?: boolean;
+  testId?: string;
+}
+
+export interface MultiSelectToggleGroupProps<T extends string> {
+  values: readonly T[];
+  onValuesChange: (values: T[]) => void;
+  options: readonly MultiSelectToggleOption<T>[];
+  ariaLabel: string;
+  testId?: string;
+  className?: string;
+}
+
+// Renders a keyboard-navigable multi-select toggle group wrapping Base UI ToggleGroup with DESIGN.md semantic tokens.
+export function MultiSelectToggleGroup<T extends string>({
+  values,
+  onValuesChange,
+  options,
+  ariaLabel,
+  testId,
+  className,
+}: MultiSelectToggleGroupProps<T>) {
+  return (
+    <ToggleGroup
+      multiple
+      value={[...values]}
+      onValueChange={(next) => {
+        onValuesChange(next as T[]);
+      }}
+      aria-label={ariaLabel}
+      data-testid={testId}
+      spacing={1}
+      className={cn("flex flex-wrap items-center gap-1.5", className)}
+    >
+      {options.map((option) => (
+        <ToggleGroupItem
+          key={option.value}
+          value={option.value}
+          disabled={option.disabled}
+          aria-label={option.ariaLabel}
+          data-testid={option.testId}
+          className="inline-flex h-8 min-w-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-input px-2 text-sm font-medium text-muted-foreground transition-colors hover:border-border-hover hover:text-foreground data-pressed:border-border-hover data-pressed:bg-selected data-pressed:text-foreground"
+        >
+          {option.label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}

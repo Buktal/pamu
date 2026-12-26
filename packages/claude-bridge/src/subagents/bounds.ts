@@ -19,3 +19,9 @@ export const MAX_SUBAGENT_PER_AGENT_BLOCKS = 256;
 
 /** Maximum concurrent background subagent history hydration promises tracked per parent turn. */
 export const MAX_SUBAGENT_PENDING_HYDRATIONS = 128;
+
+/** Maximum idempotent hydrated trace keys retained per subagent record. */
+export const MAX_SUBAGENT_HYDRATED_KEYS = 512;
+
+/** Maximum trailing SDK subagent messages hydrated per settlement or heartbeat pass. */
+export const MAX_HYDRATED_SUBAGENT_MESSAGES = 100;

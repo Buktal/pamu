@@ -33,6 +33,8 @@ export interface TurnForkAvailabilityInput {
   workspace: Workspace | null;
   liveCapabilities?: ProviderCapabilities | null;
   hasActiveWork: boolean;
+  hasActiveCompaction?: boolean;
+  hasPendingInteraction?: boolean;
   availableInstanceIds?: ReadonlySet<string>;
 }
 
@@ -51,7 +53,7 @@ function resolveCapabilitiesForProvider(
   };
 }
 
-// Returns whether a target standard turn sits strictly before a later completed standard turn in the same binding segment.
+// Returns whether a target standard turn sits strictly before any later non-compaction turn in the same binding segment.
 export function isEarlierTurnInBinding(
   turns: readonly Turn[],
   targetTurn: Turn,
@@ -64,12 +66,7 @@ export function isEarlierTurnInBinding(
       continue;
     }
     if (!seenTarget) continue;
-    if (
-      turn.kind === "compaction" ||
-      (turn.status !== "completed" &&
-        turn.status !== "failed" &&
-        turn.status !== "interrupted")
-    ) {
+    if (turn.kind === "compaction") {
       continue;
     }
     const candidateKey = `instance:${turn.instanceId ?? ""}:${turn.provider ?? ""}`;
@@ -177,9 +174,16 @@ export function evaluateTurnForkAvailability({
   workspace,
   liveCapabilities,
   hasActiveWork,
+  hasActiveCompaction = false,
+  hasPendingInteraction = false,
   availableInstanceIds,
 }: TurnForkAvailabilityInput): ForkAvailability {
-  const requiresTurnFork = isEarlierTurnInBinding(turns, turn);
+  const isTargetTerminal =
+    turn.status === "completed" ||
+    turn.status === "failed" ||
+    turn.status === "interrupted";
+  const requiresTurnFork =
+    isEarlierTurnInBinding(turns, turn) || (hasActiveWork && isTargetTerminal);
   const blocked = evaluateCommonForkPreconditions(
     thread,
     workspace,
@@ -187,7 +191,13 @@ export function evaluateTurnForkAvailability({
   );
   if (blocked) return blocked;
 
-  if (hasActiveWork) {
+  // Completed historical turns may fork while a later standard turn streams;
+  // compaction and pending interactions still block.
+  if (
+    hasActiveCompaction ||
+    hasPendingInteraction ||
+    (hasActiveWork && !isTargetTerminal)
+  ) {
     return forkResult(false, "thread.forkDisabledActiveTurn", requiresTurnFork);
   }
 

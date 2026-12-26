@@ -235,6 +235,7 @@ fn make_thread_input(workspace: &Path, strategy: Option<ThreadWorktreeStrategy>)
         permission_mode: Some(PermissionMode::AutoEdit),
         model_id: None,
         reasoning_effort: None,
+        side_chat_parent_thread_id: None,
     }
 }
 

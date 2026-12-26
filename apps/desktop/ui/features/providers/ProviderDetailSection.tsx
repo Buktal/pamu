@@ -12,7 +12,10 @@ import type {
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { TerminalExecutionRootRef } from "@/state";
+import {
+  type TerminalExecutionRootRef,
+  useProviderRuntimeQuota,
+} from "@/state";
 import { ProviderConfigForm } from "./config/ProviderConfigForm";
 import { createInstanceFormDraft } from "./config/providerFieldSchema";
 import {
@@ -30,7 +33,6 @@ import {
   type ProviderInstanceState,
   useProviderWorkspacePath,
 } from "./status/useProviderInstances";
-import { useProviderRuntimeQuota } from "./useProviderRuntimeQuota";
 
 export interface ProviderDetailSectionProps {
   active: ProviderInstanceState;

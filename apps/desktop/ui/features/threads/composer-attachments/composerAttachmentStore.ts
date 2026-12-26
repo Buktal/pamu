@@ -10,6 +10,7 @@ import { cancelStagedAttachment, stageAttachment } from "@/agent/client";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { extractPathBasename } from "@/lib/executionRoot";
 import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
+import { HOME_COMPOSER_SCOPE } from "@/state";
 import {
   type ComposerAttachmentItem,
   createPastedTextFilename,
@@ -20,7 +21,7 @@ import {
   utf8ByteLength,
 } from "./attachmentModel";
 
-export const HOME_ATTACHMENT_SCOPE = "home";
+export const HOME_ATTACHMENT_SCOPE = HOME_COMPOSER_SCOPE;
 
 interface ComposerAttachmentStoreState {
   scopes: Record<string, ComposerAttachmentItem[]>;

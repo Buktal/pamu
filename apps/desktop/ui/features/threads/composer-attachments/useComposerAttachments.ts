@@ -4,14 +4,26 @@
  */
 
 import type { ProviderCapabilities } from "@pamu/contracts";
-import { type RefObject, useCallback, useMemo, useRef, useState } from "react";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { pickAttachments } from "@/agent/shell";
 import {
   type ComposerDropPayload,
   routeComposerDrop,
 } from "@/features/threads/composer/composerDropRouter";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
+import { INLINE_IMAGE_PREVIEW_MAX_BYTES } from "@/lib/format";
 import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
+import {
+  type AnnotatedComposerImagePayload,
+  useImageComposerTargetStore,
+} from "@/state/imageComposerTargetStore";
 import {
   extractClipboardFiles,
   readFileAsBase64,
@@ -62,7 +74,8 @@ async function stageBrowserFilesToScope(
         ? `clipboard-image-${Date.now()}.${mimeType.split("/")[1] ?? "png"}`
         : `clipboard-file-${Date.now()}`;
       const previewUrl =
-        isImageAttachmentMime(mimeType) && file.size <= 2 * 1024 * 1024
+        isImageAttachmentMime(mimeType) &&
+        file.size <= INLINE_IMAGE_PREVIEW_MAX_BYTES
           ? `data:${mimeType};base64,${dataBase64}`
           : null;
       enqueueInlineFile(scopeKey, {
@@ -203,6 +216,48 @@ function useComposerAttachmentDropZone({
   return { dropZoneRef, isDragOver };
 }
 
+// Enqueues an exported lightbox image into `scopeKey`, verifying count growth and zero scope errors.
+export function appendImagePayloadToComposerScope(
+  scopeKey: string,
+  payload: AnnotatedComposerImagePayload,
+  editorRef?: RefObject<ComposerEditorHandle | null>,
+): boolean {
+  const before = useComposerAttachmentStore.getState();
+  const beforeCount = (before.scopes[scopeKey] ?? []).length;
+  before.enqueueInlineFile(scopeKey, {
+    fileName: payload.fileName,
+    mimeType: "image/png",
+    dataBase64: payload.dataBase64,
+    sizeBytes: payload.sizeBytes,
+    source: "paste",
+    previewUrl: payload.previewUrl,
+  });
+  const after = useComposerAttachmentStore.getState();
+  const afterCount = (after.scopes[scopeKey] ?? []).length;
+  // Cleared scope errors are deleted (`undefined`), so check truthiness rather than `!== null`.
+  if (afterCount <= beforeCount || after.scopeErrors[scopeKey]) {
+    return false;
+  }
+  editorRef?.current?.focus();
+  return true;
+}
+
+// Registers the mounted composer attachment scope as the active receiver for lightbox image exports.
+function useRegisterImageComposerTarget(
+  scopeKey: string,
+  disabled: boolean,
+  editorRef?: RefObject<ComposerEditorHandle | null>,
+): void {
+  useEffect(() => {
+    return useImageComposerTargetStore.getState().registerReceiver({
+      scopeKey,
+      disabled,
+      append: (payload) =>
+        appendImagePayloadToComposerScope(scopeKey, payload, editorRef),
+    });
+  }, [disabled, editorRef, scopeKey]);
+}
+
 // Coordinates composer attachment inputs (picker, unified drag-drop, paste) and submission readiness.
 export function useComposerAttachments({
   scopeKey,
@@ -236,6 +291,7 @@ export function useComposerAttachments({
   );
 
   const capabilitiesMap = useProviderCapabilitiesMap();
+  useRegisterImageComposerTarget(scopeKey, disabled, editorRef);
   const { dropZoneRef, isDragOver } = useComposerAttachmentDropZone({
     scopeKey,
     workspacePath,

@@ -274,3 +274,6 @@ pub struct FailureDetail {
     #[serde(default)]
     pub retry_after_ms: Option<u64>,
 }
+
+/// Shared developer guidance enabling structured inline code review comment cards.
+pub const INLINE_CODE_COMMENT_INSTRUCTIONS: &str = "When attaching code review feedback directly to specific lines of an existing workspace file, emit one ::code-comment{title=\"...\" body=\"...\" file=\"...\" start=10 end=12 priority=1} directive per finding on its own line outside Markdown code fences alongside your summary prose. Use 1-based start/end line numbers, workspace-relative or absolute file paths, and optional priority 0-3 (0 critical, 1 high). Omit directives when there are no line-specific findings.";

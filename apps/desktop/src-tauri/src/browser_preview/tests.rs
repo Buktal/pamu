@@ -1,0 +1,205 @@
+//! Unit and loopback integration tests for `browser_preview` URL policies, tab validation,
+//! picker poll decoding, and the isolated local HTML preview HTTP server.
+
+use std::fs;
+
+use pamu_agent_runtime::host_contracts::MAX_BROWSER_LOCAL_ASSET_BYTES;
+use tauri::Url;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+
+use super::{
+    local_server::LocalPreviewServer,
+    picker_script::{PickerPollStatus, parse_picker_poll_output},
+    url_policy::{
+        MAX_BROWSER_URL_CHARS, is_allowed_child_navigation, tab_id_to_webview_label,
+        validate_browser_preview_url,
+    },
+};
+
+/// Sends a raw HTTP/1.1 request to `addr` and returns the complete response text.
+async fn send_raw_http(addr: &str, request: &str) -> String {
+    let mut stream = TcpStream::connect(addr).await.expect("connect loopback");
+    stream.write_all(request.as_bytes()).await.expect("write");
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).await.expect("read");
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// Extracts `(host_port, path_and_query)` from a loopback HTTP URL.
+fn split_loopback_url(url: &str) -> (&str, &str) {
+    let rest = url.strip_prefix("http://").expect("http prefix");
+    let idx = rest.find('/').expect("slash");
+    (&rest[..idx], &rest[idx..])
+}
+
+#[test]
+fn tab_id_validation_rejects_main_and_unsafe_suffixes() {
+    assert_eq!(
+        tab_id_to_webview_label("browser:tab_1-a").unwrap(),
+        "browser-preview-tab_1-a"
+    );
+    assert!(tab_id_to_webview_label("main").is_err());
+    assert!(tab_id_to_webview_label("browser:").is_err());
+    assert!(tab_id_to_webview_label("browser:../evil").is_err());
+    assert!(tab_id_to_webview_label(&format!("browser:{}", "a".repeat(65))).is_err());
+}
+
+#[test]
+fn url_policy_allows_http_https_blank_and_blocks_tauri_and_dangerous_schemes() {
+    assert!(validate_browser_preview_url("about:blank").is_ok());
+    assert!(validate_browser_preview_url("http://localhost:5173/app").is_ok());
+    assert!(validate_browser_preview_url("https://example.com/docs").is_ok());
+
+    for blocked in [
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+        "data:text/html,<h1>hi</h1>",
+        "tauri://localhost/index.html",
+        "http://tauri.localhost/index.html",
+        "https://sub.tauri.localhost/api",
+        "http://localhost:3000/\nheader",
+        "",
+    ] {
+        assert!(
+            validate_browser_preview_url(blocked).is_err(),
+            "expected blocked URL: {blocked}"
+        );
+    }
+
+    let oversized = format!("https://example.com/{}", "a".repeat(MAX_BROWSER_URL_CHARS));
+    assert!(validate_browser_preview_url(&oversized).is_err());
+    assert!(!is_allowed_child_navigation(
+        &Url::parse("https://tauri.localhost/x").unwrap()
+    ));
+}
+
+#[test]
+fn picker_poll_parser_handles_double_encoded_and_direct_json() {
+    let active_direct = r#"{"status":"active"}"#;
+    assert_eq!(
+        parse_picker_poll_output(active_direct),
+        Some(PickerPollStatus::Active)
+    );
+
+    let active_double = serde_json::to_string(active_direct).unwrap();
+    assert_eq!(
+        parse_picker_poll_output(&active_double),
+        Some(PickerPollStatus::Active)
+    );
+
+    let picked_inner = r#"{"status":"picked","element":{"pageUrl":"http://localhost:5173/","pageTitle":"Demo","selector":"button#go","tagName":"button","elementId":"go","classes":["primary"],"role":"button","ariaLabel":null,"textPreview":"Go","outerHtmlPreview":"<button id=\"go\">Go</button>","attributes":{"id":"go"},"rect":{"x":10,"y":20,"width":80,"height":32},"computedStyle":{"color":"rgb(255, 255, 255)","backgroundColor":"rgb(47, 107, 200)","fontSize":"14px","fontFamily":"sans-serif"}}}"#;
+    let picked_double = serde_json::to_string(picked_inner).unwrap();
+    assert!(matches!(
+        parse_picker_poll_output(&picked_double),
+        Some(PickerPollStatus::Picked { element }) if element.selector == "button#go"
+    ));
+
+    let bad_url = r#"{"status":"picked","element":{"pageUrl":"file:///etc/passwd","pageTitle":"X","selector":"div","tagName":"div","elementId":null,"classes":[],"role":null,"ariaLabel":null,"textPreview":"hi","outerHtmlPreview":"<div>hi</div>","attributes":{},"rect":{"x":0,"y":0,"width":10,"height":10},"computedStyle":{"color":"black","backgroundColor":"white","fontSize":"12px","fontFamily":"sans-serif"}}}"#;
+    assert_eq!(parse_picker_poll_output(bad_url), None);
+}
+
+#[tokio::test]
+async fn local_preview_server_serves_assets_and_blocks_traversal_and_oversized_files() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let root = temp.path().join("workspace");
+    let outside = temp.path().join("secret.txt");
+    fs::create_dir_all(&root).expect("create root");
+    fs::write(root.join("index.html"), "<h1>ok</h1>").expect("write html");
+    fs::write(root.join("app.js"), "console.log('hi');").expect("write js");
+    fs::write(&outside, "top-secret").expect("write outside");
+    let canonical_root = dunce::canonicalize(&root).expect("canonical root");
+
+    let server = LocalPreviewServer::default();
+    let html_url = server
+        .register_workspace_file(canonical_root.clone(), "index.html".as_ref())
+        .await
+        .expect("register html");
+    let (addr, html_path) = split_loopback_url(&html_url);
+    let token = html_path.trim_start_matches('/').split('/').next().unwrap();
+
+    let ok_html = send_raw_http(
+        addr,
+        &format!("GET {html_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(ok_html.starts_with("HTTP/1.1 200 OK"));
+    assert!(ok_html.contains("text/html; charset=utf-8"));
+    assert!(ok_html.contains("X-Content-Type-Options: nosniff"));
+    assert!(ok_html.contains("Cache-Control: no-store"));
+    assert!(ok_html.ends_with("<h1>ok</h1>"));
+
+    let ok_js = send_raw_http(
+        addr,
+        &format!("GET /{token}/app.js HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(ok_js.starts_with("HTTP/1.1 200 OK"));
+    assert!(ok_js.contains("javascript"));
+
+    let traversal = send_raw_http(
+        addr,
+        &format!("GET /{token}/..%2Fsecret.txt HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(traversal.starts_with("HTTP/1.1 403 Forbidden"));
+
+    fs::create_dir_all(root.join(".git")).expect("create .git");
+    fs::write(root.join(".git").join("config"), "[core]\n").expect("write git config");
+    let git_meta = send_raw_http(
+        addr,
+        &format!("GET /{token}/.git/config HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(git_meta.starts_with("HTTP/1.1 403 Forbidden"));
+    let git_short = send_raw_http(
+        addr,
+        &format!("GET /{token}/GIT~1/config HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(git_short.starts_with("HTTP/1.1 403 Forbidden"));
+
+    let bad_token = send_raw_http(
+        addr,
+        &format!(
+            "GET /{}/index.html HTTP/1.1\r\nHost: {addr}\r\n\r\n",
+            "0".repeat(32)
+        ),
+    )
+    .await;
+    assert!(bad_token.starts_with("HTTP/1.1 404 Not Found"));
+
+    let post_denied = send_raw_http(
+        addr,
+        &format!("POST {html_path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(post_denied.starts_with("HTTP/1.1 405 Method Not Allowed"));
+
+    let huge = root.join("huge.bin");
+    let huge_file = fs::File::create(&huge).expect("create huge");
+    huge_file
+        .set_len(MAX_BROWSER_LOCAL_ASSET_BYTES + 1)
+        .expect("grow huge");
+    let too_large = send_raw_http(
+        addr,
+        &format!("GET /{token}/huge.bin HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    )
+    .await;
+    assert!(too_large.starts_with("HTTP/1.1 413 Payload Too Large"));
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, root.join("escape.txt")).expect("symlink");
+        let escaped = send_raw_http(
+            addr,
+            &format!("GET /{token}/escape.txt HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+        )
+        .await;
+        assert!(escaped.starts_with("HTTP/1.1 403 Forbidden"));
+    }
+
+    server.shutdown();
+}

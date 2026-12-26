@@ -387,6 +387,7 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread");

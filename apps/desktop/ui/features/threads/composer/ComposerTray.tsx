@@ -83,6 +83,7 @@ export interface ComposerTrayProps {
   ariaLabel: string;
   minRows?: 2 | 3;
   editorDisabled?: boolean;
+  submitOnEnter?: boolean;
   /** Controls whether the File Explorer `@` reference bridge registers this composer while mounted. */
   referenceInserterEnabled?: boolean;
   plusDisabled?: boolean;
@@ -134,6 +135,7 @@ export function ComposerTray({
   ariaLabel,
   minRows = 2,
   editorDisabled = false,
+  submitOnEnter = true,
   referenceInserterEnabled = true,
   plusDisabled = false,
   permissionDisabled = false,
@@ -275,6 +277,7 @@ export function ComposerTray({
         ariaLabel={ariaLabel}
         disabled={editorDisabled}
         allowEmptySubmit={allowEmptySubmit}
+        submitOnEnter={submitOnEnter}
         minRows={minRows}
         extraNodes={COMPOSER_TRAY_EXTRA_NODES}
         extraPopoverOpen={slashPopoverOpen}
@@ -317,7 +320,11 @@ export function ComposerTray({
         modelPickerOpen={modelPickerOpen}
         onModelPickerOpenChange={setModelPickerOpen}
         plusAnchorRef={composerShellRef}
-        onPickAttachments={() => void attachments?.handlePickAttachments()}
+        onPickAttachments={
+          attachments
+            ? () => void attachments.handlePickAttachments()
+            : undefined
+        }
         onInsertMention={() => editorRef?.current?.insertMentionTrigger()}
         onInsertSlash={() => editorRef?.current?.insertSlashTrigger()}
         onInsertSkill={() => editorRef?.current?.insertSkillTrigger()}

@@ -22,7 +22,11 @@ import { hasCommandFailureCode } from "@/agent/errors";
 import { threadProjectionStore } from "@/agent/projection";
 import type { ComposerEditorHandle } from "@/features/threads/composer";
 import { extractErrorMessage } from "@/i18n";
-import { useDraftStore } from "@/state";
+import { useSafeQueryClient } from "@/lib/queryClient";
+import {
+  persistStickyWorkspaceAndProviderPresets,
+  useDraftStore,
+} from "@/state";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 import {
   deriveThreadActivity,
@@ -216,19 +220,89 @@ function useSubagentCancellation({
   );
 }
 
-// Coordinates per-thread settings mutations (permission mode, execution settings) and archive restoration.
-function useThreadSettingsAndArchiveActions({
-  threadId,
-  projectedThreadId,
-  permissionMode,
-  modelId,
-  reasoningEffort,
-  isArchived,
-  exitSettling,
-  onRestoreThread,
-}: {
+interface ThreadExecutionPresetScope {
+  workspaceId: string | null;
+  instanceId: string;
+  modelId: string | null;
+  permissionMode: PermissionMode;
+}
+
+// Executes a permission mode mutation and persists sticky workspace/provider defaults on success.
+async function mutateThreadPermissionMode(params: {
   threadId: string;
   projectedThreadId: string;
+  scope: ThreadExecutionPresetScope;
+  errorFallback: string;
+  queryClient: ReturnType<typeof useSafeQueryClient>;
+  setThreadSendError: (threadId: string, message: string | null) => void;
+  setBusy: (busy: boolean) => void;
+}): Promise<void> {
+  params.setBusy(true);
+  params.setThreadSendError(params.threadId, null);
+  try {
+    await setThreadExecutionSettings({
+      threadId: params.projectedThreadId,
+      permissionMode: params.scope.permissionMode,
+    });
+    persistStickyWorkspaceAndProviderPresets({
+      ...params.scope,
+      updateWorkspace: true,
+      updateProviderPermission: true,
+      queryClient: params.queryClient,
+    });
+  } catch (error) {
+    params.setThreadSendError(
+      params.threadId,
+      extractErrorMessage(error) || params.errorFallback,
+    );
+  } finally {
+    params.setBusy(false);
+  }
+}
+
+// Executes a model/reasoning mutation and persists sticky workspace/provider defaults on success.
+async function mutateThreadExecutionSettings(params: {
+  threadId: string;
+  projectedThreadId: string;
+  scope: ThreadExecutionPresetScope;
+  next: { modelId: string | null; reasoningEffort: string | null };
+  errorFallback: string;
+  queryClient: ReturnType<typeof useSafeQueryClient>;
+  setThreadSendError: (threadId: string, message: string | null) => void;
+  setBusy: (busy: boolean) => void;
+}): Promise<void> {
+  params.setBusy(true);
+  params.setThreadSendError(params.threadId, null);
+  try {
+    await setThreadExecutionSettings({
+      threadId: params.projectedThreadId,
+      modelId: params.next.modelId,
+      reasoningEffort: params.next.reasoningEffort,
+    });
+    persistStickyWorkspaceAndProviderPresets({
+      ...params.scope,
+      modelId: params.next.modelId,
+      reasoningEffort: params.next.reasoningEffort,
+      updateWorkspace: params.next.modelId !== params.scope.modelId,
+      updateProviderModelAndEffort: true,
+      queryClient: params.queryClient,
+    });
+  } catch (error) {
+    params.setThreadSendError(
+      params.threadId,
+      extractErrorMessage(error) || params.errorFallback,
+    );
+  } finally {
+    params.setBusy(false);
+  }
+}
+
+// Coordinates per-thread settings mutations (permission mode, execution settings) and archive restoration.
+function useThreadSettingsAndArchiveActions(params: {
+  threadId: string;
+  projectedThreadId: string;
+  workspaceId: string | null;
+  instanceId: string;
   permissionMode: PermissionMode;
   modelId: string | null;
   reasoningEffort: string | null;
@@ -236,7 +310,20 @@ function useThreadSettingsAndArchiveActions({
   exitSettling: boolean;
   onRestoreThread?: (threadId: string) => Promise<Thread | null>;
 }) {
+  const {
+    threadId,
+    projectedThreadId,
+    workspaceId,
+    instanceId,
+    permissionMode,
+    modelId,
+    reasoningEffort,
+    isArchived,
+    exitSettling,
+    onRestoreThread,
+  } = params;
   const { t } = useTranslation();
+  const queryClient = useSafeQueryClient();
   const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
   const [isRestoringArchive, setIsRestoringArchive] = useState(false);
   const [isUpdatingPermissionMode, setIsUpdatingPermissionMode] =
@@ -258,31 +345,29 @@ function useThreadSettingsAndArchiveActions({
     async (nextMode: PermissionMode) => {
       if (isArchived || exitSettling || isUpdatingPermissionMode) return;
       if (nextMode === permissionMode) return;
-      setIsUpdatingPermissionMode(true);
-      setThreadSendError(threadId, null);
-      try {
-        await setThreadExecutionSettings({
-          threadId: projectedThreadId,
-          permissionMode: nextMode,
-        });
-      } catch (error) {
-        setThreadSendError(
-          threadId,
-          extractErrorMessage(error) || t("permission.updateFailed"),
-        );
-      } finally {
-        setIsUpdatingPermissionMode(false);
-      }
+      await mutateThreadPermissionMode({
+        threadId,
+        projectedThreadId,
+        scope: { workspaceId, instanceId, modelId, permissionMode: nextMode },
+        errorFallback: t("permission.updateFailed"),
+        queryClient,
+        setThreadSendError,
+        setBusy: setIsUpdatingPermissionMode,
+      });
     },
     [
       exitSettling,
+      instanceId,
       isArchived,
       isUpdatingPermissionMode,
+      modelId,
       permissionMode,
       projectedThreadId,
+      queryClient,
       setThreadSendError,
       t,
       threadId,
+      workspaceId,
     ],
   );
 
@@ -298,33 +383,31 @@ function useThreadSettingsAndArchiveActions({
       ) {
         return;
       }
-      setIsUpdatingExecutionSettings(true);
-      setThreadSendError(threadId, null);
-      try {
-        await setThreadExecutionSettings({
-          threadId: projectedThreadId,
-          modelId: next.modelId,
-          reasoningEffort: next.reasoningEffort,
-        });
-      } catch (error) {
-        setThreadSendError(
-          threadId,
-          extractErrorMessage(error) || t("composer.modelPickerUpdateFailed"),
-        );
-      } finally {
-        setIsUpdatingExecutionSettings(false);
-      }
+      await mutateThreadExecutionSettings({
+        threadId,
+        projectedThreadId,
+        scope: { workspaceId, instanceId, modelId, permissionMode },
+        next,
+        errorFallback: t("composer.modelPickerUpdateFailed"),
+        queryClient,
+        setThreadSendError,
+        setBusy: setIsUpdatingExecutionSettings,
+      });
     },
     [
       exitSettling,
+      instanceId,
       isArchived,
       isUpdatingExecutionSettings,
       modelId,
+      permissionMode,
       projectedThreadId,
+      queryClient,
       reasoningEffort,
       setThreadSendError,
       t,
       threadId,
+      workspaceId,
     ],
   );
 
@@ -539,6 +622,8 @@ export function useThreadActions(params: UseThreadActionsParams) {
   const settingsActions = useThreadSettingsAndArchiveActions({
     threadId,
     projectedThreadId,
+    workspaceId: params.workspaceId ?? null,
+    instanceId,
     permissionMode,
     modelId,
     reasoningEffort,

@@ -28,7 +28,7 @@ const EMPTY_SKILLS: readonly SkillEntry[] = [];
 export interface ComposerActionMenuBodyProps {
   workspaceAvailable: boolean;
   extraItems?: ReactNode;
-  onPickAttachments: () => void;
+  onPickAttachments?: () => void;
   onInsertMention: () => void;
   onInsertSlash: () => void;
   onInsertSkill?: () => void;
@@ -117,7 +117,7 @@ export function ComposerActionMenuBody({
     rowIndex += 1;
     return idx;
   };
-  const attachIdx = nextIndex();
+  const attachIdx = onPickAttachments ? nextIndex() : -1;
   const mentionIdx = nextIndex();
   const slashIdx = nextIndex();
   const skillTriggerIdx = onInsertSkill ? nextIndex() : -1;
@@ -134,15 +134,17 @@ export function ComposerActionMenuBody({
         <div className="px-3 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">
           {t("composer.plusSectionAdd")}
         </div>
-        <ActionPanelRow
-          testId="composer-plus-add-attachments"
-          icon={<Paperclip className="size-4" />}
-          label={t("composer.plusAddAttachments")}
-          selected={activeIndex === attachIdx}
-          onHover={() => onHoverIndex?.(attachIdx)}
-          onFocus={() => onHoverIndex?.(attachIdx)}
-          onClick={() => runAndClose(onPickAttachments)}
-        />
+        {onPickAttachments && (
+          <ActionPanelRow
+            testId="composer-plus-add-attachments"
+            icon={<Paperclip className="size-4" />}
+            label={t("composer.plusAddAttachments")}
+            selected={activeIndex === attachIdx}
+            onHover={() => onHoverIndex?.(attachIdx)}
+            onFocus={() => onHoverIndex?.(attachIdx)}
+            onClick={() => runAndClose(onPickAttachments)}
+          />
+        )}
         <ActionPanelRow
           testId="composer-plus-insert-mention"
           icon={<AtSign className="size-4" />}
@@ -235,7 +237,7 @@ export interface ComposerActionMenuProps {
   anchorRef?: RefObject<HTMLDivElement | null>;
   triggerTestId?: string;
   extraItems?: ReactNode;
-  onPickAttachments: () => void;
+  onPickAttachments?: () => void;
   onInsertMention: () => void;
   onInsertSlash: () => void;
   onInsertSkill?: () => void;

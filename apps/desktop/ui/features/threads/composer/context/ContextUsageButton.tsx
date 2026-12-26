@@ -16,6 +16,7 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { useProviderRuntimeQuota } from "@/state";
 import {
   ContextUsagePopoverBody,
   ContextUsageRingIcon,
@@ -70,6 +71,7 @@ export interface ContextCompactionReminderBannerProps {
 
 export interface ContextUsageButtonProps {
   threadId?: string;
+  instanceId?: string | null;
   usage: ContextUsage | null;
   pending: boolean;
   compactSupported: boolean;
@@ -207,6 +209,7 @@ export function resolveScopedThreadUsageSummary(
 // Renders either the 14px context-usage ring hover card (`delay=0`, touch-accessible), a bare compact button, or nothing.
 export function ContextUsageButton({
   threadId,
+  instanceId,
   usage,
   pending,
   compactSupported,
@@ -252,8 +255,14 @@ export function ContextUsageButton({
     };
   }, [open, threadId]);
 
+  const runtimeStatus = useProviderRuntimeQuota(instanceId);
+  const quotaWindows = runtimeStatus?.quotaWindows;
+
   const canShowStatsPopover = Boolean(
-    threadId && (hasCompletedTurns || onOpenFullStats),
+    threadId &&
+      (hasCompletedTurns ||
+        onOpenFullStats ||
+        (quotaWindows && quotaWindows.length > 0)),
   );
   if (!compactSupported && usage === null && !canShowStatsPopover) {
     return null;
@@ -363,6 +372,7 @@ export function ContextUsageButton({
           }
           threadUsage={threadId ? scopedThreadUsage : undefined}
           threadUsageLoading={threadUsageLoading && scopedThreadUsage === null}
+          quotaWindows={quotaWindows}
           onOpenFullStats={
             onOpenFullStats
               ? () => {

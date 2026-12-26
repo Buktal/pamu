@@ -1,0 +1,125 @@
+/**
+ * Full-stage Call Trace workbench container.
+ * Hosts the tonal overview/waterfall header and responsive 40%/60% hairline-divided
+ * master-detail tree and step inspector, with honest loading, error, and empty states.
+ */
+
+import type { Thread } from "@pamu/contracts";
+import { AlertCircle, SearchX, Waypoints } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { EmptyState } from "@/components/EmptyState";
+import { AppSpinner } from "@/components/Spinner";
+import { StatusAlert } from "@/components/StatusAlert";
+import { TraceOverviewHeader } from "./TraceOverviewHeader";
+import { TraceStepInspector } from "./TraceStepInspector";
+import { TraceStepTree } from "./TraceStepTree";
+import { useThreadTraceState } from "./useThreadTraceState";
+
+interface ThreadTraceViewProps {
+  thread: Thread;
+}
+
+// Renders the complete Call Trace workbench for one active or archived thread.
+export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
+  const { t } = useTranslation();
+  const state = useThreadTraceState(thread.id);
+  const displayThread = state.activeThread ?? thread;
+
+  return (
+    <div
+      data-testid="thread-trace-view"
+      className="flex min-h-0 flex-1 flex-col bg-background text-foreground"
+    >
+      <TraceOverviewHeader
+        metrics={state.model.metrics}
+        waterfall={state.waterfall}
+        searchQuery={state.searchQuery}
+        onSearchQueryChange={state.setSearchQuery}
+        searchInputRef={state.searchInputRef}
+        onlyAnomalies={state.onlyAnomalies}
+        onToggleAnomalies={() => state.setOnlyAnomalies((prev) => !prev)}
+        selectedStepId={state.selectedStepId}
+        onSelectStep={state.setSelectedStepId}
+        nativeSession={state.nativeSession}
+        refreshing={state.refreshing}
+        onRefresh={state.refresh}
+      />
+
+      {state.loading && state.model.groups.length === 0 ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 text-muted-foreground">
+          <AppSpinner className="size-4" />
+          <span className="text-sm">{t("trace.loading")}</span>
+        </div>
+      ) : state.error && state.model.groups.length === 0 ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <div className="w-full max-w-md">
+            <StatusAlert
+              tone="destructive"
+              icon={<AlertCircle />}
+              title={t("trace.loadErrorTitle")}
+              description={state.error}
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={state.retry}
+                >
+                  {t("trace.retry")}
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      ) : state.model.groups.length === 0 ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <EmptyState
+            icon={<Waypoints className="size-5" />}
+            title={t("trace.emptyTitle")}
+            description={t("trace.emptyDescription")}
+          />
+        </div>
+      ) : state.filtered.groups.length === 0 ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          <EmptyState
+            icon={<SearchX className="size-5" />}
+            title={t("trace.noMatchesTitle")}
+            description={t("trace.noMatchesDescription")}
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="trace-clear-filters"
+                onClick={state.clearFilters}
+              >
+                {t("trace.clearFilters")}
+              </Button>
+            }
+          />
+        </div>
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border md:grid-cols-[minmax(17.5rem,2fr)_minmax(0,3fr)] md:divide-x md:divide-y-0">
+          <TraceStepTree
+            groups={state.filtered.groups}
+            selectedStepId={state.selectedStepId}
+            omittedOlderTurnCount={state.omittedOlderTurnCount}
+            onSelectStep={state.setSelectedStepId}
+            onKeyDown={state.handleTreeKeyDown}
+          />
+          {state.selectedStep ? (
+            <TraceStepInspector
+              thread={displayThread}
+              step={state.selectedStep}
+              totalActiveMs={state.waterfall.totalActiveMs}
+              totalTurnCount={state.totalTurnCount}
+            />
+          ) : (
+            <div className="min-h-0 flex-1 bg-background" />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

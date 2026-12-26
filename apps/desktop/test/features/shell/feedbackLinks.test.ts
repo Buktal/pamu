@@ -6,9 +6,12 @@
 import { describe, expect, test } from "bun:test";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import {
+  BUG_REPORT_DESCRIPTION_FIELD_ID,
   BUG_REPORT_ENVIRONMENT_FIELD_ID,
   buildBugReportUrl,
   formatFeedbackEnvironment,
+  formatThreadBugReportDescription,
+  MAX_BUG_REPORT_DESCRIPTION_CHARS,
   PAMU_BUG_REPORT_BASE_URL,
   PAMU_DISCUSSIONS_IDEAS_URL,
   PAMU_INSTALL_GUIDE_URL,
@@ -176,5 +179,69 @@ describe("buildBugReportUrl", () => {
     expect(href).not.toContain("alice");
     expect(href).not.toContain("private-repo");
     expect(href).not.toContain("Bearer");
+  });
+
+  test("pre-fills bounded non-sensitive thread diagnostics into description and propagates errorId", () => {
+    expect(BUG_REPORT_DESCRIPTION_FIELD_ID).toBe("description");
+    const desc = formatThreadBugReportDescription({
+      providerKind: "claude",
+      modelId: "claude-sonnet-4-6",
+      reasoningEffort: "high",
+      permissionMode: "auto_edit",
+      turnCount: 4,
+      latestTurnStatus: "failed",
+      failureCategory: "provider",
+      errorId: "ERR-TRACE-99",
+    });
+    expect(desc).not.toBeNull();
+    expect(desc).toContain("- Agent: claude");
+    expect(desc).toContain("- Model: claude-sonnet-4-6 (effort: high)");
+    expect(desc).toContain("- Permission mode: auto_edit");
+    expect(desc).toContain("- Turns: 4 (latest: failed, category: provider)");
+    expect(desc).toContain("- Error ID: ERR-TRACE-99");
+
+    const href = buildBugReportUrl({
+      version: "0.3.0",
+      platform: "windows",
+      packagingKind: "nsis",
+      threadContext: {
+        providerKind: "claude",
+        modelId: "claude-sonnet-4-6",
+        permissionMode: "read_only",
+        turnCount: 2,
+        latestTurnStatus: "failed",
+        failureCategory: "network",
+        errorId: "ERR-NET-7",
+      },
+    });
+    expect(classifyExternalUrl(href).kind).toBe("allowed");
+    const parsed = new URL(href);
+    expect(parsed.searchParams.get(BUG_REPORT_ENVIRONMENT_FIELD_ID)).toBe(
+      "Pamu 0.3.0, Windows (NSIS), Error ID: ERR-NET-7",
+    );
+    expect(parsed.searchParams.get(BUG_REPORT_DESCRIPTION_FIELD_ID)).toContain(
+      "ERR-NET-7",
+    );
+
+    const leakedDescriptionHref = buildBugReportUrl({
+      description: "C:\\Users\\alice\\private\\prompt.txt",
+    } as Parameters<typeof buildBugReportUrl>[0]);
+    const leakedParsed = new URL(leakedDescriptionHref);
+    expect(leakedParsed.searchParams.has(BUG_REPORT_DESCRIPTION_FIELD_ID)).toBe(
+      false,
+    );
+
+    const boundedDesc = formatThreadBugReportDescription({
+      providerKind: "p".repeat(100),
+      modelId: "m".repeat(300),
+      reasoningEffort: "e".repeat(100),
+      errorId: "E".repeat(200),
+    });
+    expect(boundedDesc).not.toBeNull();
+    expect((boundedDesc ?? "").length).toBeLessThanOrEqual(
+      MAX_BUG_REPORT_DESCRIPTION_CHARS,
+    );
+
+    expect(formatThreadBugReportDescription({})).toBeNull();
   });
 });

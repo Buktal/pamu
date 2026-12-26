@@ -12,22 +12,24 @@ import { isDesktopHost } from "@/agent/shell";
 import { getRuntimeStatus, subscribeRuntimeQuotaUpdated } from "@/agent/usage";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { usageQueryKey } from "@/state";
+import { usageQueryKey } from "./queries";
 
 const RUNTIME_STATUS_STALE_MS = 30_000;
 
 // Returns live passive quota windows and recent failure diagnostics for the selected instance.
 export function useProviderRuntimeQuota(
-  instanceId: string,
+  instanceId: string | null | undefined,
+  options?: { enabled?: boolean },
 ): ProviderRuntimeStatusItem | null {
   const queryClient = useSafeQueryClient();
   const desktop = isDesktopHost();
+  const enabled = desktop && Boolean(instanceId) && (options?.enabled ?? true);
 
   const query = useQuery(
     {
       queryKey: usageQueryKey({ kind: "runtime-status" }),
       queryFn: () => getRuntimeStatus(),
-      enabled: desktop,
+      enabled,
       staleTime: RUNTIME_STATUS_STALE_MS,
       retry: false,
       refetchOnWindowFocus: false,
@@ -37,7 +39,7 @@ export function useProviderRuntimeQuota(
 
   // Merges throttled passive quota updates directly into the shared runtime-status query cache.
   useEffect(() => {
-    if (!desktop) return;
+    if (!enabled) return;
     return attachAsyncSubscription(
       (isActive) =>
         subscribeRuntimeQuotaUpdated((event) => {
@@ -62,9 +64,9 @@ export function useProviderRuntimeQuota(
         },
       },
     );
-  }, [desktop, queryClient]);
+  }, [enabled, queryClient]);
 
-  if (!query.data) return null;
+  if (!instanceId || !query.data) return null;
   return (
     query.data.instances.find((item) => item.instanceId === instanceId) ?? null
   );

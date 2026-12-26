@@ -11,7 +11,7 @@ flowchart LR
     Host <--> Store["宿主存储 (settings.json / secrets.enc / cache/)"]
     Host <--> Shell["托盘 / 通知 / KeepAwake / 诊断包 / 更新器"]
     Runtime <--> DB[("SQLite (agent.sqlite3)")]
-    Runtime <--> Subsystems["同级子系统 (Files / Git / PR / Worktree / Checkpoint / Terminal / Attachments)"]
+    Runtime <--> Subsystems["同级子系统 (Files / Git / PR / Worktree / Checkpoint / Terminal / Attachments / ScheduledTask)"]
     Runtime <--> Ext["扩展控制面 (rmcp 探活) & 用量定价"]
     Runtime <--> Adapters["Provider 适配器（5 原生 + 通用 ACP）"]
     Adapters <--> Agent["外部 Agent CLI / 服务"]
@@ -45,9 +45,9 @@ flowchart TD
 ```text
 Pamu/
 ├─ apps/desktop/
-│  ├─ ui/                  # 前端生产源码（零测试文件）：agent/、components/、features/（8 域）、i18n/、state/、lib/
+│  ├─ ui/                  # 前端生产源码（零测试文件）：agent/、components/、features/（9 域）、i18n/、state/、lib/
 │  ├─ test/                # 独立前端测试树与内存 Tauri 桥接桩
-│  └─ src-tauri/           # Rust 宿主：ipc/、commands/、lifecycle/、host_store/、providers/、updater/、host.rs、diagnostics_bundle.rs、windows/hooks.nsi
+│  └─ src-tauri/           # Rust 宿主：ipc/、commands/、lifecycle/、host_store/、providers/、updater/、browser_preview/、host.rs、diagnostics_bundle.rs、windows/hooks.nsi
 ├─ packages/
 │  ├─ contracts/           # @pamu/contracts（tauri-specta v2 单源生成，禁手改）
 │  ├─ claude-bridge/       # Claude Code TypeScript SDK 桥接包（构建暂存 apps/desktop/.stage/）
@@ -66,15 +66,15 @@ Pamu/
 
 ## 核心边界与归属
 
-| 维度                     | 唯一归属                                                                                                             | 硬不变量                                                                                                                                                                                                                |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **IPC 与契约**           | `packages/contracts/bindings.ts`、`apps/desktop/ui/agent/bridge.ts`                                                  | 前端仅允许 `bridge.ts` 导入 `@tauri-apps/api/*`，单点解码 `CommandFailureEnvelope`（`命令失败码` + `Pamu 错误编号`）；`core/` 经 `ProviderInstanceResolver`/`ExternalMcpResolver` 与 Tauri 解耦                         |
-| **本地数据所有权**       | `AgentRuntime`（`agent.sqlite3`）、`DesktopHost`（`settings.json`/`secrets.enc`/`cache/`）                           | `agent.sqlite3`（15 表单一基线 v1）单写线程 + `r2d2_sqlite` 读池；`secrets.enc` 采用 OS Keyring + `XChaCha20Poly1305`；高版本拒开不覆写（ADR 0003 / 0017）                                                              |
-| **执行根目录与路径安全** | `WorkspaceRoots`、`core/runtime/src/workspace_files/`                                                                | 文件、Git、PR、Worktree、检查点、终端、外部 MCP 与前端分桶统一按后端校验的 `ExecutionRoot = (workspaceId, worktreePath?)` 寻址；拦穿越、越界 symlink、`.git` 元数据与 NTFS 别名；文件区纯只读 + 外部 IDE 打开           |
-| **写租约与进程托管**     | `core/runtime/src/runtime/`、`core/platform/`                                                                        | 同 `ExecutionRoot` 写入轮次与本地 Git 写按 FIFO 写租约互斥；跨 Worktree 元数据按 `git_common_dir` 串行。常规子进程统一经 `process-wrap` 与 `CancellationToken`/`TaskTracker` 托管（禁裸 `Command::new` 与静默吞锁中毒） |
-| **日志与崩溃输出**       | `apps/desktop/src-tauri/src/lifecycle/`                                                                              | 普通日志走 `tauri-plugin-log` JSONL 轮转（1 活跃 + 9 归档，单文件 `5 MiB`、启动清 `> 7` 天、总量 `50 MiB`）；`panic_hook` 独立写 `crash.log`（堆栈 `64 KiB`、`5 MiB × 2` 份），失败降级 stderr                          |
-| **扩展、用量与诊断**     | `extensions/`、`usage/`、`diagnostics_bundle/`                                                                       | 外部 MCP 按会话原生直传，`rmcp` 仅按需探活；`Usage` 以 Pamu 实时记录为唯一事实源 + `models.dev` 动态定价与零轮询带内配额；诊断包纯离线白名单流式直写（`≤ 10 MiB`）                                                      |
-| **静态门禁**             | `biome.json`、`sgconfig.yml`、`.gitleaks.toml`、`knip.json`、`.config/deny.toml`、`scripts/check-repo-invariants.ts` | 联合守护设计令牌、密钥与私有路径隔离、分层依赖与零循环、死代码、供应链安全、离线文档锚点、规模上限与 100% 运行时 IPC 覆盖                                                                                               |
+| 维度                     | 唯一归属                                                                                                             | 硬不变量                                                                                                                                                                                                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **IPC 与契约**           | `packages/contracts/bindings.ts`、`apps/desktop/ui/agent/bridge.ts`                                                  | 前端仅允许 `bridge.ts` 导入 `@tauri-apps/api/*`，单点解码 `CommandFailureEnvelope`（`命令失败码` + `Pamu 错误编号`）；`core/` 经 `ProviderInstanceResolver`/`ExternalMcpResolver` 与 Tauri 解耦                                                                                |
+| **本地数据所有权**       | `AgentRuntime`（`agent.sqlite3`）、`DesktopHost`（`settings.json`/`secrets.enc`/`cache/`）                           | `agent.sqlite3`（17 表单一基线 v1）单写线程 + `r2d2_sqlite` 读池；`secrets.enc` 采用 OS Keyring + `XChaCha20Poly1305`；高版本拒开不覆写（ADR 0003 / 0017）                                                                                                                     |
+| **执行根目录与路径安全** | `WorkspaceRoots`、`core/runtime/src/workspace_files/`                                                                | 文件、Git、PR、Worktree、检查点、终端、外部 MCP、本地 HTML 回环预览服务与前端分桶统一按后端校验的 `ExecutionRoot = (workspaceId, worktreePath?)` 及单源 `resolve_contained_workspace_file` 寻址；拦穿越、越界 symlink、`.git` 元数据与 NTFS 别名；文件区纯只读 + 外部 IDE 打开 |
+| **写租约与进程托管**     | `core/runtime/src/runtime/`、`core/platform/`                                                                        | 同 `ExecutionRoot` 写入轮次与本地 Git 写按 FIFO 写租约互斥；跨 Worktree 元数据按 `git_common_dir` 串行。常规子进程统一经 `process-wrap` 与 `CancellationToken`/`TaskTracker` 托管（禁裸 `Command::new` 与静默吞锁中毒）                                                        |
+| **日志与崩溃输出**       | `apps/desktop/src-tauri/src/lifecycle/`                                                                              | 普通日志走 `tauri-plugin-log` JSONL 轮转（1 活跃 + 9 归档，单文件 `5 MiB`、启动清 `> 7` 天、总量 `50 MiB`）；`panic_hook` 独立写 `crash.log`（堆栈 `64 KiB`、`5 MiB × 2` 份），失败降级 stderr                                                                                 |
+| **扩展、用量与诊断**     | `extensions/`、`usage/`、`diagnostics_bundle/`                                                                       | 外部 MCP 按会话原生直传，`rmcp` 仅按需探活；`Usage` 以 Pamu 实时记录为唯一事实源 + `models.dev` 动态定价与零轮询带内配额；诊断包纯离线白名单流式直写（`≤ 10 MiB`）                                                                                                             |
+| **静态门禁**             | `biome.json`、`sgconfig.yml`、`.gitleaks.toml`、`knip.json`、`.config/deny.toml`、`scripts/check-repo-invariants.ts` | 联合守护设计令牌、密钥与私有路径隔离、分层依赖与零循环、死代码、供应链安全、离线文档锚点、规模上限与 100% 运行时 IPC 覆盖                                                                                                                                                      |
 
 ## 宿主启动与退出序列
 
@@ -83,5 +83,5 @@ Pamu/
 
 ## 模块文档
 
-- [Agent Runtime 架构](agent-runtime.md)：`core/` 包边界、Provider 适配矩阵、核心编排不变量与 7 个同级子系统。
+- [Agent Runtime 架构](agent-runtime.md)：`core/` 包边界、Provider 适配矩阵、核心编排不变量与 8 个同级子系统。
 - [桌面 UI 层架构](ui-layer.md)：前端分层依赖、状态四层分离、技术栈安全规则与共享任务确认。

@@ -19,6 +19,7 @@ pub mod model;
 pub mod pull_requests;
 pub use pamu_provider_api::redaction;
 mod runtime;
+pub mod scheduled_tasks;
 pub mod session_ops;
 mod storage;
 mod support;
@@ -62,13 +63,14 @@ pub use host_contracts::updater::{
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
     DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageInfo, NOTIFICATION_CLICKED_EVENT,
-    NotificationClickedEvent, RUNTIME_THREAD_ACTIVITY_EVENT,
+    NotificationClickedEvent, OpenInExternalEditorRequest, RUNTIME_THREAD_ACTIVITY_EVENT,
+    SCHEDULED_TASKS_CHANGED_EVENT,
 };
 pub use marketplace::{
     AcpRegistryCache, RegistryValidationError, current_epoch_ms, parse_and_validate_registry,
     parse_and_validate_registry_for_targets, registry_executable_candidates, validate_https_url,
 };
-pub use model::ExitBlockerSource;
+pub use model::{ActiveScheduledPreTurnSummary, ExitBlockerSource};
 pub use pamu_provider_api::{
     DEFAULT_PRICING_CATALOG_URL, EXTERNAL_MCP_PING_TIMEOUT_MS, EXTERNAL_MCP_PROBE_MAX_CONCURRENCY,
     EXTERNAL_MCP_PROBE_TIMEOUT_MS, EXTERNAL_MCP_STDERR_MAX_BYTES, ExternalMcpResolver,
@@ -89,6 +91,15 @@ pub use runtime::{
     MAX_POST_COMPACTION_TURNS_PER_THREAD, RUNTIME_SHUTDOWN_DEADLINE, RuntimeBuilder,
     RuntimeOptions, RuntimeServices, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY,
     ThreadSubscription,
+};
+pub use scheduled_tasks::{
+    MAX_CONCURRENT_SCHEDULED_DISPATCHES, MAX_RUNS_PER_SCHEDULED_TASK,
+    MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS, MAX_SCHEDULED_TASK_PROMPT_BYTES,
+    MAX_SCHEDULED_TASK_REFERENCES, MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES,
+    MAX_SCHEDULED_TASK_TITLE_CHARS, MAX_SCHEDULED_TASKS, MIN_SCHEDULE_INTERVAL_MS,
+    SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES, SCHEDULED_TASK_GATE_TIMEOUT_MS,
+    SCHEDULED_TASK_MISFIRE_GRACE_MS, SCHEDULED_TASK_RUN_RETENTION_DAYS,
+    SCHEDULED_TASK_WAKE_SETTLE_MS, ScheduledTaskPolicy, ScheduledTaskService,
 };
 pub use storage::{
     BACKUP_TEMP_PREFIX, BackupValidationErrorKind, CURRENT_SCHEMA_VERSION, HISTORY_PAGE_MAX_BYTES,
@@ -122,7 +133,8 @@ pub use workspace::{
     normalize_and_validate_worktrees_directory, normalize_identity_key,
 };
 pub use workspace_files::{
-    WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
-    WorkspaceFilesService, WorkspaceGrepRequest, WorkspaceGrepResponse,
+    WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_MAX_BYTES,
+    WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES, WorkspaceFilesService, WorkspaceGrepRequest,
+    WorkspaceGrepResponse, WorkspaceReferenceIssue, resolve_contained_workspace_file,
 };
 pub use worktrees::{ManagedWorktreeService, WorktreePolicy};

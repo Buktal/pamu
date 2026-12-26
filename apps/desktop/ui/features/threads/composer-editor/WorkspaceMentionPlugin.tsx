@@ -1,7 +1,7 @@
 /**
- * Lexical plugin implementing `@` workspace file/directory mention completion.
+ * Lexical plugin implementing `@` workspace file and directory reference completion.
  * Reuses `useLexicalTokenPopover` for IME freezing, Escape memory, and keyboard navigation,
- * queries Rust's `realpath`-bounded workspace index, and inserts atomic `WorkspaceReferenceNode` chips.
+ * inserting atomic `WorkspaceReferenceNode` chips with clean parent-directory hints.
  */
 
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
@@ -19,6 +19,7 @@ import { useTranslation } from "react-i18next";
 import { searchWorkspaceFiles } from "@/agent/client";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { extractErrorMessage } from "@/i18n";
+import { getParentRelativeDir } from "@/lib/executionRoot";
 import {
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,
@@ -70,7 +71,61 @@ function readCurrentTextSelection(): {
   };
 }
 
-// Lexical plugin managing `@` workspace file search, virtualized popover rendering, and atomic chip insertion.
+// Replaces the active `@query` span with an atomic workspace reference chip followed by a space.
+function insertWorkspaceRefChipInSelection(
+  snapshot: ActiveComposerTokenSnapshot,
+  entry: WorkspaceFileEntry,
+): void {
+  const current = readCurrentTextSelection();
+  if (!current) return;
+  const range = getTokenReplacementRange(snapshot, current.snapshot);
+  if (!range) return;
+
+  const { node, snapshot: sel } = current;
+  const before = sel.text.slice(0, range.start);
+  const after = sel.text.slice(range.end);
+  const chipNode = $createWorkspaceReferenceNode({
+    relativePath: entry.relativePath,
+    label: entry.label,
+    kind: entry.kind,
+  });
+  const trailingText = after.startsWith(" ") ? after : ` ${after}`;
+  const trailingNode = $createTextNode(trailingText);
+
+  if (before.length > 0) {
+    node.setTextContent(before);
+    node.insertAfter(chipNode);
+    chipNode.insertAfter(trailingNode);
+  } else {
+    node.replace(chipNode);
+    chipNode.insertAfter(trailingNode);
+  }
+  trailingNode.select(1, 1);
+}
+
+// Converts workspace file and folder entries into popover row descriptors with parent directory hints.
+function buildMentionPopoverItems(
+  entries: readonly WorkspaceFileEntry[],
+): ComposerTokenPopoverItem[] {
+  return entries.map((entry) => {
+    const parentDir = getParentRelativeDir(entry.relativePath);
+    return {
+      id: `${entry.kind}:${entry.relativePath}`,
+      label: entry.label,
+      secondary: parentDir.length > 0 ? parentDir : undefined,
+      kind: entry.kind,
+      icon: (
+        <WorkspaceFileIcon
+          name={entry.label}
+          kind={entry.kind}
+          className="size-4 shrink-0"
+        />
+      ),
+    };
+  });
+}
+
+// Lexical plugin managing `@` search strictly across workspace files and directories.
 export function WorkspaceMentionPlugin({
   workspaceId = null,
   worktreePath = null,
@@ -84,11 +139,9 @@ export function WorkspaceMentionPlugin({
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
-  const commitEntryRef = useRef<(index: number) => void>(() => {});
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
+  const commitCandidateRef = useRef<(index: number) => void>(() => {});
+  const entriesRef = useRef<WorkspaceFileEntry[]>([]);
 
-  // Extracts the active `@` token from the current collapsed text selection.
   const readNextToken = useCallback(
     ({
       editorState,
@@ -123,15 +176,13 @@ export function WorkspaceMentionPlugin({
     enabled: !disabled && Boolean(workspaceId?.trim()),
     getItemCount: () => entriesRef.current.length,
     readNextToken,
-    onCommitIndex: (index) => commitEntryRef.current(index),
+    onCommitIndex: (index) => commitCandidateRef.current(index),
     onOpenChange,
   });
 
-  // Queries Rust workspace file index whenever the active `@` query or execution root changes.
   const activeQuery = popover.activeToken?.query ?? "";
   const setSelectedIndex = popover.setSelectedIndex;
 
-  // Executes one execution-root mention search and reconciles response state against the latest request sequence.
   const runSearch = useCallback(
     (params: {
       workspaceId: string;
@@ -166,7 +217,6 @@ export function WorkspaceMentionPlugin({
     [runSearch],
   );
 
-  // Cancels any pending debounced mention search on unmount or runner recreation.
   useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
   useEffect(() => {
@@ -207,63 +257,22 @@ export function WorkspaceMentionPlugin({
     worktreePath,
   ]);
 
-  // Replaces the active `@query` span with an atomic WorkspaceReferenceNode followed by a trailing space.
-  const commitEntry = useCallback(
+  entriesRef.current = entries;
+
+  const commitCandidate = useCallback(
     (index: number) => {
       const entry = entries[index];
       const snapshot = popover.activeTokenRef.current;
       if (!entry || !snapshot) return;
-
-      editor.update(() => {
-        const current = readCurrentTextSelection();
-        if (!current) return;
-        const range = getTokenReplacementRange(snapshot, current.snapshot);
-        if (!range) return;
-
-        const { node, snapshot: sel } = current;
-        const before = sel.text.slice(0, range.start);
-        const after = sel.text.slice(range.end);
-        const refNode = $createWorkspaceReferenceNode({
-          relativePath: entry.relativePath,
-          label: entry.label,
-          kind: entry.kind,
-        });
-        const trailingText = after.startsWith(" ") ? after : ` ${after}`;
-        const trailingNode = $createTextNode(trailingText);
-
-        if (before.length > 0) {
-          node.setTextContent(before);
-          node.insertAfter(refNode);
-          refNode.insertAfter(trailingNode);
-        } else {
-          node.replace(refNode);
-          refNode.insertAfter(trailingNode);
-        }
-        trailingNode.select(1, 1);
-      });
-
+      editor.update(() => insertWorkspaceRefChipInSelection(snapshot, entry));
       popover.clearActiveToken();
     },
     [editor, entries, popover],
   );
-  commitEntryRef.current = commitEntry;
+  commitCandidateRef.current = commitCandidate;
 
   const popoverItems = useMemo<ComposerTokenPopoverItem[]>(
-    () =>
-      entries.map((entry) => ({
-        id: `${entry.kind}:${entry.relativePath}`,
-        label: entry.label,
-        secondary:
-          entry.relativePath !== entry.label ? entry.relativePath : undefined,
-        kind: entry.kind,
-        icon: (
-          <WorkspaceFileIcon
-            name={entry.label}
-            kind={entry.kind}
-            className="size-4 shrink-0"
-          />
-        ),
-      })),
+    () => buildMentionPopoverItems(entries),
     [entries],
   );
 
@@ -272,6 +281,7 @@ export function WorkspaceMentionPlugin({
       open={popover.isOpen}
       trigger="@"
       title={t("composer.mentionPopoverTitle")}
+      showHeader={false}
       items={popoverItems}
       selectedIndex={popover.selectedIndex}
       loading={loading}
@@ -281,8 +291,9 @@ export function WorkspaceMentionPlugin({
           ? t("composer.mentionNoMatches", { query: activeQuery })
           : t("composer.mentionEmptyWorkspace")
       }
-      footerHint={t("composer.mentionKeyboardHint")}
-      onSelect={commitEntry}
+      hasQuery={activeQuery.length > 0}
+      searchHint={t("composer.mentionSearchHint")}
+      onSelect={commitCandidate}
       onHover={popover.setSelectedIndex}
     />
   );

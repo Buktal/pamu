@@ -14,6 +14,8 @@ import type {
   BatchThreadDeletePreview,
   BranchPullRequestStatus,
   BranchPullRequestStatusRequest,
+  BrowserPreviewEventPayload,
+  BrowserViewportBounds,
   CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
@@ -28,6 +30,7 @@ import type {
   CreateProviderInstanceInput,
   CreatePullRequestRequest,
   CreatePullRequestResult,
+  CreateScheduledTaskInput,
   CreateTerminalInput,
   CreateThreadInput,
   CredentialsVaultResetResult,
@@ -101,6 +104,9 @@ import type {
   RuntimeExitSummary,
   RuntimeQuotaUpdatedEvent,
   RuntimeStatusSnapshot,
+  ScheduledTask,
+  ScheduledTaskRun,
+  ScheduledTasksChangedEvent,
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
   StagedAttachment,
@@ -123,12 +129,14 @@ import type {
   ThreadSearchResponse,
   ThreadSnapshot,
   ThreadsAutoArchivedEvent,
+  ThreadTraceSnapshot,
   ThreadUsageSummary,
   TurnInput,
   TurnItemDetail,
   UiFailure,
   UpdateExternalMcpServerInput,
   UpdateProviderInstanceInput,
+  UpdateScheduledTaskInput,
   UpsertComposerDraftInput,
   UsageDashboardQuery,
   UsageDashboardSnapshot,
@@ -230,6 +238,7 @@ export interface AgentTransport {
     onEvent: (event: WorkspaceDirectoriesChangedEvent) => void,
   ): Promise<UnlistenFn>;
   listThreads(): Promise<Thread[]>;
+  listSideChats(parentThreadId: string): Promise<Thread[]>;
   searchThreads(query: ThreadSearchQuery): Promise<ThreadSearchResponse>;
   createThread(input: CreateThreadInput): Promise<Thread>;
   getComposerDraft(threadId: string): Promise<ComposerDraftRecord | null>;
@@ -248,6 +257,19 @@ export interface AgentTransport {
   archiveThread(threadId: string): Promise<Thread>;
   restoreThread(threadId: string): Promise<Thread>;
   listArchivedThreads(query: ArchivedThreadsQuery): Promise<Thread[]>;
+  listScheduledTasks(workspaceId: string | null): Promise<ScheduledTask[]>;
+  createScheduledTask(input: CreateScheduledTaskInput): Promise<ScheduledTask>;
+  updateScheduledTask(input: UpdateScheduledTaskInput): Promise<ScheduledTask>;
+  setScheduledTaskEnabled(params: {
+    taskId: string;
+    enabled: boolean;
+  }): Promise<ScheduledTask>;
+  deleteScheduledTask(taskId: string): Promise<boolean>;
+  runScheduledTaskNow(taskId: string): Promise<string>;
+  listScheduledTaskRuns(taskId: string): Promise<ScheduledTaskRun[]>;
+  onScheduledTasksChanged(
+    onEvent: (event: ScheduledTasksChangedEvent) => void,
+  ): Promise<UnlistenFn>;
   previewBatchThreadDelete(
     threadIds: string[],
   ): Promise<BatchThreadDeletePreview>;
@@ -292,6 +314,7 @@ export interface AgentTransport {
     threadId: string;
     turnId: string;
   }): Promise<ThreadHistoryPage>;
+  getThreadTrace(threadId: string): Promise<ThreadTraceSnapshot>;
   getTurnItemDetail(params: {
     threadId: string;
     turnId: string;
@@ -562,11 +585,13 @@ export interface ShellTransport {
           workspaceId: string;
           relativePath?: string | null;
           line?: number | null;
+          column?: number | null;
           worktreePath?: string | null;
         }
       | {
           userExtensionPath: string;
           line?: number | null;
+          column?: number | null;
         },
   ): Promise<void>;
   getHostInfo(): Promise<HostInfo>;
@@ -604,6 +629,7 @@ export interface ShellTransport {
     onAction: (action: MenuAction) => void,
   ): Promise<UnlistenFn>;
   getStartupRecovery(): Promise<StartupRecoveryState>;
+  dismissUncleanExit(): Promise<void>;
   requestAppExit(): Promise<void>;
   cancelAppExit(): Promise<void>;
   confirmAppExit(): Promise<void>;
@@ -625,6 +651,30 @@ export interface ShellTransport {
   restoreDatabaseSnapshot(
     request: DatabaseRestoreRequest,
   ): Promise<DatabaseRestoreResult>;
+
+  navigateBrowserPreview(params: {
+    tabId: string;
+    url: string;
+    bounds: BrowserViewportBounds;
+  }): Promise<string>;
+  syncBrowserPreviewBounds(params: {
+    tabId: string;
+    bounds: BrowserViewportBounds;
+  }): Promise<void>;
+  reloadBrowserPreview(tabId: string): Promise<void>;
+  browserPreviewGoBack(tabId: string): Promise<void>;
+  browserPreviewGoForward(tabId: string): Promise<void>;
+  startBrowserElementPicker(tabId: string): Promise<void>;
+  cancelBrowserElementPicker(tabId: string): Promise<void>;
+  closeBrowserPreview(tabId: string): Promise<void>;
+  prepareBrowserWorkspaceFile(params: {
+    workspaceId: string;
+    relativePath: string;
+    worktreePath?: string | null;
+  }): Promise<string>;
+  subscribeBrowserPreviewEvents(
+    onEvent: (event: BrowserPreviewEventPayload) => void,
+  ): Promise<UnlistenFn>;
 }
 
 /** Full desktop transport contract satisfied by the single production Tauri adapter. */

@@ -2,7 +2,7 @@
 //! derivation and bounded `TurnItem::SubagentSummary` merge logic for lifecycle and item-delta events.
 
 use pamu_provider_api::{
-    SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus,
+    SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus,
 };
 use uuid::Uuid;
 
@@ -162,7 +162,7 @@ fn upsert_trace_entry(
     idx
 }
 
-/// Enforces both item-count (128) and aggregate-byte (64 KiB) upper bounds via leading FIFO eviction,
+/// Enforces both item-count (128) and aggregate-byte (256 KiB) upper bounds via leading FIFO eviction,
 /// relocating an updated leading entry to the tail before evicting so `omitted_count` always matches
 /// entries omitted ahead of `trace_items[0]`.
 fn enforce_trace_bounds(
@@ -196,6 +196,27 @@ fn enforce_trace_bounds(
     }
 }
 
+/// Marks every open trace entry completed (and settles `Running` tool status) when a subagent reaches a terminal state.
+pub(crate) fn settle_open_subagent_trace_items(
+    trace_items: &mut [SubagentTraceEntry],
+    terminal_status: SubagentStatus,
+) {
+    if !terminal_status.is_terminal() {
+        return;
+    }
+    let settled_status = if matches!(terminal_status, SubagentStatus::Failed) {
+        ToolCallStatus::Failed
+    } else {
+        ToolCallStatus::Completed
+    };
+    for entry in trace_items.iter_mut() {
+        entry.completed = true;
+        if entry.status == Some(ToolCallStatus::Running) {
+            entry.status = Some(settled_status);
+        }
+    }
+}
+
 /// Mutates an existing `TurnItem::SubagentSummary` in place from `update`, avoiding full `trace_items` copies.
 pub(super) fn apply_subagent_lifecycle_in_place(
     existing: &mut TurnItem,
@@ -214,6 +235,7 @@ pub(super) fn apply_subagent_lifecycle_in_place(
         has_detailed_stream,
         summary,
         error,
+        trace_items,
         ended_at,
         ..
     } = existing
@@ -246,6 +268,10 @@ pub(super) fn apply_subagent_lifecycle_in_place(
         .and_then(|err| cap_optional_utf8(Some(err), MAX_PREVIEW_BYTES))
     {
         *error = Some(next_error);
+    }
+    if update.status.is_terminal() {
+        // Settle every still-open trace entry when the subagent finishes so UI progress bars never stick.
+        settle_open_subagent_trace_items(trace_items, update.status);
     }
     *ended_at = if update.status.is_terminal() {
         Some(ended_at.unwrap_or(now_ms))

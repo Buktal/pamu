@@ -187,9 +187,10 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
                 .state::<DesktopHost>()
                 .services()
                 .map(|services| services.settings.clone());
-            if let (Some(snapshot), Some(store)) =
-                (capture_window_state_snapshot(&worker_win), store)
-            {
+            if let (Some(snapshot), Some(store)) = (
+                capture_window_state_snapshot(&worker_win.as_ref().window()),
+                store,
+            ) {
                 let _ = tokio::task::spawn_blocking(move || {
                     persist_window_state_snapshot(&store, snapshot);
                 })
@@ -261,7 +262,7 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
 fn enqueue_window_state_save(window: &WebviewWindow) {
     let host = window.app_handle().state::<DesktopHost>();
     if let (Some(snapshot), Some(store)) = (
-        capture_window_state_snapshot(window),
+        capture_window_state_snapshot(&window.as_ref().window()),
         host.services().map(|services| services.settings.clone()),
     ) {
         host.exit.track_background_task(async move {
@@ -274,7 +275,7 @@ fn enqueue_window_state_save(window: &WebviewWindow) {
 }
 
 /// Captures the live window bounds without blocking on disk I/O.
-fn capture_window_state_snapshot(window: &WebviewWindow) -> Option<WindowState> {
+fn capture_window_state_snapshot(window: &tauri::Window) -> Option<WindowState> {
     if window.is_minimized().unwrap_or(false) {
         return None;
     }
@@ -326,7 +327,7 @@ fn persist_window_state_snapshot(store: &SettingsStore, snapshot: WindowState) {
 }
 
 /// Snapshots the window's bounds and maximized state into `SettingsStore` synchronously during exit.
-pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
+pub(crate) fn persist_current_window_state(window: &tauri::Window) {
     if let Some(snapshot) = capture_window_state_snapshot(window)
         && let Some(services) = window.app_handle().state::<DesktopHost>().services()
     {

@@ -7,17 +7,19 @@
 import type {
   ProviderAccentColor,
   SubagentStatus,
+  ThreadSnapshot,
   TurnItem,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Check, CircleStop } from "lucide-react";
+import { CircleStop } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useThreadProjection } from "@/agent/projection";
 import { AgentAvatar, type AgentFaceState } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
 import { QueuedSummaryContent } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
 import type { TranslationKey } from "@/i18n";
-import { useLayoutStore } from "@/state";
+import { type SubagentSidePaneTab, useLayoutStore } from "@/state";
 
 const SUBAGENT_IDENTITY_ACCENTS: readonly {
   text: string;
@@ -100,6 +102,54 @@ export const SUBAGENT_STATUS_LABEL_KEYS: Record<
   interrupted: "subagents.statusInterrupted",
 };
 
+// Resolves the live or persisted `TurnItem::SubagentSummary` matching one open subagent tab.
+export function findSubagentSummaryInSnapshot(
+  snapshot: ThreadSnapshot | null | undefined,
+  tab: Pick<SubagentSidePaneTab, "turnId" | "itemId" | "subagentId">,
+): SubagentSummaryRowItem | null {
+  if (!snapshot) return null;
+  for (const turn of snapshot.turns) {
+    if (tab.turnId && turn.id !== tab.turnId) continue;
+    for (const item of turn.items) {
+      if (
+        item.kind === "subagent_summary" &&
+        (item.id === tab.itemId || item.subagentId === tab.subagentId)
+      ) {
+        return item;
+      }
+    }
+  }
+  for (const turn of snapshot.turns) {
+    for (const item of turn.items) {
+      if (
+        item.kind === "subagent_summary" &&
+        (item.id === tab.itemId || item.subagentId === tab.subagentId)
+      ) {
+        return item;
+      }
+    }
+  }
+  return null;
+}
+
+// Live side-pane tab avatar synced to the subagent's real status instead of staying stuck running.
+export function SubagentSidePaneTabIcon({ tab }: { tab: SubagentSidePaneTab }) {
+  const projection = useThreadProjection(tab.threadId);
+  const item = findSubagentSummaryInSnapshot(projection?.snapshot, tab);
+  const status = item?.status ?? "idle";
+  const isActive = isSubagentActiveStatus(status);
+  return (
+    <SubagentStatusAvatar
+      name={item?.role || item?.name || tab.role || tab.title}
+      status={status}
+      showResultBadge={status === "completed" || status === "failed"}
+      motionPaused={!isActive}
+      badgeStrokeColor="var(--background)"
+      className="size-4 shrink-0"
+    />
+  );
+}
+
 // Returns true while a subagent is pending, actively running, or waiting on user approval.
 export function isSubagentActiveStatus(status: SubagentStatus): boolean {
   return status === "pending" || status === "running" || status === "waiting";
@@ -115,20 +165,20 @@ export function resolveSubagentTabTitle(item: SubagentSummaryRowItem): string {
   return name || title || item.nativeSubagentId;
 }
 
-// Identity-colored 16px eye-animated squircle avatar with a bottom-left terminal outcome badge.
+// Identity-colored eye-animated squircle avatar with an outer bottom-left SVG outcome badge.
 export function SubagentStatusAvatar({
   name = "subagent",
   status,
   showResultBadge = true,
   motionPaused,
-  ringClassName = "ring-background",
+  badgeStrokeColor = "var(--background)",
   className,
 }: {
   name?: string;
   status: SubagentStatus;
   showResultBadge?: boolean;
   motionPaused?: boolean;
-  ringClassName?: string;
+  badgeStrokeColor?: string;
   className?: string;
 }) {
   const accent = resolveSubagentAccent(name);
@@ -155,35 +205,10 @@ export function SubagentStatusAvatar({
         color={accent.avatarColor}
         state={face.state}
         motionPaused={motionPaused ?? face.motionPaused}
-        className="size-4"
+        badge={badgeKind}
+        badgeStrokeColor={badgeStrokeColor}
+        className="size-full"
       />
-      {badgeKind && (
-        <span
-          className={cn(
-            "absolute -bottom-0.5 -left-0.5 flex size-3 items-center justify-center rounded-full ring-[1.5px]",
-            ringClassName,
-            badgeKind === "completed"
-              ? "bg-success text-background"
-              : badgeKind === "failed"
-                ? "bg-destructive-solid text-destructive-foreground"
-                : "bg-subtle-foreground text-background",
-          )}
-        >
-          {badgeKind === "completed" ? (
-            <Check className="size-2 stroke-[3]" />
-          ) : badgeKind === "failed" ? (
-            <span
-              aria-hidden="true"
-              className="flex flex-col items-center justify-center gap-[1px]"
-            >
-              <span className="h-[4px] w-[1.5px] rounded-full bg-current" />
-              <span className="size-[1.5px] rounded-full bg-current" />
-            </span>
-          ) : (
-            <span className="size-1 rounded-[1px] bg-current" />
-          )}
-        </span>
-      )}
     </span>
   );
 }

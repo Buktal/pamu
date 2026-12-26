@@ -7,6 +7,7 @@
  */
 import {
   ANTIGRAVITY_AUTH_EVENT,
+  BROWSER_PREVIEW_EVENT,
   type CommandFailureEnvelope,
   EXIT_PROMPT_EVENT,
   EXIT_SETTLING_EVENT,
@@ -17,6 +18,7 @@ import {
   PROVIDER_AUTH_CHANGED_EVENT,
   RUNTIME_QUOTA_UPDATED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
+  SCHEDULED_TASKS_CHANGED_EVENT,
   THREADS_AUTO_ARCHIVED_EVENT,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
@@ -80,6 +82,7 @@ export interface TauriBridge {
 /** Authoritative map from host event names to their generated `tauri-specta` v2 event binding keys. */
 const HOST_EVENT_BINDING_KEYS = {
   [ANTIGRAVITY_AUTH_EVENT]: "pamuAntigravityAuthEvent",
+  [BROWSER_PREVIEW_EVENT]: "pamuBrowserPreviewEvent",
   [EXIT_PROMPT_EVENT]: "pamuExitRequested",
   [EXIT_SETTLING_EVENT]: "pamuExitSettling",
   [GIT_CHANGED_EVENT]: "pamuGitChanged",
@@ -88,6 +91,7 @@ const HOST_EVENT_BINDING_KEYS = {
   [PROVIDER_AUTH_CHANGED_EVENT]: "pamuProviderAuthChanged",
   [RUNTIME_QUOTA_UPDATED_EVENT]: "pamuRuntimeQuotaUpdated",
   [RUNTIME_THREAD_ACTIVITY_EVENT]: "pamuRuntimeThreadActivity",
+  [SCHEDULED_TASKS_CHANGED_EVENT]: "pamuScheduledTasksChanged",
   [THREADS_AUTO_ARCHIVED_EVENT]: "pamuThreadsAutoArchived",
   [UPDATER_STATE_EVENT]: "pamuUpdaterState",
   [WORKSPACE_DIRS_CHANGED_EVENT]: "pamuWorkspaceDirsChanged",

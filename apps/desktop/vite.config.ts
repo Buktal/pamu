@@ -1,4 +1,10 @@
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -31,6 +37,13 @@ const MATERIAL_ICONS_DIR = join(
   dirname(dirname(MATERIAL_ICONS_MANIFEST_PATH)),
   "icons",
 );
+const PDFJS_CMAPS_BASE_PATH = "/pdfjs/cmaps/";
+const PDFJS_CMAPS_PUBLIC_DIR = "pdfjs/cmaps";
+const PDFJS_CMAPS_DIR = join(
+  dirname(fileURLToPath(import.meta.resolve("pdfjs-dist/package.json"))),
+  "cmaps",
+);
+const SAFE_CMAP_FILE_PATTERN = /^[A-Za-z0-9._-]+$/u;
 const materialIconsManifestSchema = z.object({
   iconDefinitions: z
     .record(z.string(), z.object({ iconPath: z.string().optional() }))
@@ -92,6 +105,64 @@ function materialFileIconsAssetsPlugin(): Plugin {
         copyFileSync(
           join(MATERIAL_ICONS_DIR, svgFile),
           join(targetDir, svgFile),
+        );
+      }
+    },
+  };
+}
+
+// Serves bundled `pdfjs-dist` CMap files offline at `/pdfjs/cmaps/*` in dev and copies them into `dist/`.
+function pdfJsCmapsAssetsPlugin(): Plugin {
+  const validCmapFiles = new Set(
+    existsSync(PDFJS_CMAPS_DIR)
+      ? readdirSync(PDFJS_CMAPS_DIR).filter(
+          (name) =>
+            SAFE_CMAP_FILE_PATTERN.test(name) &&
+            (name.endsWith(".bcmap") || name === "LICENSE"),
+        )
+      : [],
+  );
+  let resolvedOutDir = "";
+  return {
+    name: "pamu-pdfjs-cmaps-assets",
+    configResolved(config) {
+      resolvedOutDir = resolve(config.root, config.build.outDir);
+    },
+    configureServer(server) {
+      server.middlewares.use(PDFJS_CMAPS_BASE_PATH, (req, res, next) => {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          next();
+          return;
+        }
+        const rawUrl = (req.url ?? "").split("?", 1)[0] ?? "";
+        const fileName = rawUrl.replace(/^\/+/, "");
+        if (
+          !fileName ||
+          fileName.includes("/") ||
+          !validCmapFiles.has(fileName)
+        ) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        const data = readFileSync(join(PDFJS_CMAPS_DIR, fileName));
+        res.setHeader(
+          "Content-Type",
+          fileName.endsWith(".bcmap")
+            ? "application/octet-stream"
+            : "text/plain; charset=utf-8",
+        );
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.end(data);
+      });
+    },
+    writeBundle() {
+      const targetDir = join(resolvedOutDir, PDFJS_CMAPS_PUBLIC_DIR);
+      mkdirSync(targetDir, { recursive: true });
+      for (const fileName of validCmapFiles) {
+        copyFileSync(
+          join(PDFJS_CMAPS_DIR, fileName),
+          join(targetDir, fileName),
         );
       }
     },
@@ -165,6 +236,7 @@ export default defineConfig(() => ({
     tailwindcss(),
     curateCodeHighlighterAssetsPlugin(false),
     materialFileIconsAssetsPlugin(),
+    pdfJsCmapsAssetsPlugin(),
   ],
 
   // Resolve `@/*` from `apps/desktop/tsconfig.json` and `@pamu/contracts` via workspace exports.
