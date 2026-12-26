@@ -29,6 +29,9 @@ export const commands = {
 	 */
 	shellStartupRecovery: (options?: InvokeOptions) =>
 		typedError<StartupRecoveryState, CommandFailureEnvelope>(__TAURI_INVOKE("shell_startup_recovery", undefined, options)),
+	/** Acknowledges and clears the in-memory unclean exit recovery notice for the current run. */
+	shellDismissUncleanExit: (options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_dismiss_unclean_exit", undefined, options)),
 	/** Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs. */
 	shellGetPendingExitSummary: (options?: InvokeOptions) =>
 		typedError<RuntimeExitSummary, CommandFailureEnvelope>(__TAURI_INVOKE("shell_get_pending_exit_summary", undefined, options)),
@@ -88,16 +91,43 @@ export const commands = {
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_reveal_workspace_path", { workspaceId, relativePath, worktreePath }, options)),
 	/**
 	 * Opens a validated workspace directory/file or allowlisted user-global rule/skill file (optionally
-	 * at a 1-based line) in the preferred external IDE/editor, falling back to the OS default handler.
+	 * at a 1-based line and column) in the preferred external IDE/editor, falling back to the OS default handler.
 	 */
-	shellOpenInExternalEditor: (workspaceId: string | null, relativePath: string | null, line: number | null, worktreePath: string | null, userExtensionPath: string | null, options?: InvokeOptions) =>
-		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_open_in_external_editor", { workspaceId, relativePath, line, worktreePath, userExtensionPath }, options)),
+	shellOpenInExternalEditor: (request: OpenInExternalEditorRequest, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_open_in_external_editor", { request }, options)),
 	/**
 	 * Requests OS taskbar/dock attention and dispatches a native OS notification when the main window is unfocused.
 	 * Returns `true` if the window was unfocused and attention was requested, `false` when already focused.
 	 */
 	shellRequestUnfocusedAttention: (critical: boolean, title: string | null, body: string | null, threadId: string | null, workspaceId: string | null, options?: InvokeOptions) =>
 		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("shell_request_unfocused_attention", { critical, title, body, threadId, workspaceId }, options)),
+	/** Navigates or creates the child WebView for `tab_id` and returns the normalized URL. */
+	shellBrowserNavigate: (tabId: string, url: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
+		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_navigate", { tabId, url, bounds }, options)),
+	/** Synchronizes logical position, size, and visibility for a right-pane child WebView. */
+	shellBrowserSyncBounds: (tabId: string, bounds: BrowserViewportBounds, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_sync_bounds", { tabId, bounds }, options)),
+	/** Reloads the current page inside the browser preview child WebView for `tab_id`. */
+	shellBrowserReload: (tabId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_reload", { tabId }, options)),
+	/** Navigates back one history entry inside the browser preview child WebView for `tab_id`. */
+	shellBrowserGoBack: (tabId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_go_back", { tabId }, options)),
+	/** Navigates forward one history entry inside the browser preview child WebView for `tab_id`. */
+	shellBrowserGoForward: (tabId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_go_forward", { tabId }, options)),
+	/** Starts the cross-origin DOM element picker overlay inside `tab_id`. */
+	shellBrowserStartElementPicker: (tabId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_start_element_picker", { tabId }, options)),
+	/** Cancels any active DOM element picker overlay inside `tab_id`. */
+	shellBrowserCancelElementPicker: (tabId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_cancel_element_picker", { tabId }, options)),
+	/** Closes and disposes the native child WebView associated with `tab_id`. */
+	shellBrowserClose: (tabId: string, options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_close", { tabId }, options)),
+	/** Registers a workspace `.html`/`.htm` entry on the loopback preview server and returns its URL. */
+	shellBrowserPrepareWorkspaceFile: (workspaceId: string, relativePath: string, worktreePath: string | null, options?: InvokeOptions) =>
+		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_prepare_workspace_file", { workspaceId, relativePath, worktreePath }, options)),
 	/** Opens a native single-file dialog so the user can pick a custom terminal shell executable. */
 	shellPickTerminalShell: (options?: InvokeOptions) =>
 		typedError<string | null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_pick_terminal_shell", undefined, options)),
@@ -395,9 +425,12 @@ export const commands = {
 	/** Removes an empty workspace from the recent list while refusing workspaces that hold threads. */
 	agentRemoveWorkspace: (workspaceId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_remove_workspace", { workspaceId }, options)),
-	/** Lists all active threads persisted in the local runtime store. */
+	/** Lists all active primary threads persisted in the local runtime store. */
 	agentThreads: (options?: InvokeOptions) =>
 		typedError<Thread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_threads", undefined, options)),
+	/** Lists all active read-only side-chat threads anchored to `parent_thread_id`. */
+	agentListSideChats: (parentThreadId: string, options?: InvokeOptions) =>
+		typedError<Thread[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_side_chats", { parentThreadId }, options)),
 	/** Searches active (non-archived) threads across titles, prompts, and assistant responses. */
 	agentSearchThreads: (query: ThreadSearchQuery, options?: InvokeOptions) =>
 		typedError<ThreadSearchResponse, CommandFailureEnvelope>(__TAURI_INVOKE("agent_search_threads", { query }, options)),
@@ -467,6 +500,9 @@ export const commands = {
 	/** Fetches a bounded contiguous history window centered on `turn_id` for cross-page search jumps. */
 	agentGetThreadHistoryAroundTurn: (threadId: string, turnId: string, options?: InvokeOptions) =>
 		typedError<ThreadHistoryPage, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_thread_history_around_turn", { threadId, turnId }, options)),
+	/** Fetches the complete unpaginated call trace (preview-capped items plus per-turn usage) for `thread_id`. */
+	agentGetThreadTrace: (threadId: string, options?: InvokeOptions) =>
+		typedError<ThreadTraceSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_thread_trace", { threadId }, options)),
 	/** Fetches the full retained payload (up to 64 KiB terminal tail / 2 MiB structured head) of one historical reasoning or tool item on demand. */
 	agentGetTurnItemDetail: (threadId: string, turnId: string, itemId: string, options?: InvokeOptions) =>
 		typedError<TurnItemDetail, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_turn_item_detail", { threadId, turnId, itemId }, options)),
@@ -536,11 +572,33 @@ export const commands = {
 	/** Triggers an explicit manual sync of the remote dynamic model pricing catalog. */
 	agentSyncModelPricing: (options?: InvokeOptions) =>
 		typedError<PricingSyncStatus, CommandFailureEnvelope>(__TAURI_INVOKE("agent_sync_model_pricing", undefined, options)),
+	/** Lists all persisted scheduled tasks, optionally filtered to one workspace. */
+	agentListScheduledTasks: (workspaceId: string | null, options?: InvokeOptions) =>
+		typedError<ScheduledTask[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_scheduled_tasks", { workspaceId }, options)),
+	/** Validates and creates a new local scheduled task definition. */
+	agentCreateScheduledTask: (input: CreateScheduledTaskInput, options?: InvokeOptions) =>
+		typedError<ScheduledTask, CommandFailureEnvelope>(__TAURI_INVOKE("agent_create_scheduled_task", { input }, options)),
+	/** Validates and updates an existing local scheduled task definition. */
+	agentUpdateScheduledTask: (input: UpdateScheduledTaskInput, options?: InvokeOptions) =>
+		typedError<ScheduledTask, CommandFailureEnvelope>(__TAURI_INVOKE("agent_update_scheduled_task", { input }, options)),
+	/** Enables or pauses a scheduled task and recomputes its next scheduled slot. */
+	agentSetScheduledTaskEnabled: (taskId: string, enabled: boolean, options?: InvokeOptions) =>
+		typedError<ScheduledTask, CommandFailureEnvelope>(__TAURI_INVOKE("agent_set_scheduled_task_enabled", { taskId, enabled }, options)),
+	/** Hard-deletes a scheduled task and cascades its persisted run ledger. */
+	agentDeleteScheduledTask: (taskId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_delete_scheduled_task", { taskId }, options)),
+	/** Starts an immediate manual run without consuming one-shot schedules or advancing `next_run_at`. */
+	agentRunScheduledTaskNow: (taskId: string, options?: InvokeOptions) =>
+		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("agent_run_scheduled_task_now", { taskId }, options)),
+	/** Lists run history entries for one scheduled task newest first. */
+	agentListScheduledTaskRuns: (taskId: string, options?: InvokeOptions) =>
+		typedError<ScheduledTaskRun[], CommandFailureEnvelope>(__TAURI_INVOKE("agent_list_scheduled_task_runs", { taskId }, options)),
 };
 
 /** Events */
 export const events = {
 	pamuAntigravityAuthEvent: makeEvent<AntigravityAuthPushEvent, AntigravityAuthPushEvent>("pamu://antigravity-auth-event"),
+	pamuBrowserPreviewEvent: makeEvent<BrowserPreviewPushEvent, BrowserPreviewPushEvent>("pamu://browser-preview-event"),
 	pamuExitRequested: makeEvent<ExitPromptEvent, ExitPromptEvent>("pamu://exit-requested"),
 	pamuExitSettling: makeEvent<ExitSettlingEvent, ExitSettlingEvent>("pamu://exit-settling"),
 	pamuGitChanged: makeEvent<GitChangedPushEvent, GitChangedPushEvent>("pamu://git-changed"),
@@ -549,6 +607,7 @@ export const events = {
 	pamuProviderAuthChanged: makeEvent<ProviderAuthChangedPushEvent, ProviderAuthChangedPushEvent>("pamu://provider-auth-changed"),
 	pamuRuntimeQuotaUpdated: makeEvent<RuntimeQuotaUpdatedPushEvent, RuntimeQuotaUpdatedPushEvent>("pamu://runtime-quota-updated"),
 	pamuRuntimeThreadActivity: makeEvent<RuntimeThreadActivityPushEvent, RuntimeThreadActivityPushEvent>("pamu://runtime-thread-activity"),
+	pamuScheduledTasksChanged: makeEvent<ScheduledTasksChangedPushEvent, ScheduledTasksChangedPushEvent>("pamu://scheduled-tasks-changed"),
 	pamuThreadsAutoArchived: makeEvent<ThreadsAutoArchivedPushEvent, ThreadsAutoArchivedPushEvent>("pamu://threads-auto-archived"),
 	pamuUpdaterState: makeEvent<UpdaterStateEvent, UpdaterStateEvent>("pamu://updater-state"),
 	pamuWorkspaceDirsChanged: makeEvent<WorkspaceDirsChangedPushEvent, WorkspaceDirsChangedPushEvent>("pamu://workspace-dirs-changed"),
@@ -704,6 +763,14 @@ export type ActiveLocalGitWriteSummary = {
 	detail: string | null,
 };
 
+/**  Summary of one scheduled task executing pre-turn checks or worktree setup before turn start. */
+export type ActiveScheduledPreTurnSummary = {
+	runId: string,
+	taskId: string,
+	taskTitle: string,
+	workspaceId: string,
+};
+
 /**  Summary of one active interactive terminal session blocking silent desktop exit. */
 export type ActiveTerminalSummary = {
 	terminalId: string,
@@ -825,6 +892,21 @@ export type BranchPullRequestStatusRequest = {
 	worktreePath?: string | null,
 	threadId?: string | null,
 	forceRefresh?: boolean,
+};
+
+/**  Backend push event emitted on `pamu://browser-preview-event` for one browser preview tab. */
+export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string };
+
+/**  Typed backend push event for `pamu://browser-preview-event`. */
+export type BrowserPreviewPushEvent = BrowserPreviewEventPayload;
+
+/**  Logical viewport rectangle (relative to the main window client area) positioning a child WebView. */
+export type BrowserViewportBounds = {
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+	visible: boolean,
 };
 
 /**  Diff comparison mode supported by `agent_get_checkpoint_diff`. */
@@ -949,7 +1031,7 @@ export type CodexInstanceConfig = {
  *  Stable machine-readable failure code returned across desktop IPC boundaries.
  *  Drives frontend control-flow branching and bilingual i18n lookup without matching error prose.
  */
-export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_has_threads" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_reference" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "git_write_lease_busy" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_execution_root_limit_reached" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_untrusted" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_trust_limit_reached" | "workspace_extension_trust_corrupt" | "workspace_extension_not_ready" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
+export type CommandFailureCode = "unknown_provider" | "provider_instance_not_found" | "provider_instance_deleted" | "provider_instance_disabled" | "provider_instance_limit_reached" | "provider_instance_invalid" | "provider_auth_failed" | "invalid_server_url" | "invalid_path" | "unexpected_session" | "connection_unavailable" | "command_conflict" | "data_action_in_progress" | "shutting_down" | "thread_not_found" | "turn_in_progress" | "turn_not_active" | "subagent_not_active" | "subagent_cancel_unsupported" | "turn_not_found" | "turn_item_not_found" | "request_closed" | "invalid_reply" | "empty_message" | "empty_thread_title" | "thread_title_too_long" | "archived_thread_cannot_pin" | "active_turn_cannot_archive" | "archived_thread_read_only" | "workspace_not_found" | "workspace_has_threads" | "workspace_limit_reached" | "invalid_worktree_directory" | "invalid_execution_root" | "worktree_root_unavailable" | "worktree_not_managed" | "worktree_invalid_start_ref" | "worktree_start_ref_missing_subdir" | "worktree_invalid_branch_name" | "worktree_branch_already_exists" | "worktree_branch_not_found" | "worktree_branch_in_use" | "worktree_create_timeout" | "worktree_create_cancelled" | "worktree_removing" | "worktree_busy" | "worktree_dirty" | "worktree_locked" | "worktree_has_submodules" | "worktree_removal_failed" | "disk_full" | "corrupt_database" | "invalid_backup" | "backup_file_unreadable" | "backup_path_not_regular_file" | "backup_file_truncated" | "backup_file_too_large" | "backup_invalid_magic" | "backup_sqlite_open_failed" | "backup_incompatible_version" | "backup_integrity_check_failed" | "backup_missing_baseline_tables" | "unsafe_snapshot_target" | "snapshot_retention_exceeded" | "invalid_history_cursor" | "database_in_use" | "unsupported_data_version" | "database_error" | "io_error" | "attachment_count_limit_exceeded" | "attachment_size_limit_exceeded" | "attachment_not_found" | "attachment_cancelled" | "attachment_invalid" | "invalid_workspace_reference" | "invalid_workspace_path" | "workspace_entry_not_found" | "workspace_path_not_directory" | "workspace_path_not_file" | "workspace_entry_unreadable" | "git_write_lease_busy" | "git_unavailable" | "git_not_repository" | "git_invalid_path" | "git_empty_commit_message" | "git_index_locked" | "git_command_failed" | "git_push_no_remote" | "git_push_detached_head" | "git_push_default_branch_confirmation_required" | "git_push_auth_failed" | "git_push_permission_denied" | "git_push_non_fast_forward" | "git_push_remote_rejected" | "git_push_timeout" | "git_push_cancelled" | "git_push_failed" | "pull_request_unsupported_host" | "pull_request_gh_not_installed" | "pull_request_gh_unauthenticated" | "pull_request_permission_denied" | "pull_request_branch_not_pushed" | "pull_request_head_equals_base" | "pull_request_empty_title" | "pull_request_timeout" | "pull_request_command_failed" | "checkpoint_not_found" | "checkpoint_unavailable" | "checkpoint_selection_empty" | "checkpoint_conflict_confirmation_required" | "checkpoint_restore_blocked" | "checkpoint_restore_failed" | "terminal_not_found" | "terminal_not_running" | "terminal_execution_root_limit_reached" | "terminal_global_limit_reached" | "terminal_write_too_large" | "terminal_invalid_size" | "terminal_invalid_shell" | "terminal_spawn_failed" | "compaction_unsupported" | "compaction_empty_thread" | "compaction_already_queued" | "compaction_in_progress" | "compaction_timeout" | "compaction_failed" | "fork_unsupported" | "fork_at_turn_unsupported" | "fork_active_turn_blocked" | "fork_source_instance_unavailable" | "fork_source_binding_missing" | "fork_timeout" | "fork_failed" | "native_session_list_unsupported" | "native_session_scan_timeout" | "native_session_external_lock_held" | "native_session_not_found" | "native_session_already_bound" | "native_session_import_failed" | "provider_switch_active_turn_blocked" | "provider_switch_target_unavailable" | "provider_switch_failed" | "context_handoff_not_found" | "session_operation_not_ready" | "marketplace_registry_unavailable" | "marketplace_registry_invalid" | "marketplace_agent_not_found" | "acp_auth_method_unsupported" | "external_mcp_limit_reached" | "external_mcp_not_found" | "external_mcp_invalid_config" | "external_mcp_untrusted" | "external_mcp_disabled" | "external_mcp_probe_failed" | "external_mcp_probe_timeout" | "workspace_extension_trust_limit_reached" | "workspace_extension_trust_corrupt" | "workspace_extension_not_ready" | "scheduled_task_not_found" | "scheduled_task_limit_reached" | "scheduled_task_empty_title" | "scheduled_task_title_too_long" | "scheduled_task_invalid_schedule" | "scheduled_task_past_once_time" | "scheduled_task_invalid_gate_command" | "scheduled_task_already_running" | "diagnostic_bundle_failed" | "diagnostic_bundle_budget_too_small" | "main_window_required" | "invalid_settings" | "settings_io_error" | "credential_vault_unreadable" | "invalid_external_url" | "host_open_failed" | "dialog_failed" | "subscription_conflict" | "subscription_state_unavailable" | "updater_unavailable" | "host_command_failed" | "unknown_failure";
 
 /**
  *  Structured wire payload serialized by the desktop host for every rejected IPC command.
@@ -1069,6 +1151,24 @@ export type CreatePullRequestResult = {
 	pullRequest: PullRequestSnapshot,
 };
 
+/**  Request payload creating a new local scheduled task. */
+export type CreateScheduledTaskInput = {
+	workspaceId: string,
+	title: string,
+	prompt: string,
+	richPromptJson?: string | null,
+	references?: WorkspaceReference[],
+	schedule: TaskSchedule,
+	destinationMode?: ScheduledTaskDestinationMode,
+	worktreeConfig?: ScheduledTaskWorktreeConfig,
+	instanceId: string,
+	modelId?: string | null,
+	reasoningEffort?: string | null,
+	permissionMode?: PermissionMode,
+	gateCommand?: string | null,
+	enabled?: boolean,
+};
+
 /**  Request payload for spawning a new terminal session inside a validated execution root. */
 export type CreateTerminalInput = {
 	workspaceId: string,
@@ -1094,6 +1194,7 @@ export type CreateThreadInput = {
 	permissionMode?: PermissionMode | null,
 	modelId?: string | null,
 	reasoningEffort?: string | null,
+	sideChatParentThreadId?: string | null,
 };
 
 /**  Reports the outcome of resetting `<data_dir>/secrets.enc` and clearing dangling `sec_*` refs in `settings.json`. */
@@ -1173,6 +1274,7 @@ export type DesktopSettings = {
 	preferredExternalEditor: string | null,
 	outboundProxy: OutboundProxySettings,
 	disabledUserSkills: string[],
+	workspaceReasoningEfforts: { [key in string]: string },
 };
 
 /**
@@ -1198,6 +1300,7 @@ export type DesktopSettingsPatch = {
 	preferredExternalEditor?: string | null,
 	outboundProxy?: OutboundProxySettings | null,
 	disabledUserSkills?: string[] | null,
+	workspaceReasoningEffort?: WorkspaceReasoningEffortPatch | null,
 };
 
 /**  Streaming byte progress reported while downloading an update artifact. */
@@ -2009,6 +2112,16 @@ export type OpenCodeInstanceConfig = {
 	customModels: CustomModelConfig[],
 };
 
+/**  Request payload opening a validated workspace path or user-global extension file in an external editor. */
+export type OpenInExternalEditorRequest = {
+	workspaceId?: string | null,
+	relativePath?: string | null,
+	line?: number | null,
+	column?: number | null,
+	worktreePath?: string | null,
+	userExtensionPath?: string | null,
+};
+
 /**  Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`. */
 export type OutboundProxyMode = "system" | "direct" | "custom";
 
@@ -2043,6 +2156,39 @@ export type PiInstanceConfig = {
 	binaryPath: string | null,
 	launchArgs: string | null,
 	customModels: CustomModelConfig[],
+};
+
+/**  Bounded DOM inspection payload captured by the cross-origin element picker and quoted into chat. */
+export type PickedWebElement = {
+	pageUrl: string,
+	pageTitle: string,
+	selector: string,
+	tagName: string,
+	elementId: string | null,
+	classes: string[],
+	role: string | null,
+	ariaLabel: string | null,
+	textPreview: string,
+	outerHtmlPreview: string,
+	attributes: { [key in string]: string },
+	rect: PickedWebElementRect,
+	computedStyle: PickedWebElementStyle,
+};
+
+/**  Bounding client rectangle reported for a picked DOM element in CSS pixels. */
+export type PickedWebElementRect = {
+	x: number,
+	y: number,
+	width: number,
+	height: number,
+};
+
+/**  Subset of computed CSS style properties captured for a picked DOM element. */
+export type PickedWebElementStyle = {
+	color: string,
+	backgroundColor: string,
+	fontSize: string,
+	fontFamily: string,
 };
 
 /**  One step in a thread-level execution plan maintained across turns. */
@@ -2591,6 +2737,7 @@ export type RuntimeExitSummary = {
 	activeCompactions: ActiveCompactionSummary[],
 	activeTerminals: ActiveTerminalSummary[],
 	activeLocalGitWrites: ActiveLocalGitWriteSummary[],
+	activeScheduledPreTurns?: ActiveScheduledPreTurnSummary[],
 };
 
 /**  Most recent structured turn failure observed on a provider instance for Runtime Status display. */
@@ -2627,6 +2774,83 @@ export type RuntimeStatusSnapshot = {
 
 /**  Typed backend push event for `pamu://runtime-thread-activity`. */
 export type RuntimeThreadActivityPushEvent = ThreadActivityEvent;
+
+/**  Persisted scheduled task definition enriched with its owning workspace name and path. */
+export type ScheduledTask = {
+	id: string,
+	workspaceId: string,
+	workspaceName: string,
+	workspacePath: string,
+	title: string,
+	prompt: string,
+	richPromptJson: string | null,
+	references: WorkspaceReference[],
+	enabled: boolean,
+	lifecycleStatus: ScheduledTaskLifecycleStatus,
+	schedule: TaskSchedule,
+	destinationMode: ScheduledTaskDestinationMode,
+	boundThreadId: string | null,
+	worktreeConfig: ScheduledTaskWorktreeConfig,
+	provider: string,
+	instanceId: string,
+	modelId: string | null,
+	reasoningEffort: string | null,
+	permissionMode: PermissionMode,
+	gateCommand: string | null,
+	nextRunAt: number | null,
+	lastRunAt: number | null,
+	lastRunStatus: ScheduledTaskRunStatus | null,
+	lastRunError: string | null,
+	scheduledRunCount: number,
+	manualRunCount: number,
+	createdAt: number,
+	updatedAt: number,
+};
+
+/**  Controls how each scheduled or manual run maps to a conversation thread. */
+export type ScheduledTaskDestinationMode = "fresh_session" | "new_thread" | "continue_thread";
+
+/**  Persisted lifecycle state for a scheduled task definition. */
+export type ScheduledTaskLifecycleStatus = "active" | "paused" | "completed";
+
+/**  Persisted run ledger row joined with optional token usage and elapsed duration. */
+export type ScheduledTaskRun = {
+	id: string,
+	taskId: string,
+	triggerKind: ScheduledTaskRunTrigger,
+	scheduledForMs: number | null,
+	status: ScheduledTaskRunStatus,
+	skipReason: ScheduledTaskSkipReason | null,
+	gateExitCode: number | null,
+	gateOutput: string | null,
+	errorMessage: string | null,
+	threadId: string | null,
+	turnId: string | null,
+	totalTokens: number | null,
+	durationMs: number | null,
+	startedAt: number,
+	completedAt: number | null,
+};
+
+/**  Terminal or active status of a single scheduled task execution record. */
+export type ScheduledTaskRunStatus = "running" | "succeeded" | "failed" | "skipped" | "interrupted";
+
+/**  Origin of a single scheduled task execution record. */
+export type ScheduledTaskRunTrigger = "scheduled" | "manual";
+
+/**  Structured reason recorded when a scheduled run is skipped without invoking the agent. */
+export type ScheduledTaskSkipReason = "missed_window" | "gate_exit_non_zero" | "thread_busy" | "workspace_unavailable" | "provider_unavailable";
+
+/**  Execution-root strategy used whenever a scheduled task launches a run. */
+export type ScheduledTaskWorktreeConfig = { mode: "workspace_root" } | { mode: "existing_worktree"; worktreePath: string } | { mode: "new_worktree"; startRef: string | null; branchName: string | null };
+
+/**  Non-sensitive notification emitted whenever local scheduled tasks or run history change. */
+export type ScheduledTasksChangedEvent = {
+	taskId: string | null,
+};
+
+/**  Typed backend push event for `pamu://scheduled-tasks-changed`. */
+export type ScheduledTasksChangedPushEvent = ScheduledTasksChangedEvent;
 
 /**
  *  Three-state patch payload for sensitive fields (`apiKey`, `serverPassword`, sensitive env vars)
@@ -2761,6 +2985,13 @@ export type SubagentTraceEntry = {
 	completed: boolean,
 };
 
+/**  Structured trigger specification evaluated via `jiff` without string-based cron parsing. */
+export type TaskSchedule = { kind: "once"; runAtMs: number } | { kind: "interval"; everyMs: number; anchorMs: number } | { kind: "fixed_time"; hour: number; minute: number; 
+/**  ISO weekday numbers (`1` = Monday through `7` = Sunday). */
+weekdays: number[]; 
+/**  Optional IANA timezone name; `None` tracks the host local timezone. */
+timezone: string | null };
+
 /**  Authoritative metadata describing one managed terminal session. */
 export type TerminalSessionInfo = {
 	terminalId: string,
@@ -2831,6 +3062,7 @@ export type Thread = {
 	forkedFromThreadId: string | null,
 	forkedFromTurnId: string | null,
 	forkedFromTurnOrdinal: number | null,
+	sideChatParentThreadId?: string | null,
 	importSourceProvider: string | null,
 	importHistoryTruncated: boolean,
 	importedAt: number | null,
@@ -3002,6 +3234,21 @@ export type ThreadSnapshot = {
 	totalTurnCount: number,
 };
 
+/**
+ *  Complete bounded chronological call-trace projection for one visible thread.
+ *  Completed reasoning and tool payloads stay capped to compact previews (`hasMoreDetail`)
+ *  so full bodies load on demand via `agent_get_turn_item_detail`.
+ */
+export type ThreadTraceSnapshot = {
+	thread: Thread,
+	seq: number,
+	turns: Turn[],
+	totalTurnCount: number,
+	omittedOlderTurnCount: number,
+	usageSummary: ThreadUsageSummary,
+	turnUsage: TurnTraceUsage[],
+};
+
 /**  Lightweight per-thread cumulative usage summary rendered inside the composer popover. */
 export type ThreadUsageSummary = {
 	threadId: string,
@@ -3137,6 +3384,19 @@ export type TurnQueueSummary = {
 
 export type TurnStatus = "queued" | "starting" | "running" | "stopping" | "completed" | "interrupted" | "failed";
 
+/**  Per-turn usage, latency, cache-hit ratio, and cost row attached to a `ThreadTraceSnapshot`. */
+export type TurnTraceUsage = {
+	turnId: string,
+	provider: string,
+	modelId: string | null,
+	durationMs: number | null,
+	tokens: UsageTokenBuckets,
+	cacheHitRate: number | null,
+	costConfidence: CostConfidence,
+	costNanodollars: number | null,
+	cacheSavingsNanodollars: number,
+};
+
 /**
  *  Normalized, non-overlapping per-turn token breakdown and optional provider-reported cost
  *  emitted by provider adapters on `ProviderEvent::TurnUsageRecorded`.
@@ -3183,6 +3443,25 @@ export type UpdateProviderInstanceInput = {
 	favoriteModels?: string[] | null,
 	apiKey?: SecretFieldPatch | null,
 	serverPassword?: SecretFieldPatch | null,
+};
+
+/**  Request payload updating an existing local scheduled task definition. */
+export type UpdateScheduledTaskInput = {
+	id: string,
+	workspaceId: string,
+	title: string,
+	prompt: string,
+	richPromptJson?: string | null,
+	references?: WorkspaceReference[],
+	schedule: TaskSchedule,
+	destinationMode?: ScheduledTaskDestinationMode,
+	worktreeConfig?: ScheduledTaskWorktreeConfig,
+	instanceId: string,
+	modelId?: string | null,
+	reasoningEffort?: string | null,
+	permissionMode?: PermissionMode,
+	gateCommand?: string | null,
+	enabled?: boolean,
 };
 
 /**
@@ -3386,6 +3665,9 @@ export type WorkspaceDirectoryListing = {
 /**  Typed backend push event for `pamu://workspace-dirs-changed`. */
 export type WorkspaceDirsChangedPushEvent = WorkspaceDirectoriesChangedEvent;
 
+/**  Supported binary document formats rendered by built-in read-only preview engines. */
+export type WorkspaceDocumentPreviewKind = "pdf" | "docx" | "xlsx" | "pptx";
+
 /**  Kind of workspace-declared extension tracked in `workspace_extension_trust` and overrides. */
 export type WorkspaceExtensionKind = "mcp_server" | "project_hook" | "project_config" | "project_extension" | "skill";
 
@@ -3442,11 +3724,12 @@ export type WorkspaceFileEntry = {
 };
 
 /**
- *  Bounded read-only file preview response enforcing the 8 MiB hard upper bound.
+ *  Bounded read-only file preview response enforcing 8 MiB text/image and 25 MiB document caps.
  *  Text over 8 MiB returns a safe 256 KiB UTF-8 prefix; raster images <= 8 MiB return base64 data;
- *  SVG <= 8 MiB is returned as UTF-8 text (`extension: Some("svg")`) so UI can toggle preview/source.
+ *  SVG <= 8 MiB is returned as UTF-8 text (`extension: Some("svg")`) so UI can toggle preview/source;
+ *  PDF/DOCX/XLSX/XLS/PPTX <= 25 MiB return base64 payloads for read-only document viewers.
  */
-export type WorkspaceFilePreview = { kind: "text"; relativePath: string; content: string; byteLength: number; lineCount: number; truncated: boolean; limitBytes: number; extension: string | null } | { kind: "image"; relativePath: string; mimeType: string; byteLength: number; dataBase64: string } | { kind: "too_large_image"; relativePath: string; mimeType: string; byteLength: number; limitBytes: number } | { kind: "binary"; relativePath: string; byteLength: number; extension: string | null; mimeType: string | null };
+export type WorkspaceFilePreview = { kind: "text"; relativePath: string; content: string; byteLength: number; lineCount: number; truncated: boolean; limitBytes: number; extension: string | null } | { kind: "image"; relativePath: string; mimeType: string; byteLength: number; dataBase64: string } | { kind: "too_large_image"; relativePath: string; mimeType: string; byteLength: number; limitBytes: number } | { kind: "document"; relativePath: string; documentKind: WorkspaceDocumentPreviewKind; mimeType: string; byteLength: number; dataBase64: string } | { kind: "too_large_document"; relativePath: string; documentKind: WorkspaceDocumentPreviewKind; mimeType: string; byteLength: number; limitBytes: number } | { kind: "binary"; relativePath: string; byteLength: number; extension: string | null; mimeType: string | null };
 
 /**  Bounded response returned by `WorkspaceFilesService::search_files`. */
 export type WorkspaceFileSearchResponse = {
@@ -3487,6 +3770,12 @@ export type WorkspaceNativeConfigNotice = {
 	provider: string,
 	relativePath: string,
 	summary: string,
+};
+
+/**  Per-workspace, per-instance sticky reasoning effort update patch. */
+export type WorkspaceReasoningEffortPatch = {
+	scopeKey: string,
+	reasoningEffort?: string | null,
 };
 
 /**  Lightweight structured reference pointing to a validated file or directory inside the thread workspace. */

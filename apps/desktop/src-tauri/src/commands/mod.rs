@@ -6,6 +6,7 @@ pub mod extensions;
 mod host;
 pub mod providers;
 pub mod runtime;
+pub mod scheduled_tasks;
 pub mod shell;
 pub mod terminal;
 mod workspace;

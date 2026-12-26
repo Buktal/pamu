@@ -2,7 +2,10 @@
 //! transaction, and provider catalog invalidation scope calculation.
 
 use pamu_agent_runtime::{
-    host_contracts::{DesktopSettingsPatch, ProviderDefaultsPatch},
+    host_contracts::{
+        DesktopSettingsPatch, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, ProviderDefaultsPatch,
+        WorkspaceReasoningEffortPatch,
+    },
     normalize_terminal_shell_input, strip_outer_quotes,
 };
 use pamu_platform::http::{OutboundProxyConfig, configure_outbound_proxy, current_outbound_proxy};
@@ -187,6 +190,68 @@ pub(crate) fn apply_desktop_settings_patch(
         normalized.sort();
         normalized.dedup();
         settings.disabled_user_skills = normalized;
+    }
+    if let Some(effort_patch) = patch.workspace_reasoning_effort {
+        apply_workspace_reasoning_effort_patch(settings, effort_patch)?;
+    }
+    Ok(())
+}
+
+/// Applies one bounded `<workspaceId>:<instanceId>` sticky reasoning effort update.
+fn apply_workspace_reasoning_effort_patch(
+    settings: &mut DesktopSettings,
+    patch: WorkspaceReasoningEffortPatch,
+) -> Result<(), SettingsPatchError> {
+    let scope_key = patch.scope_key.trim();
+    if scope_key.is_empty() || scope_key.len() > 256 || scope_key.chars().any(char::is_control) {
+        return Err(SettingsError::InvalidSettings.into());
+    }
+    let next_effort = patch
+        .reasoning_effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match next_effort {
+        None => {
+            settings.workspace_reasoning_efforts.remove(scope_key);
+        }
+        Some(effort) => {
+            if effort.len() > 64 || effort.chars().any(char::is_control) {
+                return Err(SettingsError::InvalidSettings.into());
+            }
+            settings
+                .workspace_reasoning_efforts
+                .insert(scope_key.to_string(), effort.to_string());
+            if settings.workspace_reasoning_efforts.len() > MAX_WORKSPACE_REASONING_EFFORT_ENTRIES {
+                let stale_keys: Vec<String> = settings
+                    .workspace_reasoning_efforts
+                    .keys()
+                    .filter(|key| {
+                        key.as_str() != scope_key
+                            && key.rsplit_once(':').is_some_and(|(_, inst_id)| {
+                                !settings.provider_instances.contains_key(inst_id)
+                            })
+                    })
+                    .cloned()
+                    .collect();
+                for stale in stale_keys {
+                    settings.workspace_reasoning_efforts.remove(&stale);
+                }
+            }
+            while settings.workspace_reasoning_efforts.len()
+                > MAX_WORKSPACE_REASONING_EFFORT_ENTRIES
+            {
+                let Some(victim) = settings
+                    .workspace_reasoning_efforts
+                    .keys()
+                    .find(|key| key.as_str() != scope_key)
+                    .cloned()
+                else {
+                    break;
+                };
+                settings.workspace_reasoning_efforts.remove(&victim);
+            }
+        }
     }
     Ok(())
 }

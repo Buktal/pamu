@@ -376,12 +376,12 @@ async fn settle_host_resources_bounded_inner(
         if schedule_window_save {
             let flush_host = app.clone();
             let _ = app.run_on_main_thread(move || {
-                if let Some(window) = flush_host.get_webview_window(MAIN_WINDOW) {
+                if let Some(window) = flush_host.get_window(MAIN_WINDOW) {
                     persist_current_window_state(&window);
                 }
             });
         }
-        settle_and_reclaim_host_resources(app).await;
+        settle_and_reclaim_host_resources_inner(app, schedule_window_save).await;
     };
     if tokio::time::timeout(budget, host.exit.settle_host_once(settlement))
         .await
@@ -403,7 +403,7 @@ async fn settle_host_resources_bounded_inner(
 }
 
 // Stops live IPC streams, cancels active auth flows, settles runtime sessions within the 9s window, reclaims verified children, and clears RunMarker.
-pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
+async fn settle_and_reclaim_host_resources_inner(app: &AppHandle, close_child_webviews: bool) {
     let host = app.state::<DesktopHost>();
     if let Some(services) = host.services() {
         services.thread_subscriptions.cancel_all();
@@ -411,6 +411,7 @@ pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
         services.codex_auth_watcher.stop();
     }
     host.antigravity_auth.cancel_all();
+    host.browser_preview.shutdown(close_child_webviews);
     host.exit
         .cancel_and_drain_background_tasks(Duration::from_secs(2))
         .await;
@@ -436,7 +437,7 @@ pub fn finalize_on_host_exit(app: &AppHandle) {
     if !host.exit.is_ready_to_exit() && !host.exit.is_host_settled() {
         host.exit.begin_shutdown();
         // Persist window geometry synchronously on the main thread before `block_on` blocks the event loop.
-        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        if let Some(window) = app.get_window(MAIN_WINDOW) {
             persist_current_window_state(&window);
         }
         tauri::async_runtime::block_on(async {
@@ -461,7 +462,7 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
     }
     host.exit.begin_shutdown();
     // Save window geometry synchronously here because `block_on` holds the Win32 UI thread until exit.
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+    if let Some(window) = app.get_window(MAIN_WINDOW) {
         persist_current_window_state(&window);
     }
     diagnostics::info(stage::EXIT, "系统会话结束，开始限时结算");

@@ -33,6 +33,7 @@ fn stream_message_serializes_snapshot_and_event_variants() {
                 forked_from_thread_id: None,
                 forked_from_turn_id: None,
                 forked_from_turn_ordinal: None,
+                side_chat_parent_thread_id: None,
                 import_source_provider: None,
                 import_history_truncated: false,
                 imported_at: None,

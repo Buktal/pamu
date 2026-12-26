@@ -56,11 +56,9 @@ pub async fn shell_update_settings(
     .await?;
 
     let updated = commit.updated;
+    let _ = main.window().set_theme(to_tauri_theme(updated.theme));
     let _ = main
-        .webview_window()
-        .set_theme(to_tauri_theme(updated.theme));
-    let _ = main
-        .webview_window()
+        .webview()
         .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
     if language_changed {
         let english = resolve_is_english(updated.language);

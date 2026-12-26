@@ -300,6 +300,8 @@ fn create_main_window(
     );
     let update_settings = settings.clone();
     let runtime_for_keep_awake = services.runtime.clone();
+    let scheduled_for_keep_awake = services.scheduled_tasks.clone();
+    let scheduled_for_runner = services.scheduled_tasks.clone();
     let runtime_for_hydration = services.runtime.clone();
 
     if !host.install_services(OpenedHostServices {
@@ -314,6 +316,7 @@ fn create_main_window(
         attachments: services.attachments,
         worktrees: services.worktrees,
         checkpoints: services.checkpoints,
+        scheduled_tasks: services.scheduled_tasks,
         thread_subscriptions: ThreadSubscriptions::for_threads(),
         terminal_subscriptions: TerminalSubscriptions::for_terminals(),
         codex_auth_watcher,
@@ -326,7 +329,13 @@ fn create_main_window(
     if let Some(updater) = host.updater() {
         updater.start_background_checks(update_settings);
     }
-    super::keep_awake::spawn_keep_awake_monitor(app, runtime_for_keep_awake);
+    super::keep_awake::spawn_keep_awake_monitor(
+        app,
+        runtime_for_keep_awake,
+        scheduled_for_keep_awake,
+    );
+    super::scheduled_tasks::spawn_scheduled_task_runner(app, scheduled_for_runner);
+    spawn_ctrl_c_shutdown_listener(app, &host.exit);
     host.exit.track_background_task(async move {
         runtime_for_hydration
             .hydrate_cached_provider_catalogs()
@@ -381,6 +390,22 @@ fn install_notification_action_listener(app: &AppHandle) {
                 let _ = NotificationClickedPushEvent(payload).emit_to(&focus_host, MAIN_WINDOW);
             }
         });
+    });
+}
+
+/// Arms a tracked OS `Ctrl+C` listener so console interrupts settle gracefully and clear `running`.
+fn spawn_ctrl_c_shutdown_listener(app: &AppHandle, exit: &exit::ExitCoordinator) {
+    let shutdown = exit.shutdown_token();
+    let app_handle = app.clone();
+    exit.track_background_task(async move {
+        tokio::select! {
+            _ = shutdown.cancelled() => {},
+            result = tokio::signal::ctrl_c() => {
+                if result.is_ok() {
+                    exit::execute_shutdown(app_handle);
+                }
+            }
+        }
     });
 }
 
@@ -469,7 +494,7 @@ pub fn activate(app: &AppHandle) {
 
 /// Restores and focuses the primary window using official Tauri window operations.
 pub(crate) fn focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+    if let Some(window) = app.get_window(MAIN_WINDOW) {
         if window
             .unminimize()
             .and_then(|()| window.show())
@@ -563,7 +588,7 @@ fn fail_once(app: &AppHandle, notice: FailureNotice, startup_only: bool) -> Opti
         .startup
         .mark_failed(startup_only)?;
     let id = diagnostics::failure(notice.stage, notice.summary.zh);
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+    if let Some(window) = app.get_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
     let title = if previous == READY {

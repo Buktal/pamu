@@ -5,6 +5,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use pamu_agent_runtime::{diagnostics, host_contracts::UncleanExitInfo};
@@ -18,7 +19,7 @@ const UNKNOWN_PREVIOUS_RUN_ID: &str = "unknown";
 /// any unclean previous exit metadata detected at startup for `shell_startup_recovery`.
 pub struct RunMarker {
     path: PathBuf,
-    unclean_exit: Option<UncleanExitInfo>,
+    unclean_exit: Mutex<Option<UncleanExitInfo>>,
 }
 
 impl RunMarker {
@@ -34,12 +35,23 @@ impl RunMarker {
         let mut file = File::create(&path)?;
         file.write_all(run_id.to_string().as_bytes())?;
         file.sync_all()?;
-        Ok(Self { path, unclean_exit })
+        Ok(Self {
+            path,
+            unclean_exit: Mutex::new(unclean_exit),
+        })
     }
 
     /// Returns any unclean previous exit detected when this run started.
     pub fn unclean_exit(&self) -> Option<UncleanExitInfo> {
-        self.unclean_exit.clone()
+        self.unclean_exit
+            .lock()
+            .expect("run marker lock poisoned")
+            .clone()
+    }
+
+    /// Clears the in-memory unclean exit notice after the user dismisses it in this session.
+    pub fn acknowledge_unclean_exit(&self) {
+        *self.unclean_exit.lock().expect("run marker lock poisoned") = None;
     }
 
     /// Clears the marker idempotently once shutdown settles cleanly.

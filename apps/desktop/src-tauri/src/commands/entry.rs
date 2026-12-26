@@ -8,7 +8,7 @@ use pamu_agent_runtime::{
 };
 use serde::{Serialize, Serializer};
 use tauri::{
-    AppHandle, Manager, Runtime, WebviewWindow, Wry,
+    AppHandle, Manager, Runtime, Webview, Window, Wry,
     ipc::{CommandArg, CommandItem, InvokeError},
 };
 use uuid::Uuid;
@@ -28,7 +28,11 @@ pub(crate) type HostResult<T> = Result<T, HostCommandError>;
 
 /// Verified main-window extractor that automatically enforces main-window origin before command logic runs.
 /// Implements Tauri v2's `CommandArg` trait so individual commands cannot omit the security guard.
-pub struct MainWindow<R: Runtime = Wry>(WebviewWindow<R>);
+/// Holds both `Window` and `Webview` handles because adding child WebViews makes `is_webview_window()` return `false`.
+pub struct MainWindow<R: Runtime = Wry> {
+    window: Window<R>,
+    webview: Webview<R>,
+}
 
 /// Opaque Specta marker identifying Tauri-injected `MainWindow` extractors so exporters strip them
 /// from frontend TypeScript command signatures without mutating Rust command signatures.
@@ -44,23 +48,30 @@ impl<R: Runtime> specta::Type for MainWindow<R> {
 }
 
 impl<R: Runtime> MainWindow<R> {
-    /// Returns the underlying verified primary `WebviewWindow`.
-    pub(crate) fn webview_window(&self) -> &WebviewWindow<R> {
-        &self.0
+    /// Returns the underlying verified primary `Window`.
+    pub(crate) fn window(&self) -> &Window<R> {
+        &self.window
+    }
+
+    /// Returns the underlying verified primary `Webview`.
+    pub(crate) fn webview(&self) -> &Webview<R> {
+        &self.webview
     }
 
     /// Returns the `AppHandle` associated with the verified primary window.
     pub(crate) fn app_handle(&self) -> &AppHandle<R> {
-        self.0.app_handle()
+        self.window.app_handle()
     }
 }
 
 impl<'de, R: Runtime> CommandArg<'de, R> for MainWindow<R> {
-    /// Extracts the caller `WebviewWindow` and rejects any label other than `"main"`.
+    /// Extracts the caller `Webview` and rejects any window or webview label other than `"main"`.
     fn from_command(command: CommandItem<'de, R>) -> Result<Self, InvokeError> {
-        let window = WebviewWindow::<R>::from_command(command)?;
+        let webview = Webview::<R>::from_command(command)?;
+        let window = webview.window();
         ensure_main_window_label(window.label()).map_err(InvokeError::from)?;
-        Ok(Self(window))
+        ensure_main_window_label(webview.label()).map_err(InvokeError::from)?;
+        Ok(Self { window, webview })
     }
 }
 

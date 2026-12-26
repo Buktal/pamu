@@ -130,7 +130,7 @@ pub async fn shell_pick_database_snapshot(main: MainWindow) -> HostResult<Option
     main.app_handle()
         .dialog()
         .file()
-        .set_parent(main.webview_window())
+        .set_parent(main.window())
         .add_filter("SQLite Database", &["sqlite3", "db"])
         .add_filter("All Files", &["*"])
         .pick_file(move |selection| {

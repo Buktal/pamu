@@ -11,10 +11,10 @@ use std::{
 use lru::LruCache;
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, RuntimeServices,
+    AgentRuntime, CommandFailureCode, RuntimeServices, ScheduledTaskService,
     diagnostics::stage,
     git::GitChangedEvent,
-    host_contracts::{ThreadActivityEvent, ThreadActivityStatus},
+    host_contracts::{ScheduledTasksChangedEvent, ThreadActivityEvent, ThreadActivityStatus},
     usage::RuntimeQuotaUpdatedEvent,
     workspace_files::WorkspaceDirectoriesChangedEvent,
     worktrees::WorktreeCreationProgressEvent,
@@ -30,7 +30,8 @@ use crate::{
     commands::{HostCommandError, HostResult},
     ipc::events::{
         GitChangedPushEvent, RuntimeQuotaUpdatedPushEvent, RuntimeThreadActivityPushEvent,
-        WorkspaceDirsChangedPushEvent, WorktreeCreationProgressPushEvent,
+        ScheduledTasksChangedPushEvent, WorkspaceDirsChangedPushEvent,
+        WorktreeCreationProgressPushEvent,
     },
 };
 
@@ -356,6 +357,39 @@ pub(super) fn spawn_runtime_event_forwarders(
     );
     spawn_worktree_progress_forwarder(app, exit, services);
     spawn_thread_activity_forwarder(app, exit, services.runtime.clone());
+    spawn_scheduled_tasks_changed_forwarder(app, exit, services.scheduled_tasks.clone());
+}
+
+/// Forwards lightweight scheduled-task change events and emits a full refresh on broadcast lag.
+fn spawn_scheduled_tasks_changed_forwarder(
+    app: &AppHandle,
+    exit: &ExitCoordinator,
+    scheduled_tasks: ScheduledTaskService,
+) {
+    let shutdown = exit.shutdown_token();
+    let receiver = scheduled_tasks.subscribe_changed();
+    let emit_host = app.clone();
+    let resync_host = app.clone();
+    exit.track_background_task(async move {
+        forward_broadcast_stream(
+            "scheduled-tasks-changed",
+            receiver,
+            shutdown,
+            move |event| {
+                let _ = ScheduledTasksChangedPushEvent(event).emit_to(&emit_host, MAIN_WINDOW);
+            },
+            move |_skipped| {
+                let host = resync_host.clone();
+                async move {
+                    let _ = ScheduledTasksChangedPushEvent(ScheduledTasksChangedEvent {
+                        task_id: None,
+                    })
+                    .emit_to(&host, MAIN_WINDOW);
+                }
+            },
+        )
+        .await;
+    });
 }
 
 /// Relays one broadcast stream and triggers per-key resync events for all cached targets on lag.

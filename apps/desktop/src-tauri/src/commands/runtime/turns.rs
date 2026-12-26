@@ -5,7 +5,8 @@ use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::stage,
     model::{
-        HistoryPageDirection, StreamMessage, ThreadHistoryPage, ThreadSnapshot, TurnItemDetail,
+        HistoryPageDirection, StreamMessage, ThreadHistoryPage, ThreadSnapshot,
+        ThreadTraceSnapshot, TurnItemDetail,
     },
 };
 use pamu_provider_api::{InteractionReply, TurnInput};
@@ -121,6 +122,20 @@ pub async fn agent_get_thread_history_around_turn(
     host.require_services()?
         .runtime
         .get_thread_history_around_turn(thread_id, turn_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Fetches the complete unpaginated call trace (preview-capped items plus per-turn usage) for `thread_id`.
+#[tauri::command]
+pub async fn agent_get_thread_trace(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    thread_id: Uuid,
+) -> HostResult<ThreadTraceSnapshot> {
+    host.require_services()?
+        .runtime
+        .get_thread_trace(thread_id)
         .await
         .map_err(HostCommandError::from)
 }

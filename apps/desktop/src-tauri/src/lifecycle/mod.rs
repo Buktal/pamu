@@ -8,6 +8,7 @@ pub mod keep_awake;
 pub mod local_logs;
 mod native_failure;
 pub mod run_marker;
+pub mod scheduled_tasks;
 pub mod startup;
 pub mod subscriptions;
 pub mod tray;

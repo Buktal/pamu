@@ -3538,6 +3538,7 @@ dependencies = [
  "keyring",
  "log",
  "lru",
+ "mime_guess",
  "minisign-verify",
  "notify-debouncer-full",
  "pamu-adapters",

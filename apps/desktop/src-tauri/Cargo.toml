@@ -38,12 +38,13 @@ keepawake = "0.6.1"
 keyring = { workspace = true }
 log = { workspace = true, features = ["kv", "std"] }
 lru = { workspace = true }
+mime_guess = { workspace = true }
 notify-debouncer-full = { workspace = true }
 percent-encoding = { workspace = true }
 reqwest = { workspace = true }
 semver = { workspace = true }
 shlex = { workspace = true }
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2.10.2"
 tauri-plugin-notification = "2"
@@ -57,7 +58,7 @@ sys-locale = { workspace = true }
 tauri-specta = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 zeroize = { workspace = true }

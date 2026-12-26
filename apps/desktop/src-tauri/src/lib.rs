@@ -1,6 +1,7 @@
 //! Assembles the desktop host: plugin registration, single `DesktopHost` state, and `tauri-specta` v2 IPC dispatch.
 //! Startup sequencing and window lifecycle are delegated to the `lifecycle` domain.
 
+mod browser_preview;
 mod commands;
 mod diagnostics_bundle;
 mod host;

@@ -442,7 +442,7 @@ impl UpdateManager {
             },
         );
         log::logger().flush();
-        if let Some(window) = self.app.get_webview_window(MAIN_WINDOW) {
+        if let Some(window) = self.app.get_window(MAIN_WINDOW) {
             let _ = window.hide();
         }
         let language = self

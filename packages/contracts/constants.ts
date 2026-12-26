@@ -17,21 +17,39 @@ export const DEFAULT_CODE_FONT_SIZE = 13;
 export const MIN_CODE_FONT_SIZE = 12;
 export const MAX_CODE_FONT_SIZE = 20;
 export const MAX_DISABLED_USER_SKILLS = 256;
+export const MAX_WORKSPACE_REASONING_EFFORT_ENTRIES = 256;
 export const MAX_EXTERNAL_EDITOR_CHARS = 512;
 export const MAX_PROVIDER_INSTANCES = 64;
 export const MAX_CUSTOM_MODELS_PER_INSTANCE = 64;
 export const MAX_CUSTOM_MODEL_EFFORT_LEVELS = 8;
 export const MAX_MODEL_PREFERENCES_PER_INSTANCE = 256;
 export const MAX_SUBAGENT_TRACE_ITEMS = 128;
-export const MAX_SUBAGENT_TRACE_ITEM_BYTES = 4096;
-export const MAX_SUBAGENT_TRACE_TOTAL_BYTES = 65536;
+export const MAX_SUBAGENT_TRACE_ITEM_BYTES = 65536;
+export const MAX_SUBAGENT_TRACE_TOTAL_BYTES = 262144;
 export const MAX_OPEN_SUBAGENT_TABS = 8;
+export const MAX_OPEN_SIDE_CHAT_TABS = 8;
+export const MAX_OPEN_BROWSER_TABS = 4;
+export const MAX_BROWSER_URL_CHARS = 4096;
+export const MAX_WEB_ELEMENT_TEXT_CHARS = 2000;
+export const MAX_WEB_ELEMENT_HTML_CHARS = 4000;
+export const MAX_BROWSER_LOCAL_ASSET_BYTES = 33554432;
+export const MAX_SELECTION_QUOTE_CHARS = 8000;
+export const MAX_SELECTION_QUOTES_TOTAL_CHARS = 16000;
+export const MAX_SELECTION_QUOTES_PER_TURN = 8;
+export const MAX_IMAGE_ANNOTATIONS = 200;
+export const MAX_IMAGE_ANNOTATION_HISTORY = 64;
+export const MAX_IMAGE_ANNOTATION_EXPORT_PIXELS = 32000000;
+export const MAX_IMAGE_ANNOTATION_TEXT_CHARS = 200;
+export const MAX_IMAGE_ANNOTATION_PEN_POINTS = 2048;
+export const MAX_PPTX_ELEMENT_COMMENT_CHARS = 1000;
 export const MAX_CAPSULE_SUBAGENT_ENTRIES = 32;
 export const MAX_CONNECTION_NOTICES = 16;
 export const MAX_THREAD_TITLE_CHARS = 120;
 export const AUTO_THREAD_TITLE_MAX_CHARS = 80;
 export const HISTORY_PAGE_MAX_TURNS = 200;
 export const HISTORY_PAGE_MAX_BYTES = 2097152;
+export const MAX_THREAD_TRACE_TURNS = 500;
+export const MAX_THREAD_TRACE_WATERFALL_SEGMENTS = 400;
 export const SEARCH_MAX_QUERY_CHARS = 200;
 export const SEARCH_FTS_MIN_CHARS = 3;
 export const SEARCH_MAX_RESULTS = 50;
@@ -56,6 +74,7 @@ export const TERMINAL_MIN_COLS = 2;
 export const TERMINAL_MIN_ROWS = 1;
 export const WORKSPACE_DIR_MAX_ENTRIES = 2000;
 export const WORKSPACE_PREVIEW_MAX_BYTES = 8388608;
+export const WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES = 26214400;
 export const MAX_WATCHED_DIRS = 64;
 export const WORKTREE_CREATE_TIMEOUT_SECS = 120;
 export const MAX_PREVIOUS_WORKTREE_DIRS = 16;
@@ -80,6 +99,20 @@ export const DEFAULT_AUTO_ARCHIVE_AFTER_DAYS = 30;
 export const AUTO_ARCHIVE_STARTUP_DELAY_MS = 10000;
 export const AUTO_ARCHIVE_SCAN_INTERVAL_MS = 300000;
 export const AUTO_ARCHIVE_MAX_BATCH_THREADS = 256;
+export const MAX_SCHEDULED_TASKS = 100;
+export const MAX_RUNS_PER_SCHEDULED_TASK = 100;
+export const SCHEDULED_TASK_RUN_RETENTION_DAYS = 90;
+export const MIN_SCHEDULE_INTERVAL_MS = 60000;
+export const SCHEDULED_TASK_MISFIRE_GRACE_MS = 900000;
+export const SCHEDULED_TASK_WAKE_SETTLE_MS = 15000;
+export const MAX_CONCURRENT_SCHEDULED_DISPATCHES = 3;
+export const SCHEDULED_TASK_GATE_TIMEOUT_MS = 60000;
+export const SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES = 8192;
+export const MAX_SCHEDULED_TASK_TITLE_CHARS = 120;
+export const MAX_SCHEDULED_TASK_PROMPT_BYTES = 262144;
+export const MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES = 524288;
+export const MAX_SCHEDULED_TASK_REFERENCES = 64;
+export const MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS = 2048;
 export const CONTEXT_HANDOFF_MAX_TOKENS = 16000;
 export const CONTEXT_HANDOFF_MAX_BYTES = 65536;
 export const CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW = 128000;
@@ -128,11 +161,13 @@ export const ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1
 export const ACP_REGISTRY_ICON_PREFIX = "https://cdn.agentclientprotocol.com/";
 export const DEFAULT_PRICING_CATALOG_URL = "https://models.dev/api.json";
 export const DEFAULT_RELEASES_PAGE_URL = "https://github.com/Buktal/pamu/releases/latest";
+export const INLINE_CODE_COMMENT_INSTRUCTIONS = "When attaching code review feedback directly to specific lines of an existing workspace file, emit one ::code-comment{title=\"...\" body=\"...\" file=\"...\" start=10 end=12 priority=1} directive per finding on its own line outside Markdown code fences alongside your summary prose. Use 1-based start/end line numbers, workspace-relative or absolute file paths, and optional priority 0-3 (0 critical, 1 high). Omit directives when there are no line-specific findings.";
 export const INTERRUPTED_BY_RESTART_REASON = "Pamu 重启前的轮次未结束";
 export const INTERRUPTED_UNSTARTED_BY_RESTART_REASON = "Pamu 重启前尚未送达 Provider";
 export const INTERRUPTED_BY_EXIT_REASON = "Pamu 退出时已停止本轮";
 export const INTERRUPTED_UNSTARTED_BY_EXIT_REASON = "Pamu 退出时该消息尚未送达 Provider";
 export const ANTIGRAVITY_AUTH_EVENT = "pamu://antigravity-auth-event";
+export const BROWSER_PREVIEW_EVENT = "pamu://browser-preview-event";
 export const EXIT_PROMPT_EVENT = "pamu://exit-requested";
 export const EXIT_SETTLING_EVENT = "pamu://exit-settling";
 export const GIT_CHANGED_EVENT = "pamu://git-changed";
@@ -141,6 +176,7 @@ export const NOTIFICATION_CLICKED_EVENT = "pamu://notification-clicked";
 export const PROVIDER_AUTH_CHANGED_EVENT = "pamu://provider-auth-changed";
 export const RUNTIME_QUOTA_UPDATED_EVENT = "pamu://runtime-quota-updated";
 export const RUNTIME_THREAD_ACTIVITY_EVENT = "pamu://runtime-thread-activity";
+export const SCHEDULED_TASKS_CHANGED_EVENT = "pamu://scheduled-tasks-changed";
 export const THREADS_AUTO_ARCHIVED_EVENT = "pamu://threads-auto-archived";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
@@ -168,6 +204,7 @@ export const DESKTOP_SETTINGS_KEYS = [
   "uiZoomPercent",
   "version",
   "window",
+  "workspaceReasoningEfforts",
   "worktreesDirectory",
 ] as const;
 export const COMMAND_FAILURE_CODES = [
@@ -329,6 +366,14 @@ export const COMMAND_FAILURE_CODES = [
   "workspace_extension_trust_limit_reached",
   "workspace_extension_trust_corrupt",
   "workspace_extension_not_ready",
+  "scheduled_task_not_found",
+  "scheduled_task_limit_reached",
+  "scheduled_task_empty_title",
+  "scheduled_task_title_too_long",
+  "scheduled_task_invalid_schedule",
+  "scheduled_task_past_once_time",
+  "scheduled_task_invalid_gate_command",
+  "scheduled_task_already_running",
   "diagnostic_bundle_failed",
   "diagnostic_bundle_budget_too_small",
   "main_window_required",

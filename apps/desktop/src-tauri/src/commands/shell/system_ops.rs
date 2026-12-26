@@ -1,6 +1,8 @@
 //! Shell IPC commands for opening workspace files, external editors, allowlisted URLs, and OS notifications.
 
-use pamu_agent_runtime::{CommandFailureCode, ExecutionRoot, diagnostics::stage};
+use pamu_agent_runtime::{
+    CommandFailureCode, ExecutionRoot, OpenInExternalEditorRequest, diagnostics::stage,
+};
 use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
@@ -45,17 +47,21 @@ pub async fn shell_reveal_workspace_path(
 }
 
 /// Opens a validated workspace directory/file or allowlisted user-global rule/skill file (optionally
-/// at a 1-based line) in the preferred external IDE/editor, falling back to the OS default handler.
+/// at a 1-based line and column) in the preferred external IDE/editor, falling back to the OS default handler.
 #[tauri::command]
 pub async fn shell_open_in_external_editor(
     main: MainWindow,
     host: State<'_, DesktopHost>,
-    workspace_id: Option<Uuid>,
-    relative_path: Option<String>,
-    line: Option<u32>,
-    worktree_path: Option<String>,
-    user_extension_path: Option<String>,
+    request: OpenInExternalEditorRequest,
 ) -> HostResult<()> {
+    let OpenInExternalEditorRequest {
+        workspace_id,
+        relative_path,
+        line,
+        column,
+        worktree_path,
+        user_extension_path,
+    } = request;
     let services = host.require_services()?;
     let canonical = if let Some(ws_id) = workspace_id {
         let target_rel = relative_path.unwrap_or_default();
@@ -97,8 +103,31 @@ pub async fn shell_open_in_external_editor(
             .filter(|v| !v.is_empty())
             .map(str::to_string)
     });
-    let canonical_for_editor = canonical.clone();
-    let opened_in_editor = run_blocking_command(
+    let opened_in_editor =
+        try_launch_external_editor(canonical.clone(), preferred, line, column).await?;
+    if opened_in_editor {
+        return Ok(());
+    }
+    main.app_handle()
+        .opener()
+        .open_path(canonical.to_string_lossy(), None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法使用外部编辑器或系统默认应用打开该路径",
+            )
+        })
+}
+
+/// Attempts to launch the configured or discovered external editor for a resolved target path.
+async fn try_launch_external_editor(
+    canonical: std::path::PathBuf,
+    preferred: Option<String>,
+    line: Option<u32>,
+    column: Option<u32>,
+) -> HostResult<bool> {
+    run_blocking_command(
         CommandFailureCode::HostOpenFailed,
         stage::HOST,
         "无法启动外部编辑器",
@@ -111,7 +140,7 @@ pub async fn shell_open_in_external_editor(
                 return Ok(false);
             };
             let editor_label = editor_path.to_string_lossy().into_owned();
-            let args = build_external_editor_args(&editor_label, &canonical_for_editor, line);
+            let args = build_external_editor_args(&editor_label, &canonical, line, column);
             let launch_result =
                 build_external_editor_command(&editor_path, &args).and_then(|mut cmd| {
                     cmd.spawn()
@@ -139,20 +168,7 @@ pub async fn shell_open_in_external_editor(
             }
         },
     )
-    .await?;
-    if opened_in_editor {
-        return Ok(());
-    }
-    main.app_handle()
-        .opener()
-        .open_path(canonical.to_string_lossy(), None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::HOST,
-                "无法使用外部编辑器或系统默认应用打开该路径",
-            )
-        })
+    .await
 }
 
 /// Opens an allowlisted official provider documentation URL in the default system browser.
@@ -230,7 +246,7 @@ pub fn shell_request_unfocused_attention(
     thread_id: Option<Uuid>,
     workspace_id: Option<Uuid>,
 ) -> HostResult<bool> {
-    let window = main.webview_window();
+    let window = main.window();
     if window.is_focused().unwrap_or(false) && window.is_visible().unwrap_or(true) {
         return Ok(false);
     }
