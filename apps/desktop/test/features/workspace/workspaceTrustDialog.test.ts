@@ -3,7 +3,7 @@
  * Verifies full physical path rendering, Cancel-first default focus, global Enter blocking,
  * cancel-never-registers guarantee, and confirm-never-persists/never-grants-extension-trust boundary.
  */
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Workspace } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { createElement } from "react";
@@ -36,6 +36,10 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
 
 describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
   beforeEach(() => {
+    resetAppStateForTests();
+  });
+
+  afterEach(() => {
     resetAppStateForTests();
   });
 

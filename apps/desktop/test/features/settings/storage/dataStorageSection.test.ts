@@ -4,6 +4,7 @@ import type { RuntimeExitSummary } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { decodeHtml } from "#test/support/html";
 import { createExitSummary } from "#test/support/runtimeFixtures";
 import {
   createCommandFailure,
@@ -21,39 +22,43 @@ import i18n from "@/i18n";
 afterEach(resetTestTransports);
 
 describe("Data and storage", () => {
-  test("renders import external chats, export, restore, credential vault reset, and local data reset actions without a storage scan", () => {
-    const html = renderToStaticMarkup(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(DataStorageSection, {
-          onImportNativeSessions: () => {},
-        }),
-      ),
-    );
-    expect(html).toContain('data-testid="data-storage-section"');
-    for (const action of [
-      "import-native-sessions-button",
-      "export-database-snapshot-button",
-      "restore-database-snapshot-button",
-      "reset-credentials-vault-button",
-      "reset-usage-stats-button",
-      "reset-local-data-button",
-    ]) {
-      expect(html).toContain(`data-testid="${action}"`);
+  test("renders import external chats, export, restore, credential vault reset, and local data reset actions without a storage scan", async () => {
+    for (const locale of ["en-US", "zh-CN"] as const) {
+      await i18n.changeLanguage(locale);
+      const html = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(DataStorageSection, {
+            onImportNativeSessions: () => {},
+          }),
+        ),
+      );
+      const decodedHtml = decodeHtml(html);
+      expect(html).toContain('data-testid="data-storage-section"');
+      for (const action of [
+        "import-native-sessions-button",
+        "export-database-snapshot-button",
+        "restore-database-snapshot-button",
+        "reset-credentials-vault-button",
+        "reset-usage-stats-button",
+        "reset-local-data-button",
+      ]) {
+        expect(html).toContain(`data-testid="${action}"`);
+      }
+      expect(decodedHtml).toContain(i18n.t("dataStorage.backupSectionTitle"));
+      expect(decodedHtml).toContain(i18n.t("dataStorage.cleanupSectionTitle"));
+      expect(decodedHtml).toContain(i18n.t("dataStorage.importExternalTitle"));
+      expect(html.indexOf("reset-usage-stats-button")).toBeGreaterThan(-1);
+      expect(html.indexOf("reset-usage-stats-button")).toBeLessThan(
+        html.indexOf("reset-credentials-vault-button"),
+      );
+      expect(html.indexOf("reset-credentials-vault-button")).toBeLessThan(
+        html.indexOf("reset-local-data-button"),
+      );
+      expect(html).not.toContain("storage-bucket-");
+      expect(html).not.toContain("pre-uninstall");
     }
-    expect(html).toContain(i18n.t("dataStorage.backupSectionTitle"));
-    expect(html).toContain(i18n.t("dataStorage.cleanupSectionTitle"));
-    expect(html).toContain(i18n.t("dataStorage.importExternalTitle"));
-    expect(html.indexOf("reset-usage-stats-button")).toBeGreaterThan(-1);
-    expect(html.indexOf("reset-usage-stats-button")).toBeLessThan(
-      html.indexOf("reset-credentials-vault-button"),
-    );
-    expect(html.indexOf("reset-credentials-vault-button")).toBeLessThan(
-      html.indexOf("reset-local-data-button"),
-    );
-    expect(html).not.toContain("storage-bucket-");
-    expect(html).not.toContain("pre-uninstall");
   });
 
   test("restores the selected path only after confirmation and stays locked until restart", async () => {
@@ -299,7 +304,9 @@ describe("Data and storage", () => {
       ),
     );
     expect(html).toContain('data-testid="local-storage-summary-card"');
-    expect(html).toContain(i18n.t("dataStorage.storageSectionTitle"));
+    expect(decodeHtml(html)).toContain(
+      i18n.t("dataStorage.storageSectionTitle"),
+    );
     expect(html).toContain('data-testid="local-storage-data-dir"');
     expect(html).toContain("/home/demo/.local/share/pamu");
     expect(html).toContain('data-testid="local-storage-database-size"');

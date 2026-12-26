@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { decodeHtml } from "#test/support/html";
 import {
   installTestTransports,
   resetTestTransports,
@@ -89,7 +90,7 @@ describe("Idle unclean exit recovery banner", () => {
 
     const html = renderBannerView("run-123");
     expect(html).toContain('data-testid="unclean-exit-recovery-banner"');
-    expect(html).toContain(i18n.t("uncleanExit.message"));
+    expect(decodeHtml(html)).toContain(i18n.t("uncleanExit.message"));
     expect(html).not.toContain("run-123");
     expect(html).not.toContain("border-warning");
     expect(html).toContain('data-testid="unclean-exit-export-diagnostics"');
