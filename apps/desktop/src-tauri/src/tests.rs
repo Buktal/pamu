@@ -276,16 +276,14 @@ mod app_directories_tests {
     /// Merges base and active-platform `appDirectoriesOverride` declarations.
     fn load_merged_app_directories_override() -> AppDirectoriesOverride {
         let (base_conf, macos_conf, linux_conf) = load_tauri_configs();
+        let _ = (&macos_conf, &linux_conf);
         let mut merged_override = base_conf["app"]["appDirectoriesOverride"].clone();
         #[cfg(target_os = "macos")]
         let platform_override = &macos_conf["app"]["appDirectoriesOverride"];
         #[cfg(target_os = "linux")]
         let platform_override = &linux_conf["app"]["appDirectoriesOverride"];
         #[cfg(windows)]
-        let platform_override = {
-            let _ = (&macos_conf, &linux_conf);
-            &serde_json::Value::Null
-        };
+        let platform_override = &serde_json::Value::Null;
         if let (Some(base_map), Some(plat_map)) = (
             merged_override.as_object_mut(),
             platform_override.as_object(),
