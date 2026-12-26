@@ -637,6 +637,8 @@ async fn antigravity_delivers_inline_image_and_passes_slash_commands_verbatim() 
                     claimed_path: None,
                     thumbnail_data_url: staged.thumbnail_data_url,
                 }],
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await

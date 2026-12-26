@@ -19,11 +19,11 @@ fn clean_cost_nanodollars(value: Option<i64>) -> Option<i64> {
 
 /// Normalized SQL-ready field projection for inserting or updating a `usage_records` row.
 struct PreparedUsageFields<'a> {
-    provider: &'a str,
+    provider_id: &'a str,
     workspace_id: Option<Uuid>,
     thread_title_snapshot: Option<String>,
     instance_id: Option<&'a str>,
-    native_session: Option<&'a str>,
+    native_session_id: Option<&'a str>,
     model_id: Option<&'a str>,
     duration_ms: Option<i64>,
     reported_cost_nanodollars: Option<i64>,
@@ -33,7 +33,7 @@ struct PreparedUsageFields<'a> {
 fn prepare_usage_fields<'a>(
     tx: &Transaction<'_>,
     input: &'a NewUsageRecordInput,
-    provider: &'a str,
+    provider_id: &'a str,
 ) -> Result<PreparedUsageFields<'a>, rusqlite::Error> {
     let mut workspace_id = input.workspace_id;
     let mut thread_title_snapshot =
@@ -56,11 +56,11 @@ fn prepare_usage_fields<'a>(
         }
     }
     Ok(PreparedUsageFields {
-        provider,
+        provider_id,
         workspace_id,
         thread_title_snapshot,
         instance_id: clean_opt(input.instance_id.as_deref()),
-        native_session: clean_opt(input.native_session.as_deref()),
+        native_session_id: clean_opt(input.native_session_id.as_deref()),
         model_id: clean_opt(input.model_id.as_deref()),
         duration_ms: input.duration_ms.map(|ms| ms.min(i64::MAX as u64) as i64),
         reported_cost_nanodollars: clean_cost_nanodollars(input.reported_cost_nanodollars),
@@ -110,8 +110,8 @@ impl Store {
         let f = prepare_usage_fields(&tx, input, provider)?;
         tx.execute(
             "INSERT INTO usage_records (
-                 turn_id, thread_id, workspace_id, thread_title_snapshot, instance_id,
-                 provider, native_session, model_id, started_at, completed_at, duration_ms,
+                 turn_id, thread_id, workspace_id, thread_title_snapshot, provider_id,
+                 instance_id, native_session_id, model_id, started_at, completed_at, duration_ms,
                  input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                  reasoning_tokens, reported_cost_nanodollars
              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -120,7 +120,7 @@ impl Store {
                  workspace_id = COALESCE(excluded.workspace_id, workspace_id),
                  thread_title_snapshot = COALESCE(excluded.thread_title_snapshot, thread_title_snapshot),
                  instance_id = COALESCE(excluded.instance_id, instance_id),
-                 native_session = COALESCE(excluded.native_session, native_session),
+                 native_session_id = COALESCE(excluded.native_session_id, native_session_id),
                  model_id = COALESCE(excluded.model_id, model_id),
                  started_at = MIN(started_at, excluded.started_at),
                  completed_at = MAX(completed_at, excluded.completed_at),
@@ -136,9 +136,9 @@ impl Store {
                 input.thread_id,
                 f.workspace_id,
                 &f.thread_title_snapshot,
+                f.provider_id,
                 f.instance_id,
-                f.provider,
-                f.native_session,
+                f.native_session_id,
                 f.model_id,
                 input.started_at,
                 input.completed_at,
@@ -176,7 +176,7 @@ impl Store {
         self.connection
             .query_row(
                 "SELECT model_id FROM usage_records
-                 WHERE instance_id = ? AND model_id IS NOT NULL AND model_id != ''
+                 WHERE instance_id IS NOT NULL AND instance_id = ? AND model_id IS NOT NULL
                  ORDER BY completed_at DESC LIMIT 1",
                 [instance_id],
                 |row| row.get(0),

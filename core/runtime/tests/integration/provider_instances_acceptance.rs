@@ -266,7 +266,7 @@ impl ProviderAdapter for ProviderFixtureAdapter {
                                 let _ = tx
                                     .send(ProviderEvent::SessionBound {
                                         turn_id,
-                                        native_session: format!("native-{instance_id}"),
+                                        native_session_id: format!("native-{instance_id}"),
                                     })
                                     .await;
                             }
@@ -858,7 +858,7 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
         Some(ProviderAccentColor::Violet)
     );
     assert_eq!(
-        reopened_snap.thread.native_session.as_deref(),
+        reopened_snap.thread.native_session_id.as_deref(),
         Some("native-opencode-secure")
     );
     let reconciled_turn = reopened_snap

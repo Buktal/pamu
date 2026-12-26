@@ -30,6 +30,7 @@ import {
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import { resolveWorkspaceQuickThreadOptions } from "@/features/shell/sidebar/workspaceDefaultsModel";
 import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
+import { useNavigationStore } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
@@ -302,5 +303,23 @@ describe("Sticky workspace execution presets and sidebar UI", () => {
     expect(
       overflowed.workspaceReasoningEfforts["ws-000:codex"],
     ).toBeUndefined();
+  });
+
+  test("startNewThread pre-selects workspace in HomeView and bumps homeComposerFocusNonce without creating a thread", () => {
+    useNavigationStore.setState({
+      activeView: "schedules",
+      activeThreadId: "thread-existing",
+      activeWorkspaceId: "ws-other",
+      homeComposerFocusNonce: 0,
+    });
+    useNavigationStore.getState().startNewThread("ws-defaults-1");
+    const state = useNavigationStore.getState();
+    expect(state.activeView).toBe("home");
+    expect(state.activeThreadId).toBeNull();
+    expect(state.activeWorkspaceId).toBe("ws-defaults-1");
+    expect(state.homeComposerFocusNonce).toBe(1);
+
+    useNavigationStore.getState().startNewThread("ws-defaults-1");
+    expect(useNavigationStore.getState().homeComposerFocusNonce).toBe(2);
   });
 });

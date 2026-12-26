@@ -68,16 +68,16 @@ function makeSnapshot(
       instanceAccentColor: "orange",
       instanceDeleted: false,
       title,
-      titleLocked: false,
-      nativeSession: null,
+      isTitleLocked: false,
+      nativeSessionId: null,
       forkedFromThreadId: null,
       forkedFromTurnId: null,
       forkedFromTurnOrdinal: null,
-      importSourceProvider: null,
-      importHistoryTruncated: false,
+      importSourceProviderId: null,
+      isImportHistoryTruncated: false,
       importedAt: null,
       contextUsage: null,
-      contextUsagePending: false,
+      isContextUsagePending: false,
       permissionMode: "read_only",
       modelId: null,
       reasoningEffort: null,
@@ -130,6 +130,7 @@ function makeTurn(
       status === "completed" || status === "interrupted" || status === "failed"
         ? 1_100
         : null,
+    skills: [],
   };
 }
 
@@ -558,7 +559,7 @@ describe("applyStreamMessage", () => {
       change: {
         type: "threadMetadataUpdated",
         title: "锁定标题",
-        titleLocked: true,
+        isTitleLocked: true,
         pinnedAt: 5_000,
         archivedAt: null,
         permissionMode: "read_only",
@@ -569,7 +570,7 @@ describe("applyStreamMessage", () => {
     expect(renamed.kind).toBe("applied");
     if (renamed.kind !== "applied") return;
     expect(renamed.snapshot.thread.title).toBe("锁定标题");
-    expect(renamed.snapshot.thread.titleLocked).toBe(true);
+    expect(renamed.snapshot.thread.isTitleLocked).toBe(true);
     expect(renamed.snapshot.thread.pinnedAt).toBe(5_000);
 
     const withTurn = applyStreamMessage(renamed.snapshot, {
@@ -583,7 +584,7 @@ describe("applyStreamMessage", () => {
     expect(withTurn.kind).toBe("applied");
     if (withTurn.kind !== "applied") return;
     expect(withTurn.snapshot.thread.title).toBe("锁定标题");
-    expect(withTurn.snapshot.thread.titleLocked).toBe(true);
+    expect(withTurn.snapshot.thread.isTitleLocked).toBe(true);
 
     // Archiving via threadMetadataUpdated clears pinnedAt and sets archivedAt; restoring clears archivedAt.
     const archived = applyStreamMessage(withTurn.snapshot, {
@@ -592,7 +593,7 @@ describe("applyStreamMessage", () => {
       change: {
         type: "threadMetadataUpdated",
         title: "锁定标题",
-        titleLocked: true,
+        isTitleLocked: true,
         pinnedAt: null,
         archivedAt: 9_000,
         permissionMode: "read_only",
@@ -611,7 +612,7 @@ describe("applyStreamMessage", () => {
       change: {
         type: "threadMetadataUpdated",
         title: "锁定标题",
-        titleLocked: true,
+        isTitleLocked: true,
         pinnedAt: null,
         archivedAt: null,
         permissionMode: "read_only",
@@ -1415,9 +1416,9 @@ describe("ThreadProjectionStore", () => {
               afterBlob: "2222222222222222222222222222222222222222",
             },
           ],
-          totalFiles: 1,
-          totalAdditions: 4,
-          totalDeletions: 1,
+          fileCount: 1,
+          additionCount: 4,
+          deletionCount: 1,
           filesTruncated: false,
           headChanged: false,
           errorCode: null,
@@ -1430,7 +1431,7 @@ describe("ThreadProjectionStore", () => {
     expect(withCheckpoint.kind).toBe("applied");
     if (withCheckpoint.kind !== "applied") return;
     expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.status).toBe("ready");
-    expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.totalFiles).toBe(1);
+    expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.fileCount).toBe(1);
   });
 });
 

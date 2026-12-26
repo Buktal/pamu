@@ -326,7 +326,7 @@ impl UsageCoordinator {
             thread_title_snapshot: thread.title,
             instance_id: Some(thread.instance_id),
             provider: thread.provider.provider,
-            native_session: thread.native_session,
+            native_session_id: thread.native_session_id,
             model_id: observed_model,
             started_at,
             completed_at: now_ms,

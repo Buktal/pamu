@@ -420,7 +420,7 @@ impl AgentRuntime {
                 thread_id,
                 crate::model::ThreadChange::ThreadMetadataUpdated {
                     title: updated.title.clone(),
-                    title_locked: updated.title_locked,
+                    is_title_locked: updated.is_title_locked,
                     pinned_at: updated.pinned_at,
                     archived_at: updated.archived_at,
                     permission_mode: updated.permission_mode,

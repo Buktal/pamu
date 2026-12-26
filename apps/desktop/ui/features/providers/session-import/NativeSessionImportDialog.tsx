@@ -187,7 +187,7 @@ export function NativeSessionImportDialogBody(
     () =>
       visibleCandidates
         .filter(isCandidateDirectlySelectable)
-        .map((item) => item.nativeSession),
+        .map((item) => item.nativeSessionId),
     [visibleCandidates],
   );
   const visibleSelectedCount = useMemo(

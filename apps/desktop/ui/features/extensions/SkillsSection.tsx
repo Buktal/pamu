@@ -541,8 +541,8 @@ export function SkillsSection() {
         void setWorkspaceExtensionOverride({
           workspaceId,
           extensionKind: "skill",
-          itemKey: skillName,
-          enabled,
+          extensionKey: skillName,
+          isEnabled: enabled,
         })
           .then(() => refresh())
           .catch((error) => {

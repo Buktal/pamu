@@ -124,6 +124,8 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
         permissionMode: "read_only",
         modelId: null,
         reasoningEffort: null,
+        skills: [],
+        handoffContext: null,
       },
     });
 
@@ -149,6 +151,8 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
             prompt: "hello",
             attachments: [],
             references: [],
+            skills: [],
+            handoffContext: null,
             permissionMode: "read_only",
             modelId: null,
             reasoningEffort: null,

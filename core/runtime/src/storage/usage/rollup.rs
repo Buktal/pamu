@@ -20,9 +20,9 @@ use super::UsageRollupOutcome;
 /// Raw row candidate selected for midnight-aligned aggregation into `usage_daily_rollups`.
 struct RollupCandidateRow {
     turn_id: Uuid,
-    date_local: String,
-    workspace_id: String,
-    provider: String,
+    local_date: String,
+    workspace_id: Uuid,
+    provider_id: String,
     instance_id: Option<String>,
     model_id: Option<String>,
     duration_ms: u64,
@@ -33,9 +33,9 @@ struct RollupCandidateRow {
 /// Composite aggregation key matching `usage_daily_rollups` PRIMARY KEY.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct RollupBucketKey {
-    date_local: String,
-    workspace_id: String,
-    provider: String,
+    local_date: String,
+    workspace_id: Uuid,
+    provider_id: String,
     instance_id: String,
     model_id: String,
 }
@@ -46,10 +46,10 @@ struct RollupBucketDelta {
     turn_count: u64,
     tokens: UsageTokenBuckets,
     cost: UsageCostSummary,
-    duration_ms_sum: u64,
+    total_duration_ms: u64,
 }
 
-/// Maps one SQLite candidate row into `RollupCandidateRow`, deriving `date_local` via `jiff`.
+/// Maps one SQLite candidate row into `RollupCandidateRow`, deriving `local_date` via `jiff`.
 fn read_candidate_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RollupCandidateRow> {
     let completed_at: i64 = row.get(2)?;
     let workspace_id: Option<Uuid> = row.get(1)?;
@@ -62,9 +62,9 @@ fn read_candidate_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RollupCandida
     );
     Ok(RollupCandidateRow {
         turn_id: row.get(0)?,
-        date_local: local_date_string(completed_at),
-        workspace_id: workspace_id.map(|id| id.to_string()).unwrap_or_default(),
-        provider: row.get(3)?,
+        local_date: local_date_string(completed_at),
+        workspace_id: workspace_id.unwrap_or(Uuid::nil()),
+        provider_id: row.get(3)?,
         instance_id: row.get(4)?,
         model_id: row.get(5)?,
         duration_ms: row.get::<_, Option<i64>>(6)?.unwrap_or(0).max(0) as u64,
@@ -83,12 +83,12 @@ fn select_rows_for_rollup(
 ) -> Result<Vec<RollupCandidateRow>, rusqlite::Error> {
     let mut selected = Vec::new();
     let mut age_stmt = tx.prepare(
-        "SELECT turn_id, workspace_id, completed_at, provider, instance_id, model_id, duration_ms,
+        "SELECT turn_id, workspace_id, completed_at, provider_id, instance_id, model_id, duration_ms,
                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                 reasoning_tokens, reported_cost_nanodollars
          FROM usage_records
          WHERE completed_at < ?1
-         ORDER BY completed_at ASC, rowid ASC",
+         ORDER BY completed_at ASC, turn_id ASC",
     )?;
     for row in age_stmt.query_map([cutoff_start_ms], read_candidate_row)? {
         selected.push(row?);
@@ -109,7 +109,7 @@ fn select_rows_for_rollup(
     let mut window_stmt = tx.prepare(
         "SELECT completed_at FROM usage_records
          WHERE completed_at >= ?1 AND completed_at < ?2
-         ORDER BY completed_at ASC, rowid ASC",
+         ORDER BY completed_at ASC, turn_id ASC",
     )?;
     let mut day_counts: BTreeMap<jiff::civil::Date, usize> = BTreeMap::new();
     for ts in window_stmt.query_map(params![cutoff_start_ms, today_start_ms], |row| {
@@ -133,12 +133,12 @@ fn select_rows_for_rollup(
         && end_ms > cutoff_start_ms
     {
         let mut range_stmt = tx.prepare(
-            "SELECT turn_id, workspace_id, completed_at, provider, instance_id, model_id, duration_ms,
+            "SELECT turn_id, workspace_id, completed_at, provider_id, instance_id, model_id, duration_ms,
                     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                     reasoning_tokens, reported_cost_nanodollars
              FROM usage_records
              WHERE completed_at >= ?1 AND completed_at < ?2
-             ORDER BY completed_at ASC, rowid ASC",
+             ORDER BY completed_at ASC, turn_id ASC",
         )?;
         for row in range_stmt.query_map(params![cutoff_start_ms, end_ms], read_candidate_row)? {
             selected.push(row?);
@@ -163,12 +163,12 @@ fn append_today_excess_for_rollup(
     out: &mut Vec<RollupCandidateRow>,
 ) -> Result<(), rusqlite::Error> {
     let mut today_stmt = tx.prepare(
-        "SELECT turn_id, workspace_id, completed_at, provider, instance_id, model_id, duration_ms,
+        "SELECT turn_id, workspace_id, completed_at, provider_id, instance_id, model_id, duration_ms,
                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
                 reasoning_tokens, reported_cost_nanodollars
          FROM usage_records
          WHERE completed_at >= ?1
-         ORDER BY completed_at ASC, rowid ASC
+         ORDER BY completed_at ASC, turn_id ASC
          LIMIT ?2",
     )?;
     for row in today_stmt.query_map(params![today_start_ms, excess as i64], read_candidate_row)? {
@@ -186,22 +186,22 @@ fn aggregate_rollup_buckets(
     let mut ids_to_delete = Vec::with_capacity(candidates.len());
     for row in candidates {
         let resolved = pricing.resolve_record_cost(
-            &row.provider,
+            &row.provider_id,
             row.model_id.as_deref(),
             &row.tokens,
             row.reported_cost_nanodollars,
         );
         let key = RollupBucketKey {
-            date_local: row.date_local,
+            local_date: row.local_date,
             workspace_id: row.workspace_id,
-            provider: row.provider,
+            provider_id: row.provider_id,
             instance_id: row.instance_id.unwrap_or_default(),
             model_id: row.model_id.unwrap_or_default(),
         };
         let entry = buckets.entry(key).or_default();
         entry.turn_count = entry.turn_count.saturating_add(1);
         entry.tokens.add_assign(&row.tokens);
-        entry.duration_ms_sum = entry.duration_ms_sum.saturating_add(row.duration_ms);
+        entry.total_duration_ms = entry.total_duration_ms.saturating_add(row.duration_ms);
         entry.cost.add_resolved(resolved);
         ids_to_delete.push(row.turn_id);
     }
@@ -215,13 +215,13 @@ fn upsert_rollup_buckets_tx(
 ) -> Result<(), rusqlite::Error> {
     let mut upsert_stmt = tx.prepare(
         "INSERT INTO usage_daily_rollups (
-             date_local, workspace_id, provider, instance_id, model_id,
+             local_date, workspace_id, provider_id, instance_id, model_id,
              turn_count, input_tokens, output_tokens, cache_read_tokens,
              cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
-             estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
-             estimated_cost_turns, unknown_cost_turns, duration_ms_sum
+             estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turn_count,
+             estimated_cost_turn_count, unknown_cost_turn_count, total_duration_ms
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(date_local, workspace_id, provider, instance_id, model_id) DO UPDATE SET
+         ON CONFLICT(local_date, workspace_id, provider_id, instance_id, model_id) DO UPDATE SET
              turn_count = turn_count + excluded.turn_count,
              input_tokens = input_tokens + excluded.input_tokens,
              output_tokens = output_tokens + excluded.output_tokens,
@@ -231,16 +231,16 @@ fn upsert_rollup_buckets_tx(
              known_cost_nanodollars = known_cost_nanodollars + excluded.known_cost_nanodollars,
              estimated_cost_nanodollars = estimated_cost_nanodollars + excluded.estimated_cost_nanodollars,
              cache_savings_nanodollars = cache_savings_nanodollars + excluded.cache_savings_nanodollars,
-             known_cost_turns = known_cost_turns + excluded.known_cost_turns,
-             estimated_cost_turns = estimated_cost_turns + excluded.estimated_cost_turns,
-             unknown_cost_turns = unknown_cost_turns + excluded.unknown_cost_turns,
-             duration_ms_sum = duration_ms_sum + excluded.duration_ms_sum",
+             known_cost_turn_count = known_cost_turn_count + excluded.known_cost_turn_count,
+             estimated_cost_turn_count = estimated_cost_turn_count + excluded.estimated_cost_turn_count,
+             unknown_cost_turn_count = unknown_cost_turn_count + excluded.unknown_cost_turn_count,
+             total_duration_ms = total_duration_ms + excluded.total_duration_ms",
     )?;
     for (key, delta) in buckets {
         upsert_stmt.execute(params![
-            &key.date_local,
-            &key.workspace_id,
-            &key.provider,
+            &key.local_date,
+            key.workspace_id,
+            &key.provider_id,
             &key.instance_id,
             &key.model_id,
             delta.turn_count.min(i64::MAX as u64) as i64,
@@ -255,7 +255,7 @@ fn upsert_rollup_buckets_tx(
             delta.cost.known_cost_turns.min(i64::MAX as u64) as i64,
             delta.cost.estimated_cost_turns.min(i64::MAX as u64) as i64,
             delta.cost.unknown_cost_turns.min(i64::MAX as u64) as i64,
-            delta.duration_ms_sum.min(i64::MAX as u64) as i64,
+            delta.total_duration_ms.min(i64::MAX as u64) as i64,
         ])?;
     }
     Ok(())

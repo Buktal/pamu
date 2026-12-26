@@ -459,10 +459,10 @@ function buildLifecycleItemStep(
       completedAt: item.createdAt,
       durationMs: 0,
       title: "handoff",
-      preview: `${item.fromProvider} → ${item.toProvider}`,
+      preview: `${item.fromProviderId} → ${item.toProviderId}`,
       searchText: [
-        item.fromProvider,
-        item.toProvider,
+        item.fromProviderId,
+        item.toProviderId,
         item.fromInstanceId,
         item.toInstanceId,
       ]

@@ -28,6 +28,7 @@ import {
 } from "@/lib/executionRoot";
 import {
   useDraftStore,
+  useSelectionQuoteStore,
   useThreadActivityStore,
   useWorkbenchSyncStore,
 } from "@/state";
@@ -59,6 +60,7 @@ function cleanupClearedThread(threadId: string): void {
   const orphanedStagedIds = useFollowupQueueStore
     .getState()
     .clearThread(threadId);
+  useSelectionQuoteStore.getState().setQuoteEditMode(threadId, false);
   for (const stagedId of orphanedStagedIds) {
     if (!cancelledStagedIds.has(stagedId)) {
       cancelledStagedIds.add(stagedId);

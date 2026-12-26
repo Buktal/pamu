@@ -32,6 +32,7 @@ import {
   getInstanceExecutablePath,
 } from "@/lib/providerDescriptors";
 import { appQueryClient } from "@/lib/queryClient";
+import { deduplicateSkillReferences } from "@/lib/skillUtils";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   appToast,
@@ -48,6 +49,7 @@ import type { PendingCreationExecutionSettings } from "./worktreeCreationModel";
 /** Payload handed off when the initial Home turn fails after a managed worktree thread is created. */
 export interface FailedWorktreeTurnHandoffParams {
   threadId: string;
+  workspaceId?: string | null;
   submission: { turnId: string; prompt: string };
   richDraft: ComposerRichDraftPayload | null;
   hasAttachments: boolean;
@@ -171,6 +173,7 @@ async function finishCreatedThreadHandoff(params: {
         prompt: params.promptText,
         attachments,
         references,
+        skills: deduplicateSkillReferences(params.richDraft?.skills ?? []),
         permissionMode: execution.permissionMode,
         modelId: execution.modelId,
         reasoningEffort: execution.reasoningEffort,
@@ -194,6 +197,7 @@ async function finishCreatedThreadHandoff(params: {
       extractErrorMessage(error) || String(i18n.t("errors.sendTurnFailed"));
     const handoffPayload: FailedWorktreeTurnHandoffParams = {
       threadId: thread.id,
+      workspaceId: thread.workspaceId,
       submission: {
         turnId,
         prompt: params.promptText,
@@ -315,7 +319,7 @@ export function notifyWorktreeBootstrap(
               items: [
                 {
                   extensionKind: "project_hook",
-                  itemKey: setupHook.itemKey,
+                  extensionKey: setupHook.extensionKey,
                   declarationDigest: setupHook.declarationDigest,
                 },
               ],

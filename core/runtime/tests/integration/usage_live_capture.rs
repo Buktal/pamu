@@ -46,7 +46,7 @@ impl ProviderAdapter for LiveUsageStubProvider {
     > {
         Box::pin(async {
             Ok(pamu_provider_api::ForkNativeSessionResult {
-                native_session: "sess-live-forked-1".into(),
+                native_session_id: "sess-live-forked-1".into(),
                 continuation_identity: None,
                 title: None,
             })
@@ -79,7 +79,7 @@ impl ProviderAdapter for LiveUsageStubProvider {
                                 let _ = evt_tx
                                     .send(ProviderEvent::SessionBound {
                                         turn_id,
-                                        native_session: "sess-live-1".into(),
+                                        native_session_id: "sess-live-1".into(),
                                     })
                                     .await;
                             }

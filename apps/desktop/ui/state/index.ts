@@ -85,7 +85,9 @@ export {
 } from "./queries";
 export {
   createSelectionQuoteId,
+  followupEditQuoteScope,
   HOME_COMPOSER_SCOPE,
+  homeQuoteScope,
   useSelectionQuoteStore,
 } from "./selectionQuoteStore";
 export {

@@ -3,9 +3,11 @@
  * Shared across `@` workspace references, `/` slash commands, and `$` skills with
  * hidden scrollbars, top/bottom CSS fade masks, and a quiet empty-query search hint.
  */
+import type { SkillEntry } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { AlertCircle, Info, Terminal } from "lucide-react";
+import type { TFunction } from "i18next";
+import { AlertCircle, Info, Terminal, WandSparkles } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
@@ -41,7 +43,24 @@ export interface ComposerTokenPopoverProps {
   onHover?: (index: number) => void;
 }
 
-const POPOVER_ROW_HEIGHT_PX = 34;
+export const POPOVER_ROW_HEIGHT_PX = 34;
+
+// Projects one ranked skill into a row for `ComposerTokenPopover`.
+export function buildSkillPopoverItem(
+  skill: SkillEntry,
+  t: TFunction,
+  id: string = skill.id,
+): ComposerTokenPopoverItem {
+  const scopeLabel = t(`extensions.skillScopeInline.${skill.scope}`);
+  const detail = skill.description.trim();
+  return {
+    id,
+    label: skill.name,
+    secondary: detail ? `${scopeLabel} · ${detail}` : scopeLabel,
+    kind: "command",
+    icon: <WandSparkles className="size-4 shrink-0 text-muted-foreground" />,
+  };
+}
 
 // Renders the default semantic icon for a file, directory, or command popover row.
 function DefaultPopoverItemIcon({

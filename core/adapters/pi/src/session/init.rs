@@ -23,7 +23,7 @@ const CONTROL_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Snapshot of verified startup state retrieved before entering the live turn loop.
 pub(super) struct InitialSessionState {
-    pub(super) native_session: String,
+    pub(super) native_session_id: String,
     pub(super) custom_models: Vec<pamu_provider_api::CustomModelConfig>,
     pub(super) baseline_model: Option<(String, String)>,
     pub(super) baseline_thinking: Option<String>,
@@ -49,7 +49,7 @@ pub(super) async fn initialize_session(
         .ok_or_else(|| "Pi did not return a native session file".to_string())?;
     let path = context.workspace.join(file);
     let path = dunce::canonicalize(&path).unwrap_or(path);
-    let native_session = if let Some(expected) = context.native_session.as_ref() {
+    let native_session_id = if let Some(expected) = context.native_session_id.as_ref() {
         let saved = PathBuf::from(expected);
         if dunce::canonicalize(&saved).unwrap_or(saved) != path {
             return Err("Pi returned an unbound session file".into());
@@ -74,7 +74,7 @@ pub(super) async fn initialize_session(
         .unwrap_or_default();
 
     Ok(InitialSessionState {
-        native_session,
+        native_session_id,
         custom_models,
         baseline_model,
         baseline_thinking_applied: baseline_thinking.clone(),

@@ -65,18 +65,16 @@ export const createThread = bindCommand("createThread", (input) =>
   unwrapCommand(() => ipcCommands.agentCreateThread(input)),
 );
 
-export const getComposerDraft = bindCommand("getComposerDraft", (threadId) =>
-  unwrapCommand(() => ipcCommands.agentGetComposerDraft(threadId)),
+export const getThreadDraft = bindCommand("getThreadDraft", (threadId) =>
+  unwrapCommand(() => ipcCommands.agentGetThreadDraft(threadId)),
 );
 
-export const upsertComposerDraft = bindCommand("upsertComposerDraft", (input) =>
-  unwrapCommand(() => ipcCommands.agentUpsertComposerDraft(input)),
+export const upsertThreadDraft = bindCommand("upsertThreadDraft", (input) =>
+  unwrapCommand(() => ipcCommands.agentUpsertThreadDraft(input)),
 );
 
-export const deleteComposerDraft = bindCommand(
-  "deleteComposerDraft",
-  (threadId) =>
-    unwrapCommand(() => ipcCommands.agentDeleteComposerDraft(threadId)),
+export const deleteThreadDraft = bindCommand("deleteThreadDraft", (threadId) =>
+  unwrapCommand(() => ipcCommands.agentDeleteThreadDraft(threadId)),
 );
 
 export const renameThread = bindCommand("renameThread", (params) =>

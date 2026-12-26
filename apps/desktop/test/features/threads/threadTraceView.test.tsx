@@ -55,16 +55,16 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     instanceAccentColor: "blue",
     instanceDeleted: false,
     title: "Trace test chat",
-    titleLocked: false,
-    nativeSession: "ext-session-123",
+    isTitleLocked: false,
+    nativeSessionId: "ext-session-123",
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
-    importSourceProvider: null,
-    importHistoryTruncated: false,
+    importSourceProviderId: null,
+    isImportHistoryTruncated: false,
     importedAt: null,
     contextUsage: null,
-    contextUsagePending: false,
+    isContextUsagePending: false,
     permissionMode: "read_only",
     modelId: "claude-sonnet-4-6",
     reasoningEffort: "high",
@@ -169,6 +169,7 @@ function makeRichTraceSnapshot(): ThreadTraceSnapshot {
         endedAt: 13_900,
       },
     ],
+    skills: [],
   };
 
   // Turn 2 starts 10 minutes later to verify idle-gap compression in the waterfall layout.
@@ -225,6 +226,7 @@ function makeRichTraceSnapshot(): ThreadTraceSnapshot {
         completedAt: 615_800,
       },
     ],
+    skills: [],
   };
 
   return {
@@ -535,6 +537,9 @@ describe("Call Trace components SSR", () => {
     expect(html).toContain("命中 60%");
     expect(html).toContain("~$0.04");
     expect(html).toContain("仅看异常");
+    expect(html).toContain("grid-cols-[max-content_minmax(0,1fr)]");
+    expect(html).toContain("whitespace-nowrap text-xs text-subtle-foreground");
+    expect(html).toContain('data-testid="trace-inline-metrics"');
     expect(html).toContain('data-testid="trace-copy-native-session"');
     expect(html).toContain('data-testid="trace-waterfall-bar"');
     expect(html).toContain('data-testid="trace-step-tree"');
@@ -545,6 +550,7 @@ describe("Call Trace components SSR", () => {
     expect(html).toContain('data-testid="trace-report-issue"');
     expect(html).toContain("自动编辑");
     expect(html).not.toContain("auto_edit");
+    expect(html).not.toContain("→ ...");
   });
 
   test("suppresses nil error IDs, formats quote-only prompts cleanly, and caps merged turns", () => {

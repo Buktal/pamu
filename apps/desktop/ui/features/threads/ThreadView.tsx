@@ -508,6 +508,35 @@ function buildThreadMarkdownWorkspaceContext(
   };
 }
 
+// Renders the screen-reader-only live status announcement for active turn and pending interaction states.
+function ThreadLiveStatusRegion({
+  pendingKind,
+  activeTurnRunning,
+  latestTurnStatus,
+}: {
+  pendingKind: string | null;
+  activeTurnRunning: boolean;
+  latestTurnStatus: string | null;
+}) {
+  const { t } = useTranslation();
+  const key = resolveThreadLiveStatusKey({
+    pendingKind,
+    activeTurnRunning,
+    latestTurnStatus,
+  });
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      data-testid="thread-live-status"
+      className="sr-only"
+    >
+      {key ? t(key) : ""}
+    </div>
+  );
+}
+
 // Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.
 export function ThreadView(props: ThreadViewProps) {
   const { thread, workspace, writeLeaseBusy = false } = props;
@@ -604,7 +633,9 @@ export function ThreadView(props: ThreadViewProps) {
     anchorNonce: summary.anchorNonce,
     hasPendingInteraction,
     activeTurnInterruptible: actions.activity.activeTurnInterruptible,
-    onInterrupt: actions.handleInterrupt,
+    onInterrupt: async () => {
+      await actions.handleInterrupt();
+    },
   });
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
     () =>
@@ -623,6 +654,7 @@ export function ThreadView(props: ThreadViewProps) {
     turns,
     snapshotHydrated: snapshot !== null,
     activeTurnRunning: actions.activity.activeTurnRunning,
+    canInterrupt: actions.activity.canInterrupt,
     isArchived: summary.isArchived,
     exitSettling,
     hasPendingRequests: hasPendingInteraction,
@@ -630,6 +662,7 @@ export function ThreadView(props: ThreadViewProps) {
     hasUnsentDraft: session.hasUnsentDraft,
     composerEditorRef,
     onCompact: actions.handleCompact,
+    onInterrupt: actions.handleInterrupt,
     onSendDirectPrompt: actions.handleSendDirectPrompt,
   });
   const streamError =
@@ -654,27 +687,16 @@ export function ThreadView(props: ThreadViewProps) {
       providerSwitch.providerSwitcher,
     ],
   );
-  const liveStatusKey = resolveThreadLiveStatusKey({
-    pendingKind: pendingRequests[0]?.kind ?? null,
-    activeTurnRunning: actions.activity.activeTurnRunning,
-    latestTurnStatus: latestTurn?.status ?? null,
-  });
-  const liveStatusAnnouncement = liveStatusKey ? t(liveStatusKey) : "";
-
   return (
     <div
       data-thread-phase={actions.activity.phase}
       className="relative flex min-h-0 flex-1 flex-col"
     >
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        data-testid="thread-live-status"
-        className="sr-only"
-      >
-        {liveStatusAnnouncement}
-      </div>
+      <ThreadLiveStatusRegion
+        pendingKind={pendingRequests[0]?.kind ?? null}
+        activeTurnRunning={actions.activity.activeTurnRunning}
+        latestTurnStatus={latestTurn?.status ?? null}
+      />
       <ThreadStageContent
         threadId={thread.id}
         summary={summary}

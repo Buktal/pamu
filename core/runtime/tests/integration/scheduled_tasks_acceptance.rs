@@ -189,7 +189,7 @@ impl ProviderAdapter for ScheduleMockAdapter {
         let received = Arc::clone(&self.received);
         let session_counter = Arc::clone(&self.session_counter);
         let hold_turns = Arc::clone(&self.hold_turns);
-        let bound_at_connect = context.native_session;
+        let bound_at_connect = context.native_session_id;
         Box::pin(async move {
             let session_num = session_counter.fetch_add(1, Ordering::SeqCst) + 1;
             let native_id = format!("native-sched-{session_num}");
@@ -206,7 +206,7 @@ impl ProviderAdapter for ScheduleMockAdapter {
                             let _ = ev_tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: native_id.clone(),
+                                    native_session_id: native_id.clone(),
                                 })
                                 .await;
                             let _ = ev_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -542,6 +542,8 @@ async fn destination_modes_busy_skip_and_archive_auto_pause() {
                 reasoning_effort: None,
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -630,7 +632,7 @@ async fn run_history_retention_keeps_at_bound_and_prunes_over_bound() {
         ] {
             conn.execute(
                 "INSERT INTO scheduled_task_runs (
-                     id, task_id, trigger_kind, scheduled_for_ms, status, skip_reason,
+                     id, task_id, trigger_kind, scheduled_at, status, skip_reason,
                      gate_exit_code, gate_output, error_message, thread_id, turn_id,
                      started_at, completed_at
                  ) VALUES (?1, ?2, 'manual', NULL, 'skipped', 'gate_exit_non_zero',
@@ -736,7 +738,7 @@ async fn new_worktree_setup_hook_trust_and_ephemeral_reclamation() {
             worktree_path: None,
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::ProjectHook,
-                item_key: hook.item_key,
+                extension_key: hook.extension_key,
                 declaration_digest: hook.declaration_digest,
             }],
         })

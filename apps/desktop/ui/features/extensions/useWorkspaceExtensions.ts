@@ -21,6 +21,7 @@ export const EMPTY_EXTENSIONS_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   executionRoot: null,
   isManagedWorktree: false,
   providerInstanceId: null,
+  activeProvider: null,
   providerSupportsExternalMcp: true,
   rules: [],
   rulesTruncated: false,

@@ -57,6 +57,7 @@ export interface SessionStage {
   activeWorkspaceId: string | null;
   activeThreadId: string | null;
   threadStageMode: ThreadStageMode;
+  homeComposerFocusNonce: number;
   searchOpen: boolean;
   searchFocusNonce: number;
   primedSearch: PrimedThreadSearch | null;
@@ -114,6 +115,7 @@ const INITIAL_NAVIGATION_STATE = {
   activeWorkspaceId: null as string | null,
   activeThreadId: null as string | null,
   threadStageMode: "chat" as ThreadStageMode,
+  homeComposerFocusNonce: 0,
   searchOpen: false,
   searchFocusNonce: 0,
   primedSearch: null as PrimedThreadSearch | null,
@@ -399,7 +401,7 @@ function createSessionStageActions(
       }
     },
 
-    // Returns to the home composer to start a new thread and tears down any active thread projection stream.
+    // Returns to the home composer to start a new thread, focuses the input, and tears down any active projection stream.
     startNewThread: (workspaceId) => {
       const prev = get();
       const shouldDeactivate =
@@ -408,6 +410,7 @@ function createSessionStageActions(
         activeView: "home",
         activeThreadId: null,
         threadStageMode: "chat",
+        homeComposerFocusNonce: state.homeComposerFocusNonce + 1,
         activeWorkspaceId:
           workspaceId !== undefined ? workspaceId : state.activeWorkspaceId,
         searchOpen: false,

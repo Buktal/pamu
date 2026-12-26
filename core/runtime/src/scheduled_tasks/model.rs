@@ -38,6 +38,17 @@ pub enum TaskSchedule {
     },
 }
 
+impl TaskSchedule {
+    /// Returns the canonical `snake_case` discriminator tag matching `schedule_kind`.
+    pub const fn kind_str(&self) -> &'static str {
+        match self {
+            Self::Once { .. } => "once",
+            Self::Interval { .. } => "interval",
+            Self::FixedTime { .. } => "fixed_time",
+        }
+    }
+}
+
 /// Controls how each scheduled or manual run maps to a conversation thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -88,6 +99,17 @@ pub enum ScheduledTaskWorktreeConfig {
         #[serde(default)]
         branch_name: Option<String>,
     },
+}
+
+impl ScheduledTaskWorktreeConfig {
+    /// Returns the canonical `snake_case` discriminator tag matching `worktree_mode`.
+    pub const fn mode_str(&self) -> &'static str {
+        match self {
+            Self::WorkspaceRoot => "workspace_root",
+            Self::ExistingWorktree { .. } => "existing_worktree",
+            Self::NewWorktree { .. } => "new_worktree",
+        }
+    }
 }
 
 /// Persisted lifecycle state for a scheduled task definition.
@@ -247,7 +269,7 @@ pub struct ScheduledTask {
     pub next_run_at: Option<i64>,
     pub last_run_at: Option<i64>,
     pub last_run_status: Option<ScheduledTaskRunStatus>,
-    pub last_run_error: Option<String>,
+    pub last_run_error_message: Option<String>,
     pub scheduled_run_count: u64,
     pub manual_run_count: u64,
     pub created_at: i64,
@@ -261,7 +283,7 @@ pub struct ScheduledTaskRun {
     pub id: Uuid,
     pub task_id: Uuid,
     pub trigger_kind: ScheduledTaskRunTrigger,
-    pub scheduled_for_ms: Option<i64>,
+    pub scheduled_at: Option<i64>,
     pub status: ScheduledTaskRunStatus,
     pub skip_reason: Option<ScheduledTaskSkipReason>,
     pub gate_exit_code: Option<i32>,

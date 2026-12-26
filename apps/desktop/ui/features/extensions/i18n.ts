@@ -100,6 +100,7 @@ export const extensionsLocale = defineLocaleBundle({
       composerSkillNoMatches: "未找到匹配「{{token}}」的技能",
       composerSkillEmpty: "当前工作区暂无可用技能",
       composerSkillSearchHint: "输入内容以搜索技能",
+      skillIncompatibleWithAgent: "当前所选智能体不支持技能 {{token}}",
       skillScopeInline: {
         user_global: "用户",
         workspace: "工作区",
@@ -398,6 +399,8 @@ export const extensionsLocale = defineLocaleBundle({
       composerSkillNoMatches: 'No skills matching "{{token}}"',
       composerSkillEmpty: "No skills available in this workspace",
       composerSkillSearchHint: "Type to search skills",
+      skillIncompatibleWithAgent:
+        "Skill {{token}} is not available for the selected agent",
       skillScopeInline: {
         user_global: "User",
         workspace: "Workspace",

@@ -2,20 +2,18 @@
 //! Enforces dual per-page bounds (<= 200 turns and <= 2 MiB serialized JSON bytes) while always
 //! admitting at least one full turn so oversized turns never deadlock pagination.
 
-use std::collections::HashMap;
-
 use pamu_provider_api::InteractionRequest;
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{HistoryPageDirection, ThreadHistoryPage, ThreadSnapshot, Turn, TurnItem},
+    model::{HistoryPageDirection, ThreadHistoryPage, ThreadSnapshot, Turn},
     storage::Store,
-    turn::{hydrate_turn_items, project_item_for_snapshot},
+    turn::hydrate_turn_items,
 };
 
-use super::records::{TURN_COLUMNS, read_turn};
+use super::records::{TURN_COLUMNS, load_items_for_turn_ids, read_turn};
 
 /// Maximum number of turns returned in one snapshot or history page.
 pub const HISTORY_PAGE_MAX_TURNS: usize = 200;
@@ -339,7 +337,7 @@ impl Store {
         })
     }
 
-    /// Loads up to `limit` turns ordered via `idx_turns_thread_ordinal`, optionally bounded by `(ordinal, id)`.
+    /// Loads up to `limit` turns ordered via `UNIQUE (thread_id, ordinal)`, optionally bounded by `ordinal`.
     fn load_raw_turns(
         &self,
         thread_id: Uuid,
@@ -356,30 +354,23 @@ impl Store {
                 let sql = format!(
                     "SELECT ordinal, {TURN_COLUMNS}
                      FROM turns
-                     WHERE thread_id = ? AND (ordinal {cmp_op} ? OR (ordinal = ? AND id {cmp_op} ?))
-                     ORDER BY ordinal {order_sql}, id {order_sql}
-                     LIMIT ?"
+                     WHERE thread_id = ?1 AND ordinal {cmp_op} ?2
+                     ORDER BY ordinal {order_sql}
+                     LIMIT ?3"
                 );
                 let mut stmt = self.connection.prepare_cached(&sql)?;
-                stmt.query_map(
-                    params![
-                        thread_id,
-                        bound.ordinal,
-                        bound.ordinal,
-                        bound.turn_id,
-                        limit
-                    ],
-                    |row| Ok((row.get(0)?, read_turn(row)?)),
-                )?
+                stmt.query_map(params![thread_id, bound.ordinal, limit], |row| {
+                    Ok((row.get(0)?, read_turn(row)?))
+                })?
                 .collect::<Result<Vec<_>, _>>()?
             }
             None => {
                 let sql = format!(
                     "SELECT ordinal, {TURN_COLUMNS}
                      FROM turns
-                     WHERE thread_id = ?
-                     ORDER BY ordinal {order_sql}, id {order_sql}
-                     LIMIT ?"
+                     WHERE thread_id = ?1
+                     ORDER BY ordinal {order_sql}
+                     LIMIT ?2"
                 );
                 let mut stmt = self.connection.prepare_cached(&sql)?;
                 stmt.query_map(params![thread_id, limit], |row| {
@@ -404,20 +395,12 @@ impl Store {
         };
         let sql = format!(
             "SELECT 1 FROM turns
-             WHERE thread_id = ? AND (ordinal {cmp_op} ? OR (ordinal = ? AND id {cmp_op} ?))
+             WHERE thread_id = ?1 AND ordinal {cmp_op} ?2
              LIMIT 1"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
         let found: Option<i64> = stmt
-            .query_row(
-                params![
-                    thread_id,
-                    boundary.ordinal,
-                    boundary.ordinal,
-                    boundary.turn_id
-                ],
-                |row| row.get(0),
-            )
+            .query_row(params![thread_id, boundary.ordinal], |row| row.get(0))
             .optional()?;
         Ok(found.is_some())
     }
@@ -439,7 +422,7 @@ impl Store {
             .filter(|overlay| overlay.allows_overlay(db_seq))
             .map(|overlay| overlay.turn);
         let turn_ids: Vec<Uuid> = raw_turns.iter().map(|(_, turn)| turn.id).collect();
-        let mut items_by_turn = self.load_projected_items_for_turns(thread_id, &turn_ids)?;
+        let mut items_by_turn = load_items_for_turn_ids(&self.connection, &turn_ids, true)?;
         let mut checkpoints_by_turn = self.load_turn_checkpoint_summaries(thread_id, &turn_ids)?;
 
         Ok(raw_turns
@@ -462,49 +445,6 @@ impl Store {
                 (ordinal, turn)
             })
             .collect())
-    }
-
-    /// Loads and snapshot-projects `turn_items` exclusively for the requested turn identifiers.
-    fn load_projected_items_for_turns(
-        &self,
-        thread_id: Uuid,
-        turn_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, Vec<TurnItem>>, RuntimeError> {
-        let mut items_by_turn: HashMap<Uuid, Vec<TurnItem>> = HashMap::new();
-        if turn_ids.is_empty() {
-            return Ok(items_by_turn);
-        }
-
-        // Chunk `IN (...)` clauses to stay well below SQLite's parameter limit even for wide anchor windows.
-        for chunk in turn_ids.chunks(250) {
-            let placeholders = vec!["?"; chunk.len()].join(", ");
-            let sql = format!(
-                "SELECT turn_id, payload_json FROM turn_items
-                 WHERE thread_id = ? AND turn_id IN ({placeholders})
-                 ORDER BY turn_id, ordinal ASC"
-            );
-            let mut stmt = self.connection.prepare(&sql)?;
-            let mut param_refs: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
-            param_refs.push(&thread_id);
-            for turn_id in chunk {
-                param_refs.push(turn_id);
-            }
-            let rows = stmt.query_map(param_refs.as_slice(), |row| {
-                let turn_id: Uuid = row.get(0)?;
-                let payload_json: String = row.get(1)?;
-                let item: TurnItem = serde_json::from_str(&payload_json)
-                    .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
-                Ok((turn_id, item))
-            })?;
-            for row in rows {
-                let (turn_id, item) = row?;
-                items_by_turn
-                    .entry(turn_id)
-                    .or_default()
-                    .push(project_item_for_snapshot(&item, false));
-            }
-        }
-        Ok(items_by_turn)
     }
 }
 

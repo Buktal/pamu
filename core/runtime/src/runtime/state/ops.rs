@@ -322,6 +322,7 @@ impl State {
             &mut input,
             db_pending_handoff,
         );
+        input.prompt = super::prompt_quotes::project_prompt_quotes_for_provider(&input.prompt);
         let execution = ConnectionExecution {
             permission_mode: input.permission_mode,
             model_id: input.model_id.clone(),
@@ -420,5 +421,33 @@ impl State {
         for request_id in request_ids {
             self.close_request(thread_id, request_id);
         }
+    }
+}
+
+/// Spawns a cancellable delayed timer task tracked by `RuntimeInner` when available.
+pub(in crate::runtime) fn spawn_cancellable_timer(
+    weak_inner: &std::sync::Weak<super::RuntimeInner>,
+    delay: std::time::Duration,
+    on_fire: impl std::future::Future<Output = ()> + Send + 'static,
+) -> tokio::task::AbortHandle {
+    let controls = weak_inner
+        .upgrade()
+        .map(|i| (i.shutdown_token.clone(), i.task_tracker.clone()));
+    let token = controls.as_ref().map(|(t, _)| t.clone());
+    let fut = async move {
+        if let Some(tok) = token {
+            tokio::select! {
+                biased;
+                _ = tok.cancelled() => return,
+                _ = tokio::time::sleep(delay) => {}
+            }
+        } else {
+            tokio::time::sleep(delay).await;
+        }
+        on_fire.await;
+    };
+    match controls {
+        Some((_, tracker)) => tokio::spawn(tracker.track_future(fut)).abort_handle(),
+        None => tokio::spawn(fut).abort_handle(),
     }
 }

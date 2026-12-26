@@ -77,16 +77,16 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     instanceAccentColor: null,
     instanceDeleted: false,
     title: "Refactor runtime",
-    titleLocked: false,
-    nativeSession: "sess-parent-1",
+    isTitleLocked: false,
+    nativeSessionId: "sess-parent-1",
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
-    importSourceProvider: null,
-    importHistoryTruncated: false,
+    importSourceProviderId: null,
+    isImportHistoryTruncated: false,
     importedAt: null,
     contextUsage: null,
-    contextUsagePending: false,
+    isContextUsagePending: false,
     permissionMode: "ask",
     modelId: null,
     reasoningEffort: null,
@@ -127,6 +127,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     checkpoint: null,
     startedAt: 1000,
     completedAt: 2000,
+    skills: [],
     ...overrides,
   };
 }
@@ -172,7 +173,7 @@ describe("fork availability gating", () => {
 
     expect(
       evaluateSidebarThreadForkAvailability({
-        thread: makeThread({ nativeSession: null }),
+        thread: makeThread({ nativeSessionId: null }),
         workspace,
         availableInstanceIds: instances,
       }).disabledReasonKey,
@@ -409,7 +410,7 @@ describe("executeForkThread command seam", () => {
     const child = makeThread({
       id: "th-child",
       title: "Refactor runtime (分支)",
-      nativeSession: "sess-child-2",
+      nativeSessionId: "sess-child-2",
       forkedFromThreadId: parent.id,
       forkedFromTurnId: "turn-1",
       forkedFromTurnOrdinal: 1,

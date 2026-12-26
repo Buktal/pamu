@@ -213,6 +213,8 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -237,6 +239,8 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -259,6 +263,8 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -295,6 +301,8 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await

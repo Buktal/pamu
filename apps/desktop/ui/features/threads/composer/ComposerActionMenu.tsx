@@ -4,7 +4,7 @@
  * and a unified bottom shortcut legend (`@` / `/` / `$`) with full keyboard navigation.
  */
 
-import type { SkillEntry } from "@pamu/contracts";
+import type { SkillEntry, SkillReference } from "@pamu/contracts";
 import { cn } from "cn";
 import { AtSign, Paperclip, Plus, Sparkles, Terminal } from "lucide-react";
 import { type ReactNode, type RefObject, useMemo, useState } from "react";
@@ -19,7 +19,11 @@ import {
 } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { isImeComposing } from "@/lib/shortcuts";
-import { filterEnabledSkills, rankComposerSkills } from "@/lib/skillUtils";
+import {
+  filterEnabledSkills,
+  rankComposerSkills,
+  toSkillReference,
+} from "@/lib/skillUtils";
 import { useSettingsStore, useWorkspaceExtensionsQuery } from "@/state";
 
 const MAX_QUICK_SKILLS = 5;
@@ -33,7 +37,7 @@ export interface ComposerActionMenuBodyProps {
   onInsertSlash: () => void;
   onInsertSkill?: () => void;
   skills?: readonly SkillEntry[];
-  onSelectSkill?: (skillName: string) => void;
+  onSelectSkill?: (skill: SkillReference) => void;
   onClose?: () => void;
   activeIndex?: number;
   onHoverIndex?: (index: number | null) => void;
@@ -194,7 +198,9 @@ export function ComposerActionMenuBody({
                   selected={activeIndex === skillIdx}
                   onHover={() => onHoverIndex?.(skillIdx)}
                   onFocus={() => onHoverIndex?.(skillIdx)}
-                  onClick={() => runAndClose(() => onSelectSkill(skill.name))}
+                  onClick={() =>
+                    runAndClose(() => onSelectSkill(toSkillReference(skill)))
+                  }
                 />
               );
             })}
@@ -234,6 +240,8 @@ export interface ComposerActionMenuProps {
   workspaceAvailable: boolean;
   workspaceId?: string | null;
   worktreePath?: string | null;
+  providerInstanceId?: string | null;
+  activeProvider?: string | null;
   anchorRef?: RefObject<HTMLDivElement | null>;
   triggerTestId?: string;
   extraItems?: ReactNode;
@@ -241,7 +249,7 @@ export interface ComposerActionMenuProps {
   onInsertMention: () => void;
   onInsertSlash: () => void;
   onInsertSkill?: () => void;
-  onSelectSkill?: (skillName: string) => void;
+  onSelectSkill?: (skill: SkillReference) => void;
 }
 
 // Renders the composer `+` quick-action panel anchored across the full composer width.
@@ -250,6 +258,8 @@ export function ComposerActionMenu({
   workspaceAvailable,
   workspaceId = null,
   worktreePath = null,
+  providerInstanceId = null,
+  activeProvider = null,
   anchorRef,
   triggerTestId = "composer-plus-menu-trigger",
   extraItems,
@@ -268,16 +278,23 @@ export function ComposerActionMenu({
   const { query: skillsQuery } = useWorkspaceExtensionsQuery({
     workspaceId,
     worktreePath,
+    providerInstanceId,
     enabled: open && Boolean(onSelectSkill),
   });
   const topSkills = useMemo(() => {
     if (!onSelectSkill) return EMPTY_SKILLS;
     const raw = skillsQuery.data?.skills ?? EMPTY_SKILLS;
     return rankComposerSkills(
-      filterEnabledSkills(raw, disabledUserSkills),
+      filterEnabledSkills(raw, disabledUserSkills, { activeProvider }),
       "",
+      activeProvider,
     ).slice(0, MAX_QUICK_SKILLS);
-  }, [disabledUserSkills, onSelectSkill, skillsQuery.data?.skills]);
+  }, [
+    activeProvider,
+    disabledUserSkills,
+    onSelectSkill,
+    skillsQuery.data?.skills,
+  ]);
 
   const handlePanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(event.nativeEvent)) return;

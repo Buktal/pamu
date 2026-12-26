@@ -47,6 +47,7 @@ pub struct RuntimeBuilder {
     options: RuntimeServicesOptions,
     instance_resolver: Option<Arc<dyn ProviderInstanceResolver>>,
     external_mcp_resolver: Option<Arc<dyn ExternalMcpResolver>>,
+    disabled_user_skills_provider: Option<Arc<dyn crate::extensions::DisabledUserSkillsProvider>>,
     worktree_roots_provider: Option<Arc<dyn ManagedWorktreeRootsProvider>>,
     pull_request_provider: Option<Arc<dyn PullRequestProvider>>,
     pricing_resolver: Option<Arc<dyn PricingResolver>>,
@@ -67,6 +68,7 @@ impl RuntimeBuilder {
             options: RuntimeServicesOptions::default(),
             instance_resolver: None,
             external_mcp_resolver: None,
+            disabled_user_skills_provider: None,
             worktree_roots_provider: None,
             pull_request_provider: None,
             pricing_resolver: None,
@@ -97,6 +99,15 @@ impl RuntimeBuilder {
     /// Injects a custom host `ExternalMcpResolver` supplying user external MCP configs and secrets.
     pub fn external_mcp_resolver(mut self, resolver: Arc<dyn ExternalMcpResolver>) -> Self {
         self.external_mcp_resolver = Some(resolver);
+        self
+    }
+
+    /// Injects a custom `DisabledUserSkillsProvider` enforcing host `disabledUserSkills` on turn dispatch.
+    pub fn disabled_user_skills_provider(
+        mut self,
+        provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider>,
+    ) -> Self {
+        self.disabled_user_skills_provider = Some(provider);
         self
     }
 
@@ -190,6 +201,9 @@ impl RuntimeBuilder {
             .external_mcp_resolver
             .unwrap_or_else(|| Arc::new(DefaultExternalMcpResolver));
         let extensions = ExtensionsCoordinator::new(store.clone(), mcp_resolver);
+        let disabled_user_skills_provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider> =
+            self.disabled_user_skills_provider
+                .unwrap_or_else(|| Arc::new(crate::extensions::NoopDisabledUserSkillsProvider));
         let worktree_roots: Arc<dyn ManagedWorktreeRootsProvider> =
             self.worktree_roots_provider.unwrap_or_else(|| {
                 Arc::new(StaticManagedWorktreeRoots::new(
@@ -210,6 +224,7 @@ impl RuntimeBuilder {
             tokio_handle,
             providers,
             instance_resolver: runtime_resolver,
+            disabled_user_skills_provider,
             worktree_roots_provider: worktree_roots,
             worktree_removal_gate: Arc::new(WorktreeRemovalGate::default()),
             sibling_bindings: OnceLock::new(),

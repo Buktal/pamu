@@ -37,7 +37,7 @@ pub(crate) async fn run(
         Ok(init_state) => {
             let mut session = Session {
                 channel,
-                native_session: init_state.native_session,
+                native_session_id: init_state.native_session_id,
                 custom_models: init_state.custom_models,
                 reported_models: Vec::new(),
                 baseline_model: init_state.baseline_model,
@@ -95,7 +95,7 @@ impl Session {
         }
         self.emit(ProviderEvent::SessionBound {
             turn_id,
-            native_session: self.native_session.clone(),
+            native_session_id: self.native_session_id.clone(),
         })
         .await?;
 
@@ -115,7 +115,13 @@ impl Session {
         }
 
         let prompt_id = Uuid::new_v4().to_string();
+        let has_handoff = input
+            .handoff_context
+            .as_deref()
+            .is_some_and(|text| !text.trim().is_empty());
         if input.attachments.is_empty()
+            && input.skills.is_empty()
+            && !has_handoff
             && let Some(custom_instructions) = parse_compact_command(&input.prompt)
         {
             let mut payload = json!({ "type": "compact", "id": prompt_id });
@@ -161,7 +167,7 @@ impl Session {
         }
         self.emit(ProviderEvent::SessionBound {
             turn_id,
-            native_session: self.native_session.clone(),
+            native_session_id: self.native_session_id.clone(),
         })
         .await?;
         let prompt_id = Uuid::new_v4().to_string();

@@ -82,7 +82,7 @@ describe("Claude bridge native session fork", () => {
 
     const result = await runClaudeForkSession(
       {
-        sourceNativeSession: "11111111-1111-4111-8111-111111111111",
+        sourceNativeSessionId: "11111111-1111-4111-8111-111111111111",
         workspace: "/repo",
         title: "Branch A",
       },
@@ -106,7 +106,7 @@ describe("Claude bridge native session fork", () => {
       },
     ]);
     expect(result).toEqual({
-      nativeSession: "22222222-2222-4222-8222-222222222222",
+      nativeSessionId: "22222222-2222-4222-8222-222222222222",
       title: "Branch A",
     });
   });
@@ -116,7 +116,7 @@ describe("Claude bridge native session fork", () => {
 
     const result = await runClaudeForkSession(
       {
-        sourceNativeSession: "11111111-1111-4111-8111-111111111111",
+        sourceNativeSessionId: "11111111-1111-4111-8111-111111111111",
         workspace: "/repo",
         upToTurnOrdinal: 2,
       },
@@ -143,14 +143,14 @@ describe("Claude bridge native session fork", () => {
         options: { dir: "/repo", upToMessageId: "a2-final" },
       },
     ]);
-    expect(result.nativeSession).toBe("33333333-3333-4333-8333-333333333333");
+    expect(result.nativeSessionId).toBe("33333333-3333-4333-8333-333333333333");
   });
 
   test("classifies missing source session and out-of-range turn as not_found", async () => {
     await expect(
       runClaudeForkSession(
         {
-          sourceNativeSession: "11111111-1111-4111-8111-111111111111",
+          sourceNativeSessionId: "11111111-1111-4111-8111-111111111111",
           workspace: "/repo",
         },
         {
@@ -167,7 +167,7 @@ describe("Claude bridge native session fork", () => {
     await expect(
       runClaudeForkSession(
         {
-          sourceNativeSession: "11111111-1111-4111-8111-111111111111",
+          sourceNativeSessionId: "11111111-1111-4111-8111-111111111111",
           workspace: "/repo",
           upToTurnOrdinal: 5,
         },

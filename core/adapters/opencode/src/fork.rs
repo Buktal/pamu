@@ -53,7 +53,7 @@ pub(crate) async fn run_fork_native_session(
     request: ForkNativeSessionRequest,
     launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
-    let source_id = request.source_native_session.trim().to_string();
+    let source_id = request.source_native_session_id.trim().to_string();
     if source_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Source thread is missing a valid OpenCode native session ID".into(),
@@ -143,7 +143,7 @@ pub(crate) async fn run_fork_native_session(
         .or_else(|| request.title.clone());
 
     Ok(ForkNativeSessionResult {
-        native_session: fork_id,
+        native_session_id: fork_id,
         continuation_identity: Some(continuation_identity(&launch)),
         title,
     })

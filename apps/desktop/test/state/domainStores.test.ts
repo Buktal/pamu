@@ -222,53 +222,43 @@ describe("draftStore bounded in-memory drafts (64 LRU / 256 KiB)", () => {
     );
   });
 
-  test("validates hydrated composer draft referencesJson via Zod and ignores schema-invalid payloads", async () => {
+  test("hydrates typed thread draft references and richPromptJson from getThreadDraft", async () => {
     const fakeBridge = installFakeTauriBridge();
-    const responses = new Map<string, string | null>([
-      [
-        "t-invalid-shape",
-        JSON.stringify([{ relativePath: 123, kind: "bogus" }]),
-      ],
-      ["t-malformed", "{bad-json"],
-      [
-        "t-valid",
-        JSON.stringify([
-          { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
-        ]),
-      ],
-    ]);
     installTestTransports({
       agent: {
-        getComposerDraft: async (threadId) => ({
+        getThreadDraft: async (threadId) => ({
           threadId,
-          text: `body-${threadId}`,
-          richDocJson: '{"root":{}}',
-          referencesJson: responses.get(threadId) ?? null,
-          truncated: false,
+          prompt: `body-${threadId}`,
+          richPromptJson: '{"root":{}}',
+          references:
+            threadId === "t-valid"
+              ? [
+                  {
+                    relativePath: "src/main.rs",
+                    label: "main.rs",
+                    kind: "file",
+                  },
+                ]
+              : [],
+          isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
-        upsertComposerDraft: async (input) => ({
+        upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
-          text: input.text,
-          richDocJson: input.richDocJson ?? null,
-          referencesJson: input.referencesJson ?? null,
-          truncated: false,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
     try {
       useDraftStore.getState().reset();
-      await useDraftStore.getState().hydrateThreadDraft("t-invalid-shape");
+      await useDraftStore.getState().hydrateThreadDraft("t-empty-refs");
       expect(
-        useDraftStore.getState().threadRichDrafts["t-invalid-shape"]
-          ?.references,
-      ).toEqual([]);
-
-      await useDraftStore.getState().hydrateThreadDraft("t-malformed");
-      expect(
-        useDraftStore.getState().threadRichDrafts["t-malformed"]?.references,
+        useDraftStore.getState().threadRichDrafts["t-empty-refs"]?.references,
       ).toEqual([]);
 
       await useDraftStore.getState().hydrateThreadDraft("t-valid");
@@ -277,6 +267,9 @@ describe("draftStore bounded in-memory drafts (64 LRU / 256 KiB)", () => {
       ).toEqual([
         { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
       ]);
+      expect(
+        useDraftStore.getState().threadRichDrafts["t-valid"]?.editorStateJson,
+      ).toBe('{"root":{}}');
     } finally {
       useDraftStore.getState().reset();
       fakeBridge.restore();
@@ -549,19 +542,19 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
         },
       },
       agent: {
-        upsertComposerDraft: async (input) => {
+        upsertThreadDraft: async (input) => {
           await new Promise((resolve) => setTimeout(resolve, 10));
-          events.push(`upsert:${input.threadId}:${input.text}`);
+          events.push(`upsert:${input.threadId}:${input.prompt}`);
           return {
             threadId: input.threadId,
-            text: input.text,
-            richDocJson: input.richDocJson ?? null,
-            referencesJson: input.referencesJson ?? null,
-            truncated: false,
+            prompt: input.prompt,
+            richPromptJson: input.richPromptJson ?? null,
+            references: input.references ?? [],
+            isTruncated: false,
             updatedAt: Date.now(),
           };
         },
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
 
@@ -598,30 +591,30 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
 
     installTestTransports({
       agent: {
-        getComposerDraft: async (threadId) => {
+        getThreadDraft: async (threadId) => {
           if (failGet)
             throw createCommandFailure("database_error", "read locked");
           return {
             threadId,
-            text: "recovered",
-            richDocJson: null,
-            referencesJson: null,
-            truncated: false,
+            prompt: "recovered",
+            richPromptJson: null,
+            references: [],
+            isTruncated: false,
             updatedAt: 100,
           };
         },
-        upsertComposerDraft: async (input) => {
+        upsertThreadDraft: async (input) => {
           if (failUpsert) throw new Error("");
           return {
             threadId: input.threadId,
-            text: input.text,
-            richDocJson: input.richDocJson ?? null,
-            referencesJson: input.referencesJson ?? null,
-            truncated: false,
+            prompt: input.prompt,
+            richPromptJson: input.richPromptJson ?? null,
+            references: input.references ?? [],
+            isTruncated: false,
             updatedAt: 200,
           };
         },
-        deleteComposerDraft: async () => {
+        deleteThreadDraft: async () => {
           if (deleteError) throw deleteError;
           return true;
         },
@@ -690,19 +683,19 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     const order: string[] = [];
     installTestTransports({
       agent: {
-        deleteComposerDraft: async (threadId) => {
+        deleteThreadDraft: async (threadId) => {
           await new Promise((resolve) => setTimeout(resolve, 25));
           order.push(`delete:${threadId}`);
           return true;
         },
-        upsertComposerDraft: async (input) => {
-          order.push(`upsert:${input.threadId}:${input.text}`);
+        upsertThreadDraft: async (input) => {
+          order.push(`upsert:${input.threadId}:${input.prompt}`);
           return {
             threadId: input.threadId,
-            text: input.text,
-            richDocJson: input.richDocJson ?? null,
-            referencesJson: input.referencesJson ?? null,
-            truncated: false,
+            prompt: input.prompt,
+            richPromptJson: input.richPromptJson ?? null,
+            references: input.references ?? [],
+            isTruncated: false,
             updatedAt: Date.now(),
           };
         },
@@ -726,31 +719,31 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     let releaseFirstHydration = () => {};
     installTestTransports({
       agent: {
-        getComposerDraft: async (threadId) => {
+        getThreadDraft: async (threadId) => {
           if (threadId === "t-epoch-0") {
             await new Promise<void>((resolve) => {
               releaseFirstHydration = resolve;
             });
             return {
               threadId,
-              text: "stale from sqlite",
-              richDocJson: null,
-              referencesJson: null,
-              truncated: false,
+              prompt: "stale from sqlite",
+              richPromptJson: null,
+              references: [],
+              isTruncated: false,
               updatedAt: 1,
             };
           }
           return null;
         },
-        upsertComposerDraft: async (input) => ({
+        upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
-          text: input.text,
-          richDocJson: input.richDocJson ?? null,
-          referencesJson: input.referencesJson ?? null,
-          truncated: false,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
           updatedAt: Date.now(),
         }),
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
 
@@ -833,22 +826,22 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     }
   });
 
-  test("preserves persisted draft references when richDocJson is null during hydrateThreadDraft", async () => {
+  test("preserves persisted draft references when richPromptJson is null during hydrateThreadDraft", async () => {
     const fakeBridge = installFakeTauriBridge();
     installTestTransports({
       agent: {
-        getComposerDraft: async (threadId) => ({
+        getThreadDraft: async (threadId) => ({
           threadId,
-          text: "Inspect @app.ts",
-          richDocJson: null,
-          referencesJson: JSON.stringify([
+          prompt: "Inspect @app.ts",
+          richPromptJson: null,
+          references: [
             {
               relativePath: "src/app.ts",
               label: "app.ts",
               kind: "file",
             },
-          ]),
-          truncated: false,
+          ],
+          isTruncated: false,
           updatedAt: 500,
         }),
       },

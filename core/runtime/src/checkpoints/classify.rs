@@ -483,7 +483,7 @@ pub(super) fn load_complete_checkpoint_files(
     repo_root: &Path,
     cp: &StoredTurnCheckpoint,
 ) -> Result<Vec<CheckpointFileSummary>, RuntimeError> {
-    if (cp.total_files as usize) <= cp.files.len() {
+    if (cp.file_count as usize) <= cp.files.len() {
         return Ok(cp.files.clone());
     }
     let (Some(before_commit), Some(after_commit)) =

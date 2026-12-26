@@ -758,4 +758,17 @@ mod catalog_cache {
             Some("1.2.3")
         );
     }
+
+    /// Verifies Antigravity wire-exit escaping neutralizes standalone `/command` triggers in
+    /// handoff context while keeping filesystem paths, ratios, and closing XML tags intact.
+    #[test]
+    fn escapes_handoff_slash_triggers_without_breaking_paths_or_closing_tags() {
+        let flavor = AntigravityFlavor;
+        let input = "<earlier_conversation>\nUser: run /review and /deploy-prod now\nCheck /usr/local/bin/foo.rs and a/b.\n</earlier_conversation>";
+        let escaped = flavor.escape_handoff_context(input);
+        assert_eq!(
+            escaped.as_ref(),
+            "<earlier_conversation>\nUser: run /\u{2060}review and /\u{2060}deploy-prod now\nCheck /usr/local/bin/foo.rs and a/b.\n</earlier_conversation>"
+        );
+    }
 }

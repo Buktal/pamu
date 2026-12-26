@@ -418,7 +418,7 @@ pub fn paginate_summaries(
         right
             .updated_at
             .cmp(&left.updated_at)
-            .then_with(|| left.native_session.cmp(&right.native_session))
+            .then_with(|| left.native_session_id.cmp(&right.native_session_id))
     });
 
     let truncated = summaries.len() > max_total;

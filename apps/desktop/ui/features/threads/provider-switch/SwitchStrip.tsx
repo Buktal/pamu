@@ -35,6 +35,19 @@ export function SwitchStrip({
     strategyHint = t("providerSwitch.stripSameIdentityHint");
   } else if (!draft.carryContext || preview?.strategy === "fresh_start") {
     strategyHint = t("providerSwitch.stripFreshStartHint");
+  } else if (preview?.strategy === "delta_resume") {
+    if (preview.estimatedOmittedTurns > 0) {
+      strategyHint = t("providerSwitch.stripDeltaResumeOmittedHint", {
+        count: preview.estimatedCarriedTurns,
+        omitted: preview.estimatedOmittedTurns,
+      });
+    } else if (preview.estimatedCarriedTurns === 0) {
+      strategyHint = t("providerSwitch.stripDeltaResumeDirectHint");
+    } else {
+      strategyHint = t("providerSwitch.stripDeltaResumeHint", {
+        count: preview.estimatedCarriedTurns,
+      });
+    }
   } else if (preview && preview.estimatedOmittedTurns > 0) {
     strategyHint = t("providerSwitch.stripFullSummaryOmittedHint", {
       count: preview.estimatedCarriedTurns,

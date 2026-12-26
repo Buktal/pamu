@@ -80,6 +80,11 @@ impl AcpFlavor for AntigravityFlavor {
         ANTIGRAVITY_NATIVE_CONFIG_NOTICE_RULES
     }
 
+    /// Neutralizes standalone `/command` tokens in handoff context while keeping paths and closing tags intact.
+    fn escape_handoff_context<'a>(&self, handoff: &'a str) -> std::borrow::Cow<'a, str> {
+        std::borrow::Cow::Owned(escape_antigravity_slash_triggers(handoff))
+    }
+
     /// Resolves the `agy` executable, isolated profile, temp guard, and scrubbed environment.
     fn resolve_command(
         &self,
@@ -268,6 +273,53 @@ impl AcpFlavor for AntigravityFlavor {
     ) -> Option<ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>>> {
         Some(Box::pin(async move { probe_usage_windows(&launch).await }))
     }
+}
+
+/// Inserts U+2060 after `/` for standalone `/command` tokens while preserving paths and closing tags.
+fn escape_antigravity_slash_triggers(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'/' && is_slash_trigger_boundary(text, idx) {
+            let start = idx + 1;
+            if let Some(&first) = bytes.get(start)
+                && first.is_ascii_alphabetic()
+            {
+                let mut end = start + 1;
+                while let Some(&b) = bytes.get(end) {
+                    if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
+                        end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let next = bytes.get(end).copied();
+                if !matches!(next, Some(b'/' | b'.')) {
+                    out.push_str(&text[last..=idx]);
+                    out.push('\u{2060}');
+                    last = start;
+                }
+                idx = end;
+                continue;
+            }
+        }
+        idx += 1;
+    }
+    if last == 0 {
+        return text.to_string();
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// Checks whether the character immediately before `slash_idx` permits a standalone `/command` trigger.
+fn is_slash_trigger_boundary(text: &str, slash_idx: usize) -> bool {
+    let Some(prev) = text[..slash_idx].chars().next_back() else {
+        return true;
+    };
+    prev.is_whitespace() || matches!(prev, '(' | '[' | '{' | '"' | '\'')
 }
 
 /// Bounded timeout for on-demand `agy usage --json` manual quota refresh.

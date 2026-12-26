@@ -46,7 +46,7 @@ async fn open_and_bootstrap(
         .connect(SessionContext {
             workspace: workspace.to_path_buf(),
             launch: settings,
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -64,6 +64,8 @@ async fn open_and_bootstrap(
                 prompt: "hello".into(),
                 attachments: Vec::new(),
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::Ask,
                 model_id: None,
                 reasoning_effort: None,

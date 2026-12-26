@@ -15,7 +15,10 @@ import "@/i18n";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import { SelectionActionFloatingBar } from "@/components/selection-bar";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
+import {
+  formatSelectionQuoteChipPreview,
+  SelectionQuotesStrip,
+} from "@/features/threads/selection-quotes";
 import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { WorkspaceSidePaneView } from "@/features/workspace/pane/WorkspaceSidePane";
 import {
@@ -328,5 +331,66 @@ describe("selection bar, quote strips, user bubble, and side pane view", () => {
     );
     expect(paneHtml).toContain('data-testid="mock-side-chat-body"');
     expect(paneHtml).toContain("Explain parser");
+  });
+
+  test("formats anonymous web-element quotes cleanly without verbose selector chains and replaces quotes losslessly", () => {
+    expect(
+      formatSelectionQuoteChipPreview({
+        sourceKind: "web",
+        text: "svg#scene > g#bike > g:nth-of-type(4) > path",
+        webElement: {
+          pageUrl: "http://127.0.0.1:61662/pelican.html",
+          pageTitle: "Pelican",
+          selector: "svg#scene > g#bike > g:nth-of-type(4) > path",
+          tagName: "path",
+          classes: [],
+          outerHtmlPreview: "<path d='M0 0' />",
+          rect: { x: 0, y: 0, width: 10, height: 10 },
+          computedStyle: {
+            color: "rgb(0,0,0)",
+            backgroundColor: "",
+            fontSize: "14px",
+            fontFamily: "sans-serif",
+          },
+        },
+      }),
+    ).toBe("<path> #bike");
+
+    const store = useSelectionQuoteStore.getState();
+    store.replaceQuotes("t-edit-resend", [
+      { text: "Restored quote", sourceKind: "assistant" },
+    ]);
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope["t-edit-resend"],
+    ).toHaveLength(1);
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope["t-edit-resend"]?.[0]
+        ?.text,
+    ).toBe("Restored quote");
+    store.replaceQuotes("t-edit-resend", []);
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope["t-edit-resend"],
+    ).toBeUndefined();
+  });
+
+  test("renders borderless pill quote chips and valid popover-foreground on floating selection bar", () => {
+    const stripHtml = renderToStaticMarkup(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(SelectionQuotesStrip, {
+          quotes: [
+            {
+              id: "q-pill-1",
+              text: "Snippet text",
+              sourceKind: "assistant",
+            },
+          ],
+          onRemove: () => {},
+        }),
+      ),
+    );
+    expect(stripHtml).toContain("rounded-full bg-surface");
+    expect(stripHtml).not.toContain("border-border-subtle");
   });
 });

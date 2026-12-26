@@ -80,8 +80,8 @@ impl ProviderAdapter for SessionOpsTestAdapter {
         context: SessionContext,
     ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let session_num = self.next_session_seq.fetch_add(1, Ordering::SeqCst);
-        let native_session = context
-            .native_session
+        let native_session_id = context
+            .native_session_id
             .unwrap_or_else(|| format!("native-sess-{session_num}"));
         Box::pin(async move {
             let (commands, mut rx) = mpsc::channel(16);
@@ -93,7 +93,7 @@ impl ProviderAdapter for SessionOpsTestAdapter {
                             let _ = tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: native_session.clone(),
+                                    native_session_id: native_session_id.clone(),
                                 })
                                 .await;
                             let _ = tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -185,7 +185,7 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
         })
     );
     assert_eq!(
-        snapshot.thread.native_session.as_deref(),
+        snapshot.thread.native_session_id.as_deref(),
         Some("native-sess-1")
     );
     assert_eq!(snapshot.turns.len(), 1);

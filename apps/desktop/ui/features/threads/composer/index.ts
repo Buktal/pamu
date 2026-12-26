@@ -5,7 +5,7 @@
  */
 export {
   type ComposerAttachmentItem,
-  HOME_ATTACHMENT_SCOPE,
+  homeAttachmentScope,
   TurnAttachmentsList,
   toTurnAttachmentMetas,
   useComposerAttachmentStore,

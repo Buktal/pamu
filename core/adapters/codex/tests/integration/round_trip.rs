@@ -436,6 +436,8 @@ async fn codex_delivers_data_url_images_and_degrades_non_images_to_paths() {
                 prompt: "/inspect-attachments analyze".into(),
                 attachments: vec![to_meta(&staged_img), to_meta(&staged_pdf)],
                 references: Vec::new(),
+                skills: Vec::new(),
+                handoff_context: None,
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
@@ -488,7 +490,7 @@ async fn codex_compact_maps_context_compaction_and_filters_zero_token_noise() {
     let mut session = adapter
         .connect(SessionContext {
             workspace: folder.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
@@ -582,7 +584,7 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
     let mut session = adapter
         .connect(SessionContext {
             workspace: folder.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
@@ -609,6 +611,8 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
                 reasoning_effort: None,
                 attachments: vec![],
                 references: vec![],
+                skills: vec![],
+                handoff_context: None,
             },
         })
         .await
@@ -646,6 +650,8 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
                 reasoning_effort: None,
                 attachments: vec![],
                 references: vec![],
+                skills: vec![],
+                handoff_context: None,
             },
         })
         .await
@@ -817,7 +823,7 @@ async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets(
                 ..ProviderLaunchSpec::default()
             }),
             workspace: workspace.path().to_path_buf(),
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
             reasoning_effort: None,

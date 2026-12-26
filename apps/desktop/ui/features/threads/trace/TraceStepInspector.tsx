@@ -41,20 +41,33 @@ function SpecCell({
   label,
   value,
   subValue,
+  nowrap = true,
 }: {
   label: string;
   value: string;
   subValue?: string | null;
+  nowrap?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-subtle-foreground">{label}</dt>
+      <dt className="whitespace-nowrap text-xs text-subtle-foreground">
+        {label}
+      </dt>
       <dd className="m-0 flex min-w-0 flex-col gap-0.5">
-        <span className="truncate font-mono text-sm tabular-nums text-foreground">
+        <span
+          title={value}
+          className={cn(
+            "font-mono text-sm tabular-nums text-foreground",
+            nowrap ? "whitespace-nowrap" : "break-all",
+          )}
+        >
           {value}
         </span>
         {subValue && (
-          <span className="truncate font-mono text-xs tabular-nums text-subtle-foreground">
+          <span
+            title={subValue}
+            className="whitespace-nowrap font-mono text-xs tabular-nums text-subtle-foreground"
+          >
             {subValue}
           </span>
         )}
@@ -90,7 +103,7 @@ export function TraceStepInspector({
   const windowLabel =
     step.completedAt !== null
       ? `${formatTraceClockTime(step.startedAt)} → ${formatTraceClockTime(step.completedAt)}`
-      : `${formatTraceClockTime(step.startedAt)} → ...`;
+      : `${formatTraceClockTime(step.startedAt)} → ${t("trace.metricDurationLive")}`;
   const sharePercent =
     totalActiveMs > 0
       ? Math.min(100, Math.round((step.durationMs / totalActiveMs) * 1000) / 10)
@@ -108,7 +121,7 @@ export function TraceStepInspector({
       data-testid="trace-step-inspector"
       className="min-h-0 overflow-y-auto overscroll-y-contain bg-background px-6 py-5 animate-in fade-in duration-150 motion-reduce:animate-none"
     >
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-surface">
             <TraceStepIcon step={step} />
@@ -166,7 +179,7 @@ export function TraceStepInspector({
         </Button>
       </div>
 
-      <dl className="m-0 mt-4 grid grid-cols-2 gap-x-5 gap-y-3 rounded-xl bg-surface px-4 py-3 lg:grid-cols-4">
+      <dl className="m-0 mt-4 flex flex-wrap items-start gap-x-7 gap-y-3 rounded-xl bg-surface px-4 py-3">
         <SpecCell label={t("trace.metaWindow")} value={windowLabel} />
         <SpecCell
           label={t("trace.metaDuration")}
@@ -187,7 +200,11 @@ export function TraceStepInspector({
           subValue={modelLabel}
         />
         {callId ? (
-          <SpecCell label={t("trace.metaCallId")} value={callId} />
+          <SpecCell
+            label={t("trace.metaCallId")}
+            value={callId}
+            nowrap={false}
+          />
         ) : step.usage ? (
           <SpecCell
             label={t("trace.metaTokens")}

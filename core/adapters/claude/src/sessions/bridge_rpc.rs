@@ -67,8 +67,8 @@ pub(super) async fn query_bridge_list_sessions(
 
     let mut results = Vec::with_capacity(rows.len());
     for row in rows {
-        let Some(native_session) = row
-            .get("nativeSession")
+        let Some(native_session_id) = row
+            .get("nativeSessionId")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -76,7 +76,7 @@ pub(super) async fn query_bridge_list_sessions(
             continue;
         };
         results.push(NativeSessionSummary {
-            native_session: native_session.to_string(),
+            native_session_id: native_session_id.to_string(),
             title: row.get("title").and_then(Value::as_str).map(str::to_string),
             preview: row
                 .get("preview")
@@ -105,13 +105,13 @@ pub(super) async fn query_bridge_list_sessions(
 /// Invokes the bundled Claude SDK bridge `--read-session-history` subcommand.
 pub(super) async fn query_bridge_read_history(
     bridge: &Path,
-    native_session: &str,
+    native_session_id: &str,
     workspace: Option<&Path>,
     launch: &ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let command = build_bridge_command(bridge, "--read-session-history", workspace, launch).await?;
     let payload = json!({
-        "nativeSession": native_session,
+        "nativeSessionId": native_session_id,
         "dir": workspace.map(|p| p.to_string_lossy().into_owned()),
     });
     let parsed = run_bridge_json_command(command, &payload, &launch.runtime.secret_values).await?;
@@ -127,7 +127,7 @@ pub(super) async fn query_bridge_read_history(
         .unwrap_or_default();
 
     Ok(NativeSessionHistory {
-        native_session: native_session.to_string(),
+        native_session_id: native_session_id.to_string(),
         title: history
             .get("title")
             .and_then(Value::as_str)

@@ -39,7 +39,7 @@ pub(crate) async fn run_fork_native_session(
         return Err(NativeSessionOpError::Unsupported);
     }
 
-    let source_id = request.source_native_session.trim().to_string();
+    let source_id = request.source_native_session_id.trim().to_string();
     if source_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Source thread is missing a valid ACP native session ID".into(),
@@ -97,7 +97,7 @@ pub(crate) async fn run_fork_native_session(
                         )))
                     } else {
                         Ok(Ok(ForkNativeSessionResult {
-                            native_session: new_id,
+                            native_session_id: new_id,
                             continuation_identity: None,
                             title: request.title.clone(),
                         }))

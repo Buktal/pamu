@@ -81,7 +81,7 @@ async fn acp_lists_sessions_and_replays_history_when_capabilities_are_advertised
         .await
         .unwrap();
     assert_eq!(page.sessions.len(), 1);
-    assert_eq!(page.sessions[0].native_session, "acp-native-1");
+    assert_eq!(page.sessions[0].native_session_id, "acp-native-1");
     assert_eq!(
         page.sessions[0].title.as_deref(),
         Some("ACP Architecture Review")

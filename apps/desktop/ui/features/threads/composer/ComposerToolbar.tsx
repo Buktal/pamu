@@ -9,6 +9,7 @@ import type {
   PermissionMode,
   ProviderCapabilities,
   ProviderLaunchSpec,
+  SkillReference,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import type { ReactNode, RefObject } from "react";
@@ -49,7 +50,7 @@ export interface ComposerToolbarProps {
   onInsertMention: () => void;
   onInsertSlash: () => void;
   onInsertSkill?: () => void;
-  onSelectSkill?: (skillName: string) => void;
+  onSelectSkill?: (skill: SkillReference) => void;
   onPermissionModeChange: (nextMode: PermissionMode) => void;
   onExecutionSettingsChange: (next: {
     modelId: string | null;
@@ -134,6 +135,8 @@ export function ComposerToolbar({
             workspaceAvailable={workspaceAvailable}
             workspaceId={workspaceId}
             worktreePath={worktreePath}
+            providerInstanceId={providerSettings.instanceId ?? null}
+            activeProvider={providerSettings.provider}
             anchorRef={plusAnchorRef}
             triggerTestId={plusTriggerTestId}
             extraItems={plusExtraItems}

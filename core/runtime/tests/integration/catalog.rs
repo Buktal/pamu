@@ -120,7 +120,7 @@ impl ProviderAdapter for CatalogTestAdapter {
         context: SessionContext,
     ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         self.connect_log.lock().unwrap().push((
-            context.native_session.clone(),
+            context.native_session_id.clone(),
             context.model_id.clone(),
             context.reasoning_effort.clone(),
         ));
@@ -128,7 +128,7 @@ impl ProviderAdapter for CatalogTestAdapter {
         let (tx, events) = mpsc::channel(64);
         let turn_log = self.turn_log.lock().unwrap().clone();
         let _ = turn_log;
-        let is_initial = context.native_session.is_none();
+        let is_initial = context.native_session_id.is_none();
         let hold = if is_initial {
             self.hold_first_turn.clone()
         } else {
@@ -141,7 +141,7 @@ impl ProviderAdapter for CatalogTestAdapter {
         };
         let push_payload = self.push_on_connect.lock().unwrap().take();
         let native_id = context
-            .native_session
+            .native_session_id
             .unwrap_or_else(|| "native-session-1".to_string());
         // Capture pointer to log vector via Arc-free helper by cloning Arc in a separate path;
         // instead emit model/effort in TextDelta so test observes exact applied TurnInput over the seam!
@@ -161,7 +161,7 @@ impl ProviderAdapter for CatalogTestAdapter {
                         let _ = tx
                             .send(ProviderEvent::SessionBound {
                                 turn_id,
-                                native_session: native_id.clone(),
+                                native_session_id: native_id.clone(),
                             })
                             .await;
                         let _ = tx.send(ProviderEvent::TurnStarted { turn_id }).await;

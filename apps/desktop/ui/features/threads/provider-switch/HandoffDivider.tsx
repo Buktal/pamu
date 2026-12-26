@@ -27,6 +27,8 @@ function strategyLabelKey(strategy: ContextHandoffStrategy) {
   switch (strategy) {
     case "same_identity_resume":
       return "providerSwitch.dividerStrategySameIdentity" as const;
+    case "delta_resume":
+      return "providerSwitch.dividerStrategyDeltaResume" as const;
     case "fresh_start":
       return "providerSwitch.dividerStrategyFresh" as const;
     default:

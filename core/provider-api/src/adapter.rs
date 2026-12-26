@@ -107,7 +107,7 @@ pub trait ProviderAdapter: Send + Sync {
     /// Reads bounded read-only historical turns from an external native session for import.
     fn read_native_session_history(
         &self,
-        _native_session: String,
+        _native_session_id: String,
         _workspace: Option<PathBuf>,
         _launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
@@ -126,7 +126,7 @@ pub trait ProviderAdapter: Send + Sync {
     /// Checks whether an external CLI process currently holds an active lock on `native_session`.
     fn check_native_session_external_lock(
         &self,
-        _native_session: String,
+        _native_session_id: String,
         _workspace: Option<PathBuf>,
         _launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
@@ -211,7 +211,7 @@ pub struct WorkspaceSessionTrustPolicy {
 pub struct SessionContext {
     pub workspace: PathBuf,
     pub launch: ResolvedProviderLaunch,
-    pub native_session: Option<String>,
+    pub native_session_id: Option<String>,
     pub permission_mode: PermissionMode,
     pub model_id: Option<String>,
     pub reasoning_effort: Option<String>,

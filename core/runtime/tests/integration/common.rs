@@ -163,14 +163,14 @@ pub fn seed_completed_turns_in_db(
     {
         let mut insert_turn = tx
             .prepare(
-                "INSERT INTO turns (thread_id, id, ordinal, prompt, status, started_at, completed_at)
-                 VALUES (?, ?, ?, ?, 'completed', ?, ?)",
+                "INSERT INTO turns (id, thread_id, ordinal, provider_id, instance_id, prompt, status, started_at, completed_at)
+                 VALUES (?, ?, ?, 'claude', 'claude', ?, 'completed', ?, ?)",
             )
             .unwrap();
         let mut insert_item = tx
             .prepare(
-                "INSERT INTO turn_items (thread_id, turn_id, item_id, ordinal, kind, status, payload_json, created_at, completed_at)
-                 VALUES (?, ?, ?, 0, 'assistant_text', NULL, ?, ?, NULL)",
+                "INSERT INTO turn_items (turn_id, id, ordinal, kind, status, payload_json, created_at, completed_at)
+                 VALUES (?, ?, 0, 'assistant_text', NULL, ?, ?, NULL)",
             )
             .unwrap();
         for index in 0..count {
@@ -182,8 +182,8 @@ pub fn seed_completed_turns_in_db(
             seq += 2;
             insert_turn
                 .execute(params![
-                    thread_id,
                     turn_id,
+                    thread_id,
                     ordinal,
                     &prompt,
                     started_at,
@@ -198,13 +198,7 @@ pub fn seed_completed_turns_in_db(
             };
             let payload_json = serde_json::to_string(&item).unwrap();
             insert_item
-                .execute(params![
-                    thread_id,
-                    turn_id,
-                    item_id,
-                    payload_json,
-                    started_at + 100
-                ])
+                .execute(params![turn_id, item_id, payload_json, started_at + 100])
                 .unwrap();
             turn_ids.push(turn_id);
         }

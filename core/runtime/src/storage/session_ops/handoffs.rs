@@ -18,10 +18,10 @@ pub(crate) struct NewContextHandoffInput<'a> {
     pub thread_id: Uuid,
     pub turn_id: Option<Uuid>,
     pub from_instance_id: &'a str,
-    pub from_provider: &'a str,
+    pub from_provider_id: &'a str,
     pub from_model_id: Option<&'a str>,
     pub to_instance_id: &'a str,
-    pub to_provider: &'a str,
+    pub to_provider_id: &'a str,
     pub to_model_id: Option<&'a str>,
     pub strategy: ContextHandoffStrategy,
     pub status: ContextHandoffStatus,
@@ -34,8 +34,8 @@ pub(crate) struct NewContextHandoffInput<'a> {
 
 /// Shared column projection for `thread_context_handoffs`.
 const HANDOFF_COLUMNS: &str =
-    "id, thread_id, turn_id, from_instance_id, from_provider, from_model_id,
-    to_instance_id, to_provider, to_model_id, strategy, status,
+    "id, thread_id, turn_id, from_provider_id, from_instance_id, from_model_id,
+    to_provider_id, to_instance_id, to_model_id, strategy, status,
     carried_turn_count, omitted_turn_count, carried_text, created_at, completed_at";
 
 /// Maps a `thread_context_handoffs` SQLite row into `ThreadContextHandoffRecord`.
@@ -50,11 +50,11 @@ fn read_handoff(row: &Row<'_>) -> rusqlite::Result<ThreadContextHandoffRecord> {
         id: row.get("id")?,
         thread_id: row.get("thread_id")?,
         turn_id: row.get("turn_id")?,
+        from_provider_id: row.get("from_provider_id")?,
         from_instance_id: row.get("from_instance_id")?,
-        from_provider: row.get("from_provider")?,
         from_model_id: row.get("from_model_id")?,
+        to_provider_id: row.get("to_provider_id")?,
         to_instance_id: row.get("to_instance_id")?,
-        to_provider: row.get("to_provider")?,
         to_model_id: row.get("to_model_id")?,
         strategy,
         status,
@@ -93,8 +93,8 @@ pub(in crate::storage) fn insert_context_handoff_in_tx(
 ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
     tx.execute(
         "INSERT INTO thread_context_handoffs (
-             id, thread_id, turn_id, from_instance_id, from_provider, from_model_id,
-             to_instance_id, to_provider, to_model_id, strategy, status,
+             id, thread_id, turn_id, from_provider_id, from_instance_id, from_model_id,
+             to_provider_id, to_instance_id, to_model_id, strategy, status,
              carried_turn_count, omitted_turn_count, carried_text, created_at, completed_at
          )
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -102,11 +102,11 @@ pub(in crate::storage) fn insert_context_handoff_in_tx(
             input.id,
             input.thread_id,
             input.turn_id,
+            input.from_provider_id,
             input.from_instance_id,
-            input.from_provider,
             input.from_model_id,
+            input.to_provider_id,
             input.to_instance_id,
-            input.to_provider,
             input.to_model_id,
             input.strategy.as_str(),
             input.status.as_str(),

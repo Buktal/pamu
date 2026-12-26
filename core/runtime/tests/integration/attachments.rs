@@ -298,6 +298,8 @@ async fn stages_claims_persists_lightweight_metadata_and_cleans_up_on_delete() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -416,6 +418,8 @@ async fn enforces_exact_8_count_and_50_mib_boundaries() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -443,6 +447,8 @@ async fn enforces_exact_8_count_and_50_mib_boundaries() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -528,6 +534,8 @@ async fn enforces_exact_8_count_and_50_mib_boundaries() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -551,6 +559,8 @@ async fn enforces_exact_8_count_and_50_mib_boundaries() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -639,6 +649,8 @@ async fn supports_cancellation_retry_after_failure_and_expiration_sweep() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -750,6 +762,8 @@ async fn retained_history_growth_does_not_disable_new_work() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await

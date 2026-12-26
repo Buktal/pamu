@@ -149,17 +149,17 @@ mod resolver {
             instance_accent_color: None,
             instance_deleted: false,
             title: None,
-            title_locked: false,
-            native_session: None,
+            is_title_locked: false,
+            native_session_id: None,
             forked_from_thread_id: None,
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,
             side_chat_parent_thread_id: None,
-            import_source_provider: None,
-            import_history_truncated: false,
+            import_source_provider_id: None,
+            is_import_history_truncated: false,
             imported_at: None,
             context_usage: None,
-            context_usage_pending: false,
+            is_context_usage_pending: false,
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
             reasoning_effort: None,
@@ -468,7 +468,7 @@ mod streaming {
                                 let _ = output
                                     .send(ProviderEvent::SessionBound {
                                         turn_id,
-                                        native_session: "structured-session-1".into(),
+                                        native_session_id: "structured-session-1".into(),
                                     })
                                     .await;
                                 let _ = output.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -1258,6 +1258,8 @@ mod write_lease {
             prompt: "edit".into(),
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
+            handoff_context: None,
             permission_mode: PermissionMode::AutoEdit,
             model_id: None,
             reasoning_effort: None,
@@ -1506,7 +1508,7 @@ mod pre_dispatch_guard {
                                 let _ = evt_tx
                                     .send(ProviderEvent::SessionBound {
                                         turn_id,
-                                        native_session: "hook-ses".into(),
+                                        native_session_id: "hook-ses".into(),
                                     })
                                     .await;
                                 let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -1640,6 +1642,8 @@ mod pre_dispatch_guard {
             prompt: prompt.into(),
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
+            handoff_context: None,
             permission_mode: PermissionMode::AutoEdit,
             model_id: None,
             reasoning_effort: None,
@@ -2729,6 +2733,8 @@ mod catalog_and_probe_cache {
                     prompt: "check images".into(),
                     attachments: vec![to_meta(&staged_small), to_meta(&staged_big)],
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                     permission_mode: PermissionMode::Ask,
                     model_id: None,
                     reasoning_effort: None,
@@ -3441,6 +3447,8 @@ mod global_thread_activity_tests {
                         prompt: "follow-up".into(),
                         attachments: Vec::new(),
                         references: Vec::new(),
+                        skills: Vec::new(),
+                        handoff_context: None,
                         permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
                         model_id: None,
                         reasoning_effort: None,
@@ -3791,7 +3799,7 @@ mod runtime_lifecycle_and_guard_hardening {
     use crate::{
         RuntimeBuilder, RuntimeCoreError, RuntimeError,
         extensions::GetWorkspaceExtensionsRequest,
-        model::{CreateThread, UpsertComposerDraftInput},
+        model::{CreateThread, UpsertThreadDraftInput},
     };
 
     /// Adapter whose `connect()` hangs indefinitely to verify cancellable shutdown.
@@ -3993,6 +4001,8 @@ mod runtime_lifecycle_and_guard_hardening {
                     prompt: "warm idle connection".into(),
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                     permission_mode: PermissionMode::Ask,
                     model_id: None,
                     reasoning_effort: None,
@@ -4095,6 +4105,8 @@ mod runtime_lifecycle_and_guard_hardening {
                     prompt: "hang inside connect".into(),
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                     permission_mode: PermissionMode::Ask,
                     model_id: None,
                     reasoning_effort: None,
@@ -4173,22 +4185,22 @@ mod runtime_lifecycle_and_guard_hardening {
             Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
         ));
         assert!(matches!(
-            runtime.get_composer_draft(thread.id).await,
+            runtime.get_thread_draft(thread.id).await,
             Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
         ));
         assert!(matches!(
             runtime
-                .upsert_composer_draft(UpsertComposerDraftInput {
+                .upsert_thread_draft(UpsertThreadDraftInput {
                     thread_id: thread.id,
-                    text: "draft on deleting thread".into(),
-                    rich_doc_json: None,
-                    references_json: None,
+                    prompt: "draft on deleting thread".into(),
+                    rich_prompt_json: None,
+                    references: Vec::new(),
                 })
                 .await,
             Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
         ));
         assert!(matches!(
-            runtime.delete_composer_draft(thread.id).await,
+            runtime.delete_thread_draft(thread.id).await,
             Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound))
         ));
         runtime
@@ -4203,17 +4215,17 @@ mod runtime_lifecycle_and_guard_hardening {
         runtime.shutdown().await;
         assert!(matches!(
             runtime
-                .upsert_composer_draft(UpsertComposerDraftInput {
+                .upsert_thread_draft(UpsertThreadDraftInput {
                     thread_id: thread.id,
-                    text: "draft during shutdown".into(),
-                    rich_doc_json: None,
-                    references_json: None,
+                    prompt: "draft during shutdown".into(),
+                    rich_prompt_json: None,
+                    references: Vec::new(),
                 })
                 .await,
             Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
         ));
         assert!(matches!(
-            runtime.delete_composer_draft(thread.id).await,
+            runtime.delete_thread_draft(thread.id).await,
             Err(RuntimeError::Core(RuntimeCoreError::ShuttingDown))
         ));
         assert!(matches!(
@@ -4289,6 +4301,7 @@ mod runtime_lifecycle_and_guard_hardening {
             permission_mode: PermissionMode::Ask,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -4425,6 +4438,8 @@ mod runtime_lifecycle_and_guard_hardening {
                     reasoning_effort: None,
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
+                    handoff_context: None,
                 },
             );
             assert!(matches!(acquired, LeaseAcquisition::Acquired));
@@ -4443,6 +4458,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
                     queue: None,
                     error: None,
                     items: Vec::new(),
@@ -4575,6 +4591,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     permission_mode: PermissionMode::AutoEdit,
                     attachments: Vec::new(),
                     references: Vec::new(),
+                    skills: Vec::new(),
                     queue: None,
                     error: None,
                     items: Vec::new(),
@@ -5120,6 +5137,7 @@ mod runtime_lifecycle_and_guard_hardening {
             permission_mode: PermissionMode::AutoEdit,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -5216,6 +5234,7 @@ mod runtime_lifecycle_and_guard_hardening {
             permission_mode: PermissionMode::Ask,
             attachments: Vec::new(),
             references: Vec::new(),
+            skills: Vec::new(),
             queue: None,
             error: None,
             items: Vec::new(),
@@ -5352,9 +5371,9 @@ mod runtime_lifecycle_and_guard_hardening {
         let make_handoff = |idx: usize| PendingHandoff {
             handoff_id: Uuid::new_v4(),
             from_instance_id: "inst-a".into(),
-            from_provider: "codex".into(),
+            from_provider_id: "codex".into(),
             to_instance_id: "inst-b".into(),
-            to_provider: "claude".into(),
+            to_provider_id: "claude".into(),
             strategy: ContextHandoffStrategy::FullSummary,
             carried_turn_count: 1,
             omitted_turn_count: 0,
@@ -5399,7 +5418,13 @@ mod runtime_lifecycle_and_guard_hardening {
                 &mut input,
                 Some(evicted_record),
             );
-            assert!(input.prompt.contains("carried-summary-0"));
+            assert_eq!(input.prompt, "next user question");
+            assert!(
+                input
+                    .handoff_context
+                    .as_deref()
+                    .is_some_and(|ctx| ctx.contains("carried-summary-0"))
+            );
             assert!(state.in_flight_handoffs.contains_key(&evicted_thread));
         }
 

@@ -138,7 +138,7 @@ async fn opencode_fork_supports_whole_session_turn_cutoff_and_cross_dir_move() {
     let full = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_base".into(),
+                source_native_session_id: "ses_base".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -149,14 +149,14 @@ async fn opencode_fork_supports_whole_session_turn_cutoff_and_cross_dir_move() {
         )
         .await
         .expect("whole-session OpenCode fork should succeed");
-    assert!(full.native_session.starts_with("ses_base_fork_"));
-    assert!(full.native_session.ends_with("_full"));
+    assert!(full.native_session_id.starts_with("ses_base_fork_"));
+    assert!(full.native_session_id.ends_with("_full"));
 
     // Fork at turn 2 out of 3: OpenCode exclusive cutoff must pass turn 3's user message ID (`msg_user_3`).
     let at_turn = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_base".into(),
+                source_native_session_id: "ses_base".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: Some(wt_dir),
                 up_to_turn_ordinal: Some(2),
@@ -168,15 +168,15 @@ async fn opencode_fork_supports_whole_session_turn_cutoff_and_cross_dir_move() {
         .await
         .expect("turn-level cross-dir OpenCode fork should succeed");
     assert!(
-        at_turn.native_session.ends_with("_before_msg_user_3"),
+        at_turn.native_session_id.ends_with("_before_msg_user_3"),
         "expected exclusive successor messageID msg_user_3, got {}",
-        at_turn.native_session
+        at_turn.native_session_id
     );
 
     let missing = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_missing".into(),
+                source_native_session_id: "ses_missing".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -211,7 +211,7 @@ async fn opencode_fork_rolls_back_remote_session_with_delete_when_move_fails() {
     let err = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_src".into(),
+                source_native_session_id: "ses_src".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: Some(wt_dir),
                 up_to_turn_ordinal: Some(1),
@@ -264,7 +264,7 @@ async fn opencode_fork_resolves_up_to_native_ref_to_exclusive_successor_message(
     adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_src".into(),
+                source_native_session_id: "ses_src".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -280,7 +280,7 @@ async fn opencode_fork_resolves_up_to_native_ref_to_exclusive_successor_message(
     adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_src".into(),
+                source_native_session_id: "ses_src".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -296,7 +296,7 @@ async fn opencode_fork_resolves_up_to_native_ref_to_exclusive_successor_message(
     adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_src".into(),
+                source_native_session_id: "ses_src".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -312,7 +312,7 @@ async fn opencode_fork_resolves_up_to_native_ref_to_exclusive_successor_message(
     let err = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "ses_src".into(),
+                source_native_session_id: "ses_src".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,

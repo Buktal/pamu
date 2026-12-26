@@ -49,6 +49,13 @@ const ACTIVE_SLASH_TRIGGER_RE = /(^|\n)(\/)([^\s/]*)$/;
 const ACTIVE_SKILL_TRIGGER_RE =
   /(^|[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef])([$¥￥])([A-Za-z_][A-Za-z0-9._-]*|)$/u;
 
+// Triggers mid-prompt `/` for skill completion strictly after whitespace or CJK text/punctuation,
+// avoiding paths (`/usr/bin`, `./foo`), URLs (`https://`), and already-completed slash commands.
+const ACTIVE_MID_PROMPT_SLASH_SKILL_RE =
+  /([\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef])(\/)([A-Za-z0-9_-]*)$/u;
+// Matches a `/` skill trigger positioned at the start of paragraph 2+ or immediately after a soft LineBreakNode.
+const ACTIVE_NON_FIRST_LINE_START_SLASH_SKILL_RE = /^\/([A-Za-z0-9_-]*)$/;
+
 // Extracts an active `@` workspace mention trigger from text immediately preceding the caret.
 export function extractActiveMentionTrigger(
   textBeforeCursor: string,
@@ -73,16 +80,69 @@ export function extractActiveSlashTrigger(
   };
 }
 
-// Extracts an active `$` skill trigger while rejecting numeric currency strings (`$5`, `$100`) and mid-word `$`.
+// Detects whether a candidate `$` closes an earlier inline math delimiter (`$x+y$`) on the same line.
+function isClosingInlineMathDollar(
+  textBeforeCursor: string,
+  triggerOffset: number,
+): boolean {
+  const lineStart = textBeforeCursor.lastIndexOf("\n") + 1;
+  const beforeOnLine = textBeforeCursor.slice(lineStart, triggerOffset);
+  let unescapedCount = 0;
+  let lastDollarIdx = -1;
+  for (let idx = 0; idx < beforeOnLine.length; idx += 1) {
+    if (beforeOnLine[idx] === "$" && beforeOnLine[idx - 1] !== "\\") {
+      unescapedCount += 1;
+      lastDollarIdx = idx;
+    }
+  }
+  if (unescapedCount % 2 === 0 || lastDollarIdx < 0) return false;
+  const between = beforeOnLine.slice(lastDollarIdx + 1);
+  return between.length > 0 && !/^\s|\s$/.test(between);
+}
+
+// Extracts an active `$` skill trigger while rejecting numeric currency strings (`$5`), mid-word `$`, and closing inline math (`$x+y$`).
 export function extractActiveSkillTrigger(
   textBeforeCursor: string,
 ): ActiveComposerTrigger | null {
   const match = ACTIVE_SKILL_TRIGGER_RE.exec(textBeforeCursor);
   if (!match) return null;
+  const query = match[3] ?? "";
+  const triggerOffset = textBeforeCursor.length - query.length - 1;
+  if (
+    match[2] === "$" &&
+    isClosingInlineMathDollar(textBeforeCursor, triggerOffset)
+  ) {
+    return null;
+  }
   return {
     trigger: "$",
-    query: match[3] ?? "",
+    query,
   };
+}
+
+// Extracts a mid-prompt or non-first-line-start `/` skill trigger (never inside URLs or file paths).
+export function extractMidPromptSlashSkillTrigger(
+  textBeforeCursor: string,
+  isAtNonFirstLineStart = false,
+): ActiveComposerTrigger | null {
+  const match = ACTIVE_MID_PROMPT_SLASH_SKILL_RE.exec(textBeforeCursor);
+  if (match) {
+    return {
+      trigger: "/",
+      query: match[3] ?? "",
+    };
+  }
+  if (isAtNonFirstLineStart) {
+    const lineStartMatch =
+      ACTIVE_NON_FIRST_LINE_START_SLASH_SKILL_RE.exec(textBeforeCursor);
+    if (lineStartMatch) {
+      return {
+        trigger: "/",
+        query: lineStartMatch[1] ?? "",
+      };
+    }
+  }
+  return null;
 }
 
 // Extracts the active token trigger for the requested trigger kinds from text before the caret.

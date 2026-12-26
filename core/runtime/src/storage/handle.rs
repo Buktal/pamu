@@ -448,6 +448,7 @@ fn build_read_pool(
         .with_init(|conn| {
             conn.execute_batch(
                 "PRAGMA busy_timeout = 5000;
+                 PRAGMA trusted_schema = OFF;
                  PRAGMA query_only = ON;
                  PRAGMA foreign_keys = ON;
                  PRAGMA temp_store = MEMORY;

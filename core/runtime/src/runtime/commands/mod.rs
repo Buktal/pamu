@@ -7,6 +7,7 @@ pub(in crate::runtime) mod pre_dispatch;
 mod thread_delete;
 mod thread_org;
 mod threads;
+pub(in crate::runtime) mod turn_skills;
 mod turn_staging;
 mod turns;
 mod usage;

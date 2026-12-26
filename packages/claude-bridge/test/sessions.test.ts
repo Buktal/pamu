@@ -47,7 +47,7 @@ describe("Claude bridge native session discovery & history", () => {
     });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      nativeSession: "sess-claude-1",
+      nativeSessionId: "sess-claude-1",
       title: "Auth audit",
       preview: "Review auth middleware",
       workspacePath: "/repo/pamu",
@@ -143,7 +143,7 @@ describe("Claude bridge native session discovery & history", () => {
     expect(JSON.stringify(turns)).not.toContain("Subagent private chatter");
 
     const history = await runClaudeReadSessionHistory(
-      { nativeSession: "sess-1", dir: "/repo/pamu" },
+      { nativeSessionId: "sess-1", dir: "/repo/pamu" },
       {
         listSessions: async () => [],
         getSessionMessages: async () => messages,
@@ -184,7 +184,7 @@ describe("Claude bridge native session discovery & history", () => {
 
     // Exact 200-turn limit stays untruncated.
     const exact = await runClaudeReadSessionHistory(
-      { nativeSession: "sess-exact", dir: "/repo/pamu" },
+      { nativeSessionId: "sess-exact", dir: "/repo/pamu" },
       {
         listSessions: async () => [],
         getSessionMessages: async () =>
@@ -197,7 +197,7 @@ describe("Claude bridge native session discovery & history", () => {
 
     // Over 200 turns drops oldest turns and preserves initial title.
     const overTurns = await runClaudeReadSessionHistory(
-      { nativeSession: "sess-over-turns", dir: "/repo/pamu" },
+      { nativeSessionId: "sess-over-turns", dir: "/repo/pamu" },
       {
         listSessions: async () => [],
         getSessionMessages: async () =>
@@ -212,7 +212,7 @@ describe("Claude bridge native session discovery & history", () => {
 
     // Over 4 MiB byte payload truncates on the read side so serialized wire JSON stays <= 4 MiB.
     const overBytes = await runClaudeReadSessionHistory(
-      { nativeSession: "sess-over-bytes", dir: "/repo/pamu" },
+      { nativeSessionId: "sess-over-bytes", dir: "/repo/pamu" },
       {
         listSessions: async () => [],
         getSessionMessages: async () => buildMessages(6, 1024 * 1024),

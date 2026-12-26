@@ -86,11 +86,11 @@ function WaterfallLane({
   const laneSegments = segments.filter((seg) => seg.track === track);
 
   return (
-    <div className="flex items-center gap-3">
-      <span className="w-20 shrink-0 truncate text-xs text-subtle-foreground">
+    <>
+      <span className="whitespace-nowrap text-xs text-subtle-foreground">
         {label}
       </span>
-      <div className="relative h-5 min-w-0 flex-1 overflow-hidden rounded-md bg-muted/70">
+      <div className="relative h-4 min-w-0 overflow-hidden rounded-sm bg-muted/70">
         {dividers.map((divider) => (
           <span
             key={divider.turnId}
@@ -159,7 +159,7 @@ function WaterfallLane({
           );
         })}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -176,7 +176,7 @@ export function TraceWaterfallBar({
     <section
       aria-label={t("trace.timelineAria")}
       data-testid="trace-waterfall-bar"
-      className="mt-3 flex flex-col gap-1.5 border-t border-border-subtle pt-3"
+      className="mt-2.5 grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 border-t border-border-subtle pt-2.5"
     >
       <WaterfallLane
         label={t("trace.trackModel")}

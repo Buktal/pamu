@@ -11,7 +11,7 @@ export {
 } from "./attachmentModel";
 export { ComposerDropOverlay } from "./ComposerDropOverlay";
 export {
-  HOME_ATTACHMENT_SCOPE,
+  homeAttachmentScope,
   useComposerAttachmentStore,
 } from "./composerAttachmentStore";
 export { TurnAttachmentsList } from "./TurnAttachmentsList";

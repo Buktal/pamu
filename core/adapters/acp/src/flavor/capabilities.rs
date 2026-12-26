@@ -131,6 +131,12 @@ pub trait AcpFlavor: Send + Sync {
     fn native_workspace_config_notice_rules(&self) -> &'static [NativeWorkspaceConfigNoticeRule] {
         GENERIC_ACP_NATIVE_CONFIG_NOTICE_RULES
     }
+
+    /// Escapes flavor-specific inline trigger tokens strictly inside transferred handoff context
+    /// at the wire exit without altering stored transcripts or user prompts.
+    fn escape_handoff_context<'a>(&self, handoff: &'a str) -> std::borrow::Cow<'a, str> {
+        std::borrow::Cow::Borrowed(handoff)
+    }
 }
 
 /// Evaluates whether an ACP peer supports external MCP server pass-through during `initialize`.

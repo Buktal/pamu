@@ -123,20 +123,25 @@ function TraceStepRow({
   step,
   selected,
   onSelect,
+  hidePreview = false,
+  suppressRunningIndicator = false,
 }: {
   step: TraceStepEntry;
   selected: boolean;
   onSelect: () => void;
+  hidePreview?: boolean;
+  suppressRunningIndicator?: boolean;
 }) {
   const { t } = useTranslation();
   const label = resolveTraceStepTitle(step, t);
-  const showPreview = step.preview.trim().length > 0 && step.preview !== label;
-  const durationLabel =
-    step.status === "running"
-      ? t("trace.statusRunning")
-      : step.durationMs > 0
-        ? formatTraceDuration(step.durationMs)
-        : "·";
+  const showPreview =
+    !hidePreview && step.preview.trim().length > 0 && step.preview !== label;
+  const showRunning = step.status === "running" && !suppressRunningIndicator;
+  const durationLabel = showRunning
+    ? t("trace.statusRunning")
+    : step.durationMs > 0
+      ? formatTraceDuration(step.durationMs)
+      : "·";
 
   return (
     <Pressable
@@ -167,7 +172,7 @@ function TraceStepRow({
           >
             {label}
           </span>
-          {step.status === "running" && (
+          {showRunning && (
             <span
               aria-hidden="true"
               className="size-1.5 shrink-0 animate-pulse rounded-full bg-info motion-reduce:animate-none"
@@ -189,7 +194,7 @@ function TraceStepRow({
       <span
         className={cn(
           "mt-0.5 shrink-0 font-mono text-xs tabular-nums",
-          step.status === "running"
+          showRunning
             ? "text-info-surface-foreground"
             : step.isAnomaly
               ? "text-destructive-surface-foreground"
@@ -251,6 +256,7 @@ export function TraceStepTree({
       {groups.map((group) => {
         const promptStep = group.steps.find((s) => s.kind === "user_turn");
         const childSteps = group.steps.filter((s) => s.kind !== "user_turn");
+        const hasRunningChild = childSteps.some((s) => s.status === "running");
         return (
           <section key={group.turn.id} className="pb-2">
             <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y border-border-subtle bg-panel/95 px-4 py-1.5 backdrop-blur-sm">
@@ -282,6 +288,8 @@ export function TraceStepTree({
                   step={promptStep}
                   selected={promptStep.id === selectedStepId}
                   onSelect={() => onSelectStep(promptStep.id)}
+                  hidePreview
+                  suppressRunningIndicator={hasRunningChild}
                 />
               )}
               {childSteps.length > 0 && (

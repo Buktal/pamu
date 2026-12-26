@@ -482,15 +482,15 @@ export const commands = {
 	 */
 	agentExportThread: (threadId: string, format: ThreadExportFormat, options?: InvokeOptions) =>
 		typedError<ThreadExportResult, CommandFailureEnvelope>(__TAURI_INVOKE("agent_export_thread", { threadId, format }, options)),
-	/** Loads the persisted bounded composer draft for one thread, if present. */
-	agentGetComposerDraft: (threadId: string, options?: InvokeOptions) =>
-		typedError<ComposerDraftRecord | null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_composer_draft", { threadId }, options)),
-	/** Upserts a bounded composer draft for one thread into SQLite (`composer_drafts`). */
-	agentUpsertComposerDraft: (input: UpsertComposerDraftInput, options?: InvokeOptions) =>
-		typedError<ComposerDraftRecord, CommandFailureEnvelope>(__TAURI_INVOKE("agent_upsert_composer_draft", { input }, options)),
-	/** Deletes any persisted composer draft for one thread. */
-	agentDeleteComposerDraft: (threadId: string, options?: InvokeOptions) =>
-		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_delete_composer_draft", { threadId }, options)),
+	/** Loads the persisted bounded thread draft for one thread, if present. */
+	agentGetThreadDraft: (threadId: string, options?: InvokeOptions) =>
+		typedError<ThreadDraftRecord | null, CommandFailureEnvelope>(__TAURI_INVOKE("agent_get_thread_draft", { threadId }, options)),
+	/** Upserts a bounded thread draft for one thread into SQLite (`thread_drafts`). */
+	agentUpsertThreadDraft: (input: UpsertThreadDraftInput, options?: InvokeOptions) =>
+		typedError<ThreadDraftRecord, CommandFailureEnvelope>(__TAURI_INVOKE("agent_upsert_thread_draft", { input }, options)),
+	/** Deletes any persisted thread draft for one thread. */
+	agentDeleteThreadDraft: (threadId: string, options?: InvokeOptions) =>
+		typedError<boolean, CommandFailureEnvelope>(__TAURI_INVOKE("agent_delete_thread_draft", { threadId }, options)),
 	/** Returns the latest projected snapshot for `thread_id`. */
 	agentSnapshot: (threadId: string, options?: InvokeOptions) =>
 		typedError<ThreadSnapshot, CommandFailureEnvelope>(__TAURI_INVOKE("agent_snapshot", { threadId }, options)),
@@ -1080,21 +1080,11 @@ export type CompactionStatus = "queued" | "running" | "completed" | "failed" | "
 /**  Origin that triggered a context compaction operation. */
 export type CompactionTrigger = "manual" | "slash_command" | "auto";
 
-/**  Persisted per-thread composer draft snapshot stored in SQLite (`composer_drafts`). */
-export type ComposerDraftRecord = {
-	threadId: string,
-	text: string,
-	richDocJson: string | null,
-	referencesJson: string | null,
-	truncated: boolean,
-	updatedAt: number,
-};
-
 /**  Lifecycle status of a cross-provider context handoff snapshot. */
 export type ContextHandoffStatus = "pending" | "delivered" | "failed";
 
 /**  Strategy chosen when switching a thread to another provider instance. */
-export type ContextHandoffStrategy = "full_summary" | "fresh_start" | "same_identity_resume";
+export type ContextHandoffStrategy = "full_summary" | "delta_resume" | "fresh_start" | "same_identity_resume";
 
 /**  Reported context window consumption for a native provider session. */
 export type ContextUsage = {
@@ -1776,7 +1766,7 @@ export type ImportNativeMcpServerResult = {
 
 /**  One external native session selected for batch import into Pamu. */
 export type ImportNativeSessionItem = {
-	nativeSession: string,
+	nativeSessionId: string,
 	workspaceId?: string | null,
 	workspacePath?: string | null,
 	importAsCopy?: boolean,
@@ -1784,7 +1774,7 @@ export type ImportNativeSessionItem = {
 
 /**  Detailed result for one item inside an `ImportNativeSessionsResult` batch. */
 export type ImportNativeSessionOutcome = {
-	nativeSession: string,
+	nativeSessionId: string,
 	kind: ImportNativeSessionOutcomeKind,
 	thread: Thread | null,
 	existingThreadId: string | null,
@@ -2077,7 +2067,7 @@ export type NativeMcpSecretFill = {
 
 /**  Enriched external native session candidate annotated with local dedup ownership and live lock status. */
 export type NativeSessionImportCandidate = {
-	nativeSession: string,
+	nativeSessionId: string,
 	instanceId: string,
 	provider: string,
 	title: string | null,
@@ -2410,7 +2400,7 @@ export type ProviderEnvVarPatch = {
 	secret?: SecretFieldPatch | null,
 };
 
-export type ProviderEvent = { type: "sessionBound"; turnId: string; nativeSession: string } | { type: "turnStarted"; turnId: string } | { type: "textDelta"; turnId: string; text: string } | { type: "reasoningDelta"; turnId: string; itemId: string; text: string } | { type: "reasoningCompleted"; turnId: string; itemId: string } | { type: "toolCallStarted"; turnId: string; callId: string; kind: ToolKind; toolName: string; title: string; command: string | null; input: string | null } | { type: "toolCallUpdated"; turnId: string; callId: string; kind: ToolKind | null; title: string | null; command: string | null; input: string | null; status: ToolCallStatus | null } | { type: "toolCallOutputDelta"; turnId: string; callId: string; chunk: string } | { type: "toolCallCompleted"; turnId: string; callId: string; status: ToolCallStatus; output: string | null; result: string | null; exitCode: number | null; error: string | null } | { type: "planUpdated"; turnId: string; explanation: string | null; steps: PlanStep[] } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "turnFinished"; turnId: string; status: TurnStatus; error: string | null; failure: ProviderFailure | null } | { type: "catalogUpdated"; models: ModelInfo[] | null; slashCommands: SlashCommandInfo[] | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "notice"; turnId: string | null; notice: ProviderNotice } | { type: "compactionStarted"; turnId: string; trigger: CompactionTrigger } | { type: "compactionCompleted"; turnId: string; summary: string | null; usage: ContextUsage | null } | { type: "compactionFailed"; turnId: string; message: string } | { type: "contextUsageUpdated"; turnId: string | null; usage: ContextUsage } | { type: "turnUsageRecorded"; turnId: string; usage: TurnUsageReport } | { type: "quotaWindowsUpdated"; windows: QuotaWindowSlot[] } | { type: "subagentLifecycle"; turnId: string; update: SubagentLifecycleUpdate } | { type: "subagentItemDelta"; turnId: string; delta: SubagentItemDelta } | { type: "disconnected"; reason: string };
+export type ProviderEvent = { type: "sessionBound"; turnId: string; nativeSessionId: string } | { type: "turnStarted"; turnId: string } | { type: "textDelta"; turnId: string; text: string } | { type: "reasoningDelta"; turnId: string; itemId: string; text: string } | { type: "reasoningCompleted"; turnId: string; itemId: string } | { type: "toolCallStarted"; turnId: string; callId: string; kind: ToolKind; toolName: string; title: string; command: string | null; input: string | null } | { type: "toolCallUpdated"; turnId: string; callId: string; kind: ToolKind | null; title: string | null; command: string | null; input: string | null; status: ToolCallStatus | null } | { type: "toolCallOutputDelta"; turnId: string; callId: string; chunk: string } | { type: "toolCallCompleted"; turnId: string; callId: string; status: ToolCallStatus; output: string | null; result: string | null; exitCode: number | null; error: string | null } | { type: "planUpdated"; turnId: string; explanation: string | null; steps: PlanStep[] } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "turnFinished"; turnId: string; status: TurnStatus; error: string | null; failure: ProviderFailure | null } | { type: "catalogUpdated"; models: ModelInfo[] | null; slashCommands: SlashCommandInfo[] | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "notice"; turnId: string | null; notice: ProviderNotice } | { type: "compactionStarted"; turnId: string; trigger: CompactionTrigger } | { type: "compactionCompleted"; turnId: string; summary: string | null; usage: ContextUsage | null } | { type: "compactionFailed"; turnId: string; message: string } | { type: "contextUsageUpdated"; turnId: string | null; usage: ContextUsage } | { type: "turnUsageRecorded"; turnId: string; usage: TurnUsageReport } | { type: "quotaWindowsUpdated"; windows: QuotaWindowSlot[] } | { type: "subagentLifecycle"; turnId: string; update: SubagentLifecycleUpdate } | { type: "subagentItemDelta"; turnId: string; delta: SubagentItemDelta } | { type: "disconnected"; reason: string };
 
 /**  Provider-reported structured failure payload prior to runtime redaction and error numbering. */
 export type ProviderFailure = {
@@ -2484,9 +2474,9 @@ export type ProviderStatus = { status: "available"; version: string; executableP
 export type ProviderSwitchPreview = {
 	threadId: string,
 	fromInstanceId: string,
-	fromProvider: string,
+	fromProviderId: string,
 	toInstanceId: string,
-	toProvider: string,
+	toProviderId: string,
 	strategy: ContextHandoffStrategy,
 	estimatedCarriedTurns: number,
 	estimatedOmittedTurns: number,
@@ -2714,12 +2704,12 @@ export type RestoreCheckpointResult = {
 	restoredAt: number,
 };
 
-/**  Request payload for revoking one extension item or all extensions (`item_key == None`) in a workspace. */
+/**  Request payload for revoking one extension item or all extensions (`extension_key == None`) in a workspace. */
 export type RevokeWorkspaceExtensionTrustRequest = {
 	workspaceId: string,
 	worktreePath?: string | null,
 	extensionKind?: WorkspaceExtensionKind | null,
-	itemKey?: string | null,
+	extensionKey?: string | null,
 };
 
 /**
@@ -2800,7 +2790,7 @@ export type ScheduledTask = {
 	nextRunAt: number | null,
 	lastRunAt: number | null,
 	lastRunStatus: ScheduledTaskRunStatus | null,
-	lastRunError: string | null,
+	lastRunErrorMessage: string | null,
 	scheduledRunCount: number,
 	manualRunCount: number,
 	createdAt: number,
@@ -2818,7 +2808,7 @@ export type ScheduledTaskRun = {
 	id: string,
 	taskId: string,
 	triggerKind: ScheduledTaskRunTrigger,
-	scheduledForMs: number | null,
+	scheduledAt: number | null,
 	status: ScheduledTaskRunStatus,
 	skipReason: ScheduledTaskSkipReason | null,
 	gateExitCode: number | null,
@@ -2863,8 +2853,8 @@ export type SetWorkspaceExtensionOverrideRequest = {
 	workspaceId: string,
 	worktreePath?: string | null,
 	extensionKind: WorkspaceExtensionKind,
-	itemKey: string,
-	enabled: boolean,
+	extensionKey: string,
+	isEnabled: boolean,
 };
 
 /**  Read-only metadata for one discovered skill (`SKILL.md` or provider-native). */
@@ -2881,7 +2871,17 @@ export type SkillEntry = {
 	shadowedByWorkspace: boolean,
 	shadowsUserGlobal: boolean,
 	disabledInWorkspace: boolean,
+	userInvocable: boolean,
+	userInvocationOnly: boolean,
 	recognizedBy: string[],
+};
+
+/**  Structured reference to a skill explicitly invoked by the user on a turn. */
+export type SkillReference = {
+	name: string,
+	path: string | null,
+	resolvedPath?: string | null,
+	userInvocationOnly: boolean,
 };
 
 /**  Scope origin of a discovered skill entry. */
@@ -3057,17 +3057,17 @@ export type Thread = {
 	instanceAccentColor: ProviderAccentColor | null,
 	instanceDeleted: boolean,
 	title: string | null,
-	titleLocked: boolean,
-	nativeSession: string | null,
+	isTitleLocked: boolean,
+	nativeSessionId: string | null,
 	forkedFromThreadId: string | null,
 	forkedFromTurnId: string | null,
 	forkedFromTurnOrdinal: number | null,
 	sideChatParentThreadId?: string | null,
-	importSourceProvider: string | null,
-	importHistoryTruncated: boolean,
+	importSourceProviderId: string | null,
+	isImportHistoryTruncated: boolean,
 	importedAt: number | null,
 	contextUsage: ContextUsage | null,
-	contextUsagePending: boolean,
+	isContextUsagePending: boolean,
 	permissionMode: PermissionMode,
 	modelId: string | null,
 	reasoningEffort: string | null,
@@ -3090,7 +3090,7 @@ export type ThreadActivityEvent = {
 /**  Lightweight activity phase of a thread emitted globally without message bodies or secrets. */
 export type ThreadActivityStatus = "running" | "completed" | "failed" | "interrupted" | "idle";
 
-export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary | null; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; titleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSession: string | null };
+export type ThreadChange = { type: "turnAdded"; turn: Turn } | { type: "textDelta"; turnId: string; itemId: string; text: string } | { type: "turnItemUpserted"; turnId: string; item: TurnItem } | { type: "turnItemDelta"; turnId: string; itemId: string; field: TurnItemDeltaField; text: string; spans?: AnsiSpan[] | null; replace: boolean; truncated: boolean } | { type: "planUpdated"; plan: ExecutionPlan } | { type: "turnState"; turnId: string; status: TurnStatus; queue: TurnQueueSummary | null; error: string | null; failure: FailureDetail | null; completedAt: number | null } | { type: "interactionOpened"; request: InteractionRequest } | { type: "interactionClosed"; requestId: string } | { type: "threadMetadataUpdated"; title: string | null; isTitleLocked: boolean; pinnedAt: number | null; archivedAt: number | null; permissionMode: PermissionMode; modelId: string | null; reasoningEffort: string | null } | { type: "capabilitiesUpdated"; capabilities: ProviderCapabilities } | { type: "providerNotice"; turnId: string | null; notice: ProviderNotice } | { type: "turnCheckpointUpdated"; turnId: string; checkpoint: TurnCheckpointSummary | null } | { type: "contextUsageUpdated"; usage: ContextUsage | null; pending: boolean } | { type: "providerBindingUpdated"; provider: ProviderLaunchSpec; instanceId: string; instanceDisplayName: string | null; instanceAccentColor: ProviderAccentColor | null; instanceDeleted: boolean; nativeSessionId: string | null };
 
 /**  Persisted audit record of one cross-provider context handoff, including verbatim `carried_text`. */
 export type ThreadContextHandoffRecord = {
@@ -3098,10 +3098,10 @@ export type ThreadContextHandoffRecord = {
 	threadId: string,
 	turnId: string | null,
 	fromInstanceId: string,
-	fromProvider: string,
+	fromProviderId: string,
 	fromModelId: string | null,
 	toInstanceId: string,
-	toProvider: string,
+	toProviderId: string,
 	toModelId: string | null,
 	strategy: ContextHandoffStrategy,
 	status: ContextHandoffStatus,
@@ -3123,6 +3123,16 @@ export type ThreadDeletePreview = {
 	hasNativeSession: boolean,
 	isArchived: boolean,
 	exclusiveWorktree: ExclusiveWorktreeDeletePreview | null,
+};
+
+/**  Persisted per-thread draft snapshot stored in SQLite (`thread_drafts`). */
+export type ThreadDraftRecord = {
+	threadId: string,
+	prompt: string,
+	richPromptJson: string | null,
+	references: WorkspaceReference[],
+	isTruncated: boolean,
+	updatedAt: number,
 };
 
 export type ThreadEvent = {
@@ -3283,7 +3293,7 @@ export type ToolKind = "command" | "file_read" | "file_change" | "search" | "web
 /**  Single item payload inside `GrantWorkspaceExtensionTrustRequest`. */
 export type TrustWorkspaceExtensionItem = {
 	extensionKind: WorkspaceExtensionKind,
-	itemKey: string,
+	extensionKey: string,
 	declarationDigest: string,
 };
 
@@ -3300,6 +3310,7 @@ export type Turn = {
 	permissionMode: PermissionMode,
 	attachments: TurnAttachmentMeta[],
 	references: WorkspaceReference[],
+	skills: SkillReference[],
 	queue: TurnQueueSummary | null,
 	error: string | null,
 	items: TurnItem[],
@@ -3333,9 +3344,9 @@ export type TurnCheckpointSummary = {
 	status: CheckpointStatus,
 	executionRoot: string,
 	files: CheckpointFileSummary[],
-	totalFiles: number,
-	totalAdditions: number,
-	totalDeletions: number,
+	fileCount: number,
+	additionCount: number,
+	deletionCount: number,
 	filesTruncated: boolean,
 	headChanged: boolean,
 	errorCode: string | null,
@@ -3346,12 +3357,15 @@ export type TurnCheckpointSummary = {
 
 /**
  *  Unified per-turn execution input carrying prompt text, attachments, workspace references,
- *  effective permission mode, and optional model/reasoning overrides.
+ *  structured skill invocations, optional runtime-staged handoff context, effective permission mode,
+ *  and optional model/reasoning overrides.
  */
 export type TurnInput = {
 	prompt: string,
 	attachments: TurnAttachmentMeta[],
 	references: WorkspaceReference[],
+	skills: SkillReference[],
+	handoffContext?: string | null,
 	permissionMode: PermissionMode,
 	modelId: string | null,
 	reasoningEffort: string | null,
@@ -3362,7 +3376,7 @@ export type TurnInput = {
  *  For completed tool and reasoning items inside `ThreadSnapshot`, large text fields are capped
  *  to compact previews (`<= 4 KiB`) and `has_more_detail` signals on-demand IPC loading.
  */
-export type TurnItem = { kind: "assistant_text"; id: string; text: string; createdAt: number } | { kind: "reasoning"; id: string; text: string; truncated: boolean; hasMoreDetail: boolean; createdAt: number; completedAt: number | null } | { kind: "tool_call"; id: string; callId: string; toolKind: ToolKind; toolName: string; title: string; status: ToolCallStatus; command: string | null; input: string | null; inputTruncated: boolean; output: string | null; outputSpans: AnsiSpan[]; outputTruncated: boolean; result: string | null; resultTruncated: boolean; exitCode: number | null; error: string | null; hasMoreDetail: boolean; startedAt: number; completedAt: number | null } | { kind: "plan_update"; id: string; explanation: string | null; steps: PlanStep[]; createdAt: number } | { kind: "failure"; id: string; detail: FailureDetail; createdAt: number } | { kind: "compaction"; id: string; trigger: CompactionTrigger; status: CompactionStatus; summary: string | null; tokensBefore: number | null; tokensAfter: number | null; customInstructions: string | null; error: string | null; createdAt: number; completedAt: number | null } | { kind: "handoff"; id: string; handoffId: string; fromInstanceId: string; fromProvider: string; toInstanceId: string; toProvider: string; strategy: ContextHandoffStrategy; carriedTurnCount: number; omittedTurnCount: number; createdAt: number } | { kind: "fork_notice"; id: string; sourceThreadId: string; sourceThreadTitle: string | null; sourceTurnId: string | null; sourceTurnOrdinal: number | null; createdAt: number } | { kind: "subagent_summary"; id: string; subagentId: string; nativeSubagentId: string; name: string; role: string | null; taskTitle: string | null; promptPreview: string | null; status: SubagentStatus; canCancel: boolean; hasDetailedStream: boolean; summary: string | null; error: string | null; traceItems: SubagentTraceEntry[]; traceOmittedCount: number; startedAt: number; endedAt: number | null };
+export type TurnItem = { kind: "assistant_text"; id: string; text: string; createdAt: number } | { kind: "reasoning"; id: string; text: string; truncated: boolean; hasMoreDetail: boolean; createdAt: number; completedAt: number | null } | { kind: "tool_call"; id: string; callId: string; toolKind: ToolKind; toolName: string; title: string; status: ToolCallStatus; command: string | null; input: string | null; inputTruncated: boolean; output: string | null; outputSpans: AnsiSpan[]; outputTruncated: boolean; result: string | null; resultTruncated: boolean; exitCode: number | null; error: string | null; hasMoreDetail: boolean; startedAt: number; completedAt: number | null } | { kind: "plan_update"; id: string; explanation: string | null; steps: PlanStep[]; createdAt: number } | { kind: "failure"; id: string; detail: FailureDetail; createdAt: number } | { kind: "compaction"; id: string; trigger: CompactionTrigger; status: CompactionStatus; summary: string | null; tokensBefore: number | null; tokensAfter: number | null; customInstructions: string | null; error: string | null; createdAt: number; completedAt: number | null } | { kind: "handoff"; id: string; handoffId: string; fromInstanceId: string; fromProviderId: string; toInstanceId: string; toProviderId: string; strategy: ContextHandoffStrategy; carriedTurnCount: number; omittedTurnCount: number; createdAt: number } | { kind: "fork_notice"; id: string; sourceThreadId: string; sourceThreadTitle: string | null; sourceTurnId: string | null; sourceTurnOrdinal: number | null; createdAt: number } | { kind: "subagent_summary"; id: string; subagentId: string; nativeSubagentId: string; name: string; role: string | null; taskTitle: string | null; promptPreview: string | null; status: SubagentStatus; canCancel: boolean; hasDetailedStream: boolean; summary: string | null; error: string | null; traceItems: SubagentTraceEntry[]; traceOmittedCount: number; startedAt: number; endedAt: number | null };
 
 /**  Identifies which streaming text field on a turn item is targeted by `ThreadChange::TurnItemDelta`. */
 export type TurnItemDeltaField = "reasoning_text" | "tool_output";
@@ -3473,12 +3487,12 @@ export type UpdaterMessageCode = "disabled_by_env" | "endpoint_invalid_url" | "e
 /**  Typed backend push event for `pamu://updater-state`. */
 export type UpdaterStateEvent = DesktopUpdateState;
 
-/**  Request payload upserting a per-thread composer draft into SQLite (`composer_drafts`). */
-export type UpsertComposerDraftInput = {
+/**  Request payload upserting a per-thread draft into SQLite (`thread_drafts`). */
+export type UpsertThreadDraftInput = {
 	threadId: string,
-	text: string,
-	richDocJson?: string | null,
-	referencesJson?: string | null,
+	prompt: string,
+	richPromptJson?: string | null,
+	references?: WorkspaceReference[],
 };
 
 /**
@@ -3668,15 +3682,15 @@ export type WorkspaceDirsChangedPushEvent = WorkspaceDirectoriesChangedEvent;
 /**  Supported binary document formats rendered by built-in read-only preview engines. */
 export type WorkspaceDocumentPreviewKind = "pdf" | "docx" | "xlsx" | "pptx";
 
-/**  Kind of workspace-declared extension tracked in `workspace_extension_trust` and overrides. */
+/**  Kind of workspace-declared extension tracked in `workspace_extension_trusts` and overrides. */
 export type WorkspaceExtensionKind = "mcp_server" | "project_hook" | "project_config" | "project_extension" | "skill";
 
 /**  Persisted workspace-level enable/disable override for an external MCP or extension item. */
 export type WorkspaceExtensionOverride = {
 	workspaceId: string,
 	extensionKind: WorkspaceExtensionKind,
-	itemKey: string,
-	enabled: boolean,
+	extensionKey: string,
+	isEnabled: boolean,
 	updatedAt: number,
 };
 
@@ -3684,7 +3698,7 @@ export type WorkspaceExtensionOverride = {
 export type WorkspaceExtensionTrustRecord = {
 	workspaceId: string,
 	extensionKind: WorkspaceExtensionKind,
-	itemKey: string,
+	extensionKey: string,
 	declarationDigest: string,
 	grantedAt: number,
 	updatedAt: number,
@@ -3702,6 +3716,7 @@ export type WorkspaceExtensionsSnapshot = {
 	executionRoot: string | null,
 	isManagedWorktree: boolean,
 	providerInstanceId: string | null,
+	activeProvider: string | null,
 	providerSupportsExternalMcp: boolean,
 	rules: ProjectRuleEntry[],
 	rulesTruncated: boolean,
@@ -3849,7 +3864,7 @@ export type WorktreeRemovalBlockerKind = "creating" | "active_turn" | "queued_tu
 
 /**  Discovered `.pamu/worktree-setup.json` hook paired with its SHA-256 digest and trust status. */
 export type WorktreeSetupHookInfo = {
-	itemKey: string,
+	extensionKey: string,
 	command: string,
 	declarationDigest: string,
 	trustStatus: WorkspaceExtensionTrustStatus,

@@ -252,13 +252,13 @@ fn copy_bounded_include_file(
     }
 }
 
-/// Canonical `item_key` stored under `WorkspaceExtensionKind::ProjectHook` in `workspace_extension_trust`.
+/// Canonical `extension_key` stored under `WorkspaceExtensionKind::ProjectHook` in `workspace_extension_trusts`.
 pub(crate) const WORKTREE_SETUP_HOOK_ITEM_KEY: &str = ".pamu/worktree-setup.json";
 
 /// Discovered worktree setup command paired with its canonical SHA-256 declaration digest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DiscoveredWorktreeSetupHook {
-    pub item_key: String,
+    pub extension_key: String,
     pub command: String,
     pub declaration_digest: String,
 }
@@ -298,7 +298,7 @@ pub(crate) fn discover_worktree_setup_hook(
     }
     let declaration_digest = crate::extensions::compute_declaration_digest(command.as_bytes());
     Some(DiscoveredWorktreeSetupHook {
-        item_key: WORKTREE_SETUP_HOOK_ITEM_KEY.to_string(),
+        extension_key: WORKTREE_SETUP_HOOK_ITEM_KEY.to_string(),
         command,
         declaration_digest,
     })

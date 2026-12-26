@@ -94,10 +94,10 @@ pub(super) fn scan_active_external_locks(
 
 /// Checks whether a specific Claude native session is currently locked by a live external CLI process.
 pub(crate) fn check_native_session_external_lock(
-    native_session: &str,
+    native_session_id: &str,
     launch: &ResolvedProviderLaunch,
 ) -> ExternalSessionLockStatus {
-    let trimmed = native_session.trim();
+    let trimmed = native_session_id.trim();
     if trimmed.is_empty() {
         return ExternalSessionLockStatus::Free;
     }
@@ -166,7 +166,7 @@ pub(crate) async fn scan_local_claude_sessions_with_budgets(
         }
         let external_lock_pid = locks.get(&meta.session_id).map(|(pid, _)| *pid);
         results.push(NativeSessionSummary {
-            native_session: meta.session_id,
+            native_session_id: meta.session_id,
             title: meta.title,
             preview: meta.preview,
             workspace_path: meta.workspace_path,
@@ -359,26 +359,26 @@ fn pre_read_claude_jsonl_meta(path: &Path) -> Option<LocalClaudeMeta> {
 }
 
 /// Returns whether `native_session` is a safe single filename stem with no traversal or control chars.
-fn is_safe_native_session_id(native_session: &str) -> bool {
-    !native_session.is_empty()
-        && !native_session.contains("..")
-        && !native_session
+fn is_safe_native_session_id(native_session_id: &str) -> bool {
+    !native_session_id.is_empty()
+        && !native_session_id.contains("..")
+        && !native_session_id
             .chars()
             .any(|ch| matches!(ch, '/' | '\\') || ch.is_control())
 }
 
 /// Locates `<config_dir>/projects/*/<native_session>.jsonl` on disk if present.
 pub(crate) fn resolve_local_session_file(
-    native_session: &str,
+    native_session_id: &str,
     launch: &ResolvedProviderLaunch,
 ) -> Option<PathBuf> {
-    if !is_safe_native_session_id(native_session) {
+    if !is_safe_native_session_id(native_session_id) {
         return None;
     }
     let config_dir = resolve_claude_config_dir(launch)?;
     let projects_dir = config_dir.join("projects");
     let entries = fs::read_dir(&projects_dir).ok()?;
-    let target_name = format!("{native_session}.jsonl");
+    let target_name = format!("{native_session_id}.jsonl");
     for entry in entries.flatten() {
         let dir = entry.path();
         if !dir.is_dir() || sessions::is_excluded_session_path(&dir) {
@@ -493,7 +493,7 @@ fn apply_claude_history_record(
 /// Parses one local Claude `.jsonl` transcript with 32 MiB/50k-line/4 MiB bounds and an optional cooperative `deadline`.
 pub(crate) fn parse_local_claude_jsonl_history_with_deadline(
     path: &Path,
-    native_session: &str,
+    native_session_id: &str,
     deadline: Option<std::time::Instant>,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let header_permission = detect_local_permission_mode(path);
@@ -550,7 +550,7 @@ pub(crate) fn parse_local_claude_jsonl_history_with_deadline(
     );
 
     Ok(NativeSessionHistory {
-        native_session: native_session.to_string(),
+        native_session_id: native_session_id.to_string(),
         title,
         workspace_path: workspace_path.map(PathBuf::from),
         turns,

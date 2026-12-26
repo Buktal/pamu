@@ -66,10 +66,10 @@ describe("AgentAvatar", () => {
     const explicit = renderToStaticMarkup(<AgentAvatar color="orange" />);
     expect(explicit).toContain("--pamu-face-body:var(--agent-avatar-orange)");
 
-    const fromProvider = renderToStaticMarkup(
+    const fromProviderId = renderToStaticMarkup(
       <AgentAvatar providerKind="claude" />,
     );
-    expect(fromProvider).toContain(
+    expect(fromProviderId).toContain(
       `--pamu-face-body:var(--agent-avatar-${DEFAULT_PROVIDER_ACCENT_COLOR.claude})`,
     );
 

@@ -57,6 +57,7 @@ pub(in crate::runtime) struct RuntimeInner {
     pub tokio_handle: OnceLock<tokio::runtime::Handle>,
     pub providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
     pub instance_resolver: Arc<dyn RuntimeInstanceResolver>,
+    pub disabled_user_skills_provider: Arc<dyn crate::extensions::DisabledUserSkillsProvider>,
     pub worktree_roots_provider: Arc<dyn ManagedWorktreeRootsProvider>,
     pub worktree_removal_gate: Arc<WorktreeRemovalGate>,
     pub sibling_bindings: OnceLock<SiblingBindings>,
@@ -121,7 +122,7 @@ pub(in crate::runtime) struct CachedThreadMeta {
     pub instance_display_name: Option<String>,
     pub instance_accent_color: Option<ProviderAccentColor>,
     pub provider: ProviderLaunchSpec,
-    pub native_session: Option<String>,
+    pub native_session_id: Option<String>,
     pub context_usage: Option<ContextUsage>,
 }
 
@@ -135,7 +136,7 @@ impl CachedThreadMeta {
             instance_display_name: thread.instance_display_name.clone(),
             instance_accent_color: thread.instance_accent_color,
             provider: thread.provider.clone(),
-            native_session: thread.native_session.clone(),
+            native_session_id: thread.native_session_id.clone(),
             context_usage: thread.context_usage,
         }
     }

@@ -29,6 +29,9 @@ pub const MAX_RESTORE_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Standard 16-byte SQLite 3 database header magic string.
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
+/// Hardening PRAGMAs applied to every read-only inspection or untrusted snapshot connection.
+const READONLY_HARDENING_PRAGMAS: &str = "PRAGMA trusted_schema = OFF; PRAGMA query_only = ON;";
+
 /// Structured reason a candidate SQLite database restore snapshot failed validation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum BackupValidationErrorKind {
@@ -173,6 +176,8 @@ fn open_validated_snapshot(
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags)
         .map_err(|_| StorageError::InvalidBackup(BackupValidationErrorKind::SqliteOpenFailed))?;
+    // Disable trusted schema before reading schema or running integrity checks on untrusted input files.
+    conn.execute_batch(READONLY_HARDENING_PRAGMAS)?;
 
     conn.execute_batch("BEGIN DEFERRED;")?;
     let schema_version = read_schema_version(&conn).map_err(|_| {
@@ -199,6 +204,7 @@ fn open_validated_snapshot(
         StorageError::InvalidBackup(BackupValidationErrorKind::IntegrityCheckFailed)
     })?;
     verify_required_tables(&conn)?;
+    verify_foreign_keys_intact(&conn)?;
 
     Ok((
         conn,
@@ -244,6 +250,25 @@ pub fn quarantine_database_files(db_path: &Path) -> Result<Option<PathBuf>, Stor
     Ok(Some(quarantined_base))
 }
 
+/// Rejects any candidate snapshot containing dangling foreign-key references.
+fn verify_foreign_keys_intact(conn: &Connection) -> Result<(), StorageError> {
+    let has_violation: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check LIMIT 1)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|_| {
+            StorageError::InvalidBackup(BackupValidationErrorKind::IntegrityCheckFailed)
+        })?;
+    if has_violation {
+        return Err(StorageError::InvalidBackup(
+            BackupValidationErrorKind::IntegrityCheckFailed,
+        ));
+    }
+    Ok(())
+}
+
 /// Checks the first 16 bytes of `path` against the SQLite 3 database magic header.
 pub(crate) fn verify_sqlite_magic_header(path: &Path) -> Result<(), StorageError> {
     let mut file = fs::File::open(path)?;
@@ -285,6 +310,13 @@ fn try_create_pre_restore_backup(
         Err(error) if StorageError::is_corrupt_sqlite(&error) => return Ok(None),
         Err(error) => return Err(StorageError::Database(error)),
     };
+    if let Err(error) = conn.execute_batch(READONLY_HARDENING_PRAGMAS) {
+        return if StorageError::is_corrupt_sqlite(&error) {
+            Ok(None)
+        } else {
+            Err(StorageError::Database(error))
+        };
+    }
     let version = match read_schema_version(&conn) {
         Ok(version) => version,
         Err(error) if StorageError::is_corrupt_sqlite(&error) => return Ok(None),
@@ -324,6 +356,9 @@ fn precheck_pre_restore_backup_retention(
     let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
         return Ok(());
     };
+    if conn.execute_batch(READONLY_HARDENING_PRAGMAS).is_err() {
+        return Ok(());
+    }
     let Ok(version) = read_schema_version(&conn) else {
         return Ok(());
     };

@@ -1,7 +1,7 @@
 /**
  * Tonal top header band for the Call Trace workbench.
- * Pairs a borderless 4-metric tabular summary strip, AppInputGroup CJK-IME-safe search and
- * anomaly filter bar, optional external chat ID copy, manual refresh, and dual-track waterfall.
+ * Aligns a single-row inline tabular telemetry strip with CJK-IME-safe search,
+ * anomaly filtering, optional external chat ID copy, manual refresh, and dual-track waterfall.
  */
 
 import { cn } from "cn";
@@ -51,55 +51,136 @@ interface TraceOverviewHeaderProps {
   onRefresh: () => void;
 }
 
-// Single hairline-separated KPI cell inside the borderless overview strip.
-function MetricCell({
-  label,
-  value,
-  secondary,
-  liveDot = false,
-  dangerSecondary = false,
-  className,
-}: {
-  label: string;
-  value: string;
-  secondary?: string | null;
-  liveDot?: boolean;
-  dangerSecondary?: boolean;
-  className?: string;
-}) {
+// Compact single-row inline telemetry summary keeping key metrics scannable without oversized KPI blocks.
+function TraceInlineMetrics({ metrics }: { metrics: TraceOverviewMetrics }) {
+  const { t } = useTranslation();
+
+  const stepParts = [
+    t("trace.metricToolsCount", { count: metrics.toolCallCount }),
+  ];
+  if (metrics.subagentCount > 0) {
+    stepParts.push(
+      t("trace.metricSubagentsCount", { count: metrics.subagentCount }),
+    );
+  }
+
+  const spendLabel = metrics.hasUsage
+    ? formatTraceSpend(
+        metrics.costNanodollars,
+        metrics.costConfidence,
+        t("trace.metricUnpriced"),
+      )
+    : null;
+
   return (
     <div
-      className={cn("flex min-w-0 flex-col gap-0.5 px-4 first:pl-0", className)}
+      data-testid="trace-inline-metrics"
+      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
     >
-      <span className="truncate text-xs text-subtle-foreground">{label}</span>
-      <div className="flex min-w-0 items-center gap-1.5">
-        {liveDot && (
+      <div className="flex shrink-0 items-center gap-1.5">
+        {metrics.isLive && (
           <span
             aria-hidden="true"
-            className="size-2 shrink-0 animate-pulse rounded-full bg-info motion-reduce:animate-none"
+            className="size-1.5 shrink-0 animate-pulse rounded-full bg-info motion-reduce:animate-none"
           />
         )}
-        <span className="truncate font-mono text-lg font-semibold tabular-nums text-foreground">
-          {value}
+        <span className="font-mono text-sm font-semibold tabular-nums text-foreground">
+          {metrics.turnCount > 0
+            ? formatTraceDuration(metrics.activeDurationMs)
+            : "-"}
         </span>
+        {metrics.isLive && (
+          <span className="text-xs font-medium text-info-surface-foreground">
+            {t("trace.metricDurationLive")}
+          </span>
+        )}
       </div>
-      {secondary && (
-        <span
-          className={cn(
-            "truncate font-mono text-xs tabular-nums",
-            dangerSecondary
-              ? "text-destructive-surface-foreground"
-              : "text-subtle-foreground",
-          )}
-        >
-          {secondary}
+
+      <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+
+      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+        <span>
+          <strong className="font-mono font-medium text-foreground">
+            {metrics.turnCount}
+          </strong>{" "}
+          {t("trace.metricTurnsUnit")}
         </span>
-      )}
+        <span aria-hidden="true" className="text-border-hover">
+          ·
+        </span>
+        <span>{stepParts.join(" · ")}</span>
+        {metrics.anomalyCount > 0 && (
+          <>
+            <span aria-hidden="true" className="text-border-hover">
+              ·
+            </span>
+            <span className="font-medium text-destructive-surface-foreground">
+              {t("trace.metricAnomaliesCount", {
+                count: metrics.anomalyCount,
+              })}
+            </span>
+          </>
+        )}
+      </div>
+
+      <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+
+      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
+        {metrics.hasUsage ? (
+          <>
+            <span
+              title={t("trace.metricTokensBreakdown", {
+                input: formatCompactTokens(metrics.inputTokens),
+                output: formatCompactTokens(metrics.outputTokens),
+              })}
+              className="font-mono font-medium text-foreground"
+            >
+              {t("trace.turnTokensCompact", {
+                tokens: formatCompactTokens(metrics.totalTokens),
+              })}
+            </span>
+            {metrics.cacheHitRate !== null && (
+              <>
+                <span aria-hidden="true" className="text-border-hover">
+                  ·
+                </span>
+                <span className="font-mono">
+                  {t("trace.metricCacheHit", {
+                    rate: formatPercent(metrics.cacheHitRate),
+                  })}
+                </span>
+              </>
+            )}
+            {spendLabel && (
+              <>
+                <span aria-hidden="true" className="text-border-hover">
+                  ·
+                </span>
+                <span className="font-mono">{spendLabel}</span>
+              </>
+            )}
+          </>
+        ) : (
+          <span className="text-subtle-foreground">
+            {t("trace.metricNoUsage")}
+          </span>
+        )}
+        {metrics.latestModelId && (
+          <>
+            <span aria-hidden="true" className="text-border-hover">
+              ·
+            </span>
+            <span className="max-w-44 truncate font-mono text-subtle-foreground">
+              {metrics.latestModelId}
+            </span>
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
-// Renders overview metrics, search/filter controls, and the embedded dual-track flame timeline.
+// Renders overview metrics, aligned filter/action controls, and the embedded dual-track waterfall.
 export function TraceOverviewHeader({
   metrics,
   waterfall,
@@ -117,42 +198,6 @@ export function TraceOverviewHeader({
   const { t } = useTranslation();
   const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
 
-  const stepSummaryParts = [
-    t("trace.metricToolsCount", { count: metrics.toolCallCount }),
-  ];
-  if (metrics.subagentCount > 0) {
-    stepSummaryParts.push(
-      t("trace.metricSubagentsCount", { count: metrics.subagentCount }),
-    );
-  }
-  if (metrics.anomalyCount > 0) {
-    stepSummaryParts.push(
-      t("trace.metricAnomaliesCount", { count: metrics.anomalyCount }),
-    );
-  }
-
-  const cachePrimary =
-    metrics.cacheHitRate !== null
-      ? t("trace.metricCacheHit", {
-          rate: formatPercent(metrics.cacheHitRate),
-        })
-      : metrics.hasUsage
-        ? formatTraceSpend(
-            metrics.costNanodollars,
-            metrics.costConfidence,
-            t("trace.metricUnpriced"),
-          )
-        : t("trace.metricNoUsage");
-
-  const cacheSecondary =
-    metrics.cacheHitRate !== null && metrics.hasUsage
-      ? formatTraceSpend(
-          metrics.costNanodollars,
-          metrics.costConfidence,
-          t("trace.metricUnpriced"),
-        )
-      : metrics.latestModelId;
-
   const handleCopyNativeSession = () => {
     if (!nativeSession) return;
     void writeClipboardText(nativeSession).then((ok) => {
@@ -161,48 +206,12 @@ export function TraceOverviewHeader({
   };
 
   return (
-    <section className="shrink-0 border-b border-border bg-surface/60 px-5 py-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="grid min-w-0 flex-1 grid-cols-2 divide-x divide-border lg:grid-cols-4">
-          <MetricCell
-            label={t("trace.metricDuration")}
-            value={
-              metrics.turnCount > 0
-                ? formatTraceDuration(metrics.activeDurationMs)
-                : "-"
-            }
-            secondary={metrics.isLive ? t("trace.metricDurationLive") : null}
-            liveDot={metrics.isLive}
-          />
-          <MetricCell
-            label={t("trace.metricTurnsAndSteps")}
-            value={String(metrics.turnCount)}
-            secondary={stepSummaryParts.join(" · ")}
-            dangerSecondary={metrics.anomalyCount > 0}
-          />
-          <MetricCell
-            label={t("trace.metricTokens")}
-            value={
-              metrics.hasUsage ? formatCompactTokens(metrics.totalTokens) : "-"
-            }
-            secondary={
-              metrics.hasUsage
-                ? t("trace.metricTokensBreakdown", {
-                    input: formatCompactTokens(metrics.inputTokens),
-                    output: formatCompactTokens(metrics.outputTokens),
-                  })
-                : null
-            }
-          />
-          <MetricCell
-            label={t("trace.metricCacheAndSpend")}
-            value={cachePrimary}
-            secondary={cacheSecondary}
-          />
-        </div>
+    <section className="shrink-0 border-b border-border bg-surface/50 px-5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <TraceInlineMetrics metrics={metrics} />
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <AppInputGroup className="h-7 w-48 rounded-md md:w-56">
+          <AppInputGroup className="h-7 w-52 rounded-md md:w-64">
             <InputGroupAddon align="inline-start">
               <Search className="size-3.5 text-subtle-foreground" />
             </InputGroupAddon>

@@ -13,22 +13,28 @@ import {
   beginQueuedFollowupEdit,
   type DirectFollowupSender,
   enqueueComposerFollowup,
+  type FollowupDispatchContext,
   type FollowupEnqueueMessages,
+  type FollowupInterruptHandler,
   finishQueuedFollowupEditInComposer,
   flushFollowupFromProjectionSnapshot,
   flushQueuedFollowupOnTransition,
   removeQueuedFollowupFromComposer,
   reorderQueuedFollowupInComposer,
+  resumePausedFollowupQueue,
+  sendComposerFollowupNow,
+  sendQueuedFollowupNow,
 } from "./followupQueueOperations";
 import {
-  buildThreadPromptHistory,
   EMPTY_FOLLOWUP_QUEUE,
+  type FollowupQueuePauseReason,
   MAX_QUEUED_FOLLOWUPS,
   type QueuedFollowupEditSession,
   type QueuedFollowupItem,
   type ThreadFollowupQueueControls,
   useFollowupQueueStore,
 } from "./followupQueueStore";
+import { buildThreadPromptHistory } from "./turnHistory";
 
 // Builds the memoized follow-up queue action controls bound to one thread's composer editor.
 function buildThreadFollowupQueueControls(params: {
@@ -36,13 +42,26 @@ function buildThreadFollowupQueueControls(params: {
   queuedFollowups: readonly QueuedFollowupItem[];
   editingSession: QueuedFollowupEditSession | null;
   hasUnsentDraft: boolean;
+  pauseReason: FollowupQueuePauseReason | null;
+  pendingImmediateItemId: string | null;
   activeTurnRunning: boolean;
+  canInterrupt: boolean;
+  isArchived: boolean;
+  exitSettling: boolean;
+  hasPendingRequests: boolean;
   hasPendingProviderSwitch: boolean;
   composerEditorRef: RefObject<ComposerEditorHandle | null>;
   onCompact?: (
     customInstructions?: string | null,
     options?: { fromSlash?: boolean },
   ) => Promise<boolean> | boolean;
+  onInterrupt?: FollowupInterruptHandler;
+  onSendDirectPrompt: DirectFollowupSender;
+  onInvalidQueuedItem: (
+    item: QueuedFollowupItem,
+    invalidCount: number,
+    validations: readonly WorkspaceReferenceValidation[],
+  ) => void;
   messages: FollowupEnqueueMessages;
 }): ThreadFollowupQueueControls {
   const {
@@ -50,16 +69,42 @@ function buildThreadFollowupQueueControls(params: {
     queuedFollowups,
     editingSession,
     hasUnsentDraft,
+    pauseReason,
+    pendingImmediateItemId,
     activeTurnRunning,
+    canInterrupt,
+    isArchived,
+    exitSettling,
+    hasPendingRequests,
     hasPendingProviderSwitch,
     composerEditorRef,
     onCompact,
+    onInterrupt,
+    onSendDirectPrompt,
+    onInvalidQueuedItem,
     messages,
   } = params;
+  const dispatchContext: FollowupDispatchContext = {
+    threadId,
+    activeTurnRunning,
+    canInterrupt,
+    isArchived,
+    exitSettling,
+    hasPendingRequests,
+    hasPendingProviderSwitch,
+    getEditorHandle: () => composerEditorRef.current,
+    attachmentsNotReadyMessage: messages.attachmentsBlocked,
+    onInterrupt,
+    onSendDirectPrompt,
+    onInvalidQueuedItem,
+  };
   return {
     items: queuedFollowups,
     editingSession,
     hasUnsentDraft,
+    pauseReason,
+    pendingImmediateItemId,
+    canSendNow: !activeTurnRunning || canInterrupt,
     onEnqueue: () =>
       enqueueComposerFollowup({
         threadId,
@@ -68,6 +113,16 @@ function buildThreadFollowupQueueControls(params: {
         onCompact,
         messages,
       }),
+    onSendNow: (id) =>
+      sendQueuedFollowupNow({ ...dispatchContext, itemId: id }),
+    onSendNowFromComposer: () =>
+      sendComposerFollowupNow({
+        ...dispatchContext,
+        editorHandle: composerEditorRef.current,
+        onCompact,
+        messages,
+      }),
+    onResumeQueue: () => resumePausedFollowupQueue(dispatchContext),
     onEdit: (id) =>
       beginQueuedFollowupEdit({
         threadId,
@@ -118,6 +173,7 @@ function useFollowupAutoFlush(params: {
   queuedCount: number;
   isEditing: boolean;
   wasBusy: boolean;
+  hasPendingImmediate: boolean;
   onSendDirectPrompt: DirectFollowupSender;
   onInvalidQueuedItem: (
     item: QueuedFollowupItem,
@@ -137,6 +193,7 @@ function useFollowupAutoFlush(params: {
     queuedCount,
     isEditing,
     wasBusy,
+    hasPendingImmediate,
     onSendDirectPrompt,
     onInvalidQueuedItem,
   } = params;
@@ -174,8 +231,8 @@ function useFollowupAutoFlush(params: {
   }, [threadId]);
 
   useEffect(() => {
-    if (isEditing && !activeTurnRunning) return;
-    if (!activeTurnRunning && !wasBusy) return;
+    if (isEditing && !activeTurnRunning && !hasPendingImmediate) return;
+    if (!activeTurnRunning && !wasBusy && !hasPendingImmediate) return;
     flushQueuedFollowupOnTransition({
       threadId,
       turns,
@@ -192,6 +249,7 @@ function useFollowupAutoFlush(params: {
   }, [
     activeTurnRunning,
     exitSettling,
+    hasPendingImmediate,
     hasPendingProviderSwitch,
     hasPendingRequests,
     isArchived,
@@ -206,14 +264,14 @@ function useFollowupAutoFlush(params: {
   ]);
 }
 
-// React hook managing per-thread bounded follow-up queue, isolated editing, auto-dispatch, and draft-safe edit-and-resend.
-export function useThreadDailyDriver(params: {
+export interface UseThreadDailyDriverParams {
   threadId: string;
   workspaceId: string | null;
   worktreePath: string | null;
   turns: readonly Turn[];
   snapshotHydrated: boolean;
   activeTurnRunning: boolean;
+  canInterrupt?: boolean;
   isArchived: boolean;
   exitSettling: boolean;
   hasPendingRequests: boolean;
@@ -224,35 +282,51 @@ export function useThreadDailyDriver(params: {
     customInstructions?: string | null,
     options?: { fromSlash?: boolean },
   ) => Promise<boolean> | boolean;
+  onInterrupt?: FollowupInterruptHandler;
   onSendDirectPrompt: DirectFollowupSender;
-}) {
-  const {
-    threadId,
-    workspaceId,
-    worktreePath,
-    turns,
-    snapshotHydrated,
-    activeTurnRunning,
-    isArchived,
-    exitSettling,
-    hasPendingRequests,
-    hasPendingProviderSwitch = false,
-    hasUnsentDraft = false,
-    composerEditorRef,
-    onCompact,
-    onSendDirectPrompt,
-  } = params;
-  const { t } = useTranslation();
-  const promptHistory = useMemo(() => buildThreadPromptHistory(turns), [turns]);
+}
+
+// Subscribes to per-thread follow-up queue store slices needed by the daily-driver hook.
+function useFollowupQueueSlice(threadId: string) {
   const queuedFollowups = useFollowupQueueStore(
     (state) => state.queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE,
   );
   const editingSession = useFollowupQueueStore(
     (state) => state.editingByThread[threadId] ?? null,
   );
+  const pauseReason = useFollowupQueueStore(
+    (state) => state.pauseReasonByThread[threadId] ?? null,
+  );
+  const pendingImmediateItemId = useFollowupQueueStore(
+    (state) => state.pendingImmediateItemIdByThread[threadId] ?? null,
+  );
+  const hasPendingOverflow = useFollowupQueueStore((state) =>
+    Boolean(state.pendingImmediateOverflowByThread[threadId]),
+  );
   const wasBusy = useFollowupQueueStore((state) =>
     Boolean(state.wasBusyByThread[threadId]),
   );
+  return {
+    queuedFollowups,
+    editingSession,
+    pauseReason,
+    pendingImmediateItemId,
+    hasPendingOverflow,
+    wasBusy,
+  };
+}
+
+// React hook managing per-thread bounded follow-up queue, isolated editing, auto-dispatch, and draft-safe edit-and-resend.
+export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
+  const { t } = useTranslation();
+  const promptHistory = useMemo(
+    () => buildThreadPromptHistory(params.turns),
+    [params.turns],
+  );
+  const slice = useFollowupQueueSlice(params.threadId);
+  const canInterrupt = params.canInterrupt ?? false;
+  const hasPendingProviderSwitch = params.hasPendingProviderSwitch ?? false;
+  const hasUnsentDraft = params.hasUnsentDraft ?? false;
 
   const handleInvalidQueuedItem = useCallback(
     (
@@ -261,53 +335,61 @@ export function useThreadDailyDriver(params: {
       validations: readonly WorkspaceReferenceValidation[],
     ) => {
       beginQueuedFollowupEdit({
-        threadId,
+        threadId: params.threadId,
         itemId: item.id,
-        editorHandle: composerEditorRef.current,
+        editorHandle: params.composerEditorRef.current,
         invalidValidations: validations,
         invalidErrorMessage: t("composer.invalidReferencesBlocked", {
           count: invalidCount,
         }),
       });
     },
-    [composerEditorRef, t, threadId],
+    [params.composerEditorRef, params.threadId, t],
   );
 
   const editAndResend = useEditAndResendControls({
-    threadId,
-    workspaceId,
-    worktreePath,
-    composerEditorRef,
+    threadId: params.threadId,
+    workspaceId: params.workspaceId,
+    worktreePath: params.worktreePath,
+    composerEditorRef: params.composerEditorRef,
     attachmentsNoticeMessage: t("thread.editAndResendAttachmentsNotice"),
   });
 
   useFollowupAutoFlush({
-    threadId,
-    turns,
-    snapshotHydrated,
-    activeTurnRunning,
-    isArchived,
-    exitSettling,
-    hasPendingRequests,
+    threadId: params.threadId,
+    turns: params.turns,
+    snapshotHydrated: params.snapshotHydrated,
+    activeTurnRunning: params.activeTurnRunning,
+    isArchived: params.isArchived,
+    exitSettling: params.exitSettling,
+    hasPendingRequests: params.hasPendingRequests,
     hasPendingProviderSwitch,
-    queuedCount: queuedFollowups.length,
-    isEditing: editingSession !== null,
-    wasBusy,
-    onSendDirectPrompt,
+    queuedCount: slice.queuedFollowups.length,
+    isEditing: slice.editingSession !== null,
+    wasBusy: slice.wasBusy,
+    hasPendingImmediate:
+      slice.pendingImmediateItemId !== null || slice.hasPendingOverflow,
+    onSendDirectPrompt: params.onSendDirectPrompt,
     onInvalidQueuedItem: handleInvalidQueuedItem,
   });
 
   const followupQueue = useMemo<ThreadFollowupQueueControls>(
     () =>
       buildThreadFollowupQueueControls({
-        threadId,
-        queuedFollowups,
-        editingSession,
+        threadId: params.threadId,
+        ...slice,
         hasUnsentDraft,
-        activeTurnRunning,
+        activeTurnRunning: params.activeTurnRunning,
+        canInterrupt,
+        isArchived: params.isArchived,
+        exitSettling: params.exitSettling,
+        hasPendingRequests: params.hasPendingRequests,
         hasPendingProviderSwitch,
-        composerEditorRef,
-        onCompact,
+        composerEditorRef: params.composerEditorRef,
+        onCompact: params.onCompact,
+        onInterrupt: params.onInterrupt,
+        onSendDirectPrompt: params.onSendDirectPrompt,
+        onInvalidQueuedItem: handleInvalidQueuedItem,
         messages: {
           providerSwitchBlocked: t("thread.followupProviderSwitchBlocked"),
           attachmentsBlocked: t("thread.followupAttachmentsBlocked"),
@@ -317,21 +399,23 @@ export function useThreadDailyDriver(params: {
         },
       }),
     [
-      activeTurnRunning,
-      composerEditorRef,
-      editingSession,
+      canInterrupt,
+      handleInvalidQueuedItem,
       hasPendingProviderSwitch,
       hasUnsentDraft,
-      onCompact,
-      queuedFollowups,
+      params.activeTurnRunning,
+      params.composerEditorRef,
+      params.exitSettling,
+      params.hasPendingRequests,
+      params.isArchived,
+      params.onCompact,
+      params.onInterrupt,
+      params.onSendDirectPrompt,
+      params.threadId,
+      slice,
       t,
-      threadId,
     ],
   );
 
-  return {
-    promptHistory,
-    followupQueue,
-    ...editAndResend,
-  };
+  return { promptHistory, followupQueue, ...editAndResend };
 }

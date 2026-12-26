@@ -7,6 +7,7 @@
 
 import type {
   PermissionMode,
+  SkillReference,
   TurnAttachmentMeta,
   TurnInput,
   WorkspaceReference,
@@ -15,7 +16,7 @@ import type {
 import { sendTurn } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import {
-  HOME_ATTACHMENT_SCOPE,
+  homeAttachmentScope,
   useComposerAttachmentStore,
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
@@ -26,10 +27,12 @@ import type {
 import { extractErrorMessage } from "@/i18n";
 import {
   parsePromptSelectionQuotes,
+  type SelectionQuoteItem,
   serializePromptWithQuotes,
 } from "@/lib/selection-quotes";
+import { deduplicateSkillReferences } from "@/lib/skillUtils";
 import {
-  HOME_COMPOSER_SCOPE,
+  homeQuoteScope,
   useDraftStore,
   useSelectionQuoteStore,
   useSettingsStore,
@@ -52,11 +55,13 @@ export interface TurnExecutionSettings {
 export interface ComposerSubmissionSnapshot {
   prompt: string;
   references: WorkspaceReference[];
+  skills?: SkillReference[];
   richDraft: ComposerRichDraftPayload | null;
 }
 
 export interface HandoffFailedHomeSubmissionParams {
   threadId: string;
+  workspaceId?: string | null;
   submission: PreparedSubmission;
   richDraft: ComposerRichDraftPayload | null;
   hasAttachments: boolean;
@@ -83,6 +88,7 @@ export interface SubmitComposerTurnParams {
   workspaceId?: string | null;
   worktreePath?: string | null;
   quoteScopeId?: string | null;
+  explicitQuotes?: readonly SelectionQuoteItem[];
   execution: TurnExecutionSettings;
   readSnapshot: () => ComposerSubmissionSnapshot;
   readReadyAttachments: () => TurnAttachmentMeta[];
@@ -149,13 +155,17 @@ export function readComposerSubmissionSnapshot(params: {
   const prompt = liveSnapshot?.text ?? params.fallbackText;
   const references: WorkspaceReference[] =
     liveSnapshot?.references ?? params.fallbackRichDraft?.references ?? [];
+  const skills: SkillReference[] = deduplicateSkillReferences(
+    liveSnapshot?.skills ?? params.fallbackRichDraft?.skills ?? [],
+  );
   const richDraft: ComposerRichDraftPayload | null = liveSnapshot
     ? {
         editorStateJson: liveSnapshot.editorStateJson,
         references: liveSnapshot.references,
+        ...(skills.length > 0 ? { skills } : {}),
       }
     : params.fallbackRichDraft;
-  return { prompt, references, richDraft };
+  return { prompt, references, skills, richDraft };
 }
 
 // Re-attaches the live history tail when the active thread is anchored on an older history window.
@@ -183,6 +193,7 @@ export async function persistTurnExecutionDefaults(
 // Transfers a failed HomeView first-turn submission to the newly created thread's stores for idempotent retry.
 export function handoffFailedHomeSubmission({
   threadId,
+  workspaceId,
   submission,
   richDraft,
   hasAttachments,
@@ -191,9 +202,11 @@ export function handoffFailedHomeSubmission({
   if (hasAttachments) {
     useComposerAttachmentStore
       .getState()
-      .handoffScope(HOME_ATTACHMENT_SCOPE, threadId);
+      .handoffScope(homeAttachmentScope(workspaceId), threadId);
   }
-  useSelectionQuoteStore.getState().moveQuotes(HOME_COMPOSER_SCOPE, threadId);
+  useSelectionQuoteStore
+    .getState()
+    .moveQuotes(homeQuoteScope(workspaceId), threadId);
   threadSubmitRegistry.seedPending(
     threadId,
     submission.prompt,
@@ -257,6 +270,17 @@ async function runPostSendRefresh(
   }
 }
 
+// Resolves explicit or store-backed selection quotes for a composer submission.
+function resolveSubmissionQuotes(
+  params: Pick<SubmitComposerTurnParams, "explicitQuotes" | "quoteScopeId">,
+): readonly SelectionQuoteItem[] {
+  if (params.explicitQuotes) return params.explicitQuotes;
+  if (!params.quoteScopeId) return [];
+  return (
+    useSelectionQuoteStore.getState().quotesByScope[params.quoteScopeId] ?? []
+  );
+}
+
 // Executes the unified composer submission pipeline shared by HomeView first-turn and ThreadView sends.
 export async function submitComposerTurn(
   params: SubmitComposerTurnParams,
@@ -266,13 +290,12 @@ export async function submitComposerTurn(
   const snapshot = params.readSnapshot();
   const attachments = params.readReadyAttachments();
   const hasAttachments = attachments.length > 0;
-  const initialQuotes = params.quoteScopeId
-    ? (useSelectionQuoteStore.getState().quotesByScope[params.quoteScopeId] ??
-      [])
-    : [];
+  const initialQuotes = resolveSubmissionQuotes(params);
+  const skills = deduplicateSkillReferences(snapshot.skills ?? []);
   if (
     snapshot.prompt.trim().length === 0 &&
     snapshot.references.length === 0 &&
+    skills.length === 0 &&
     !hasAttachments &&
     initialQuotes.length === 0
   ) {
@@ -301,10 +324,7 @@ export async function submitComposerTurn(
     const threadId = await params.resolveTargetThreadId();
     if (!threadId) return { status: "thread_not_created" };
 
-    const pendingQuotes = params.quoteScopeId
-      ? (useSelectionQuoteStore.getState().quotesByScope[params.quoteScopeId] ??
-        [])
-      : [];
+    const pendingQuotes = resolveSubmissionQuotes(params);
     const wirePrompt = serializePromptWithQuotes(
       snapshot.prompt,
       pendingQuotes,
@@ -318,6 +338,7 @@ export async function submitComposerTurn(
       allowEmptyPrompt:
         hasAttachments ||
         validated.references.length > 0 ||
+        skills.length > 0 ||
         pendingQuotes.length > 0,
       fromPreparation: true,
       send: (sendParams) =>
@@ -328,6 +349,7 @@ export async function submitComposerTurn(
             prompt: sendParams.prompt,
             attachments,
             references: validated.references,
+            skills,
             permissionMode: params.execution.permissionMode,
             modelId: params.execution.modelId,
             reasoningEffort: params.execution.reasoningEffort,
@@ -336,7 +358,11 @@ export async function submitComposerTurn(
       onSubmittingChange: () => {},
       onBeforeSend: () => params.onBeforeSend(threadId),
       onSuccess: () => {
-        if (params.quoteScopeId && pendingQuotes.length > 0) {
+        if (
+          !params.explicitQuotes &&
+          params.quoteScopeId &&
+          pendingQuotes.length > 0
+        ) {
           useSelectionQuoteStore.getState().clearQuotes(params.quoteScopeId);
         }
         params.onSuccess(threadId, hasAttachments);
@@ -394,6 +420,7 @@ export async function submitRetryTurn(
           prompt: sendParams.prompt,
           attachments: [],
           references: [],
+          skills: [],
           permissionMode: params.execution.permissionMode,
           modelId: params.execution.modelId,
           reasoningEffort: params.execution.reasoningEffort,
@@ -432,6 +459,7 @@ export async function submitRecoveryContinuation(
         prompt: params.pendingRecovery.resumePrompt,
         attachments: [],
         references: [],
+        skills: [],
         permissionMode: params.execution.permissionMode,
         modelId: params.execution.modelId,
         reasoningEffort: params.execution.reasoningEffort,

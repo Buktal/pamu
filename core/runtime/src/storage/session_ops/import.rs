@@ -21,6 +21,7 @@ use crate::{
             DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, extract_assistant_text_for_turn,
             upsert_title_index, upsert_turn_doc_index,
         },
+        threads::{derive_auto_title, normalize_stored_title},
         workspaces::upsert_workspace_in_tx,
     },
     turn::truncate_utf8_head_str,
@@ -35,6 +36,7 @@ const MAX_IMPORTED_TOOL_SUMMARY_BYTES: usize = 512;
 /// Input payload for atomically persisting one imported external native session as a Pamu thread.
 pub(crate) struct PersistImportedThreadInput {
     pub thread: Thread,
+    pub continuation_identity: Option<String>,
     pub canonical_workspace: Option<CanonicalWorkspace>,
     pub imported_turns: Vec<ImportedTurnRecord>,
     pub adapter_truncated: bool,
@@ -187,6 +189,7 @@ fn insert_imported_thread_row(
     thread: &Thread,
     resolved_workspace_id: Option<Uuid>,
     resolved_workspace_str: &str,
+    normalized_title: Option<&str>,
     history_truncated: bool,
     now_ms: i64,
 ) -> Result<(), RuntimeError> {
@@ -206,35 +209,39 @@ fn insert_imported_thread_row(
                 .ok_or(RuntimeError::Core(RuntimeCoreError::InvalidPath))
         })
         .transpose()?;
+    let native_session_id = thread
+        .native_session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
     tx.prepare_cached(
         "INSERT INTO threads (
-             id, workspace_id, workspace, worktree_path, worktree_branch,
-             provider, executable_path, server_url, instance_id, instance_display_name,
-             instance_accent_color, instance_config_snapshot, title, title_locked,
-             native_session, forked_from_thread_id, forked_from_turn_id,
-             forked_from_turn_ordinal, import_source_provider, import_history_truncated,
-             imported_at, context_used_tokens, context_max_tokens, context_usage_pending, permission_mode,
-             model_id, reasoning_effort, created_at, updated_at
+             id, workspace_id, execution_root_path, worktree_path, worktree_identity_key,
+             worktree_branch, provider_id, instance_id, executable_path, server_url,
+             instance_display_name, instance_accent_color, instance_config_json,
+             native_session_id, forked_from_thread_id, forked_from_turn_id,
+             forked_from_turn_ordinal, import_source_provider_id, is_import_history_truncated,
+             imported_at, context_used_tokens, context_max_tokens, is_context_usage_pending,
+             permission_mode, model_id, reasoning_effort, title, is_title_locked,
+             created_at, updated_at
          )
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, NULL, NULL, 0, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, NULL, NULL, 0, ?, ?, ?, ?, ?, ?, ?)",
     )?
     .execute(params![
             thread.id,
             resolved_workspace_id,
             resolved_workspace_str,
             thread.provider.provider,
+            thread.instance_id,
             executable_path_str,
             thread.provider.server_url,
-            thread.instance_id,
             thread.instance_display_name,
             thread.instance_accent_color.map(ProviderAccentColor::as_str),
             sanitized_snapshot,
-            thread.title,
-            thread.title_locked as i64,
-            thread.native_session,
+            native_session_id,
             thread
-                .import_source_provider
+                .import_source_provider_id
                 .as_deref()
                 .unwrap_or(&thread.provider.provider),
             history_truncated as i64,
@@ -242,6 +249,8 @@ fn insert_imported_thread_row(
             thread.permission_mode.as_str(),
             thread.model_id,
             thread.reasoning_effort,
+            normalized_title,
+            thread.is_title_locked as i64,
             thread.created_at,
             thread.updated_at,
         ],
@@ -264,22 +273,22 @@ fn insert_imported_turns_in_tx(
 
         tx.prepare_cached(
             "INSERT INTO turns (
-                 thread_id, id, kind, ordinal, instance_id, provider,
-                 prompt, status, permission_mode, attachments_json, references_json,
-                 failure_json, started_at, completed_at
+                 id, thread_id, ordinal, kind, provider_id, instance_id,
+                 permission_mode, prompt, attachments_json, references_json, skills_json,
+                 status, failure_json, started_at, completed_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '[]', ?, NULL, ?, ?)",
         )?
         .execute(params![
-            thread.id,
             turn_id,
-            TurnKind::Imported.as_str(),
+            thread.id,
             ordinal,
-            thread.instance_id,
+            TurnKind::Imported.as_str(),
             thread.provider.provider,
+            thread.instance_id,
+            thread.permission_mode.as_str(),
             imported.prompt,
             TurnStatus::Completed.as_str(),
-            thread.permission_mode.as_str(),
             started_at,
             completed_at,
         ])?;
@@ -290,13 +299,11 @@ fn insert_imported_turns_in_tx(
                 .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
             tx.prepare_cached(
                 "INSERT INTO turn_items (
-                     thread_id, turn_id, item_id, ordinal, kind, status,
-                     payload_json, created_at, completed_at
+                     turn_id, id, ordinal, kind, status, payload_json, created_at, completed_at
                  )
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )?
             .execute(params![
-                thread.id,
                 turn_id,
                 item.id(),
                 item_ordinal as i64,
@@ -309,7 +316,7 @@ fn insert_imported_turns_in_tx(
         }
 
         upsert_turn_doc_index(tx, thread.id, turn_id, DOC_KIND_PROMPT, &imported.prompt)?;
-        let assistant_text = extract_assistant_text_for_turn(tx, thread.id, turn_id)?;
+        let assistant_text = extract_assistant_text_for_turn(tx, turn_id)?;
         upsert_turn_doc_index(tx, thread.id, turn_id, DOC_KIND_ASSISTANT, &assistant_text)?;
     }
     Ok(())
@@ -325,15 +332,20 @@ impl Store {
     ) -> Result<PersistImportedThreadOutcome, RuntimeError> {
         let tx = self.write_tx()?;
         let thread = &input.thread;
-        let native_session = thread.native_session.as_deref().ok_or_else(|| {
-            RuntimeError::SessionOps(SessionOpsError::NativeSessionImportFailed(
-                "导入线程缺少有效的原生会话标识".into(),
-            ))
-        })?;
+        let native_session_id = thread
+            .native_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                RuntimeError::SessionOps(SessionOpsError::NativeSessionImportFailed(
+                    "导入线程缺少有效的原生会话标识".into(),
+                ))
+            })?;
 
         // Dual deduplication inside the write transaction closes any TOCTOU window across active
         // and historical bindings (including threads that previously switched providers).
-        if let Some(owner) = find_owner_in_tx(&tx, &thread.instance_id, native_session)? {
+        if let Some(owner) = find_owner_in_tx(&tx, &thread.instance_id, native_session_id)? {
             return Ok(PersistImportedThreadOutcome::AlreadyImported {
                 existing_thread_id: owner.thread_id,
             });
@@ -349,18 +361,39 @@ impl Store {
             truncate_imported_turns(input.imported_turns, input.max_turns, input.max_bytes);
         let history_truncated = input.adapter_truncated || locally_truncated;
         let imported_turn_count = kept_turns.len() as u32;
+        let normalized_title = normalize_stored_title(thread.title.as_deref()).or_else(|| {
+            kept_turns
+                .first()
+                .map(|turn| derive_auto_title(&turn.prompt))
+                .filter(|title| !title.is_empty())
+        });
 
         insert_imported_thread_row(
             &tx,
             thread,
             resolved_workspace_id,
             &resolved_workspace_str,
+            normalized_title.as_deref(),
             history_truncated,
             now_ms,
         )?;
 
         insert_imported_turns_in_tx(&tx, thread, &kept_turns, now_ms)?;
-        upsert_title_index(&tx, thread.id, thread.title.as_deref())?;
+        let max_ord = super::max_non_compaction_ordinal_in_tx(&tx, thread.id)?;
+        super::upsert_thread_session_cursor_in_tx(
+            &tx,
+            &super::UpsertThreadSessionCursorInput {
+                thread_id: thread.id,
+                active_instance_id: &thread.instance_id,
+                instance_id: &thread.instance_id,
+                provider_id: &thread.provider.provider,
+                continuation_identity: input.continuation_identity.as_deref(),
+                native_session_id,
+                last_seen_turn_ordinal: max_ord,
+                updated_at: now_ms,
+            },
+        )?;
+        upsert_title_index(&tx, thread.id, normalized_title.as_deref())?;
         let hydrated = tx.query_row(
             &format!("{THREAD_SELECT} WHERE t.id = ?"),
             [thread.id],

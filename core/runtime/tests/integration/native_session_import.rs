@@ -42,7 +42,7 @@ use common::wait_turn_terminal;
 /// Recorded follow-up turn dispatch captured by `MockImportAdapter::connect`.
 #[derive(Clone, Debug)]
 struct CapturedDispatch {
-    native_session: Option<String>,
+    native_session_id: Option<String>,
     prompt: String,
     permission_mode: PermissionMode,
 }
@@ -111,7 +111,7 @@ impl ProviderAdapter for MockImportAdapter {
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
             let (evt_tx, evt_rx) = mpsc::channel::<ProviderEvent>(32);
-            let resumed_session = context.native_session.clone();
+            let resumed_session = context.native_session_id.clone();
             tokio::spawn(async move {
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
@@ -123,7 +123,7 @@ impl ProviderAdapter for MockImportAdapter {
                                 ..
                             } = input;
                             captured.lock().unwrap().push(CapturedDispatch {
-                                native_session: resumed_session.clone(),
+                                native_session_id: resumed_session.clone(),
                                 prompt: prompt.clone(),
                                 permission_mode,
                             });
@@ -187,18 +187,23 @@ impl ProviderAdapter for MockImportAdapter {
     /// Returns the configured history record for `native_session` or `NotFound`.
     fn read_native_session_history(
         &self,
-        native_session: String,
+        native_session_id: String,
         _workspace: Option<PathBuf>,
         _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
-        let history = self.histories.lock().unwrap().get(&native_session).cloned();
-        Box::pin(async move { history.ok_or(NativeSessionOpError::NotFound(native_session)) })
+        let history = self
+            .histories
+            .lock()
+            .unwrap()
+            .get(&native_session_id)
+            .cloned();
+        Box::pin(async move { history.ok_or(NativeSessionOpError::NotFound(native_session_id)) })
     }
 
     /// Returns the configured external lock status for `native_session`.
     fn check_native_session_external_lock(
         &self,
-        native_session: String,
+        native_session_id: String,
         _workspace: Option<PathBuf>,
         _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
@@ -206,7 +211,7 @@ impl ProviderAdapter for MockImportAdapter {
             .locks
             .lock()
             .unwrap()
-            .get(&native_session)
+            .get(&native_session_id)
             .cloned()
             .unwrap_or(ExternalSessionLockStatus::Free);
         Box::pin(async move { Ok(status) })
@@ -220,7 +225,7 @@ impl ProviderAdapter for MockImportAdapter {
     ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
         Box::pin(async move {
             Ok(ForkNativeSessionResult {
-                native_session: format!("{}-copy", request.source_native_session),
+                native_session_id: format!("{}-copy", request.source_native_session_id),
                 continuation_identity: Some("mock-identity".into()),
                 title: request.title.map(|t| format!("{t} (副本)")),
             })
@@ -232,7 +237,7 @@ impl ProviderAdapter for MockImportAdapter {
 fn build_summaries(count: usize, workspace: &std::path::Path) -> Vec<NativeSessionSummary> {
     (0..count)
         .map(|i| NativeSessionSummary {
-            native_session: format!("sess-{i:04}"),
+            native_session_id: format!("sess-{i:04}"),
             title: Some(format!("Session #{i}")),
             preview: Some(format!("Prompt #{i}")),
             workspace_path: Some(workspace.to_path_buf()),
@@ -354,7 +359,7 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
 
     let adapter = Arc::new(MockImportAdapter::new("mock-a"));
     adapter.sessions.lock().unwrap().push(NativeSessionSummary {
-        native_session: "ext-dedup-1".into(),
+        native_session_id: "ext-dedup-1".into(),
         title: Some("Original External Session".into()),
         preview: Some("Inspect storage".into()),
         workspace_path: Some(workspace.clone()),
@@ -367,7 +372,7 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
     adapter.histories.lock().unwrap().insert(
         "ext-dedup-1".into(),
         NativeSessionHistory {
-            native_session: "ext-dedup-1".into(),
+            native_session_id: "ext-dedup-1".into(),
             title: Some("Original External Session".into()),
             workspace_path: Some(workspace.clone()),
             turns: vec![ImportedTurnRecord {
@@ -396,7 +401,7 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "mock-a".into(),
             items: vec![ImportNativeSessionItem {
-                native_session: "ext-dedup-1".into(),
+                native_session_id: "ext-dedup-1".into(),
                 workspace_id: None,
                 workspace_path: Some(workspace.clone()),
                 import_as_copy: false,
@@ -410,7 +415,7 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
     let imported_thread = first.outcomes[0].thread.clone().expect("imported thread");
     assert!(imported_thread.imported_at.is_some());
     assert_eq!(
-        imported_thread.native_session.as_deref(),
+        imported_thread.native_session_id.as_deref(),
         Some("ext-dedup-1")
     );
 
@@ -419,7 +424,7 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "mock-a".into(),
             items: vec![ImportNativeSessionItem {
-                native_session: "ext-dedup-1".into(),
+                native_session_id: "ext-dedup-1".into(),
                 workspace_id: None,
                 workspace_path: Some(workspace.clone()),
                 import_as_copy: false,
@@ -443,13 +448,58 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.execute(
-            "UPDATE threads SET instance_id = 'mock-b', provider = 'mock-b', native_session = 'mock-b-sess' WHERE id = ?",
+            "UPDATE threads SET instance_id = 'mock-b', provider_id = 'mock-b', native_session_id = 'mock-b-sess' WHERE id = ?",
             params![imported_thread.id],
         )
         .unwrap();
     }
 
-    // Without an active binding pointing at `('mock-a', 'ext-dedup-1')`, listing & re-import treat it as fresh.
+    // While `'mock-a'` retains a parked cursor in `thread_session_cursors`, listing & non-copy
+    // re-import still deduplicate back to `imported_thread.id`.
+    let parked_listed = runtime
+        .list_native_sessions(ListNativeSessionsRequest {
+            instance_id: "mock-a".into(),
+            workspace_path: Some(workspace.clone()),
+            cursor: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(parked_listed.sessions.len(), 1);
+    assert_eq!(
+        parked_listed.sessions[0].existing_thread_id,
+        Some(imported_thread.id)
+    );
+    let parked_reimport = runtime
+        .import_native_sessions(ImportNativeSessionsRequest {
+            instance_id: "mock-a".into(),
+            items: vec![ImportNativeSessionItem {
+                native_session_id: "ext-dedup-1".into(),
+                workspace_id: None,
+                workspace_path: Some(workspace.clone()),
+                import_as_copy: false,
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(parked_reimport.imported_count, 0);
+    assert_eq!(parked_reimport.skipped_count, 1);
+    assert_eq!(
+        parked_reimport.outcomes[0].kind,
+        ImportNativeSessionOutcomeKind::AlreadyImported
+    );
+
+    // Deleting the parked cursor row (representing FreshStart or eviction) releases `('mock-a', 'ext-dedup-1')`.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            "DELETE FROM thread_session_cursors WHERE thread_id = ? AND instance_id = 'mock-a'",
+            params![imported_thread.id],
+        )
+        .unwrap();
+    }
+
+    // Without an active binding or parked cursor pointing at `('mock-a', 'ext-dedup-1')`, listing & re-import treat it as fresh.
     let listed = runtime
         .list_native_sessions(ListNativeSessionsRequest {
             instance_id: "mock-a".into(),
@@ -466,7 +516,7 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "mock-a".into(),
             items: vec![ImportNativeSessionItem {
-                native_session: "ext-dedup-1".into(),
+                native_session_id: "ext-dedup-1".into(),
                 workspace_id: None,
                 workspace_path: Some(workspace),
                 import_as_copy: false,
@@ -491,7 +541,7 @@ async fn import_blocks_external_lock_and_clones_independent_copy_on_import_as_co
 
     let adapter = Arc::new(MockImportAdapter::new("claude-mock"));
     adapter.sessions.lock().unwrap().push(NativeSessionSummary {
-        native_session: "ext-locked".into(),
+        native_session_id: "ext-locked".into(),
         title: Some("Active Terminal Session".into()),
         preview: None,
         workspace_path: Some(workspace.clone()),
@@ -511,7 +561,7 @@ async fn import_blocks_external_lock_and_clones_independent_copy_on_import_as_co
     adapter.histories.lock().unwrap().insert(
         "ext-locked".into(),
         NativeSessionHistory {
-            native_session: "ext-locked".into(),
+            native_session_id: "ext-locked".into(),
             title: Some("Active Terminal Session".into()),
             workspace_path: Some(workspace.clone()),
             turns: vec![ImportedTurnRecord {
@@ -557,7 +607,7 @@ async fn import_blocks_external_lock_and_clones_independent_copy_on_import_as_co
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "claude-mock".into(),
             items: vec![ImportNativeSessionItem {
-                native_session: "ext-locked".into(),
+                native_session_id: "ext-locked".into(),
                 workspace_id: None,
                 workspace_path: Some(workspace.clone()),
                 import_as_copy: false,
@@ -581,7 +631,7 @@ async fn import_blocks_external_lock_and_clones_independent_copy_on_import_as_co
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "claude-mock".into(),
             items: vec![ImportNativeSessionItem {
-                native_session: "ext-locked".into(),
+                native_session_id: "ext-locked".into(),
                 workspace_id: None,
                 workspace_path: Some(workspace),
                 import_as_copy: true,
@@ -592,7 +642,7 @@ async fn import_blocks_external_lock_and_clones_independent_copy_on_import_as_co
     assert_eq!(cloned.imported_count, 1);
     assert_eq!(cloned.failed_count, 0);
     let thread = cloned.outcomes[0].thread.as_ref().unwrap();
-    assert_eq!(thread.native_session.as_deref(), Some("ext-locked-copy"));
+    assert_eq!(thread.native_session_id.as_deref(), Some("ext-locked-copy"));
 }
 
 #[tokio::test]
@@ -626,7 +676,7 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
     adapter.histories.lock().unwrap().insert(
         "sess-200".into(),
         NativeSessionHistory {
-            native_session: "sess-200".into(),
+            native_session_id: "sess-200".into(),
             title: Some("Exact 200 Turns".into()),
             workspace_path: Some(workspace.clone()),
             turns: make_turns(NATIVE_SESSION_IMPORT_MAX_TURNS),
@@ -640,7 +690,7 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
     adapter.histories.lock().unwrap().insert(
         "sess-201".into(),
         NativeSessionHistory {
-            native_session: "sess-201".into(),
+            native_session_id: "sess-201".into(),
             title: Some("Overflow 201 Turns".into()),
             workspace_path: Some(workspace.clone()),
             turns: make_turns(NATIVE_SESSION_IMPORT_MAX_TURNS + 1),
@@ -665,7 +715,7 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
     adapter.histories.lock().unwrap().insert(
         "sess-4mib".into(),
         NativeSessionHistory {
-            native_session: "sess-4mib".into(),
+            native_session_id: "sess-4mib".into(),
             title: Some("Exact 4MiB".into()),
             workspace_path: Some(workspace.clone()),
             turns: exact_4mib_turns.clone(),
@@ -681,7 +731,7 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
     adapter.histories.lock().unwrap().insert(
         "sess-4mib-plus-1".into(),
         NativeSessionHistory {
-            native_session: "sess-4mib-plus-1".into(),
+            native_session_id: "sess-4mib-plus-1".into(),
             title: Some("4MiB Plus One Byte".into()),
             workspace_path: Some(workspace.clone()),
             turns: overflow_4mib_turns,
@@ -703,25 +753,25 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
             instance_id: "mock-bounds".into(),
             items: vec![
                 ImportNativeSessionItem {
-                    native_session: "sess-200".into(),
+                    native_session_id: "sess-200".into(),
                     workspace_id: None,
                     workspace_path: Some(workspace.clone()),
                     import_as_copy: false,
                 },
                 ImportNativeSessionItem {
-                    native_session: "sess-201".into(),
+                    native_session_id: "sess-201".into(),
                     workspace_id: None,
                     workspace_path: Some(workspace.clone()),
                     import_as_copy: false,
                 },
                 ImportNativeSessionItem {
-                    native_session: "sess-4mib".into(),
+                    native_session_id: "sess-4mib".into(),
                     workspace_id: None,
                     workspace_path: Some(workspace.clone()),
                     import_as_copy: false,
                 },
                 ImportNativeSessionItem {
-                    native_session: "sess-4mib-plus-1".into(),
+                    native_session_id: "sess-4mib-plus-1".into(),
                     workspace_id: None,
                     workspace_path: Some(workspace.clone()),
                     import_as_copy: false,
@@ -776,7 +826,7 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
 
     let dispatches = adapter.captured.lock().unwrap().clone();
     assert_eq!(dispatches.len(), 1);
-    assert_eq!(dispatches[0].native_session.as_deref(), Some("sess-200"));
+    assert_eq!(dispatches[0].native_session_id.as_deref(), Some("sess-200"));
     assert_eq!(dispatches[0].prompt, "Continue right here");
     assert_eq!(dispatches[0].permission_mode, PermissionMode::Ask);
 }

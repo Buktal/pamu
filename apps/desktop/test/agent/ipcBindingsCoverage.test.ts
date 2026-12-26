@@ -39,16 +39,16 @@ import {
   createTerminal,
   createThread,
   deleteArchivedThreads,
-  deleteComposerDraft,
   deleteThread,
+  deleteThreadDraft,
   discardGitFiles,
   fetchGitRemote,
   fetchThreadSnapshot,
   getBranchPullRequestStatus,
   getCheckpointDiff,
-  getComposerDraft,
   getGitDiff,
   getGitStatus,
+  getThreadDraft,
   getThreadHistoryAroundTurn,
   getThreadTrace,
   getTurnItemDetail,
@@ -88,7 +88,7 @@ import {
   stopTerminal,
   switchGitBranch,
   unstageGitFiles,
-  upsertComposerDraft,
+  upsertThreadDraft,
   validateWorkspaceReferences,
   watchWorkspaceDirectories,
   writeTerminal,
@@ -455,12 +455,12 @@ describe("generated IPC bindings dispatch coverage", () => {
     await restoreThread("th-1");
     await deleteArchivedThreads(["th-1"]);
     await deleteThread("th-1");
-    await getComposerDraft("th-1");
-    await upsertComposerDraft({
+    await getThreadDraft("th-1");
+    await upsertThreadDraft({
       threadId: "th-1",
-      text: "Draft prompt",
+      prompt: "Draft prompt",
     });
-    await deleteComposerDraft("th-1");
+    await deleteThreadDraft("th-1");
     await fetchThreadSnapshot("th-1");
     await getThreadHistoryAroundTurn({ threadId: "th-1", turnId: "turn-1" });
     await getThreadTrace("th-1");
@@ -482,7 +482,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     await listNativeSessions({ instanceId: "claude" });
     await importNativeSessions({
       instanceId: "claude",
-      items: [{ nativeSession: "sess-1" }],
+      items: [{ nativeSessionId: "sess-1" }],
     });
     await previewProviderSwitch({
       threadId: "th-1",
@@ -503,9 +503,9 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_restore_thread",
       "agent_delete_archived_threads",
       "agent_delete_thread",
-      "agent_get_composer_draft",
-      "agent_upsert_composer_draft",
-      "agent_delete_composer_draft",
+      "agent_get_thread_draft",
+      "agent_upsert_thread_draft",
+      "agent_delete_thread_draft",
       "agent_snapshot",
       "agent_get_thread_history_around_turn",
       "agent_get_thread_trace",

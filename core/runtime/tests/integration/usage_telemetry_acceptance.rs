@@ -88,7 +88,7 @@ impl ProviderAdapter for AcceptanceProvider {
                         let _ = evt_tx
                             .send(ProviderEvent::SessionBound {
                                 turn_id,
-                                native_session: "live-int-sess".into(),
+                                native_session_id: "live-int-sess".into(),
                             })
                             .await;
                         let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -203,7 +203,7 @@ fn make_usage_record(
         thread_title_snapshot: title.map(str::to_string),
         instance_id: Some(provider.to_string()),
         provider: provider.to_string(),
-        native_session: Some(format!("ns-{turn_id}")),
+        native_session_id: Some(format!("ns-{turn_id}")),
         model_id: model_id.map(str::to_string),
         started_at: completed_at - 1_000,
         completed_at,
@@ -313,7 +313,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
         2_000,
         Some(120_000_000),
     );
-    rec1.native_session = Some("shared-sess".into());
+    rec1.native_session_id = Some("shared-sess".into());
     assert!(runtime.record_usage(rec1.clone()).await.expect("rec1"));
     // Duplicate `turn_id` is idempotent.
     assert!(!runtime.record_usage(rec1).await.expect("rec1 dup"));

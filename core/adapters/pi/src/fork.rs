@@ -53,7 +53,7 @@ pub(crate) async fn run_fork_native_session(
     request: ForkNativeSessionRequest,
     launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
-    let source_raw = request.source_native_session.trim();
+    let source_raw = request.source_native_session_id.trim();
     if source_raw.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Source thread is missing a valid Pi native session file path".into(),
@@ -118,14 +118,15 @@ pub(crate) async fn run_fork_native_session(
             if canonical_final != canonical_copy {
                 let _ = fs::remove_file(&copied_path);
             }
-            let native_session = canonical_final
-                .into_os_string()
-                .into_string()
-                .map_err(|_| {
-                    NativeSessionOpError::Io("Forked Pi session path is not valid UTF-8".into())
-                })?;
+            let native_session_id =
+                canonical_final
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| {
+                        NativeSessionOpError::Io("Forked Pi session path is not valid UTF-8".into())
+                    })?;
             Ok(ForkNativeSessionResult {
-                native_session,
+                native_session_id,
                 continuation_identity: Some(continuation_identity(&launch)),
                 title: request.title,
             })

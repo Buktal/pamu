@@ -56,16 +56,16 @@ function makeWorktreeThread(overrides: Partial<Thread> = {}): Thread {
     instanceAccentColor: "orange",
     instanceDeleted: false,
     title: "Refactor worktree flow",
-    titleLocked: false,
-    nativeSession: null,
+    isTitleLocked: false,
+    nativeSessionId: null,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
-    importSourceProvider: null,
-    importHistoryTruncated: false,
+    importSourceProviderId: null,
+    isImportHistoryTruncated: false,
     importedAt: null,
     contextUsage: null,
-    contextUsagePending: false,
+    isContextUsagePending: false,
     permissionMode: "read_only",
     modelId: null,
     reasoningEffort: null,
@@ -224,6 +224,35 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     );
     expect(nonExclusiveHtml).not.toContain(
       'data-testid="delete-thread-worktree-section"',
+    );
+    expect(nonExclusiveHtml).not.toContain('data-slot="status-alert"');
+    expect(nonExclusiveHtml).not.toContain('data-slot="status-badge"');
+    expect(nonExclusiveHtml).toContain("Claude Code · 包含 3 条本地回复记录");
+
+    // Untitled chat with live work shows inline warning without duplicating provider name in title.
+    const liveUntitledHtml = await renderInLocale(
+      "zh-CN",
+      createElement(ThreadDeleteDialogBody, {
+        thread: makeWorktreeThread({ title: null }),
+        preview: {
+          ...makePreview(null),
+          threadTitle: null,
+          localTurnCount: 0,
+          hasActiveTurn: true,
+          pendingInteractionCount: 1,
+        },
+        loadingPreview: false,
+        previewError: null,
+        deleting: false,
+        removeWorktreeChecked: false,
+        onRemoveWorktreeChange: () => {},
+      }),
+    );
+    expect(liveUntitledHtml).toContain("新对话");
+    expect(liveUntitledHtml).not.toContain("新对话 · Claude Code");
+    expect(liveUntitledHtml).toContain("Claude Code · 尚无本地回复记录");
+    expect(liveUntitledHtml).toContain(
+      'data-testid="delete-thread-live-work-warning"',
     );
 
     // Dirty exclusive worktree checked: shows warning surface + force-discard warning.

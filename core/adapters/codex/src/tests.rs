@@ -753,4 +753,46 @@ mod events {
             "reasoning_channel must remain bounded by MAX_TRACKED_REASONING_ITEMS"
         );
     }
+
+    /// Verifies Codex wire-exit escaping neutralizes `$name` skill triggers in handoff context
+    /// while leaving `$100` currency untouched, and emits structured `skill` input items.
+    #[tokio::test]
+    async fn escapes_handoff_dollar_triggers_and_emits_structured_skill_items() {
+        use pamu_provider_api::{SkillReference, TurnInput};
+
+        assert_eq!(
+            crate::turn_input::escape_codex_handoff_triggers(
+                "Run $deploy for $100 and $_helper now"
+            ),
+            "Run $\u{2060}deploy for $100 and $\u{2060}_helper now"
+        );
+        assert_eq!(
+            crate::turn_input::escape_codex_handoff_triggers("Total cost $100 only"),
+            "Total cost $100 only"
+        );
+
+        let input = TurnInput {
+            prompt: "Ship $deploy".into(),
+            handoff_context: Some("Earlier: user mentioned $review and $100".into()),
+            skills: vec![SkillReference {
+                name: "deploy".into(),
+                path: None,
+                resolved_path: Some("/repo/.agents/skills/deploy/SKILL.md".into()),
+                user_invocation_only: false,
+            }],
+            ..TurnInput::default()
+        };
+        let items = crate::turn_input::build_codex_turn_input(&input).await;
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["type"], "text");
+        assert_eq!(
+            items[0]["text"],
+            "Earlier: user mentioned $\u{2060}review and $100"
+        );
+        assert_eq!(items[1]["type"], "text");
+        assert_eq!(items[1]["text"], "Ship $deploy");
+        assert_eq!(items[2]["type"], "skill");
+        assert_eq!(items[2]["name"], "deploy");
+        assert_eq!(items[2]["path"], "/repo/.agents/skills/deploy/SKILL.md");
+    }
 }

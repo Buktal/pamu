@@ -146,8 +146,8 @@ async fn run(
     let workspace = context.workspace.clone();
     let result = open(&mut peer, context).await;
     let reason = match result {
-        Ok(native_session) => {
-            let mut session = Session::new(peer, workspace, native_session, events.clone());
+        Ok(native_session_id) => {
+            let mut session = Session::new(peer, workspace, native_session_id, events.clone());
             for notice in startup_notices {
                 if events
                     .send(ProviderEvent::Notice {
@@ -187,7 +187,7 @@ async fn open(peer: &mut Peer, context: SessionContext) -> Result<String, String
     .await?;
     peer.send_frame(&json!({ "method": "initialized" })).await?;
     let cwd = context.workspace;
-    let result = match context.native_session.as_ref() {
+    let result = match context.native_session_id.as_ref() {
         Some(id) => {
             peer.call(
                 "thread/resume",
@@ -210,23 +210,23 @@ async fn open(peer: &mut Peer, context: SessionContext) -> Result<String, String
             .await?
         }
     };
-    let native_session = result["thread"]["id"]
+    let native_session_id = result["thread"]["id"]
         .as_str()
         .ok_or("Codex did not return a native thread ID")?;
     if context
-        .native_session
-        .is_some_and(|id| native_session != id)
+        .native_session_id
+        .is_some_and(|id| native_session_id != id)
     {
         return Err("Codex returned an unbound thread".into());
     }
-    Ok(native_session.into())
+    Ok(native_session_id.into())
 }
 
 /// Stateful JSON-RPC session multiplexing Pamu commands against `codex app-server` notifications.
 pub(super) struct Session {
     pub(super) peer: Peer,
     workspace: PathBuf,
-    pub(super) native_session: String,
+    pub(super) native_session_id: String,
     last_permission_mode: Option<PermissionMode>,
     last_model_id: Option<String>,
     last_reasoning_effort: Option<String>,
@@ -242,13 +242,13 @@ impl Session {
     fn new(
         peer: Peer,
         workspace: PathBuf,
-        native_session: String,
+        native_session_id: String,
         events: mpsc::Sender<ProviderEvent>,
     ) -> Self {
         Self {
             peer,
             workspace,
-            native_session,
+            native_session_id,
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -312,7 +312,7 @@ impl Session {
                 .call(
                     "thread/resume",
                     json!({
-                        "threadId": self.native_session,
+                        "threadId": self.native_session_id,
                         "cwd": self.workspace,
                         "developerInstructions": INLINE_CODE_COMMENT_INSTRUCTIONS,
                     }),
@@ -324,13 +324,13 @@ impl Session {
         self.last_reasoning_effort = requested_effort.clone();
         self.emit(ProviderEvent::SessionBound {
             turn_id,
-            native_session: self.native_session.clone(),
+            native_session_id: self.native_session_id.clone(),
         })
         .await?;
         let (approval_policy, sandbox_policy) = codex_turn_policy(input.permission_mode);
         let codex_input = build_codex_turn_input(&input).await;
         let mut params = json!({
-            "threadId": self.native_session,
+            "threadId": self.native_session_id,
             "input": codex_input,
             "approvalPolicy": approval_policy,
             "sandboxPolicy": sandbox_policy,
@@ -377,7 +377,7 @@ impl Session {
             .send(
                 "turn/interrupt",
                 json!({
-                    "threadId": self.native_session,
+                    "threadId": self.native_session_id,
                     "turnId": native,
                 }),
             )
@@ -431,7 +431,7 @@ impl Session {
                 return self.request(id, method, params).await;
             }
             if method == "account/rateLimits/updated"
-                || params["threadId"].as_str() == Some(&self.native_session)
+                || params["threadId"].as_str() == Some(&self.native_session_id)
             {
                 self.notification(method, params).await?;
             } else if let Some(child_id) = params["threadId"].as_str()
@@ -480,7 +480,7 @@ impl Session {
     /// Translates an incoming Codex server reverse request (parent or tracked child thread) into `InteractionOpened`.
     async fn request(&mut self, id: &Value, method: &str, params: &Value) -> Result<(), String> {
         let target_thread = params["threadId"].as_str();
-        let is_parent = target_thread == Some(self.native_session.as_str());
+        let is_parent = target_thread == Some(self.native_session_id.as_str());
         let child_thread =
             target_thread.filter(|id| !is_parent && self.subagents.contains_child_thread(id));
         if !is_parent && child_thread.is_none() {

@@ -3,6 +3,9 @@
 
 // --- Context Handoff bounds ---
 
+/// Maximum parked per-instance native session cursors retained on a single thread.
+pub const MAX_THREAD_SESSION_CURSORS: usize = 16;
+
 /// Maximum token budget carried across a cross-provider context handoff (whichever limit hits first).
 pub const CONTEXT_HANDOFF_MAX_TOKENS: u32 = 16_000;
 

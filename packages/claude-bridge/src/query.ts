@@ -166,7 +166,7 @@ function consumeMessage(
     emit({
       type: "sessionBound",
       turnId: turn.id,
-      nativeSession: message.session_id,
+      nativeSessionId: message.session_id,
     });
     syncCatalogForQuery(run);
     markStarted(turn);

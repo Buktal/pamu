@@ -1,7 +1,7 @@
 //! Runtime integration tests for context compaction:
 //! capability/empty-thread gating, queued compaction (max 1) and post-compaction normal-turn
 //! queueing, 180s wall-clock timeout + 15s interrupt watchdog cancellation, exit-barrier
-//! `active_compactions` reporting, and `context_usage_pending` lifecycle.
+//! `active_compactions` reporting, and `is_context_usage_pending` lifecycle.
 
 use crate::common::ProviderCapabilitiesTestExt;
 use std::{
@@ -95,7 +95,7 @@ impl ProviderAdapter for CompactionTestAdapter {
                             let _ = evt_tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: "ses-mock-1".into(),
+                                    native_session_id: "ses-mock-1".into(),
                                 })
                                 .await;
                             let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -261,7 +261,7 @@ async fn create_mock_thread(runtime: &AgentRuntime, workspace: &std::path::Path)
 }
 
 #[tokio::test]
-async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
+async fn compaction_gating_empty_thread_and_is_context_usage_pending_lifecycle() {
     let dir = tempfile::tempdir().unwrap();
     let adapter = Arc::new(CompactionTestAdapter::new(
         ProviderCapabilities::default().with_overrides(|caps| {
@@ -309,9 +309,9 @@ async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
         snap1.thread.context_usage.map(|u| u.used_tokens),
         Some(42_000)
     );
-    assert!(!snap1.thread.context_usage_pending);
+    assert!(!snap1.thread.is_context_usage_pending);
 
-    // 3. Compact WITHOUT adapter reporting post-compaction usage -> sets context_usage_pending = true.
+    // 3. Compact WITHOUT adapter reporting post-compaction usage -> sets is_context_usage_pending = true.
     let res = runtime
         .compact_thread(CompactThreadRequest {
             thread_id,
@@ -329,8 +329,8 @@ async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
 
     let snap2 = runtime.snapshot(thread_id).await.unwrap();
     assert!(
-        snap2.thread.context_usage_pending,
-        "compaction without fresh post-usage must set context_usage_pending=true"
+        snap2.thread.is_context_usage_pending,
+        "compaction without fresh post-usage must set is_context_usage_pending=true"
     );
     let compact_turn = snap2
         .turns
@@ -348,7 +348,7 @@ async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
         } if summary == "summary:keep API decisions" && inst == "keep API decisions"
     )));
 
-    // 4. Subsequent normal turn emits ContextUsageUpdated -> clears context_usage_pending = false.
+    // 4. Subsequent normal turn emits ContextUsageUpdated -> clears is_context_usage_pending = false.
     let turn3 = Uuid::new_v4();
     runtime
         .send(thread_id, turn3, "follow up".into())
@@ -360,8 +360,8 @@ async fn compaction_gating_empty_thread_and_context_usage_pending_lifecycle() {
     );
     let snap3 = runtime.snapshot(thread_id).await.unwrap();
     assert!(
-        !snap3.thread.context_usage_pending,
-        "next ContextUsageUpdated must clear context_usage_pending"
+        !snap3.thread.is_context_usage_pending,
+        "next ContextUsageUpdated must clear is_context_usage_pending"
     );
 
     runtime.shutdown().await;
@@ -513,7 +513,7 @@ async fn compaction_queues_max_one_during_active_turn_and_queues_normal_turns_du
     );
 
     let final_snap = runtime.snapshot(thread_id).await.unwrap();
-    assert!(!final_snap.thread.context_usage_pending);
+    assert!(!final_snap.thread.is_context_usage_pending);
     assert_eq!(
         final_snap
             .turns

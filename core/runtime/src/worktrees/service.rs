@@ -488,12 +488,12 @@ impl ManagedWorktreeService {
                 let trust_status = self
                     .resolve_setup_hook_trust_status(
                         ctx.workspace_id,
-                        &hook.item_key,
+                        &hook.extension_key,
                         &hook.declaration_digest,
                     )
                     .await;
                 Some(WorktreeSetupHookInfo {
-                    item_key: hook.item_key,
+                    extension_key: hook.extension_key,
                     command: hook.command,
                     declaration_digest: hook.declaration_digest,
                     trust_status,
@@ -508,7 +508,7 @@ impl ManagedWorktreeService {
     async fn resolve_setup_hook_trust_status(
         &self,
         workspace_id: Uuid,
-        item_key: &str,
+        extension_key: &str,
         expected_digest: &str,
     ) -> WorkspaceExtensionTrustStatus {
         let Ok(records) = self
@@ -522,7 +522,7 @@ impl ManagedWorktreeService {
         crate::extensions::evaluate_declaration_trust_status(
             &records,
             WorkspaceExtensionKind::ProjectHook,
-            item_key,
+            extension_key,
             expected_digest,
         )
     }

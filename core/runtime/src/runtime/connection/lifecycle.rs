@@ -74,7 +74,7 @@ impl State {
             let context = SessionContext {
                 launch: runtime_launch,
                 workspace: workspace.clone(),
-                native_session: record.native_session.clone(),
+                native_session_id: record.native_session_id.clone(),
                 permission_mode,
                 model_id: model_id.clone(),
                 reasoning_effort: reasoning_effort.clone(),

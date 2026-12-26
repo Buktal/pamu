@@ -432,24 +432,26 @@ function useActiveTurnInterrupt(
   const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
   const interruptInFlightRef = useRef<string | null>(null);
 
-  return useCallback(async () => {
-    if (!activeTurn || !canInterrupt) return;
-    if (interruptInFlightRef.current === activeTurn.id) return;
+  return useCallback(async (): Promise<boolean> => {
+    if (!activeTurn || !canInterrupt) return false;
+    if (interruptInFlightRef.current === activeTurn.id) return false;
 
     interruptInFlightRef.current = activeTurn.id;
     setIsInterrupting(true);
     setThreadSendError(threadId, null);
     try {
       await interruptTurn({ threadId, turnId: activeTurn.id });
+      return true;
     } catch (error) {
       if (isTurnNotActiveError(error)) {
         void threadProjectionStore.getState().syncActiveThreadSnapshot();
-      } else {
-        setThreadSendError(
-          threadId,
-          extractErrorMessage(error) || t("errors.interruptTurnFailed"),
-        );
+        return true;
       }
+      setThreadSendError(
+        threadId,
+        extractErrorMessage(error) || t("errors.interruptTurnFailed"),
+      );
+      return false;
     } finally {
       if (interruptInFlightRef.current === activeTurn.id) {
         interruptInFlightRef.current = null;

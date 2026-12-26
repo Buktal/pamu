@@ -6,6 +6,7 @@
 
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type {
+  SkillReference,
   WorkspaceReference,
   WorkspaceReferenceIssue,
   WorkspaceReferenceKind,
@@ -41,16 +42,22 @@ import {
   workspaceReferenceIssueMessageKey,
   workspaceReferenceLabelFromPath,
 } from "./referenceMarkdown";
+import {
+  $collectSkillReferences,
+  $createSkillMentionNode,
+} from "./SkillMentionNode";
 
 export interface ComposerRichDraftPayload {
   editorStateJson: string;
   references: WorkspaceReference[];
+  skills?: SkillReference[];
 }
 
 export interface ComposerEditorChange {
   text: string;
   editorStateJson: string;
   references: WorkspaceReference[];
+  skills: SkillReference[];
   hasInvalidReferences: boolean;
 }
 
@@ -61,7 +68,7 @@ export interface ComposerEditorHandle {
   loadDraft: (payload: ComposerLoadPayload) => ComposerLoadedSnapshot | null;
   insertMentionTrigger: () => void;
   insertSkillTrigger: () => void;
-  insertSkillMention: (skillName: string) => void;
+  insertSkillMention: (skill: SkillReference) => void;
   insertSlashTrigger: () => void;
   insertText: (text: string) => void;
   insertWorkspaceReference: (reference: WorkspaceReference) => void;
@@ -397,12 +404,14 @@ export function $applyWorkspaceReferenceIssues(
 export interface ComposerRichPayloadState {
   editorStateJson: string;
   references: WorkspaceReference[];
+  skills?: SkillReference[];
 }
 
 export interface ComposerLoadPayload {
   text: string;
   richDraft?: ComposerRichPayloadState | null;
   references?: readonly WorkspaceReference[];
+  skills?: readonly SkillReference[];
   validations?: readonly WorkspaceReferenceValidation[];
 }
 
@@ -410,6 +419,7 @@ export interface ComposerLoadedSnapshot {
   text: string;
   editorStateJson: string;
   references: WorkspaceReference[];
+  skills: SkillReference[];
   hasInvalidReferences: boolean;
 }
 
@@ -435,17 +445,19 @@ export function setEditorPlainTextParagraphs(
   );
 }
 
-// Reads the current prompt Markdown, serialized JSON, structured references, and invalid-token flag.
+// Reads the current prompt Markdown, serialized JSON, structured references, skills, and invalid-token flag.
 export function readEditorLexicalSnapshot(
   editor: LexicalEditor,
 ): ComposerLoadedSnapshot {
   const editorState = editor.getEditorState();
   let text = "";
   let references: WorkspaceReference[] = [];
+  let skills: SkillReference[] = [];
   let hasInvalidReferences = false;
   editorState.read(() => {
     text = $getComposerPromptMarkdown();
     references = $collectWorkspaceReferences();
+    skills = $collectSkillReferences();
     hasInvalidReferences = $collectWorkspaceReferenceNodes().some(
       (node) => node.getInvalidIssue() !== null,
     );
@@ -454,88 +466,171 @@ export function readEditorLexicalSnapshot(
     text,
     editorStateJson: JSON.stringify(editorState.toJSON()),
     references,
+    skills,
     hasInvalidReferences,
   };
 }
 
-// Reconstructs paragraphs containing inline WorkspaceReferenceNode chips matched from Markdown tokens.
-function setEditorParagraphsWithReferences(
+type InlineMatchToken =
+  | { kind: "ref"; value: WorkspaceReference }
+  | { kind: "skill"; value: SkillReference };
+
+// Finds the earliest valid inline token match on `line` at or after `cursor`.
+function findNextInlineMatch(
+  line: string,
+  cursor: number,
+  tokens: readonly string[],
+  tokenMap: ReadonlyMap<string, InlineMatchToken>,
+): { index: number; token: string } | null {
+  let bestIdx = -1;
+  let bestToken = "";
+  for (const token of tokens) {
+    const idx = line.indexOf(token, cursor);
+    if (idx === -1 || (bestIdx !== -1 && idx >= bestIdx)) continue;
+    if (tokenMap.get(token)?.kind === "skill") {
+      const afterChar = line.charAt(idx + token.length);
+      if (afterChar && /[A-Za-z0-9_-]/.test(afterChar)) continue;
+    }
+    bestIdx = idx;
+    bestToken = token;
+  }
+  return bestIdx === -1 ? null : { index: bestIdx, token: bestToken };
+}
+
+// Appends one line split into plain text, WorkspaceReferenceNode, and SkillMentionNode chips.
+function tokenizeLineIntoParagraph(
+  line: string,
+  tokens: readonly string[],
+  tokenMap: ReadonlyMap<string, InlineMatchToken>,
+  usedPaths: Set<string>,
+  usedSkills: Set<string>,
+) {
+  const paragraph = $createParagraphNode();
+  let cursor = 0;
+  while (cursor < line.length) {
+    const match = findNextInlineMatch(line, cursor, tokens, tokenMap);
+    if (!match) {
+      paragraph.append($createTextNode(line.slice(cursor)));
+      break;
+    }
+    if (match.index > cursor) {
+      paragraph.append($createTextNode(line.slice(cursor, match.index)));
+    }
+    const matched = tokenMap.get(match.token);
+    if (matched?.kind === "ref") {
+      paragraph.append($createWorkspaceReferenceNode(matched.value));
+      usedPaths.add(normalizeWorkspaceRelativePath(matched.value.relativePath));
+    } else if (matched?.kind === "skill") {
+      paragraph.append(
+        $createSkillMentionNode({
+          name: matched.value.name,
+          path: matched.value.path ?? null,
+          userInvocationOnly: Boolean(matched.value.userInvocationOnly),
+        }),
+      );
+      usedSkills.add(matched.value.name.toLowerCase());
+    }
+    cursor = match.index + match.token.length;
+  }
+  return paragraph;
+}
+
+// Appends structured references and skills whose inline tokens were absent from the serialized text.
+function appendMissingInlineTokens(
+  root: ReturnType<typeof $getRoot>,
+  references: readonly WorkspaceReference[],
+  skills: readonly SkillReference[],
+  usedPaths: ReadonlySet<string>,
+  usedSkills: ReadonlySet<string>,
+): void {
+  const missingRefs = references.filter(
+    (ref) => !usedPaths.has(normalizeWorkspaceRelativePath(ref.relativePath)),
+  );
+  const missingSkills = skills.filter(
+    (skill) => !usedSkills.has(skill.name.toLowerCase()),
+  );
+  if (missingRefs.length === 0 && missingSkills.length === 0) return;
+
+  const last = root.getLastChild();
+  const targetParagraph = $isElementNode(last)
+    ? last
+    : (() => {
+        const p = $createParagraphNode();
+        root.append(p);
+        return p;
+      })();
+  for (const ref of missingRefs) {
+    if (targetParagraph.getChildrenSize() > 0) {
+      targetParagraph.append($createTextNode(" "));
+    }
+    targetParagraph.append($createWorkspaceReferenceNode(ref));
+  }
+  for (const skill of missingSkills) {
+    if (targetParagraph.getChildrenSize() > 0) {
+      targetParagraph.append($createTextNode(" "));
+    }
+    targetParagraph.append(
+      $createSkillMentionNode({
+        name: skill.name,
+        path: skill.path ?? null,
+        userInvocationOnly: Boolean(skill.userInvocationOnly),
+      }),
+    );
+  }
+}
+
+// Reconstructs paragraphs containing inline WorkspaceReferenceNode and SkillMentionNode chips.
+function setEditorParagraphsWithTokens(
   editor: LexicalEditor,
   text: string,
   references: readonly WorkspaceReference[],
+  skills: readonly SkillReference[],
 ): void {
-  const tokenMap = new Map<string, WorkspaceReference>();
+  const tokenMap = new Map<string, InlineMatchToken>();
   for (const ref of references) {
-    tokenMap.set(buildWorkspaceReferenceMarkdown(ref), ref);
+    tokenMap.set(buildWorkspaceReferenceMarkdown(ref), {
+      kind: "ref",
+      value: ref,
+    });
+  }
+  for (const skill of skills) {
+    tokenMap.set(`$${skill.name}`, { kind: "skill", value: skill });
   }
   const tokens = Array.from(tokenMap.keys()).sort(
     (a, b) => b.length - a.length,
   );
   const usedPaths = new Set<string>();
+  const usedSkills = new Set<string>();
 
   editor.update(
     () => {
       const root = $getRoot();
       root.clear();
       for (const line of text.split("\n")) {
-        const paragraph = $createParagraphNode();
-        let cursor = 0;
-        while (cursor < line.length) {
-          let bestIdx = -1;
-          let bestToken = "";
-          for (const token of tokens) {
-            const idx = line.indexOf(token, cursor);
-            if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
-              bestIdx = idx;
-              bestToken = token;
-            }
-          }
-          if (bestIdx === -1) {
-            paragraph.append($createTextNode(line.slice(cursor)));
-            break;
-          }
-          if (bestIdx > cursor) {
-            paragraph.append($createTextNode(line.slice(cursor, bestIdx)));
-          }
-          const matchedRef = tokenMap.get(bestToken);
-          if (matchedRef) {
-            paragraph.append($createWorkspaceReferenceNode(matchedRef));
-            usedPaths.add(
-              normalizeWorkspaceRelativePath(matchedRef.relativePath),
-            );
-          }
-          cursor = bestIdx + bestToken.length;
-        }
-        root.append(paragraph);
+        root.append(
+          tokenizeLineIntoParagraph(
+            line,
+            tokens,
+            tokenMap,
+            usedPaths,
+            usedSkills,
+          ),
+        );
       }
-
-      const missingRefs = references.filter(
-        (ref) =>
-          !usedPaths.has(normalizeWorkspaceRelativePath(ref.relativePath)),
+      appendMissingInlineTokens(
+        root,
+        references,
+        skills,
+        usedPaths,
+        usedSkills,
       );
-      if (missingRefs.length > 0) {
-        const last = root.getLastChild();
-        const targetParagraph = $isElementNode(last)
-          ? last
-          : (() => {
-              const p = $createParagraphNode();
-              root.append(p);
-              return p;
-            })();
-        for (const ref of missingRefs) {
-          if (targetParagraph.getChildrenSize() > 0) {
-            targetParagraph.append($createTextNode(" "));
-          }
-          targetParagraph.append($createWorkspaceReferenceNode(ref));
-        }
-      }
       root.selectEnd();
     },
     { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
   );
 }
 
-// Loads a saved text/richDraft/reference payload synchronously and marks any invalid `@` tokens red.
+// Loads a saved text/richDraft/reference/skill payload synchronously and marks any invalid `@` tokens red.
 export function loadComposerPayloadIntoEditor(
   editor: LexicalEditor,
   payload: ComposerLoadPayload,
@@ -552,8 +647,9 @@ export function loadComposerPayloadIntoEditor(
   }
   if (!loadedFromRich) {
     const refs = payload.references ?? payload.richDraft?.references ?? [];
-    if (refs.length > 0) {
-      setEditorParagraphsWithReferences(editor, payload.text, refs);
+    const skills = payload.skills ?? payload.richDraft?.skills ?? [];
+    if (refs.length > 0 || skills.length > 0) {
+      setEditorParagraphsWithTokens(editor, payload.text, refs, skills);
     } else {
       setEditorPlainTextParagraphs(editor, payload.text);
     }

@@ -71,8 +71,8 @@ function createMockEditorHandle(initial?: {
     insertSkillTrigger: () => {
       currentText += "$";
     },
-    insertSkillMention: (name: string) => {
-      currentText += `$${name} `;
+    insertSkillMention: (skill) => {
+      currentText += `$${skill.name} `;
     },
     insertText: (text: string) => {
       currentText += text;
@@ -88,6 +88,7 @@ function createMockEditorHandle(initial?: {
         text: currentText,
         editorStateJson: JSON.stringify({ text: currentText }),
         references: [...currentRefs],
+        skills: [...(params.skills ?? [])],
         hasInvalidReferences: false,
       };
     },
@@ -95,6 +96,7 @@ function createMockEditorHandle(initial?: {
       text: currentText,
       editorStateJson: JSON.stringify({ text: currentText }),
       references: [...currentRefs],
+      skills: [],
       hasInvalidReferences: false,
     }),
     applyReferenceValidations: (validations) => {

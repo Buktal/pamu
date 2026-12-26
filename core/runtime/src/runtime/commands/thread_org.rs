@@ -10,7 +10,7 @@ use crate::{
     RuntimeError,
     host_contracts::AUTO_ARCHIVE_MAX_BATCH_THREADS,
     model::{
-        ArchivedThreadsQuery, ComposerDraftRecord, Thread, ThreadChange, UpsertComposerDraftInput,
+        ArchivedThreadsQuery, Thread, ThreadChange, ThreadDraftRecord, UpsertThreadDraftInput,
     },
     runtime::{
         AgentRuntime,
@@ -40,7 +40,7 @@ fn detach_idle_connection(
 fn metadata_update_change(thread: &Thread) -> ThreadChange {
     ThreadChange::ThreadMetadataUpdated {
         title: thread.title.clone(),
-        title_locked: thread.title_locked,
+        is_title_locked: thread.is_title_locked,
         pinned_at: thread.pinned_at,
         archived_at: thread.archived_at,
         permission_mode: thread.permission_mode,
@@ -50,26 +50,26 @@ fn metadata_update_change(thread: &Thread) -> ThreadChange {
 }
 
 impl AgentRuntime {
-    /// Loads the persisted composer draft for `thread_id`, if present.
-    pub async fn get_composer_draft(
+    /// Loads the persisted thread draft for `thread_id`, if present.
+    pub async fn get_thread_draft(
         &self,
         thread_id: Uuid,
-    ) -> Result<Option<ComposerDraftRecord>, RuntimeError> {
+    ) -> Result<Option<ThreadDraftRecord>, RuntimeError> {
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
         }
         self.inner
             .store
-            .read(move |store| store.get_composer_draft(thread_id))
+            .read(move |store| store.get_thread_draft(thread_id))
             .await
     }
 
-    /// Upserts a bounded per-thread composer draft into SQLite (256 KiB cap, 64-thread LRU).
-    pub async fn upsert_composer_draft(
+    /// Upserts a bounded per-thread draft into SQLite (256 KiB cap, 64-thread LRU).
+    pub async fn upsert_thread_draft(
         &self,
-        input: UpsertComposerDraftInput,
-    ) -> Result<ComposerDraftRecord, RuntimeError> {
+        input: UpsertThreadDraftInput,
+    ) -> Result<ThreadDraftRecord, RuntimeError> {
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(input.thread_id)?;
@@ -78,26 +78,26 @@ impl AgentRuntime {
         self.inner
             .store
             .write(move |store| {
-                store.upsert_composer_draft(
+                store.upsert_thread_draft(
                     input.thread_id,
-                    &input.text,
-                    input.rich_doc_json.as_deref(),
-                    input.references_json.as_deref(),
+                    &input.prompt,
+                    input.rich_prompt_json.as_deref(),
+                    &input.references,
                     now,
                 )
             })
             .await
     }
 
-    /// Removes any persisted composer draft for `thread_id`.
-    pub async fn delete_composer_draft(&self, thread_id: Uuid) -> Result<bool, RuntimeError> {
+    /// Removes any persisted thread draft for `thread_id`.
+    pub async fn delete_thread_draft(&self, thread_id: Uuid) -> Result<bool, RuntimeError> {
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
         }
         self.inner
             .store
-            .write(move |store| store.delete_composer_draft(thread_id))
+            .write(move |store| store.delete_thread_draft(thread_id))
             .await
     }
 
@@ -559,7 +559,7 @@ impl AgentRuntime {
                     instance_display_name: updated.instance_display_name.clone(),
                     instance_accent_color: updated.instance_accent_color,
                     instance_deleted: false,
-                    native_session: updated.native_session.clone(),
+                    native_session_id: updated.native_session_id.clone(),
                 },
             );
             let _ = state.broadcast_change(

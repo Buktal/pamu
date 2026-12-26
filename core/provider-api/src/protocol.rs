@@ -97,7 +97,7 @@ pub enum ProviderCommand {
 pub enum ProviderEvent {
     SessionBound {
         turn_id: Uuid,
-        native_session: String,
+        native_session_id: String,
     },
     TurnStarted {
         turn_id: Uuid,

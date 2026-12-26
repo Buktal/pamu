@@ -252,12 +252,12 @@ pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredW
 pub fn evaluate_declaration_trust_status(
     trusts: &[WorkspaceExtensionTrustRecord],
     kind: WorkspaceExtensionKind,
-    item_key: &str,
+    extension_key: &str,
     current_digest: &str,
 ) -> WorkspaceExtensionTrustStatus {
     match trusts
         .iter()
-        .find(|row| row.extension_kind == kind && row.item_key == item_key)
+        .find(|row| row.extension_kind == kind && row.extension_key == extension_key)
     {
         Some(row) if row.declaration_digest == current_digest => {
             WorkspaceExtensionTrustStatus::Trusted
@@ -275,9 +275,10 @@ pub fn project_user_mcp_state(
     let effective_enabled = overrides
         .iter()
         .find(|entry| {
-            entry.extension_kind == WorkspaceExtensionKind::McpServer && entry.item_key == config.id
+            entry.extension_kind == WorkspaceExtensionKind::McpServer
+                && entry.extension_key == config.id
         })
-        .map_or(config.enabled, |entry| entry.enabled);
+        .map_or(config.enabled, |entry| entry.is_enabled);
     let status = if effective_enabled {
         McpServerStatus::Disconnected
     } else {
@@ -323,9 +324,9 @@ pub fn project_workspace_mcp_states(
                 .iter()
                 .find(|entry| {
                     entry.extension_kind == WorkspaceExtensionKind::McpServer
-                        && entry.item_key == decl.name
+                        && entry.extension_key == decl.name
                 })
-                .is_none_or(|entry| entry.enabled);
+                .is_none_or(|entry| entry.is_enabled);
             let conflict_state = if user_server_names.contains(&decl.name.to_ascii_lowercase()) {
                 McpConflictState::ShadowedByUser
             } else {
@@ -422,9 +423,9 @@ pub fn evaluate_workspace_session_trust_policy(
             .iter()
             .find(|entry| {
                 entry.extension_kind == WorkspaceExtensionKind::McpServer
-                    && entry.item_key == decl.name
+                    && entry.extension_key == decl.name
             })
-            .is_none_or(|entry| entry.enabled);
+            .is_none_or(|entry| entry.is_enabled);
         if !trusted || !enabled {
             disabled.push(name.clone());
         }

@@ -489,6 +489,7 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
       checkpoint: null,
       startedAt: 1,
       completedAt: null,
+      skills: [],
     };
     const bannerHtml = renderToStaticMarkup(
       createElement(QueuedTurnBanner, {

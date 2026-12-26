@@ -9,6 +9,7 @@ import type {
   PermissionMode,
   ProviderCapabilities,
   ProviderLaunchSpec,
+  SkillReference,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { X } from "lucide-react";
@@ -91,6 +92,8 @@ export interface ComposerTrayProps {
   modelDisabled?: boolean;
   shortcutsEnabled?: boolean;
   attachments?: ComposerTrayAttachments;
+  /** Signals that attached quotes allow submitting with an empty text box. */
+  hasQuotes?: boolean;
   topNotices?: ReactNode;
   errorMessage?: string | null;
   errorTestId?: string;
@@ -103,6 +106,7 @@ export interface ComposerTrayProps {
   submitControl: ReactNode;
   onDraftChange: (change: ComposerEditorChange) => void;
   onSubmit: () => void;
+  onModEnterSubmit?: () => void;
   onPermissionModeChange: (nextMode: PermissionMode) => void;
   onExecutionSettingsChange: (next: {
     modelId: string | null;
@@ -142,6 +146,7 @@ export function ComposerTray({
   modelDisabled = false,
   shortcutsEnabled = true,
   attachments,
+  hasQuotes = false,
   topNotices,
   errorMessage = null,
   errorTestId,
@@ -154,6 +159,7 @@ export function ComposerTray({
   submitControl,
   onDraftChange,
   onSubmit,
+  onModEnterSubmit,
   onPermissionModeChange,
   onExecutionSettingsChange,
   onOpenProviderSettings,
@@ -224,7 +230,8 @@ export function ComposerTray({
     [permissionDisabled],
   );
 
-  const allowEmptySubmit = (attachments?.readyMetas?.length ?? 0) > 0;
+  const allowEmptySubmit =
+    (attachments?.readyMetas?.length ?? 0) > 0 || hasQuotes;
 
   return (
     <div ref={setMergedShellRef} className={className}>
@@ -271,6 +278,8 @@ export function ComposerTray({
         editorKey={editorKey}
         workspaceId={workspaceId}
         worktreePath={worktreePath}
+        providerInstanceId={providerSettings.instanceId ?? null}
+        activeProvider={providerSettings.provider}
         value={draft}
         richDraft={richDraft}
         placeholder={placeholder}
@@ -287,6 +296,10 @@ export function ComposerTray({
             providerCapabilities={providerCapabilities}
             allowCompactCommand={allowCompactCommand}
             workspacePath={workspacePath}
+            workspaceId={workspaceId}
+            worktreePath={worktreePath}
+            providerInstanceId={providerSettings.instanceId ?? null}
+            activeProvider={providerSettings.provider}
             disabled={editorDisabled}
             onOpenChange={setSlashPopoverOpen}
             onExecuteLocalCommand={handleExecuteLocalSlashCommand}
@@ -294,6 +307,7 @@ export function ComposerTray({
         }
         onChange={onDraftChange}
         onSubmit={onSubmit}
+        onModEnterSubmit={onModEnterSubmit}
         promptHistory={promptHistory}
         onPasteFiles={attachments?.handleNativePaste}
       />
@@ -328,8 +342,8 @@ export function ComposerTray({
         onInsertMention={() => editorRef?.current?.insertMentionTrigger()}
         onInsertSlash={() => editorRef?.current?.insertSlashTrigger()}
         onInsertSkill={() => editorRef?.current?.insertSkillTrigger()}
-        onSelectSkill={(skillName) =>
-          editorRef?.current?.insertSkillMention(skillName)
+        onSelectSkill={(skill: SkillReference) =>
+          editorRef?.current?.insertSkillMention(skill)
         }
         onPermissionModeChange={onPermissionModeChange}
         onExecutionSettingsChange={onExecutionSettingsChange}

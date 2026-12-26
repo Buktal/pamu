@@ -83,13 +83,13 @@ impl ProviderAdapter for ClaudeAdapter {
     /// Reads normalized read-only conversation history for one Claude native session.
     fn read_native_session_history(
         &self,
-        native_session: String,
+        native_session_id: String,
         workspace: Option<PathBuf>,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let bridge = self.bridge.clone();
         Box::pin(async move {
-            sessions::run_read_native_session_history(&bridge, native_session, workspace, launch)
+            sessions::run_read_native_session_history(&bridge, native_session_id, workspace, launch)
                 .await
         })
     }
@@ -97,13 +97,13 @@ impl ProviderAdapter for ClaudeAdapter {
     /// Checks whether a Claude native session is held by a live external non-Pamu CLI process.
     fn check_native_session_external_lock(
         &self,
-        native_session: String,
+        native_session_id: String,
         _workspace: Option<PathBuf>,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<ExternalSessionLockStatus, NativeSessionOpError>> {
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                sessions::check_native_session_external_lock(&native_session, &launch)
+                sessions::check_native_session_external_lock(&native_session_id, &launch)
             })
             .await
             .map_err(|err| NativeSessionOpError::Io(format!("External lock scan failed: {err}")))

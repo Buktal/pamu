@@ -24,8 +24,8 @@ use std::path::PathBuf;
 use pamu_provider_api::{
     CompactionTrigger, ContextUsage, ExecutionPlan, FailureDetail, InteractionRequest,
     PermissionMode, PlanStep, ProviderAccentColor, ProviderCapabilities, ProviderLaunchSpec,
-    ProviderNotice, SubagentStatus, ToolCallStatus, ToolKind, TurnAttachmentMeta, TurnStatus,
-    WorkspaceReference,
+    ProviderNotice, SkillReference, SubagentStatus, ToolCallStatus, ToolKind, TurnAttachmentMeta,
+    TurnStatus, WorkspaceReference,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -66,28 +66,28 @@ pub const MAX_IMAGE_ANNOTATION_PEN_POINTS: usize = 2_048;
 /// Maximum character length allowed for an optional instruction note attached to a PPTX reference.
 pub const MAX_PPTX_ELEMENT_COMMENT_CHARS: usize = 1_000;
 
-/// Persisted per-thread composer draft snapshot stored in SQLite (`composer_drafts`).
+/// Persisted per-thread draft snapshot stored in SQLite (`thread_drafts`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct ComposerDraftRecord {
+pub struct ThreadDraftRecord {
     pub thread_id: Uuid,
-    pub text: String,
-    pub rich_doc_json: Option<String>,
-    pub references_json: Option<String>,
-    pub truncated: bool,
+    pub prompt: String,
+    pub rich_prompt_json: Option<String>,
+    pub references: Vec<WorkspaceReference>,
+    pub is_truncated: bool,
     pub updated_at: i64,
 }
 
-/// Request payload upserting a per-thread composer draft into SQLite (`composer_drafts`).
+/// Request payload upserting a per-thread draft into SQLite (`thread_drafts`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct UpsertComposerDraftInput {
+pub struct UpsertThreadDraftInput {
     pub thread_id: Uuid,
-    pub text: String,
+    pub prompt: String,
     #[serde(default)]
-    pub rich_doc_json: Option<String>,
+    pub rich_prompt_json: Option<String>,
     #[serde(default)]
-    pub references_json: Option<String>,
+    pub references: Vec<WorkspaceReference>,
 }
 
 /// Payload sent over `agent_create_thread` to open a new thread in a workspace with optional overrides.
@@ -166,8 +166,8 @@ pub struct Thread {
     #[serde(default)]
     pub instance_deleted: bool,
     pub title: Option<String>,
-    pub title_locked: bool,
-    pub native_session: Option<String>,
+    pub is_title_locked: bool,
+    pub native_session_id: Option<String>,
     #[serde(default)]
     pub forked_from_thread_id: Option<Uuid>,
     #[serde(default)]
@@ -178,15 +178,15 @@ pub struct Thread {
     #[specta(optional)]
     pub side_chat_parent_thread_id: Option<Uuid>,
     #[serde(default)]
-    pub import_source_provider: Option<String>,
+    pub import_source_provider_id: Option<String>,
     #[serde(default)]
-    pub import_history_truncated: bool,
+    pub is_import_history_truncated: bool,
     #[serde(default)]
     pub imported_at: Option<i64>,
     #[serde(default)]
     pub context_usage: Option<ContextUsage>,
     #[serde(default)]
-    pub context_usage_pending: bool,
+    pub is_context_usage_pending: bool,
     pub permission_mode: PermissionMode,
     pub model_id: Option<String>,
     pub reasoning_effort: Option<String>,
@@ -372,9 +372,9 @@ pub enum TurnItem {
         id: String,
         handoff_id: Uuid,
         from_instance_id: String,
-        from_provider: String,
+        from_provider_id: String,
         to_instance_id: String,
-        to_provider: String,
+        to_provider_id: String,
         strategy: ContextHandoffStrategy,
         carried_turn_count: u32,
         omitted_turn_count: u32,
@@ -565,6 +565,8 @@ pub struct Turn {
     pub permission_mode: PermissionMode,
     pub attachments: Vec<TurnAttachmentMeta>,
     pub references: Vec<WorkspaceReference>,
+    #[serde(default)]
+    pub skills: Vec<SkillReference>,
     pub queue: Option<TurnQueueSummary>,
     pub error: Option<String>,
     pub items: Vec<TurnItem>,
@@ -665,7 +667,7 @@ pub enum ThreadChange {
     },
     ThreadMetadataUpdated {
         title: Option<String>,
-        title_locked: bool,
+        is_title_locked: bool,
         pinned_at: Option<i64>,
         archived_at: Option<i64>,
         permission_mode: PermissionMode,
@@ -694,7 +696,7 @@ pub enum ThreadChange {
         instance_display_name: Option<String>,
         instance_accent_color: Option<ProviderAccentColor>,
         instance_deleted: bool,
-        native_session: Option<String>,
+        native_session_id: Option<String>,
     },
 }
 

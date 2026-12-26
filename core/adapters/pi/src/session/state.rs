@@ -10,7 +10,7 @@ use crate::{catalog::ReportedModel, turn::Turn};
 /// Active Pi RPC session multiplexing runtime commands against Pi stdout events.
 pub(super) struct Session {
     pub(super) channel: NdjsonChannel,
-    pub(super) native_session: String,
+    pub(super) native_session_id: String,
     pub(super) custom_models: Vec<pamu_provider_api::CustomModelConfig>,
     pub(super) reported_models: Vec<ReportedModel>,
     pub(super) baseline_model: Option<(String, String)>,

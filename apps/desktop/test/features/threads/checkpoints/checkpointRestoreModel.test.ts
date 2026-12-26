@@ -101,9 +101,9 @@ function makeTurn(
               status: "ready",
               executionRoot: "/repo/pamu",
               files: [],
-              totalFiles: 1,
-              totalAdditions: 1,
-              totalDeletions: 0,
+              fileCount: 1,
+              additionCount: 1,
+              deletionCount: 0,
               filesTruncated: false,
               headChanged: false,
               errorCode: null,
@@ -115,6 +115,7 @@ function makeTurn(
           : null,
     startedAt: 1000,
     completedAt: 2000,
+    skills: [],
   };
 }
 

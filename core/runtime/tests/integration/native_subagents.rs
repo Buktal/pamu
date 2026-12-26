@@ -115,7 +115,7 @@ impl ProviderAdapter for SubagentMockAdapter {
                         let _ = ev_tx
                             .send(ProviderEvent::SessionBound {
                                 turn_id: *turn_id,
-                                native_session: "native-sub-1".into(),
+                                native_session_id: "native-sub-1".into(),
                             })
                             .await;
                         let _ = ev_tx
@@ -188,6 +188,8 @@ fn text_turn_input(prompt: &str) -> TurnInput {
         reasoning_effort: None,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
+        handoff_context: None,
     }
 }
 

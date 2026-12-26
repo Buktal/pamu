@@ -556,6 +556,8 @@ async fn acp_negotiates_image_capability_and_degrades_when_unsupported() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await
@@ -632,6 +634,8 @@ async fn acp_negotiates_image_capability_and_degrades_when_unsupported() {
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
+                skills: Vec::new(),
+                handoff_context: None,
             },
         )
         .await

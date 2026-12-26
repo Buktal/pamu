@@ -4,6 +4,7 @@
  */
 
 import type {
+  SkillReference,
   Turn,
   TurnAttachmentMeta,
   WorkspaceReference,
@@ -37,8 +38,8 @@ import {
 } from "@/features/threads/fork";
 import { SentSelectionQuotesList } from "@/features/threads/selection-quotes";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
-import { extractAssistantTurnMarkdown } from "@/features/threads/submission/followupQueueStore";
 import { interruptedReasonKey } from "@/features/threads/submission/recoveryModel";
+import { extractAssistantTurnMarkdown } from "@/features/threads/submission/turnHistory";
 import {
   isSyntheticForkNoticeTurn,
   resolveSearchTargetHighlight,
@@ -232,6 +233,7 @@ interface UserMessageRowProps {
   text: string;
   attachments?: readonly TurnAttachmentMeta[];
   references?: readonly WorkspaceReference[];
+  skills?: readonly SkillReference[];
   searchQuery?: string;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
@@ -270,6 +272,7 @@ export function UserMessageRow({
   text,
   attachments = [],
   references,
+  skills,
   searchQuery,
   matches,
   activeMatchIndex,
@@ -405,6 +408,8 @@ export function UserMessageRow({
       </div>
       {(visibleText.trim().length > 0 ||
         (references?.length ?? 0) > 0 ||
+        (skills?.length ?? 0) > 0 ||
+        parsedPrompt.quotes.length > 0 ||
         (Boolean(onEditAndResend) && attachments.length > 0)) && (
         <div
           data-testid="user-turn-hover-actions"
@@ -430,7 +435,9 @@ export function UserMessageRow({
                       onEditAndResend({
                         prompt: visibleText,
                         references: references ?? [],
+                        skills: skills ?? [],
                         attachments,
+                        quotes: parsedPrompt.quotes,
                       })
                     }
                     className="text-muted-foreground hover:text-foreground"

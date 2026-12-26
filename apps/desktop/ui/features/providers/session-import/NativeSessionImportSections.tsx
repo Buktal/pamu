@@ -351,12 +351,12 @@ export function ImportCandidatesList({
     <>
       {visibleCandidates.map((candidate) => (
         <NativeSessionCandidateRow
-          key={candidate.nativeSession}
+          key={candidate.nativeSessionId}
           candidate={candidate}
-          selected={selectedSet.has(candidate.nativeSession)}
+          selected={selectedSet.has(candidate.nativeSessionId)}
           locale={locale}
           importing={importing}
-          importingCopy={importingCopySessionId === candidate.nativeSession}
+          importingCopy={importingCopySessionId === candidate.nativeSessionId}
           onToggleSelect={onToggleSelect}
           onJumpExisting={(threadId) => onJumpToThread(threadId, null)}
           onImportAsCopy={onImportAsCopy}

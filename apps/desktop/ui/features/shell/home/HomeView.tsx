@@ -20,7 +20,7 @@ import {
   relocateWorkspaceWithPicker,
 } from "@/features/workspace/workspaceCommands";
 import { WorktreeCreationStage } from "@/features/workspace/worktree-creation";
-import { HOME_COMPOSER_SCOPE, useSelectionQuoteStore } from "@/state";
+import { useSelectionQuoteStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";
 import { HomeStarterChips } from "./HomeStarterChips";
 import { useHomeComposerState } from "./useHomeComposerState";
@@ -48,6 +48,7 @@ export function HomeView() {
     worktreeState,
     selectedExistingWorktreePath,
     attachments,
+    quoteScopeId,
     quotes,
     hasDraft,
     busy,
@@ -136,7 +137,7 @@ export function HomeView() {
           />
 
           <ComposerTray
-            editorKey={`home-composer-${composerRestoreNonce}`}
+            editorKey={`home-composer-${activeWorkspace?.id ?? "none"}-${composerRestoreNonce}`}
             editorRef={composerEditorRef}
             workspacePath={
               selectedExistingWorktreePath ?? activeWorkspace?.path ?? null
@@ -161,6 +162,7 @@ export function HomeView() {
             permissionDisabled={busy}
             modelDisabled={busy}
             attachments={attachments}
+            hasQuotes={quotes.length > 0}
             providerSwitcher={providerSwitcher}
             className="relative flex flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
@@ -175,7 +177,7 @@ export function HomeView() {
                   onRemove={(quoteId) =>
                     useSelectionQuoteStore
                       .getState()
-                      .removeQuote(HOME_COMPOSER_SCOPE, quoteId)
+                      .removeQuote(quoteScopeId, quoteId)
                   }
                 />
               </>
@@ -189,6 +191,7 @@ export function HomeView() {
               setRichDraft({
                 editorStateJson: change.editorStateJson,
                 references: change.references,
+                ...(change.skills.length > 0 ? { skills: change.skills } : {}),
               });
               submitGuardRef.current.onDraftChanged(change.text);
               if (noticeVisible) setNoticeVisible(false);

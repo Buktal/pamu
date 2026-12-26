@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import {
   type ComposerEditorHandle,
   type ComposerRichDraftPayload,
-  HOME_ATTACHMENT_SCOPE,
+  homeAttachmentScope,
   toTurnAttachmentMetas,
   useComposerAttachmentStore,
 } from "@/features/threads/composer";
@@ -36,11 +36,7 @@ import {
   validateWorktreeCustomBranchName,
 } from "@/features/workspace/worktree-creation";
 import { serializePromptWithQuotes } from "@/lib/selection-quotes";
-import {
-  HOME_COMPOSER_SCOPE,
-  useDraftStore,
-  useSelectionQuoteStore,
-} from "@/state";
+import { homeQuoteScope, useDraftStore, useSelectionQuoteStore } from "@/state";
 
 export interface UseHomeSubmissionParams {
   busy: boolean;
@@ -141,7 +137,9 @@ export async function executeHomeNewWorktreeSubmission(
       fallbackRichDraft: richDraft,
     });
     const readyAttachments = toTurnAttachmentMetas(
-      useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ?? [],
+      useComposerAttachmentStore.getState().scopes[
+        homeAttachmentScope(activeWorkspace.id)
+      ] ?? [],
     );
 
     let validatedReferences = snapshot.references;
@@ -163,8 +161,9 @@ export async function executeHomeNewWorktreeSubmission(
     }
 
     const pendingQuotes =
-      useSelectionQuoteStore.getState().quotesByScope[HOME_COMPOSER_SCOPE] ??
-      [];
+      useSelectionQuoteStore.getState().quotesByScope[
+        homeQuoteScope(activeWorkspace.id)
+      ] ?? [];
     const promptWithQuotes = serializePromptWithQuotes(
       snapshot.prompt,
       pendingQuotes,
@@ -256,7 +255,7 @@ async function submitHomeDraftTurn(
     workspacePath: targetWorktreePath ?? activeWorkspace.path,
     workspaceId: activeWorkspace.id,
     worktreePath: targetWorktreePath,
-    quoteScopeId: HOME_COMPOSER_SCOPE,
+    quoteScopeId: homeQuoteScope(activeWorkspace.id),
     execution: {
       instanceId,
       permissionMode,
@@ -271,8 +270,9 @@ async function submitHomeDraftTurn(
       }),
     readReadyAttachments: () =>
       toTurnAttachmentMetas(
-        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ??
-          [],
+        useComposerAttachmentStore.getState().scopes[
+          homeAttachmentScope(activeWorkspace.id)
+        ] ?? [],
       ),
     applyReferenceValidations: (validations) =>
       composerEditorRef.current?.applyReferenceValidations(validations) ?? 0,
@@ -312,6 +312,7 @@ async function submitHomeDraftTurn(
       if (ctx.threadId && ctx.submission) {
         handoffFailedHomeSubmission({
           threadId: ctx.threadId,
+          workspaceId: activeWorkspace.id,
           submission: ctx.submission,
           richDraft: ctx.richDraft,
           hasAttachments: ctx.hasAttachments,

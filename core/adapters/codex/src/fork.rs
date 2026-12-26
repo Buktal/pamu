@@ -23,7 +23,7 @@ pub(crate) async fn run_fork_native_session(
     request: ForkNativeSessionRequest,
     launch: ResolvedProviderLaunch,
 ) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
-    let source_id = request.source_native_session.trim().to_string();
+    let source_id = request.source_native_session_id.trim().to_string();
     if source_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Source thread is missing a valid Codex native session ID".into(),
@@ -110,7 +110,7 @@ async fn execute_codex_fork_rpc(
         .or_else(|| request.title.clone());
 
     Ok(ForkNativeSessionResult {
-        native_session: new_thread_id,
+        native_session_id: new_thread_id,
         continuation_identity: Some(home::continuation_identity(launch)),
         title,
     })

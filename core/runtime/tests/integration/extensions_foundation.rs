@@ -99,7 +99,7 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
     let items: Vec<TrustWorkspaceExtensionItem> = (0..MAX_WORKSPACE_EXTENSION_TRUST_RECORDS)
         .map(|i| TrustWorkspaceExtensionItem {
             extension_kind: WorkspaceExtensionKind::McpServer,
-            item_key: format!("mcp-{i}"),
+            extension_key: format!("mcp-{i}"),
             declaration_digest: compute_declaration_digest(format!("payload-{i}").as_bytes()),
         })
         .collect();
@@ -121,7 +121,7 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
             worktree_path: None,
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::McpServer,
-                item_key: "mcp-0".into(),
+                extension_key: "mcp-0".into(),
                 declaration_digest: refreshed_digest.clone(),
             }],
         })
@@ -131,7 +131,7 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
     assert!(
         refreshed
             .iter()
-            .any(|r| r.item_key == "mcp-0" && r.declaration_digest == refreshed_digest)
+            .any(|r| r.extension_key == "mcp-0" && r.declaration_digest == refreshed_digest)
     );
 
     // Adding a 257th distinct item must be rejected with WorkspaceExtensionTrustLimitReached (zero eviction).
@@ -141,7 +141,7 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
             worktree_path: None,
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::McpServer,
-                item_key: "mcp-overflow-257".into(),
+                extension_key: "mcp-overflow-257".into(),
                 declaration_digest: compute_declaration_digest(b"overflow"),
             }],
         })
@@ -163,12 +163,12 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
             workspace_id: workspace.id,
             worktree_path: None,
             extension_kind: WorkspaceExtensionKind::McpServer,
-            item_key: "mcp-0".into(),
-            enabled: false,
+            extension_key: "mcp-0".into(),
+            is_enabled: false,
         })
         .await
         .unwrap();
-    assert!(!override_rec.enabled);
+    assert!(!override_rec.is_enabled);
 
     // Remove the workspace and verify ON DELETE CASCADE wiped both trust & override tables.
     runtime.remove_workspace(workspace.id).await.unwrap();
@@ -181,7 +181,7 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
     assert_eq!(schema_version, CURRENT_SCHEMA_VERSION);
     let trust_count: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM workspace_extension_trust",
+            "SELECT COUNT(*) FROM workspace_extension_trusts",
             [],
             |row| row.get(0),
         )
@@ -239,7 +239,7 @@ async fn managed_worktree_normalizes_and_shares_parent_workspace_trust_state() {
             worktree_path: Some(wt_dir.to_string_lossy().into_owned()),
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::McpServer,
-                item_key: "repo-tool".into(),
+                extension_key: "repo-tool".into(),
                 declaration_digest: digest.clone(),
             }],
         })
@@ -262,7 +262,7 @@ async fn managed_worktree_normalizes_and_shares_parent_workspace_trust_state() {
             workspace_id: workspace.id,
             worktree_path: None,
             extension_kind: None,
-            item_key: None,
+            extension_key: None,
         })
         .await
         .unwrap();
@@ -290,13 +290,17 @@ async fn corrupt_workspace_extension_trust_row_fails_closed() {
     // Inject a malformed non-SHA256 digest directly into SQLite to simulate disk corruption.
     {
         let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
         conn.execute(
-            "INSERT INTO workspace_extension_trust
-             (workspace_id, extension_kind, item_key, declaration_digest, granted_at, updated_at)
+            "INSERT INTO workspace_extension_trusts
+             (workspace_id, extension_kind, extension_key, declaration_digest, granted_at, updated_at)
              VALUES (?, 'mcp_server', 'tampered', 'NOT-A-VALID-SHA256', 1, 1)",
             [workspace.id],
         )
         .unwrap();
+        conn.execute_batch("PRAGMA ignore_check_constraints = OFF;")
+            .unwrap();
     }
 
     let reopened = pamu_agent_runtime::RuntimeBuilder::new(&db_path, [])

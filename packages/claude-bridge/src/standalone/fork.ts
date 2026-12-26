@@ -13,7 +13,7 @@ import {
 import { isToolResultOnlyUserMessage, messagePayloadSchema } from "./sessions";
 
 export type ClaudeForkInput = {
-  sourceNativeSession: string;
+  sourceNativeSessionId: string;
   workspace: string;
   targetWorkspace?: string | null;
   upToTurnOrdinal?: number | null;
@@ -22,7 +22,7 @@ export type ClaudeForkInput = {
 };
 
 export type ClaudeForkOutput = {
-  nativeSession: string;
+  nativeSessionId: string;
   title: string | null;
 };
 
@@ -102,8 +102,8 @@ export async function runClaudeForkSession(
   input: ClaudeForkInput,
   deps: ClaudeForkDeps = DEFAULT_DEPS,
 ): Promise<ClaudeForkOutput> {
-  const sourceNativeSession = input.sourceNativeSession?.trim() ?? "";
-  if (!sourceNativeSession) {
+  const sourceNativeSessionId = input.sourceNativeSessionId?.trim() ?? "";
+  if (!sourceNativeSessionId) {
     throw new ClaudeForkError(
       "not_found",
       "源线程缺少有效的 Claude 原生会话标识。",
@@ -119,13 +119,13 @@ export async function runClaudeForkSession(
 
   let upToMessageId = input.upToNativeRef?.trim() || undefined;
   if (!upToMessageId && input.upToTurnOrdinal != null) {
-    const messages = await deps.getSessionMessages(sourceNativeSession, {
+    const messages = await deps.getSessionMessages(sourceNativeSessionId, {
       dir: workspace,
     });
     if (!Array.isArray(messages) || messages.length === 0) {
       throw new ClaudeForkError(
         "not_found",
-        `未能从 Claude 原生会话 ${sourceNativeSession} 读取历史消息，无法定位第 ${input.upToTurnOrdinal} 轮。`,
+        `未能从 Claude 原生会话 ${sourceNativeSessionId} 读取历史消息，无法定位第 ${input.upToTurnOrdinal} 轮。`,
       );
     }
     const resolved = resolveClaudeTurnCutoffMessageId(
@@ -135,7 +135,7 @@ export async function runClaudeForkSession(
     if (!resolved) {
       throw new ClaudeForkError(
         "not_found",
-        `未在 Claude 原生会话 ${sourceNativeSession} 中找到第 ${input.upToTurnOrdinal} 轮对应的消息边界。`,
+        `未在 Claude 原生会话 ${sourceNativeSessionId} 中找到第 ${input.upToTurnOrdinal} 轮对应的消息边界。`,
       );
     }
     upToMessageId = resolved;
@@ -152,7 +152,7 @@ export async function runClaudeForkSession(
 
   let result: ForkSessionResult;
   try {
-    result = await deps.forkSession(sourceNativeSession, options);
+    result = await deps.forkSession(sourceNativeSessionId, options);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     const lowered = detail.toLowerCase();
@@ -166,7 +166,7 @@ export async function runClaudeForkSession(
   }
 
   const forkedId = result?.sessionId?.trim() ?? "";
-  if (!forkedId || forkedId === sourceNativeSession) {
+  if (!forkedId || forkedId === sourceNativeSessionId) {
     throw new ClaudeForkError(
       "protocol",
       "Claude SDK 未返回独立的新原生会话 ID。",
@@ -174,7 +174,7 @@ export async function runClaudeForkSession(
   }
 
   return {
-    nativeSession: forkedId,
+    nativeSessionId: forkedId,
     title: trimmedTitle ?? null,
   };
 }

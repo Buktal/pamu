@@ -68,7 +68,7 @@ pub(crate) async fn open(
         .transpose()?;
 
     let permissions = interaction::session_permission_rules(context.permission_mode);
-    let response = if let Some(id) = context.native_session.as_deref() {
+    let response = if let Some(id) = context.native_session_id.as_deref() {
         let existing = api.call(Method::GET, &["api", "session", id], None).await?;
         api.call(
             Method::PATCH,
@@ -99,7 +99,7 @@ pub(crate) async fn open(
         .as_str()
         .ok_or("OpenCode did not return a native session ID")?;
     if context
-        .native_session
+        .native_session_id
         .as_deref()
         .is_some_and(|expected| expected != id)
     {

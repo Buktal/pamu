@@ -103,8 +103,26 @@ pub struct WorkspaceReference {
     pub kind: WorkspaceReferenceKind,
 }
 
+/// Maximum number of structured skill references accepted on a single turn input.
+pub const MAX_TURN_SKILLS: usize = 16;
+
+/// Structured reference to a skill explicitly invoked by the user on a turn.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillReference {
+    pub name: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub resolved_path: Option<String>,
+    #[serde(default)]
+    pub user_invocation_only: bool,
+}
+
 /// Unified per-turn execution input carrying prompt text, attachments, workspace references,
-/// effective permission mode, and optional model/reasoning overrides.
+/// structured skill invocations, optional runtime-staged handoff context, effective permission mode,
+/// and optional model/reasoning overrides.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnInput {
@@ -113,6 +131,11 @@ pub struct TurnInput {
     pub attachments: Vec<TurnAttachmentMeta>,
     #[serde(default)]
     pub references: Vec<WorkspaceReference>,
+    #[serde(default)]
+    pub skills: Vec<SkillReference>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub handoff_context: Option<String>,
     #[serde(default)]
     pub permission_mode: PermissionMode,
     #[serde(default)]

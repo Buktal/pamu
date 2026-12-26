@@ -4,13 +4,12 @@
  * `ComposerTray` locked to `read_only` permission mode so parent write leases are never blocked.
  */
 import type { Thread } from "@pamu/contracts";
-import { MessageSquareMore, Plus, SendHorizontal, Square } from "lucide-react";
+import { ArrowUp, MessageSquareMore, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { AppSelect } from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
-import { StatusBadge } from "@/components/StatusBadge";
 import {
   ComposerTray,
   useProviderCapabilitiesMap,
@@ -46,44 +45,45 @@ export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
   const isRunning = session.activeTurn !== null;
   const providerLabel =
     parentThread.instanceDisplayName ?? parentThread.provider.provider;
+  const showHistoryBar =
+    session.history.length > 0 || tab.childThreadId !== null;
 
   return (
     <div
       data-testid="side-chat-pane"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <StatusBadge tone="neutral" className="shrink-0">
-            {t("sideChat.readOnlyBadge")}
-          </StatusBadge>
-          {session.history.length > 0 && (
-            <AppSelect
-              value={tab.childThreadId ?? ""}
-              onValueChange={(next) => {
-                if (next) session.handleSelectHistory(next);
-              }}
-              ariaLabel={t("sideChat.historyPlaceholder")}
-              placeholder={t("sideChat.historyPlaceholder")}
-              triggerClassName="h-7 w-40 min-w-0"
-              options={session.history.map((item) => ({
-                value: item.id,
-                label: item.title ?? t("sideChat.defaultTabTitle"),
-              }))}
-            />
-          )}
+      {showHistoryBar && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            {session.history.length > 0 && (
+              <AppSelect
+                value={tab.childThreadId ?? ""}
+                onValueChange={(next) => {
+                  if (next) session.handleSelectHistory(next);
+                }}
+                ariaLabel={t("sideChat.historyPlaceholder")}
+                placeholder={t("sideChat.historyPlaceholder")}
+                triggerClassName="h-7 w-40 min-w-0"
+                options={session.history.map((item) => ({
+                  value: item.id,
+                  label: item.title ?? t("sideChat.defaultTabTitle"),
+                }))}
+              />
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={session.handleNewSideChat}
+            className="shrink-0 gap-1"
+          >
+            <Plus className="size-3.5" />
+            <span>{t("sideChat.newButton")}</span>
+          </Button>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          onClick={session.handleNewSideChat}
-          className="shrink-0 gap-1"
-        >
-          <Plus className="size-3.5" />
-          <span>{t("sideChat.newButton")}</span>
-        </Button>
-      </div>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {session.rows.length === 0 ? (
@@ -131,10 +131,12 @@ export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
           placeholder={t("sideChat.composerPlaceholder")}
           ariaLabel={t("sideChat.defaultTabTitle")}
           minRows={2}
+          submitOnEnter={!isRunning}
           referenceInserterEnabled={false}
           permissionDisabled
           plusDisabled
           shortcutsEnabled={false}
+          hasQuotes={session.quotes.length > 0}
           topNotices={
             <SelectionQuotesStrip
               quotes={session.quotes}
@@ -150,23 +152,23 @@ export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
             session.setModelId(next.modelId);
             session.setReasoningEffort(next.reasoningEffort);
           }}
-          className="overflow-hidden rounded-2xl border border-input-border bg-input"
+          className="relative flex flex-col gap-2.5 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
           submitControl={
             isRunning ? (
               <Button
                 type="button"
-                variant="secondary"
+                variant="outline"
                 size="icon-sm"
                 aria-label={t("thread.stopLabel")}
                 onClick={session.handleInterrupt}
-                className="rounded-full"
+                className="size-7 rounded-full"
               >
-                <Square className="size-3.5 fill-current" />
+                <Square className="size-3 fill-current" />
               </Button>
             ) : (
               <Button
                 type="button"
-                variant="secondary"
+                variant="outline"
                 size="icon-sm"
                 disabled={
                   session.submitting ||
@@ -175,12 +177,12 @@ export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
                 }
                 aria-label={t("thread.sendLabel")}
                 onClick={() => void session.handleSend()}
-                className="rounded-full"
+                className="size-7 rounded-full"
               >
                 {session.submitting ? (
                   <AppSpinner className="size-3.5" />
                 ) : (
-                  <SendHorizontal className="size-3.5" />
+                  <ArrowUp className="size-3.5" />
                 )}
               </Button>
             )

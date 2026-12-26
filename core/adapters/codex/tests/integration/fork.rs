@@ -47,7 +47,7 @@ async fn codex_fork_native_session_supports_whole_session_turn_level_and_not_fou
     let full = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "fixture-thread".into(),
+                source_native_session_id: "fixture-thread".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -58,7 +58,7 @@ async fn codex_fork_native_session_supports_whole_session_turn_level_and_not_fou
         )
         .await
         .expect("whole-session Codex fork should succeed");
-    assert_eq!(full.native_session, "fixture-thread-fork-full");
+    assert_eq!(full.native_session_id, "fixture-thread-fork-full");
     assert_eq!(full.title.as_deref(), Some("Codex Fork"));
     assert_eq!(
         full.continuation_identity,
@@ -68,7 +68,7 @@ async fn codex_fork_native_session_supports_whole_session_turn_level_and_not_fou
     let at_turn = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "fixture-thread".into(),
+                source_native_session_id: "fixture-thread".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: Some(wt_dir.clone()),
                 up_to_turn_ordinal: Some(2),
@@ -80,7 +80,7 @@ async fn codex_fork_native_session_supports_whole_session_turn_level_and_not_fou
         .await
         .expect("turn-level Codex fork should resolve lastTurnId via thread/read");
     assert_eq!(
-        at_turn.native_session,
+        at_turn.native_session_id,
         "fixture-thread-fork-at-native-turn-2"
     );
     assert!(
@@ -94,7 +94,7 @@ async fn codex_fork_native_session_supports_whole_session_turn_level_and_not_fou
     let missing = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "missing-thread".into(),
+                source_native_session_id: "missing-thread".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,

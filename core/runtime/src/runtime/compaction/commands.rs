@@ -84,6 +84,7 @@ fn build_compaction_turn(staging: &CompactionTurnStaging<'_>) -> Turn {
         permission_mode: staging.record.permission_mode,
         attachments: Vec::new(),
         references: Vec::new(),
+        skills: Vec::new(),
         queue: None,
         error: None,
         items: vec![staging.item.clone()],
@@ -289,7 +290,7 @@ fn validate_compact_thread_eligibility(
         ));
     }
     if state.has_pending_handoff(thread_id, fresh.pending_handoff_id)
-        && fresh.record.native_session.is_none()
+        && fresh.record.native_session_id.is_none()
     {
         return Err(RuntimeError::SessionOps(
             SessionOpsError::CompactionEmptyThread,

@@ -96,6 +96,8 @@ describe("Claude bridge pdf-lib attachment handling", () => {
           },
         ],
         references: [],
+        skills: [],
+        handoffContext: null,
         permissionMode: "ask",
         modelId: null,
         reasoningEffort: null,
@@ -138,5 +140,98 @@ describe("Claude bridge pdf-lib attachment handling", () => {
       ok: false,
       reason: "not_file",
     });
+  });
+
+  test("orders inline media blocks, handoff text, and primary /skill block in final position", async () => {
+    const dir = makeTempDir();
+    const fitPath = join(dir, "doc.pdf");
+    const fitBytes = await buildCompressedStreamPdf(1);
+    writeFileSync(fitPath, fitBytes);
+
+    const content = await buildClaudeUserContent(
+      {
+        prompt: "Review $first and $deploy staging",
+        attachments: [
+          {
+            id: "pdf-order",
+            fileName: "doc.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: fitBytes.length,
+            source: "picker",
+            delivery: "inline_pdf",
+            claimedPath: fitPath,
+            thumbnailDataUrl: null,
+          },
+        ],
+        references: [],
+        skills: [
+          { name: "first", path: null, userInvocationOnly: false },
+          { name: "deploy", path: null, userInvocationOnly: true },
+        ],
+        handoffContext:
+          "<earlier_conversation>\nUser: baseline\n</earlier_conversation>",
+        permissionMode: "ask",
+        modelId: null,
+        reasoningEffort: null,
+      },
+      { usedBytes: 0, usedPages: 0 },
+    );
+
+    expect(Array.isArray(content)).toBe(true);
+    if (!Array.isArray(content))
+      throw new Error("Expected content block array");
+    expect(content[0]?.type).toBe("document");
+    const textBlocks = content.flatMap((b) =>
+      b.type === "text" && "text" in b && typeof b.text === "string"
+        ? [b.text]
+        : [],
+    );
+    expect(textBlocks[0]).toContain("<earlier_conversation>");
+    expect(textBlocks[1]).toContain("Review /first and");
+    expect(textBlocks[1]).toContain("Attached files:");
+    expect(textBlocks.at(-1)).toBe("/deploy staging");
+  });
+
+  test("ignores $skill tokens inside attachment filenames when splitting Claude skill blocks", async () => {
+    const dir = makeTempDir();
+    const trapPath = join(dir, "$deploy-notes.txt");
+    writeFileSync(trapPath, "notes", "utf8");
+
+    const content = await buildClaudeUserContent(
+      {
+        prompt: "Run $deploy now",
+        attachments: [
+          {
+            id: "txt-trap",
+            fileName: "$deploy-notes.txt",
+            mimeType: "text/plain",
+            sizeBytes: 5,
+            source: "picker",
+            delivery: "path_reference",
+            claimedPath: trapPath,
+            thumbnailDataUrl: null,
+          },
+        ],
+        references: [],
+        skills: [{ name: "deploy", path: null, userInvocationOnly: false }],
+        handoffContext: null,
+        permissionMode: "ask",
+        modelId: null,
+        reasoningEffort: null,
+      },
+      { usedBytes: 0, usedPages: 0 },
+    );
+
+    expect(Array.isArray(content)).toBe(true);
+    if (!Array.isArray(content))
+      throw new Error("Expected content block array");
+    const textBlocks = content.flatMap((b) =>
+      b.type === "text" && "text" in b && typeof b.text === "string"
+        ? [b.text]
+        : [],
+    );
+    expect(textBlocks[0]).toContain("Run");
+    expect(textBlocks[0]).toContain("$deploy-notes.txt");
+    expect(textBlocks.at(-1)).toBe("/deploy now");
   });
 });

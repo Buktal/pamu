@@ -89,8 +89,8 @@ impl ExternalMcpProber {
     }
 
     /// Clears cached probe results for revoked workspace MCP declarations inside `workspace_id`.
-    pub async fn revoke_workspace_servers(&self, workspace_id: Uuid, item_key: Option<&str>) {
-        let target_id = item_key.map(|key| format!("workspace:{key}"));
+    pub async fn revoke_workspace_servers(&self, workspace_id: Uuid, extension_key: Option<&str>) {
+        let target_id = extension_key.map(|key| format!("workspace:{key}"));
         let mut cache = self.cache.lock().await;
         let doomed: Vec<ProbeCacheKey> = cache
             .iter()

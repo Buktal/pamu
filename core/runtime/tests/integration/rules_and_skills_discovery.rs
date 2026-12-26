@@ -16,7 +16,8 @@ use pamu_agent_runtime::{
     MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS, MAX_WORKSPACE_PROJECT_RULES,
     MAX_WORKSPACE_SKILLS,
     extensions::{
-        GetWorkspaceExtensionsRequest, ProjectRuleEffectiveness, ProjectRuleScope, SkillScope,
+        GetWorkspaceExtensionsRequest, ProjectRuleEffectiveness, ProjectRuleScope,
+        SetWorkspaceExtensionOverrideRequest, SkillScope, WorkspaceExtensionKind,
         discover_project_rules, discover_skills,
     },
     model::CreateThread,
@@ -37,6 +38,16 @@ fn create_dir_link(link: &Path, target: &Path) {
 /// Recording fake provider adapter verifying Pamu NEVER concatenates project rules into turn prompts.
 struct PromptCaptureAdapter {
     captured_prompts: Arc<Mutex<Vec<String>>>,
+    captured_skills: Arc<Mutex<Vec<Vec<pamu_provider_api::SkillReference>>>>,
+}
+
+impl PromptCaptureAdapter {
+    fn new(captured_prompts: Arc<Mutex<Vec<String>>>) -> Self {
+        Self {
+            captured_prompts,
+            captured_skills: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
 }
 
 impl ProviderAdapter for PromptCaptureAdapter {
@@ -73,6 +84,7 @@ impl ProviderAdapter for PromptCaptureAdapter {
         _context: SessionContext,
     ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let captured = Arc::clone(&self.captured_prompts);
+        let captured_skills = Arc::clone(&self.captured_skills);
         Box::pin(async move {
             let (cmd_tx, mut cmd_rx) = mpsc::channel::<ProviderCommand>(16);
             let (evt_tx, evt_rx) = mpsc::channel::<ProviderEvent>(16);
@@ -81,6 +93,7 @@ impl ProviderAdapter for PromptCaptureAdapter {
                     match cmd {
                         ProviderCommand::Start { turn_id, input } => {
                             captured.lock().unwrap().push(input.prompt.clone());
+                            captured_skills.lock().unwrap().push(input.skills.clone());
                             let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
                             let _ = evt_tx
                                 .send(ProviderEvent::TextDelta {
@@ -460,9 +473,7 @@ async fn sending_turn_never_concatenates_project_rule_text_into_prompt() {
     run_git(&repo, &["commit", "-m", "init"]);
 
     let captured = Arc::new(Mutex::new(Vec::new()));
-    let adapter = Arc::new(PromptCaptureAdapter {
-        captured_prompts: Arc::clone(&captured),
-    });
+    let adapter = Arc::new(PromptCaptureAdapter::new(Arc::clone(&captured)));
     let runtime =
         pamu_agent_runtime::RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
             .build()
@@ -522,4 +533,404 @@ async fn sending_turn_never_concatenates_project_rule_text_into_prompt() {
     assert_eq!(prompts.as_slice(), &[user_prompt.to_string()]);
     assert!(!prompts[0].contains("SECRET_RULE_MARKER_DO_NOT_CONCAT"));
     assert!(!prompts[0].contains("AGENTS_RULE_MARKER_DO_NOT_CONCAT"));
+}
+
+/// Verifies provider-specific skill roots (`.claude/skills`, `.opencode/skills`, `.pi/skills`,
+/// `.gemini/antigravity/skills`), `user-invocable` / `disable-model-invocation` frontmatter flags,
+/// built-in command exclusion, `active_provider` snapshot field, and provider-overlap shadowing.
+#[tokio::test]
+async fn discovers_provider_skill_roots_frontmatter_flags_and_overlap_shadowing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("ws");
+
+    fs::create_dir_all(ws.join(".claude/skills/shared-claude-oc")).unwrap();
+    fs::write(
+        ws.join(".claude/skills/shared-claude-oc/SKILL.md"),
+        "---\nname: shared-claude-oc\ndescription: Shared skill\nuser-invocable: false\ndisable-model-invocation: true\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".opencode/skills/oc-only")).unwrap();
+    fs::write(
+        ws.join(".opencode/skills/oc-only/SKILL.md"),
+        "---\nname: oc-only\ndescription: OpenCode skill\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".pi/skills/pi-only")).unwrap();
+    fs::write(
+        ws.join(".pi/skills/pi-only/SKILL.md"),
+        "---\nname: pi-only\ndescription: Pi skill\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".gemini/antigravity/skills/agy-only")).unwrap();
+    fs::write(
+        ws.join(".gemini/antigravity/skills/agy-only/SKILL.md"),
+        "---\nname: agy-only\ndescription: Antigravity skill\n---\n",
+    )
+    .unwrap();
+
+    // Non-overlapping roots: workspace `.codex/skills/overlap` vs user `~/.claude/skills/overlap`.
+    fs::create_dir_all(ws.join(".codex/skills/overlap")).unwrap();
+    fs::write(
+        ws.join(".codex/skills/overlap/SKILL.md"),
+        "---\nname: overlap\ndescription: Codex workspace overlap\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(home.join(".claude/skills/overlap")).unwrap();
+    fs::write(
+        home.join(".claude/skills/overlap/SKILL.md"),
+        "---\nname: overlap\ndescription: Claude user overlap\n---\n",
+    )
+    .unwrap();
+
+    let native_cmds = vec![
+        SlashCommandInfo {
+            name: "compact".into(),
+            description: Some("Built-in compact".into()),
+            argument_hint: None,
+            source: SlashCommandSource::Native,
+        },
+        SlashCommandInfo {
+            name: "status".into(),
+            description: Some("Built-in status".into()),
+            argument_hint: None,
+            source: SlashCommandSource::Native,
+        },
+        SlashCommandInfo {
+            name: "custom-native".into(),
+            description: Some("Real provider skill".into()),
+            argument_hint: None,
+            source: SlashCommandSource::Native,
+        },
+    ];
+
+    let res = discover_skills(
+        Some(Uuid::new_v4()),
+        Some(&ws),
+        Some(&home),
+        &native_cmds,
+        Some("claude"),
+    );
+
+    let shared = res
+        .skills
+        .iter()
+        .find(|s| s.name == "shared-claude-oc")
+        .unwrap();
+    assert_eq!(shared.recognized_by, vec!["claude", "opencode"]);
+    assert!(!shared.user_invocable);
+    assert!(shared.user_invocation_only);
+
+    assert_eq!(
+        res.skills
+            .iter()
+            .find(|s| s.name == "oc-only")
+            .unwrap()
+            .recognized_by,
+        vec!["opencode"]
+    );
+    assert_eq!(
+        res.skills
+            .iter()
+            .find(|s| s.name == "pi-only")
+            .unwrap()
+            .recognized_by,
+        vec!["pi"]
+    );
+    assert_eq!(
+        res.skills
+            .iter()
+            .find(|s| s.name == "agy-only")
+            .unwrap()
+            .recognized_by,
+        vec!["antigravity"]
+    );
+
+    // Built-in commands must never surface as `provider_native` skills.
+    assert!(!res.skills.iter().any(|s| s.name == "compact"));
+    assert!(!res.skills.iter().any(|s| s.name == "status"));
+    assert!(
+        res.skills
+            .iter()
+            .any(|s| s.name == "custom-native" && s.scope == SkillScope::ProviderNative)
+    );
+
+    // Non-overlapping provider roots must NOT cross-shadow each other.
+    let ws_overlap = res
+        .skills
+        .iter()
+        .find(|s| s.name == "overlap" && s.scope == SkillScope::Workspace)
+        .unwrap();
+    let user_overlap = res
+        .skills
+        .iter()
+        .find(|s| s.name == "overlap" && s.scope == SkillScope::UserGlobal)
+        .unwrap();
+    assert!(!ws_overlap.shadows_user_global);
+    assert!(!user_overlap.shadowed_by_workspace);
+
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        tmp.path().join("agent.sqlite3"),
+        [
+            Arc::new(PromptCaptureAdapter::new(Arc::new(Mutex::new(Vec::new()))))
+                as Arc<dyn ProviderAdapter>,
+        ],
+    )
+    .build()
+    .unwrap();
+    let registered = runtime.register_workspace(ws).await.unwrap();
+    let snap = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(registered.id),
+            worktree_path: None,
+            provider_instance_id: Some("claude".into()),
+            force_refresh: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(snap.active_provider.as_deref(), Some("claude"));
+}
+
+/// Verifies cross-provider same-name workspace skills stay distinct with independent frontmatter
+/// flags, `.codex`-only disk skills do not erase `claude` native skills, and `send_turn` resolves
+/// only same-provider, non-`.git` in-root `SKILL.md` paths.
+#[tokio::test]
+async fn isolates_same_name_skills_across_providers_and_verifies_skill_roots() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let ws = tmp.path().join("ws");
+
+    // Same name across Claude and Codex workspace roots with conflicting invocation flags.
+    fs::create_dir_all(ws.join(".claude/skills/shared-op")).unwrap();
+    fs::write(
+        ws.join(".claude/skills/shared-op/SKILL.md"),
+        "---\nname: shared-op\ndescription: Claude version\nuser-invocable: false\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".claude/skills/deploy")).unwrap();
+    fs::write(
+        ws.join(".claude/skills/deploy/SKILL.md"),
+        "---\nname: deploy\ndescription: Claude deploy\nuser-invocable: true\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".claude/skills/muted")).unwrap();
+    fs::write(
+        ws.join(".claude/skills/muted/SKILL.md"),
+        "---\nname: muted\ndescription: Disabled by override\nuser-invocable: true\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(ws.join(".codex/skills/shared-op")).unwrap();
+    fs::write(
+        ws.join(".codex/skills/shared-op/SKILL.md"),
+        "---\nname: shared-op\ndescription: Codex version\nuser-invocable: true\n---\n",
+    )
+    .unwrap();
+    // Codex-only disk skill must not erase Claude's provider_native `review` command.
+    fs::create_dir_all(ws.join(".codex/skills/review")).unwrap();
+    fs::write(
+        ws.join(".codex/skills/review/SKILL.md"),
+        "---\nname: review\ndescription: Codex review\n---\n",
+    )
+    .unwrap();
+    // Fake `.git` skill must always be rejected by containment checks.
+    fs::create_dir_all(ws.join(".git/skills/hidden")).unwrap();
+    fs::write(
+        ws.join(".git/skills/hidden/SKILL.md"),
+        "---\nname: hidden\ndescription: Git internal\n---\n",
+    )
+    .unwrap();
+
+    let native_cmds = vec![SlashCommandInfo {
+        name: "review".into(),
+        description: Some("Claude native review".into()),
+        argument_hint: None,
+        source: SlashCommandSource::Native,
+    }];
+    let res = discover_skills(
+        Some(Uuid::new_v4()),
+        Some(&ws),
+        Some(&home),
+        &native_cmds,
+        Some("claude"),
+    );
+
+    let shared_entries: Vec<_> = res
+        .skills
+        .iter()
+        .filter(|s| s.name == "shared-op")
+        .collect();
+    assert_eq!(
+        shared_entries.len(),
+        2,
+        "cross-provider same-name skills must stay distinct"
+    );
+    let claude_shared = shared_entries
+        .iter()
+        .find(|s| s.recognized_by.contains(&"claude".to_string()))
+        .expect("claude shared-op");
+    let codex_shared = shared_entries
+        .iter()
+        .find(|s| s.recognized_by.contains(&"codex".to_string()))
+        .expect("codex shared-op");
+    assert!(!claude_shared.user_invocable);
+    assert!(codex_shared.user_invocable);
+    assert_ne!(claude_shared.display_path, codex_shared.display_path);
+
+    assert!(
+        res.skills
+            .iter()
+            .any(|s| s.name == "review" && s.scope == SkillScope::ProviderNative),
+        "codex-only disk skill must not erase claude provider_native skill"
+    );
+
+    // Runtime `send_turn` verification on a Claude thread.
+    struct FixedDisabledUserSkillsProvider(Vec<String>);
+    impl pamu_agent_runtime::DisabledUserSkillsProvider for FixedDisabledUserSkillsProvider {
+        fn disabled_user_skills(&self) -> Vec<String> {
+            self.0.clone()
+        }
+    }
+    let disabled_provider = Arc::new(FixedDisabledUserSkillsProvider(vec!["global-muted".into()]));
+    let adapter = Arc::new(PromptCaptureAdapter::new(Arc::new(Mutex::new(Vec::new()))));
+    let captured_skills = Arc::clone(&adapter.captured_skills);
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(
+        tmp.path().join("verify-skills.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .disabled_user_skills_provider(disabled_provider)
+    .build()
+    .unwrap();
+    let workspace = runtime.register_workspace(ws.clone()).await.unwrap();
+    runtime
+        .set_workspace_extension_override(SetWorkspaceExtensionOverrideRequest {
+            workspace_id: workspace.id,
+            worktree_path: None,
+            extension_kind: WorkspaceExtensionKind::Skill,
+            extension_key: "muted".into(),
+            is_enabled: false,
+        })
+        .await
+        .unwrap();
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: ws,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderLaunchSpec::new("claude"),
+            instance_id: None,
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap();
+
+    // Skill-only turn referencing only filtered-out skills must fail with EmptyMessage.
+    let err = runtime
+        .send_turn(
+            thread.id,
+            Uuid::new_v4(),
+            TurnInput {
+                prompt: String::new(),
+                skills: vec![pamu_provider_api::SkillReference {
+                    name: "shared-op".into(),
+                    path: Some(".claude/skills/shared-op/SKILL.md".into()),
+                    resolved_path: None,
+                    user_invocation_only: false,
+                }],
+                ..TurnInput::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            pamu_agent_runtime::RuntimeError::Core(
+                pamu_agent_runtime::RuntimeCoreError::EmptyMessage
+            )
+        ),
+        "expected EmptyMessage when all skills are filtered out, got {err:?}"
+    );
+
+    runtime
+        .send_turn(
+            thread.id,
+            Uuid::new_v4(),
+            TurnInput {
+                prompt: "verify roots".into(),
+                skills: vec![
+                    pamu_provider_api::SkillReference {
+                        name: "deploy".into(),
+                        path: Some(".claude/skills/deploy/SKILL.md".into()),
+                        resolved_path: None,
+                        user_invocation_only: false,
+                    },
+                    pamu_provider_api::SkillReference {
+                        name: "shared-op".into(),
+                        path: Some(".claude/skills/shared-op/SKILL.md".into()),
+                        resolved_path: None,
+                        user_invocation_only: false,
+                    },
+                    pamu_provider_api::SkillReference {
+                        name: "muted".into(),
+                        path: Some(".claude/skills/muted/SKILL.md".into()),
+                        resolved_path: None,
+                        user_invocation_only: false,
+                    },
+                    pamu_provider_api::SkillReference {
+                        name: "review".into(),
+                        path: Some(".codex/skills/review/SKILL.md".into()),
+                        resolved_path: None,
+                        user_invocation_only: false,
+                    },
+                    pamu_provider_api::SkillReference {
+                        name: "hidden".into(),
+                        path: Some(".git/skills/hidden/SKILL.md".into()),
+                        resolved_path: None,
+                        user_invocation_only: false,
+                    },
+                ],
+                ..TurnInput::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    for _ in 0..50 {
+        if !captured_skills.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let received = captured_skills.lock().unwrap().clone();
+    let skills = received.first().expect("captured skills on claude turn");
+    let deploy_ref = skills.iter().find(|s| s.name == "deploy").unwrap();
+    assert!(
+        deploy_ref
+            .resolved_path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("SKILL.md") && p.contains(".claude"))
+    );
+    assert!(
+        skills.iter().all(|s| s.name != "shared-op"),
+        "non-user-invocable skill must be dropped before dispatch"
+    );
+    assert!(
+        skills.iter().all(|s| s.name != "muted"),
+        "workspace-disabled skill must be dropped before dispatch"
+    );
+    let codex_ref = skills.iter().find(|s| s.name == "review").unwrap();
+    assert!(
+        codex_ref.resolved_path.is_none(),
+        "cross-provider .codex skill path must not resolve for claude thread"
+    );
+    let git_ref = skills.iter().find(|s| s.name == "hidden").unwrap();
+    assert!(
+        git_ref.resolved_path.is_none(),
+        ".git skill path must be rejected by workspace containment"
+    );
+    runtime.shutdown().await;
 }

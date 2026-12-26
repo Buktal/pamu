@@ -30,14 +30,13 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import type { TranslationKey } from "@/i18n";
-import { useNavigationStore } from "@/state";
+import { homeQuoteScope, useNavigationStore } from "@/state";
 import {
   type ComposerAttachmentItem,
   formatAttachmentBytes,
   isImageAttachmentMime,
   type ProviderAttachmentWarning,
 } from "./attachmentModel";
-import { HOME_ATTACHMENT_SCOPE } from "./composerAttachmentStore";
 
 interface AttachmentStripProps {
   items: readonly ComposerAttachmentItem[];
@@ -61,6 +60,9 @@ function AttachmentCard({
 }) {
   const { t } = useTranslation();
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+  const activeWorkspaceId = useNavigationStore(
+    (state) => state.activeWorkspaceId,
+  );
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [docPreviewOpen, setDocPreviewOpen] = useState(false);
   const isImage = isImageAttachmentMime(item.mimeType);
@@ -271,7 +273,7 @@ function AttachmentCard({
           fileName={item.fileName}
           documentKind={docKind}
           sizeBytes={item.sizeBytes}
-          targetScopeId={activeThreadId ?? HOME_ATTACHMENT_SCOPE}
+          targetScopeId={activeThreadId ?? homeQuoteScope(activeWorkspaceId)}
         />
       )}
     </>

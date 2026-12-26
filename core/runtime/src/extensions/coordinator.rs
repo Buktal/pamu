@@ -50,6 +50,22 @@ pub(crate) struct ExtensionProviderPolicy {
     pub(crate) native_config_notice_rules: Vec<NativeWorkspaceConfigNoticeRule>,
 }
 
+/// Supplies live globally disabled user-level skill names owned by the host settings store.
+pub trait DisabledUserSkillsProvider: Send + Sync {
+    /// Returns the currently disabled `user_global` skill names.
+    fn disabled_user_skills(&self) -> Vec<String>;
+}
+
+/// Default `DisabledUserSkillsProvider` treating no user skills as globally disabled.
+pub(crate) struct NoopDisabledUserSkillsProvider;
+
+impl DisabledUserSkillsProvider for NoopDisabledUserSkillsProvider {
+    /// Returns an empty list of disabled user skills.
+    fn disabled_user_skills(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
 /// Self-contained coordinator owning the extensions discovery LRU cache, `ExternalMcpResolver`,
 /// `ExternalMcpProber`, and direct `StoreHandle` access without routing through `AgentRuntime`.
 pub(crate) struct ExtensionsCoordinator {
@@ -145,14 +161,14 @@ fn collect_snapshot_mcp_servers(
 }
 
 /// Marks workspace skills disabled by persisted workspace extension overrides.
-fn apply_disabled_workspace_skills(
+pub(crate) fn apply_disabled_workspace_skills(
     skills: &mut [SkillEntry],
     overrides: &[WorkspaceExtensionOverride],
 ) {
     let disabled_workspace_skills: BTreeSet<String> = overrides
         .iter()
-        .filter(|ov| ov.extension_kind == WorkspaceExtensionKind::Skill && !ov.enabled)
-        .map(|ov| ov.item_key.to_ascii_lowercase())
+        .filter(|ov| ov.extension_kind == WorkspaceExtensionKind::Skill && !ov.is_enabled)
+        .map(|ov| ov.extension_key.to_ascii_lowercase())
         .collect();
     if disabled_workspace_skills.is_empty() {
         return;
@@ -316,6 +332,7 @@ impl ExtensionsCoordinator {
                 .as_ref()
                 .is_some_and(|r| r.worktree_path.is_some()),
             provider_instance_id: request.provider_instance_id,
+            active_provider: provider_policy.active_provider,
             provider_supports_external_mcp: provider_policy.provider_supports_external_mcp,
             rules: rules_res.rules,
             rules_truncated: rules_res.truncated,
@@ -350,21 +367,21 @@ impl ExtensionsCoordinator {
         &self,
         parent_workspace_id: Uuid,
         extension_kind: Option<WorkspaceExtensionKind>,
-        item_key: Option<String>,
+        extension_key: Option<String>,
     ) -> Result<(), RuntimeError> {
-        let item_key_for_store = item_key.clone();
+        let extension_key_for_store = extension_key.clone();
         self.store
             .write(move |store| {
                 let _ = store.revoke_workspace_extension_trust(
                     parent_workspace_id,
                     extension_kind,
-                    item_key_for_store.as_deref(),
+                    extension_key_for_store.as_deref(),
                 )?;
                 Ok(())
             })
             .await?;
         self.external_mcp_prober
-            .revoke_workspace_servers(parent_workspace_id, item_key.as_deref())
+            .revoke_workspace_servers(parent_workspace_id, extension_key.as_deref())
             .await;
         Ok(())
     }
@@ -384,26 +401,26 @@ impl ExtensionsCoordinator {
         &self,
         parent_workspace_id: Uuid,
         extension_kind: WorkspaceExtensionKind,
-        item_key: String,
-        enabled: bool,
+        extension_key: String,
+        is_enabled: bool,
     ) -> Result<WorkspaceExtensionOverride, RuntimeError> {
         let now_ms = now_epoch_millis();
-        let item_key_for_store = item_key.clone();
+        let extension_key_for_store = extension_key.clone();
         let saved = self
             .store
             .write(move |store| {
                 store.set_workspace_extension_override(
                     parent_workspace_id,
                     extension_kind,
-                    &item_key_for_store,
-                    enabled,
+                    &extension_key_for_store,
+                    is_enabled,
                     now_ms,
                 )
             })
             .await?;
-        if !enabled && extension_kind == WorkspaceExtensionKind::McpServer {
+        if !is_enabled && extension_kind == WorkspaceExtensionKind::McpServer {
             self.external_mcp_prober
-                .disable_server(Some(parent_workspace_id), &item_key)
+                .disable_server(Some(parent_workspace_id), &extension_key)
                 .await;
         }
         Ok(saved)
@@ -465,9 +482,9 @@ impl ExtensionsCoordinator {
                 .iter()
                 .find(|entry| {
                     entry.extension_kind == WorkspaceExtensionKind::McpServer
-                        && entry.item_key == decl.name
+                        && entry.extension_key == decl.name
                 })
-                .is_none_or(|entry| entry.enabled);
+                .is_none_or(|entry| entry.is_enabled);
             if !enabled {
                 return Err(RuntimeError::Extensions(ExtensionsError::Disabled));
             }
@@ -488,9 +505,9 @@ impl ExtensionsCoordinator {
             .iter()
             .find(|entry| {
                 entry.extension_kind == WorkspaceExtensionKind::McpServer
-                    && entry.item_key == cfg.id
+                    && entry.extension_key == cfg.id
             })
-            .map_or(cfg.enabled, |entry| entry.enabled);
+            .map_or(cfg.enabled, |entry| entry.is_enabled);
         if !effective_enabled {
             return Err(RuntimeError::Extensions(ExtensionsError::Disabled));
         }

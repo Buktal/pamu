@@ -898,7 +898,7 @@ async fn concurrent_remote_sessions_preserve_active_mcp_servers_until_lease_drop
             .collect();
         SessionContext {
             workspace: std::path::PathBuf::from("/workspace"),
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::default(),
             model_id: None,
             reasoning_effort: None,
@@ -1039,4 +1039,43 @@ fn read_only_keeps_ask_rules_and_hard_rejects_mutating_actions() {
             "expected AutoAllow for {action}"
         );
     }
+}
+
+/// Verifies OpenCode 2.x prompt payloads prepend `handoff_context` cleanly and attach structured
+/// `skills: [{ id }]` references without mutating the user's original prompt wording.
+#[tokio::test]
+async fn opencode_prompt_payload_prepends_handoff_and_attaches_skills() {
+    use pamu_provider_api::{SkillReference, TurnInput};
+
+    let payload = crate::session::dispatch::build_prompt_payload(&TurnInput {
+        prompt: "$deploy staging".into(),
+        handoff_context: Some(
+            "<earlier_conversation>\nUser: baseline\n</earlier_conversation>".into(),
+        ),
+        skills: vec![
+            SkillReference {
+                name: "deploy".into(),
+                path: None,
+                resolved_path: Some("/repo/.opencode/skills/deploy/SKILL.md".into()),
+                user_invocation_only: false,
+            },
+            SkillReference {
+                name: "audit".into(),
+                path: None,
+                resolved_path: None,
+                user_invocation_only: true,
+            },
+        ],
+        ..TurnInput::default()
+    })
+    .await;
+
+    assert_eq!(
+        payload["text"],
+        "<earlier_conversation>\nUser: baseline\n</earlier_conversation>\n\n$deploy staging"
+    );
+    assert_eq!(
+        payload["skills"],
+        json!([{ "id": "deploy" }, { "id": "audit" }])
+    );
 }

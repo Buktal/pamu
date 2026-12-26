@@ -41,7 +41,7 @@ struct SnapshotMemoryOverlay {
     live_plan: Option<pamu_provider_api::ExecutionPlan>,
     capabilities: Option<pamu_provider_api::ProviderCapabilities>,
     notices: Vec<pamu_provider_api::ProviderNotice>,
-    native_session: Option<String>,
+    native_session_id: Option<String>,
     events: Option<broadcast::Receiver<crate::model::ThreadEvent>>,
 }
 
@@ -75,10 +75,10 @@ fn capture_snapshot_memory_overlay(
         .map(|entry| entry.turn)
         .collect();
     let mem_seq = Some(state.current_seq(thread_id));
-    let native_session = state
+    let native_session_id = state
         .thread_meta
         .peek(&thread_id)
-        .and_then(|meta| meta.native_session.clone());
+        .and_then(|meta| meta.native_session_id.clone());
     let events = register_subscription.then(|| {
         state
             .subscriptions
@@ -94,7 +94,7 @@ fn capture_snapshot_memory_overlay(
         live_plan,
         capabilities,
         notices,
-        native_session,
+        native_session_id,
         events,
     })
 }
@@ -129,11 +129,11 @@ fn merge_snapshot_overlay(snapshot: &mut ThreadSnapshot, overlay: &SnapshotMemor
     if overlay.capabilities.is_some() {
         snapshot.capabilities = overlay.capabilities;
     }
-    if snapshot.thread.native_session.is_none()
+    if snapshot.thread.native_session_id.is_none()
         && (overlay.live_turn.is_some() || !overlay.committing_turns.is_empty())
-        && let Some(native_session) = overlay.native_session.as_ref()
+        && let Some(native_session_id) = overlay.native_session_id.as_ref()
     {
-        snapshot.thread.native_session = Some(native_session.clone());
+        snapshot.thread.native_session_id = Some(native_session_id.clone());
     }
     snapshot.notices = overlay.notices.clone();
 }
@@ -182,17 +182,17 @@ fn build_initial_thread_record(
         instance_accent_color: resolved.accent_color,
         instance_deleted: false,
         title: None,
-        title_locked: false,
-        native_session: None,
+        is_title_locked: false,
+        native_session_id: None,
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
         side_chat_parent_thread_id: input.side_chat_parent_thread_id,
-        import_source_provider: None,
-        import_history_truncated: false,
+        import_source_provider_id: None,
+        is_import_history_truncated: false,
         imported_at: None,
         context_usage: None,
-        context_usage_pending: false,
+        is_context_usage_pending: false,
         permission_mode: input.permission_mode.unwrap_or(default_permission),
         model_id: normalize_optional_non_empty(input.model_id.as_deref()),
         reasoning_effort: normalize_optional_non_empty(input.reasoning_effort.as_deref()),
@@ -606,7 +606,7 @@ impl AgentRuntime {
             let live_native_session = state
                 .thread_meta
                 .peek(&thread_id)
-                .and_then(|meta| meta.native_session.clone());
+                .and_then(|meta| meta.native_session_id.clone());
             (mem_seq, live_turn, committing_turns, live_native_session)
         };
         let pricing = self.inner.usage.pricing_resolver();
@@ -634,10 +634,10 @@ impl AgentRuntime {
             }
         }
         if has_in_flight_overlay
-            && trace.thread.native_session.is_none()
-            && let Some(native_session) = live_native_session
+            && trace.thread.native_session_id.is_none()
+            && let Some(native_session_id) = live_native_session
         {
-            trace.thread.native_session = Some(native_session);
+            trace.thread.native_session_id = Some(native_session_id);
         }
         if trace.turns.len() > MAX_THREAD_TRACE_TURNS {
             let excess = trace.turns.len() - MAX_THREAD_TRACE_TURNS;

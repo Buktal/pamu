@@ -13,15 +13,13 @@ import type {
   WorktreeRemovalBlocker,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { AlertTriangle, GitBranch, Info, Trash2 } from "lucide-react";
+import { AlertTriangle, GitBranch, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AppCheckbox } from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
-import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { truncatePathMiddle } from "@/lib/executionRoot";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
@@ -113,44 +111,53 @@ export function buildDeleteThreadOptions(
   };
 }
 
-// Renders branch and status badges inside the exclusive worktree coupled-removal summary.
-function ExclusiveWorktreeBadges({
+// Renders branch and status metadata inline inside the exclusive worktree coupled-removal summary.
+function ExclusiveWorktreeMeta({
   exclusiveWorktree,
   state,
+  warnTone,
 }: {
   exclusiveWorktree: ExclusiveWorktreeDeletePreview;
   state: ExclusiveWorktreeDeleteState;
+  warnTone: boolean;
 }) {
   const { t } = useTranslation();
   const dirty = exclusiveWorktree.dirty;
+  const statusParts: string[] = [];
+  if (state.isDirty && dirty) {
+    statusParts.push(
+      t("deleteThreadDialog.worktreeDirtyBadge", { count: dirty.totalCount }),
+    );
+  } else if (exclusiveWorktree.existsOnDisk && !state.requiresForce) {
+    statusParts.push(t("deleteThreadDialog.worktreeCleanBadge"));
+  }
+  if (exclusiveWorktree.locked) {
+    statusParts.push(t("deleteThreadDialog.worktreeLockedBadge"));
+  }
+  if (exclusiveWorktree.hasSubmodules) {
+    statusParts.push(t("deleteThreadDialog.worktreeSubmodulesBadge"));
+  }
+  if (!exclusiveWorktree.branch && statusParts.length === 0) return null;
+
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
       {exclusiveWorktree.branch && (
-        <span className="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground">
+        <span className="inline-flex min-w-0 items-center gap-1 font-mono">
           <GitBranch className="size-3 shrink-0" />
           <span className="truncate">{exclusiveWorktree.branch}</span>
         </span>
       )}
-      {state.isDirty && dirty ? (
-        <StatusBadge tone="warning">
-          {t("deleteThreadDialog.worktreeDirtyBadge", {
-            count: dirty.totalCount,
-          })}
-        </StatusBadge>
-      ) : exclusiveWorktree.existsOnDisk && !state.requiresForce ? (
-        <StatusBadge tone="success">
-          {t("deleteThreadDialog.worktreeCleanBadge")}
-        </StatusBadge>
-      ) : null}
-      {exclusiveWorktree.locked && (
-        <StatusBadge tone="warning">
-          {t("deleteThreadDialog.worktreeLockedBadge")}
-        </StatusBadge>
+      {exclusiveWorktree.branch && statusParts.length > 0 && (
+        <span aria-hidden="true">·</span>
       )}
-      {exclusiveWorktree.hasSubmodules && (
-        <StatusBadge tone="neutral">
-          {t("deleteThreadDialog.worktreeSubmodulesBadge")}
-        </StatusBadge>
+      {statusParts.length > 0 && (
+        <span
+          className={
+            warnTone ? "font-medium text-warning-surface-foreground" : undefined
+          }
+        >
+          {statusParts.join(" · ")}
+        </span>
       )}
     </div>
   );
@@ -206,7 +213,7 @@ function ExclusiveWorktreeNotices({
       {state.hasBlockers && (
         <div
           data-testid="delete-thread-worktree-blockers"
-          className="flex flex-col gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-2 text-xs text-muted-foreground"
+          className="flex flex-col gap-1 rounded-lg border border-border-subtle px-2.5 py-2 text-xs text-muted-foreground"
         >
           <p className="font-medium text-foreground">
             {t("deleteThreadDialog.worktreeBlockedHeading")}
@@ -255,10 +262,10 @@ function ExclusiveWorktreeDeleteSection({
     <div
       data-testid="delete-thread-worktree-section"
       className={cn(
-        "flex flex-col gap-2.5 rounded-xl border px-3 py-2.5",
+        "flex flex-col gap-2.5",
         warnTone
-          ? "border-warning/30 bg-warning-surface text-warning-surface-foreground"
-          : "border-border-subtle bg-surface text-card-foreground",
+          ? "rounded-xl border border-warning/30 bg-warning-surface px-3.5 py-3 text-warning-surface-foreground"
+          : "px-1 py-0.5 text-foreground",
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -282,9 +289,10 @@ function ExclusiveWorktreeDeleteSection({
           >
             {t("deleteThreadDialog.worktreeRemoveLabel")}
           </label>
-          <ExclusiveWorktreeBadges
+          <ExclusiveWorktreeMeta
             exclusiveWorktree={exclusiveWorktree}
             state={state}
+            warnTone={warnTone}
           />
           <p
             title={exclusiveWorktree.worktreePath}
@@ -320,27 +328,27 @@ export function ThreadDeleteDialogBody({
 }: ThreadDeleteDialogBodyProps) {
   const { t } = useTranslation();
   const providerLabel = providerDisplayLabel(thread.provider.provider);
-  const sessionTitle =
-    preview?.threadTitle ??
-    thread.title ??
-    t("sidebar.newThreadFallbackTitle", { provider: providerLabel });
+  const rawTitle = (preview?.threadTitle ?? thread.title ?? "").trim();
+  const sessionTitle = rawTitle || t("thread.untitled");
 
   const hasLiveWork =
     preview !== null &&
     (preview.hasActiveTurn || preview.pendingInteractionCount > 0);
   const exclusiveWorktree = preview?.exclusiveWorktree ?? null;
+  const turnSummary = preview
+    ? preview.localTurnCount > 0
+      ? t("deleteThreadDialog.localTurnsCount", {
+          count: preview.localTurnCount,
+        })
+      : t("deleteThreadDialog.localTurnsZero")
+    : null;
 
   return (
     <div className="flex flex-col gap-3 py-1">
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0 truncate text-sm font-medium text-card-foreground">
-            {sessionTitle}
-          </span>
-          <StatusBadge tone="neutral" className="shrink-0 font-normal">
-            {providerLabel}
-          </StatusBadge>
-        </div>
+      <div className="flex flex-col gap-1 rounded-xl bg-surface px-3.5 py-3">
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+          {sessionTitle}
+        </span>
 
         {loadingPreview ? (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -351,34 +359,31 @@ export function ThreadDeleteDialogBody({
           <p className="text-sm text-destructive-surface-foreground">
             {previewError}
           </p>
-        ) : preview ? (
+        ) : turnSummary ? (
           <p className="text-sm text-muted-foreground">
-            {preview.localTurnCount > 0
-              ? t("deleteThreadDialog.localTurnsCount", {
-                  count: preview.localTurnCount,
-                })
-              : t("deleteThreadDialog.localTurnsZero")}
+            {providerLabel} · {turnSummary}
           </p>
         ) : null}
-      </div>
 
-      {hasLiveWork && preview && (
-        <StatusAlert
-          tone="warning"
-          icon={<AlertTriangle />}
-          title={t("deleteThreadDialog.activeTurnTitle")}
-          description={t("deleteThreadDialog.activeTurnDescription")}
-          className="rounded-xl"
-        >
-          {preview.pendingInteractionCount > 0 && (
-            <span className="text-sm">
-              {t("deleteThreadDialog.pendingInteractionsDescription", {
-                count: preview.pendingInteractionCount,
-              })}
-            </span>
-          )}
-        </StatusAlert>
-      )}
+        {hasLiveWork && preview && (
+          <div
+            data-testid="delete-thread-live-work-warning"
+            className="mt-2 flex items-start gap-2 border-t border-border/50 pt-2 text-xs text-warning-surface-foreground"
+          >
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span>{t("deleteThreadDialog.activeTurnDescription")}</span>
+              {preview.pendingInteractionCount > 0 && (
+                <span>
+                  {t("deleteThreadDialog.pendingInteractionsDescription", {
+                    count: preview.pendingInteractionCount,
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {exclusiveWorktree && (
         <ExclusiveWorktreeDeleteSection
@@ -388,20 +393,6 @@ export function ThreadDeleteDialogBody({
           onCheckedChange={onRemoveWorktreeChange}
         />
       )}
-
-      <StatusAlert
-        tone="neutral"
-        icon={<Info />}
-        title={t("deleteThreadDialog.nativeBoundaryTitle")}
-        description={
-          preview?.hasNativeSession
-            ? t("deleteThreadDialog.nativePreservedDescription", {
-                provider: providerLabel,
-              })
-            : t("deleteThreadDialog.localOnlyDescription")
-        }
-        className="rounded-xl"
-      />
     </div>
   );
 }

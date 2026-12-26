@@ -132,7 +132,7 @@ async fn validates_launch_args_and_forwards_custom_args_and_env() {
             .connect(pamu_provider_api::SessionContext {
                 workspace: std::env::temp_dir(),
                 launch: bad_settings,
-                native_session: None,
+                native_session_id: None,
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
@@ -207,7 +207,7 @@ async fn validates_launch_args_and_forwards_custom_args_and_env() {
         .connect(pamu_provider_api::SessionContext {
             workspace: dir.path().into(),
             launch: valid_settings,
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -688,7 +688,7 @@ async fn pi_compact_emits_structured_lifecycle_and_supports_custom_instructions(
     let mut session = adapter
         .connect(pamu_provider_api::SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: pi_settings(None, vec![], vec![]),
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
@@ -1105,8 +1105,8 @@ async fn preserves_native_session_file_across_restarts_and_fails_when_missing() 
         .await
         .unwrap()
         .thread
-        .native_session
-        .expect("expected native_session file path to be persisted");
+        .native_session_id
+        .expect("expected native_session_id file path to be persisted");
     assert!(Path::new(&bound_session_file).is_file());
 
     // Turn 2 switches permission mode -> runtime restarts Pi passing `--session <bound_session_file>`.

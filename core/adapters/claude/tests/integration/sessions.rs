@@ -159,7 +159,7 @@ async fn claude_discovers_local_sessions_excluding_sidechains_subagents_and_work
         .await
         .unwrap();
     assert_eq!(filtered.sessions.len(), 1);
-    assert_eq!(filtered.sessions[0].native_session, "claude-sess-main");
+    assert_eq!(filtered.sessions[0].native_session_id, "claude-sess-main");
     assert_eq!(
         filtered.sessions[0].title.as_deref(),
         Some("Audit session storage")
@@ -319,15 +319,15 @@ async fn real_local_claude_cli_probe_and_session_discovery() {
     if let Some(first) = page.sessions.first() {
         let lock = adapter
             .check_native_session_external_lock(
-                first.native_session.clone(),
+                first.native_session_id.clone(),
                 first.workspace_path.clone(),
                 settings,
             )
             .await
             .unwrap();
         eprintln!(
-            "[real-cli] Sample native_session={} lock={lock:?}",
-            first.native_session
+            "[real-cli] Sample native_session_id={} lock={lock:?}",
+            first.native_session_id
         );
     }
 }

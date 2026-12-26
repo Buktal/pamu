@@ -1,4 +1,4 @@
-//! SQLite persistence for workspace extension trust (`workspace_extension_trust`)
+//! SQLite persistence for workspace extension trust (`workspace_extension_trusts`)
 //! and workspace-level enable/disable overrides (`workspace_extension_overrides`).
 //!
 //! Enforces strict parent-workspace ownership (`ON DELETE CASCADE`), exact 256-record trust cap
@@ -26,10 +26,10 @@ impl Store {
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT workspace_id, extension_kind, item_key, declaration_digest, granted_at, updated_at
-             FROM workspace_extension_trust
+            "SELECT workspace_id, extension_kind, extension_key, declaration_digest, granted_at, updated_at
+             FROM workspace_extension_trusts
              WHERE workspace_id = ?
-             ORDER BY extension_kind ASC, item_key ASC",
+             ORDER BY extension_kind ASC, extension_key ASC",
         )?;
         let rows = stmt.query_map([workspace_id], read_trust_record)?;
         let mut records = Vec::new();
@@ -54,10 +54,10 @@ impl Store {
             return self.list_workspace_extension_trusts(workspace_id);
         }
         for item in items {
-            let trimmed_key = item.item_key.trim();
+            let trimmed_key = item.extension_key.trim();
             if trimmed_key.is_empty() || trimmed_key.len() > 256 || trimmed_key.contains('\0') {
                 return Err(RuntimeError::Extensions(ExtensionsError::InvalidConfig(
-                    "Invalid workspace extension item key".into(),
+                    "Invalid workspace extension key".into(),
                 )));
             }
             if !is_valid_declaration_digest(&item.declaration_digest) {
@@ -71,28 +71,28 @@ impl Store {
         ensure_workspace_exists(&tx, workspace_id)?;
 
         let current_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM workspace_extension_trust WHERE workspace_id = ?",
+            "SELECT COUNT(*) FROM workspace_extension_trusts WHERE workspace_id = ?",
             [workspace_id],
             |row| row.get(0),
         )?;
         let mut projected_count = current_count.max(0) as usize;
 
         for item in items {
-            let key = item.item_key.trim();
+            let key = item.extension_key.trim();
             let kind = item.extension_kind.as_str();
             let exists: Option<i64> = tx
                 .query_row(
-                    "SELECT granted_at FROM workspace_extension_trust
-                     WHERE workspace_id = ? AND extension_kind = ? AND item_key = ?",
+                    "SELECT granted_at FROM workspace_extension_trusts
+                     WHERE workspace_id = ? AND extension_kind = ? AND extension_key = ?",
                     params![workspace_id, kind, key],
                     |row| row.get(0),
                 )
                 .optional()?;
             if exists.is_some() {
                 tx.execute(
-                    "UPDATE workspace_extension_trust
+                    "UPDATE workspace_extension_trusts
                      SET declaration_digest = ?, updated_at = ?
-                     WHERE workspace_id = ? AND extension_kind = ? AND item_key = ?",
+                     WHERE workspace_id = ? AND extension_kind = ? AND extension_key = ?",
                     params![&item.declaration_digest, now_ms, workspace_id, kind, key],
                 )?;
             } else {
@@ -100,8 +100,8 @@ impl Store {
                     return Err(RuntimeError::Extensions(ExtensionsError::TrustLimitReached));
                 }
                 tx.execute(
-                    "INSERT INTO workspace_extension_trust
-                     (workspace_id, extension_kind, item_key, declaration_digest, granted_at, updated_at)
+                    "INSERT INTO workspace_extension_trusts
+                     (workspace_id, extension_kind, extension_key, declaration_digest, granted_at, updated_at)
                      VALUES (?, ?, ?, ?, ?, ?)",
                     params![
                         workspace_id,
@@ -120,19 +120,19 @@ impl Store {
         self.list_workspace_extension_trusts(workspace_id)
     }
 
-    /// Revokes either a single trust grant or all trust grants for `workspace_id` when `item_key` is `None`.
+    /// Revokes either a single trust grant or all trust grants for `workspace_id` when `extension_key` is `None`.
     pub fn revoke_workspace_extension_trust(
         &mut self,
         workspace_id: Uuid,
         extension_kind: Option<WorkspaceExtensionKind>,
-        item_key: Option<&str>,
+        extension_key: Option<&str>,
     ) -> Result<usize, RuntimeError> {
-        let normalized_key = match item_key {
+        let normalized_key = match extension_key {
             Some(raw) => {
                 let trimmed = raw.trim();
                 if trimmed.is_empty() {
                     return Err(RuntimeError::Extensions(ExtensionsError::InvalidConfig(
-                        "Extension trust item_key must be non-empty".into(),
+                        "Extension trust extension_key must be non-empty".into(),
                     )));
                 }
                 Some(trimmed)
@@ -143,22 +143,22 @@ impl Store {
         ensure_workspace_exists(&tx, workspace_id)?;
         let deleted = match (extension_kind, normalized_key) {
             (Some(kind), Some(key)) => tx.execute(
-                "DELETE FROM workspace_extension_trust
-                 WHERE workspace_id = ? AND extension_kind = ? AND item_key = ?",
+                "DELETE FROM workspace_extension_trusts
+                 WHERE workspace_id = ? AND extension_kind = ? AND extension_key = ?",
                 params![workspace_id, kind.as_str(), key],
             )?,
             (Some(kind), None) => tx.execute(
-                "DELETE FROM workspace_extension_trust
+                "DELETE FROM workspace_extension_trusts
                  WHERE workspace_id = ? AND extension_kind = ?",
                 params![workspace_id, kind.as_str()],
             )?,
             (None, Some(key)) => tx.execute(
-                "DELETE FROM workspace_extension_trust
-                 WHERE workspace_id = ? AND item_key = ?",
+                "DELETE FROM workspace_extension_trusts
+                 WHERE workspace_id = ? AND extension_key = ?",
                 params![workspace_id, key],
             )?,
             (None, None) => tx.execute(
-                "DELETE FROM workspace_extension_trust WHERE workspace_id = ?",
+                "DELETE FROM workspace_extension_trusts WHERE workspace_id = ?",
                 [workspace_id],
             )?,
         };
@@ -172,10 +172,10 @@ impl Store {
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceExtensionOverride>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT workspace_id, extension_kind, item_key, enabled, updated_at
+            "SELECT workspace_id, extension_kind, extension_key, is_enabled, updated_at
              FROM workspace_extension_overrides
              WHERE workspace_id = ?
-             ORDER BY extension_kind ASC, item_key ASC",
+             ORDER BY extension_kind ASC, extension_key ASC",
         )?;
         let rows = stmt.query_map([workspace_id], read_override_record)?;
         let mut records = Vec::new();
@@ -188,36 +188,36 @@ impl Store {
         Ok(records)
     }
 
-    /// Persists a workspace-level enable/disable override for `(workspace_id, extension_kind, item_key)`.
+    /// Persists a workspace-level enable/disable override for `(workspace_id, extension_kind, extension_key)`.
     pub fn set_workspace_extension_override(
         &mut self,
         workspace_id: Uuid,
         extension_kind: WorkspaceExtensionKind,
-        item_key: &str,
-        enabled: bool,
+        extension_key: &str,
+        is_enabled: bool,
         now_ms: i64,
     ) -> Result<WorkspaceExtensionOverride, RuntimeError> {
-        let key = item_key.trim();
+        let key = extension_key.trim();
         if key.is_empty() || key.len() > 256 || key.contains('\0') {
             return Err(RuntimeError::Extensions(ExtensionsError::InvalidConfig(
-                "Invalid workspace extension item key".into(),
+                "Invalid workspace extension key".into(),
             )));
         }
         let tx = self.write_tx()?;
         ensure_workspace_exists(&tx, workspace_id)?;
         tx.execute(
-            "INSERT INTO workspace_extension_overrides (workspace_id, extension_kind, item_key, enabled, updated_at)
+            "INSERT INTO workspace_extension_overrides (workspace_id, extension_kind, extension_key, is_enabled, updated_at)
              VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(workspace_id, extension_kind, item_key)
-             DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
-            params![workspace_id, extension_kind.as_str(), key, i64::from(enabled), now_ms],
+             ON CONFLICT(workspace_id, extension_kind, extension_key)
+             DO UPDATE SET is_enabled = excluded.is_enabled, updated_at = excluded.updated_at",
+            params![workspace_id, extension_kind.as_str(), key, i64::from(is_enabled), now_ms],
         )?;
         tx.commit()?;
         Ok(WorkspaceExtensionOverride {
             workspace_id,
             extension_kind,
-            item_key: key.to_string(),
-            enabled,
+            extension_key: key.to_string(),
+            is_enabled,
             updated_at: now_ms,
         })
     }
@@ -250,11 +250,11 @@ fn ensure_workspace_exists(tx: &Transaction<'_>, workspace_id: Uuid) -> Result<(
     Ok(())
 }
 
-/// Decodes and validates one `workspace_extension_trust` row; returns `Ok(None)` on corrupt fields.
+/// Decodes and validates one `workspace_extension_trusts` row; returns `Ok(None)` on corrupt fields.
 fn read_trust_record(row: &Row<'_>) -> rusqlite::Result<Option<WorkspaceExtensionTrustRecord>> {
     let workspace_id: Uuid = row.get(0)?;
     let kind_raw: String = row.get(1)?;
-    let item_key: String = row.get(2)?;
+    let extension_key: String = row.get(2)?;
     let declaration_digest: String = row.get(3)?;
     let granted_at: i64 = row.get(4)?;
     let updated_at: i64 = row.get(5)?;
@@ -262,13 +262,13 @@ fn read_trust_record(row: &Row<'_>) -> rusqlite::Result<Option<WorkspaceExtensio
     let Some(extension_kind) = WorkspaceExtensionKind::parse(&kind_raw) else {
         return Ok(None);
     };
-    if item_key.trim().is_empty() || !is_valid_declaration_digest(&declaration_digest) {
+    if extension_key.trim().is_empty() || !is_valid_declaration_digest(&declaration_digest) {
         return Ok(None);
     }
     Ok(Some(WorkspaceExtensionTrustRecord {
         workspace_id,
         extension_kind,
-        item_key,
+        extension_key,
         declaration_digest,
         granted_at,
         updated_at,
@@ -279,21 +279,21 @@ fn read_trust_record(row: &Row<'_>) -> rusqlite::Result<Option<WorkspaceExtensio
 fn read_override_record(row: &Row<'_>) -> rusqlite::Result<Option<WorkspaceExtensionOverride>> {
     let workspace_id: Uuid = row.get(0)?;
     let kind_raw: String = row.get(1)?;
-    let item_key: String = row.get(2)?;
+    let extension_key: String = row.get(2)?;
     let enabled_raw: i64 = row.get(3)?;
     let updated_at: i64 = row.get(4)?;
 
     let Some(extension_kind) = WorkspaceExtensionKind::parse(&kind_raw) else {
         return Ok(None);
     };
-    if item_key.trim().is_empty() || (enabled_raw != 0 && enabled_raw != 1) {
+    if extension_key.trim().is_empty() || (enabled_raw != 0 && enabled_raw != 1) {
         return Ok(None);
     }
     Ok(Some(WorkspaceExtensionOverride {
         workspace_id,
         extension_kind,
-        item_key,
-        enabled: enabled_raw == 1,
+        extension_key,
+        is_enabled: enabled_raw == 1,
         updated_at,
     }))
 }

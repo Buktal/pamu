@@ -108,14 +108,14 @@ function resolveTaskRowMeta(
     return {
       dotClass: "bg-destructive",
       statusText: t("schedules.statusLastFailed", {
-        reason: task.lastRunError || t("schedules.runStatusFailed"),
+        reason: task.lastRunErrorMessage || t("schedules.runStatusFailed"),
       }),
     };
   }
   if (task.lastRunStatus === "skipped") {
     return {
       dotClass: "bg-warning",
-      statusText: task.lastRunError || t("schedules.statusLastSkipped"),
+      statusText: task.lastRunErrorMessage || t("schedules.statusLastSkipped"),
     };
   }
   if (task.nextRunAt !== null) {

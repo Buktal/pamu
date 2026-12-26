@@ -181,14 +181,19 @@ impl ProviderAdapter for OpenCodeAdapter {
     /// Reads normalized read-only history for one OpenCode 2.x native session (`GET /api/session/{id}/message`).
     fn read_native_session_history(
         &self,
-        native_session: String,
+        native_session_id: String,
         workspace: Option<PathBuf>,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let servers = self.local_servers.clone();
         Box::pin(async move {
-            sessions::run_read_native_session_history(&servers, native_session, workspace, launch)
-                .await
+            sessions::run_read_native_session_history(
+                &servers,
+                native_session_id,
+                workspace,
+                launch,
+            )
+            .await
         })
     }
 

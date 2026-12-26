@@ -1728,7 +1728,7 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         .as_ref()
         .expect("setup hook must be discovered");
     assert_eq!(first_hook.command, "bun install --frozen-lockfile");
-    assert_eq!(first_hook.item_key, ".pamu/worktree-setup.json");
+    assert_eq!(first_hook.extension_key, ".pamu/worktree-setup.json");
     assert_eq!(first_hook.declaration_digest.len(), 64);
     assert_eq!(
         first_hook.trust_status,
@@ -1746,7 +1746,7 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
                     pamu_agent_runtime::extensions::TrustWorkspaceExtensionItem {
                         extension_kind:
                             pamu_agent_runtime::extensions::WorkspaceExtensionKind::ProjectHook,
-                        item_key: first_hook.item_key.clone(),
+                        extension_key: first_hook.extension_key.clone(),
                         declaration_digest: first_hook.declaration_digest.clone(),
                     },
                 ],

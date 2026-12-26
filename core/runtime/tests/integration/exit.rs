@@ -91,7 +91,7 @@ impl ProviderAdapter for ExitFixtureAdapter {
             resumed_sessions
                 .lock()
                 .await
-                .push(context.native_session.clone());
+                .push(context.native_session_id.clone());
             let (commands, mut input) = mpsc::channel(16);
             let (output, events) = mpsc::channel(32);
             tokio::spawn(async move {
@@ -109,7 +109,7 @@ impl ProviderAdapter for ExitFixtureAdapter {
                             let _ = output
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: "native-exit-session".into(),
+                                    native_session_id: "native-exit-session".into(),
                                 })
                                 .await;
                             let _ = output.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -459,7 +459,7 @@ async fn hard_kill_reconciles_turns_invalidates_approvals_and_resumes_only_after
     );
     assert_eq!(snap_b.turns[0].response, "partial output");
     assert_eq!(
-        snap_b.thread.native_session.as_deref(),
+        snap_b.thread.native_session_id.as_deref(),
         Some("native-exit-session")
     );
     assert!(matches!(
