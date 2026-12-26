@@ -5,6 +5,13 @@
 export { ShikiTokenSpans } from "./code/MarkdownCodeBlock";
 export type { CodeThemeMode } from "./code/shikiHighlighter";
 export { useSelectionSafeHighlight } from "./code/useSelectionSafeHighlight";
+export {
+  MarkdownWorkspaceContext,
+  type MarkdownWorkspaceContextValue,
+  openWorkspaceLinkTarget,
+  useMarkdownWorkspaceContext,
+  WorkspaceReferenceChip,
+} from "./links";
 export { MarkdownContent } from "./MarkdownContent";
 export {
   type ActiveMarkdownFindTarget,

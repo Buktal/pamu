@@ -126,6 +126,15 @@ const zhErrorCodes = {
   empty_message: "请输入消息。",
   empty_thread_title: "对话标题不能为空。",
   thread_title_too_long: "对话标题不能超过 120 个字符。",
+  scheduled_task_not_found: "找不到指定的定时任务。",
+  scheduled_task_limit_reached: "定时任务数量已达上限（最多 100 个）。",
+  scheduled_task_empty_title: "定时任务名称不能为空。",
+  scheduled_task_title_too_long: "定时任务名称不能超过 120 个字符。",
+  scheduled_task_invalid_schedule: "执行计划或指令内容无效，请检查后重试。",
+  scheduled_task_past_once_time: "单次定时任务必须设置为未来的时间。",
+  scheduled_task_invalid_gate_command:
+    "前置检查命令无效或超过 2,048 个字符上限。",
+  scheduled_task_already_running: "该定时任务当前正在运行，请稍后重试。",
   command_conflict: "该操作编号已用于其他消息。",
   workspace_not_found: "请选择有效的工作区目录。",
   workspace_has_threads: "该工作区仍有对话，无法直接移除。",
@@ -394,6 +403,20 @@ const enErrorCodes = {
   empty_message: "Please enter a message.",
   empty_thread_title: "Chat title cannot be empty.",
   thread_title_too_long: "Chat title cannot exceed 120 characters.",
+  scheduled_task_not_found: "The scheduled task could not be found.",
+  scheduled_task_limit_reached:
+    "The maximum limit of 100 scheduled tasks has been reached.",
+  scheduled_task_empty_title: "Scheduled task name cannot be empty.",
+  scheduled_task_title_too_long:
+    "Scheduled task name cannot exceed 120 characters.",
+  scheduled_task_invalid_schedule:
+    "The schedule configuration or prompt is invalid. Check your inputs and retry.",
+  scheduled_task_past_once_time:
+    "One-time scheduled tasks must be set to a future time.",
+  scheduled_task_invalid_gate_command:
+    "Pre-check command is invalid or exceeds the 2,048-character limit.",
+  scheduled_task_already_running:
+    "This scheduled task is already running. Try again after it finishes.",
   command_conflict: "This action ID was already used for another message.",
   workspace_not_found: "Please choose a valid workspace folder.",
   workspace_has_threads:

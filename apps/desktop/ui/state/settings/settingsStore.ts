@@ -71,6 +71,10 @@ export interface SettingsStoreState {
   setCodeFontSize: (codeFontSize: number) => Promise<boolean>;
   setOutboundProxy: (outboundProxy: OutboundProxySettings) => Promise<boolean>;
   setDisabledUserSkills: (disabledUserSkills: string[]) => Promise<boolean>;
+  setWorkspaceReasoningEffort: (
+    scopeKey: string,
+    reasoningEffort: string | null,
+  ) => Promise<boolean>;
   setProviderDefaultPermissionMode: (
     instanceId: string,
     permissionMode: PermissionMode,
@@ -451,6 +455,13 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { outboundProxy }),
   setDisabledUserSkills: (disabledUserSkills) =>
     commitSettingsPatch(get, set, { disabledUserSkills }),
+  setWorkspaceReasoningEffort: (scopeKey, reasoningEffort) =>
+    commitSettingsPatch(get, set, {
+      workspaceReasoningEffort: {
+        scopeKey,
+        reasoningEffort: reasoningEffort?.trim() || null,
+      },
+    }),
   setProviderDefaultPermissionMode: (instanceId, permissionMode) =>
     commitSettingsPatch(get, set, {
       providerDefaults: { instanceId, lastPermissionMode: permissionMode },

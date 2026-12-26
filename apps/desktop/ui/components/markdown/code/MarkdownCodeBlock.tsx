@@ -10,6 +10,10 @@ import { Fragment, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import {
+  useMarkdownWorkspaceContext,
+  WorkspaceInteractiveTarget,
+} from "@/components/markdown/links";
 import { MarkdownCopyIconButton } from "@/components/markdown/MarkdownCopyIconButton";
 import { trimTrailingSingleNewline } from "@/components/markdown/markdownSafety";
 import {
@@ -18,6 +22,11 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { useCopyFeedback } from "@/lib/clipboard";
+import {
+  isLikelyAuthoredFileTitle,
+  parseCodeFenceTitle,
+  resolveWorkspaceMarkdownTarget,
+} from "@/lib/markdown-links";
 import {
   type CodeThemeMode,
   type HighlightedCodeLine,
@@ -29,6 +38,7 @@ import { useSelectionSafeHighlight } from "./useSelectionSafeHighlight";
 interface MarkdownCodeBlockProps {
   code: string;
   language?: string;
+  fenceMeta?: string;
   isIncomplete?: boolean;
   themeMode: CodeThemeMode;
 }
@@ -130,12 +140,23 @@ function MarkdownHighlightedCode({
 export function MarkdownCodeBlock({
   code,
   language,
+  fenceMeta,
   isIncomplete = false,
   themeMode,
 }: MarkdownCodeBlockProps) {
   const { t } = useTranslation();
+  const workspaceCtx = useMarkdownWorkspaceContext();
   const normalizedCode = trimTrailingSingleNewline(code);
   const normalizedLanguage = normalizeCodeLanguage(language);
+  const fenceTitle = parseCodeFenceTitle(fenceMeta);
+  const fenceTarget =
+    fenceTitle && workspaceCtx && isLikelyAuthoredFileTitle(fenceTitle)
+      ? resolveWorkspaceMarkdownTarget(
+          fenceTitle,
+          workspaceCtx.executionPath,
+          workspaceCtx.baseDir,
+        )
+      : null;
   const highlightEnabled = !isIncomplete && normalizedLanguage !== "text";
 
   const [wrapped, setWrapped] = useState(false);
@@ -153,6 +174,9 @@ export function MarkdownCodeBlock({
     ? t("markdown.codeDisableWrap")
     : t("markdown.codeEnableWrap");
   const copyLabel = copied ? t("markdown.copied") : t("markdown.copyCode");
+  const headerIconName =
+    fenceTitle ?? resolveCodeIconFileName(normalizedLanguage);
+  const headerLabel = fenceTitle ?? normalizedLanguage;
 
   return (
     <div
@@ -166,16 +190,38 @@ export function MarkdownCodeBlock({
         data-markdown-code-chrome=""
         className="flex items-center justify-between gap-2 px-3 py-2 text-base text-muted-foreground"
       >
-        <span className="inline-flex min-w-0 items-center gap-1.5 select-none">
-          <WorkspaceFileIcon
-            name={resolveCodeIconFileName(normalizedLanguage)}
-            kind="file"
-            className="size-4 shrink-0"
-          />
-          <span className="truncate font-mono text-sm lowercase">
-            {normalizedLanguage}
+        {fenceTarget && workspaceCtx ? (
+          <WorkspaceInteractiveTarget
+            ctx={workspaceCtx}
+            target={fenceTarget}
+            tooltipText={fenceTarget.relativePath}
+            dataAttrs={{ "data-testid": "code-block-title-link" }}
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm font-mono text-sm text-foreground transition-colors hover:text-primary-surface-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <WorkspaceFileIcon
+              name={headerIconName}
+              kind="file"
+              className="size-4 shrink-0"
+            />
+            <span className="truncate">{headerLabel}</span>
+          </WorkspaceInteractiveTarget>
+        ) : (
+          <span className="inline-flex min-w-0 items-center gap-1.5 select-none">
+            <WorkspaceFileIcon
+              name={headerIconName}
+              kind="file"
+              className="size-4 shrink-0"
+            />
+            <span
+              className={cn(
+                "truncate font-mono text-sm",
+                !fenceTitle && "lowercase",
+              )}
+            >
+              {headerLabel}
+            </span>
           </span>
-        </span>
+        )}
 
         <div className="flex shrink-0 items-center gap-1">
           <Tooltip>

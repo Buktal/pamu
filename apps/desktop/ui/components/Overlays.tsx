@@ -25,7 +25,6 @@ import {
 import {
   DropdownMenuContent as UiDropdownMenuContent,
   DropdownMenuItem as UiDropdownMenuItem,
-  DropdownMenuLabel as UiDropdownMenuLabel,
   DropdownMenuRadioItem as UiDropdownMenuRadioItem,
   DropdownMenuSubContent as UiDropdownMenuSubContent,
   DropdownMenuSubTrigger as UiDropdownMenuSubTrigger,
@@ -41,7 +40,7 @@ import {
   TooltipTrigger,
   TooltipContent as UiTooltipContent,
 } from "@/components/ui/tooltip";
-import { useModalScope } from "@/state";
+import { useFloatingOverlayScope, useModalScope } from "@/state";
 import { Button } from "./Button";
 import { ShortcutKbd } from "./FormField";
 
@@ -57,6 +56,13 @@ export {
 function OverlayModalScope() {
   const modalScopeId = React.useId();
   useModalScope(`overlay-dialog:${modalScopeId}`, true);
+  return null;
+}
+
+// Registers a floating overlay strictly while mounted so native child WebViews yield beneath it.
+function FloatingOverlayScope() {
+  const overlayScopeId = React.useId();
+  useFloatingOverlayScope(`overlay-floating:${overlayScopeId}`, true);
   return null;
 }
 
@@ -214,7 +220,7 @@ export function AppAlertDialogContent({
       <AlertDialogPrimitive.Popup
         data-slot="alert-dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
@@ -235,6 +241,7 @@ export type AppPopoverContentProps = PopoverPrimitive.Popup.Props &
 // Renders a floating PopoverContent styled with DESIGN.md popover surface and border tokens, with optional external anchor support.
 export function AppPopoverContent({
   className,
+  children,
   anchor,
   align = "center",
   alignOffset = 0,
@@ -259,7 +266,10 @@ export function AppPopoverContent({
             className,
           )}
           {...props}
-        />
+        >
+          <FloatingOverlayScope />
+          {children}
+        </PopoverPrimitive.Popup>
       </PopoverPrimitive.Positioner>
     </PopoverPrimitive.Portal>
   );
@@ -333,6 +343,7 @@ export function ShortcutTooltipContent({
 // Renders a DropdownMenuContent styled with DESIGN.md menu shell radius, width bounds, and border tokens.
 export function AppDropdownMenuContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof UiDropdownMenuContent>) {
   return (
@@ -342,20 +353,10 @@ export function AppDropdownMenuContent({
         className,
       )}
       {...props}
-    />
-  );
-}
-
-// Renders a DropdownMenuLabel scaled to DESIGN.md compact metadata text.
-export function AppDropdownMenuLabel({
-  className,
-  ...props
-}: React.ComponentProps<typeof UiDropdownMenuLabel>) {
-  return (
-    <UiDropdownMenuLabel
-      className={cn("text-sm font-medium text-muted-foreground", className)}
-      {...props}
-    />
+    >
+      <FloatingOverlayScope />
+      {children}
+    </UiDropdownMenuContent>
   );
 }
 
@@ -426,6 +427,7 @@ export function AppDropdownMenuSubContent({
 // Renders a ContextMenuContent styled with DESIGN.md menu shell radius, surface, and border tokens.
 export function AppContextMenuContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof UiContextMenuContent>) {
   return (
@@ -435,7 +437,10 @@ export function AppContextMenuContent({
         className,
       )}
       {...props}
-    />
+    >
+      <FloatingOverlayScope />
+      {children}
+    </UiContextMenuContent>
   );
 }
 

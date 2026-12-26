@@ -3,49 +3,35 @@
  * WebView `localStorage` persistence, and desktop responsive pane-sizing/auto-collapse contracts.
  */
 
-import { type HostPlatform, MAX_OPEN_SUBAGENT_TABS } from "@pamu/contracts";
+import type { HostPlatform } from "@pamu/contracts";
 import { clamp } from "es-toolkit";
 import { z } from "zod";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import {
+  type BrowserSidePaneTab,
+  buildSubagentDirectoryTabId,
+  buildSubagentTabId,
+  createDynamicSidePaneTabActions,
+  type OpenBrowserTabInput,
+  type OpenSideChatTabInput,
+  type OpenSubagentTabInput,
+  type SideChatSidePaneTab,
+  type SubagentSidePaneTab,
+} from "./layoutSidePaneTabs";
 import type { ShellView } from "./navigationStore";
 
 export type BuiltinSidePaneTab = "files" | "changes";
 export type SidePaneTab = BuiltinSidePaneTab;
-
-export interface SubagentSidePaneTab {
-  /** Stable tab key (`subagent:<threadId>:<subagentId>`). */
-  tabId: string;
-  threadId: string;
-  turnId: string;
-  itemId: string;
-  subagentId: string;
-  nativeSubagentId: string;
-  title: string;
-  /** Optional subagent role matching timeline avatar identity hashing. */
-  role?: string | null;
-  lastAccessedAt: number;
-}
-
-export interface OpenSubagentTabInput {
-  threadId: string;
-  turnId: string;
-  itemId: string;
-  subagentId: string;
-  nativeSubagentId: string;
-  title: string;
-  role?: string | null;
-}
-
-// Builds the deterministic side-pane tab identifier for one read-only subagent detail tab.
-export function buildSubagentTabId(
-  threadId: string,
-  subagentId: string,
-): string {
-  return `subagent:${threadId}:${subagentId}`;
-}
-
-export { MAX_OPEN_SUBAGENT_TABS };
+export {
+  type BrowserSidePaneTab,
+  buildSubagentDirectoryTabId,
+  buildSubagentTabId,
+  type OpenSideChatTabInput,
+  type OpenSubagentTabInput,
+  type SideChatSidePaneTab,
+  type SubagentSidePaneTab,
+};
 
 export const DEFAULT_SIDE_PANE_SIZE = 44;
 export const MIN_SIDE_PANE_SIZE = 22;
@@ -82,6 +68,12 @@ export interface LayoutStoreState {
   activeSidePaneTabId: string;
   /** Dynamic closable read-only subagent tabs capped at `MAX_OPEN_SUBAGENT_TABS` (LRU eviction). */
   subagentTabs: SubagentSidePaneTab[];
+  /** Dynamic closable read-only side-chat tabs capped at `MAX_OPEN_SIDE_CHAT_TABS` (LRU eviction). */
+  sideChatTabs: SideChatSidePaneTab[];
+  /** Dynamic closable built-in browser preview tabs capped at `MAX_OPEN_BROWSER_TABS` (LRU eviction). */
+  browserTabs: BrowserSidePaneTab[];
+  /** Optional open subagent directory tab owned by the active thread. */
+  subagentDirectoryThreadId: string | null;
   sidePaneSize: number;
   sidebarResizing: boolean;
   sidePaneResizing: boolean;
@@ -100,6 +92,24 @@ export interface LayoutStoreState {
   openSidePaneTab: (tab: SidePaneTab) => void;
   openSubagentTab: (input: OpenSubagentTabInput) => string;
   closeSubagentTab: (tabId: string) => void;
+  openSideChatTab: (input: OpenSideChatTabInput) => string;
+  bindSideChatTabThread: (
+    tabId: string,
+    childThreadId: string,
+    title?: string,
+  ) => void;
+  updateSideChatTabTitle: (tabId: string, title: string) => void;
+  closeSideChatTab: (tabId: string) => void;
+  openBrowserTab: (input?: OpenBrowserTabInput) => string;
+  updateBrowserTabState: (
+    tabId: string,
+    patch: Partial<
+      Pick<BrowserSidePaneTab, "url" | "title" | "isLoading" | "navigationSeq">
+    >,
+  ) => void;
+  closeBrowserTab: (tabId: string) => void;
+  openSubagentDirectoryTab: (threadId: string) => string;
+  closeSubagentDirectoryTab: () => void;
   pruneSubagentTabsForThread: (activeThreadId: string | null) => void;
   setSidePaneSize: (size: number) => void;
   applyNarrowViewportCollapse: (viewportWidth: number) => void;
@@ -233,146 +243,6 @@ const PersistedLayoutStateSchema = z.object({
   sidePaneSize: z.number().optional(),
 });
 
-// Zustand store managing resizable left sidebar width/visibility and persisted right sibling workspace side-pane state.
-let subagentTabAccessSeq = 0;
-
-// Activates either a built-in side-pane tab or an existing open subagent tab with updated LRU timestamp.
-function activateSidePaneTabPatch(
-  state: LayoutStoreState,
-  tabId: string,
-): Partial<LayoutStoreState> | LayoutStoreState {
-  if (tabId === "files" || tabId === "changes") {
-    return { sidePaneTab: tabId, activeSidePaneTabId: tabId };
-  }
-  const exists = state.subagentTabs.some((tab) => tab.tabId === tabId);
-  if (!exists) return state;
-  subagentTabAccessSeq += 1;
-  return {
-    activeSidePaneTabId: tabId,
-    subagentTabs: state.subagentTabs.map((tab) =>
-      tab.tabId === tabId
-        ? { ...tab, lastAccessedAt: subagentTabAccessSeq }
-        : tab,
-    ),
-  };
-}
-
-// Upserts a subagent side-pane tab while enforcing the 8-tab LRU cap, preferring non-active victims.
-function upsertSubagentTabPatch(
-  state: LayoutStoreState,
-  input: OpenSubagentTabInput,
-  tabId: string,
-  accessSeq: number,
-): Partial<LayoutStoreState> {
-  const existingIndex = state.subagentTabs.findIndex(
-    (tab) => tab.tabId === tabId,
-  );
-  if (existingIndex >= 0) {
-    const updated = state.subagentTabs.map((tab, index) =>
-      index === existingIndex
-        ? {
-            ...tab,
-            turnId: input.turnId,
-            itemId: input.itemId,
-            title: input.title,
-            ...(input.role !== undefined ? { role: input.role } : {}),
-            lastAccessedAt: accessSeq,
-          }
-        : tab,
-    );
-    return {
-      sidePaneOpen: true,
-      activeSidePaneTabId: tabId,
-      subagentTabs: updated,
-    };
-  }
-
-  let nextTabs = [...state.subagentTabs];
-  while (nextTabs.length >= MAX_OPEN_SUBAGENT_TABS) {
-    // Evict the least-recently-accessed non-active tab first.
-    let victimIndex = -1;
-    let oldestAccess = Number.POSITIVE_INFINITY;
-    for (let idx = 0; idx < nextTabs.length; idx += 1) {
-      const candidate = nextTabs[idx];
-      if (!candidate) continue;
-      if (
-        candidate.tabId !== state.activeSidePaneTabId &&
-        candidate.lastAccessedAt < oldestAccess
-      ) {
-        oldestAccess = candidate.lastAccessedAt;
-        victimIndex = idx;
-      }
-    }
-    if (victimIndex === -1) {
-      victimIndex = 0;
-    }
-    nextTabs.splice(victimIndex, 1);
-  }
-
-  nextTabs = [
-    ...nextTabs,
-    {
-      tabId,
-      threadId: input.threadId,
-      turnId: input.turnId,
-      itemId: input.itemId,
-      subagentId: input.subagentId,
-      nativeSubagentId: input.nativeSubagentId,
-      title: input.title,
-      ...(input.role !== undefined ? { role: input.role } : {}),
-      lastAccessedAt: accessSeq,
-    },
-  ];
-
-  return {
-    sidePaneOpen: true,
-    activeSidePaneTabId: tabId,
-    subagentTabs: nextTabs,
-  };
-}
-
-// Removes one open subagent tab and resolves fallback active tab selection cleanly.
-function closeSubagentTabPatch(
-  state: LayoutStoreState,
-  tabId: string,
-): Partial<LayoutStoreState> | LayoutStoreState {
-  const closingIndex = state.subagentTabs.findIndex(
-    (tab) => tab.tabId === tabId,
-  );
-  if (closingIndex === -1) return state;
-  const nextTabs = state.subagentTabs.filter((tab) => tab.tabId !== tabId);
-  if (state.activeSidePaneTabId !== tabId) {
-    return { subagentTabs: nextTabs };
-  }
-  const neighbor = nextTabs[closingIndex] ?? nextTabs[closingIndex - 1] ?? null;
-  return {
-    subagentTabs: nextTabs,
-    activeSidePaneTabId: neighbor ? neighbor.tabId : state.sidePaneTab,
-  };
-}
-
-// Filters out subagent tabs belonging to inactive threads and reconciles the active tab ID.
-function pruneSubagentTabsPatch(
-  state: LayoutStoreState,
-  activeThreadId: string | null,
-): Partial<LayoutStoreState> | LayoutStoreState {
-  if (state.subagentTabs.length === 0) return state;
-  const nextTabs = activeThreadId
-    ? state.subagentTabs.filter((tab) => tab.threadId === activeThreadId)
-    : [];
-  if (nextTabs.length === state.subagentTabs.length) return state;
-  const activeStillPresent =
-    state.activeSidePaneTabId === "files" ||
-    state.activeSidePaneTabId === "changes" ||
-    nextTabs.some((tab) => tab.tabId === state.activeSidePaneTabId);
-  return {
-    subagentTabs: nextTabs,
-    activeSidePaneTabId: activeStillPresent
-      ? state.activeSidePaneTabId
-      : state.sidePaneTab,
-  };
-}
-
 export const useLayoutStore = create<LayoutStoreState>()(
   persist(
     (set, get) => ({
@@ -382,6 +252,9 @@ export const useLayoutStore = create<LayoutStoreState>()(
       sidePaneTab: "files",
       activeSidePaneTabId: "files",
       subagentTabs: [],
+      sideChatTabs: [],
+      browserTabs: [],
+      subagentDirectoryThreadId: null,
       sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
       sidebarResizing: false,
       sidePaneResizing: false,
@@ -427,10 +300,6 @@ export const useLayoutStore = create<LayoutStoreState>()(
       setSidePaneTab: (sidePaneTab) =>
         set({ sidePaneTab, activeSidePaneTabId: sidePaneTab }),
 
-      // Switches the active side-pane tab across built-in (`files`/`changes`) and open subagent tabs.
-      setActiveSidePaneTabId: (tabId) =>
-        set((state) => activateSidePaneTabPatch(state, tabId)),
-
       // Opens the right sibling side pane directly on a target built-in tab and persists both flags.
       openSidePaneTab: (sidePaneTab) =>
         set({
@@ -439,22 +308,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
           activeSidePaneTabId: sidePaneTab,
         }),
 
-      // Opens or focuses a read-only subagent detail tab, enforcing the 8-tab LRU cap.
-      openSubagentTab: (input) => {
-        const tabId = buildSubagentTabId(input.threadId, input.subagentId);
-        subagentTabAccessSeq += 1;
-        const accessSeq = subagentTabAccessSeq;
-        set((state) => upsertSubagentTabPatch(state, input, tabId, accessSeq));
-        return tabId;
-      },
-
-      // Closes one read-only subagent detail tab and falls back cleanly to a neighbor or built-in tab.
-      closeSubagentTab: (tabId) =>
-        set((state) => closeSubagentTabPatch(state, tabId)),
-
-      // Removes stale subagent tabs belonging to threads other than `activeThreadId`.
-      pruneSubagentTabsForThread: (activeThreadId) =>
-        set((state) => pruneSubagentTabsPatch(state, activeThreadId)),
+      ...createDynamicSidePaneTabActions(set),
 
       // Persists a clamped right sibling side-pane percentage width after user drag resizing.
       setSidePaneSize: (size) => set({ sidePaneSize: clampSidePaneSize(size) }),

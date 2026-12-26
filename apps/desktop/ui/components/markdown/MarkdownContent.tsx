@@ -25,12 +25,26 @@ import {
   useIsCodeFenceIncomplete,
 } from "streamdown";
 import { Separator } from "@/components/ui/separator";
+import {
+  codeFenceMetaRemarkPlugin,
+  gfmAlertRemarkPlugin,
+  isCandidateMarkdownFileTarget,
+  normalizeMarkdownCjkBareUrls,
+  resolveInlineCodeFileTarget,
+  windowsFileLinkRemarkPlugin,
+} from "@/lib/markdown-links";
 import { useResolvedThemeMode } from "@/lib/theme";
 import { MarkdownCodeBlock } from "./code/MarkdownCodeBlock";
 import { MarkdownMermaidBlock } from "./code/MarkdownMermaidBlock";
 import type { CodeThemeMode } from "./code/shikiHighlighter";
+import {
+  MarkdownAlertBlockquote,
+  MarkdownLink,
+  useInsideMarkdownLink,
+  useMarkdownWorkspaceContext,
+  WorkspaceInlineCodeLink,
+} from "./links";
 import { MarkdownExternalImageCard } from "./MarkdownExternalImageCard";
-import { MarkdownExternalLink } from "./MarkdownExternalLink";
 import {
   MarkdownTable,
   MarkdownTableBody,
@@ -61,7 +75,10 @@ export interface MarkdownContentProps {
 
 type ExtraNodeProp = { node?: unknown };
 type MarkdownCodeProps = ComponentProps<"code"> &
-  ExtraNodeProp & { "data-block"?: unknown };
+  ExtraNodeProp & {
+    "data-block"?: unknown;
+    "data-fence-meta"?: unknown;
+  };
 type PluginList = NonNullable<StreamdownProps["remarkPlugins"]>;
 type PluginEntry = PluginList[number];
 
@@ -112,6 +129,9 @@ const REMARK_PLUGINS: PluginList = [
   ...Object.entries(defaultRemarkPlugins).map(([key, plugin]) =>
     key === "gfm" ? disableSingleTilde(plugin) : plugin,
   ),
+  windowsFileLinkRemarkPlugin,
+  gfmAlertRemarkPlugin,
+  codeFenceMetaRemarkPlugin,
   remarkBreaks,
   escapeRawHtmlRemarkPlugin,
 ];
@@ -122,14 +142,22 @@ const REHYPE_PLUGINS: PluginList = [];
 const REMARK_REHYPE_OPTIONS = { allowDangerousHtml: false } as const;
 const LINK_SAFETY_CONFIG = { enabled: false } as const;
 
-// Sanitizes link and image URLs at the HAST boundary so disallowed protocols never reach React props.
+// Sanitizes link and image URLs at the HAST boundary while preserving workspace-local targets and `#heading` anchors.
 const sanitizeMarkdownUrl: UrlTransform = (url, key, node) => {
   if (node.tagName === "img" && key === "src") {
     const classified = classifyMarkdownImageSource(url);
-    return classified.kind === "blocked" ? "" : classified.url;
+    if (classified.kind === "blocked") return "";
+    return classified.kind === "workspace-local"
+      ? classified.rawPath
+      : classified.url;
   }
-  const classified = classifyExternalUrl(url);
-  return classified.kind === "allowed" ? classified.url : "";
+  const external = classifyExternalUrl(url);
+  if (external.kind === "allowed") return external.url;
+  const trimmed = url.trim();
+  if (trimmed.startsWith("#") && trimmed.length > 1 && !/\s/.test(trimmed)) {
+    return trimmed;
+  }
+  return isCandidateMarkdownFileTarget(trimmed) ? trimmed : "";
 };
 
 // Extracts plain string content from React children emitted by Streamdown code elements.
@@ -149,18 +177,40 @@ function parseCodeLanguage(className?: string): string {
   return match?.[1] ?? "text";
 }
 
-// Bridges Streamdown's inline and fenced code elements to inline pills or MarkdownCodeBlock.
+// Bridges Streamdown's inline and fenced code elements to file chips, pills, Mermaid, or MarkdownCodeBlock.
 function MarkdownCodeRenderer({
   children,
   className,
   node: _node,
+  "data-fence-meta": fenceMetaAttr,
   ...rest
 }: MarkdownCodeProps) {
   const fenceIncomplete = useIsCodeFenceIncomplete();
   const { streaming, themeMode } = useContext(MarkdownRenderContext);
+  const workspaceCtx = useMarkdownWorkspaceContext();
+  const insideLink = useInsideMarkdownLink();
   const isBlock = "data-block" in rest;
 
   if (!isBlock) {
+    if (!insideLink && workspaceCtx) {
+      const codeText = extractCodeText(children);
+      const target = resolveInlineCodeFileTarget(
+        codeText,
+        workspaceCtx.executionPath,
+        workspaceCtx.baseDir,
+      );
+      if (target) {
+        return (
+          <WorkspaceInlineCodeLink
+            ctx={workspaceCtx}
+            target={target}
+            className={className}
+          >
+            {children}
+          </WorkspaceInlineCodeLink>
+        );
+      }
+    }
     return (
       <code
         className={cn(
@@ -176,6 +226,8 @@ function MarkdownCodeRenderer({
 
   const language = parseCodeLanguage(className);
   const codeText = extractCodeText(children);
+  const fenceMeta =
+    typeof fenceMetaAttr === "string" ? fenceMetaAttr : undefined;
   if (language.toLowerCase() === "mermaid") {
     return (
       <MarkdownMermaidBlock
@@ -190,6 +242,7 @@ function MarkdownCodeRenderer({
     <MarkdownCodeBlock
       code={codeText}
       language={language}
+      fenceMeta={fenceMeta}
       isIncomplete={streaming && fenceIncomplete}
       themeMode={themeMode}
     />
@@ -267,23 +320,15 @@ const MARKDOWN_COMPONENTS: Components = {
       {...props}
     />
   ),
-  blockquote: ({ className: c, node: _node, ...props }) => (
-    <blockquote
-      className={cn(
-        "my-4 border-l-2 border-border pl-3 text-muted-foreground [&_p]:my-0 [&_p+p]:mt-2",
-        c,
-      )}
-      {...props}
-    />
-  ),
+  blockquote: MarkdownAlertBlockquote,
   hr: ({ className: c }) => (
     <Separator className={cn("my-4 bg-border-subtle", c)} />
   ),
   code: MarkdownCodeRenderer,
   a: ({ href, children, className: c }) => (
-    <MarkdownExternalLink href={href} className={c}>
+    <MarkdownLink href={href} className={c}>
       {children}
-    </MarkdownExternalLink>
+    </MarkdownLink>
   ),
   img: ({ src, alt, className: c }) => (
     <MarkdownExternalImageCard src={src} alt={alt} className={c} />
@@ -311,7 +356,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const themeMode = useResolvedThemeMode();
   const { markdown: normalizedMarkdown, hasMath } = useMemo(
-    () => normalizeMarkdownMath(content),
+    () => normalizeMarkdownMath(normalizeMarkdownCjkBareUrls(content)),
     [content],
   );
 

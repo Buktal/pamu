@@ -3,6 +3,7 @@
  * and re-exports of the shared external URL allowlist validator.
  */
 import { hasAsciiControlCharacter } from "@/lib/externalUrl";
+import { isCandidateMarkdownFileTarget } from "@/lib/markdown-links";
 
 export { classifyExternalUrl } from "@/lib/externalUrl";
 
@@ -17,6 +18,10 @@ export type ClassifiedMarkdownImage =
       url: string;
     }
   | {
+      kind: "workspace-local";
+      rawPath: string;
+    }
+  | {
       kind: "blocked";
       raw: string;
     };
@@ -29,8 +34,10 @@ export interface MdastLikeNode {
 
 const SAFE_DATA_IMAGE_PREFIX =
   /^data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,/i;
+const WORKSPACE_IMAGE_EXT_PATTERN =
+  /\.(?:png|jpe?g|gif|webp|bmp|ico|svg)(?:[?#].*)?$/i;
 
-// Classifies Markdown image URLs so external http(s) images never fetch automatically and unsafe schemes are blocked.
+// Classifies Markdown image URLs so external http(s) images never fetch automatically and local paths stay bounded.
 export function classifyMarkdownImageSource(
   rawSrc: string | undefined,
 ): ClassifiedMarkdownImage {
@@ -44,26 +51,51 @@ export function classifyMarkdownImageSource(
     return { kind: "inline-safe", url: trimmed };
   }
 
-  let parsed: URL;
+  let parsed: URL | null = null;
   try {
     parsed = new URL(trimmed);
   } catch {
+    parsed = null;
+  }
+
+  if (parsed) {
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      if (!parsed.host) {
+        return { kind: "blocked", raw };
+      }
+      return {
+        kind: "external",
+        url: parsed.toString(),
+        hostLabel: parsed.host,
+      };
+    }
+
+    if (parsed.protocol === "blob:") {
+      return { kind: "inline-safe", url: parsed.toString() };
+    }
+
+    if (
+      parsed.protocol === "file:" &&
+      WORKSPACE_IMAGE_EXT_PATTERN.test(trimmed)
+    ) {
+      return { kind: "workspace-local", rawPath: trimmed };
+    }
+
+    if (
+      /^[a-zA-Z]:$/.test(parsed.protocol) &&
+      WORKSPACE_IMAGE_EXT_PATTERN.test(trimmed)
+    ) {
+      return { kind: "workspace-local", rawPath: trimmed };
+    }
+
     return { kind: "blocked", raw };
   }
 
-  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-    if (!parsed.host) {
-      return { kind: "blocked", raw };
-    }
-    return {
-      kind: "external",
-      url: parsed.toString(),
-      hostLabel: parsed.host,
-    };
-  }
-
-  if (parsed.protocol === "blob:") {
-    return { kind: "inline-safe", url: parsed.toString() };
+  if (
+    isCandidateMarkdownFileTarget(trimmed) &&
+    WORKSPACE_IMAGE_EXT_PATTERN.test(trimmed)
+  ) {
+    return { kind: "workspace-local", rawPath: trimmed };
   }
 
   return { kind: "blocked", raw };

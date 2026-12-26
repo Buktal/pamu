@@ -38,13 +38,28 @@ export interface HostUpdateMetadata {
   packagingKind: DesktopUpdatePackagingKind | null;
 }
 
-export interface TerminalFileOpenRequest {
-  seq: number;
+export interface WorkspaceRelativeEntryTarget {
   workspaceId: string;
   worktreePath: string | null;
   rootKey: string;
   relativePath: string;
+}
+
+export interface TerminalFileOpenRequest extends WorkspaceRelativeEntryTarget {
+  seq: number;
   line?: number;
+  endLine?: number;
+}
+
+export interface WorkspaceFolderRevealRequest
+  extends WorkspaceRelativeEntryTarget {
+  seq: number;
+  kind?: "file" | "directory";
+}
+
+export interface WorkspaceChangesOpenRequest
+  extends WorkspaceRelativeEntryTarget {
+  seq: number;
 }
 
 export interface OpenManageWorktreesRequest {
@@ -61,6 +76,8 @@ export interface StartThreadInWorktreeRequest {
 export interface WorkbenchSyncStoreState {
   pendingTerminalCommand: TerminalCommandLaunchRequest | null;
   pendingFileOpen: TerminalFileOpenRequest | null;
+  pendingFolderReveal: WorkspaceFolderRevealRequest | null;
+  pendingChangesFileOpen: WorkspaceChangesOpenRequest | null;
   pendingOpenManageWorktrees: OpenManageWorktreesRequest | null;
   pendingStartInWorktree: StartThreadInWorktreeRequest | null;
   lastCheckpointMutation: CheckpointMutationSignal | null;
@@ -72,14 +89,21 @@ export interface WorkbenchSyncStoreState {
     command: string;
   }) => void;
   consumePendingTerminalCommand: (seq: number) => void;
-  requestOpenWorkspaceFile: (params: {
-    workspaceId: string;
-    worktreePath: string | null;
-    rootKey: string;
-    relativePath: string;
-    line?: number;
-  }) => void;
+  requestOpenWorkspaceFile: (
+    params: WorkspaceRelativeEntryTarget & {
+      line?: number;
+      endLine?: number;
+    },
+  ) => void;
   consumePendingFileOpen: (seq: number) => void;
+  requestRevealWorkspaceEntry: (
+    params: WorkspaceRelativeEntryTarget & {
+      kind?: "file" | "directory";
+    },
+  ) => void;
+  consumePendingFolderReveal: (seq: number) => void;
+  requestOpenWorkspaceDiff: (params: WorkspaceRelativeEntryTarget) => void;
+  consumePendingChangesFileOpen: (seq: number) => void;
   requestOpenManageWorktrees: (workspaceId: string) => void;
   consumePendingOpenManageWorktrees: (seq: number) => void;
   requestStartThreadInWorktree: (
@@ -109,6 +133,8 @@ const INITIAL_HOST_UPDATE_METADATA: HostUpdateMetadata = {
 const INITIAL_WORKBENCH_SYNC_STATE = {
   pendingTerminalCommand: null,
   pendingFileOpen: null,
+  pendingFolderReveal: null,
+  pendingChangesFileOpen: null,
   pendingOpenManageWorktrees: null,
   pendingStartInWorktree: null,
   lastCheckpointMutation: null,
@@ -118,6 +144,8 @@ const INITIAL_WORKBENCH_SYNC_STATE = {
   WorkbenchSyncStoreState,
   | "pendingTerminalCommand"
   | "pendingFileOpen"
+  | "pendingFolderReveal"
+  | "pendingChangesFileOpen"
   | "pendingOpenManageWorktrees"
   | "pendingStartInWorktree"
   | "lastCheckpointMutation"
@@ -208,13 +236,14 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>(
           : state,
       ),
 
-    // Queues opening a validated execution-root file (and optional line) in the Files read-only preview pane.
+    // Queues opening a validated execution-root file (and optional line range) in the Files read-only preview pane.
     requestOpenWorkspaceFile: ({
       workspaceId,
       worktreePath,
       rootKey,
       relativePath,
       line,
+      endLine,
     }) =>
       set((state) => ({
         pendingFileOpen: {
@@ -224,6 +253,7 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>(
           rootKey,
           relativePath,
           line,
+          endLine,
         },
       })),
 
@@ -231,6 +261,58 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>(
     consumePendingFileOpen: (seq) =>
       set((state) =>
         state.pendingFileOpen?.seq === seq ? { pendingFileOpen: null } : state,
+      ),
+
+    // Queues revealing a validated execution-root file or directory in the Files tree.
+    requestRevealWorkspaceEntry: ({
+      workspaceId,
+      worktreePath,
+      rootKey,
+      relativePath,
+      kind,
+    }) =>
+      set((state) => ({
+        pendingFolderReveal: {
+          seq: (state.pendingFolderReveal?.seq ?? 0) + 1,
+          workspaceId,
+          worktreePath,
+          rootKey,
+          relativePath,
+          kind,
+        },
+      })),
+
+    // Clears a queued folder/entry reveal request once consumed by `WorkspaceFilesPane`.
+    consumePendingFolderReveal: (seq) =>
+      set((state) =>
+        state.pendingFolderReveal?.seq === seq
+          ? { pendingFolderReveal: null }
+          : state,
+      ),
+
+    // Queues selecting a workspace file in the Changes Git diff pane (falling back to Files when clean).
+    requestOpenWorkspaceDiff: ({
+      workspaceId,
+      worktreePath,
+      rootKey,
+      relativePath,
+    }) =>
+      set((state) => ({
+        pendingChangesFileOpen: {
+          seq: (state.pendingChangesFileOpen?.seq ?? 0) + 1,
+          workspaceId,
+          worktreePath,
+          rootKey,
+          relativePath,
+        },
+      })),
+
+    // Clears a queued Changes diff open request once consumed by `WorkspaceChangesPane`.
+    consumePendingChangesFileOpen: (seq) =>
+      set((state) =>
+        state.pendingChangesFileOpen?.seq === seq
+          ? { pendingChangesFileOpen: null }
+          : state,
       ),
 
     ...createWorktreeSyncActions(set, get),

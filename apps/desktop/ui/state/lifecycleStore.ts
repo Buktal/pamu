@@ -11,6 +11,7 @@ import { create } from "zustand";
 import {
   cancelAppExit,
   confirmAppExit,
+  dismissUncleanExit as dismissUncleanExitHost,
   getStartupRecovery,
   subscribeExitPrompt,
   subscribeExitSettling,
@@ -48,6 +49,7 @@ interface LifecycleStoreState {
   reconciledTurns: ReconciledTurn[];
   uncleanExit: UncleanExitInfo | null;
   uncleanExitDismissed: boolean;
+  dismissedUncleanRunId: string | null;
   dismissedRecoveryOrder: string[];
   dismissedRecoveryTurnIds: Record<string, true>;
   dismissedProviderNoticeOrder: string[];
@@ -64,12 +66,48 @@ interface LifecycleStoreState {
   dismissProviderNotice: (threadId: string, noticeKey: string) => void;
 }
 
+// Subscribes to host exit-prompt and exit-settling events, cleaning up partial listeners on failure.
+async function subscribeLifecycleEvents(
+  get: () => LifecycleStoreState,
+): Promise<() => void> {
+  let active = true;
+  const results = await Promise.allSettled([
+    subscribeExitPrompt((summary) => {
+      if (active) get().openExitPrompt(summary);
+    }),
+    subscribeExitSettling(() => {
+      if (active) get().markExitSettling();
+    }),
+  ]);
+  const unlisteners: Array<() => void> = [];
+  let firstError: unknown = null;
+  let failed = false;
+  for (const result of results) {
+    if (result.status === "fulfilled") {
+      unlisteners.push(result.value);
+    } else if (!failed) {
+      failed = true;
+      firstError = result.reason;
+    }
+  }
+  if (failed) {
+    active = false;
+    for (const dispose of unlisteners) dispose();
+    throw firstError;
+  }
+  return () => {
+    active = false;
+    for (const dispose of unlisteners) dispose();
+  };
+}
+
 export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
   exitSettling: false,
   reconciledTurns: [],
   uncleanExit: null,
   uncleanExitDismissed: false,
+  dismissedUncleanRunId: null,
   dismissedRecoveryOrder: [],
   dismissedRecoveryTurnIds: {},
   dismissedProviderNoticeOrder: [],
@@ -77,46 +115,19 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   loadStartupRecovery: async () => {
     try {
       const recovery = await getStartupRecovery();
+      const dismissedRunId = get().dismissedUncleanRunId;
       set({
         reconciledTurns: recovery.reconciledTurns,
         uncleanExit: recovery.uncleanExit,
-        uncleanExitDismissed: false,
+        uncleanExitDismissed:
+          recovery.uncleanExit !== null &&
+          recovery.uncleanExit.previousRunId === dismissedRunId,
       });
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }
   },
-  subscribe: async () => {
-    let active = true;
-    const results = await Promise.allSettled([
-      subscribeExitPrompt((summary) => {
-        if (active) get().openExitPrompt(summary);
-      }),
-      subscribeExitSettling(() => {
-        if (active) get().markExitSettling();
-      }),
-    ]);
-    const unlisteners: Array<() => void> = [];
-    let firstError: unknown = null;
-    let failed = false;
-    for (const result of results) {
-      if (result.status === "fulfilled") {
-        unlisteners.push(result.value);
-      } else if (!failed) {
-        failed = true;
-        firstError = result.reason;
-      }
-    }
-    if (failed) {
-      active = false;
-      for (const dispose of unlisteners) dispose();
-      throw firstError;
-    }
-    return () => {
-      active = false;
-      for (const dispose of unlisteners) dispose();
-    };
-  },
+  subscribe: () => subscribeLifecycleEvents(get),
   openExitPrompt: (exitPrompt) => {
     void useDraftStore.getState().flushAllPendingDrafts();
     set({ exitPrompt, exitSettling: exitPrompt.shuttingDown });
@@ -162,7 +173,16 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
   },
-  dismissUncleanExit: () => set({ uncleanExitDismissed: true }),
+  dismissUncleanExit: () => {
+    const previousRunId = get().uncleanExit?.previousRunId ?? null;
+    set({
+      uncleanExitDismissed: true,
+      dismissedUncleanRunId: previousRunId,
+    });
+    Promise.resolve()
+      .then(() => dismissUncleanExitHost())
+      .catch(() => {});
+  },
   dismissRecoveryTurn: (turnId) =>
     set((state) => {
       const next = recordBoundedDismissal(

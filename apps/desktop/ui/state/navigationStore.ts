@@ -8,7 +8,8 @@ import { create, type StoreApi } from "zustand";
 import { threadProjectionStore } from "@/agent/projection";
 import { useDialogStore } from "./dialogStore";
 
-export type ShellView = "home" | "settings";
+export type ShellView = "home" | "schedules" | "settings";
+export type ThreadStageMode = "chat" | "trace";
 export type MarketplaceView = "store" | "detail" | "manage";
 export type SettingsSection =
   | "general"
@@ -55,6 +56,7 @@ export interface SessionStage {
   activeView: ShellView;
   activeWorkspaceId: string | null;
   activeThreadId: string | null;
+  threadStageMode: ThreadStageMode;
   searchOpen: boolean;
   searchFocusNonce: number;
   primedSearch: PrimedThreadSearch | null;
@@ -70,11 +72,14 @@ export interface NavigationStoreState extends SessionStage {
   editingSettingsInstanceId: string | null;
   settingsSearch: string;
   setActiveView: (view: ShellView) => void;
+  openSchedules: () => void;
   openMarketplace: (options?: OpenMarketplaceOptions) => void;
   setMarketplaceView: (view: MarketplaceView) => void;
   selectMarketplaceAgent: (agentId: string | null) => void;
   selectWorkspace: (workspaceId: string | null) => void;
   selectThread: (threadId: string | null, workspaceId?: string | null) => void;
+  setThreadStageMode: (mode: ThreadStageMode) => void;
+  openThreadTrace: (threadId: string, workspaceId?: string | null) => void;
   startNewThread: (workspaceId?: string | null) => void;
   openSearchHit: (params: OpenSearchHitParams) => void;
   openThreadAtTurn: (params: OpenThreadAtTurnParams) => void;
@@ -108,6 +113,7 @@ const INITIAL_NAVIGATION_STATE = {
   activeView: "home" as ShellView,
   activeWorkspaceId: null as string | null,
   activeThreadId: null as string | null,
+  threadStageMode: "chat" as ThreadStageMode,
   searchOpen: false,
   searchFocusNonce: 0,
   primedSearch: null as PrimedThreadSearch | null,
@@ -128,7 +134,7 @@ function syncProjectionForViewTransition(
   activeThreadId: string | null,
 ): void {
   if (prevView === nextView) return;
-  if (nextView === "settings") {
+  if (nextView !== "home") {
     void threadProjectionStore.getState().activateThread(null);
   } else if (activeThreadId !== null) {
     void threadProjectionStore.getState().activateThread(activeThreadId);
@@ -215,74 +221,46 @@ function resolveDeletedInstancePatch(
   };
 }
 
-// Builds atomic SessionStage actions coordinating view, workspace, active thread, projection, and Mod+F search.
-function createSessionStageActions(
+// Builds search and Call Trace stage-mode actions sharing the active SessionStage.
+function createStageSearchAndModeActions(
   set: NavigationSet,
   get: NavigationGet,
 ): Pick<
   NavigationStoreState,
-  | "setActiveView"
-  | "selectWorkspace"
-  | "selectThread"
-  | "startNewThread"
+  | "setThreadStageMode"
+  | "openThreadTrace"
   | "openSearchHit"
   | "openThreadAtTurn"
   | "setSearchOpen"
   | "toggleSearch"
 > {
   return {
-    // Switches the shell between workspace and settings modes while pausing/resuming live thread projection.
-    setActiveView: (activeView) => {
-      const prev = get();
+    // Switches the active thread stage between conversation chat and the call-trace workbench.
+    setThreadStageMode: (threadStageMode) =>
       set((state) => ({
-        activeView,
-        searchOpen: activeView === "settings" ? false : state.searchOpen,
-        primedSearch: activeView === "settings" ? null : state.primedSearch,
-        settingsSearch: activeView === "settings" ? state.settingsSearch : "",
-      }));
-      syncProjectionForViewTransition(
-        prev.activeView,
-        activeView,
-        prev.activeThreadId,
-      );
-    },
+        threadStageMode,
+        searchOpen: threadStageMode === "trace" ? false : state.searchOpen,
+        primedSearch: threadStageMode === "trace" ? null : state.primedSearch,
+      })),
 
-    // Selects the active workspace for new tasks without forcing a view jump from settings.
-    selectWorkspace: (activeWorkspaceId) => set({ activeWorkspaceId }),
-
-    // Atomically opens a persisted thread in the main canvas, clears stale search jumps, and activates its projection.
-    selectThread: (activeThreadId, workspaceId) => {
+    // Opens a thread directly into the full-stage Call Trace workbench and activates its projection.
+    openThreadTrace: (activeThreadId, workspaceId) => {
       const prev = get();
-      const unchanged =
-        prev.activeView === "home" && prev.activeThreadId === activeThreadId;
+      const threadChanged =
+        prev.activeView !== "home" || prev.activeThreadId !== activeThreadId;
       set((state) => ({
         activeView: "home",
         activeThreadId,
+        threadStageMode: "trace",
         activeWorkspaceId:
-          workspaceId !== undefined ? workspaceId : state.activeWorkspaceId,
-        searchOpen: unchanged ? state.searchOpen : false,
-        primedSearch: unchanged ? state.primedSearch : null,
-      }));
-      if (!unchanged) {
-        void threadProjectionStore.getState().activateThread(activeThreadId);
-      }
-    },
-
-    // Returns to the home composer to start a new thread and tears down any active thread projection stream.
-    startNewThread: (workspaceId) => {
-      const prev = get();
-      const shouldDeactivate =
-        prev.activeView === "home" && prev.activeThreadId !== null;
-      set((state) => ({
-        activeView: "home",
-        activeThreadId: null,
-        activeWorkspaceId:
-          workspaceId !== undefined ? workspaceId : state.activeWorkspaceId,
+          workspaceId !== undefined && workspaceId !== null
+            ? workspaceId
+            : state.activeWorkspaceId,
         searchOpen: false,
         primedSearch: null,
       }));
-      if (shouldDeactivate) {
-        void threadProjectionStore.getState().activateThread(null);
+      if (threadChanged) {
+        void threadProjectionStore.getState().activateThread(activeThreadId);
       }
     },
 
@@ -300,6 +278,7 @@ function createSessionStageActions(
       set((state) => ({
         activeView: "home",
         activeThreadId: threadId,
+        threadStageMode: "chat",
         activeWorkspaceId:
           workspaceId !== null ? workspaceId : state.activeWorkspaceId,
         searchOpen: shouldPrime,
@@ -325,6 +304,7 @@ function createSessionStageActions(
       set((state) => ({
         activeView: "home",
         activeThreadId: threadId,
+        threadStageMode: "chat",
         activeWorkspaceId:
           workspaceId !== undefined && workspaceId !== null
             ? workspaceId
@@ -354,6 +334,91 @@ function createSessionStageActions(
     toggleSearch: () => {
       get().setSearchOpen(!get().searchOpen);
     },
+  };
+}
+
+// Builds atomic SessionStage actions coordinating view, workspace, active thread, projection, and Mod+F search.
+function createSessionStageActions(
+  set: NavigationSet,
+  get: NavigationGet,
+): Pick<
+  NavigationStoreState,
+  | "setActiveView"
+  | "openSchedules"
+  | "selectWorkspace"
+  | "selectThread"
+  | "setThreadStageMode"
+  | "openThreadTrace"
+  | "startNewThread"
+  | "openSearchHit"
+  | "openThreadAtTurn"
+  | "setSearchOpen"
+  | "toggleSearch"
+> {
+  return {
+    // Switches the shell between workspace and settings modes while pausing/resuming live thread projection.
+    setActiveView: (activeView) => {
+      const prev = get();
+      set((state) => ({
+        activeView,
+        searchOpen: activeView !== "home" ? false : state.searchOpen,
+        primedSearch: activeView !== "home" ? null : state.primedSearch,
+        settingsSearch: activeView === "settings" ? state.settingsSearch : "",
+      }));
+      syncProjectionForViewTransition(
+        prev.activeView,
+        activeView,
+        prev.activeThreadId,
+      );
+    },
+
+    // Opens the scheduled tasks workbench while keeping the workspace sidebar visible.
+    openSchedules: () => {
+      get().setActiveView("schedules");
+    },
+
+    // Selects the active workspace for new tasks without forcing a view jump from settings.
+    selectWorkspace: (activeWorkspaceId) => set({ activeWorkspaceId }),
+
+    // Atomically opens a persisted thread in the main canvas, clears stale search jumps, and activates its projection.
+    selectThread: (activeThreadId, workspaceId) => {
+      const prev = get();
+      const unchanged =
+        prev.activeView === "home" && prev.activeThreadId === activeThreadId;
+      set((state) => ({
+        activeView: "home",
+        activeThreadId,
+        threadStageMode: unchanged ? state.threadStageMode : "chat",
+        activeWorkspaceId:
+          workspaceId !== undefined ? workspaceId : state.activeWorkspaceId,
+        searchOpen: unchanged ? state.searchOpen : false,
+        primedSearch: unchanged ? state.primedSearch : null,
+      }));
+      if (!unchanged) {
+        void threadProjectionStore.getState().activateThread(activeThreadId);
+      }
+    },
+
+    // Returns to the home composer to start a new thread and tears down any active thread projection stream.
+    startNewThread: (workspaceId) => {
+      const prev = get();
+      const shouldDeactivate =
+        prev.activeView === "home" && prev.activeThreadId !== null;
+      set((state) => ({
+        activeView: "home",
+        activeThreadId: null,
+        threadStageMode: "chat",
+        activeWorkspaceId:
+          workspaceId !== undefined ? workspaceId : state.activeWorkspaceId,
+        searchOpen: false,
+        primedSearch: null,
+      }));
+      if (shouldDeactivate) {
+        void threadProjectionStore.getState().activateThread(null);
+      }
+    },
+
+    ...createStageSearchAndModeActions(set, get),
   };
 }
 
