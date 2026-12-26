@@ -6,7 +6,6 @@
 
 import { MAX_THREAD_TITLE_CHARS, type Thread } from "@pamu/contracts";
 import { cn } from "cn";
-import { MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppSpinner } from "@/components/Spinner";
@@ -72,7 +71,7 @@ function TitleBarRenameInput({
       onKeyDown={onKeyDown}
       onBlur={onBlur}
       className={cn(
-        "h-7 w-56 rounded-md border bg-input px-2 text-base font-semibold text-foreground sm:w-72 md:text-base focus-visible:ring-1",
+        "h-7 w-56 rounded-md border bg-input px-2 text-base font-medium text-foreground sm:w-72 md:text-base focus-visible:ring-1",
         hasError
           ? "border-destructive focus-visible:ring-destructive"
           : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
@@ -207,8 +206,7 @@ export function TitleBarThreadTitle({
   };
 
   return (
-    <div className="flex min-w-0 items-center gap-2 pl-1">
-      <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
+    <div className="flex min-w-0 items-center gap-1 pl-2">
       {editing ? (
         <TitleBarRenameInput
           inputRef={inputRef}
@@ -229,7 +227,7 @@ export function TitleBarThreadTitle({
           <h1
             title={title}
             onDoubleClick={canRename ? beginRename : undefined}
-            className="truncate text-base font-semibold text-foreground"
+            className="max-w-[min(26rem,46cqw)] truncate text-base font-medium text-foreground"
           >
             {title}
           </h1>

@@ -131,7 +131,8 @@ export function useThreadComposerSession(params: {
 
   const hasTextOrRefs =
     draftSlice.draft.trim().length > 0 ||
-    (draftSlice.richDraft?.references.length ?? 0) > 0;
+    (draftSlice.richDraft?.references.length ?? 0) > 0 ||
+    (draftSlice.richDraft?.skills?.length ?? 0) > 0;
 
   return {
     draft: draftSlice.draft,
@@ -146,7 +147,8 @@ export function useThreadComposerSession(params: {
       hasTextOrRefs ||
       attachments.readyMetas.length > 0 ||
       pendingQuoteCount > 0,
-    hasUnsentDraft: hasTextOrRefs || realUnsentAttachmentCount > 0,
+    hasUnsentDraft:
+      hasTextOrRefs || realUnsentAttachmentCount > 0 || pendingQuoteCount > 0,
     applyDraftChange: (
       change: ComposerEditorChange,
       onDraftChanged: (text: string) => void,
@@ -154,6 +156,7 @@ export function useThreadComposerSession(params: {
       const nextRichDraft = {
         editorStateJson: change.editorStateJson,
         references: change.references,
+        ...(change.skills.length > 0 ? { skills: change.skills } : {}),
       };
       if (useFollowupQueueStore.getState().editingByThread[threadId]) {
         useFollowupQueueStore

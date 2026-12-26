@@ -161,6 +161,7 @@ function makeProjection(params: {
           attachments: [],
           references: [],
           queue: null,
+          skills: [],
         },
       ],
       requests: [],

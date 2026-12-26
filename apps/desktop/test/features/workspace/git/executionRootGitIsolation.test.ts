@@ -95,6 +95,7 @@ function makeRunningTurn(id = "turn-1"): Turn {
     checkpoint: null,
     startedAt: 1000,
     completedAt: null,
+    skills: [],
   };
 }
 

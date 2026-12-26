@@ -32,6 +32,7 @@ function makeTurn(status: Turn["status"]): Turn {
     attachments: [],
     references: [],
     permissionMode: "read_only",
+    skills: [],
   };
 }
 

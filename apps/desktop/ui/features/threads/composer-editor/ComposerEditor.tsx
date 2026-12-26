@@ -11,6 +11,7 @@ import { LexicalErrorBoundary } from "@lexical/react/LexicalErrorBoundary";
 import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { PlainTextPlugin } from "@lexical/react/LexicalPlainTextPlugin";
 import type {
+  SkillReference,
   WorkspaceReference,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
@@ -44,15 +45,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { stepPromptHistory } from "@/features/threads/submission/followupQueueStore";
+import { stepPromptHistory } from "@/features/threads/submission/turnHistory";
 import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
-import { isImeComposing } from "@/lib/shortcuts";
+import { isImeComposing, isModEnterSubmit } from "@/lib/shortcuts";
+import { useSettingsStore } from "@/state";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
 import {
   buildInvalidReferenceIssueMap,
   PROGRAMMATIC_UPDATE_TAG,
 } from "./referenceMarkdown";
-import { $createSkillMentionNode, SkillMentionNode } from "./SkillMentionNode";
+import {
+  insertSkillMentionInEditor,
+  SkillMentionNode,
+} from "./SkillMentionNode";
 import { SkillMentionPlugin } from "./SkillMentionPlugin";
 import { shouldSubmitComposerEnter } from "./tokenTriggers";
 import { WorkspaceMentionPlugin } from "./WorkspaceMentionPlugin";
@@ -79,6 +84,8 @@ export interface ComposerEditorProps {
   editorKey: string;
   workspaceId?: string | null;
   worktreePath?: string | null;
+  providerInstanceId?: string | null;
+  activeProvider?: string | null;
   value: string;
   richDraft?: ComposerRichDraftPayload | null;
   placeholder: string;
@@ -94,6 +101,7 @@ export interface ComposerEditorProps {
   promptHistory?: readonly string[];
   onChange: (change: ComposerEditorChange) => void;
   onSubmit: () => void;
+  onModEnterSubmit?: () => void;
   onPasteFiles?: (event: ClipboardEvent) => void;
 }
 
@@ -105,7 +113,7 @@ export function replaceEditorWithPlainText(
   setEditorPlainTextParagraphs(editor, text);
 }
 
-const ASCII_EMAIL_LOCAL_CHAR = /[A-Za-z0-9._%+-]/;
+const ASCII_TRIGGER_PREFIX_CHAR = /[A-Za-z0-9._%+-]/;
 
 // Inserts a trigger character (`@` or `$`) at the caret (adding a separating space after ASCII identifier chars).
 function insertTriggerCharInEditor(
@@ -117,22 +125,17 @@ function insertTriggerCharInEditor(
       const selection = $getSelection();
       if ($isRangeSelection(selection)) {
         const anchorNode = selection.anchor.getNode();
-        let needsLeadingSpace = false;
-        if (
+        const needsLeadingSpace =
           selection.isCollapsed() &&
           selection.anchor.type === "text" &&
           $isTextNode(anchorNode) &&
-          selection.anchor.offset > 0
-        ) {
-          const prevChar = anchorNode
-            .getTextContent()
-            .charAt(selection.anchor.offset - 1);
-          needsLeadingSpace = ASCII_EMAIL_LOCAL_CHAR.test(prevChar);
-        }
+          selection.anchor.offset > 0 &&
+          ASCII_TRIGGER_PREFIX_CHAR.test(
+            anchorNode.getTextContent().charAt(selection.anchor.offset - 1),
+          );
         selection.insertText(needsLeadingSpace ? ` ${trigger}` : trigger);
         return;
       }
-
       const root = $getRoot();
       const existingLast = root.getLastChild();
       const last = $isElementNode(existingLast)
@@ -147,7 +150,7 @@ function insertTriggerCharInEditor(
         const content = lastLeaf.getTextContent();
         const prevChar = content.length > 0 ? content[content.length - 1] : "";
         const prefix =
-          prevChar && ASCII_EMAIL_LOCAL_CHAR.test(prevChar)
+          prevChar && ASCII_TRIGGER_PREFIX_CHAR.test(prevChar)
             ? ` ${trigger}`
             : trigger;
         const nextText = `${content}${prefix}`;
@@ -171,63 +174,6 @@ export function insertMentionTriggerInEditor(editor: LexicalEditor): void {
 // Inserts a `$` skill trigger at the caret (adding a separating space after ASCII identifier chars) to open the `$` popover.
 export function insertSkillTriggerInEditor(editor: LexicalEditor): void {
   insertTriggerCharInEditor(editor, "$");
-}
-
-// Inserts an atomic `$<skillName>` inline skill mention chip followed by a trailing space, adding a leading space after ASCII identifier chars.
-export function insertSkillMentionInEditor(
-  editor: LexicalEditor,
-  skillName: string,
-): void {
-  editor.update(
-    () => {
-      const skillNode = $createSkillMentionNode({ name: skillName });
-      const trailingSpace = $createTextNode(" ");
-      const selection = $getSelection();
-      if ($isRangeSelection(selection)) {
-        const anchorNode = selection.anchor.getNode();
-        let needsLeadingSpace = false;
-        if (
-          selection.isCollapsed() &&
-          selection.anchor.type === "text" &&
-          $isTextNode(anchorNode) &&
-          selection.anchor.offset > 0
-        ) {
-          const prevChar = anchorNode
-            .getTextContent()
-            .charAt(selection.anchor.offset - 1);
-          needsLeadingSpace = ASCII_EMAIL_LOCAL_CHAR.test(prevChar);
-        }
-        selection.insertNodes(
-          needsLeadingSpace
-            ? [$createTextNode(" "), skillNode, trailingSpace]
-            : [skillNode, trailingSpace],
-        );
-        trailingSpace.selectEnd();
-        return;
-      }
-      const root = $getRoot();
-      const last = root.getLastChild();
-      if ($isElementNode(last)) {
-        const lastLeaf = last.getLastChild();
-        const content = $isTextNode(lastLeaf) ? lastLeaf.getTextContent() : "";
-        const prevChar = content.length > 0 ? content[content.length - 1] : "";
-        const needsLeadingSpace = Boolean(
-          prevChar && ASCII_EMAIL_LOCAL_CHAR.test(prevChar),
-        );
-        last.append(
-          ...(needsLeadingSpace
-            ? [$createTextNode(" "), skillNode, trailingSpace]
-            : [skillNode, trailingSpace]),
-        );
-      } else {
-        const paragraph = $createParagraphNode();
-        paragraph.append(skillNode, trailingSpace);
-        root.append(paragraph);
-      }
-      trailingSpace.selectEnd();
-    },
-    { discrete: true },
-  );
 }
 
 // Inserts a `/` slash trigger strictly at prompt start (without duplicating an existing leading `/`) to open the `/` popover.
@@ -374,9 +320,9 @@ function buildComposerEditorHandle(
       scheduleFocusedEditorAction(editor, insertMentionTriggerInEditor),
     insertSkillTrigger: () =>
       scheduleFocusedEditorAction(editor, insertSkillTriggerInEditor),
-    insertSkillMention: (skillName: string) =>
+    insertSkillMention: (skill: SkillReference) =>
       scheduleFocusedEditorAction(editor, (ed) =>
-        insertSkillMentionInEditor(ed, skillName),
+        insertSkillMentionInEditor(ed, skill),
       ),
     insertSlashTrigger: () =>
       scheduleFocusedEditorAction(editor, insertSlashTriggerInEditor),
@@ -414,6 +360,7 @@ interface ComposerInnerBridgeProps {
   promptHistory?: readonly string[];
   onChange: (change: ComposerEditorChange) => void;
   onSubmit: () => void;
+  onModEnterSubmit?: () => void;
   editorHandleRef: React.ForwardedRef<ComposerEditorHandle>;
 }
 
@@ -429,6 +376,7 @@ function ComposerInnerBridge({
   promptHistory,
   onChange,
   onSubmit,
+  onModEnterSubmit,
   editorHandleRef,
 }: ComposerInnerBridgeProps) {
   const [editor] = useLexicalComposerContext();
@@ -441,8 +389,10 @@ function ComposerInnerBridge({
   promptHistoryRef.current = promptHistory ?? [];
   const onChangeRef = useRef(onChange);
   const onSubmitRef = useRef(onSubmit);
+  const onModEnterSubmitRef = useRef(onModEnterSubmit);
   onChangeRef.current = onChange;
   onSubmitRef.current = onSubmit;
+  onModEnterSubmitRef.current = onModEnterSubmit;
 
   useEffect(() => {
     editor.setEditable(!disabled);
@@ -483,6 +433,7 @@ function ComposerInnerBridge({
       text: value,
       richDraft,
       references: richDraft?.references,
+      skills: richDraft?.skills,
     });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
     lastEmittedTextRef.current = snapshot.text;
@@ -495,6 +446,7 @@ function ComposerInnerBridge({
       text: value,
       richDraft,
       references: richDraft?.references,
+      skills: richDraft?.skills,
     });
     lastEmittedTextRef.current = snapshot.text;
   }, [editor, richDraft, value]);
@@ -537,7 +489,9 @@ function ComposerInnerBridge({
       if (history.length === 0) return false;
       const snapshot = readEditorSnapshot(editor);
       const isEmpty =
-        snapshot.text.trim().length === 0 && snapshot.references.length === 0;
+        snapshot.text.trim().length === 0 &&
+        snapshot.references.length === 0 &&
+        snapshot.skills.length === 0;
       const inHistoryMode = historyCursorRef.current !== null;
       if (direction === "up" && !isEmpty && !inHistoryMode) return false;
       if (direction === "down" && !inHistoryMode) return false;
@@ -583,6 +537,26 @@ function ComposerInnerBridge({
           imeGuardRef.current.isComposingOrRecentlyEnded() ||
           Boolean(event && isSubmitEnterBlocked(event, imeGuardRef.current));
         const snapshot = readEditorSnapshot(editor);
+        const hasContent =
+          allowEmptySubmit ||
+          snapshot.text.trim().length > 0 ||
+          snapshot.references.length > 0 ||
+          snapshot.skills.length > 0;
+        const platform = useSettingsStore.getState().hostInfo.platform;
+        const isModEnter = Boolean(
+          event && isModEnterSubmit(event, platform) && !event.shiftKey,
+        );
+        if (
+          isModEnter &&
+          !composing &&
+          !popoverOpenRef.current &&
+          hasContent &&
+          onModEnterSubmitRef.current
+        ) {
+          event?.preventDefault();
+          onModEnterSubmitRef.current();
+          return true;
+        }
         const shouldSubmit = shouldSubmitComposerEnter({
           shiftKey: event?.shiftKey,
           ctrlKey: event?.ctrlKey,
@@ -590,10 +564,7 @@ function ComposerInnerBridge({
           altKey: event?.altKey,
           isComposing: composing,
           popoverOpen: popoverOpenRef.current,
-          hasContent:
-            allowEmptySubmit ||
-            snapshot.text.trim().length > 0 ||
-            snapshot.references.length > 0,
+          hasContent,
         });
         if (!shouldSubmit) return false;
         event?.preventDefault();
@@ -622,6 +593,8 @@ export const ComposerEditor = forwardRef<
     editorKey,
     workspaceId = null,
     worktreePath = null,
+    providerInstanceId = null,
+    activeProvider = null,
     value,
     richDraft,
     placeholder,
@@ -637,6 +610,7 @@ export const ComposerEditor = forwardRef<
     promptHistory,
     onChange,
     onSubmit,
+    onModEnterSubmit,
     onPasteFiles,
   },
   forwardedRef,
@@ -710,6 +684,8 @@ export const ComposerEditor = forwardRef<
         <SkillMentionPlugin
           workspaceId={workspaceId}
           worktreePath={worktreePath}
+          providerInstanceId={providerInstanceId}
+          activeProvider={activeProvider}
           disabled={disabled}
           onOpenChange={handleSkillPopoverOpenChange}
         />
@@ -749,6 +725,7 @@ export const ComposerEditor = forwardRef<
           popoverOpenRef={popoverOpenRef}
           onChange={onChange}
           onSubmit={onSubmit}
+          onModEnterSubmit={onModEnterSubmit}
           editorHandleRef={forwardedRef}
         />
       </LexicalComposer>

@@ -69,6 +69,7 @@ function turn(id: string, prompt: string, response: string): Turn {
     checkpoint: null,
     startedAt: 1000,
     completedAt: 1100,
+    skills: [],
   };
 }
 
@@ -237,6 +238,7 @@ describe("timelineModel and in-thread search", () => {
       checkpoint: null,
       startedAt: 1000,
       completedAt: 5000,
+      skills: [],
     };
 
     const failedTurn: Turn = {
@@ -269,6 +271,7 @@ describe("timelineModel and in-thread search", () => {
       checkpoint: null,
       startedAt: 6000,
       completedAt: 7000,
+      skills: [],
     };
 
     const rows = buildTimelineRows([completedTurnWithFold, failedTurn]);

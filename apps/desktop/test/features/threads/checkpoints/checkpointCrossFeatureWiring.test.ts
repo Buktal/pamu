@@ -219,6 +219,7 @@ function makeSnapshot(
         checkpoint,
         startedAt: 1_000,
         completedAt: 1_500,
+        skills: [],
       },
     ],
     requests: [],

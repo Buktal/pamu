@@ -255,7 +255,7 @@ export function WorkspaceSidebarGroup({
   const headerRow = (
     <div
       className={cn(
-        "group/workspace mx-2.5 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1.5 transition-colors hover:bg-sidebar-accent",
+        "group/workspace mr-1.5 ml-2.5 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1.5 transition-colors hover:bg-sidebar-accent",
         isSelectedWorkspace && "bg-selected",
       )}
     >
@@ -355,7 +355,7 @@ export function WorkspaceSidebarGroup({
         headerRow
       )}
 
-      <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 px-2.5 pt-1">
+      <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 pt-1 pr-1.5 pl-2.5">
         {visible.length === 0 ? (
           <span className="pl-8.5 pr-2 py-1.5 text-sm text-placeholder-foreground">
             {t("sidebar.noThreadsInWorkspace")}

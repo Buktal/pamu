@@ -590,6 +590,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
           checkpoint: null,
           startedAt: 1_700_000_001_000,
           completedAt: null,
+          skills: [],
         },
       },
     });

@@ -1,29 +1,33 @@
 /**
- * Lexical plugin implementing `$` workspace skill autocomplete reusing `ComposerTokenPopover`
- * and `useLexicalTokenPopover`. Lazily queries discovered skills via shared React Query cache
- * (`useSafeQueryClient`), excluding numeric currency inputs (`$5`, `$100`) and shadowed
- * user-global duplicates.
+ * Lexical plugin implementing `$` workspace skill autocomplete and in-place agent-switch
+ * compatibility reconciliation for existing draft `SkillMentionNode` pills.
  */
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { SkillEntry } from "@pamu/contracts";
+import type { TFunction } from "i18next";
 import {
-  $createTextNode,
   $getSelection,
   $isRangeSelection,
   $isTextNode,
   type EditorState,
+  type LexicalEditor,
   type TextNode,
 } from "lexical";
-import { WandSparkles } from "lucide-react";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { filterEnabledSkills, rankComposerSkills } from "@/lib/skillUtils";
 import { useSettingsStore, useWorkspaceExtensionsQuery } from "@/state";
 import {
+  buildSkillPopoverItem,
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,
 } from "./ComposerTokenPopover";
-import { $createSkillMentionNode } from "./SkillMentionNode";
+import { PROGRAMMATIC_UPDATE_TAG } from "./referenceMarkdown";
+import {
+  $collectSkillMentionNodes,
+  $reconcileEditorSkillCompatibility,
+  replaceTextTokenWithSkillMention,
+} from "./SkillMentionNode";
 import {
   type ActiveComposerTokenSnapshot,
   type ComposerTextSelectionSnapshot,
@@ -35,6 +39,8 @@ import { useLexicalTokenPopover } from "./useLexicalTokenPopover";
 export interface SkillMentionPluginProps {
   workspaceId: string | null;
   worktreePath?: string | null;
+  providerInstanceId?: string | null;
+  activeProvider?: string | null;
   disabled?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
@@ -70,10 +76,41 @@ function readCollapsedTextSelection(): {
 
 const EMPTY_SKILLS: readonly SkillEntry[] = [];
 
-// Lexical plugin managing `$` skill search, preview, and `$<skillName> ` insertion inside the composer.
+// Replaces the active `$query` token in Lexical with an atomic SkillMentionNode pill.
+function commitSkillCandidateInEditor(
+  editor: LexicalEditor,
+  skill: SkillEntry,
+  tokenSnapshot: ActiveComposerTokenSnapshot,
+): void {
+  editor.update(() => {
+    const current = readCollapsedTextSelection();
+    if (!current) return;
+    const range = getTokenReplacementRange(tokenSnapshot, current.snapshot);
+    if (!range) return;
+
+    replaceTextTokenWithSkillMention(
+      current.textNode,
+      range.start,
+      range.end,
+      skill,
+    );
+  });
+}
+
+// Projects ranked skills into popover rows for `ComposerTokenPopover`.
+function buildSkillPopoverItems(
+  rankedSkills: readonly SkillEntry[],
+  t: TFunction,
+): ComposerTokenPopoverItem[] {
+  return rankedSkills.map((skill) => buildSkillPopoverItem(skill, t));
+}
+
+// Lexical plugin managing `$` skill search, preview, `$<skillName>` insertion, and compatibility reconciliation.
 export function SkillMentionPlugin({
   workspaceId,
   worktreePath = null,
+  providerInstanceId = null,
+  activeProvider = null,
   disabled = false,
   onOpenChange,
 }: SkillMentionPluginProps) {
@@ -81,6 +118,7 @@ export function SkillMentionPlugin({
   const { t } = useTranslation();
   const commitCandidateRef = useRef<(index: number) => void>(() => {});
   const rankedSkillsRef = useRef<SkillEntry[]>([]);
+  const [hasDraftSkills, setHasDraftSkills] = useState(false);
 
   const readNextToken = useCallback(
     ({
@@ -120,11 +158,27 @@ export function SkillMentionPlugin({
     onOpenChange,
   });
 
-  // Lazily loads skills via shared React Query cache when the `$` popover opens.
+  // Tracks whether the editor holds any draft SkillMentionNode so compatibility reconciliation stays fresh.
+  useEffect(() => {
+    const syncHasSkills = () => {
+      let present = false;
+      editor.getEditorState().read(() => {
+        present = $collectSkillMentionNodes().length > 0;
+      });
+      setHasDraftSkills((prev) => (prev === present ? prev : present));
+    };
+    syncHasSkills();
+    return editor.registerUpdateListener(() => {
+      syncHasSkills();
+    });
+  }, [editor]);
+
+  // Lazily loads skills via shared React Query cache when the `$` popover opens or draft pills exist.
   const { query: skillsQuery } = useWorkspaceExtensionsQuery({
     workspaceId,
     worktreePath,
-    enabled: popover.isOpen,
+    providerInstanceId,
+    enabled: popover.isOpen || hasDraftSkills,
   });
   const skills = skillsQuery.data?.skills ?? EMPTY_SKILLS;
   const isLoading = skillsQuery.isFetching;
@@ -132,14 +186,41 @@ export function SkillMentionPlugin({
   const disabledUserSkills = useSettingsStore(
     (state) => state.settings.disabledUserSkills,
   );
+  const effectiveProvider =
+    activeProvider ?? skillsQuery.data?.activeProvider ?? null;
+
+  // Reconciles draft SkillMentionNode pills in place when the selected agent or extension snapshot changes.
+  useEffect(() => {
+    if (!hasDraftSkills) return;
+    editor.update(
+      () => {
+        $reconcileEditorSkillCompatibility(
+          skillsQuery.data?.skills,
+          disabledUserSkills,
+          effectiveProvider,
+        );
+      },
+      { tag: PROGRAMMATIC_UPDATE_TAG },
+    );
+  }, [
+    disabledUserSkills,
+    editor,
+    effectiveProvider,
+    hasDraftSkills,
+    skillsQuery.data?.skills,
+  ]);
+
   const activeQuery = popover.activeToken?.query ?? "";
   const rankedSkills = useMemo(
     () =>
       rankComposerSkills(
-        filterEnabledSkills(skills, disabledUserSkills),
+        filterEnabledSkills(skills, disabledUserSkills, {
+          activeProvider: effectiveProvider,
+        }),
         activeQuery,
+        effectiveProvider,
       ),
-    [activeQuery, disabledUserSkills, skills],
+    [activeQuery, disabledUserSkills, effectiveProvider, skills],
   );
   rankedSkillsRef.current = rankedSkills;
 
@@ -148,30 +229,7 @@ export function SkillMentionPlugin({
       const skill = rankedSkills[index];
       const tokenSnapshot = popover.activeTokenRef.current;
       if (!skill || !tokenSnapshot) return;
-
-      editor.update(() => {
-        const current = readCollapsedTextSelection();
-        if (!current) return;
-        const range = getTokenReplacementRange(tokenSnapshot, current.snapshot);
-        if (!range) return;
-
-        const { textNode, snapshot: sel } = current;
-        const before = sel.text.slice(0, range.start);
-        const after = sel.text.slice(range.end);
-        const skillNode = $createSkillMentionNode({ name: skill.name });
-        const trailingText = after.startsWith(" ") ? after : ` ${after}`;
-        const trailingNode = $createTextNode(trailingText);
-
-        if (before.length > 0) {
-          textNode.setTextContent(before);
-          textNode.insertAfter(skillNode);
-        } else {
-          textNode.replace(skillNode);
-        }
-        skillNode.insertAfter(trailingNode);
-        trailingNode.select(1, 1);
-      });
-
+      commitSkillCandidateInEditor(editor, skill, tokenSnapshot);
       popover.clearActiveToken();
     },
     [editor, popover, rankedSkills],
@@ -179,20 +237,7 @@ export function SkillMentionPlugin({
   commitCandidateRef.current = commitCandidate;
 
   const popoverItems = useMemo<ComposerTokenPopoverItem[]>(
-    () =>
-      rankedSkills.map((skill) => {
-        const scopeLabel = t(`extensions.skillScopeInline.${skill.scope}`);
-        const detail = skill.description.trim();
-        return {
-          id: skill.id,
-          label: skill.name,
-          secondary: detail ? `${scopeLabel} · ${detail}` : scopeLabel,
-          kind: "command",
-          icon: (
-            <WandSparkles className="size-4 shrink-0 text-muted-foreground" />
-          ),
-        };
-      }),
+    () => buildSkillPopoverItems(rankedSkills, t),
     [rankedSkills, t],
   );
 

@@ -6,6 +6,7 @@
 import {
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
+  type SkillReference,
   type WorkspaceReference,
 } from "@pamu/contracts";
 import { upsertLruRecord, utf8ByteLength } from "@/lib/utils";
@@ -15,6 +16,7 @@ export { MAX_THREAD_DRAFT_BYTES, MAX_THREAD_DRAFTS, utf8ByteLength };
 export interface ComposerRichDraft {
   editorStateJson: string;
   references: WorkspaceReference[];
+  skills?: SkillReference[];
 }
 
 export type ComposerRichDraftPayload = ComposerRichDraft;
@@ -85,7 +87,8 @@ export function upsertBoundedDraft(
   richDraft?: ComposerRichDraft | null,
 ): BoundedDraftState {
   const hasReferences = Boolean(richDraft && richDraft.references.length > 0);
-  if (rawDraft.length === 0 && !hasReferences) {
+  const hasSkills = Boolean(richDraft?.skills && richDraft.skills.length > 0);
+  if (rawDraft.length === 0 && !hasReferences && !hasSkills) {
     return removeBoundedDraft(state, threadId);
   }
 
@@ -108,12 +111,17 @@ export function upsertBoundedDraft(
   if (
     !truncated &&
     richDraft &&
-    (richDraft.editorStateJson.length > 0 || richDraft.references.length > 0) &&
+    (richDraft.editorStateJson.length > 0 ||
+      richDraft.references.length > 0 ||
+      (richDraft.skills?.length ?? 0) > 0) &&
     utf8ByteLength(richDraft.editorStateJson) <= maxBytes
   ) {
     nextRichDrafts[threadId] = {
       editorStateJson: richDraft.editorStateJson,
       references: richDraft.references.map((ref) => ({ ...ref })),
+      ...(richDraft.skills && richDraft.skills.length > 0
+        ? { skills: richDraft.skills.map((skill) => ({ ...skill })) }
+        : {}),
     };
   } else {
     delete nextRichDrafts[threadId];

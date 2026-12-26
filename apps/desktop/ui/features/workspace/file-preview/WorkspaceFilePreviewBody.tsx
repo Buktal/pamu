@@ -32,7 +32,7 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { SelectionActionFloatingBar } from "@/components/selection-bar";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import { getParentRelativeDir } from "@/lib/executionRoot";
-import { HOME_COMPOSER_SCOPE, useNavigationStore } from "@/state";
+import { homeQuoteScope, useNavigationStore } from "@/state";
 import {
   type ClassifiedFilePreview,
   formatFileByteSize,
@@ -199,6 +199,9 @@ export function WorkspaceFilePreviewBody({
 }: WorkspaceFilePreviewBodyProps) {
   const { t } = useTranslation();
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+  const activeWorkspaceId = useNavigationStore(
+    (state) => state.activeWorkspaceId,
+  );
   const [codeViewerHandle, setCodeViewerHandle] = useState<CodeViewHandle<
     CodeViewReviewAnnotation | undefined,
     undefined
@@ -316,7 +319,7 @@ export function WorkspaceFilePreviewBody({
         fileName={fileName}
         relativePath={classified.relativePath}
         dataBase64={classified.dataBase64}
-        targetScopeId={activeThreadId ?? HOME_COMPOSER_SCOPE}
+        targetScopeId={activeThreadId ?? homeQuoteScope(activeWorkspaceId)}
         onOpenExternal={onOpenExternal}
       />
     );

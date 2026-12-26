@@ -20,10 +20,11 @@ import {
 import {
   appToast,
   createSelectionQuoteId,
-  HOME_COMPOSER_SCOPE,
+  homeQuoteScope,
   selectIsNativeWebviewOccluded,
   useDialogStore,
   useLayoutStore,
+  useNavigationStore,
   useSelectionQuoteStore,
 } from "@/state";
 
@@ -73,10 +74,14 @@ function handleBrowserHostEvent(
   }
   if (event.type !== "element_picked") return;
   const quote = buildWebElementSelectionQuote(event.element);
-  const scope = activeThreadId ?? HOME_COMPOSER_SCOPE;
-  const result = useSelectionQuoteStore
-    .getState()
-    .appendQuote(scope, { ...quote, id: createSelectionQuoteId() });
+  const quoteStore = useSelectionQuoteStore.getState();
+  const scope = activeThreadId
+    ? quoteStore.resolveTargetQuoteScope(activeThreadId)
+    : homeQuoteScope(useNavigationStore.getState().activeWorkspaceId);
+  const result = quoteStore.appendQuote(scope, {
+    ...quote,
+    id: createSelectionQuoteId(),
+  });
   if (result.ok) {
     appToast.success(t("browserPreview.elementAddedToComposer"));
     return;

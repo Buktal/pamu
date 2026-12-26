@@ -116,6 +116,7 @@ function makeSnapshot(
         completedAt: status === "completed" ? 1_700_000_005_000 : null,
         failure: null,
         checkpoint: null,
+        skills: [],
       },
     ],
     requests: [],

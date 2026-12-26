@@ -4,11 +4,19 @@
  * (save queued follow-up edit, queue follow-up + stop, or send).
  */
 
-import { ArrowUp, Check, ListPlus, Square, X } from "lucide-react";
+import {
+  ArrowUp,
+  ArrowUpFromLine,
+  Check,
+  ListPlus,
+  Square,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
   AppTooltipContent,
+  ShortcutTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
@@ -19,7 +27,7 @@ import {
   type ThreadFollowupQueueControls,
 } from "@/features/threads/submission/followupQueueStore";
 import type { ThreadActivityState } from "@/features/threads/submission/threadActivityModel";
-import type { ThreadDraftError } from "@/state";
+import { type ThreadDraftError, useSettingsStore } from "@/state";
 
 // Renders draft truncation and storage-error status alerts mounted inside the top of `ComposerTray`.
 export function ComposerDraftNotices({
@@ -109,6 +117,9 @@ export function ComposerSubmitControls({
   onSend: () => void;
 }) {
   const { t } = useTranslation();
+  const isMac = useSettingsStore(
+    (state) => state.hostInfo.platform === "macos",
+  );
   const stopActionLabel = activity.isStopping
     ? t("thread.stoppingLabel")
     : t("thread.stopLabel");
@@ -175,33 +186,64 @@ export function ComposerSubmitControls({
   if (activity.activeTurnRunning) {
     return (
       <div className="flex items-center gap-1.5">
-        {followupQueue &&
-          hasQueueableContent &&
-          queuedCount < MAX_QUEUED_FOLLOWUPS && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    data-testid="queue-followup-button"
-                    aria-label={t("thread.queueFollowupLabel")}
-                    disabled={exitSettling}
-                    onClick={followupQueue.onEnqueue}
-                    className="size-7 shrink-0 rounded-full"
+        {followupQueue && hasQueueableContent && (
+          <>
+            {queuedCount < MAX_QUEUED_FOLLOWUPS && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      data-testid="queue-followup-button"
+                      aria-label={t("thread.queueFollowupLabel")}
+                      disabled={exitSettling}
+                      onClick={followupQueue.onEnqueue}
+                      className="size-7 shrink-0 rounded-full"
+                    />
+                  }
+                >
+                  <ListPlus className="size-3.5" />
+                </TooltipTrigger>
+                <AppTooltipContent side="top">
+                  <ShortcutTooltipContent
+                    label={t("thread.queueFollowupLabel")}
+                    shortcut="Enter"
+                    isMac={isMac}
                   />
-                }
-              >
-                <ListPlus className="size-3.5" />
-              </TooltipTrigger>
-              <AppTooltipContent side="top">
-                <span className="text-sm">
-                  {t("thread.queueFollowupLabel")}
-                </span>
-              </AppTooltipContent>
-            </Tooltip>
-          )}
+                </AppTooltipContent>
+              </Tooltip>
+            )}
+            {followupQueue.onSendNowFromComposer && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      data-testid="send-now-followup-button"
+                      aria-label={t("thread.sendNowFollowupAria")}
+                      disabled={exitSettling || !activity.canInterrupt}
+                      onClick={followupQueue.onSendNowFromComposer}
+                      className="size-7 shrink-0 rounded-full"
+                    />
+                  }
+                >
+                  <ArrowUpFromLine className="size-3.5" />
+                </TooltipTrigger>
+                <AppTooltipContent side="top">
+                  <ShortcutTooltipContent
+                    label={t("thread.sendNowFollowupAria")}
+                    shortcut={isMac ? "⌘↵" : "Ctrl+Enter"}
+                    isMac={isMac}
+                  />
+                </AppTooltipContent>
+              </Tooltip>
+            )}
+          </>
+        )}
         {stopButton(true)}
       </div>
     );

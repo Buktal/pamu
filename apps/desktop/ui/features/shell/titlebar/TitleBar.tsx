@@ -271,26 +271,33 @@ export function TitleBar({
               threadMenu={threadChrome.threadMenu}
             />
             {threadChrome.onStageModeChange && (
-              <SegmentedControl<ThreadStageMode>
-                value={threadChrome.stageMode ?? "chat"}
-                onValueChange={threadChrome.onStageModeChange}
-                ariaLabel={t("trace.modeSwitchAria")}
-                size="xs"
-                testId="titlebar-thread-mode-switch"
-                className="shrink-0"
-                options={[
-                  {
-                    value: "chat",
-                    label: t("trace.modeChat"),
-                    testId: "titlebar-mode-chat",
-                  },
-                  {
-                    value: "trace",
-                    label: t("trace.modeTrace"),
-                    testId: "titlebar-mode-trace",
-                  },
-                ]}
-              />
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-1 h-3.5 w-px shrink-0 bg-border/70"
+                />
+                <SegmentedControl<ThreadStageMode>
+                  value={threadChrome.stageMode ?? "chat"}
+                  onValueChange={threadChrome.onStageModeChange}
+                  ariaLabel={t("trace.modeSwitchAria")}
+                  size="xs"
+                  variant="recessed"
+                  testId="titlebar-thread-mode-switch"
+                  className="shrink-0"
+                  options={[
+                    {
+                      value: "chat",
+                      label: t("trace.modeChat"),
+                      testId: "titlebar-mode-chat",
+                    },
+                    {
+                      value: "trace",
+                      label: t("trace.modeTrace"),
+                      testId: "titlebar-mode-trace",
+                    },
+                  ]}
+                />
+              </>
             )}
           </>
         )}

@@ -32,10 +32,12 @@ import {
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import {
   insertMentionTriggerInEditor,
-  insertSkillMentionInEditor,
   insertSlashTriggerInEditor,
 } from "@/features/threads/composer-editor/ComposerEditor";
-import { SkillMentionNode } from "@/features/threads/composer-editor/SkillMentionNode";
+import {
+  insertSkillMentionInEditor,
+  SkillMentionNode,
+} from "@/features/threads/composer-editor/SkillMentionNode";
 import { SlashCommandNode } from "@/features/threads/composer-editor/SlashCommandNode";
 import { createPromptStartSlashSnapshot } from "@/features/threads/composer-editor/slashCommandHelpers";
 import { extractActiveMentionTrigger } from "@/features/threads/composer-editor/tokenTriggers";
@@ -122,6 +124,8 @@ describe("+ quick action menu and unified ComposerToolbar", () => {
             descriptionTruncated: false,
             scope: "workspace",
             recognizedBy: ["claude"],
+            userInvocable: true,
+            userInvocationOnly: false,
             sourceLabel: ".agents/skills/review/SKILL.md",
             displayPath: ".agents/skills/review/SKILL.md",
             relativePath: ".agents/skills/review/SKILL.md",
@@ -366,7 +370,11 @@ describe("Imperative @ and / trigger insertion from + action menu", () => {
     const editor = createTestEditor();
 
     // 1. Empty editor -> "$review "
-    insertSkillMentionInEditor(editor, "review");
+    insertSkillMentionInEditor(editor, {
+      name: "review",
+      path: null,
+      userInvocationOnly: false,
+    });
     expect(readFirstBlockTextAndCaret(editor).fullText).toBe("$review ");
 
     // 2. After CJK character -> "$review " directly without redundant leading space.
@@ -382,7 +390,11 @@ describe("Imperative @ and / trigger insertion from + action menu", () => {
       },
       { discrete: true },
     );
-    insertSkillMentionInEditor(editor, "review");
+    insertSkillMentionInEditor(editor, {
+      name: "review",
+      path: null,
+      userInvocationOnly: false,
+    });
     expect(readFirstBlockTextAndCaret(editor).fullText).toBe("请帮我$review ");
 
     // 3. After ASCII word -> inserts leading space before "$review ".
@@ -398,7 +410,11 @@ describe("Imperative @ and / trigger insertion from + action menu", () => {
       },
       { discrete: true },
     );
-    insertSkillMentionInEditor(editor, "review");
+    insertSkillMentionInEditor(editor, {
+      name: "review",
+      path: null,
+      userInvocationOnly: false,
+    });
     expect(readFirstBlockTextAndCaret(editor).fullText).toBe("check $review ");
   });
 });

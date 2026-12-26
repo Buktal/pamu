@@ -29,7 +29,7 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
   return (
     <div
       data-testid="thread-trace-view"
-      className="flex min-h-0 flex-1 flex-col bg-background text-foreground"
+      className="@container/trace flex min-h-0 flex-1 flex-col bg-background text-foreground"
     >
       <TraceOverviewHeader
         metrics={state.model.metrics}
@@ -100,7 +100,7 @@ export function ThreadTraceView({ thread }: ThreadTraceViewProps) {
           />
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border md:grid-cols-[minmax(17.5rem,2fr)_minmax(0,3fr)] md:divide-x md:divide-y-0">
+        <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-border @[720px]/trace:grid-cols-[minmax(16.5rem,2fr)_minmax(0,3fr)] @[720px]/trace:divide-x @[720px]/trace:divide-y-0">
           <TraceStepTree
             groups={state.filtered.groups}
             selectedStepId={state.selectedStepId}

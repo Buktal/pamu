@@ -694,6 +694,7 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
         checkpoint: null,
         startedAt: 1,
         completedAt: 2,
+        skills: [],
       },
     ]);
     const matches = findTimelineMatches(rows, "main.rs");

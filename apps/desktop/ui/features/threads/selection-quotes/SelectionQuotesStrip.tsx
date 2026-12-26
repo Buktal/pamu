@@ -1,6 +1,6 @@
 /**
- * Removable excerpt pills rendered above the composer when quoted text, PPTX, or web elements
- * are queued for the next turn in either a primary thread or a right-pane Side Chat tab.
+ * Removable excerpt pills rendered inside the top of `ComposerTray` when quoted text, PPTX,
+ * or picked web elements are queued for the next turn in a primary thread or Side Chat tab.
  */
 import type { TFunction } from "i18next";
 import { MousePointerClick, Presentation, Quote, X } from "lucide-react";
@@ -15,6 +15,7 @@ import { extractPathBasename } from "@/lib/executionRoot";
 import type {
   PptxElementQuoteMeta,
   SelectionQuoteItem,
+  SelectionQuotePayload,
   SelectionQuoteSourceKind,
   WebElementQuoteMeta,
 } from "@/lib/selection-quotes";
@@ -31,6 +32,56 @@ function formatWebHost(url: string): string {
   } catch {
     return url;
   }
+}
+
+// Formats a concise, readable label for a picked DOM element without verbose `:nth-of-type(...)` chains.
+function formatWebElementChipLabel(
+  text: string,
+  webElement: WebElementQuoteMeta,
+): string {
+  const tag = webElement.tagName.toLowerCase();
+  if (webElement.elementId?.trim()) {
+    return `${tag}#${webElement.elementId.trim()}`;
+  }
+  if (webElement.ariaLabel?.trim()) {
+    return `<${tag}> ${webElement.ariaLabel.trim()}`;
+  }
+  const selectorPrefix = `${webElement.selector}: `;
+  if (text.startsWith(selectorPrefix)) {
+    const visible = text
+      .slice(selectorPrefix.length)
+      .replace(/\s+/g, " ")
+      .trim();
+    if (visible.length > 0) {
+      return `<${tag}> ${visible}`;
+    }
+  }
+  const firstClass = webElement.classes.find((cls) => cls.trim().length > 0);
+  if (firstClass) {
+    return `${tag}.${firstClass.trim()}`;
+  }
+  const idMatches = webElement.selector.match(/#[A-Za-z0-9_-]+/g);
+  const nearestId = idMatches?.[idMatches.length - 1];
+  if (nearestId) {
+    return `<${tag}> ${nearestId}`;
+  }
+  return `<${tag}>`;
+}
+
+// Resolves a compact chip preview label for text, PPTX, and picked web-element quotes.
+export function formatSelectionQuoteChipPreview(
+  quote: Pick<
+    SelectionQuotePayload,
+    "sourceKind" | "text" | "pptxElement" | "webElement"
+  >,
+): string {
+  if (quote.sourceKind === "web" && quote.webElement) {
+    return formatWebElementChipLabel(quote.text, quote.webElement);
+  }
+  if (quote.sourceKind === "pptx" && quote.pptxElement?.comment) {
+    return quote.pptxElement.comment.replace(/\s+/g, " ").trim();
+  }
+  return quote.text.replace(/\s+/g, " ").trim();
 }
 
 // Formats a concise human-readable origin label for one quoted text, PPTX, or web excerpt.
@@ -96,7 +147,7 @@ export function QuoteKindIcon({
   return <Quote className={className} />;
 }
 
-// Renders compact computed-style metadata for a picked DOM element inside HoverCard popovers.
+// Renders selector, box size, style tokens, and snippet metadata for a picked DOM element HoverCard.
 export function WebElementQuoteMetaBlock({
   webElement,
 }: {
@@ -106,7 +157,12 @@ export function WebElementQuoteMetaBlock({
   const style = webElement.computedStyle;
   return (
     <div className="mt-2 space-y-1 border-t border-border-subtle pt-2 font-mono text-xs text-muted-foreground">
-      <div className="truncate text-foreground">{webElement.selector}</div>
+      {webElement.pageTitle ? (
+        <div className="truncate font-sans text-xs text-subtle-foreground">
+          {webElement.pageTitle}
+        </div>
+      ) : null}
+      <div className="break-all text-foreground">{webElement.selector}</div>
       <div>
         {Math.round(width)}×{Math.round(height)} · {style.fontSize} ·{" "}
         {style.color}
@@ -114,11 +170,58 @@ export function WebElementQuoteMetaBlock({
       {style.backgroundColor ? (
         <div className="truncate">bg: {style.backgroundColor}</div>
       ) : null}
+      {webElement.outerHtmlPreview ? (
+        <pre className="m-0 mt-1 max-h-24 overflow-auto rounded-md bg-surface p-1.5 font-mono text-xs whitespace-pre-wrap break-all text-muted-foreground">
+          {webElement.outerHtmlPreview}
+        </pre>
+      ) : null}
     </div>
   );
 }
 
-// Renders compact removable quote chips above the composer editor with hover excerpt previews.
+// Renders the shared HoverCard body for pending and sent selection quote chips.
+export function SelectionQuoteHoverCardBody({
+  quote,
+  originLabel,
+}: {
+  quote: SelectionQuotePayload;
+  originLabel: string;
+}) {
+  const { t } = useTranslation();
+  const showText = !(
+    quote.sourceKind === "web" &&
+    quote.webElement &&
+    quote.text === quote.webElement.selector
+  );
+
+  return (
+    <>
+      <div className="mb-1 font-medium text-muted-foreground">
+        {originLabel}
+      </div>
+      {showText ? (
+        <p className="line-clamp-8 whitespace-pre-wrap break-words text-foreground">
+          {quote.text}
+        </p>
+      ) : null}
+      {quote.webElement ? (
+        <WebElementQuoteMetaBlock webElement={quote.webElement} />
+      ) : null}
+      {quote.pptxElement?.comment ? (
+        <div className="mt-2 border-t border-border-subtle pt-2">
+          <div className="mb-0.5 font-medium text-muted-foreground">
+            {t("selectionBar.pptxNoteLabel")}
+          </div>
+          <p className="whitespace-pre-wrap break-words text-foreground">
+            {quote.pptxElement.comment}
+          </p>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+// Renders borderless removable context pills flush with the composer's top inner rail.
 export function SelectionQuotesStrip({
   quotes,
   onRemove,
@@ -129,7 +232,7 @@ export function SelectionQuotesStrip({
   return (
     <div
       data-testid="selection-quotes-strip"
-      className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 py-2"
+      className="flex flex-wrap items-center gap-1.5"
     >
       {quotes.map((quote) => {
         const originLabel = formatQuoteOriginLabel(
@@ -139,17 +242,12 @@ export function SelectionQuotesStrip({
           quote.pptxElement,
           quote.webElement,
         );
-        const preview =
-          quote.sourceKind === "web" && quote.webElement
-            ? `<${quote.webElement.tagName}> ${quote.webElement.selector}`
-            : quote.sourceKind === "pptx" && quote.pptxElement?.comment
-              ? quote.pptxElement.comment.replace(/\s+/g, " ").trim()
-              : quote.text.replace(/\s+/g, " ").trim();
+        const preview = formatSelectionQuoteChipPreview(quote);
         return (
           <HoverCard key={quote.id}>
             <div
               data-testid="selection-quote-chip"
-              className="inline-flex max-w-64 items-center gap-1 rounded-lg border border-border bg-surface pl-2 pr-1 py-0.5 text-xs text-foreground"
+              className="group/quote-chip inline-flex h-7 max-w-64 items-center gap-1 rounded-full bg-surface pr-1.5 pl-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
             >
               <HoverCardTrigger
                 delay={0}
@@ -159,7 +257,7 @@ export function SelectionQuotesStrip({
               >
                 <QuoteKindIcon
                   sourceKind={quote.sourceKind}
-                  className="size-3 shrink-0 text-muted-foreground"
+                  className="size-3.5 shrink-0 text-muted-foreground"
                 />
                 <span className="min-w-0 truncate">{preview}</span>
               </HoverCardTrigger>
@@ -167,7 +265,7 @@ export function SelectionQuotesStrip({
                 type="button"
                 aria-label={t("selectionBar.removeQuoteAria")}
                 onClick={() => onRemove(quote.id)}
-                className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-65 transition-[opacity,color,background-color] group-focus-within/quote-chip:opacity-100 group-hover/quote-chip:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3" />
               </Pressable>
@@ -177,25 +275,10 @@ export function SelectionQuotesStrip({
               align="start"
               className="w-80 rounded-xl border border-border bg-popover p-3 text-xs shadow-md"
             >
-              <div className="mb-1 font-medium text-muted-foreground">
-                {originLabel}
-              </div>
-              <p className="line-clamp-8 whitespace-pre-wrap break-words text-foreground">
-                {quote.text}
-              </p>
-              {quote.webElement ? (
-                <WebElementQuoteMetaBlock webElement={quote.webElement} />
-              ) : null}
-              {quote.pptxElement?.comment ? (
-                <div className="mt-2 border-t border-border-subtle pt-2">
-                  <div className="mb-0.5 font-medium text-muted-foreground">
-                    {t("selectionBar.pptxNoteLabel")}
-                  </div>
-                  <p className="whitespace-pre-wrap break-words text-foreground">
-                    {quote.pptxElement.comment}
-                  </p>
-                </div>
-              ) : null}
+              <SelectionQuoteHoverCardBody
+                quote={quote}
+                originLabel={originLabel}
+              />
             </AppHoverCardContent>
           </HoverCard>
         );

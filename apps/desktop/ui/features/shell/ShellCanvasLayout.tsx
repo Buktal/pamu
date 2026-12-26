@@ -20,6 +20,7 @@ import {
 } from "@/components/markdown";
 import { useAnimatedResizablePanel } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
+import { notifySelectionQuoteLimit } from "@/components/selection-bar";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -539,24 +540,44 @@ export function ShellHorizontalCanvas({
     activeThreadId: activeThread?.id ?? null,
   });
 
-  // Consumes pending "Ask in side chat" handoffs from timelines and Markdown previews.
+  // Consumes pending "Ask in side chat" handoffs, reusing any open empty draft tab for the parent thread.
   useEffect(() => {
     if (!pendingSideChatRequest) return;
     useSelectionQuoteStore
       .getState()
       .consumePendingSideChatRequest(pendingSideChatRequest.seq);
+    const defaultTitle = t("sideChat.defaultTabTitle");
     const tabTitle = formatSideChatTabTitle(
       pendingSideChatRequest.quote.text,
-      t("sideChat.defaultTabTitle"),
+      defaultTitle,
     );
-    const tabId = useLayoutStore.getState().openSideChatTab({
-      parentThreadId: pendingSideChatRequest.parentThreadId,
-      childThreadId: null,
-      title: tabTitle,
-    });
-    useSelectionQuoteStore
+    const layoutState = useLayoutStore.getState();
+    const existingDraft = layoutState.sideChatTabs.find(
+      (tab) =>
+        tab.parentThreadId === pendingSideChatRequest.parentThreadId &&
+        tab.childThreadId === null,
+    );
+    let targetTabId: string;
+    if (existingDraft) {
+      targetTabId = existingDraft.tabId;
+      layoutState.setSidePaneOpen(true);
+      layoutState.setActiveSidePaneTabId(existingDraft.tabId);
+      if (existingDraft.title === defaultTitle) {
+        layoutState.updateSideChatTabTitle(existingDraft.tabId, tabTitle);
+      }
+    } else {
+      targetTabId = layoutState.openSideChatTab({
+        parentThreadId: pendingSideChatRequest.parentThreadId,
+        childThreadId: null,
+        title: tabTitle,
+      });
+    }
+    const quoteResult = useSelectionQuoteStore
       .getState()
-      .appendQuote(tabId, pendingSideChatRequest.quote);
+      .appendQuote(targetTabId, pendingSideChatRequest.quote);
+    if (!quoteResult.ok) {
+      notifySelectionQuoteLimit(quoteResult.reason, t);
+    }
   }, [pendingSideChatRequest, t]);
 
   useEffect(() => {

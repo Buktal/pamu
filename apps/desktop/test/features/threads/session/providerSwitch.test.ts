@@ -243,6 +243,80 @@ describe("provider switch & transparent handoff UI", () => {
     expect(html).toContain("claude-a → codex-a");
     expect(html).toContain('data-testid="handoff-verbatim-panel"');
     expect(html).toContain("Build session ops");
+
+    // Verify delta_resume renders Layer B copy in both SwitchStrip and HandoffDividerBody.
+    const deltaDraft: PendingProviderSwitchDraft = {
+      targetInstanceId: "claude-a",
+      targetProvider: "claude",
+      targetProviderKind: "claude",
+      targetDisplayName: "Claude Work",
+      targetAccentColor: null,
+      targetModelId: null,
+      targetReasoningEffort: null,
+      carryContext: true,
+      isRepairMode: false,
+      preview: {
+        threadId: "t-1",
+        fromInstanceId: "codex-a",
+        fromProviderId: "codex",
+        toInstanceId: "claude-a",
+        toProviderId: "claude",
+        strategy: "delta_resume",
+        estimatedCarriedTurns: 2,
+        estimatedOmittedTurns: 0,
+        sameContinuationIdentity: false,
+      },
+      loadingPreview: false,
+      previewError: null,
+      committing: false,
+      commitError: null,
+    };
+    const deltaStripHtml = renderWithI18n(
+      createElement(SwitchStrip, {
+        sourceLabel: "Codex Local",
+        draft: deltaDraft,
+        onToggleCarryContext: () => {},
+        onUndo: () => {},
+      }),
+    );
+    const deltaStripText = deltaStripHtml.replace(/<[^>]+>/g, " ");
+    expect(deltaStripText).toContain(
+      "下一条消息生效 · 恢复原对话并同步 2 次新回复",
+    );
+    expect(deltaStripText).not.toMatch(/\b(turn|cursor)\b/i);
+
+    const deltaDividerHtml = renderWithI18n(
+      createElement(HandoffDividerBody, {
+        item: {
+          kind: "handoff",
+          id: "handoff-h-delta",
+          handoffId: "h-delta",
+          fromInstanceId: "codex-a",
+          fromProviderId: "codex",
+          toInstanceId: "claude-a",
+          toProviderId: "claude",
+          strategy: "delta_resume",
+          carriedTurnCount: 2,
+          omittedTurnCount: 0,
+          createdAt: 200,
+        },
+        expanded: false,
+        loading: false,
+        error: null,
+        record: null,
+        onToggleExpand: () => {},
+      }),
+    );
+    expect(deltaDividerHtml).toContain("codex-a → claude-a");
+    expect(deltaDividerHtml).toContain("恢复并同步");
+    expect(
+      i18n.getFixedT("en-US")("providerSwitch.stripDeltaResumeHint", {
+        count: 2,
+      }),
+    ).toContain("resumes earlier chat and syncs 2 new reply(s)");
+    expect(
+      i18n.getFixedT("en-US")("providerSwitch.dividerStrategyDeltaResume"),
+    ).toBe("Resumed & synced");
   });
 
   test("useProviderSwitchStore previews, toggles carryContext, overrides model, cancels, and commits atomically", async () => {
@@ -377,6 +451,7 @@ describe("provider switch & transparent handoff UI", () => {
       permissionMode: "ask",
       attachments: [],
       references: [],
+      skills: [],
       queue: null,
       error: null,
       failure: null,

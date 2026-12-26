@@ -56,6 +56,7 @@ function makeTurn(
     checkpoint: null,
     startedAt: 1000,
     completedAt: status === "completed" ? 1100 : null,
+    skills: [],
   };
 }
 

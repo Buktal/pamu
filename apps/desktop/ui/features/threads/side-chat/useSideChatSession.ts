@@ -3,7 +3,11 @@
  * Fetches persisted side chats for the parent thread, lazily creates a read-only child thread on
  * first submission, binds it to the active tab, sends turns with serialized quotes, and handles stop.
  */
-import type { Thread } from "@pamu/contracts";
+import type {
+  SkillReference,
+  Thread,
+  WorkspaceReference,
+} from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -28,6 +32,7 @@ import {
   type SelectionQuoteItem,
   serializePromptWithQuotes,
 } from "@/lib/selection-quotes";
+import { deduplicateSkillReferences } from "@/lib/skillUtils";
 import {
   appToast,
   type SideChatSidePaneTab,
@@ -69,6 +74,8 @@ async function dispatchSideChatTurn(params: {
   tab: SideChatSidePaneTab;
   parentThread: Thread;
   rawPrompt: string;
+  references: readonly WorkspaceReference[];
+  skills: readonly SkillReference[];
   quotes: readonly SelectionQuoteItem[];
   quoteScopeId: string;
   modelId: string | null;
@@ -97,7 +104,10 @@ async function dispatchSideChatTurn(params: {
       .getState()
       .moveQuotes(params.quoteScopeId, created.id);
     const nextTitle = formatSideChatTabTitle(
-      params.rawPrompt.trim() || params.quotes[0]?.text || "",
+      params.rawPrompt.trim() ||
+        params.quotes[0]?.text ||
+        params.skills.map((skill) => `$${skill.name}`).join(" ") ||
+        "",
       params.defaultTabTitle,
     );
     useLayoutStore
@@ -112,7 +122,8 @@ async function dispatchSideChatTurn(params: {
     input: {
       prompt: serialized,
       attachments: [],
-      references: [],
+      references: [...params.references],
+      skills: deduplicateSkillReferences(params.skills),
       permissionMode: "read_only",
       modelId: params.modelId,
       reasoningEffort: params.reasoningEffort,
@@ -120,6 +131,26 @@ async function dispatchSideChatTurn(params: {
   });
   useSelectionQuoteStore.getState().clearQuotes(targetThreadId);
   return createdNew;
+}
+
+// Reads a consistent side-chat submission payload from the live Lexical handle and quote store.
+function readSideChatDraftPayload(
+  editor: ComposerEditorHandle | null,
+  fallbackDraft: string,
+  quoteScopeId: string,
+) {
+  const snapshot = editor?.getSnapshot() ?? null;
+  const rawPrompt = snapshot?.text ?? fallbackDraft;
+  const references = snapshot?.references ?? [];
+  const skills = deduplicateSkillReferences(snapshot?.skills ?? []);
+  const quotes =
+    useSelectionQuoteStore.getState().quotesByScope[quoteScopeId] ?? [];
+  const isEmpty =
+    rawPrompt.trim().length === 0 &&
+    references.length === 0 &&
+    skills.length === 0 &&
+    quotes.length === 0;
+  return { rawPrompt, references, skills, quotes, isEmpty };
 }
 
 // Manages draft text, lazy thread creation, and turn submission for one side-chat tab.
@@ -159,23 +190,27 @@ function useSideChatActions(params: {
     [quoteScopeId],
   );
   const handleSend = useCallback(async () => {
-    if (submitting) return;
+    if (submitting || activeTurnId !== null) return;
     if (!parentThread) {
       setSendError(t("sideChat.parentUnavailable"));
       return;
     }
-    const rawPrompt = editorRef.current?.getSnapshot().text ?? draft;
-    const currentQuotes =
-      useSelectionQuoteStore.getState().quotesByScope[quoteScopeId] ?? [];
-    if (rawPrompt.trim().length === 0 && currentQuotes.length === 0) return;
+    const payload = readSideChatDraftPayload(
+      editorRef.current,
+      draft,
+      quoteScopeId,
+    );
+    if (payload.isEmpty) return;
     setSubmitting(true);
     setSendError(null);
     try {
       const createdNew = await dispatchSideChatTurn({
         tab,
         parentThread,
-        rawPrompt,
-        quotes: currentQuotes,
+        rawPrompt: payload.rawPrompt,
+        references: payload.references,
+        skills: payload.skills,
+        quotes: payload.quotes,
         quoteScopeId,
         modelId,
         reasoningEffort,
@@ -190,6 +225,7 @@ function useSideChatActions(params: {
       setSubmitting(false);
     }
   }, [
+    activeTurnId,
     draft,
     modelId,
     onCreatedThread,

@@ -285,20 +285,16 @@ export const shellLocale = defineLocaleBundle({
       dismiss: "关闭提示",
     },
     deleteThreadDialog: {
-      title: "永久删除对话？",
-      description: "确认后将永久删除该对话的本地记录，此操作不可撤销。",
-      loading: "正在检查删除影响…",
-      localTurnsCount: "将清除 {{count}} 条本地回复记录",
-      localTurnsZero: "该对话暂无本地回复记录",
-      activeTurnTitle: "存在进行中的任务",
+      title: "永久删除此对话？",
+      description:
+        "将从本机永久移除该对话的本地记录，关联智能体的外部对话历史不受影响。此操作不可撤销。",
+      loading: "正在核查关联资源…",
+      localTurnsCount: "包含 {{count}} 条本地回复记录",
+      localTurnsZero: "尚无本地回复记录",
       activeTurnDescription:
-        "删除前会先停止正在运行的任务，并清理相关后台进程。",
+        "当前存在运行中的任务，删除前将先终止该任务并回收后台进程。",
       pendingInteractionsDescription:
-        "同时关闭并失效 {{count}} 条待处理审批或问答请求。",
-      nativeBoundaryTitle: "仅删除 Pamu 本地记录",
-      nativePreservedDescription: "不会删除 {{provider}} 自身的外部对话历史。",
-      localOnlyDescription:
-        "此操作仅删除 Pamu 本地对话记录，不会影响智能体的外部对话历史。",
+        "同时关闭 {{count}} 项待处理的审批或问答请求。",
       cancel: "取消",
       confirm: "永久删除",
       deleting: "正在删除…",
@@ -325,10 +321,10 @@ export const shellLocale = defineLocaleBundle({
         "对话已删除，但未能移除关联工作副本（{{reason}}）；该目录仍保留在磁盘上，请在「管理工作副本」中重试。",
     },
     batchDeleteDialog: {
-      title: "批量永久删除已归档对话？",
+      title: "永久删除所选归档对话？",
       description:
-        "确认后将永久删除所选已归档对话的本地记录并回收空间，此操作不可撤销。",
-      summaryCounts: "共涉及 {{threads}} 个对话、{{turns}} 条本地回复记录。",
+        "将从本机永久移除所选归档对话的本地记录并回收存储空间，关联智能体的外部对话历史不受影响。此操作不可撤销。",
+      summaryCounts: "共 {{threads}} 个归档对话 · {{turns}} 条本地回复记录",
       confirm: "永久删除（{{count}}）",
     },
   },
@@ -620,22 +616,16 @@ export const shellLocale = defineLocaleBundle({
       dismiss: "Dismiss",
     },
     deleteThreadDialog: {
-      title: "Delete chat permanently?",
+      title: "Permanently delete this chat?",
       description:
-        "This permanently deletes Pamu's local chat records and cannot be undone.",
-      loading: "Checking deletion impact…",
-      localTurnsCount: "{{count}} local reply(s) will be removed",
-      localTurnsZero: "No local replies recorded in this chat",
-      activeTurnTitle: "Active task in progress",
+        "Permanently removes local records for this chat from this device without affecting external agent chat history. This action cannot be undone.",
+      loading: "Checking linked resources…",
+      localTurnsCount: "{{count}} local reply record(s)",
+      localTurnsZero: "No local reply records",
       activeTurnDescription:
-        "Deleting will first stop the running task and clean up background processes.",
+        "An active task is running and will be stopped before deletion.",
       pendingInteractionsDescription:
-        "{{count}} pending approval or question requests will also be closed.",
-      nativeBoundaryTitle: "Pamu local records only",
-      nativePreservedDescription:
-        "External chat history managed by {{provider}} will not be deleted.",
-      localOnlyDescription:
-        "Only Pamu local records are removed; external agent chat history is never touched.",
+        "{{count}} pending approval or question request(s) will also be closed.",
       cancel: "Cancel",
       confirm: "Delete permanently",
       deleting: "Deleting…",
@@ -664,11 +654,11 @@ export const shellLocale = defineLocaleBundle({
         "Chat deleted, but removing its worktree copy failed ({{reason}}). The directory remains on disk; retry in Manage worktrees.",
     },
     batchDeleteDialog: {
-      title: "Delete archived chats permanently?",
+      title: "Permanently delete archived chats?",
       description:
-        "This permanently deletes Pamu's local records for the selected archived chats and reclaims freed space. This cannot be undone.",
+        "Permanently removes local records for the selected archived chats and reclaims storage without affecting external agent chat history. This action cannot be undone.",
       summaryCounts:
-        "{{threads}} chat(s) and {{turns}} local reply(s) will be removed.",
+        "{{threads}} archived chat(s) · {{turns}} local reply record(s)",
       confirm: "Delete permanently ({{count}})",
     },
   },

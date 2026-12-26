@@ -115,6 +115,7 @@ function makeTurn(
           : null,
     startedAt: 1000,
     completedAt: 2000,
+    skills: [],
   };
 }
 

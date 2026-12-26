@@ -78,6 +78,7 @@ function makeSnapshot(
     response: "",
     attachments: [],
     references: [],
+    skills: [],
     queue: null,
     error: null,
     items: [],

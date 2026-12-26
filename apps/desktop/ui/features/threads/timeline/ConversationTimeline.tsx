@@ -150,6 +150,7 @@ function TimelineTurnRow({
           text={row.turn.prompt}
           attachments={row.turn.attachments ?? []}
           references={row.turn.references}
+          skills={row.turn.skills}
           searchQuery={searchQuery}
           matches={userMatches}
           activeMatchIndex={activeMatchIndex}

@@ -4,7 +4,11 @@
  * `Turn.attachments` cannot be auto-reattached.
  */
 
-import type { TurnAttachmentMeta, WorkspaceReference } from "@pamu/contracts";
+import type {
+  SkillReference,
+  TurnAttachmentMeta,
+  WorkspaceReference,
+} from "@pamu/contracts";
 import {
   type RefObject,
   useCallback,
@@ -15,7 +19,8 @@ import {
 import { validateWorkspaceReferences } from "@/agent/client";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
-import { appToast, useDraftStore } from "@/state";
+import type { SelectionQuotePayload } from "@/lib/selection-quotes";
+import { appToast, useDraftStore, useSelectionQuoteStore } from "@/state";
 import { finishQueuedFollowupEditInComposer } from "./followupQueueOperations";
 import { useFollowupQueueStore } from "./followupQueueStore";
 import { buildComposerRichDraftFallback } from "./submissionRecovery";
@@ -23,7 +28,9 @@ import { buildComposerRichDraftFallback } from "./submissionRecovery";
 export interface EditAndResendSource {
   prompt: string;
   references: readonly WorkspaceReference[];
+  skills?: readonly SkillReference[];
   attachments: readonly TurnAttachmentMeta[];
+  quotes?: readonly SelectionQuotePayload[];
 }
 
 export interface ApplyEditAndResendParams {
@@ -66,18 +73,28 @@ export function hasUnsentComposerDraft(
   const snapshot = editorHandle?.getSnapshot();
   if (
     snapshot &&
-    (snapshot.text.trim().length > 0 || snapshot.references.length > 0)
+    (snapshot.text.trim().length > 0 ||
+      snapshot.references.length > 0 ||
+      snapshot.skills.length > 0)
   ) {
     return true;
   }
   const drafts = useDraftStore.getState();
   const persistedText = drafts.threadDrafts[threadId] ?? "";
   const persistedRefs = drafts.threadRichDrafts[threadId]?.references ?? [];
-  if (persistedText.trim().length > 0 || persistedRefs.length > 0) {
+  const persistedSkills = drafts.threadRichDrafts[threadId]?.skills ?? [];
+  if (
+    persistedText.trim().length > 0 ||
+    persistedRefs.length > 0 ||
+    persistedSkills.length > 0
+  ) {
     return true;
   }
   const staged = useComposerAttachmentStore.getState().scopes[threadId] ?? [];
-  return staged.length > 0;
+  if (staged.length > 0) return true;
+  const quotes =
+    useSelectionQuoteStore.getState().quotesByScope[threadId] ?? [];
+  return quotes.length > 0;
 }
 
 // Loads a historical turn's prompt and references into the composer, re-validates references, and notifies about attachments.
@@ -114,11 +131,13 @@ export async function applyEditAndResendToComposer(
   }
 
   const references = [...source.references];
+  const skills = [...(source.skills ?? [])];
   const loaded =
     editorHandle?.loadDraft({
       text: source.prompt,
       richDraft: null,
       references,
+      skills,
     }) ?? null;
   const expectedText = loaded ? loaded.text : source.prompt;
 
@@ -126,6 +145,7 @@ export async function applyEditAndResendToComposer(
     useDraftStore.getState().setThreadDraft(threadId, loaded.text, {
       editorStateJson: loaded.editorStateJson,
       references: loaded.references,
+      ...(loaded.skills.length > 0 ? { skills: loaded.skills } : {}),
     });
   } else {
     useDraftStore
@@ -133,11 +153,14 @@ export async function applyEditAndResendToComposer(
       .setThreadDraft(
         threadId,
         source.prompt,
-        references.length > 0
-          ? buildComposerRichDraftFallback(null, references)
+        references.length > 0 || skills.length > 0
+          ? buildComposerRichDraftFallback(null, references, skills)
           : null,
       );
   }
+  useSelectionQuoteStore
+    .getState()
+    .replaceQuotes(threadId, source.quotes ?? []);
   useDraftStore.getState().setThreadSendError(threadId, null);
   editorHandle?.focus();
 

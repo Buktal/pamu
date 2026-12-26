@@ -130,6 +130,7 @@ function makeTurn(
       status === "completed" || status === "interrupted" || status === "failed"
         ? 1_100
         : null,
+    skills: [],
   };
 }
 

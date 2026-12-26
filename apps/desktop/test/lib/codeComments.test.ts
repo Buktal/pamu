@@ -11,7 +11,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { CodeView } from "@/components/code-view";
-import { extractAssistantTurnMarkdown } from "@/features/threads/submission/followupQueueStore";
+import { extractAssistantTurnMarkdown } from "@/features/threads/submission/turnHistory";
 import {
   buildTimelineRows,
   findTimelineMatches,
@@ -169,6 +169,7 @@ describe("inline code comment directive parser and path resolver", () => {
       checkpoint: null,
       attachments: [],
       references: [],
+      skills: [],
       startedAt: 1000,
       completedAt: 2000,
       error: null,

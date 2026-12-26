@@ -89,9 +89,9 @@ export function useScopedSelectionActions({
   const handleQuote = useCallback(
     (sel: InspectedTextSelection) => {
       if (!targetThreadId) return;
-      const result = useSelectionQuoteStore
-        .getState()
-        .appendQuote(targetThreadId, buildQuote(sel));
+      const quoteStore = useSelectionQuoteStore.getState();
+      const targetScope = quoteStore.resolveTargetQuoteScope(targetThreadId);
+      const result = quoteStore.appendQuote(targetScope, buildQuote(sel));
       if (!result.ok) {
         notifySelectionQuoteLimit(result.reason, t);
       }

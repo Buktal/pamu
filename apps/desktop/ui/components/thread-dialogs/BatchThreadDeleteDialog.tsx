@@ -4,13 +4,12 @@
  */
 
 import type { BatchThreadDeletePreview } from "@pamu/contracts";
-import { Info, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AppSpinner } from "@/components/Spinner";
-import { StatusAlert } from "@/components/StatusAlert";
 import { extractErrorMessage } from "@/i18n";
 import { appToast } from "@/state";
 
@@ -149,8 +148,8 @@ export function BatchThreadDeleteDialog({
     >
       {target && (
         <div className="flex flex-col gap-3 py-1">
-          <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2.5">
-            <span className="text-sm font-medium text-card-foreground">
+          <div className="flex flex-col gap-1 rounded-xl bg-surface px-3.5 py-3">
+            <span className="text-sm font-medium text-foreground">
               {target.title}
             </span>
 
@@ -164,24 +163,14 @@ export function BatchThreadDeleteDialog({
                 {previewError}
               </p>
             ) : preview ? (
-              <div className="flex flex-col gap-0.5 text-sm text-muted-foreground">
-                <span>
-                  {t("batchDeleteDialog.summaryCounts", {
-                    threads: sessionCount,
-                    turns: preview.totalLocalTurnCount,
-                  })}
-                </span>
-              </div>
+              <span className="text-sm text-muted-foreground">
+                {t("batchDeleteDialog.summaryCounts", {
+                  threads: sessionCount,
+                  turns: preview.totalLocalTurnCount,
+                })}
+              </span>
             ) : null}
           </div>
-
-          <StatusAlert
-            tone="neutral"
-            icon={<Info />}
-            title={t("deleteThreadDialog.nativeBoundaryTitle")}
-            description={t("deleteThreadDialog.localOnlyDescription")}
-            className="rounded-xl"
-          />
         </div>
       )}
     </ConfirmDialog>

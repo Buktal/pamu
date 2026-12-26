@@ -206,11 +206,12 @@ export function ThreadBottomDock({
         </div>
       )}
 
-      {hasQueuedFollowups && followupQueue && (
+      {showingInteraction && hasQueuedFollowups && followupQueue && (
         <div className="shrink-0 px-6">
           <QueuedFollowupsStrip
             controls={followupQueue}
-            disabled={exitSettling || showingInteraction}
+            disabled={exitSettling}
+            docked={false}
           />
         </div>
       )}
@@ -280,7 +281,7 @@ export function ThreadBottomDock({
               <ThreadComposerArea
                 {...composerProps}
                 dock={{
-                  showFollowupsInline: false,
+                  showFollowupsInline: true,
                   dismissedFailureTurnIds,
                   onDismissFailureTurnId: (turnId) =>
                     setDismissedFailureTurnIds((prev) =>

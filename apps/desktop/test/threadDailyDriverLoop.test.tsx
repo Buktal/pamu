@@ -13,11 +13,13 @@ import type {
 import { createEditor } from "lexical";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   type ComposerAttachmentItem,
   QueuedFollowupsStrip,
   useComposerAttachmentStore,
 } from "@/features/threads/composer";
+import { ComposerSubmitControls } from "@/features/threads/composer/ThreadComposerSlots";
 import {
   $collectWorkspaceReferenceNodes,
   loadComposerPayloadIntoEditor,
@@ -27,15 +29,14 @@ import {
 } from "@/features/threads/composer-editor";
 import {
   beginQueuedFollowupEdit,
-  buildThreadPromptHistory,
   type DirectPromptSendOutcome,
   dequeueFollowup,
   enqueueComposerFollowup,
   enqueueFollowup,
-  extractAssistantTurnMarkdown,
   finishQueuedFollowupEditInComposer,
   flushQueuedFollowupOnTransition,
   followupEditAttachmentScope,
+  followupEditQuoteScope,
   formatFailedSubmissionCopyText,
   MAX_QUEUED_FOLLOWUPS,
   MAX_QUEUED_THREADS,
@@ -45,10 +46,17 @@ import {
   removeQueuedFollowupFromComposer,
   reorderQueuedFollowup,
   reorderQueuedFollowupInComposer,
+  resumePausedFollowupQueue,
+  sendQueuedFollowupNow,
   setThreadFollowupQueue,
-  stepPromptHistory,
   useFollowupQueueStore,
 } from "@/features/threads/submission";
+import { sendComposerFollowupNow } from "@/features/threads/submission/followupQueueOperations";
+import {
+  buildThreadPromptHistory,
+  extractAssistantTurnMarkdown,
+  stepPromptHistory,
+} from "@/features/threads/submission/turnHistory";
 import {
   AssistantMessageRow,
   UserMessageRow,
@@ -62,6 +70,7 @@ import {
   TOAST_PERSISTENT_TIMEOUT_MS,
   unmountToastHost,
   useDraftStore,
+  useSelectionQuoteStore,
 } from "@/state";
 import { installFakeTauriBridge } from "./support/fakeTauriBridge";
 import { installTestTransports } from "./support/transportHarness";
@@ -85,6 +94,7 @@ function makeTurn(
     response: assistantTexts.join("\n\n"),
     attachments: [],
     references: [],
+    skills: [],
     queue: null,
     items: assistantTexts.map((text, idx) => ({
       id: `item-${id}-${idx}`,
@@ -226,7 +236,8 @@ describe("daily-driver conversation & composer loop", () => {
       const added = useFollowupQueueStore
         .getState()
         .enqueue("thread-a", "First follow-up");
-      expect(added).toEqual({ added: true, reason: undefined });
+      expect(added).toMatchObject({ added: true, reason: undefined });
+      expect(added.itemId).toBeTruthy();
       expect(
         useFollowupQueueStore.getState().queuesByThread["thread-a"]?.[0]?.text,
       ).toBe("First follow-up");
@@ -391,6 +402,7 @@ describe("daily-driver conversation & composer loop", () => {
             text,
             editorStateJson: "{}",
             references: refs,
+            skills: [],
             hasInvalidReferences: false,
           }),
         }) as const;
@@ -832,6 +844,8 @@ describe("daily-driver conversation & composer loop", () => {
                 null,
               hasUnsentDraft: true,
               onEnqueue: () => {},
+              onSendNow: () => {},
+              onResumeQueue: () => {},
               onEdit: () => {},
               onSaveEdit: () => {},
               onCancelEdit: () => {},
@@ -845,10 +859,16 @@ describe("daily-driver conversation & composer loop", () => {
         'data-testid="queued-followup-editing-banner"',
       );
       expect(stripHtml).toContain(
+        `data-testid="queued-followup-send-now-${firstId}"`,
+      );
+      expect(stripHtml).toContain(
         `data-testid="queued-followup-up-${firstId}"`,
       );
       expect(stripHtml).toContain(
-        `data-testid="queued-followup-down-${secondId}"`,
+        `data-testid="queued-followup-down-${firstId}"`,
+      );
+      expect(stripHtml).not.toContain(
+        `data-testid="queued-followup-edit-${secondId}"`,
       );
       expect(stripHtml).toContain(
         `data-testid="queued-followup-edit-${firstId}"`,
@@ -859,6 +879,7 @@ describe("daily-driver conversation & composer loop", () => {
       expect(stripHtml).toContain(
         `data-testid="queued-followup-attachments-${firstId}"`,
       );
+      expect(stripHtml).not.toContain("待发送队列（");
 
       // Attempting to save while an attachment is still staging blocks save cleanly without cancelling staging.
       useComposerAttachmentStore
@@ -1198,6 +1219,7 @@ describe("daily-driver conversation & composer loop", () => {
               text: p.text,
               editorStateJson: payload.richDraft.editorStateJson,
               references: [ref],
+              skills: [],
               hasInvalidReferences: false,
             };
           },
@@ -1212,6 +1234,7 @@ describe("daily-driver conversation & composer loop", () => {
             text: "",
             editorStateJson: "",
             references: [],
+            skills: [],
             hasInvalidReferences: false,
           }),
         }),
@@ -1305,6 +1328,388 @@ describe("daily-driver conversation & composer loop", () => {
       appToast.dismissAll();
       useDraftStore.getState().reset();
       useComposerAttachmentStore.getState().resetAll();
+      restore();
+      fakeBridge.restore();
+    }
+  });
+
+  test("supports Send now promotion across running/interrupted turns, pause/resume, and quote isolation", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    const restore = installTestTransports({
+      agent: {
+        upsertThreadDraft: async (input) => ({
+          threadId: input.threadId,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
+          updatedAt: 1_700_000_000_000,
+        }),
+        deleteThreadDraft: async () => true,
+      },
+    });
+    try {
+      useFollowupQueueStore.getState().reset();
+      useDraftStore.getState().reset();
+      useSelectionQuoteStore.getState().reset();
+      const threadId = "t-send-now";
+      const sent: Array<{ text: string; quotesCount: number }> = [];
+      let interrupted = 0;
+
+      // Enqueue a quote-only follow-up via composer and verify quotes move out of composer.
+      useSelectionQuoteStore.getState().appendQuote(threadId, {
+        id: "q-1",
+        text: "Quoted context",
+        sourceKind: "assistant",
+      });
+      const quoteItemId = enqueueComposerFollowup({
+        threadId,
+        editorHandle: null,
+        hasPendingProviderSwitch: false,
+        messages: {
+          providerSwitchBlocked: "switch",
+          attachmentsBlocked: "att",
+          queueFull: "full",
+        },
+      });
+      expect(quoteItemId).toBeTruthy();
+      expect(
+        useSelectionQuoteStore.getState().quotesByScope[threadId],
+      ).toBeUndefined();
+
+      // Isolate quotes during edit without disturbing parked composer quotes.
+      useSelectionQuoteStore.getState().appendQuote(threadId, {
+        id: "q-draft",
+        text: "Draft quote",
+        sourceKind: "user",
+      });
+      if (quoteItemId) {
+        beginQueuedFollowupEdit({ threadId, itemId: quoteItemId });
+        expect(
+          useSelectionQuoteStore.getState().quotesByScope[
+            followupEditQuoteScope(threadId)
+          ]?.[0]?.id,
+        ).toBe("q-1");
+        finishQueuedFollowupEditInComposer({ threadId, mode: "cancel" });
+        expect(
+          useSelectionQuoteStore.getState().quotesByScope[
+            followupEditQuoteScope(threadId)
+          ],
+        ).toBeUndefined();
+      }
+
+      // Enqueue second item and promote it immediately while turn is running.
+      const secondId =
+        useFollowupQueueStore.getState().enqueue(threadId, "Urgent msg")
+          .itemId ?? "";
+      useFollowupQueueStore.getState().setThreadBusy(threadId, true);
+      sendQueuedFollowupNow({
+        threadId,
+        itemId: secondId,
+        activeTurnRunning: true,
+        canInterrupt: true,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        onInterrupt: () => {
+          interrupted += 1;
+        },
+        onSendDirectPrompt: async (text, _refs, extras) => {
+          sent.push({ text, quotesCount: extras?.quotes?.length ?? 0 });
+          return { status: "sent" };
+        },
+      });
+      expect(interrupted).toBe(1);
+      expect(
+        useFollowupQueueStore.getState().pendingImmediateItemIdByThread[
+          threadId
+        ],
+      ).toBe(secondId);
+
+      // Flush runs the promoted item even when the interrupted turn ended as "interrupted".
+      flushQueuedFollowupOnTransition({
+        threadId,
+        turns: [{ ...makeTurn("1", "Prev", []), status: "interrupted" }],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount:
+          useFollowupQueueStore.getState().queuesByThread[threadId]?.length ??
+          0,
+        onSendDirectPrompt: async (text, _refs, extras) => {
+          sent.push({ text, quotesCount: extras?.quotes?.length ?? 0 });
+          return { status: "sent" };
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sent).toEqual([{ text: "Urgent msg", quotesCount: 0 }]);
+
+      // Non-completed turn without pending immediate item pauses queue cleanly and exposes Resume.
+      useFollowupQueueStore.getState().setThreadBusy(threadId, true);
+      flushQueuedFollowupOnTransition({
+        threadId,
+        turns: [{ ...makeTurn("2", "Prev", []), status: "failed" }],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: async () => ({ status: "sent" }),
+      });
+      expect(
+        useFollowupQueueStore.getState().pauseReasonByThread[threadId],
+      ).toBe("failed");
+
+      resumePausedFollowupQueue({
+        threadId,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        onSendDirectPrompt: async (text, _refs, extras) => {
+          sent.push({ text, quotesCount: extras?.quotes?.length ?? 0 });
+          return { status: "sent" };
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sent).toEqual([
+        { text: "Urgent msg", quotesCount: 0 },
+        { text: "", quotesCount: 1 },
+      ]);
+      expect(
+        useFollowupQueueStore.getState().pauseReasonByThread[threadId],
+      ).toBeUndefined();
+    } finally {
+      useFollowupQueueStore.getState().reset();
+      useDraftStore.getState().reset();
+      useSelectionQuoteStore.getState().reset();
+      restore();
+      fakeBridge.restore();
+    }
+  });
+
+  test("handles blocked requeue pause, failed interrupt clear, edit-mode quote routing, and full-queue send-now", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    const restore = installTestTransports({
+      agent: {
+        upsertThreadDraft: async (input) => ({
+          threadId: input.threadId,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
+          updatedAt: 1_700_000_000_000,
+        }),
+        deleteThreadDraft: async () => true,
+      },
+    });
+    const threadId = "t-queue-races";
+
+    try {
+      useFollowupQueueStore.getState().reset();
+      useDraftStore.getState().reset();
+      useSelectionQuoteStore.getState().reset();
+
+      // Blocked dispatch requeues the item and pauses with "stopped".
+      const blockedId =
+        useFollowupQueueStore.getState().enqueue(threadId, "Blocked follow-up")
+          .itemId ?? "";
+      useFollowupQueueStore.getState().setThreadBusy(threadId, true);
+      flushQueuedFollowupOnTransition({
+        threadId,
+        turns: [makeTurn("1", "Prev", ["Done"])],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: async () => ({ status: "blocked" }),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(
+        useFollowupQueueStore.getState().pauseReasonByThread[threadId],
+      ).toBe("stopped");
+      expect(
+        useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id,
+      ).toBe(blockedId);
+
+      // Failed interrupt clears pendingImmediateItemId so the row never spins indefinitely.
+      sendQueuedFollowupNow({
+        threadId,
+        itemId: blockedId,
+        activeTurnRunning: true,
+        canInterrupt: true,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        onInterrupt: async () => false,
+        onSendDirectPrompt: async () => ({ status: "sent" }),
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(
+        useFollowupQueueStore.getState().pendingImmediateItemIdByThread[
+          threadId
+        ],
+      ).toBeUndefined();
+
+      // Edit mode automatically routes resolveTargetQuoteScope into the isolated edit quote slot.
+      expect(
+        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
+      ).toBe(threadId);
+      beginQueuedFollowupEdit({ threadId, itemId: blockedId });
+      expect(
+        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
+      ).toBe(followupEditQuoteScope(threadId));
+      finishQueuedFollowupEditInComposer({ threadId, mode: "cancel" });
+      expect(
+        useSelectionQuoteStore.getState().resolveTargetQuoteScope(threadId),
+      ).toBe(threadId);
+
+      // Fill queue to MAX_QUEUED_FOLLOWUPS and verify immediate send bypasses cap by +1.
+      for (let i = 1; i < MAX_QUEUED_FOLLOWUPS; i += 1) {
+        useFollowupQueueStore.getState().enqueue(threadId, `Item ${i}`);
+      }
+      expect(
+        useFollowupQueueStore.getState().queuesByThread[threadId],
+      ).toHaveLength(MAX_QUEUED_FOLLOWUPS);
+
+      const fullControlsHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <ComposerSubmitControls
+              activity={{
+                phase: "streaming",
+                composerMode: "interactive",
+                activeTurnRunning: true,
+                activeTurnStopping: false,
+                activeTurnInterruptible: true,
+                composerEditable: true,
+                composerPlusDisabled: false,
+                attachmentsDisabled: false,
+                canAcceptTurnSubmission: true,
+                canInterrupt: true,
+                isStopping: false,
+                sendDisabled: true,
+                showInteractionDock: false,
+                showRecoveryBanner: false,
+                showQueuedBanner: false,
+                canConfirmRecovery: false,
+                canRetryLatestFailedTurn: false,
+                retryDisabled: true,
+                isArchived: false,
+                isInstanceDeleted: false,
+              }}
+              isSubmitting={false}
+              exitSettling={false}
+              hasQueueableContent
+              followupQueue={{
+                items:
+                  useFollowupQueueStore.getState().queuesByThread[threadId] ??
+                  [],
+                editingSession: null,
+                hasUnsentDraft: true,
+                onEnqueue: () => {},
+                onSendNowFromComposer: () => {},
+                onEdit: () => {},
+                onSaveEdit: () => {},
+                onCancelEdit: () => {},
+                onReorder: () => {},
+                onRemove: () => {},
+              }}
+              onInterrupt={() => {}}
+              onSend={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      );
+      expect(fullControlsHtml).not.toContain(
+        'data-testid="queue-followup-button"',
+      );
+      expect(fullControlsHtml).toContain(
+        'data-testid="send-now-followup-button"',
+      );
+
+      useDraftStore.getState().setThreadDraft(threadId, "Urgent 17th", null);
+      let interrupted = 0;
+      sendComposerFollowupNow({
+        threadId,
+        editorHandle: null,
+        hasPendingProviderSwitch: false,
+        messages: {
+          providerSwitchBlocked: "switch",
+          attachmentsBlocked: "att",
+          queueFull: "full",
+        },
+        activeTurnRunning: true,
+        canInterrupt: true,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        onInterrupt: async () => {
+          interrupted += 1;
+          return true;
+        },
+        onSendDirectPrompt: async () => ({ status: "sent" }),
+      });
+      expect(interrupted).toBe(1);
+      expect(
+        useFollowupQueueStore.getState().queuesByThread[threadId],
+      ).toHaveLength(MAX_QUEUED_FOLLOWUPS);
+      expect(
+        useFollowupQueueStore.getState().pendingImmediateOverflowByThread[
+          threadId
+        ]?.text,
+      ).toBe("Urgent 17th");
+
+      // Failed interrupt on an overflow item clears the hidden slot and restores the draft.
+      useFollowupQueueStore.getState().takePendingImmediateOverflow(threadId);
+      useDraftStore.getState().setThreadDraft(threadId, "Retry urgent", null);
+      sendComposerFollowupNow({
+        threadId,
+        editorHandle: null,
+        hasPendingProviderSwitch: false,
+        messages: {
+          providerSwitchBlocked: "switch",
+          attachmentsBlocked: "att",
+          queueFull: "full",
+        },
+        activeTurnRunning: true,
+        canInterrupt: true,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        onInterrupt: async () => false,
+        onSendDirectPrompt: async () => ({ status: "sent" }),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(
+        useFollowupQueueStore.getState().pendingImmediateOverflowByThread[
+          threadId
+        ],
+      ).toBeUndefined();
+      expect(
+        useFollowupQueueStore.getState().pendingImmediateItemIdByThread[
+          threadId
+        ],
+      ).toBeUndefined();
+      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
+        "Retry urgent",
+      );
+    } finally {
+      useFollowupQueueStore.getState().reset();
+      useDraftStore.getState().reset();
+      useSelectionQuoteStore.getState().reset();
       restore();
       fakeBridge.restore();
     }

@@ -95,6 +95,7 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     checkpoint: null,
     startedAt: 1000,
     completedAt: 2000,
+    skills: [],
     ...overrides,
   };
 }

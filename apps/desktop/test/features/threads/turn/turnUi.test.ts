@@ -170,6 +170,7 @@ describe("Tool & ANSI UI", () => {
           checkpoint: null,
           startedAt: 1000,
           completedAt: null,
+          skills: [],
         },
         hasPendingInteraction: false,
         canRetry: false,
@@ -239,6 +240,7 @@ describe("Tool & ANSI UI", () => {
           checkpoint: null,
           startedAt: 1000,
           completedAt: 43_000,
+          skills: [],
         },
         hasPendingInteraction: false,
         canRetry: false,
@@ -274,6 +276,7 @@ describe("Tool & ANSI UI", () => {
           checkpoint: null,
           startedAt: 1000,
           completedAt: null,
+          skills: [],
         },
         hasPendingInteraction: false,
         canRetry: false,
@@ -591,6 +594,7 @@ describe("History Paging & Mod+F Scope UI", () => {
       checkpoint: null,
       startedAt: 1_000,
       completedAt: null,
+      skills: [],
     };
     const assistantHtml = renderWithTooltip(
       createElement(AssistantMessageRow, {
@@ -1054,6 +1058,7 @@ describe("Borderless reasoning, single-panel commands, expandable plan updates, 
       checkpoint: null,
       startedAt: 1_000,
       completedAt: 1_700_000_000_000,
+      skills: [],
     };
     threadViewMemory.setDisclosureExpanded(
       "th-p",

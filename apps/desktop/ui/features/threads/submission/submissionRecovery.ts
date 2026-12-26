@@ -6,6 +6,7 @@
  */
 
 import type {
+  SkillReference,
   TurnAttachmentMeta,
   WorkspaceReference,
   WorkspaceReferenceValidation,
@@ -21,7 +22,13 @@ import type {
   ComposerRichDraftPayload,
 } from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 import { writeClipboardText } from "@/lib/clipboard";
-import { appToast, TOAST_PERSISTENT_TIMEOUT_MS, useDraftStore } from "@/state";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
+import {
+  appToast,
+  TOAST_PERSISTENT_TIMEOUT_MS,
+  useDraftStore,
+  useSelectionQuoteStore,
+} from "@/state";
 import {
   readComposerSubmissionSnapshot,
   submitComposerTurn,
@@ -42,6 +49,7 @@ export type DirectPromptSendOutcome =
 export interface DirectPromptSendExtras {
   richDraft?: ComposerRichDraftPayload | null;
   attachments?: readonly ComposerAttachmentItem[];
+  quotes?: readonly SelectionQuoteItem[];
 }
 
 export interface BaseThreadTurnSubmissionParams {
@@ -87,7 +95,9 @@ export interface FailedSubmissionPayload {
   prompt: string;
   richDraft: ComposerRichDraftPayload | null;
   references: readonly WorkspaceReference[];
+  skills?: readonly SkillReference[];
   attachments: readonly ComposerAttachmentItem[];
+  quotes?: readonly SelectionQuoteItem[];
 }
 
 export interface RecoverFailedSubmissionParams {
@@ -118,14 +128,27 @@ function sameAttachmentIds(
   return left.every((item, index) => item.id === right[index]?.id);
 }
 
-// Builds a rich-draft payload preserving structured references even when serialized Lexical JSON is absent.
+// Builds a rich-draft payload preserving structured references and skills even when Lexical JSON is absent.
 export function buildComposerRichDraftFallback(
   richDraft: ComposerRichDraftPayload | null | undefined,
   references: readonly WorkspaceReference[] = [],
+  skills: readonly SkillReference[] = [],
 ): ComposerRichDraftPayload | null {
-  if (richDraft) return richDraft;
-  if (references.length > 0) {
-    return { editorStateJson: "", references: [...references] };
+  if (richDraft) {
+    if (
+      skills.length > 0 &&
+      !(richDraft.skills && richDraft.skills.length > 0)
+    ) {
+      return { ...richDraft, skills: [...skills] };
+    }
+    return richDraft;
+  }
+  if (references.length > 0 || skills.length > 0) {
+    return {
+      editorStateJson: "",
+      references: [...references],
+      ...(skills.length > 0 ? { skills: [...skills] } : {}),
+    };
   }
   return null;
 }
@@ -154,15 +177,40 @@ export function formatFailedSubmissionCopyText(
   return parts.join("\n\n");
 }
 
-// Checks whether the active composer has no user text, references, or staged attachments.
+// Checks whether a submission payload lacks visible text, references, skills, attachments, and selection quotes.
+export function isSubmissionPayloadEmpty(payload: {
+  text: string;
+  references?: readonly WorkspaceReference[];
+  skills?: readonly SkillReference[];
+  attachments?: readonly unknown[];
+  quotes?: readonly unknown[];
+}): boolean {
+  return (
+    payload.text.trim().length === 0 &&
+    (payload.references?.length ?? 0) === 0 &&
+    (payload.skills?.length ?? 0) === 0 &&
+    (payload.attachments?.length ?? 0) === 0 &&
+    (payload.quotes?.length ?? 0) === 0
+  );
+}
+
+// Checks whether the active composer has no user text, references, skills, staged attachments, or quotes.
 export function isComposerDraftEmpty(
-  snapshot: { prompt: string; references: readonly WorkspaceReference[] },
+  snapshot: {
+    prompt: string;
+    references: readonly WorkspaceReference[];
+    skills?: readonly SkillReference[];
+  },
   attachments: readonly ComposerAttachmentItem[],
+  quoteCount = 0,
 ): boolean {
   return (
-    snapshot.prompt.trim().length === 0 &&
-    snapshot.references.length === 0 &&
-    attachments.length === 0
+    isSubmissionPayloadEmpty({
+      text: snapshot.prompt,
+      references: snapshot.references,
+      skills: snapshot.skills,
+      attachments,
+    }) && quoteCount === 0
   );
 }
 
@@ -189,27 +237,45 @@ export function recoverFailedTurnSubmission(
   });
   const currentAttachments =
     useComposerAttachmentStore.getState().scopes[threadId] ?? [];
+  const currentQuotes =
+    useSelectionQuoteStore.getState().quotesByScope[threadId] ?? [];
 
-  const empty = isComposerDraftEmpty(currentSnapshot, currentAttachments);
+  const empty = isComposerDraftEmpty(
+    currentSnapshot,
+    currentAttachments,
+    currentQuotes.length,
+  );
   const matchesFailed =
     currentSnapshot.prompt.trim() === payload.prompt.trim() &&
     sameAttachmentIds(currentAttachments, payload.attachments);
 
   if (empty || matchesFailed) {
     if (empty) {
+      const skills = payload.skills ?? payload.richDraft?.skills ?? [];
       const loaded =
         liveEditorHandle?.loadDraft({
           text: payload.prompt,
           richDraft: payload.richDraft,
           references: payload.references,
+          skills,
         }) ?? null;
       const nextRichDraft = loaded
         ? {
             editorStateJson: loaded.editorStateJson,
             references: loaded.references,
+            ...(loaded.skills.length > 0 ? { skills: loaded.skills } : {}),
           }
-        : buildComposerRichDraftFallback(payload.richDraft, payload.references);
+        : buildComposerRichDraftFallback(
+            payload.richDraft,
+            payload.references,
+            skills,
+          );
       drafts.setThreadDraft(threadId, payload.prompt, nextRichDraft);
+      if (payload.quotes && payload.quotes.length > 0) {
+        useSelectionQuoteStore
+          .getState()
+          .replaceQuotes(threadId, payload.quotes);
+      }
     }
     if (payload.attachments.length > 0) {
       useComposerAttachmentStore
@@ -242,8 +308,18 @@ export async function submitDirectFollowupTurn(
 ): Promise<DirectPromptSendOutcome> {
   const trimmed = params.promptText.trim();
   const references = [...(params.references ?? [])];
+  const skills = [...(params.extras?.richDraft?.skills ?? [])];
   const attachments = [...(params.extras?.attachments ?? [])];
-  if (!trimmed && references.length === 0 && attachments.length === 0) {
+  const quotes = [...(params.extras?.quotes ?? [])];
+  if (
+    isSubmissionPayloadEmpty({
+      text: trimmed,
+      references,
+      skills,
+      attachments,
+      quotes,
+    })
+  ) {
     return { status: "blocked" };
   }
   const drafts = useDraftStore.getState();
@@ -253,11 +329,13 @@ export async function submitDirectFollowupTurn(
     workspacePath: params.workspacePath,
     workspaceId: params.workspaceId,
     worktreePath: params.worktreePath,
+    explicitQuotes: quotes,
     execution: params.execution,
     readSnapshot: () => ({
       prompt: trimmed,
       richDraft: params.extras?.richDraft ?? null,
       references,
+      skills,
     }),
     readReadyAttachments: () => toTurnAttachmentMetas(attachments),
     applyReferenceValidations: () => 0,
@@ -287,7 +365,9 @@ export async function submitDirectFollowupTurn(
           prompt: trimmed,
           richDraft: params.extras?.richDraft ?? null,
           references,
+          skills,
           attachments,
+          quotes,
         },
       });
     },
@@ -372,6 +452,7 @@ export async function submitThreadComposerTurn(
           prompt: submittedSnapshot.prompt,
           richDraft: submittedSnapshot.richDraft,
           references: submittedSnapshot.references,
+          skills: submittedSnapshot.skills,
           attachments: submittedAttachments,
         },
       });

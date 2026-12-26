@@ -23,6 +23,13 @@ import {
 
 export const HOME_ATTACHMENT_SCOPE = HOME_COMPOSER_SCOPE;
 
+// Returns the workspace-scoped Home attachment staging key, falling back to `HOME_ATTACHMENT_SCOPE`.
+export function homeAttachmentScope(workspaceId?: string | null): string {
+  return workspaceId
+    ? `${HOME_ATTACHMENT_SCOPE}:${workspaceId}`
+    : HOME_ATTACHMENT_SCOPE;
+}
+
 interface ComposerAttachmentStoreState {
   scopes: Record<string, ComposerAttachmentItem[]>;
   scopeOrder: string[];

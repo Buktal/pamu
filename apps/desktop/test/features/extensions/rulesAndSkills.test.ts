@@ -74,6 +74,7 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   executionRoot: "/repo/pamu-demo",
   isManagedWorktree: false,
   providerInstanceId: "claude",
+  activeProvider: "claude",
   providerSupportsExternalMcp: true,
   rules: [
     {
@@ -135,6 +136,8 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       shadowsUserGlobal: true,
       disabledInWorkspace: false,
       recognizedBy: ["codex", "opencode"],
+      userInvocable: true,
+      userInvocationOnly: false,
     },
     {
       id: "user:~/.agents/skills/deploy/SKILL.md",
@@ -150,6 +153,8 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       shadowsUserGlobal: false,
       disabledInWorkspace: false,
       recognizedBy: ["codex"],
+      userInvocable: true,
+      userInvocationOnly: false,
     },
     {
       id: "workspace:.claude/skills/tdd/SKILL.md",
@@ -165,6 +170,8 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       shadowsUserGlobal: false,
       disabledInWorkspace: false,
       recognizedBy: ["claude"],
+      userInvocable: true,
+      userInvocationOnly: false,
     },
   ],
   skillsTruncated: false,
@@ -379,6 +386,8 @@ describe("Settings Skills and Project rules views", () => {
           shadowsUserGlobal: false,
           disabledInWorkspace: false,
           recognizedBy: ["codex"],
+          userInvocable: true,
+          userInvocationOnly: false,
         },
       ],
     };

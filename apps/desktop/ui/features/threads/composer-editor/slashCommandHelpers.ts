@@ -4,11 +4,14 @@
  * Guarantees local UI commands (`/model`, `/mode`) never shadow provider-native commands.
  */
 import type { SlashCommandInfo, SlashCommandSource } from "@pamu/contracts";
-import type {
-  ActiveComposerTokenSnapshot,
-  ActiveComposerTrigger,
-  ComposerTextSelectionSnapshot,
+import {
+  type ActiveComposerTokenSnapshot,
+  type ActiveComposerTrigger,
+  type ComposerTextSelectionSnapshot,
+  extractMidPromptSlashSkillTrigger,
 } from "./tokenTriggers";
+
+export type SlashTriggerMode = "prompt_start" | "mid_prompt";
 
 export type LocalSlashCommandAction = "model" | "mode";
 
@@ -130,6 +133,40 @@ export function createPromptStartSlashSnapshot(
     tokenStart,
     tokenEnd,
     tokenText: selection.text.slice(tokenStart, tokenEnd),
+  };
+}
+
+// Builds a dual-mode `/` token snapshot: commands + skills at prompt start, skills only mid-prompt or on lines 2+.
+export function createSlashTriggerSnapshot(
+  selection: ComposerTextSelectionSnapshot,
+  isAtPromptStart: boolean,
+  isAtNonFirstLineStart = false,
+): { snapshot: ActiveComposerTokenSnapshot; mode: SlashTriggerMode } | null {
+  const promptStart = createPromptStartSlashSnapshot(
+    selection,
+    isAtPromptStart,
+  );
+  if (promptStart) {
+    return { snapshot: promptStart, mode: "prompt_start" };
+  }
+  const midPrompt = extractMidPromptSlashSkillTrigger(
+    selection.textBeforeCursor,
+    isAtNonFirstLineStart,
+  );
+  if (!midPrompt) {
+    return null;
+  }
+  const tokenStart = selection.cursorOffset - midPrompt.query.length - 1;
+  const tokenEnd = selection.cursorOffset;
+  return {
+    mode: "mid_prompt",
+    snapshot: {
+      ...midPrompt,
+      nodeKey: selection.nodeKey,
+      tokenStart,
+      tokenEnd,
+      tokenText: selection.text.slice(tokenStart, tokenEnd),
+    },
   };
 }
 

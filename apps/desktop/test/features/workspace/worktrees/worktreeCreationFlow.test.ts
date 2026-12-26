@@ -22,7 +22,7 @@ import {
   installTestTransports,
 } from "#test/support/transportHarness";
 import {
-  HOME_ATTACHMENT_SCOPE,
+  homeAttachmentScope,
   useComposerAttachmentStore,
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnSubmission";
@@ -465,18 +465,16 @@ describe("worktreeCreationFlow", () => {
       },
     });
 
+    const wsScope = homeAttachmentScope(makeWorkspace().id);
+    const otherWsScope = homeAttachmentScope("ws-other");
     const flushAsync = () => new Promise<void>((r) => setTimeout(r, 20));
     try {
       const store = useComposerAttachmentStore.getState();
-      store.enqueueLocalPaths(
-        HOME_ATTACHMENT_SCOPE,
-        ["/tmp/spec.pdf"],
-        "picker",
-      );
+      store.enqueueLocalPaths(wsScope, ["/tmp/spec.pdf"], "picker");
+      store.enqueueLocalPaths(otherWsScope, ["/tmp/other.pdf"], "picker");
       await flushAsync();
       const stagedHome =
-        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ??
-        [];
+        useComposerAttachmentStore.getState().scopes[wsScope] ?? [];
       expect(stagedHome).toHaveLength(1);
       const metas: TurnAttachmentMeta[] = stagedHome.map((item) => ({
         id: item.stagedId || item.id,
@@ -517,7 +515,7 @@ describe("worktreeCreationFlow", () => {
             clearedAttachmentCalls += 1;
             useComposerAttachmentStore
               .getState()
-              .clearScope(HOME_ATTACHMENT_SCOPE, { cancelRemote: false });
+              .clearScope(wsScope, { cancelRemote: false });
           }
         },
         onHandoffFailedSubmission: handoffFailedHomeSubmission,
@@ -527,8 +525,11 @@ describe("worktreeCreationFlow", () => {
       expect(clearedDraftCalls).toBe(1);
       expect(clearedAttachmentCalls).toBe(0);
       expect(
-        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+        useComposerAttachmentStore.getState().scopes[wsScope],
       ).toBeUndefined();
+      expect(
+        useComposerAttachmentStore.getState().scopes[otherWsScope],
+      ).toHaveLength(1);
       expect(
         useComposerAttachmentStore.getState().scopes[createdThread.id],
       ).toHaveLength(1);
@@ -537,12 +538,15 @@ describe("worktreeCreationFlow", () => {
           ?.fileName,
       ).toBe("spec.pdf");
 
-      // Succeeding first turn triggers onFirstTurnSucceeded to clear Home attachments.
+      // Succeeding first turn triggers onFirstTurnSucceeded to clear only that workspace's Home attachments.
       shouldFailSend = false;
       useComposerAttachmentStore.getState().resetAll();
       useComposerAttachmentStore
         .getState()
-        .enqueueLocalPaths(HOME_ATTACHMENT_SCOPE, ["/tmp/spec.pdf"], "picker");
+        .enqueueLocalPaths(wsScope, ["/tmp/spec.pdf"], "picker");
+      useComposerAttachmentStore
+        .getState()
+        .enqueueLocalPaths(otherWsScope, ["/tmp/other.pdf"], "picker");
       await flushAsync();
       await continuePendingCreationInMainWorkspace({
         workspace: makeWorkspace(),
@@ -562,7 +566,7 @@ describe("worktreeCreationFlow", () => {
             clearedAttachmentCalls += 1;
             useComposerAttachmentStore
               .getState()
-              .clearScope(HOME_ATTACHMENT_SCOPE, { cancelRemote: false });
+              .clearScope(wsScope, { cancelRemote: false });
           }
         },
         onHandoffFailedSubmission: handoffFailedHomeSubmission,
@@ -570,8 +574,11 @@ describe("worktreeCreationFlow", () => {
       });
       expect(clearedAttachmentCalls).toBe(1);
       expect(
-        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+        useComposerAttachmentStore.getState().scopes[wsScope],
       ).toBeUndefined();
+      expect(
+        useComposerAttachmentStore.getState().scopes[otherWsScope],
+      ).toHaveLength(1);
     } finally {
       restore();
     }

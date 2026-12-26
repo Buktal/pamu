@@ -17,6 +17,7 @@ import {
   readinessBadgeSpec,
   useProviderInstances,
 } from "@/features/providers/status";
+import { resolveWorkspaceQuickThreadOptions } from "@/features/shell/sidebar/workspaceDefaultsModel";
 import {
   type ProviderInstanceSwitchControl,
   resolveProviderSeedExecutionSettings,
@@ -248,9 +249,20 @@ function resolveWorkspaceExecutionDefaults(params: {
     reasoningOverrides,
   } = params;
   const activeWorkspaceKey = activeWorkspace?.id ?? "";
+  const enabledInstanceIds = new Set(
+    enabledInstances.map((entry) => entry.instance.id),
+  );
+  const baselinePreset = activeWorkspace
+    ? resolveWorkspaceQuickThreadOptions({
+        workspace: activeWorkspace,
+        fallbackInstanceId: activeInstance.instance.id,
+        enabledInstanceIds,
+        settings,
+      })
+    : null;
   const preferredId =
     workspaceInstanceOverrides[activeWorkspaceKey] ??
-    activeWorkspace?.defaultInstanceId ??
+    baselinePreset?.instanceId ??
     null;
   const resolvedActiveInstance =
     (preferredId
@@ -262,27 +274,29 @@ function resolveWorkspaceExecutionDefaults(params: {
     activeInstanceId,
   );
   const seed = resolveProviderSeedExecutionSettings(settings, activeInstanceId);
-  const matchesInstance =
-    !activeWorkspace?.defaultInstanceId ||
-    activeWorkspace.defaultInstanceId === activeInstanceId;
+  const useBaselineForInstance =
+    baselinePreset !== null && baselinePreset.instanceId === activeInstanceId;
   return {
     resolvedActiveInstance,
     activeInstanceId,
     overrideScopeKey,
     selectedPermissionMode:
       permissionOverrides[overrideScopeKey] ??
-      activeWorkspace?.defaultPermissionMode ??
+      (useBaselineForInstance ? baselinePreset.permissionMode : undefined) ??
       seed.permissionMode,
     selectedModelId:
       overrideScopeKey in modelOverrides
         ? (modelOverrides[overrideScopeKey] ?? null)
-        : matchesInstance && activeWorkspace?.defaultModelId
-          ? activeWorkspace.defaultModelId
+        : useBaselineForInstance && baselinePreset.modelId
+          ? baselinePreset.modelId
           : seed.modelId,
     selectedReasoningEffort:
       overrideScopeKey in reasoningOverrides
         ? (reasoningOverrides[overrideScopeKey] ?? null)
-        : (settings.workspaceReasoningEfforts?.[overrideScopeKey] ??
+        : ((useBaselineForInstance
+            ? baselinePreset.reasoningEffort
+            : undefined) ??
+          settings.workspaceReasoningEfforts?.[overrideScopeKey] ??
           seed.reasoningEffort),
   };
 }

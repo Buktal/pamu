@@ -9,23 +9,22 @@ export {
   flushQueuedFollowupOnTransition,
   removeQueuedFollowupFromComposer,
   reorderQueuedFollowupInComposer,
+  resumePausedFollowupQueue,
+  sendQueuedFollowupNow,
 } from "./followupQueueOperations";
 export {
-  buildThreadPromptHistory,
   dequeueFollowup,
   enqueueFollowup,
-  extractAssistantTurnMarkdown,
   followupEditAttachmentScope,
+  followupEditQuoteScope,
   MAX_QUEUED_FOLLOWUPS,
   MAX_QUEUED_THREADS,
   type QueuedFollowupItem,
   removeQueuedFollowup,
   reorderQueuedFollowup,
   setThreadFollowupQueue,
-  stepPromptHistory,
   useFollowupQueueStore,
 } from "./followupQueueStore";
-
 export {
   type DirectPromptSendOutcome,
   formatFailedSubmissionCopyText,

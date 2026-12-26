@@ -43,12 +43,12 @@ export function SelectionActionFloatingBar({
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
       style={{ left: 12, top: 12, width: "max-content" }}
-      className="fixed z-50 flex max-w-[calc(100vw-1.5rem)] items-center rounded-xl border border-border bg-popover text-sm text-foreground shadow-md"
+      className="fixed z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 rounded-lg border border-border bg-menu p-1 text-sm text-popover-foreground shadow-lg"
     >
       {exceedsSingleLimit ? (
         <span
           data-testid="selection-action-limit-notice"
-          className="rounded-xl bg-warning-surface px-3 py-1.5 text-warning-surface-foreground"
+          className="rounded-md bg-warning-surface px-2.5 py-1 text-warning-surface-foreground"
         >
           {t("selectionBar.singleQuoteTooLong", {
             max: MAX_SELECTION_QUOTE_CHARS.toLocaleString(),
@@ -60,7 +60,7 @@ export function SelectionActionFloatingBar({
             type="button"
             data-testid="selection-action-quote"
             onClick={() => onQuote(selection)}
-            className="flex cursor-pointer items-center gap-1.5 rounded-l-xl px-3 py-1.5 whitespace-nowrap transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Quote className="size-3.5 shrink-0 text-muted-foreground" />
             <span>{t("selectionBar.quoteToComposer")}</span>
@@ -69,13 +69,13 @@ export function SelectionActionFloatingBar({
             <>
               <span
                 aria-hidden="true"
-                className="h-4 w-px shrink-0 bg-border"
+                className="mx-0.5 h-3.5 w-px shrink-0 bg-border-subtle"
               />
               <Pressable
                 type="button"
                 data-testid="selection-action-side-chat"
                 onClick={() => onAskInSideChat(selection)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-r-xl px-3 py-1.5 whitespace-nowrap transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium whitespace-nowrap transition-colors hover:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <MessageSquareMore className="size-3.5 shrink-0 text-muted-foreground" />
                 <span>{t("selectionBar.askInSideChat")}</span>

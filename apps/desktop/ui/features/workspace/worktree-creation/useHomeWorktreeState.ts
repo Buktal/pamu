@@ -9,7 +9,11 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ComposerRichDraftPayload, useWorkbenchSyncStore } from "@/state";
+import {
+  type ComposerRichDraftPayload,
+  useNavigationStore,
+  useWorkbenchSyncStore,
+} from "@/state";
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
@@ -40,12 +44,13 @@ export interface StartNewWorktreeCreationRequest {
 
 export interface UseHomeWorktreeStateParams {
   activeWorkspaceId: string | null;
-  onClearSubmittedHomeDraft: () => void;
-  onClearSubmittedHomeAttachments: () => void;
-  onClearSubmittedHomeQuotes?: () => void;
+  onClearSubmittedHomeDraft: (workspaceId?: string | null) => void;
+  onClearSubmittedHomeAttachments: (workspaceId?: string | null) => void;
+  onClearSubmittedHomeQuotes?: (workspaceId?: string | null) => void;
   onRestoreHomeDraft: (
     promptText: string,
     richDraft: ComposerRichDraftPayload | null,
+    workspaceId?: string | null,
   ) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
 }
@@ -122,12 +127,17 @@ function useHomeWorktreeSelectionSync(
   >,
 ): void {
   const prevWorkspaceIdRef = useRef<string | null>(activeWorkspaceId);
+  const homeComposerFocusNonce = useNavigationStore(
+    (state) => state.homeComposerFocusNonce,
+  );
+  const prevFocusNonceRef = useRef(homeComposerFocusNonce);
 
   useEffect(() => {
     const handoffPath = useWorkbenchSyncStore
       .getState()
       .consumePendingStartInWorktree(activeWorkspaceId);
     if (handoffPath) {
+      prevFocusNonceRef.current = homeComposerFocusNonce;
       setWorktreeSelection({
         enabled: true,
         mode: "existing",
@@ -140,7 +150,20 @@ function useHomeWorktreeSelectionSync(
       prevWorkspaceIdRef.current = activeWorkspaceId;
       setWorktreeSelection(createDefaultHomeWorktreeSelection());
     }
-  }, [activeWorkspaceId, setWorktreeSelection]);
+    if (
+      homeComposerFocusNonce !== prevFocusNonceRef.current &&
+      homeComposerFocusNonce > 0
+    ) {
+      prevFocusNonceRef.current = homeComposerFocusNonce;
+      setWorktreeSelection(createDefaultHomeWorktreeSelection());
+      setPendingCreation((prev) => (prev?.phase === "creating" ? prev : null));
+    }
+  }, [
+    activeWorkspaceId,
+    homeComposerFocusNonce,
+    setPendingCreation,
+    setWorktreeSelection,
+  ]);
 
   useEffect(() => {
     return useWorkbenchSyncStore.subscribe((state, prev) => {
@@ -170,9 +193,9 @@ interface WorktreeCreationSharedParams {
     React.SetStateAction<PendingWorktreeCreationState | null>
   >;
   setCreationActionBusy: React.Dispatch<React.SetStateAction<boolean>>;
-  onClearSubmittedHomeDraft: () => void;
-  onClearSubmittedHomeAttachments: () => void;
-  onClearSubmittedHomeQuotes?: () => void;
+  onClearSubmittedHomeDraft: (workspaceId?: string | null) => void;
+  onClearSubmittedHomeAttachments: (workspaceId?: string | null) => void;
+  onClearSubmittedHomeQuotes?: (workspaceId?: string | null) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
 }
 
@@ -224,14 +247,14 @@ async function executeCreationAttempt(
       );
     },
     onThreadCreatedAndCleared: () => {
-      params.onClearSubmittedHomeDraft();
+      params.onClearSubmittedHomeDraft(request.workspace.id);
     },
     onFirstTurnSucceeded: (_thread, hasAttachments) => {
       if (hasAttachments) {
-        params.onClearSubmittedHomeAttachments();
+        params.onClearSubmittedHomeAttachments(request.workspace.id);
       }
       if (request.hasDraft) {
-        params.onClearSubmittedHomeQuotes?.();
+        params.onClearSubmittedHomeQuotes?.(request.workspace.id);
       }
     },
     onHandoffFailedSubmission: params.onHandoffFailedSubmission,
@@ -344,6 +367,7 @@ function useWorktreeCreationRecovery(
     onRestoreHomeDraft: (
       promptText: string,
       richDraft: ComposerRichDraftPayload | null,
+      workspaceId?: string | null,
     ) => void;
   },
 ) {
@@ -374,14 +398,14 @@ function useWorktreeCreationRecovery(
       attachments: pendingPayloadRef.current.attachments,
       references: pendingPayloadRef.current.references,
       onThreadCreatedAndCleared: () => {
-        onClearSubmittedHomeDraft();
+        onClearSubmittedHomeDraft(pendingCreation.workspace.id);
       },
       onFirstTurnSucceeded: (_thread, hasAttachments) => {
         if (hasAttachments) {
-          onClearSubmittedHomeAttachments();
+          onClearSubmittedHomeAttachments(pendingCreation.workspace.id);
         }
         if (pendingCreation.hasDraft) {
-          onClearSubmittedHomeQuotes?.();
+          onClearSubmittedHomeQuotes?.(pendingCreation.workspace.id);
         }
       },
       onHandoffFailedSubmission,
@@ -421,9 +445,9 @@ function useWorktreeCreationRecovery(
 
   const discardPendingCreationAndRestoreDraft = useCallback(() => {
     if (!pendingCreation || creationActionBusy) return;
-    const { promptText, richDraft } = pendingCreation;
+    const { promptText, richDraft, workspace } = pendingCreation;
     setPendingCreation(null);
-    onRestoreHomeDraft(promptText, richDraft);
+    onRestoreHomeDraft(promptText, richDraft, workspace.id);
   }, [
     creationActionBusy,
     onRestoreHomeDraft,
@@ -442,6 +466,7 @@ export function useHomeWorktreeState({
   activeWorkspaceId,
   onClearSubmittedHomeDraft,
   onClearSubmittedHomeAttachments,
+  onClearSubmittedHomeQuotes,
   onRestoreHomeDraft,
   onHandoffFailedSubmission,
 }: UseHomeWorktreeStateParams) {
@@ -482,6 +507,7 @@ export function useHomeWorktreeState({
     setCreationActionBusy,
     onClearSubmittedHomeDraft,
     onClearSubmittedHomeAttachments,
+    onClearSubmittedHomeQuotes,
     onHandoffFailedSubmission,
   });
 
@@ -495,6 +521,7 @@ export function useHomeWorktreeState({
     setCreationActionBusy,
     onClearSubmittedHomeDraft,
     onClearSubmittedHomeAttachments,
+    onClearSubmittedHomeQuotes,
     onRestoreHomeDraft,
     onHandoffFailedSubmission,
   });

@@ -187,7 +187,9 @@ function commitPptxQuote(params: {
     ? element.text.trim() || element.nodeName || fallbackSlideLabel
     : summarizeSlideText(params.elements, fallbackSlideLabel);
 
-  const result = useSelectionQuoteStore.getState().appendQuote(targetScopeId, {
+  const quoteStore = useSelectionQuoteStore.getState();
+  const resolvedScopeId = quoteStore.resolveTargetQuoteScope(targetScopeId);
+  const result = quoteStore.appendQuote(resolvedScopeId, {
     id: createSelectionQuoteId(),
     text,
     sourceKind: "pptx",

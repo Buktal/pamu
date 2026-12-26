@@ -46,7 +46,6 @@ import {
   useWorkspacesQuery,
 } from "@/features/workspace/useWorkspaces";
 import {
-  createWorkspaceThread,
   deleteWorkspaceThread,
   relocateWorkspaceWithPicker,
   removeEmptyWorkspace,
@@ -66,7 +65,6 @@ import {
   useSettingsStore,
 } from "@/state";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
-import { resolveWorkspaceQuickThreadOptions } from "./workspaceDefaultsModel";
 
 const ThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
@@ -88,7 +86,7 @@ function SidebarPrimaryActions({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-1 px-2.5 py-3">
+    <div className="flex flex-col gap-1 py-3 pr-1.5 pl-2.5">
       <Button
         type="button"
         variant="ghost"
@@ -138,7 +136,7 @@ function SidebarThreadListHeader({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex min-w-0 shrink-0 items-center gap-1 px-2.5 pb-1.5">
+    <div className="flex min-w-0 shrink-0 items-center gap-1 pr-1.5 pb-1.5 pl-2.5">
       <span className="min-w-0 flex-1 truncate px-2.5 text-sm font-medium text-muted-foreground">
         {t("sidebar.projectsGroup")}
       </span>
@@ -175,7 +173,7 @@ function SidebarThreadListHeader({
 function SidebarEmptyWorkspaces() {
   const { t } = useTranslation();
   return (
-    <div className="px-5 py-2 text-sm text-placeholder-foreground">
+    <div className="py-2 pr-4 pl-5 text-sm text-placeholder-foreground">
       {t("sidebar.emptyTitle")}
     </div>
   );
@@ -302,21 +300,11 @@ export function Sidebar({
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const theme = useSettingsStore((state) => state.settings.theme);
-  const settings = useSettingsStore((state) => state.settings);
   const cycleTheme = useSettingsStore((state) => state.cycleTheme);
 
-  const { activeInstance, instances } = useProviderInstances();
+  const { instances } = useProviderInstances();
   const availableInstanceIds = useMemo(
     () => new Set(instances.map((entry) => entry.instance.id)),
-    [instances],
-  );
-  const enabledInstanceIds = useMemo(
-    () =>
-      new Set(
-        instances
-          .filter((entry) => entry.instance.enabled)
-          .map((entry) => entry.instance.id),
-      ),
     [instances],
   );
   const { workspaces } = useWorkspacesQuery();
@@ -362,18 +350,15 @@ export function Sidebar({
     }));
   };
 
-  // Creates a new thread bound to the selected workspace honoring its persisted default presets.
+  // Opens the Home composer draft pre-bound to the selected workspace and expands its group if collapsed.
   const handleQuickNewThread = (workspace: Workspace) => {
-    const resolved = resolveWorkspaceQuickThreadOptions({
-      workspace,
-      fallbackInstanceId: activeInstance.instance.id,
-      enabledInstanceIds,
-      settings,
-    });
-    void createWorkspaceThread({
-      workspace,
-      ...resolved,
-    });
+    if (collapsedIds[workspace.id]) {
+      setCollapsedIds((prev) => ({
+        ...prev,
+        [workspace.id]: false,
+      }));
+    }
+    startNewThread(workspace.id);
   };
 
   // Persists a manually edited sidebar thread title.
@@ -462,7 +447,10 @@ export function Sidebar({
         onOpenSchedules={openSchedules}
       />
 
-      <div aria-hidden="true" className="mx-3.5 border-t border-border/50" />
+      <div
+        aria-hidden="true"
+        className="mr-2.5 ml-3.5 border-t border-border/50"
+      />
 
       <div className="flex min-h-0 flex-1 flex-col pt-3">
         <SidebarThreadListHeader
@@ -472,7 +460,10 @@ export function Sidebar({
           onOpenSearch={() => setCommandPaletteOpen(true)}
         />
 
-        <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col">
+        <ScrollFadeViewport
+          hideScrollbar
+          className="flex min-h-0 flex-1 flex-col"
+        >
           {grouped.groups.length === 0 ? (
             <SidebarEmptyWorkspaces />
           ) : (

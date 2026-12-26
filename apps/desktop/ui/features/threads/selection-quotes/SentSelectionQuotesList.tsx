@@ -14,8 +14,9 @@ import {
 } from "@/lib/selection-quotes";
 import {
   formatQuoteOriginLabel,
+  formatSelectionQuoteChipPreview,
   QuoteKindIcon,
-  WebElementQuoteMetaBlock,
+  SelectionQuoteHoverCardBody,
 } from "./SelectionQuotesStrip";
 
 interface SentSelectionQuotesListProps {
@@ -42,12 +43,7 @@ export function SentSelectionQuotesList({
           quote.pptxElement,
           quote.webElement,
         );
-        const preview =
-          quote.sourceKind === "web" && quote.webElement
-            ? `<${quote.webElement.tagName}> ${quote.webElement.selector}`
-            : quote.sourceKind === "pptx" && quote.pptxElement?.comment
-              ? quote.pptxElement.comment.replace(/\s+/g, " ").trim()
-              : quote.text.replace(/\s+/g, " ").trim();
+        const preview = formatSelectionQuoteChipPreview(quote);
         const itemKey = selectionQuoteDedupeKey(quote);
         return (
           <HoverCard key={itemKey}>
@@ -56,7 +52,7 @@ export function SentSelectionQuotesList({
               render={
                 <span
                   data-testid="sent-selection-quote-chip"
-                  className="inline-flex max-w-60 cursor-default items-center gap-1 rounded-md border border-border-subtle bg-surface/80 px-2 py-0.5 text-xs text-muted-foreground"
+                  className="inline-flex h-6 max-w-64 cursor-default items-center gap-1.5 rounded-full bg-surface px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                 />
               }
             >
@@ -71,25 +67,7 @@ export function SentSelectionQuotesList({
               align="start"
               className="w-80 rounded-xl border border-border bg-popover p-3 text-xs shadow-md"
             >
-              <div className="mb-1 font-medium text-muted-foreground">
-                {origin}
-              </div>
-              <p className="line-clamp-8 whitespace-pre-wrap break-words text-foreground">
-                {quote.text}
-              </p>
-              {quote.webElement ? (
-                <WebElementQuoteMetaBlock webElement={quote.webElement} />
-              ) : null}
-              {quote.pptxElement?.comment ? (
-                <div className="mt-2 border-t border-border-subtle pt-2">
-                  <div className="mb-0.5 font-medium text-muted-foreground">
-                    {t("selectionBar.pptxNoteLabel")}
-                  </div>
-                  <p className="whitespace-pre-wrap break-words text-foreground">
-                    {quote.pptxElement.comment}
-                  </p>
-                </div>
-              ) : null}
+              <SelectionQuoteHoverCardBody quote={quote} originLabel={origin} />
             </AppHoverCardContent>
           </HoverCard>
         );
