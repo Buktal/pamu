@@ -85,6 +85,7 @@ export interface ComposerEditorProps {
   ariaLabel: string;
   disabled?: boolean;
   allowEmptySubmit?: boolean;
+  submitOnEnter?: boolean;
   minRows?: 2 | 3;
   className?: string;
   extraNodes?: readonly Klass<LexicalNode>[];
@@ -408,6 +409,7 @@ interface ComposerInnerBridgeProps {
   richDraft?: ComposerRichDraftPayload | null;
   disabled: boolean;
   allowEmptySubmit: boolean;
+  submitOnEnter: boolean;
   popoverOpenRef: React.RefObject<boolean>;
   promptHistory?: readonly string[];
   onChange: (change: ComposerEditorChange) => void;
@@ -422,6 +424,7 @@ function ComposerInnerBridge({
   richDraft,
   disabled,
   allowEmptySubmit,
+  submitOnEnter,
   popoverOpenRef,
   promptHistory,
   onChange,
@@ -573,7 +576,7 @@ function ComposerInnerBridge({
     return editor.registerCommand(
       KEY_ENTER_COMMAND,
       (event) => {
-        if (disabled) return false;
+        if (disabled || !submitOnEnter) return false;
         const composing =
           composingRef.current ||
           editor.isComposing() ||
@@ -599,7 +602,7 @@ function ComposerInnerBridge({
       },
       COMMAND_PRIORITY_HIGH,
     );
-  }, [allowEmptySubmit, disabled, editor, popoverOpenRef]);
+  }, [allowEmptySubmit, disabled, editor, popoverOpenRef, submitOnEnter]);
 
   useImperativeHandle(
     editorHandleRef,
@@ -625,6 +628,7 @@ export const ComposerEditor = forwardRef<
     ariaLabel,
     disabled = false,
     allowEmptySubmit = false,
+    submitOnEnter = true,
     minRows = 2,
     className,
     extraNodes = [],
@@ -741,6 +745,7 @@ export const ComposerEditor = forwardRef<
           promptHistory={promptHistory}
           disabled={disabled}
           allowEmptySubmit={allowEmptySubmit}
+          submitOnEnter={submitOnEnter}
           popoverOpenRef={popoverOpenRef}
           onChange={onChange}
           onSubmit={onSubmit}

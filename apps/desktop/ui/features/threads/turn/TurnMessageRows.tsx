@@ -14,10 +14,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
-import { WorkspaceFileIcon } from "@/components/file-icon";
 import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
+  WorkspaceReferenceChip,
 } from "@/components/markdown";
 import {
   AppTooltipContent,
@@ -29,11 +29,13 @@ import {
   type CheckpointRestoreContext,
   TurnCheckpointCard,
 } from "@/features/threads/checkpoints";
+import { AssistantCodeCommentCards } from "@/features/threads/code-comments";
 import { TurnAttachmentsList } from "@/features/threads/composer";
 import {
   ForkDestinationMenu,
   type ThreadForkContext,
 } from "@/features/threads/fork";
+import { SentSelectionQuotesList } from "@/features/threads/selection-quotes";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import { extractAssistantTurnMarkdown } from "@/features/threads/submission/followupQueueStore";
 import { interruptedReasonKey } from "@/features/threads/submission/recoveryModel";
@@ -45,7 +47,12 @@ import {
   userPromptTargetId,
 } from "@/features/threads/timeline/timelineModel";
 import { useCopyFeedback } from "@/lib/clipboard";
+import {
+  buildCodeReviewCommentTargets,
+  type CodeReviewCommentTarget,
+} from "@/lib/code-comments";
 import { formatTurnTimestampLabel } from "@/lib/format";
+import { parsePromptSelectionQuotes } from "@/lib/selection-quotes";
 import {
   CompactionDivider,
   resolveTurnCompactionItem,
@@ -289,6 +296,8 @@ export function UserMessageRow({
     return () => observer.disconnect();
   }, [text]);
 
+  const parsedPrompt = useMemo(() => parsePromptSelectionQuotes(text), [text]);
+  const visibleText = parsedPrompt.visiblePrompt;
   const isCollapsible = measuredHeight > USER_BUBBLE_COLLAPSE_THRESHOLD_PX;
   const effectiveExpanded = expanded || matches.length > 0;
   const isCollapsed = isCollapsible && !effectiveExpanded;
@@ -335,36 +344,31 @@ export function UserMessageRow({
                     searchQuery,
                   );
                   return (
-                    <span
+                    <WorkspaceReferenceChip
                       key={`${ref.kind}:${ref.relativePath}`}
-                      title={ref.relativePath}
-                      data-testid="user-message-reference-chip"
-                      data-workspace-ref={ref.relativePath}
-                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-ref-file-foreground/20 bg-ref-file px-1.5 py-0.5 text-xs font-medium text-ref-file-foreground"
+                      reference={ref}
                     >
-                      <WorkspaceFileIcon
-                        name={ref.label}
-                        kind={ref.kind}
-                        className="size-3.5 shrink-0"
+                      <HighlightedText
+                        text={ref.label}
+                        matches={labelMatches}
+                        activeMatchIndex={-2}
                       />
-                      <span className="truncate">
-                        <HighlightedText
-                          text={ref.label}
-                          matches={labelMatches}
-                          activeMatchIndex={-2}
-                        />
-                      </span>
-                    </span>
+                    </WorkspaceReferenceChip>
                   );
                 })}
               </div>
             )}
-            {text.length > 0 && (
-              <HighlightedText
-                text={text}
-                matches={matches}
-                activeMatchIndex={activeMatchIndex}
-              />
+            {parsedPrompt.quotes.length > 0 && (
+              <SentSelectionQuotesList quotes={parsedPrompt.quotes} />
+            )}
+            {visibleText.length > 0 && (
+              <div data-conversation-selectable="user">
+                <HighlightedText
+                  text={visibleText}
+                  matches={matches}
+                  activeMatchIndex={activeMatchIndex}
+                />
+              </div>
             )}
           </div>
 
@@ -399,16 +403,16 @@ export function UserMessageRow({
           )}
         </div>
       </div>
-      {(text.trim().length > 0 ||
+      {(visibleText.trim().length > 0 ||
         (references?.length ?? 0) > 0 ||
         (Boolean(onEditAndResend) && attachments.length > 0)) && (
         <div
           data-testid="user-turn-hover-actions"
           className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
         >
-          {text.trim().length > 0 && (
+          {visibleText.trim().length > 0 && (
             <CopyMarkdownActionButton
-              text={text}
+              text={visibleText}
               testId="copy-user-markdown-button"
             />
           )}
@@ -424,7 +428,7 @@ export function UserMessageRow({
                     aria-label={t("thread.editAndResendAction")}
                     onClick={() =>
                       onEditAndResend({
-                        prompt: text,
+                        prompt: visibleText,
                         references: references ?? [],
                         attachments,
                       })
@@ -465,6 +469,8 @@ interface AssistantMessageRowProps {
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
+  executionPath?: string | null;
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }
 
 // Renders completed assistant footer icon actions (copy, fork) beside a quiet completion timestamp.
@@ -564,6 +570,8 @@ export function AssistantMessageRow({
   onCancelCompaction,
   subagentControls,
   forkContext,
+  executionPath = null,
+  onOpenCodeComment,
 }: AssistantMessageRowProps) {
   const { t } = useTranslation();
   const active = isTurnStatusActive(turn.status);
@@ -592,6 +600,26 @@ export function AssistantMessageRow({
       turn.status === "completed" ? extractAssistantTurnMarkdown(turn) : "",
     [turn],
   );
+  const codeCommentCards = useMemo(() => {
+    const texts: string[] = [];
+    for (const item of turn.items) {
+      if (item.kind === "assistant_text" && item.text) {
+        texts.push(item.text);
+      } else if (item.kind === "subagent_summary") {
+        let hasAssistantTextTrace = false;
+        for (const trace of item.traceItems) {
+          if (trace.kind === "assistant_text" && trace.text?.trim()) {
+            texts.push(trace.text);
+            hasAssistantTextTrace = true;
+          }
+        }
+        if (!hasAssistantTextTrace && item.summary?.trim()) {
+          texts.push(item.summary);
+        }
+      }
+    }
+    return buildCodeReviewCommentTargets(texts, executionPath);
+  }, [executionPath, turn.items]);
 
   // Dedicated compaction turns render strictly as a centered horizontal divider with no generic thinking hint or failure card.
   if (turn.kind === "compaction") {
@@ -716,6 +744,13 @@ export function AssistantMessageRow({
         checkpoint={turn.checkpoint}
         restoreContext={checkpointRestoreContext}
       />
+
+      {codeCommentCards.length > 0 && (
+        <AssistantCodeCommentCards
+          cards={codeCommentCards}
+          onOpenComment={onOpenCodeComment}
+        />
+      )}
 
       <AssistantTurnFooterActions
         turn={turn}

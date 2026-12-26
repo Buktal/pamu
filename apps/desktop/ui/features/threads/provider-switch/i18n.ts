@@ -12,16 +12,14 @@ export const providerSwitchLocale = defineLocaleBundle({
       switchBlockedActiveTurn: "请等待当前回复或待处理确认结束后再切换",
       switchInstanceRepairCta: "切换智能体继续",
       stripTargetPending: "下一条消息将切换至 {{target}}",
-      stripSameIdentityHint: "沿用同一外部对话继续（无需搬运历史）",
-      stripFullSummaryHint:
-        "新建外部对话并携带 {{count}} 条近期上下文（本地工作区文件保留）",
+      stripSameIdentityHint: "直接继续当前对话",
+      stripFullSummaryHint: "下一条消息生效 · 携带最近 {{count}} 次回复",
       stripFullSummaryOmittedHint:
-        "新建外部对话并携带 {{count}} 条上下文（省略 {{omitted}} 条，本地工作区文件保留）",
-      stripFreshStartHint:
-        "新建外部对话，仅切换智能体不携带历史对话（本地工作区文件保留）",
-      stripLoadingPreview: "正在计算上下文交接预览…",
-      stripCarryContextOn: "携带近期上下文",
-      stripCarryContextOff: "仅切换不带历史",
+        "下一条消息生效 · 携带最近 {{count}} 次回复（省略 {{omitted}} 次）",
+      stripFreshStartHint: "下一条消息生效 · 全新开始，不带历史",
+      stripLoadingPreview: "正在准备上下文…",
+      stripCarryContextOn: "携带历史",
+      stripCarryContextOff: "不带历史",
       stripUndo: "撤销",
       pendingPreviewDivider: "待发送切换：{{from}} → {{to}}",
       pendingPreviewCarried: "将携带 {{count}} 条上下文",
@@ -51,17 +49,16 @@ export const providerSwitchLocale = defineLocaleBundle({
         "Finish the active reply or pending prompt before switching",
       switchInstanceRepairCta: "Switch agent to continue",
       stripTargetPending: "Next message will switch to {{target}}",
-      stripSameIdentityHint:
-        "Resumes the same external chat seamlessly (no context copy needed)",
+      stripSameIdentityHint: "Continues current chat seamlessly",
       stripFullSummaryHint:
-        "Starts a new external chat carrying {{count}} reply(s) of context (workspace files preserved)",
+        "Applies on next message · carries {{count}} recent reply(s)",
       stripFullSummaryOmittedHint:
-        "Starts a new external chat carrying {{count}} reply(s) ({{omitted}} omitted, workspace files preserved)",
+        "Applies on next message · carries {{count}} reply(s) ({{omitted}} omitted)",
       stripFreshStartHint:
-        "Starts a fresh external chat without history (workspace files preserved)",
-      stripLoadingPreview: "Calculating context handoff preview…",
-      stripCarryContextOn: "Carry recent context",
-      stripCarryContextOff: "Switch without history",
+        "Applies on next message · starts fresh without history",
+      stripLoadingPreview: "Preparing context…",
+      stripCarryContextOn: "Carry history",
+      stripCarryContextOff: "No history",
       stripUndo: "Undo",
       pendingPreviewDivider: "Pending switch: {{from}} → {{to}}",
       pendingPreviewCarried: "Will carry {{count}} reply(s)",

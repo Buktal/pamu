@@ -8,7 +8,13 @@ import { LRUCache } from "lru-cache";
 import { Image as ImageIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getAttachmentPreview } from "@/agent/client";
+import { Pressable } from "@/components/Button";
+import {
+  AttachmentDocumentPreviewDialog,
+  detectDocumentPreviewKind,
+} from "@/components/document-preview";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { ImageLightboxDialog } from "@/components/image-preview";
 import {
   formatAttachmentBytes,
   isImageAttachmentMime,
@@ -39,6 +45,7 @@ function HistoryImageAttachment({
     () =>
       attachment.thumbnailDataUrl ?? previewCache.get(cacheKey)?.url ?? null,
   );
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     if (attachment.thumbnailDataUrl) {
@@ -64,24 +71,82 @@ function HistoryImageAttachment({
   }, [attachment.id, attachment.thumbnailDataUrl, cacheKey, threadId]);
 
   return (
-    <div
-      data-testid={`turn-attachment-${attachment.id}`}
-      data-attachment-kind="image"
-      title={`${attachment.fileName} (${formatAttachmentBytes(attachment.sizeBytes)})`}
-      className="size-12 shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-card"
-    >
-      {src ? (
-        <img
-          src={src}
-          alt={attachment.fileName}
-          className="size-full object-cover"
+    <>
+      <Pressable
+        type="button"
+        data-testid={`turn-attachment-${attachment.id}`}
+        data-attachment-kind="image"
+        title={`${attachment.fileName} (${formatAttachmentBytes(attachment.sizeBytes)})`}
+        disabled={!src}
+        onClick={() => {
+          if (src) setLightboxOpen(true);
+        }}
+        className="size-12 shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-border-subtle bg-card transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+      >
+        {src ? (
+          <img
+            src={src}
+            alt={attachment.fileName}
+            className="size-full object-cover"
+          />
+        ) : (
+          <div className="flex size-full items-center justify-center text-muted-foreground">
+            <ImageIcon className="size-4" />
+          </div>
+        )}
+      </Pressable>
+      <ImageLightboxDialog
+        open={lightboxOpen}
+        onOpenChange={setLightboxOpen}
+        src={src}
+        title={attachment.fileName}
+      />
+    </>
+  );
+}
+
+// Renders one persisted document attachment chip that opens the read-only document preview modal.
+function HistoryDocumentAttachment({
+  threadId,
+  attachment,
+  documentKind,
+}: {
+  threadId: string;
+  attachment: TurnAttachmentMeta;
+  documentKind: NonNullable<ReturnType<typeof detectDocumentPreviewKind>>;
+}) {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  return (
+    <>
+      <Pressable
+        type="button"
+        data-testid={`turn-attachment-${attachment.id}`}
+        data-attachment-kind="file"
+        title={`${attachment.fileName} (${formatAttachmentBytes(attachment.sizeBytes)})`}
+        onClick={() => setPreviewOpen(true)}
+        className="inline-flex h-8 max-w-52 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 text-sm text-foreground transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <WorkspaceFileIcon
+          name={attachment.fileName}
+          kind="file"
+          className="size-4 shrink-0"
         />
-      ) : (
-        <div className="flex size-full items-center justify-center text-muted-foreground">
-          <ImageIcon className="size-4" />
-        </div>
-      )}
-    </div>
+        <span className="truncate font-medium">{attachment.fileName}</span>
+        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+          {formatAttachmentBytes(attachment.sizeBytes)}
+        </span>
+      </Pressable>
+      <AttachmentDocumentPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        threadId={threadId}
+        attachmentId={attachment.id}
+        fileName={attachment.fileName}
+        documentKind={documentKind}
+        sizeBytes={attachment.sizeBytes}
+        targetScopeId={threadId}
+      />
+    </>
   );
 }
 
@@ -103,14 +168,31 @@ export function TurnAttachmentsList({
       data-testid="turn-attachments-list"
       className="mb-2 flex flex-wrap items-center gap-2"
     >
-      {sorted.map((attachment) =>
-        isImageAttachmentMime(attachment.mimeType) ? (
-          <HistoryImageAttachment
-            key={attachment.id}
-            threadId={threadId}
-            attachment={attachment}
-          />
-        ) : (
+      {sorted.map((attachment) => {
+        if (isImageAttachmentMime(attachment.mimeType)) {
+          return (
+            <HistoryImageAttachment
+              key={attachment.id}
+              threadId={threadId}
+              attachment={attachment}
+            />
+          );
+        }
+        const docKind = detectDocumentPreviewKind(
+          attachment.fileName,
+          attachment.mimeType,
+        );
+        if (docKind) {
+          return (
+            <HistoryDocumentAttachment
+              key={attachment.id}
+              threadId={threadId}
+              attachment={attachment}
+              documentKind={docKind}
+            />
+          );
+        }
+        return (
           <div
             key={attachment.id}
             data-testid={`turn-attachment-${attachment.id}`}
@@ -128,8 +210,8 @@ export function TurnAttachmentsList({
               {formatAttachmentBytes(attachment.sizeBytes)}
             </span>
           </div>
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }

@@ -35,6 +35,8 @@ export interface UseThreadForkContextParams {
   workspace: Workspace | null;
   liveCapabilities: ProviderCapabilities | null;
   hasActiveWork: boolean;
+  hasActiveCompaction?: boolean;
+  hasPendingInteraction?: boolean;
 }
 
 // Produces a stable `ThreadForkContext` bridging turn-tail fork controls and `ForkNoticeDivider` jumps.
@@ -44,6 +46,8 @@ export function useThreadForkContext({
   workspace,
   liveCapabilities,
   hasActiveWork,
+  hasActiveCompaction = false,
+  hasPendingInteraction = false,
 }: UseThreadForkContextParams): ThreadForkContext {
   const providerInstances = useSettingsStore(
     (state) => state.settings.providerInstances,
@@ -64,11 +68,15 @@ export function useThreadForkContext({
         workspace,
         liveCapabilities,
         hasActiveWork,
+        hasActiveCompaction,
+        hasPendingInteraction,
         availableInstanceIds,
       }),
     [
       availableInstanceIds,
+      hasActiveCompaction,
       hasActiveWork,
+      hasPendingInteraction,
       liveCapabilities,
       thread,
       turns,

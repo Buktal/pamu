@@ -4,7 +4,6 @@
  * Guarantees local UI commands (`/model`, `/mode`) never shadow provider-native commands.
  */
 import type { SlashCommandInfo, SlashCommandSource } from "@pamu/contracts";
-import type { TranslationKey } from "@/i18n";
 import type {
   ActiveComposerTokenSnapshot,
   ActiveComposerTrigger,
@@ -335,14 +334,25 @@ export function rankSlashCommandCandidates(
   return scored.map((entry) => entry.candidate);
 }
 
-// Maps a slash command candidate source to its localized badge key.
-export function slashCommandBadgeKey(
-  source: SlashCommandCandidate["source"],
-): TranslationKey {
-  switch (source) {
-    case "local":
-      return "composer.slashBadgeLocal";
-    case "native":
-      return "composer.slashBadgeNative";
+// Strips a redundant leading `(plugin)` prefix from a namespaced command's description.
+export function formatSlashCommandDescription(
+  name: string,
+  description: string,
+  argumentHint: string | null,
+): string | undefined {
+  const trimmed = description.trim();
+  if (!trimmed) {
+    const fallback = argumentHint?.trim();
+    return fallback && fallback.length > 0 ? fallback : undefined;
   }
+  const colonIdx = name.indexOf(":");
+  if (colonIdx > 0) {
+    const ns = name.slice(0, colonIdx);
+    const prefix = `(${ns})`;
+    if (trimmed.toLowerCase().startsWith(prefix.toLowerCase())) {
+      const stripped = trimmed.slice(prefix.length).trim();
+      if (stripped.length > 0) return stripped;
+    }
+  }
+  return trimmed;
 }

@@ -12,7 +12,6 @@ export {
   useComposerAttachments,
   useProviderCapabilitiesMap,
 } from "@/features/threads/composer-attachments";
-export { ModelPickerPopover } from "@/features/threads/composer-catalog/ModelPickerPopover";
 export type {
   ProviderInstanceSwitchControl,
   ProviderInstanceSwitchOption,
@@ -39,7 +38,6 @@ export {
   formatCompactTokenCount,
   resolveScopedThreadUsageSummary,
 } from "./context/ContextUsageButton";
-export { PermissionModeSelector } from "./permission/PermissionModeSelector";
 export { getPermissionModeSpec } from "./permission/permissionModes";
 export { QueuedFollowupsStrip } from "./QueuedFollowupsStrip";
 export { QueuedTurnBanner } from "./QueuedTurnBanner";

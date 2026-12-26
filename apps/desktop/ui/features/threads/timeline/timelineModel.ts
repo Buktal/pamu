@@ -22,6 +22,7 @@ import {
   type TurnWorkPresentation,
   toolDisclosureKey,
 } from "@/features/threads/turn/turnWorkModel";
+import { projectAssistantCodeComments } from "@/lib/code-comments";
 
 export interface TimelineRow {
   key: string;
@@ -205,7 +206,8 @@ function scanSegmentsMatches(
     if (segment.kind === "assistant_text") {
       pushFieldMatches(
         ctx,
-        segment.text,
+        projectAssistantCodeComments(segment.text, { streaming: false })
+          .visibleText,
         "assistant_text",
         segment.id,
         ancestors,

@@ -45,7 +45,7 @@ export interface ComposerToolbarProps {
   trailingExtra?: ReactNode;
   submitControl: ReactNode;
   className?: string;
-  onPickAttachments: () => void;
+  onPickAttachments?: () => void;
   onInsertMention: () => void;
   onInsertSlash: () => void;
   onInsertSkill?: () => void;

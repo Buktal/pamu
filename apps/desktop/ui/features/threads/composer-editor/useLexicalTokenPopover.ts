@@ -20,7 +20,9 @@ import {
   KEY_TAB_COMMAND,
 } from "lexical";
 import {
+  type CSSProperties,
   type MutableRefObject,
+  type RefObject,
   useCallback,
   useEffect,
   useRef,
@@ -361,5 +363,83 @@ export function useLexicalTokenPopover({
     selectedIndex: clampedSelectedIndex,
     setSelectedIndex: updateSelectedIndex,
     clearActiveToken,
+  };
+}
+
+const SCROLL_MASK_FADE_PX = 24;
+const SCROLL_MASK_EDGE_EPSILON_PX = 1;
+
+// Builds a vertical CSS gradient mask fading overflowed top/bottom edges of a scrollable popover list.
+function buildScrollMaskStyle(
+  showTop: boolean,
+  showBottom: boolean,
+): CSSProperties | undefined {
+  if (!showTop && !showBottom) return undefined;
+  const topStop = showTop
+    ? `transparent 0px, black ${SCROLL_MASK_FADE_PX}px`
+    : `black 0px, black ${SCROLL_MASK_FADE_PX}px`;
+  const bottomStop = showBottom
+    ? `black calc(100% - ${SCROLL_MASK_FADE_PX}px), transparent 100%`
+    : `black calc(100% - ${SCROLL_MASK_FADE_PX}px), black 100%`;
+  const maskImage = `linear-gradient(to bottom, ${topStop}, ${bottomStop})`;
+  return {
+    WebkitMaskImage: maskImage,
+    maskImage,
+    WebkitMaskRepeat: "no-repeat",
+    maskRepeat: "no-repeat",
+    WebkitMaskSize: "100% 100%",
+    maskSize: "100% 100%",
+  };
+}
+
+// Tracks top/bottom overflow state for hidden-scrollbar token popovers using scroll + ResizeObserver.
+export function usePopoverScrollMask(
+  scrollRef: RefObject<HTMLDivElement | null>,
+  active: boolean,
+  itemCount: number,
+): { maskStyle: CSSProperties | undefined; onScroll: () => void } {
+  const [edges, setEdges] = useState({ showTop: false, showBottom: false });
+
+  const sync = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) {
+      setEdges((prev) =>
+        prev.showTop || prev.showBottom
+          ? { showTop: false, showBottom: false }
+          : prev,
+      );
+      return;
+    }
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    const next =
+      maxScroll <= SCROLL_MASK_EDGE_EPSILON_PX
+        ? { showTop: false, showBottom: false }
+        : {
+            showTop: el.scrollTop > SCROLL_MASK_EDGE_EPSILON_PX,
+            showBottom: el.scrollTop < maxScroll - SCROLL_MASK_EDGE_EPSILON_PX,
+          };
+    setEdges((prev) =>
+      prev.showTop === next.showTop && prev.showBottom === next.showBottom
+        ? prev
+        : next,
+    );
+  }, [scrollRef]);
+
+  useEffect(() => {
+    if (!active || itemCount === 0) {
+      setEdges({ showTop: false, showBottom: false });
+      return;
+    }
+    sync();
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [active, itemCount, scrollRef, sync]);
+
+  return {
+    maskStyle: buildScrollMaskStyle(edges.showTop, edges.showBottom),
+    onScroll: sync,
   };
 }

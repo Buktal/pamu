@@ -36,8 +36,14 @@ import {
   SwitchStrip,
   type ThreadProviderSwitchBinding,
 } from "@/features/threads/provider-switch";
+import type { SelectionQuoteItem } from "@/lib/selection-quotes";
 import type { ThreadDraftError } from "@/state";
+import { useSelectionQuoteStore } from "@/state";
 import { ThreadExportMenu } from "./export";
+import { SelectionQuotesStrip } from "./selection-quotes";
+
+const EMPTY_SELECTION_QUOTES: readonly SelectionQuoteItem[] = [];
+
 import type { ThreadFollowupQueueControls } from "./submission/followupQueueStore";
 import type { ThreadActivityState } from "./submission/threadActivityModel";
 import { useComposerBannerDismissals } from "./submission/useComposerBannerDismissals";
@@ -345,10 +351,14 @@ export function ThreadComposerArea({
   const isHiddenByInteraction =
     activity.composerMode === "hidden_by_interaction";
   const richDraft = draftState.richDraft ?? null;
+  const pendingQuotes = useSelectionQuoteStore(
+    (state) => state.quotesByScope[thread.id] ?? EMPTY_SELECTION_QUOTES,
+  );
   const hasQueueableContent =
     draftState.draft.trim().length > 0 ||
     (richDraft?.references.length ?? 0) > 0 ||
-    (draftState.attachments?.readyMetas?.length ?? 0) > 0;
+    (draftState.attachments?.readyMetas?.length ?? 0) > 0 ||
+    pendingQuotes.length > 0;
   const compactionState = compaction?.state ?? "idle";
   const { compactionReminder, dismissCompactionReminder } =
     useComposerBannerDismissals({
@@ -472,12 +482,22 @@ export function ThreadComposerArea({
             providerSwitcher={providerSwitch?.providerSwitcher}
             className="relative mx-auto flex w-full max-w-4xl flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
-              <ComposerDraftNotices
-                draftTruncated={draftState.truncated}
-                draftError={draftState.error ?? null}
-                onDismissDraftTruncated={draftState.onDismissTruncated}
-                onDismissDraftError={draftState.onDismissError}
-              />
+              <>
+                <ComposerDraftNotices
+                  draftTruncated={draftState.truncated}
+                  draftError={draftState.error ?? null}
+                  onDismissDraftTruncated={draftState.onDismissTruncated}
+                  onDismissDraftError={draftState.onDismissError}
+                />
+                <SelectionQuotesStrip
+                  quotes={pendingQuotes}
+                  onRemove={(quoteId) =>
+                    useSelectionQuoteStore
+                      .getState()
+                      .removeQuote(thread.id, quoteId)
+                  }
+                />
+              </>
             }
             errorMessage={draftState.sendError}
             onDismissError={draftState.onDismissSendError}
@@ -499,6 +519,7 @@ export function ThreadComposerArea({
               compaction?.onCompact && !pendingSwitchDraft ? (
                 <ContextUsageButton
                   threadId={thread.id}
+                  instanceId={thread.instanceId}
                   usage={thread.contextUsage}
                   pending={thread.contextUsagePending}
                   compactSupported={Boolean(provider.capabilities?.compact)}

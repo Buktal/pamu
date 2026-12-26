@@ -315,16 +315,33 @@ function flushWorkRun(
   });
 }
 
+// Returns true when a raw subagent wrapper tool call duplicates a `subagent_summary` row on the same turn.
+function isRedundantSubagentWrapperToolCall(
+  item: TurnItem,
+  hasSubagentSummary: boolean,
+): boolean {
+  if (!hasSubagentSummary || item.kind !== "tool_call") return false;
+  if (item.toolKind !== "other") return false;
+  const normalized = item.toolName.trim().toLowerCase();
+  return (
+    normalized === "agent" || normalized === "task" || normalized === "subagent"
+  );
+}
+
 // Segments ordered TurnItems into assistant prose, single work rows, and consecutive activity groups.
 function segmentItems(
   turnId: string,
   items: readonly TurnItem[],
   options: BuildTurnWorkOptions,
+  hasSubagentSummary = items.some((entry) => entry.kind === "subagent_summary"),
 ): TurnContentSegment[] {
   const segments: TurnContentSegment[] = [];
   let pendingWork: WorkTurnItem[] = [];
 
   for (const item of items) {
+    if (isRedundantSubagentWrapperToolCall(item, hasSubagentSummary)) {
+      continue;
+    }
     if (item.kind === "failure") {
       // Turn-level failures render in the dedicated TurnFailureCard and also split adjacent work runs.
       flushWorkRun(turnId, pendingWork, segments);
@@ -470,6 +487,9 @@ function computeTurnWorkPresentation(
     };
   }
 
+  const hasSubagentSummary = turn.items.some(
+    (entry) => entry.kind === "subagent_summary",
+  );
   // Completed turns fold all pre-final-answer work behind a single "Worked for Xs >" disclosure row.
   if (turn.status === "completed") {
     let lastTextIndex = -1;
@@ -484,7 +504,12 @@ function computeTurnWorkPresentation(
     if (lastTextIndex > 0) {
       const preFinalItems = turn.items.slice(0, lastTextIndex);
       const finalAndAfterItems = turn.items.slice(lastTextIndex);
-      const preFinalSegments = segmentItems(turn.id, preFinalItems, {});
+      const preFinalSegments = segmentItems(
+        turn.id,
+        preFinalItems,
+        {},
+        hasSubagentSummary,
+      );
       const workItemCount = countWorkItemsInSegments(preFinalSegments);
 
       if (workItemCount > 0) {
@@ -492,7 +517,12 @@ function computeTurnWorkPresentation(
           0,
           (turn.completedAt ?? turn.startedAt) - turn.startedAt,
         );
-        const finalSegments = segmentItems(turn.id, finalAndAfterItems, {});
+        const finalSegments = segmentItems(
+          turn.id,
+          finalAndAfterItems,
+          {},
+          hasSubagentSummary,
+        );
         return {
           workFold: {
             id: `${turn.id}:work-fold`,
@@ -531,7 +561,7 @@ export function formatWorkDurationParts(
 }
 
 // Attempts to parse a JSON object from a tool's structured input string for concise summary extraction.
-function tryParseInputRecord(
+export function tryParseInputRecord(
   input: string | null,
 ): Record<string, unknown> | null {
   if (!input) return null;
@@ -649,7 +679,7 @@ export function extractNonCommandDetailSummary(
 }
 
 // Extracts the first non-empty string field from a parsed JSON tool input record.
-function firstInputString(
+export function firstInputString(
   record: Record<string, unknown> | null,
   keys: readonly string[],
 ): string | null {

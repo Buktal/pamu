@@ -8,6 +8,10 @@ import { type ReactNode, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import {
+  MarkdownWorkspaceContext,
+  type MarkdownWorkspaceContextValue,
+} from "@/components/markdown";
 import { AppSpinner } from "@/components/Spinner";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import {
@@ -15,6 +19,8 @@ import {
   useProviderCapabilitiesMap,
 } from "@/features/threads/composer";
 import { useThreadProviderSwitch } from "@/features/threads/provider-switch";
+import type { CodeReviewCommentTarget } from "@/lib/code-comments";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { useNavigationStore } from "@/state";
 import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
@@ -83,6 +89,8 @@ interface ThreadViewProps {
   renderMissingWorktreeBanner?: (
     params: MissingWorktreeBannerRenderParams,
   ) => ReactNode;
+  /** Opens a clicked inline code review comment inside the workspace file preview pane. */
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }
 
 // Renders the active thread's search overlay, archived/origin banners, status alerts, and timeline stage.
@@ -112,6 +120,7 @@ function ThreadStageContent({
   handleEditAndResend,
   pendingRecovery,
   dismissRecoveryTurn,
+  onOpenCodeComment,
 }: {
   threadId: string;
   summary: ThreadProjectionSummary;
@@ -146,12 +155,21 @@ function ThreadStageContent({
   handleEditAndResend: (source: EditAndResendSource) => void;
   pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
   dismissRecoveryTurn: (turnId: string) => void;
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { projectedThread, turns } = summary;
+  const markdownWorkspaceCtx = useMemo(
+    () =>
+      buildThreadMarkdownWorkspaceContext(
+        summary,
+        workspace?.isGitRepo ?? false,
+      ),
+    [summary, workspace?.isGitRepo],
+  );
 
   return (
-    <>
+    <MarkdownWorkspaceContext.Provider value={markdownWorkspaceCtx}>
       {summary.isArchived && (
         <ArchivedThreadBanner
           thread={projectedThread}
@@ -268,6 +286,8 @@ function ThreadStageContent({
             onCancelCompaction={() => void actions.handleCancelCompaction()}
             subagentControls={actions.subagentControls}
             forkContext={forkContext}
+            executionPath={summary.resolvedExecutionPath}
+            onOpenCodeComment={onOpenCodeComment}
             onEditAndResend={
               actions.activity.composerEditable
                 ? handleEditAndResend
@@ -291,7 +311,7 @@ function ThreadStageContent({
           onDismiss={() => dismissRecoveryTurn(pendingRecovery.turnId)}
         />
       )}
-    </>
+    </MarkdownWorkspaceContext.Provider>
   );
 }
 
@@ -452,6 +472,42 @@ function ThreadViewBottomDock(params: {
   );
 }
 
+// Builds the checkpoint restore eligibility descriptor for timeline rows.
+function buildCheckpointRestoreContext(
+  summary: ReturnType<typeof useThreadProjectionState>["summary"],
+  hasPendingInteraction: boolean,
+  writeLeaseBusy: boolean,
+): CheckpointRestoreContext {
+  return {
+    isArchived: summary.isArchived,
+    workspaceMissing: summary.workspaceMissing,
+    worktreeMissing: summary.worktreeMissing,
+    hasPendingInteraction,
+    activeTurnStatus: summary.anyActiveTurn?.status ?? null,
+    writeLeaseBusy,
+  };
+}
+
+// Builds the optional workspace link context passed into thread timelines and Markdown renderers.
+function buildThreadMarkdownWorkspaceContext(
+  summary: ThreadProjectionSummary,
+  isGitRepo: boolean,
+): MarkdownWorkspaceContextValue | null {
+  if (!summary.threadWorkspaceId || !summary.resolvedExecutionPath) {
+    return null;
+  }
+  return {
+    workspaceId: summary.threadWorkspaceId,
+    worktreePath: summary.threadWorktreePath,
+    rootKey: buildExecutionRootKey(
+      summary.threadWorkspaceId,
+      summary.threadWorktreePath,
+    ),
+    executionPath: summary.resolvedExecutionPath,
+    isGitRepo,
+  };
+}
+
 // Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.
 export function ThreadView(props: ThreadViewProps) {
   const { thread, workspace, writeLeaseBusy = false } = props;
@@ -540,6 +596,8 @@ export function ThreadView(props: ThreadViewProps) {
     workspace,
     liveCapabilities: snapshot?.capabilities ?? null,
     hasActiveWork,
+    hasActiveCompaction: compactionState !== "idle",
+    hasPendingInteraction,
   });
   const search = useThreadSearch({
     rows,
@@ -549,14 +607,12 @@ export function ThreadView(props: ThreadViewProps) {
     onInterrupt: actions.handleInterrupt,
   });
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
-    () => ({
-      isArchived: summary.isArchived,
-      workspaceMissing: summary.workspaceMissing,
-      worktreeMissing: summary.worktreeMissing,
-      hasPendingInteraction,
-      activeTurnStatus: summary.anyActiveTurn?.status ?? null,
-      writeLeaseBusy,
-    }),
+    () =>
+      buildCheckpointRestoreContext(
+        summary,
+        hasPendingInteraction,
+        writeLeaseBusy,
+      ),
     [hasPendingInteraction, summary, writeLeaseBusy],
   );
   const threadSubagents = useMemo(() => collectThreadSubagents(turns), [turns]);
@@ -645,6 +701,7 @@ export function ThreadView(props: ThreadViewProps) {
         handleEditAndResend={dailyDriver.handleEditAndResend}
         pendingRecovery={pendingRecovery}
         dismissRecoveryTurn={dismissRecoveryTurn}
+        onOpenCodeComment={props.onOpenCodeComment}
       />
       <ThreadViewBottomDock
         props={props}

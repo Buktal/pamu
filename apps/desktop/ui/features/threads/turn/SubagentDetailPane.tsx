@@ -1,10 +1,11 @@
 /**
  * Read-only subagent detail pane rendered inside a dynamic side-pane tab.
  * Projects live and persisted `TurnItem::SubagentSummary` fields directly from `useThreadProjection`
- * with bounded trace rendering, honest summary-only fallback, omission notices, and optional Stop action.
+ * with a full-width collapsible prompt card, bounded trace rendering, inline review comment cards,
+ * honest summary fallback, and optional Stop action.
  */
 
-import type { SubagentTraceEntry, ThreadSnapshot } from "@pamu/contracts";
+import type { SubagentTraceEntry } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   AlertCircle,
@@ -16,7 +17,7 @@ import {
   ListTodo,
   Wrench,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cancelSubagent } from "@/agent/client";
 import { useThreadProjection } from "@/agent/projection";
@@ -27,8 +28,15 @@ import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import { AssistantCodeCommentCards } from "@/features/threads/code-comments";
+import {
+  buildCodeReviewCommentTargets,
+  type CodeReviewCommentTarget,
+  projectAssistantCodeComments,
+} from "@/lib/code-comments";
 import { appToast, type SubagentSidePaneTab } from "@/state";
 import {
+  findSubagentSummaryInSnapshot,
   isSubagentActiveStatus,
   SUBAGENT_STATUS_LABEL_KEYS,
   SubagentStatusAvatar,
@@ -36,42 +44,20 @@ import {
 } from "./SubagentSummaryRow";
 import { ToolKindIcon, ToolProgressBar } from "./ToolCallRow";
 
-const PROMPT_COLLAPSE_THRESHOLD_PX = 121;
-const PROMPT_COLLAPSED_HEIGHT_PX = 120;
+const PROMPT_COLLAPSE_THRESHOLD_PX = 108;
+const PROMPT_COLLAPSED_HEIGHT_PX = 100;
 
-// Resolves the live or persisted `TurnItem::SubagentSummary` matching one open subagent tab.
-export function findSubagentSummaryInSnapshot(
-  snapshot: ThreadSnapshot | null | undefined,
-  tab: Pick<SubagentSidePaneTab, "turnId" | "itemId" | "subagentId">,
-): SubagentSummaryRowItem | null {
-  if (!snapshot) return null;
-  for (const turn of snapshot.turns) {
-    if (tab.turnId && turn.id !== tab.turnId) continue;
-    for (const item of turn.items) {
-      if (
-        item.kind === "subagent_summary" &&
-        (item.id === tab.itemId || item.subagentId === tab.subagentId)
-      ) {
-        return item;
-      }
-    }
-  }
-  // Fallback scan across all loaded turns if turnId changed or was omitted.
-  for (const turn of snapshot.turns) {
-    for (const item of turn.items) {
-      if (
-        item.kind === "subagent_summary" &&
-        (item.id === tab.itemId || item.subagentId === tab.subagentId)
-      ) {
-        return item;
-      }
-    }
-  }
-  return null;
+// Formats live elapsed duration for the active subagent footer.
+function formatElapsedSecondsLabel(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  if (safe < 60) return `${safe}s`;
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${mins}m ${String(rem).padStart(2, "0")}s`;
 }
 
-// Renders a right-aligned delegated prompt bubble with 120px long-message collapse matching user turns.
-function SubagentPromptBubble({ prompt }: { prompt: string }) {
+// Full-width recessed delegated task prompt card with bottom fade and chevron toggle.
+function SubagentPromptCard({ prompt }: { prompt: string }) {
   const { t } = useTranslation();
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [collapsible, setCollapsible] = useState(false);
@@ -96,47 +82,50 @@ function SubagentPromptBubble({ prompt }: { prompt: string }) {
   const collapsed = collapsible && !expanded;
 
   return (
-    <div className="flex w-full justify-end">
-      <div className="relative max-w-[min(100%,32rem)] rounded-xl rounded-tr-xs border border-border bg-message-user px-3.5 py-2.5 text-base leading-[1.6] text-foreground">
-        <div
-          ref={contentRef}
-          style={
-            collapsed
-              ? { maxHeight: `${PROMPT_COLLAPSED_HEIGHT_PX}px` }
-              : undefined
-          }
-          className={cn(
-            "whitespace-pre-wrap break-words transition-[max-height] duration-300 ease-out motion-reduce:transition-none",
-            collapsed && "overflow-hidden pamu-user-bubble-collapsed-mask",
-          )}
-        >
-          {prompt}
-        </div>
-        {collapsible && (
-          <div className="mt-1 flex justify-center">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-expanded={expanded}
-              aria-label={
-                expanded
-                  ? t("thread.collapseUserMessage")
-                  : t("thread.expandUserMessage")
-              }
-              onClick={() => setExpanded((prev) => !prev)}
-              className="size-6 rounded-full text-muted-foreground hover:bg-hover hover:text-foreground"
-            >
-              <ChevronDown
-                className={cn(
-                  "size-3.5 transition-transform duration-200 motion-reduce:transition-none",
-                  expanded && "rotate-180",
-                )}
-              />
-            </Button>
-          </div>
+    <div
+      data-testid="subagent-prompt-card"
+      className="relative w-full rounded-xl border border-border bg-surface px-4 py-3 text-base leading-[1.6] text-foreground"
+    >
+      <div
+        ref={contentRef}
+        style={
+          collapsed
+            ? { maxHeight: `${PROMPT_COLLAPSED_HEIGHT_PX}px` }
+            : undefined
+        }
+        className={cn(
+          "whitespace-pre-wrap break-words transition-[max-height] duration-200 ease-out motion-reduce:transition-none",
+          collapsed && "overflow-hidden pamu-user-bubble-collapsed-mask",
         )}
+      >
+        {prompt}
       </div>
+      {collapsible && (
+        <div
+          className={cn("flex justify-center", collapsed ? "mt-0.5" : "mt-1.5")}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-expanded={expanded}
+            aria-label={
+              expanded
+                ? t("thread.collapseUserMessage")
+                : t("thread.expandUserMessage")
+            }
+            onClick={() => setExpanded((prev) => !prev)}
+            className="size-6 rounded-full text-muted-foreground hover:bg-hover hover:text-foreground"
+          >
+            <ChevronDown
+              className={cn(
+                "size-3.5 transition-transform duration-200 motion-reduce:transition-none",
+                expanded && "rotate-180",
+              )}
+            />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -144,25 +133,31 @@ function SubagentPromptBubble({ prompt }: { prompt: string }) {
 // Renders one bounded read-only subagent trace entry using compact timeline disclosures and Markdown.
 function SubagentTraceEntryCard({
   entry,
-  streaming,
+  parentActive,
 }: {
   entry: SubagentTraceEntry;
-  streaming: boolean;
+  parentActive: boolean;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(() => Boolean(entry.error));
 
   if (entry.kind === "assistant_text") {
+    const visibleText = entry.text
+      ? projectAssistantCodeComments(entry.text, {
+          streaming: parentActive && !entry.completed,
+        }).visibleText
+      : "";
+    if (!visibleText.trim() && !entry.truncated) return null;
     return (
       <div
         data-testid="subagent-trace-entry"
         data-trace-kind="assistant_text"
         className="flex flex-col gap-1"
       >
-        {entry.text && (
+        {visibleText.trim() && (
           <MarkdownContent
-            content={entry.text}
-            streaming={streaming && !entry.completed}
+            content={visibleText}
+            streaming={parentActive && !entry.completed}
           />
         )}
         {entry.truncated && (
@@ -179,6 +174,7 @@ function SubagentTraceEntryCard({
       ?.split(/\r?\n/)
       .find((l) => l.trim())
       ?.trim();
+    const reasoningActive = parentActive && !entry.completed;
     return (
       <Collapsible
         open={open}
@@ -195,12 +191,11 @@ function SubagentTraceEntryCard({
         >
           <Brain className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/trace:text-foreground" />
           <span
-            className={cn(
-              "shrink-0",
-              streaming && !entry.completed && "pamu-shimmer-text",
-            )}
+            className={cn("shrink-0", reasoningActive && "pamu-shimmer-text")}
           >
-            {entry.title ?? t("thread.reasoningLabel")}
+            {reasoningActive
+              ? t("thread.reasoningRunning")
+              : (entry.title ?? t("thread.reasoningLabel"))}
           </span>
           {!open && previewLine && (
             <span className="min-w-0 truncate text-subtle-foreground [mask-image:linear-gradient(to_right,black_80%,transparent)]">
@@ -218,7 +213,7 @@ function SubagentTraceEntryCard({
         </Pressable>
         {entry.text && (
           <SmoothCollapsibleContent>
-            <div className="ml-2 border-l border-border pl-3.5 py-0.5 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground">
+            <div className="ml-2 border-l border-border py-0.5 pl-3.5 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground">
               {entry.text}
             </div>
           </SmoothCollapsibleContent>
@@ -228,7 +223,8 @@ function SubagentTraceEntryCard({
   }
 
   if (entry.kind === "tool_call") {
-    const running = entry.status === "running" && !entry.completed;
+    const running =
+      parentActive && entry.status === "running" && !entry.completed;
     const failed = entry.status === "failed";
     const hasDetails = Boolean(
       entry.inputPreview || entry.output || entry.error || entry.truncated,
@@ -360,24 +356,83 @@ function SubagentTraceEntryCard({
   );
 }
 
+// Active elapsed footer ticking once per second while a subagent runs.
+function SubagentActiveFooter({
+  startedAt,
+  summary,
+  statusLabel,
+}: {
+  startedAt: number;
+  summary: string | null;
+  statusLabel: string;
+}) {
+  const [elapsedSec, setElapsedSec] = useState(() =>
+    Math.max(0, Math.floor((Date.now() - startedAt) / 1000)),
+  );
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [startedAt]);
+
+  const stepText =
+    summary && summary.trim() !== "Agent" && summary.trim() !== "Task"
+      ? summary
+      : statusLabel;
+
+  return (
+    <div className="flex items-center gap-2 py-1 text-base text-subtle-foreground">
+      <AppSpinner className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate pamu-shimmer-text pamu-shimmer-text-subtle">
+        {stepText}
+      </span>
+      <span className="shrink-0 font-mono text-sm tabular-nums text-subtle-foreground">
+        {formatElapsedSecondsLabel(elapsedSec)}
+      </span>
+    </div>
+  );
+}
+
 export interface SubagentDetailPaneContentProps {
   item: SubagentSummaryRowItem;
+  executionPath?: string | null;
   canCancel?: boolean;
   cancelling?: boolean;
   onCancel?: () => void;
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }
 
 // Pure presentational read-only subagent detail view testable without projection store wiring.
 export function SubagentDetailPaneContent({
   item,
+  executionPath = null,
   canCancel = false,
   cancelling = false,
   onCancel,
+  onOpenCodeComment,
 }: SubagentDetailPaneContentProps) {
   const { t } = useTranslation();
   const isActive = isSubagentActiveStatus(item.status);
   const statusLabel = t(SUBAGENT_STATUS_LABEL_KEYS[item.status]);
   const showStop = isActive && item.canCancel && Boolean(canCancel && onCancel);
+  const hasAssistantTextTrace = item.traceItems.some(
+    (entry) => entry.kind === "assistant_text" && Boolean(entry.text?.trim()),
+  );
+  const commentCards = useMemo(() => {
+    const texts = item.traceItems
+      .filter((entry) => entry.kind === "assistant_text" && entry.text)
+      .map((entry) => entry.text ?? "");
+    if (!hasAssistantTextTrace && item.summary) texts.push(item.summary);
+    return buildCodeReviewCommentTargets(texts, executionPath);
+  }, [executionPath, hasAssistantTextTrace, item.summary, item.traceItems]);
+  const showFallbackSummary = Boolean(
+    item.summary &&
+      !hasAssistantTextTrace &&
+      item.summary.trim() !== "Agent" &&
+      item.summary.trim() !== "Task" &&
+      item.summary.trim() !== (item.taskTitle ?? "").trim(),
+  );
 
   return (
     <div
@@ -445,7 +500,7 @@ export function SubagentDetailPaneContent({
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           {item.promptPreview && (
-            <SubagentPromptBubble prompt={item.promptPreview} />
+            <SubagentPromptCard prompt={item.promptPreview} />
           )}
 
           {item.error && (
@@ -488,7 +543,7 @@ export function SubagentDetailPaneContent({
                 />
               )}
 
-              {item.traceItems.length === 0 ? (
+              {item.traceItems.length === 0 && !showFallbackSummary ? (
                 <p className="m-0 py-4 text-center text-base text-subtle-foreground">
                   {t("subagents.detailEmptyTraceHint")}
                 </p>
@@ -498,21 +553,37 @@ export function SubagentDetailPaneContent({
                     <SubagentTraceEntryCard
                       key={entry.itemId}
                       entry={entry}
-                      streaming={isActive}
+                      parentActive={isActive}
                     />
                   ))}
+                  {showFallbackSummary && item.summary && (
+                    <MarkdownContent
+                      content={
+                        projectAssistantCodeComments(item.summary, {
+                          streaming: isActive,
+                        }).visibleText
+                      }
+                      streaming={isActive}
+                    />
+                  )}
                 </div>
               )}
             </section>
           )}
 
+          {commentCards.length > 0 && (
+            <AssistantCodeCommentCards
+              cards={commentCards}
+              onOpenComment={onOpenCodeComment}
+            />
+          )}
+
           {isActive && (
-            <div className="flex items-center gap-2 py-1 text-base text-subtle-foreground">
-              <AppSpinner className="size-3.5 shrink-0" />
-              <span className="truncate pamu-shimmer-text pamu-shimmer-text-subtle">
-                {item.summary || statusLabel}
-              </span>
-            </div>
+            <SubagentActiveFooter
+              startedAt={item.startedAt}
+              summary={item.summary}
+              statusLabel={statusLabel}
+            />
           )}
         </div>
       </div>
@@ -521,7 +592,15 @@ export function SubagentDetailPaneContent({
 }
 
 // Connected read-only subagent detail pane subscribed to the active thread projection.
-export function SubagentDetailPane({ tab }: { tab: SubagentSidePaneTab }) {
+export function SubagentDetailPane({
+  tab,
+  executionPath = null,
+  onOpenCodeComment,
+}: {
+  tab: SubagentSidePaneTab;
+  executionPath?: string | null;
+  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
+}) {
   const { t } = useTranslation();
   const projection = useThreadProjection(tab.threadId);
   const [cancelling, setCancelling] = useState(false);
@@ -571,9 +650,11 @@ export function SubagentDetailPane({ tab }: { tab: SubagentSidePaneTab }) {
   return (
     <SubagentDetailPaneContent
       item={item}
+      executionPath={executionPath}
       canCancel={canCancel}
       cancelling={cancelling}
       onCancel={handleCancel}
+      onOpenCodeComment={onOpenCodeComment}
     />
   );
 }

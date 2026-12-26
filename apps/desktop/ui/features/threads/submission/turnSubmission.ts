@@ -24,7 +24,16 @@ import type {
   ComposerRichDraftPayload,
 } from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 import { extractErrorMessage } from "@/i18n";
-import { useDraftStore, useSettingsStore } from "@/state";
+import {
+  parsePromptSelectionQuotes,
+  serializePromptWithQuotes,
+} from "@/lib/selection-quotes";
+import {
+  HOME_COMPOSER_SCOPE,
+  useDraftStore,
+  useSelectionQuoteStore,
+  useSettingsStore,
+} from "@/state";
 import type { ThreadRecoveryBannerModel } from "./recoveryModel";
 import {
   dispatchIdempotentTurn,
@@ -73,6 +82,7 @@ export interface SubmitComposerTurnParams {
   workspacePath: string | null;
   workspaceId?: string | null;
   worktreePath?: string | null;
+  quoteScopeId?: string | null;
   execution: TurnExecutionSettings;
   readSnapshot: () => ComposerSubmissionSnapshot;
   readReadyAttachments: () => TurnAttachmentMeta[];
@@ -162,7 +172,9 @@ export async function persistTurnExecutionDefaults(
   await useSettingsStore
     .getState()
     .setProviderExecutionDefaults(execution.instanceId, {
-      lastPermissionMode: execution.permissionMode,
+      ...(execution.permissionMode !== "full_access"
+        ? { lastPermissionMode: execution.permissionMode }
+        : {}),
       lastModelId: execution.modelId,
       lastReasoningEffort: execution.reasoningEffort,
     });
@@ -181,13 +193,15 @@ export function handoffFailedHomeSubmission({
       .getState()
       .handoffScope(HOME_ATTACHMENT_SCOPE, threadId);
   }
+  useSelectionQuoteStore.getState().moveQuotes(HOME_COMPOSER_SCOPE, threadId);
   threadSubmitRegistry.seedPending(
     threadId,
     submission.prompt,
     submission.turnId,
   );
+  const { visiblePrompt } = parsePromptSelectionQuotes(submission.prompt);
   const drafts = useDraftStore.getState();
-  drafts.setThreadDraft(threadId, submission.prompt, richDraft);
+  drafts.setThreadDraft(threadId, visiblePrompt, richDraft);
   drafts.setThreadSendError(threadId, errorMessage);
 }
 
@@ -252,10 +266,15 @@ export async function submitComposerTurn(
   const snapshot = params.readSnapshot();
   const attachments = params.readReadyAttachments();
   const hasAttachments = attachments.length > 0;
+  const initialQuotes = params.quoteScopeId
+    ? (useSelectionQuoteStore.getState().quotesByScope[params.quoteScopeId] ??
+      [])
+    : [];
   if (
     snapshot.prompt.trim().length === 0 &&
     snapshot.references.length === 0 &&
-    !hasAttachments
+    !hasAttachments &&
+    initialQuotes.length === 0
   ) {
     return { status: "empty" };
   }
@@ -282,12 +301,24 @@ export async function submitComposerTurn(
     const threadId = await params.resolveTargetThreadId();
     if (!threadId) return { status: "thread_not_created" };
 
+    const pendingQuotes = params.quoteScopeId
+      ? (useSelectionQuoteStore.getState().quotesByScope[params.quoteScopeId] ??
+        [])
+      : [];
+    const wirePrompt = serializePromptWithQuotes(
+      snapshot.prompt,
+      pendingQuotes,
+    );
+
     let failureMessage: string | null = null;
     const sent = await dispatchIdempotentTurn({
       guard: params.guard,
       threadId,
-      readDraft: () => snapshot.prompt,
-      allowEmptyPrompt: hasAttachments || validated.references.length > 0,
+      readDraft: () => wirePrompt,
+      allowEmptyPrompt:
+        hasAttachments ||
+        validated.references.length > 0 ||
+        pendingQuotes.length > 0,
       fromPreparation: true,
       send: (sendParams) =>
         sendTurnOnLatestTail({
@@ -305,6 +336,9 @@ export async function submitComposerTurn(
       onSubmittingChange: () => {},
       onBeforeSend: () => params.onBeforeSend(threadId),
       onSuccess: () => {
+        if (params.quoteScopeId && pendingQuotes.length > 0) {
+          useSelectionQuoteStore.getState().clearQuotes(params.quoteScopeId);
+        }
         params.onSuccess(threadId, hasAttachments);
         void persistTurnExecutionDefaults(params.execution);
       },

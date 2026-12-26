@@ -6,6 +6,8 @@
 
 import type {
   CommitProviderSwitchResult,
+  ProviderAccentColor,
+  ProviderKind,
   ProviderSwitchPreview,
 } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
@@ -18,13 +20,18 @@ export interface SwitchTargetOption {
   instanceId: string;
   displayName: string;
   provider: string;
+  providerKind?: ProviderKind;
+  accentColor?: ProviderAccentColor | null;
   defaultModelId?: string | null;
+  defaultReasoningEffort?: string | null;
 }
 
 export interface PendingProviderSwitchDraft {
   targetInstanceId: string;
   targetDisplayName: string;
   targetProvider: string;
+  targetProviderKind?: ProviderKind;
+  targetAccentColor?: ProviderAccentColor | null;
   targetModelId: string | null;
   targetReasoningEffort: string | null;
   carryContext: boolean;
@@ -215,8 +222,10 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
             targetInstanceId: target.instanceId,
             targetDisplayName: target.displayName,
             targetProvider: target.provider,
+            targetProviderKind: target.providerKind,
+            targetAccentColor: target.accentColor ?? null,
             targetModelId: target.defaultModelId ?? null,
-            targetReasoningEffort: null,
+            targetReasoningEffort: target.defaultReasoningEffort ?? null,
             carryContext,
             isRepairMode,
             preview: null,

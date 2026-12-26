@@ -7,12 +7,15 @@
 
 import type {
   ModelInfo,
+  ProviderAccentColor,
   ProviderCatalogSnapshot,
+  ProviderKind,
   ProviderLaunchSpec,
 } from "@pamu/contracts";
-import { ChevronDown, Cpu } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { Pressable } from "@/components/Button";
 import { RollingTriggerLabel } from "@/components/motion";
 import {
@@ -23,6 +26,7 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import type { TranslationKey } from "@/i18n";
 import {
   formatShortcutLabel,
   getShortcutSpec,
@@ -51,6 +55,8 @@ import { useProviderCatalog } from "./useProviderCatalog";
 
 export interface ModelPickerContentProps {
   providerLabel: string;
+  providerAccentColor?: ProviderAccentColor | null;
+  providerKind?: ProviderKind;
   providerDotClass?: string;
   snapshot: ProviderCatalogSnapshot;
   isLoading: boolean;
@@ -105,9 +111,74 @@ function isPointInSubmenuCorridor(
   );
 }
 
+// Resolves the discrete reasoning effort label and index for the selected model.
+function resolveModelPickerEffortView(
+  selectedModel: ModelInfo | null,
+  reasoningEffort: string | null,
+  t: (key: TranslationKey) => string,
+) {
+  const effortLevels = selectedModel?.effortLevels ?? [];
+  const activeEffort = resolveEffectiveReasoningEffort(
+    selectedModel,
+    reasoningEffort,
+  );
+  const activeEffortIndex = activeEffort
+    ? Math.max(0, effortLevels.indexOf(activeEffort))
+    : 0;
+  const activeEffortLabel = activeEffort
+    ? (() => {
+        const key = effortLevelLabelKey(activeEffort);
+        return key ? t(key) : activeEffort;
+      })()
+    : "—";
+  return { effortLevels, activeEffort, activeEffortIndex, activeEffortLabel };
+}
+
+// Renders the floating cascading provider-instance submenu anchored beside the picker popover.
+function ModelPickerProviderSubmenu({
+  submenuRef,
+  submenuSide,
+  ariaLabel,
+  switcher,
+  onClose,
+  onOpenProviderSettings,
+}: {
+  submenuRef: React.RefObject<HTMLDivElement | null>;
+  submenuSide: "left" | "right";
+  ariaLabel: string;
+  switcher: ProviderInstanceSwitchControl;
+  onClose: () => void;
+  onOpenProviderSettings?: () => void;
+}) {
+  return (
+    <div
+      ref={submenuRef}
+      role="dialog"
+      aria-label={ariaLabel}
+      data-testid="model-picker-provider-submenu"
+      className={
+        submenuSide === "right"
+          ? "absolute top-0 left-full z-30 pl-1.5"
+          : "absolute top-0 right-full z-30 pr-1.5"
+      }
+    >
+      <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md">
+        <ModelPickerInstanceList
+          switcher={switcher}
+          compactSubmenu
+          onBack={onClose}
+          onOpenProviderSettings={onOpenProviderSettings}
+        />
+      </div>
+    </div>
+  );
+}
+
 // Renders the interactive popover interior composing header, search, error banner, option list, and effort slider.
 export function ModelPickerContent({
   providerLabel,
+  providerAccentColor = null,
+  providerKind,
   providerDotClass = "bg-subtle-foreground",
   snapshot,
   isLoading,
@@ -172,20 +243,17 @@ export function ModelPickerContent({
     return () => window.removeEventListener("pointermove", handlePointerMove);
   }, [submenuOpen, submenuSide]);
 
-  // Closes only the floating provider submenu on Escape so the outer picker popover stays open.
-  useEffect(() => {
-    if (!submenuOpen || typeof window === "undefined") return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+  // Handles Escape inside the popover capture phase so closing the submenu preserves the outer picker.
+  const handleContentKeyDownCapture = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!submenuOpen || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       setSubmenuOpen(false);
       providerTriggerRef.current?.focus();
-    };
-    window.addEventListener("keydown", handleKeyDown, { capture: true });
-    return () =>
-      window.removeEventListener("keydown", handleKeyDown, { capture: true });
-  }, [submenuOpen]);
+    },
+    [submenuOpen],
+  );
 
   const handleHeaderHoverOpenSubmenu = useCallback(() => {
     if (
@@ -233,20 +301,11 @@ export function ModelPickerContent({
     () => findSelectedCatalogModel(snapshot.models, modelId),
     [modelId, snapshot.models],
   );
-  const effortLevels = selectedModel?.effortLevels ?? [];
-  const activeEffort = useMemo(
-    () => resolveEffectiveReasoningEffort(selectedModel, reasoningEffort),
-    [reasoningEffort, selectedModel],
-  );
-  const activeEffortIndex = activeEffort
-    ? Math.max(0, effortLevels.indexOf(activeEffort))
-    : 0;
-  const activeEffortLabel = activeEffort
-    ? (() => {
-        const key = effortLevelLabelKey(activeEffort);
-        return key ? t(key) : activeEffort;
-      })()
-    : "—";
+  const { effortLevels, activeEffort, activeEffortIndex, activeEffortLabel } =
+    useMemo(
+      () => resolveModelPickerEffortView(selectedModel, reasoningEffort, t),
+      [reasoningEffort, selectedModel, t],
+    );
 
   const busy = isLoading || isRefreshing;
 
@@ -262,15 +321,35 @@ export function ModelPickerContent({
     );
   };
 
-  if (activeView === "instances" && providerSwitcher) {
+  const inlineProviderSwitcher = useMemo<
+    ProviderInstanceSwitchControl | undefined
+  >(
+    () =>
+      providerSwitcher
+        ? {
+            ...providerSwitcher,
+            onSelectInstance: (option) => {
+              // Keep the popover open on the newly selected agent so users can pick a model/effort immediately.
+              setSubmenuOpen(false);
+              setSearchQuery("");
+              setActiveView("models");
+              providerSwitcher.onSelectInstance(option);
+            },
+          }
+        : undefined,
+    [providerSwitcher],
+  );
+
+  if (activeView === "instances" && inlineProviderSwitcher) {
     return (
       <div
         ref={contentRootRef}
         data-testid="model-picker-content"
+        onKeyDownCapture={handleContentKeyDownCapture}
         className="flex w-72 flex-col overflow-hidden rounded-lg bg-menu p-1"
       >
         <ModelPickerInstanceList
-          switcher={providerSwitcher}
+          switcher={inlineProviderSwitcher}
           compactSubmenu={modelCatalogDisabled}
           onBack={() => setActiveView("models")}
           onOpenProviderSettings={onOpenProviderSettings}
@@ -283,24 +362,27 @@ export function ModelPickerContent({
     <div
       ref={contentRootRef}
       data-testid="model-picker-content"
+      onKeyDownCapture={handleContentKeyDownCapture}
       className="relative flex w-72 flex-col rounded-lg bg-menu p-1"
     >
       <ModelPickerHeader
         providerLabel={providerLabel}
+        providerAccentColor={providerAccentColor}
+        providerKind={providerKind}
         providerDotClass={providerDotClass}
         busy={busy}
         onRefresh={onRefresh}
         onOpenProviderSettings={onOpenProviderSettings}
         canSwitchProvider={Boolean(
-          providerSwitcher && providerSwitcher.options.length > 0,
+          inlineProviderSwitcher && inlineProviderSwitcher.options.length > 0,
         )}
         submenuOpen={submenuOpen}
-        switchDisabled={Boolean(providerSwitcher?.disabled)}
-        switchDisabledReason={providerSwitcher?.disabledReason ?? null}
+        switchDisabled={Boolean(inlineProviderSwitcher?.disabled)}
+        switchDisabledReason={inlineProviderSwitcher?.disabledReason ?? null}
         providerSwitcherTriggerRef={providerTriggerRef}
         onProviderSwitcherMouseEnter={handleHeaderHoverOpenSubmenu}
         onOpenProviderSwitcher={
-          providerSwitcher
+          inlineProviderSwitcher
             ? () => {
                 setSubmenuOpen(false);
                 setActiveView("instances");
@@ -309,27 +391,15 @@ export function ModelPickerContent({
         }
       />
 
-      {submenuOpen && providerSwitcher && (
-        <div
-          ref={submenuRef}
-          role="dialog"
-          aria-label={t("providerSwitch.switchProviderHeading")}
-          data-testid="model-picker-provider-submenu"
-          className={
-            submenuSide === "right"
-              ? "absolute top-0 left-full z-30 pl-1.5"
-              : "absolute top-0 right-full z-30 pr-1.5"
-          }
-        >
-          <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md">
-            <ModelPickerInstanceList
-              switcher={providerSwitcher}
-              compactSubmenu
-              onBack={() => setSubmenuOpen(false)}
-              onOpenProviderSettings={onOpenProviderSettings}
-            />
-          </div>
-        </div>
+      {submenuOpen && inlineProviderSwitcher && (
+        <ModelPickerProviderSubmenu
+          submenuRef={submenuRef}
+          submenuSide={submenuSide}
+          ariaLabel={t("providerSwitch.switchProviderHeading")}
+          switcher={inlineProviderSwitcher}
+          onClose={() => setSubmenuOpen(false)}
+          onOpenProviderSettings={onOpenProviderSettings}
+        />
       )}
 
       <ModelPickerSearchBar
@@ -637,9 +707,13 @@ export function ModelPickerPopover({
                 />
               }
             >
-              <Cpu
-                aria-hidden="true"
-                className="hidden size-4 shrink-0 text-foreground group-data-[composer-compact=true]/model:inline-block"
+              <AgentAvatar
+                color={instanceConfig?.accentColor}
+                providerKind={
+                  instanceConfig?.providerKind ?? providerSettings.provider
+                }
+                motionPaused
+                className="size-4 shrink-0"
               />
               <RollingTriggerLabel
                 labelKey={modelId ?? "default"}
@@ -681,6 +755,10 @@ export function ModelPickerPopover({
         <ModelPickerContent
           key={`${providerSettings.instanceId ?? providerSettings.provider}:${modelCatalogDisabled ? "disabled" : "enabled"}`}
           providerLabel={providerLabel}
+          providerAccentColor={instanceConfig?.accentColor ?? null}
+          providerKind={
+            instanceConfig?.providerKind ?? providerSettings.provider
+          }
           providerDotClass={providerDotClass}
           modelCatalogDisabled={modelCatalogDisabled}
           hiddenModels={instanceConfig?.hiddenModels}
@@ -707,17 +785,7 @@ export function ModelPickerPopover({
                 }
               : undefined
           }
-          providerSwitcher={
-            providerSwitcher
-              ? {
-                  ...providerSwitcher,
-                  onSelectInstance: (option) => {
-                    providerSwitcher.onSelectInstance(option);
-                    setOpen(false);
-                  },
-                }
-              : undefined
-          }
+          providerSwitcher={providerSwitcher}
         />
       </AppPopoverContent>
     </Popover>

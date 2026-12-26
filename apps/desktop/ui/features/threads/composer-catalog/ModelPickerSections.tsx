@@ -3,7 +3,11 @@
  * warning alert banner, scrollable model option list, and discrete shadcn Slider for reasoning effort.
  */
 
-import type { ModelInfo } from "@pamu/contracts";
+import type {
+  ModelInfo,
+  ProviderAccentColor,
+  ProviderKind,
+} from "@pamu/contracts";
 import { cn } from "cn";
 import {
   AlertCircle,
@@ -17,6 +21,7 @@ import {
 } from "lucide-react";
 import type { KeyboardEvent, RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
 import {
   AppInputGroup,
@@ -67,8 +72,11 @@ export interface ProviderInstanceSwitchOption {
   instanceId: string;
   displayName: string;
   provider: string;
+  providerKind?: ProviderKind;
+  accentColor?: ProviderAccentColor | null;
   dotClass?: string;
   defaultModelId?: string | null;
+  defaultReasoningEffort?: string | null;
 }
 
 export interface ProviderInstanceSwitchControl {
@@ -79,10 +87,11 @@ export interface ProviderInstanceSwitchControl {
   onSelectInstance: (option: ProviderInstanceSwitchOption) => void;
 }
 
-// Renders the model picker top bar showing provider status dot, single-chevron switcher row, and refresh control.
+// Renders the model picker top bar showing the agent avatar identity, single-chevron switcher row, and refresh control.
 export function ModelPickerHeader({
   providerLabel,
-  providerDotClass,
+  providerAccentColor = null,
+  providerKind,
   busy,
   onRefresh,
   onOpenProviderSettings,
@@ -96,7 +105,9 @@ export function ModelPickerHeader({
   onProviderSwitcherMouseLeave,
 }: {
   providerLabel: string;
-  providerDotClass: string;
+  providerAccentColor?: ProviderAccentColor | null;
+  providerKind?: ProviderKind;
+  providerDotClass?: string;
   busy: boolean;
   onRefresh: () => void;
   onOpenProviderSettings?: () => void;
@@ -110,6 +121,14 @@ export function ModelPickerHeader({
   onProviderSwitcherMouseLeave?: () => void;
 }) {
   const { t } = useTranslation();
+  const avatar = (
+    <AgentAvatar
+      color={providerAccentColor}
+      providerKind={providerKind}
+      motionPaused
+      className="size-4 shrink-0"
+    />
+  );
   const providerTrigger = (
     <Pressable
       ref={providerSwitcherTriggerRef}
@@ -124,7 +143,7 @@ export function ModelPickerHeader({
         submenuOpen && "bg-menu-hover",
       )}
     >
-      <span className={cn("size-2 shrink-0 rounded-full", providerDotClass)} />
+      {avatar}
       <span className="truncate">{providerLabel}</span>
       <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground" />
     </Pressable>
@@ -152,9 +171,7 @@ export function ModelPickerHeader({
           )
         ) : (
           <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 px-2">
-            <span
-              className={cn("size-2 shrink-0 rounded-full", providerDotClass)}
-            />
+            {avatar}
             <span className="truncate text-base font-normal text-foreground">
               {providerLabel}
             </span>
@@ -284,11 +301,11 @@ export function ModelPickerInstanceList({
               onClick={() => switcher.onSelectInstance(option)}
               className="relative flex min-h-8 w-full items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <span
-                className={cn(
-                  "size-2 shrink-0 rounded-full",
-                  option.dotClass ?? "bg-subtle-foreground",
-                )}
+              <AgentAvatar
+                color={option.accentColor}
+                providerKind={option.providerKind}
+                motionPaused
+                className="size-4 shrink-0"
               />
               <span className="min-w-0 truncate text-base font-normal text-foreground">
                 {option.displayName}

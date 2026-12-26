@@ -1,0 +1,192 @@
+/**
+ * Right-pane read-only Side Chat view hosted inside `WorkspaceSidePane`.
+ * Reuses `ConversationTimeline` (with `isSideChat` suppressing nested side-chat creation) and
+ * `ComposerTray` locked to `read_only` permission mode so parent write leases are never blocked.
+ */
+import type { Thread } from "@pamu/contracts";
+import { MessageSquareMore, Plus, SendHorizontal, Square } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { EmptyState } from "@/components/EmptyState";
+import { AppSelect } from "@/components/FormField";
+import { AppSpinner } from "@/components/Spinner";
+import { StatusBadge } from "@/components/StatusBadge";
+import {
+  ComposerTray,
+  useProviderCapabilitiesMap,
+} from "@/features/threads/composer";
+import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
+import { ConversationTimeline } from "@/features/threads/timeline/ConversationTimeline";
+import type { SideChatSidePaneTab } from "@/state";
+import { useSideChatSession } from "./useSideChatSession";
+
+export interface SideChatPaneProps {
+  tab: SideChatSidePaneTab;
+  parentThread: Thread | null;
+}
+
+// Renders one isolated read-only side-chat session anchored to a parent thread.
+export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
+  const { t } = useTranslation();
+  const session = useSideChatSession(tab, parentThread);
+  const driverCapabilitiesMap = useProviderCapabilitiesMap();
+
+  if (!parentThread) {
+    return (
+      <EmptyState
+        compact
+        icon={<MessageSquareMore className="size-4" />}
+        title={t("sideChat.defaultTabTitle")}
+        description={t("sideChat.parentUnavailable")}
+        className="min-h-0 flex-1"
+      />
+    );
+  }
+
+  const isRunning = session.activeTurn !== null;
+  const providerLabel =
+    parentThread.instanceDisplayName ?? parentThread.provider.provider;
+
+  return (
+    <div
+      data-testid="side-chat-pane"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <StatusBadge tone="neutral" className="shrink-0">
+            {t("sideChat.readOnlyBadge")}
+          </StatusBadge>
+          {session.history.length > 0 && (
+            <AppSelect
+              value={tab.childThreadId ?? ""}
+              onValueChange={(next) => {
+                if (next) session.handleSelectHistory(next);
+              }}
+              ariaLabel={t("sideChat.historyPlaceholder")}
+              placeholder={t("sideChat.historyPlaceholder")}
+              triggerClassName="h-7 w-40 min-w-0"
+              options={session.history.map((item) => ({
+                value: item.id,
+                label: item.title ?? t("sideChat.defaultTabTitle"),
+              }))}
+            />
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          onClick={session.handleNewSideChat}
+          className="shrink-0 gap-1"
+        >
+          <Plus className="size-3.5" />
+          <span>{t("sideChat.newButton")}</span>
+        </Button>
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {session.rows.length === 0 ? (
+          <EmptyState
+            compact
+            icon={<MessageSquareMore className="size-4" />}
+            title={t("sideChat.emptyTitle")}
+            description={t("sideChat.emptyDescription")}
+            className="min-h-0 flex-1"
+          />
+        ) : (
+          <ConversationTimeline
+            threadId={tab.childThreadId ?? tab.tabId}
+            rows={session.rows}
+            isStreaming={isRunning}
+            isSideChat
+            retryDisabled
+            onRetryTurn={() => {}}
+            searchQuery=""
+            matches={[]}
+            activeMatchIndex={-1}
+            jumpNonce={0}
+            executionPath={parentThread.worktreePath ?? parentThread.workspace}
+          />
+        )}
+      </div>
+
+      <div className="shrink-0 border-t border-border-subtle p-2.5">
+        <ComposerTray
+          editorKey={`side-chat:${tab.tabId}`}
+          editorRef={session.editorRef}
+          workspacePath={parentThread.worktreePath ?? parentThread.workspace}
+          workspaceId={parentThread.workspaceId}
+          worktreePath={parentThread.worktreePath}
+          workspaceAvailable={parentThread.executionRootAvailable}
+          providerSettings={parentThread.provider}
+          providerCapabilities={
+            driverCapabilitiesMap[parentThread.provider.provider] ?? null
+          }
+          providerLabel={providerLabel}
+          permissionMode="read_only"
+          modelId={session.modelId}
+          reasoningEffort={session.reasoningEffort}
+          draft={session.draft}
+          placeholder={t("sideChat.composerPlaceholder")}
+          ariaLabel={t("sideChat.defaultTabTitle")}
+          minRows={2}
+          referenceInserterEnabled={false}
+          permissionDisabled
+          plusDisabled
+          shortcutsEnabled={false}
+          topNotices={
+            <SelectionQuotesStrip
+              quotes={session.quotes}
+              onRemove={session.handleRemoveQuote}
+            />
+          }
+          errorMessage={session.sendError}
+          onDismissError={() => session.setSendError(null)}
+          onDraftChange={session.handleDraftChange}
+          onSubmit={() => void session.handleSend()}
+          onPermissionModeChange={() => {}}
+          onExecutionSettingsChange={(next) => {
+            session.setModelId(next.modelId);
+            session.setReasoningEffort(next.reasoningEffort);
+          }}
+          className="overflow-hidden rounded-2xl border border-input-border bg-input"
+          submitControl={
+            isRunning ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="icon-sm"
+                aria-label={t("thread.stopLabel")}
+                onClick={session.handleInterrupt}
+                className="rounded-full"
+              >
+                <Square className="size-3.5 fill-current" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="secondary"
+                size="icon-sm"
+                disabled={
+                  session.submitting ||
+                  (session.draft.trim().length === 0 &&
+                    session.quotes.length === 0)
+                }
+                aria-label={t("thread.sendLabel")}
+                onClick={() => void session.handleSend()}
+                className="rounded-full"
+              >
+                {session.submitting ? (
+                  <AppSpinner className="size-3.5" />
+                ) : (
+                  <SendHorizontal className="size-3.5" />
+                )}
+              </Button>
+            )
+          }
+        />
+      </div>
+    </div>
+  );
+}

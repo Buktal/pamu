@@ -289,6 +289,8 @@ export const threadsLocale = defineLocaleBundle({
       forkDisabledArchived: "已归档对话为只读状态，请先恢复后再分叉",
       forkDisabledWorkspaceMissing:
         "当前工作区目录不可用，请先重新定位目录后再分叉",
+      codeCommentsCountOne: "{{count}} 条评论",
+      codeCommentsCountMany: "{{count}} 条评论",
     },
     subagents: {
       statusPending: "排队中",
@@ -325,12 +327,31 @@ export const threadsLocale = defineLocaleBundle({
         "当前智能体仅上报子智能体状态与摘要，未提供细粒度执行轨迹。",
       detailTraceOmittedNotice:
         "已省略较早的 {{count}} 条执行轨迹以保持记录精简。",
-      detailTruncatedNotice: "单条内容超出 4 KB 上限，已截断保留头部。",
+      detailTruncatedNotice: "单条内容超出 64 KiB 上限，已截断保留头部。",
+      directoryTitle: "子智能体目录",
+      directoryRunningSection: "运行中 · {{count}}",
+      directorySettledSection: "已结束 · {{count}}",
+      directoryEmptyTitle: "暂无子智能体记录",
+      directoryEmptyDescription: "当前对话触发的子智能体会在此集中显示。",
       detailTraceSectionTitle: "执行轨迹",
       detailEmptyTraceHint: "正在等待子智能体输出或暂无轨迹记录。",
       detailUnavailableTitle: "子智能体记录已不可用",
       detailUnavailableDescription:
         "当前对话窗口未找到该子智能体项，可能已切换到其他对话或历史窗口。",
+    },
+    sideChat: {
+      defaultTabTitle: "侧聊",
+      readOnlyBadge: "只读侧聊",
+      newButton: "新侧聊",
+      historyPlaceholder: "历史侧聊",
+      emptyTitle: "围绕选段发起侧聊",
+      emptyDescription:
+        "默认只读模式，不会修改主对话进度或阻塞当前目录的写操作。",
+      composerPlaceholder: "输入追问内容…",
+      closeTabAria: "关闭侧聊页签：{{title}}",
+      parentUnavailable: "未找到关联的主对话。",
+      createFailed: "创建侧聊失败，请重试。",
+      loadFailed: "读取侧聊记录失败。",
     },
   },
   "en-US": {
@@ -637,6 +658,8 @@ export const threadsLocale = defineLocaleBundle({
       forkDisabledArchived: "Restore this archived chat before forking",
       forkDisabledWorkspaceMissing:
         "Workspace folder is unavailable; relocate it before forking",
+      codeCommentsCountOne: "{{count}} comment",
+      codeCommentsCountMany: "{{count}} comments",
     },
     subagents: {
       statusPending: "Pending",
@@ -674,13 +697,33 @@ export const threadsLocale = defineLocaleBundle({
       detailTraceOmittedNotice:
         "{{count}} earlier trace entries were omitted to stay within retention bounds.",
       detailTruncatedNotice:
-        "This entry exceeded the 4 KB field limit and was truncated.",
+        "This entry exceeded the 64 KiB field limit and was truncated.",
+      directoryTitle: "Subagent directory",
+      directoryRunningSection: "Running · {{count}}",
+      directorySettledSection: "Ended · {{count}}",
+      directoryEmptyTitle: "No subagents yet",
+      directoryEmptyDescription:
+        "Subagents launched in this chat will appear here.",
       detailTraceSectionTitle: "Execution Trace",
       detailEmptyTraceHint:
         "Waiting for subagent output or no trace entries yet.",
       detailUnavailableTitle: "Subagent record unavailable",
       detailUnavailableDescription:
         "This subagent item is not present in the active chat window.",
+    },
+    sideChat: {
+      defaultTabTitle: "Side chat",
+      readOnlyBadge: "Read-only side chat",
+      newButton: "New side chat",
+      historyPlaceholder: "Previous side chats",
+      emptyTitle: "Ask about this selection",
+      emptyDescription:
+        "Runs in read-only mode without affecting the main chat or blocking workspace writes.",
+      composerPlaceholder: "Ask a follow-up question…",
+      closeTabAria: "Close side chat tab: {{title}}",
+      parentUnavailable: "Parent chat unavailable.",
+      createFailed: "Failed to start side chat. Please retry.",
+      loadFailed: "Failed to load side chats.",
     },
   },
 });

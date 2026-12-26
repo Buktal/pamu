@@ -31,6 +31,7 @@ import {
   type TimelineSearchMatch,
 } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
+import { projectAssistantCodeComments } from "@/lib/code-comments";
 import { CompactionDivider } from "./CompactionDivider";
 import {
   type SubagentRowControls,
@@ -229,6 +230,9 @@ export function ReasoningRow({
             ref={scrollRef}
             onScroll={handleScroll}
             onWheel={handleWheel}
+            data-conversation-selectable={
+              effectiveText.length > 0 ? "reasoning" : undefined
+            }
             className="max-h-60 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground"
           >
             {effectiveText || t("thread.toolEmptyDetail")}
@@ -509,10 +513,18 @@ export function TurnSegmentsList({
       {segments.map((segment, index) => {
         if (segment.kind === "assistant_text") {
           const isLastSegment = index === segments.length - 1;
+          const visibleText = projectAssistantCodeComments(segment.text, {
+            streaming: streaming && isLastSegment,
+          }).visibleText;
+          if (!visibleText.trim()) return null;
           return (
-            <div key={segment.id} data-search-target-id={segment.id}>
+            <div
+              key={segment.id}
+              data-search-target-id={segment.id}
+              data-conversation-selectable="assistant"
+            >
               <MarkdownContent
-                content={segment.text}
+                content={visibleText}
                 streaming={streaming && isLastSegment}
               />
             </div>
