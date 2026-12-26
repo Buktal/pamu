@@ -1,4 +1,4 @@
-# 架构决策记录（ADR 0001–0019）
+# 架构决策记录（ADR 0001–0020）
 
 AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边界匹配的条目。
 
@@ -21,3 +21,4 @@ AI 决策路由表：按触发域直达对应 ADR；仅加载与当前改动边�
 - [ADR 0017 · 退出屏障、快照灾备与卸载边界](0017-complete-exit-recovery-and-uninstall.md) — **触发域**：`ExitCoordinator`、`rusqlite::backup`、冷替换、启动损坏/锁冲突原生弹窗、`hooks.nsi` 保留 `worktrees/`
 - [ADR 0018 · CI 门禁与多语言工具链](0018-ci-gates-and-toolchain-standardization.md) — **触发域**：`mise --affected`/Clippy/Biome/`ast-grep`/`gitleaks`/`knip`、`tsc -b`、CI `rust-ci`/`nextest`/`workflow_call`、`release.yml`、`xtask`
 - [ADR 0019 · `core/platform`、`DesktopHost` 与零阻塞锁](0019-platform-layer-desktop-host-and-state-lock.md) — **触发域**：`pamu-platform` 单向 DAG、`DesktopHost`、`StreamSubscriptionRegistry`、`Mutex<State>` 零阻塞 I/O、共享 `GitCli`、`LinesCodec`
+- [ADR 0020 · 本地定时任务与零轮询调度](0020-scheduled-tasks.md) — **触发域**：`ScheduledTaskService`、`TaskSchedule`（`jiff`）、`15 s` 唤醒稳定与 `15 min` 宽限、`gate_command`、三模式会话归属、干净临时 Worktree 回收

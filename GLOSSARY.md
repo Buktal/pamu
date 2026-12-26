@@ -6,17 +6,21 @@ Pamu 是在本地工作区内组织由 Agent 驱动线程的桌面工作台。
 
 Pamu 采用双层词汇策略：代码标识符、IPC 契约、数据库、ADR 与技术文档统一使用下方 **Layer A（代码架构层）** 精确术语；面向终端用户的界面文案（`apps/desktop/ui/**/i18n.ts`、`apps/desktop/ui/i18n/errors.ts` 与用户指南）统一采用 **Layer B（大众界面层）** 通俗表达，不在界面中暴露底层工程术语。
 
-| Layer A（代码 / 架构 / ADR）      | Layer B（大众界面 zh-CN） | Layer B（大众界面 en-US） |
-| --------------------------------- | ------------------------- | ------------------------- |
-| Thread（线程）                    | 对话                      | Chat                      |
-| Turn（轮次）                      | 回复 / 任务               | Reply / Task              |
-| Provider（运行时）                | 智能体 / 账号配置         | Agent / Account           |
-| Managed Worktree（受管 Worktree） | 工作副本（Worktree）      | Worktree copy             |
-| Execution Root（执行根目录）      | 当前目录                  | Current folder            |
-| Native Session（原生会话）        | 外部对话                  | External chat             |
-| Write Lease（写租约）             | 文件修改排队              | File-edit queue           |
-| Declaration Digest（声明摘要）    | 文件指纹                  | File fingerprint          |
-| Project Rule（项目规则）          | 规则                      | Rules                     |
+| Layer A（代码 / 架构 / ADR）           | Layer B（大众界面 zh-CN） | Layer B（大众界面 en-US） |
+| -------------------------------------- | ------------------------- | ------------------------- |
+| Thread（线程）                         | 对话                      | Chat                      |
+| Side Chat Thread（侧聊线程）           | 侧聊                      | Side chat                 |
+| Turn（轮次）                           | 回复 / 任务               | Reply / Task              |
+| Provider（运行时）                     | 智能体 / 账号配置         | Agent / Account           |
+| Managed Worktree（受管 Worktree）      | 工作副本（Worktree）      | Worktree copy             |
+| Execution Root（执行根目录）           | 当前目录                  | Current folder            |
+| Native Session（原生会话）             | 外部对话                  | External chat             |
+| Write Lease（写租约）                  | 文件修改排队              | File-edit queue           |
+| Declaration Digest（声明摘要）         | 文件指纹                  | File fingerprint          |
+| Project Rule（项目规则）               | 规则                      | Rules                     |
+| Scheduled Task（定时任务）             | 定时任务                  | Scheduled task            |
+| Scheduled Task Run（定时任务运行记录） | 运行记录                  | Run history               |
+| Call Trace（调用轨迹）                 | 调用轨迹 / 轨迹           | Call trace / Trace        |
 
 ## 工作区与线程
 
@@ -43,6 +47,10 @@ _Avoid_: 终端标签（Terminal Tab）、Shell 窗口、命令行会话（CLI S
 **线程（Thread）**:
 Pamu 在工作区内管理的持久执行单元；运行时通过当前唯一活跃原生会话绑定关联一个 Provider 实例，可从既有线程分叉、由外部原生会话导入或经确定性文本交接切换至其他实例。
 _Avoid_: 会话（Session）、对话（Conversation）、任务（Task）、聊天（Chat）
+
+**侧聊线程（Side Chat Thread）**:
+归属单个父线程、仅在右侧面板可关闭页签中展开的只读辅助线程；继承父线程执行根目录与 Provider 实例，默认只读且不计入主列表、归档与全局检索，随父线程硬删除同步清理。
+_Avoid_: 副会话、嵌套会话、子对话
 
 **归档线程（Archived Thread）**:
 从工作区主列表移出、在只读归档视图中保存的线程。
@@ -121,6 +129,18 @@ _Avoid_: 后台任务、子会话、Worker
 **轮次导航条（Turn Navigator）**:
 多轮宽屏线程时间线侧边的轻量刻度条，按真实用户轮次提供悬停预览与快速滚动定位，不映射流式中间事件。
 _Avoid_: 小地图（Minimap）、缩略图、目录树（Outline）
+
+**定时任务（Scheduled Task）**:
+归属单个工作区、按既定时间计划或用户手动触发自动发起轮次的持久自动化单元，保存指令及内联引用、目标 Provider 实例与权限配置、会话延续方式与可选前置检查条件。
+_Avoid_: 计划作业（Cron Job）、后台脚本、自动化工作流（Workflow）
+
+**定时任务运行记录（Scheduled Task Run）**:
+定时任务单次按计划或手动触发产生的一条结构化执行台账，记录触发来源、前置检查或跳过原因、终态结果及所关联的线程与轮次。
+_Avoid_: 调度日志（Cron Log）、任务流水、触发事件
+
+**调用轨迹（Call Trace）**:
+面向单条线程的全流程执行可观测视图，按时间顺序汇聚各轮次的用户输入、思考过程、工具调用、子 Agent 子轨迹、失败诊断以及逐轮耗时与用量指标。
+_Avoid_: 调用链（Call Chain）、执行日志（Execution Log）、调用栈（Call Stack）
 
 ## 运行时与接入
 

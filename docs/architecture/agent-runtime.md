@@ -1,6 +1,6 @@
 # Agent Runtime 架构
 
-适用对象：开发者与 AI Coding Agent（`core/` 包职责、Provider 契约、编排不变量与同级子系统边界）。决策依据见 ADR 0001–0019，精确常量见 `docs/reference/`。
+适用对象：开发者与 AI Coding Agent（`core/` 包职责、Provider 契约、编排不变量与同级子系统边界）。决策依据见 ADR 0001–0020，精确常量见 `docs/reference/`。
 
 ## 包边界
 
@@ -8,7 +8,7 @@
 | ---------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `pamu-platform`        | `core/platform/`     | OS 进程树托管（`process-wrap` + JobObject / PGID）、共享出站 `reqwest::Client` 代理池、原子文件 I/O 与瞬时重试、`dirs`/symlink 安全路径原语                                                   | 零内部依赖（与 `pamu-provider-api` 互不依赖）                            |
 | `pamu-provider-api`    | `core/provider-api/` | `ProviderAdapter`、`ProviderSession`、`ProviderInstanceResolver`、`ExternalMcpResolver`、能力声明、多实例配置、类型化错误、脱敏与共享交互/用量/配额类型                                       | 零内部依赖                                                               |
-| `pamu-agent-runtime`   | `core/runtime/`      | `RuntimeBuilder` 一次性装配不可变 `AgentRuntime` 与 `RuntimeServices`；承担编排、写租约、SQLite 单基线存储、`UsageCoordinator`/`ExtensionsCoordinator`、`ExitBlockerSource` 及 7 个同级子系统 | 仅向下依赖 `pamu-platform`、`pamu-provider-api`；零依赖 `core/adapters/` |
+| `pamu-agent-runtime`   | `core/runtime/`      | `RuntimeBuilder` 一次性装配不可变 `AgentRuntime` 与 `RuntimeServices`；承担编排、写租约、SQLite 单基线存储、`UsageCoordinator`/`ExtensionsCoordinator`、`ExitBlockerSource` 及 8 个同级子系统 | 仅向下依赖 `pamu-platform`、`pamu-provider-api`；零依赖 `core/adapters/` |
 | `pamu-adapters` 及子包 | `core/adapters/`     | 注册 5 家原生 Provider（`claude`、`codex`、`antigravity`、`opencode`、`pi`）与通用 ACP（`acp`）；共享骨架、NDJSON 缓冲、附件/认证/路径/推理强度辅助收口 `support/`                            | 仅依赖 `pamu-provider-api`、`pamu-platform`（`antigravity` 复用 `acp`）  |
 | `pamu-runtime-testing` | `core/testing/`      | 基于真实 Runtime 驱动适配器的协议回放基座                                                                                                                                                     | 仅作 `dev-dependencies`                                                  |
 
@@ -36,7 +36,7 @@
 ## 核心编排不变量
 
 - **锁内零阻塞 I/O**：持有 `tokio::sync::Mutex<State>` 期间严禁执行任何磁盘、SQLite、Git 或网络阻塞 I/O；信任摘要哈希、附件拷贝/删除与 SQLite 读写全部在锁外经 `spawn_blocking` 完成。
-- **存储并发隔离**：`agent.sqlite3`（15 表 `STRICT` / schema v1）经 `StoreHandle` 拆分单专用写线程与 `r2d2_sqlite` 读连接池；规范化路径防重复登记（`MAX_WORKSPACES = 200`）。
+- **存储并发隔离**：`agent.sqlite3`（17 表 `STRICT` / schema v1）经 `StoreHandle` 拆分单专用写线程与 `r2d2_sqlite` 读连接池；规范化路径防重复登记（`MAX_WORKSPACES = 200`）。
 - **单流与活动广播**：单线程事件缓冲 512 条（`seq` 断档重拉快照），独立广播轻量全局线程活动流；重启时未终结轮次统一对账为 `interrupted`。
 - **凭据脱敏与内存水合**：落库、广播与导出前按实例活跃凭据全量脱敏（`[REDACTED]`）；宿主经 `DesktopInstanceResolver` / `DesktopExternalMcpResolver` 在调用前内存水合 `secrets.enc` 凭据。
 - **流订阅追踪**：桌面宿主以泛型 `StreamSubscriptionRegistry<T>` 托管线程与终端流转发协程，统一纳入 `ExitCoordinator` 的 `TaskTracker` 与 `CancellationToken`。
@@ -52,6 +52,7 @@
 | 规则技能与外部 MCP           | `extensions/`                                                                                                                      | `ExtensionsCoordinator` 只读发现规则与技能（绝不代拼提示词）、独立有界缓存、SHA-256 摘要信任门禁、6 家陌生工作区拦截、按会话原生直传与 `rmcp` 按需探活（ADR 0015）                                            |
 | 用量、定价与配额             | `usage/`、`storage/usage/`                                                                                                         | `UsageCoordinator` 维护 Pamu 单源明细与自然日滚存、`models.dev` 纳美元动态定价与三态可信度、被动带内配额窗口（ADR 0016）                                                                                      |
 | 灾备、终端、文件、附件与诊断 | `storage/backup/snapshot.rs`、`storage/backup/recovery.rs`、`terminal/`、`workspace_files/`、`attachments/`、`diagnostics_bundle/` | 在线快照与冷替换、托管 PTY 与 `vte` 裁剪、只读预览、`nucleo-matcher` 无锁索引、ripgrep 搜索、`BatchingDebouncer` 共享防抖监听、两阶段附件、离线脱敏诊断包（ADR 0006–0009 / 0017）                             |
+| 本地定时任务                 | `scheduled_tasks/`                                                                                                                 | `ScheduledTaskService` 基于 `jiff` 计算单次/锚点间隔/固定时刻计划，支持唤醒稳定门禁、`gate_command` 预检、三模式会话归属与干净临时 Worktree 回收（ADR 0020）                                                  |
 
 ## 验证落点
 

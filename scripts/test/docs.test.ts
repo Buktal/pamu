@@ -495,7 +495,8 @@ describe("Documentation tree and single-source reference sync", () => {
           !key.endsWith("_EVENT") &&
           !key.startsWith("INTERRUPTED_") &&
           key !== "COMMAND_FAILURE_CODES" &&
-          key !== "DESKTOP_SETTINGS_KEYS",
+          key !== "DESKTOP_SETTINGS_KEYS" &&
+          key !== "INLINE_CODE_COMMENT_INSTRUCTIONS",
       )
       .map(([key]) => key)
       .sort();

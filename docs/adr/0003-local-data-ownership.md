@@ -8,14 +8,14 @@
 
 ### `agent.sqlite3`（Rust Runtime 独占）
 
-- **单一基线**：仅支持 `PRAGMA user_version = 1`（15 张必需表，与快照共用校验原语）；非空 v0 库与不完整基线在切换 WAL 或写事务前 Fail-Closed 拒开并保留原文件；建表与启动对账用 `BEGIN IMMEDIATE`。
+- **单一基线**：仅支持 `PRAGMA user_version = 1`（17 张表，完整基线与快照均由同一 DDL 源定义）。非空 `v0` 库与缺少 15 张核心 `v1` 表的损坏库在切换 WAL 或写事务前 Fail-Closed 拒开并保留原文件；建表与启动对账用 `BEGIN IMMEDIATE`。既有 15 表 `v1` 库与恢复后的 `v1` 快照通过核心表准入后，在 `BEGIN IMMEDIATE` 内幂等补齐 `scheduled_tasks`、`scheduled_task_runs`、`threads.side_chat_parent_thread_id` 与 `idx_threads_side_chat_parent`，并复核全部 17 张表存在，无损保留既有对话历史。
 - **PRAGMA 顺序**：`busy_timeout = 5000` → `journal_mode = WAL` → `synchronous = NORMAL` → `foreign_keys = ON` → `auto_vacuum = INCREMENTAL` → `cache_size = -16384` → `mmap_size = 0` → `SQLITE_FCNTL_PERSIST_WAL`（空闲 `PRAGMA shrink_memory;`，退出 `PRAGMA optimize;`）。全表 `STRICT`（纯复合键表叠加 `WITHOUT ROWID`）+ `prepare_cached()`。
 - **读写分离**：单专用写线程 + `r2d2_sqlite` 只读连接池（经 `spawn_blocking`），隔离快照备份/FTS5/用量查询与实时流写。选用 `rusqlite`（`bundled`、`backup`）。
 - **句柄边界**：记录应用数据根目录与主库真实路径供快照目标校验；释放句柄即关闭异步读写准入（禁返停机占位库），已准入读操作按读写锁顺序结算。
 
 ### `settings.json`（Tauri 宿主独占）
 
-- **schema v1**：`CURRENT_SETTINGS_VERSION = 1`，存首帧渲染、窗口几何、Provider 实例、外部 MCP 非敏感元数据（含 `autoCheckUpdates`、`autoDownloadAndInstallUpdates`、`autoArchiveEnabled`、`autoArchiveAfterDays`（`3`/`7`/`14`/`30`）、`closeToTray`、`preferredExternalEditor`、`uiFontSize`/`codeFontSize` `12–20px`、`uiZoomPercent` `80–150%`、`outboundProxy`、`disabledUserSkills`、一等 `baseUrl`/`apiKeySecretRef`）。
+- **schema v1**：`CURRENT_SETTINGS_VERSION = 1`，存首帧渲染、窗口几何、Provider 实例、外部 MCP 非敏感元数据（含 `autoCheckUpdates`、`autoDownloadAndInstallUpdates`、`autoArchiveEnabled`、`autoArchiveAfterDays`（`3`/`7`/`14`/`30`）、`closeToTray`、`preferredExternalEditor`、`uiFontSize`/`codeFontSize` `12–20px`、`uiZoomPercent` `80–150%`、`outboundProxy`、`disabledUserSkills`、`workspaceReasoningEfforts`、一等 `baseUrl`/`apiKeySecretRef`）。
 - **写入校验**：同目录 temp 文件同步落盘后原子替换；落盘前完成全量校验（含出站代理客户端构建；禁 `customUrl` 内嵌 `user:pass@`，错误禁回显原始代理 URL）。仅接受当前版本，低版本拒启并提示显式重置（保留原文件）。
 
 ### `secrets.enc`（`InstanceSecretStore`）
@@ -31,5 +31,5 @@
 
 ## Rejected & Trade-offs
 
-- **Rejected**: `tauri-plugin-sql` / SQLx（耦合 Tauri 且冲突 `libsqlite3-sys` `links = "sqlite3"`）；预发布旧版迁移、OS 可用空间预检；明文目录或 Windows `whoami`/`icacls`；无密钥环静默回退明文。
+- **Rejected**: `tauri-plugin-sql` / SQLx（耦合 Tauri 且冲突 `libsqlite3-sys` `links = "sqlite3"`）；跨 `user_version` 旧版本（`v0`）迁移、OS 可用空间预检；明文目录或 Windows `whoami`/`icacls`；无密钥环静默回退明文。
 - **Trade-off**: 无 Secret Service 的纯无头 Linux 环境无法保存敏感凭据；未签名 macOS 开发构建需处理 Keychain 重复提示。

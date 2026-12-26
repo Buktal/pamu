@@ -30,7 +30,7 @@
 
 ## AI Coding 规范与决策（面向 AI Agent）
 
-- [架构决策记录（ADR 0001–0019）](adr/README.md)：按触发域直达对应决策与不变量。
+- [架构决策记录（ADR 0001–0020）](adr/README.md)：按触发域直达对应决策与不变量。
 - [领域文档协议](agents/domain.md)
 - [GitHub Issues & Wayfinder 操作规约](agents/issue-tracker.md)
 - [Triage 标签路由表](agents/triage-labels.md)
