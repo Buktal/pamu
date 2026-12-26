@@ -1,7 +1,7 @@
 /**
- * Renders the Settings -> About & Diagnostics section as one flat panel.
- * Displays a copyable version control, packaging kind, update status & retry, Linux `.deb` guidance,
- * release notes and feedback entries, the auto-check updates switch, and local log folder access.
+ * Renders the Settings -> About page across three single-topic cards: Version & updates (version copy,
+ * update checks, auto-check, auto-download/install, Linux `.deb` guidance), Diagnostics & logs (offline
+ * diagnostic bundle export and local log directory row), and Support & feedback (release notes and issues).
  */
 
 import {
@@ -15,7 +15,6 @@ import {
   Bug,
   CheckCircle2,
   ExternalLink,
-  FolderOpen,
   Info,
   RefreshCw,
   RotateCcw,
@@ -27,7 +26,9 @@ import { Button } from "@/components/Button";
 import {
   matchesSettingsRowSearch,
   SettingsCard,
+  SettingsDirectoryRow,
   SettingsPageHeader,
+  SettingsRow,
 } from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
@@ -53,12 +54,14 @@ import {
 export interface AboutSettingsSectionViewProps {
   hostInfo: HostInfo;
   autoCheckUpdates: boolean;
+  autoDownloadAndInstallUpdates: boolean;
   updateState: DesktopUpdateState;
   actionPending: boolean;
   desktopHost: boolean;
   searchQuery?: string;
   diagnosticActionsSlot?: ReactNode;
   onToggleAutoCheckUpdates: (enabled: boolean) => void;
+  onToggleAutoDownloadAndInstallUpdates: (enabled: boolean) => void;
   onCheckForUpdates: () => void;
   onOpenUpdateDialog: () => void;
   onOpenExternalUrl: (url: string) => void;
@@ -162,7 +165,7 @@ function AboutUpdateStatusSummary({
 
   if (summary.kind === "checking") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 text-sm text-subtle-foreground">
         <AppSpinner className="size-3.5" />
         <span>{t(summary.labelKey)}</span>
       </span>
@@ -195,7 +198,9 @@ function AboutUpdateStatusSummary({
   if (summary.kind === "error") return null;
 
   return (
-    <span className="text-sm text-muted-foreground">{t(summary.labelKey)}</span>
+    <span className="text-sm text-subtle-foreground">
+      {t(summary.labelKey)}
+    </span>
   );
 }
 
@@ -269,6 +274,7 @@ function AboutVersionAndUpdateRow({
   updateState,
   actionPending,
   desktopHost,
+  searchQuery = "",
   onCheckForUpdates,
   onOpenUpdateDialog,
   onOpenExternalUrl,
@@ -279,6 +285,7 @@ function AboutVersionAndUpdateRow({
   | "updateState"
   | "actionPending"
   | "desktopHost"
+  | "searchQuery"
   | "onCheckForUpdates"
   | "onOpenUpdateDialog"
   | "onOpenExternalUrl"
@@ -294,16 +301,29 @@ function AboutVersionAndUpdateRow({
   });
 
   const showPackagingBadge =
-    !updateState.inAppUpdateSupported ||
     updateState.status === "error" ||
-    (updateState.packagingKind !== "nsis" &&
-      updateState.packagingKind !== "dmg" &&
-      updateState.packagingKind !== "dev");
+    updateState.packagingKind === "deb" ||
+    updateState.packagingKind === "appimage";
+  const highlighted = matchesSettingsRowSearch(searchQuery, [
+    t("settings.versionLabel"),
+    "version",
+    "update",
+    "updates",
+    "版本",
+    "更新",
+  ]);
 
   return (
-    <div className="flex flex-col gap-3 px-4 py-3">
+    <div
+      data-testid="about-version-row"
+      data-highlighted={highlighted ? "true" : undefined}
+      className={cn(
+        "flex flex-col gap-3 px-4 py-3 transition-colors",
+        highlighted && "bg-selected",
+      )}
+    >
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-medium text-foreground">
               {t("settings.versionLabel")}
@@ -355,195 +375,259 @@ function AboutVersionAndUpdateRow({
   );
 }
 
-// Renders one flat About row: label, one-line summary, and a right-aligned control.
-function AboutRow({
-  label,
-  summary,
-  summaryClassName,
-  highlighted = false,
-  children,
-}: {
-  label: string;
-  summary: ReactNode;
-  summaryClassName?: string;
-  highlighted?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      data-highlighted={highlighted ? "true" : undefined}
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-4 px-4 py-3 transition-colors",
-        highlighted && "bg-selected",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-base font-medium text-foreground">{label}</span>
-        <span className={cn("text-sm text-muted-foreground", summaryClassName)}>
-          {summary}
-        </span>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-// Renders Release Notes, Feedback, Auto-Check Updates, and log folder rows inside the About panel.
-function AboutLinksAndPreferencesRows({
-  hostInfo,
+// Renders the auto-check updates preference row inside the version & updates card.
+function AboutAutoCheckRow({
   autoCheckUpdates,
   searchQuery = "",
-  onOpenExternalUrl,
-  onReportBug,
   onToggleAutoCheckUpdates,
-  onOpenLogDir,
 }: Pick<
   AboutSettingsSectionViewProps,
-  | "hostInfo"
-  | "autoCheckUpdates"
-  | "searchQuery"
-  | "onOpenExternalUrl"
-  | "onReportBug"
-  | "onToggleAutoCheckUpdates"
-  | "onOpenLogDir"
+  "autoCheckUpdates" | "searchQuery" | "onToggleAutoCheckUpdates"
 >) {
   const { t } = useTranslation();
 
   return (
-    <>
-      <AboutRow
-        label={t("settings.releaseNotesLabel")}
-        summary={t("settings.releaseNotesSummary")}
-        highlighted={matchesSettingsRowSearch(searchQuery, [
-          t("settings.releaseNotesLabel"),
-          "release",
-          "changelog",
-          "更新日志",
-          "发行说明",
-        ])}
-      >
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          onClick={() => onOpenExternalUrl(DEFAULT_RELEASES_PAGE_URL)}
-          className="shrink-0"
-        >
-          <ExternalLink data-icon="inline-start" />
-          {t("settings.viewReleasesAction")}
-        </Button>
-      </AboutRow>
-
-      <AboutRow
-        label={t("settings.feedbackLabel")}
-        summary={t("settings.feedbackSummary")}
-        highlighted={matchesSettingsRowSearch(searchQuery, [
-          t("settings.feedbackLabel"),
-          "bug",
-          "feedback",
-          "反馈",
-          "问题",
-        ])}
-      >
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          data-testid="about-report-bug-button"
-          onClick={onReportBug}
-          className="shrink-0"
-        >
-          <Bug data-icon="inline-start" />
-          {t("settings.reportBugAction")}
-        </Button>
-      </AboutRow>
-
-      <AboutRow
-        label={t("settings.autoCheckUpdatesLabel")}
-        summary={t("settings.autoCheckUpdatesHint")}
-        highlighted={matchesSettingsRowSearch(searchQuery, [
-          t("settings.autoCheckUpdatesLabel"),
-          "update",
-          "updates",
-          "更新",
-          "自动检查",
-        ])}
-      >
+    <SettingsRow
+      label={t("settings.autoCheckUpdatesLabel")}
+      description={t("settings.autoCheckUpdatesHint")}
+      controlWidth="auto"
+      highlighted={matchesSettingsRowSearch(searchQuery, [
+        t("settings.autoCheckUpdatesLabel"),
+        "update",
+        "updates",
+        "更新",
+        "自动检查",
+      ])}
+      control={
         <ToggleSwitch
           testId="about-auto-check-updates-switch"
           ariaLabel={t("settings.autoCheckUpdatesLabel")}
           checked={autoCheckUpdates}
           onCheckedChange={onToggleAutoCheckUpdates}
         />
-      </AboutRow>
+      }
+    />
+  );
+}
 
-      <AboutRow
-        label={t("settings.logDirLabel")}
-        summary={
-          <span title={hostInfo.logDir ?? undefined}>
-            {hostInfo.logDir ?? t("settings.logDirUnavailable")}
-          </span>
-        }
-        summaryClassName="truncate font-mono"
+// Renders the opt-in automatic download and idle install preference row.
+function AboutAutoDownloadRow({
+  autoCheckUpdates,
+  autoDownloadAndInstallUpdates,
+  searchQuery = "",
+  onToggleAutoDownloadAndInstallUpdates,
+}: Pick<
+  AboutSettingsSectionViewProps,
+  | "autoCheckUpdates"
+  | "autoDownloadAndInstallUpdates"
+  | "searchQuery"
+  | "onToggleAutoDownloadAndInstallUpdates"
+>) {
+  const { t } = useTranslation();
+
+  return (
+    <SettingsRow
+      label={t("settings.autoDownloadUpdatesLabel")}
+      description={t("settings.autoDownloadUpdatesHint")}
+      controlWidth="auto"
+      highlighted={matchesSettingsRowSearch(searchQuery, [
+        t("settings.autoDownloadUpdatesLabel"),
+        "update",
+        "download",
+        "install",
+        "自动下载",
+        "自动安装",
+        "更新",
+      ])}
+      control={
+        <ToggleSwitch
+          testId="about-auto-download-updates-switch"
+          ariaLabel={t("settings.autoDownloadUpdatesLabel")}
+          checked={autoCheckUpdates && autoDownloadAndInstallUpdates}
+          disabled={!autoCheckUpdates}
+          onCheckedChange={onToggleAutoDownloadAndInstallUpdates}
+        />
+      }
+    />
+  );
+}
+
+// Renders the local log directory row inside the diagnostics card.
+function AboutLogDirRow({
+  hostInfo,
+  searchQuery = "",
+  onOpenLogDir,
+}: Pick<
+  AboutSettingsSectionViewProps,
+  "hostInfo" | "searchQuery" | "onOpenLogDir"
+>) {
+  const { t } = useTranslation();
+
+  return (
+    <SettingsDirectoryRow
+      label={t("settings.logDirLabel")}
+      path={hostInfo.logDir}
+      unavailableText={t("settings.logDirUnavailable")}
+      copyLabel={t("settings.copyLogDirAction")}
+      copiedLabel={t("settings.logDirCopied")}
+      openLabel={t("settings.openLogDir")}
+      highlighted={matchesSettingsRowSearch(searchQuery, [
+        t("settings.logDirLabel"),
+        "log",
+        "logs",
+        "folder",
+        "directory",
+        "日志",
+        "日志目录",
+        "目录",
+      ])}
+      onOpen={onOpenLogDir}
+      pathTestId="about-log-dir-path"
+      copyButtonTestId="about-copy-log-dir-button"
+      openButtonTestId="about-open-log-dir-button"
+    />
+  );
+}
+
+// Renders release notes and feedback links inside the Support & feedback card.
+function AboutLinksRows({
+  searchQuery = "",
+  onOpenExternalUrl,
+  onReportBug,
+}: Pick<
+  AboutSettingsSectionViewProps,
+  "searchQuery" | "onOpenExternalUrl" | "onReportBug"
+>) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <SettingsRow
+        label={t("settings.releaseNotesLabel")}
+        description={t("settings.releaseNotesSummary")}
+        controlWidth="auto"
         highlighted={matchesSettingsRowSearch(searchQuery, [
-          t("settings.logDirLabel"),
-          "log",
-          "logs",
-          "diagnostic",
-          "日志",
-          "诊断",
+          t("settings.releaseNotesLabel"),
+          "release",
+          "changelog",
+          "更新日志",
+          "发行说明",
+          "版本说明",
         ])}
-      >
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          disabled={!hostInfo.logDir}
-          onClick={onOpenLogDir}
-          className="shrink-0"
-        >
-          <FolderOpen data-icon="inline-start" />
-          {t("settings.openLogDir")}
-        </Button>
-      </AboutRow>
+        control={
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            onClick={() => onOpenExternalUrl(DEFAULT_RELEASES_PAGE_URL)}
+            className="shrink-0"
+          >
+            <ExternalLink data-icon="inline-start" />
+            {t("settings.viewReleasesAction")}
+          </Button>
+        }
+      />
+
+      <SettingsRow
+        label={t("settings.feedbackLabel")}
+        description={t("settings.feedbackSummary")}
+        controlWidth="auto"
+        highlighted={matchesSettingsRowSearch(searchQuery, [
+          t("settings.feedbackLabel"),
+          "bug",
+          "feedback",
+          "support",
+          "支持",
+          "反馈",
+          "问题",
+        ])}
+        control={
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            data-testid="about-report-bug-button"
+            onClick={onReportBug}
+            className="shrink-0"
+          >
+            <Bug data-icon="inline-start" />
+            {t("settings.reportBugAction")}
+          </Button>
+        }
+      />
     </>
   );
 }
 
-// Stateless Settings -> About view organized into one flat panel.
+// Stateless Settings -> About view organized into single-topic cards: updates, diagnostics, and support.
 export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
   const { t } = useTranslation();
 
   return (
     <>
-      <SettingsPageHeader
-        title={t("settings.aboutTitle")}
-        description={t("settings.aboutDescription")}
-        actions={props.diagnosticActionsSlot}
-      />
+      <SettingsPageHeader title={t("settings.aboutTitle")} />
 
-      <SettingsCard>
-        <AboutVersionAndUpdateRow
-          hostInfo={props.hostInfo}
-          updateState={props.updateState}
-          actionPending={props.actionPending}
-          desktopHost={props.desktopHost}
-          onCheckForUpdates={props.onCheckForUpdates}
-          onOpenUpdateDialog={props.onOpenUpdateDialog}
-          onOpenExternalUrl={props.onOpenExternalUrl}
-          onReportUpdateError={props.onReportUpdateError}
-        />
+      <div className="flex flex-col gap-4">
+        <SettingsCard title={t("settings.aboutVersionSectionTitle")}>
+          <AboutVersionAndUpdateRow
+            hostInfo={props.hostInfo}
+            updateState={props.updateState}
+            actionPending={props.actionPending}
+            desktopHost={props.desktopHost}
+            searchQuery={props.searchQuery}
+            onCheckForUpdates={props.onCheckForUpdates}
+            onOpenUpdateDialog={props.onOpenUpdateDialog}
+            onOpenExternalUrl={props.onOpenExternalUrl}
+            onReportUpdateError={props.onReportUpdateError}
+          />
+          <AboutAutoCheckRow
+            autoCheckUpdates={props.autoCheckUpdates}
+            searchQuery={props.searchQuery}
+            onToggleAutoCheckUpdates={props.onToggleAutoCheckUpdates}
+          />
+          <AboutAutoDownloadRow
+            autoCheckUpdates={props.autoCheckUpdates}
+            autoDownloadAndInstallUpdates={props.autoDownloadAndInstallUpdates}
+            searchQuery={props.searchQuery}
+            onToggleAutoDownloadAndInstallUpdates={
+              props.onToggleAutoDownloadAndInstallUpdates
+            }
+          />
+        </SettingsCard>
 
-        <AboutLinksAndPreferencesRows
-          hostInfo={props.hostInfo}
-          autoCheckUpdates={props.autoCheckUpdates}
-          searchQuery={props.searchQuery}
-          onOpenExternalUrl={props.onOpenExternalUrl}
-          onReportBug={props.onReportBug}
-          onToggleAutoCheckUpdates={props.onToggleAutoCheckUpdates}
-          onOpenLogDir={props.onOpenLogDir}
-        />
-      </SettingsCard>
+        <SettingsCard title={t("settings.aboutDiagnosticsSectionTitle")}>
+          {props.diagnosticActionsSlot && (
+            <SettingsRow
+              label={t("settings.diagnosticBundleLabel")}
+              description={t("settings.diagnosticBundleDescription")}
+              controlWidth="auto"
+              highlighted={matchesSettingsRowSearch(props.searchQuery ?? "", [
+                t("settings.diagnosticBundleLabel"),
+                "diagnostic",
+                "bundle",
+                "export",
+                "诊断",
+                "诊断包",
+                "导出",
+              ])}
+              control={props.diagnosticActionsSlot}
+            />
+          )}
+          <AboutLogDirRow
+            hostInfo={props.hostInfo}
+            searchQuery={props.searchQuery}
+            onOpenLogDir={props.onOpenLogDir}
+          />
+        </SettingsCard>
+
+        <SettingsCard title={t("settings.aboutSupportSectionTitle")}>
+          <AboutLinksRows
+            searchQuery={props.searchQuery}
+            onOpenExternalUrl={props.onOpenExternalUrl}
+            onReportBug={props.onReportBug}
+          />
+        </SettingsCard>
+      </div>
     </>
   );
 }
@@ -559,8 +643,14 @@ export function AboutSettingsSection({
   const autoCheckUpdates = useSettingsStore(
     (state) => state.settings.autoCheckUpdates,
   );
+  const autoDownloadAndInstallUpdates = useSettingsStore(
+    (state) => state.settings.autoDownloadAndInstallUpdates,
+  );
   const setAutoCheckUpdates = useSettingsStore(
     (state) => state.setAutoCheckUpdates,
+  );
+  const setAutoDownloadAndInstallUpdates = useSettingsStore(
+    (state) => state.setAutoDownloadAndInstallUpdates,
   );
   const openLogDir = useSettingsStore((state) => state.openLogDir);
   const updateState = useUpdaterStore((state) => state.state);
@@ -572,12 +662,16 @@ export function AboutSettingsSection({
     <AboutSettingsSectionView
       hostInfo={hostInfo}
       autoCheckUpdates={autoCheckUpdates}
+      autoDownloadAndInstallUpdates={autoDownloadAndInstallUpdates}
       updateState={updateState}
       actionPending={actionPending}
       desktopHost={isDesktopHost()}
       searchQuery={settingsSearch}
       diagnosticActionsSlot={diagnosticActionsSlot}
       onToggleAutoCheckUpdates={(enabled) => void setAutoCheckUpdates(enabled)}
+      onToggleAutoDownloadAndInstallUpdates={(enabled) =>
+        void setAutoDownloadAndInstallUpdates(enabled)
+      }
       onCheckForUpdates={() => void checkForUpdates()}
       onOpenUpdateDialog={() => setDialogOpen(true)}
       onOpenExternalUrl={(url) =>
@@ -588,7 +682,6 @@ export function AboutSettingsSection({
       onReportBug={() => openBugReport()}
       onReportUpdateError={() =>
         openBugReport({
-          area: "Auto-Updater & Diagnostics",
           errorId: updateState.errorId,
         })
       }

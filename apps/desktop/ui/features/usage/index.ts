@@ -1,8 +1,5 @@
 /**
- * Public facade for the Usage Stats and Runtime Status feature domain.
+ * Public facade for the Usage feature domain.
  */
 
-export { RuntimeStatusBody } from "./RuntimeStatusBody";
-
-export { shouldShowUsageTabLoading } from "./UsageStatsSection";
-export { UsageTrendChartSlot } from "./UsageTrendChartSlot";
+export { UsageStatsSection } from "./UsageStatsSection";

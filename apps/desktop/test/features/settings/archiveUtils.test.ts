@@ -4,12 +4,20 @@
 import { describe, expect, test } from "bun:test";
 import type { Thread, Workspace } from "@pamu/contracts";
 import {
+  ARCHIVE_WORKSPACE_FILTER_ALL,
   buildArchiveWorkspaceOptions,
+  collectArchiveWorkspaceGroupKeys,
+  createArchiveGroupExpansionState,
   formatArchiveTimestamp,
   groupArchivedThreadsByWorkspace,
   isArchiveGroupExpanded,
+  reconcileArchiveGroupExpansionState,
+  resolveArchiveGroupExpanded,
   resolveArchiveWorkspaceFilter,
-} from "@/features/settings/archiveUtils";
+  shouldAutoExpandArchiveGroup,
+  shouldClearSearchOnEscape,
+  toggleArchiveGroupExpansion,
+} from "@/features/settings/archive";
 
 const WS_ALPHA: Workspace = {
   id: "ws-alpha",
@@ -178,16 +186,152 @@ describe("archive filter and expansion helpers", () => {
     const options = [
       { id: "ws-alpha", name: "Alpha", available: true, count: 2 },
     ];
-    expect(resolveArchiveWorkspaceFilter("all", options)).toBe("all");
+    expect(
+      resolveArchiveWorkspaceFilter(ARCHIVE_WORKSPACE_FILTER_ALL, options),
+    ).toBe(ARCHIVE_WORKSPACE_FILTER_ALL);
     expect(resolveArchiveWorkspaceFilter("ws-alpha", options)).toBe("ws-alpha");
-    expect(resolveArchiveWorkspaceFilter("ws-beta", options)).toBe("all");
-    expect(resolveArchiveWorkspaceFilter("ws-alpha", [])).toBe("all");
+    expect(resolveArchiveWorkspaceFilter("ws-beta", options)).toBe(
+      ARCHIVE_WORKSPACE_FILTER_ALL,
+    );
+    expect(resolveArchiveWorkspaceFilter("ws-alpha", [])).toBe(
+      ARCHIVE_WORKSPACE_FILTER_ALL,
+    );
   });
 
-  test("forces collapsed archive groups open when filtering is active", () => {
+  test("forces collapsed archive groups open when filtering is active and honors temporary filter overrides", () => {
     expect(isArchiveGroupExpanded(false, false)).toBe(false);
     expect(isArchiveGroupExpanded(true, false)).toBe(true);
     expect(isArchiveGroupExpanded(false, true)).toBe(true);
     expect(isArchiveGroupExpanded(true, true)).toBe(true);
+    expect(isArchiveGroupExpanded(false, true, null)).toBe(true);
+    expect(isArchiveGroupExpanded(true, true, false)).toBe(false);
+    expect(isArchiveGroupExpanded(false, true, true)).toBe(true);
+    expect(isArchiveGroupExpanded(false, false, true)).toBe(false);
+    expect(isArchiveGroupExpanded(true, false, false)).toBe(true);
+  });
+
+  test("auto-expands only when a single workspace group is present", () => {
+    expect(shouldAutoExpandArchiveGroup(0)).toBe(false);
+    expect(shouldAutoExpandArchiveGroup(1)).toBe(true);
+    expect(shouldAutoExpandArchiveGroup(2)).toBe(false);
+    expect(shouldAutoExpandArchiveGroup(5)).toBe(false);
+  });
+
+  test("clears archive search on non-composing Escape with non-empty query only", () => {
+    const base = {
+      key: "Escape",
+      defaultPrevented: false,
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      isComposing: false,
+      keyCode: 27,
+    };
+    expect(shouldClearSearchOnEscape(base, "abc")).toBe(true);
+    expect(shouldClearSearchOnEscape(base, "")).toBe(false);
+    expect(
+      shouldClearSearchOnEscape({ ...base, isComposing: true }, "abc"),
+    ).toBe(false);
+    expect(shouldClearSearchOnEscape({ ...base, keyCode: 229 }, "abc")).toBe(
+      false,
+    );
+    expect(shouldClearSearchOnEscape({ ...base, key: "Process" }, "abc")).toBe(
+      false,
+    );
+    expect(
+      shouldClearSearchOnEscape({ ...base, defaultPrevented: true }, "abc"),
+    ).toBe(false);
+    expect(shouldClearSearchOnEscape({ ...base, shiftKey: true }, "abc")).toBe(
+      false,
+    );
+    expect(shouldClearSearchOnEscape({ ...base, key: "Enter" }, "abc")).toBe(
+      false,
+    );
+  });
+
+  test("preserves manual single-group collapse and multi-group expansion across filter sessions and resets on shrink-to-one", () => {
+    const singleGroup = collectArchiveWorkspaceGroupKeys(
+      [WS_ALPHA],
+      [makeArchivedThread({ id: "t-1", workspaceId: "ws-alpha" })],
+    );
+    let state = createArchiveGroupExpansionState(singleGroup.size, false);
+    expect(
+      resolveArchiveGroupExpanded(
+        state,
+        "ws:ws-alpha",
+        singleGroup.size,
+        false,
+      ),
+    ).toBe(true);
+
+    // Manually collapsing the sole unfiltered group must survive entering and exiting search.
+    state = toggleArchiveGroupExpansion(state, "ws:ws-alpha", false, false);
+    state = reconcileArchiveGroupExpansionState(state, singleGroup, true);
+    expect(
+      resolveArchiveGroupExpanded(state, "ws:ws-alpha", singleGroup.size, true),
+    ).toBe(true);
+    state = reconcileArchiveGroupExpansionState(state, singleGroup, false);
+    expect(
+      resolveArchiveGroupExpanded(
+        state,
+        "ws:ws-alpha",
+        singleGroup.size,
+        false,
+      ),
+    ).toBe(false);
+
+    // Multi-group manual expansion survives a filter session where the group is absent, and filter overrides do not leak.
+    const twoGroups = collectArchiveWorkspaceGroupKeys(
+      [WS_ALPHA, WS_BETA],
+      [
+        makeArchivedThread({ id: "t-a", workspaceId: "ws-alpha" }),
+        makeArchivedThread({
+          id: "t-b",
+          workspaceId: "ws-beta",
+          workspace: WS_BETA.path,
+        }),
+      ],
+    );
+    let multi = createArchiveGroupExpansionState(twoGroups.size, false);
+    multi = toggleArchiveGroupExpansion(multi, "ws:ws-beta", true, false);
+    multi = reconcileArchiveGroupExpansionState(multi, twoGroups, true);
+    multi = toggleArchiveGroupExpansion(multi, "ws:ws-alpha", false, true);
+    expect(
+      resolveArchiveGroupExpanded(multi, "ws:ws-alpha", twoGroups.size, true),
+    ).toBe(false);
+    // Exiting and re-entering filter clears the temporary collapse override while keeping ws:beta expanded.
+    multi = reconcileArchiveGroupExpansionState(multi, twoGroups, false);
+    expect(
+      resolveArchiveGroupExpanded(multi, "ws:ws-beta", twoGroups.size, false),
+    ).toBe(true);
+    expect(
+      resolveArchiveGroupExpanded(multi, "ws:ws-alpha", twoGroups.size, false),
+    ).toBe(false);
+    multi = reconcileArchiveGroupExpansionState(multi, twoGroups, true);
+    expect(
+      resolveArchiveGroupExpanded(multi, "ws:ws-alpha", twoGroups.size, true),
+    ).toBe(true);
+
+    // Removed unfiltered group keys are pruned without losing surviving group overrides.
+    const threeGroups = new Set([...twoGroups, "ws:ws-gamma"]);
+    multi = reconcileArchiveGroupExpansionState(multi, threeGroups, false);
+    multi = toggleArchiveGroupExpansion(multi, "ws:ws-gamma", true, false);
+    multi = reconcileArchiveGroupExpansionState(multi, twoGroups, false);
+    expect(multi.unfilteredOpenByGroup["ws:ws-gamma"]).toBeUndefined();
+    expect(multi.unfilteredOpenByGroup["ws:ws-beta"]).toBe(true);
+
+    // Shrinking unfiltered groups from 2 to 1 resets stale overrides and auto-expands the remaining group.
+    multi = toggleArchiveGroupExpansion(multi, "ws:ws-alpha", false, false);
+    multi = reconcileArchiveGroupExpansionState(multi, singleGroup, false);
+    expect(
+      resolveArchiveGroupExpanded(
+        multi,
+        "ws:ws-alpha",
+        singleGroup.size,
+        false,
+      ),
+    ).toBe(true);
+    expect(multi.unfilteredOpenByGroup).toEqual({});
   });
 });

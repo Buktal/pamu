@@ -498,7 +498,6 @@ export function UpdateStatusDialog() {
           }
           onReportUpdateError={() =>
             openBugReport({
-              area: "Auto-Updater & Diagnostics",
               errorId: state.errorId,
             })
           }

@@ -11,12 +11,12 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppSelect,
   FieldContent,
   FormField,
   FormFieldDescription,
   FormFieldLabel,
 } from "@/components/FormField";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { matchesSettingsRowSearch } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
@@ -185,7 +185,7 @@ export function OutboundProxySettingRow() {
         highlighted && "bg-selected",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_192px]">
         <FieldContent>
           <FormFieldLabel htmlFor={mode === "custom" ? urlInputId : undefined}>
             {t("settings.general.outboundProxy.label")}
@@ -195,12 +195,15 @@ export function OutboundProxySettingRow() {
           </FormFieldDescription>
         </FieldContent>
 
-        <SegmentedControl
-          value={mode}
-          onValueChange={(next) => void handleModeChange(next)}
-          options={modeOptions}
-          ariaLabel={t("settings.general.outboundProxy.label")}
-        />
+        <div className="flex w-full items-center justify-end">
+          <AppSelect
+            value={mode}
+            onValueChange={(next) => void handleModeChange(next)}
+            options={modeOptions}
+            ariaLabel={t("settings.general.outboundProxy.label")}
+            testId="outbound-proxy-mode-select"
+          />
+        </div>
       </div>
 
       {mode === "custom" && (
@@ -209,7 +212,7 @@ export function OutboundProxySettingRow() {
             <div className="flex flex-col gap-1">
               <label
                 htmlFor={urlInputId}
-                className="text-sm text-muted-foreground"
+                className="text-sm text-subtle-foreground"
               >
                 {t("settings.general.outboundProxy.urlLabel")}
               </label>
@@ -237,7 +240,7 @@ export function OutboundProxySettingRow() {
             <div className="flex flex-col gap-1">
               <label
                 htmlFor={noProxyInputId}
-                className="text-sm text-muted-foreground"
+                className="text-sm text-subtle-foreground"
               >
                 {t("settings.general.outboundProxy.noProxyLabel")}
               </label>

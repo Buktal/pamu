@@ -37,16 +37,22 @@ import {
 // Installs a per-test ShellTransport harness backed by local settings and worktree directory info state.
 function installWorktreesDirectoryTestHarness(options?: {
   initialDirectory?: string | null;
-  defaultDirectory?: string;
+  defaultBaseDirectory?: string;
   pickResult?: string | null;
 }) {
   let persisted: DesktopSettings = applySettingsPatch(
     DEFAULT_DESKTOP_SETTINGS,
     { worktreesDirectory: options?.initialDirectory ?? null },
   );
-  const defaultDirectory =
-    options?.defaultDirectory ??
-    "C:\\Users\\dev\\AppData\\Roaming\\Pamu\\worktrees";
+  const defaultBaseDirectory =
+    options?.defaultBaseDirectory ?? "C:\\Users\\dev";
+  const defaultDirectory = defaultBaseDirectory.includes("/")
+    ? `${defaultBaseDirectory}/.pamu/worktrees`
+    : `${defaultBaseDirectory}\\.pamu\\worktrees`;
+  const appendSuffix = (base: string) =>
+    base.includes("/")
+      ? `${base}/.pamu/worktrees`
+      : `${base}\\.pamu\\worktrees`;
   let pickHandler: () => Promise<string | null> = async () =>
     options?.pickResult ?? null;
   let updateOverride:
@@ -56,9 +62,12 @@ function installWorktreesDirectoryTestHarness(options?: {
     | null = null;
 
   const resolveInfo = (): ManagedWorktreeRootsInfo => ({
+    defaultBaseDirectory,
     defaultDirectory,
     configuredDirectory: persisted.worktreesDirectory,
-    effectiveDirectory: persisted.worktreesDirectory ?? defaultDirectory,
+    effectiveDirectory: persisted.worktreesDirectory
+      ? appendSuffix(persisted.worktreesDirectory)
+      : defaultDirectory,
     previousDirectories: [...persisted.previousWorktreesDirectories],
   });
 
@@ -141,6 +150,18 @@ describe("validateWorktreesDirectoryInput", () => {
       ok: true,
       value: "\\\\fileserver\\share\\pamu-wt",
     });
+    expect(
+      validateWorktreesDirectoryInput("D:\\Work\\.pamu\\worktrees"),
+    ).toEqual({
+      ok: true,
+      value: "D:\\Work",
+    });
+    expect(
+      validateWorktreesDirectoryInput("/mnt/data/.pamu/worktrees/"),
+    ).toEqual({
+      ok: true,
+      value: "/mnt/data",
+    });
   });
 
   test("rejects relative paths, parent traversal, control characters, oversized paths, and filesystem/drive roots", () => {
@@ -176,6 +197,16 @@ describe("validateWorktreesDirectoryInput", () => {
       reason: "filesystemRoot",
     });
     expect(validateWorktreesDirectoryInput("C:\\")).toMatchObject({
+      ok: false,
+      reason: "filesystemRoot",
+    });
+    expect(
+      validateWorktreesDirectoryInput("C:\\.pamu\\worktrees"),
+    ).toMatchObject({
+      ok: false,
+      reason: "filesystemRoot",
+    });
+    expect(validateWorktreesDirectoryInput("/.pamu/worktrees")).toMatchObject({
       ok: false,
       reason: "filesystemRoot",
     });
@@ -243,9 +274,9 @@ describe("settingsStore.setWorktreesDirectory optimistic update and rollback", (
 });
 
 describe("createWorktreesDirectorySettingController", () => {
-  test("loads directory info, browses, validates client-side, saves, resets to default, and rolls back on save failure", async () => {
+  test("loads directory info, stages browse selection until Save, validates client-side, resets to default, and rolls back on failure", async () => {
     const harness = installWorktreesDirectoryTestHarness({
-      defaultDirectory: "/home/dev/.pamu/worktrees",
+      defaultBaseDirectory: "/home/dev",
       pickResult: "/Volumes/SSD/pamu-wt",
     });
 
@@ -256,12 +287,18 @@ describe("createWorktreesDirectorySettingController", () => {
       "/home/dev/.pamu/worktrees",
     );
 
-    // Native browse picks and saves immediately.
+    // Native browse stages draft without persisting until Save is clicked.
     const browsed = await controller.browse();
     expect(browsed).toBe(true);
+    expect(controller.getState().draft).toBe("/Volumes/SSD/pamu-wt");
+    expect(controller.getState().isDirty).toBe(true);
+    expect(controller.getState().savedValue).toBeNull();
+
+    const committed = await controller.save();
+    expect(committed).toBe(true);
     expect(controller.getState().savedValue).toBe("/Volumes/SSD/pamu-wt");
     expect(controller.getState().info?.effectiveDirectory).toBe(
-      "/Volumes/SSD/pamu-wt",
+      "/Volumes/SSD/pamu-wt/.pamu/worktrees",
     );
     expect(controller.getState().savedNotice).toBe(true);
 
@@ -291,6 +328,17 @@ describe("createWorktreesDirectorySettingController", () => {
       "/Volumes/SSD/pamu-wt",
     ]);
 
+    // Selecting the default base directory while using default (null) stays clean.
+    harness.setPickHandler(async () => "/home/dev");
+    expect(await controller.browse()).toBe(true);
+    expect(controller.getState().draft).toBe("");
+    expect(controller.getState().isDirty).toBe(false);
+    expect(controller.getState().savedValue).toBeNull();
+    harness.setPickHandler(async () => "/home/dev/.pamu/worktrees");
+    expect(await controller.browse()).toBe(true);
+    expect(controller.getState().draft).toBe("");
+    expect(controller.getState().isDirty).toBe(false);
+
     // Backend rejection surfaces save-failed inline error.
     harness.setUpdateOverride(async () => {
       throw createCommandFailure("invalid_worktree_directory", "rejected");
@@ -305,7 +353,7 @@ describe("createWorktreesDirectorySettingController", () => {
 });
 
 describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and SettingsSidebar", () => {
-  test("renders the configured folder, default placeholder, and inline validation errors in zh-CN and en-US", async () => {
+  test("renders the read-only base folder picker, fixed suffix copy, and inline validation errors in zh-CN and en-US", async () => {
     const state: WorktreesDirectorySettingState = {
       draft: "D:\\CustomWT",
       savedValue: "D:\\CustomWT",
@@ -314,9 +362,10 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
       picking: false,
       loadingInfo: false,
       info: {
-        defaultDirectory: "C:\\Users\\dev\\AppData\\Roaming\\Pamu\\worktrees",
+        defaultBaseDirectory: "C:\\Users\\dev",
+        defaultDirectory: "C:\\Users\\dev\\.pamu\\worktrees",
         configuredDirectory: "D:\\CustomWT",
-        effectiveDirectory: "D:\\CustomWT",
+        effectiveDirectory: "D:\\CustomWT\\.pamu\\worktrees",
         previousDirectories: ["E:\\OldWT"],
       },
       errorKey: "settings.general.worktreesDirectory.errorFilesystemRoot",
@@ -327,7 +376,6 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
       "zh-CN",
       createElement(WorktreesDirectorySettingRowView, {
         state,
-        onDraftChange: () => {},
         onSave: async () => true,
         onBrowse: async () => true,
         onResetToDefault: async () => true,
@@ -335,6 +383,11 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
     );
     expect(zhHtml).toContain('data-testid="settings-worktrees-directory-row"');
     expect(zhHtml).toContain("D:\\CustomWT");
+    expect(zhHtml).toContain("readOnly");
+    expect(zhHtml).toContain(".pamu/worktrees");
+    expect(zhHtml).toContain("选择文件夹");
+    expect(zhHtml).toContain('data-testid="worktrees-directory-save"');
+    expect(zhHtml).toContain('data-testid="worktrees-directory-reset"');
     expect(zhHtml).toContain('data-testid="worktrees-directory-error"');
     expect(zhHtml).not.toContain(
       'data-testid="worktrees-directory-previous-notice"',
@@ -343,16 +396,24 @@ describe("WorktreesDirectorySettingRowView, GeneralSettingsSection, and Settings
     const enHtml = await renderInLocale(
       "en-US",
       createElement(WorktreesDirectorySettingRowView, {
-        state: { ...state, errorKey: null, savedNotice: true },
-        onDraftChange: () => {},
+        state: {
+          ...state,
+          draft: "",
+          savedValue: null,
+          errorKey: null,
+          savedNotice: true,
+        },
         onSave: async () => true,
         onBrowse: async () => true,
         onResetToDefault: async () => true,
       }),
     );
     expect(enHtml).toContain("Worktree copy folder");
+    expect(enHtml).toContain("C:\\Users\\dev");
+    expect(enHtml).toContain(".pamu/worktrees");
+    expect(enHtml).toContain("Select folder");
+    expect(enHtml).not.toContain('data-testid="worktrees-directory-reset"');
     expect(enHtml).toContain('data-testid="worktrees-directory-saved-notice"');
-    expect(enHtml).toContain("D:\\CustomWT");
   });
 
   test("mounts WorktreesDirectorySettingRow inside GeneralSettingsSection and matches worktree keyword in SettingsSidebar", async () => {

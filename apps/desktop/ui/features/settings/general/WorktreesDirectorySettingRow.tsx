@@ -1,15 +1,23 @@
 /**
  * Renders the "Worktree copy folder" setting row inside Settings -> General.
- * Mirrors TerminalShellSettingRow ergonomics with manual path input, native folder picker,
- * reset-to-default, and client-side validation; the default folder is shown as the placeholder.
+ * Uses a read-only base directory picker with native folder selection and an explicit Save action,
+ * appending the fixed `.pamu/worktrees` suffix beneath the chosen or home directory.
  */
 
 import { MAX_WORKTREE_DIRECTORY_CHARS } from "@pamu/contracts";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { cn } from "cn";
+import { AlertTriangle, Check, FolderOpen } from "lucide-react";
+import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { matchesSettingsRowSearch } from "@/components/SettingsLayout";
+import { Button } from "@/components/Button";
+import {
+  matchesSettingsRowSearch,
+  SettingsRow,
+} from "@/components/SettingsLayout";
+import { AppSpinner } from "@/components/Spinner";
+import { StatusAlert } from "@/components/StatusAlert";
+import { Input } from "@/components/ui/input";
 import { useNavigationStore, useSettingsStore } from "@/state";
-import { PathSettingField } from "./PathSettingField";
 import {
   createWorktreesDirectorySettingController,
   type WorktreesDirectorySettingState,
@@ -18,64 +26,138 @@ import {
 export interface WorktreesDirectorySettingRowViewProps {
   state: WorktreesDirectorySettingState;
   highlighted?: boolean;
-  onDraftChange: (value: string) => void;
   onSave: () => Promise<boolean>;
   onBrowse: () => Promise<boolean>;
   onResetToDefault: () => Promise<boolean>;
 }
 
-// Pure presentational row for the worktree copy folder inside Settings -> General (exported for SSR tests).
+// Pure presentational row for the worktree base directory picker inside Settings -> General.
 export function WorktreesDirectorySettingRowView({
   state,
   highlighted = false,
-  onDraftChange,
   onSave,
   onBrowse,
   onResetToDefault,
 }: WorktreesDirectorySettingRowViewProps) {
   const { t } = useTranslation();
+  const inputId = useId();
   const busy = state.saving || state.picking;
-  const canReset =
-    !busy && (state.savedValue !== null || state.draft.trim().length > 0);
-  const defaultDir = state.info?.defaultDirectory ?? null;
+  const defaultBaseDir = state.info?.defaultBaseDirectory ?? "";
+  const displayBaseDir = state.isDirty
+    ? state.draft.trim() || defaultBaseDir
+    : (state.savedValue ?? defaultBaseDir);
+  const canReset = !busy && state.savedValue !== null;
+  const errorMessage = state.errorKey
+    ? t(state.errorKey, { max: MAX_WORKTREE_DIRECTORY_CHARS })
+    : null;
+  const showExtras = errorMessage !== null || state.savedNotice;
 
   return (
-    <PathSettingField
-      testId="settings-worktrees-directory-row"
-      testIdPrefix="worktrees-directory"
-      label={t("settings.general.worktreesDirectory.label")}
-      description={t("settings.general.worktreesDirectory.description")}
-      value={state.draft}
-      placeholder={
-        defaultDir
-          ? t("settings.general.worktreesDirectory.placeholder", {
-              dir: defaultDir,
-            })
-          : t("settings.general.worktreesDirectory.placeholderFallback")
-      }
-      busy={busy}
-      saving={state.saving}
-      isDirty={state.isDirty}
-      canReset={canReset}
-      resetLabel={t("settings.general.worktreesDirectory.resetAction")}
-      saveLabel={t("settings.general.worktreesDirectory.saveAction")}
-      browseLabel={t("settings.general.worktreesDirectory.browseAction")}
-      errorMessage={
-        state.errorKey
-          ? t(state.errorKey, { max: MAX_WORKTREE_DIRECTORY_CHARS })
-          : null
-      }
-      savedMessage={
-        state.savedNotice
-          ? t("settings.general.worktreesDirectory.savedNotice")
-          : null
-      }
-      highlighted={highlighted}
-      onChange={onDraftChange}
-      onSave={() => void onSave()}
-      onReset={() => void onResetToDefault()}
-      onBrowse={() => void onBrowse()}
-    />
+    <div
+      data-testid="settings-worktrees-directory-row"
+      data-highlighted={highlighted ? "true" : undefined}
+      className={cn("transition-colors", highlighted && "bg-selected")}
+    >
+      <SettingsRow
+        label={
+          <label htmlFor={inputId}>
+            {t("settings.general.worktreesDirectory.label")}
+          </label>
+        }
+        description={t("settings.general.worktreesDirectory.description")}
+        controlWidth="auto"
+        control={
+          <div className="flex w-full max-w-80 min-w-0 flex-col gap-2 sm:w-80">
+            <div className="flex items-center gap-2">
+              <FolderOpen
+                aria-hidden="true"
+                className="size-4 shrink-0 text-subtle-foreground"
+              />
+              <Input
+                id={inputId}
+                data-testid="worktrees-directory-input"
+                type="text"
+                readOnly
+                disabled={busy}
+                value={displayBaseDir}
+                title={displayBaseDir || undefined}
+                aria-invalid={errorMessage !== null}
+                placeholder={t(
+                  "settings.general.worktreesDirectory.placeholderFallback",
+                )}
+                className={cn(
+                  "h-8 min-w-0 flex-1 rounded-lg border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground",
+                  errorMessage && "border-destructive",
+                )}
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              {canReset && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="worktrees-directory-reset"
+                  disabled={busy}
+                  onClick={() => void onResetToDefault()}
+                  className="mr-auto text-muted-foreground"
+                >
+                  {t("settings.general.worktreesDirectory.resetAction")}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="worktrees-directory-browse"
+                disabled={busy}
+                onClick={() => void onBrowse()}
+              >
+                {t("settings.general.worktreesDirectory.browseAction")}
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                data-testid="worktrees-directory-save"
+                disabled={!state.isDirty || busy}
+                onClick={() => void onSave()}
+              >
+                {state.saving && <AppSpinner data-icon="inline-start" />}
+                {t("settings.general.worktreesDirectory.saveAction")}
+              </Button>
+            </div>
+          </div>
+        }
+      />
+
+      {showExtras && (
+        <div className="flex flex-col gap-2 px-4 pb-3">
+          {errorMessage && (
+            <StatusAlert
+              tone="destructive"
+              data-testid="worktrees-directory-error"
+              icon={<AlertTriangle />}
+              description={errorMessage}
+            />
+          )}
+
+          {state.savedNotice && !errorMessage && (
+            <p
+              data-testid="worktrees-directory-saved-notice"
+              role="status"
+              className="inline-flex items-center gap-1.5 text-sm text-success-surface-foreground"
+            >
+              <Check className="size-3.5 shrink-0" />
+              <span>
+                {t("settings.general.worktreesDirectory.savedNotice")}
+              </span>
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -117,8 +199,8 @@ export function WorktreesDirectorySettingRow() {
         "工作副本",
         "受管",
         "目录",
+        "存储",
       ])}
-      onDraftChange={controller.setDraft}
       onSave={controller.save}
       onBrowse={controller.browse}
       onResetToDefault={controller.reset}

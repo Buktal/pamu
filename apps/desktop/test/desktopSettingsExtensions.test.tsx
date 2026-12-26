@@ -107,16 +107,40 @@ describe("desktop settings extensions", () => {
     expect(updated.disabledUserSkills).toEqual(["alpha", "zeta"]);
   });
 
-  test("renders General and Appearance P0 settings controls cleanly", () => {
+  test("renders General, Appearance, Shortcuts, and DataStorage with bare headers, dropdowns, subtle descriptions, and overscroll lock", async () => {
+    await i18n.changeLanguage("zh-CN");
     const generalHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <GeneralSettingsSection />
       </I18nextProvider>,
     );
     expect(generalHtml).toContain("outbound-proxy-setting-row");
-    expect(generalHtml).toContain("external-editor-setting-row");
+    expect(generalHtml).toContain("outbound-proxy-mode-select");
+    expect(generalHtml).toContain("terminal-shell-preset-trigger");
+    expect(generalHtml).not.toContain("terminal-shell-input");
+    expect(generalHtml).not.toContain("terminal-shell-browse");
+    expect(generalHtml).not.toContain("external-editor-setting-row");
+    expect(generalHtml).not.toContain("external-editor-preset-select");
     expect(generalHtml).toContain("close-to-tray-setting-row");
-    expect(generalHtml).not.toContain('data-testid="external-editor-save"');
+    expect(generalHtml).toContain("worktrees-directory-browse");
+    expect(generalHtml).toContain(".pamu/worktrees");
+    expect(generalHtml).not.toContain("语言、网络和常用工具。");
+    expect(generalHtml).not.toContain("常规与网络");
+    expect(generalHtml).not.toContain("默认工具与目录");
+    expect(generalHtml).toContain("text-subtle-foreground");
+    expect(generalHtml).toContain('role="combobox"');
+    const langIdx = generalHtml.indexOf("language-setting-control");
+    const shellIdx = generalHtml.indexOf("settings-terminal-shell-row");
+    const proxyIdx = generalHtml.indexOf("outbound-proxy-setting-row");
+    const trayIdx = generalHtml.indexOf("close-to-tray-setting-row");
+    const worktreesIdx = generalHtml.indexOf(
+      "settings-worktrees-directory-row",
+    );
+    expect(langIdx).toBeGreaterThan(-1);
+    expect(shellIdx).toBeGreaterThan(langIdx);
+    expect(proxyIdx).toBeGreaterThan(shellIdx);
+    expect(trayIdx).toBeGreaterThan(proxyIdx);
+    expect(worktreesIdx).toBeGreaterThan(trayIdx);
 
     const appearanceHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -124,16 +148,69 @@ describe("desktop settings extensions", () => {
       </I18nextProvider>,
     );
     expect(appearanceHtml).toContain("ui-zoom-setting-row");
+    expect(appearanceHtml).toContain("ui-zoom-control");
     expect(appearanceHtml).toContain("100%");
+    expect(appearanceHtml).not.toContain("ui-zoom-decrease-button");
+    expect(appearanceHtml).not.toContain("ui-zoom-increase-button");
+    expect(appearanceHtml).toContain("code-preview-light");
+    expect(appearanceHtml).toContain("code-preview-dark");
+    expect(appearanceHtml).toContain("GitHub Light");
+    expect(appearanceHtml).toContain("GitHub Dark");
+    expect(appearanceHtml).not.toContain("主题、字号和缩放。");
+    expect(appearanceHtml).not.toContain("<h2");
+    expect(appearanceHtml).toContain("overflow-x-hidden");
+    expect(appearanceHtml).toContain("overscroll-x-none");
+    expect(appearanceHtml).toContain("theme-setting-control");
+    expect(appearanceHtml).toContain("text-subtle-foreground");
+    const themeIdx = appearanceHtml.indexOf("theme-setting-row");
+    const uiFontIdx = appearanceHtml.indexOf("ui-font-size-setting-row");
+    const zoomIdx = appearanceHtml.indexOf("ui-zoom-setting-row");
+    const codeFontIdx = appearanceHtml.indexOf("code-font-size-setting-row");
+    const previewIdx = appearanceHtml.indexOf("code-font-size-preview");
+    expect(themeIdx).toBeGreaterThan(-1);
+    expect(uiFontIdx).toBeGreaterThan(themeIdx);
+    expect(zoomIdx).toBeGreaterThan(uiFontIdx);
+    expect(codeFontIdx).toBeGreaterThan(zoomIdx);
+    expect(previewIdx).toBeGreaterThan(codeFontIdx);
+
+    const shortcutsHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView section="shortcuts" />
+      </I18nextProvider>,
+    );
+    expect(shortcutsHtml).not.toContain("全局、对话与终端操作的快捷键参考。");
+    expect(shortcutsHtml).not.toContain("<h2");
+    expect(shortcutsHtml).toContain("全局");
+    expect(shortcutsHtml).toContain("对话与输入");
+    expect(shortcutsHtml).toContain("shortcut-row-composer-send");
+    expect(shortcutsHtml).toContain("shortcut-row-composer-newline");
+    expect(shortcutsHtml).not.toContain("lg:grid-cols-2");
+    expect(shortcutsHtml).toContain("pamu-kbd");
 
     const aboutHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <SettingsView section="about" />
       </I18nextProvider>,
     );
+    expect(aboutHtml).not.toContain("版本信息、更新检查与诊断导出。");
+    expect(aboutHtml).toContain("版本与更新");
+    expect(aboutHtml).toContain("诊断与日志");
+    expect(aboutHtml).toContain("支持与反馈");
+    expect(aboutHtml).toContain("text-subtle-foreground");
+    const aboutHeader =
+      aboutHtml.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
+    expect(aboutHeader).not.toContain("<button");
     expect(aboutHtml).toMatch(
       /data-variant="outline"[^>]*data-testid="about-export-diagnostic-bundle-button"/,
     );
+
+    const storageHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView section="data-storage" />
+      </I18nextProvider>,
+    );
+    expect(storageHtml).toContain("备份与导入");
+    expect(storageHtml).toContain("清理与重置");
   });
 
   test("renders each settings sidebar navigation item exactly once across predictable groups", async () => {
@@ -155,16 +232,18 @@ describe("desktop settings extensions", () => {
       );
       expect(matches?.length).toBe(1);
     }
-    expect(html).toContain("使用与数据");
-    expect(html).not.toContain("数据与备份");
+    expect(html).toContain("数据与统计");
+    expect(html).not.toContain("使用与数据");
     expect(html).toContain('data-testid="shell-sidebar-header"');
-    expect(html).not.toContain("sr-only");
+    expect(html).toContain("max-lg:sr-only");
+    expect(html).toContain("max-lg:size-10");
     const backBtnTag =
       html.match(
         /<button[^>]*data-testid="settings-back-to-workspace"[^>]*>/,
       )?.[0] ?? "";
     expect(backBtnTag).toContain("h-8");
     expect(backBtnTag).toContain("px-2.5");
+    expect(backBtnTag).toContain("bg-surface");
   });
 
   test("buildOutboundProxySavePayload drops invalid draft customUrl when switching to system or direct", () => {

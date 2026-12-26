@@ -443,8 +443,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
     };
   }
 
-  test("renders auto-detected placeholder/status, PAMU_TERMINAL_SHELL override notice, and inline errors in zh-CN and en-US", async () => {
-    const noop = () => {};
+  test("renders single dropdown, PAMU_TERMINAL_SHELL override notice, and inline errors in zh-CN and en-US", async () => {
     const noopAsync = async () => false;
 
     // 1. Auto-detected state in zh-CN
@@ -452,14 +451,16 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
       "zh-CN",
       createElement(TerminalShellSettingRowView, {
         state: makeViewState(),
-        onDraftChange: noop,
-        onSave: noopAsync,
-        onBrowse: noopAsync,
-        onResetToAuto: noopAsync,
+        platform: "windows",
+        onSelectAuto: noopAsync,
+        onSelectShell: noopAsync,
       }),
     );
     expect(zhAuto).toContain("默认终端");
-    expect(zhAuto).toContain("pwsh");
+    expect(zhAuto).toContain("自动检测");
+    expect(zhAuto).toContain("terminal-shell-preset-trigger");
+    expect(zhAuto).not.toContain("terminal-shell-input");
+    expect(zhAuto).not.toContain("terminal-shell-browse");
     expect(zhAuto).not.toContain("terminal-shell-env-override-notice");
     expect(zhAuto).not.toContain("terminal-shell-error");
 
@@ -478,10 +479,9 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
             autoDetectedShell: "/bin/bash",
           },
         }),
-        onDraftChange: noop,
-        onSave: noopAsync,
-        onBrowse: noopAsync,
-        onResetToAuto: noopAsync,
+        platform: "macos",
+        onSelectAuto: noopAsync,
+        onSelectShell: noopAsync,
       }),
     );
     expect(enOverride).toContain("terminal-shell-env-override-notice");
@@ -489,7 +489,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
     expect(enOverride).toContain("/opt/env/fish");
     expect(enOverride).toContain("Default terminal");
 
-    // 3. Inline validation error & aria-invalid rendering
+    // 3. Inline error banner rendering
     const zhError = await renderInLocale(
       "zh-CN",
       createElement(TerminalShellSettingRowView, {
@@ -498,14 +498,12 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
           isDirty: true,
           errorKey: "settings.general.terminalShell.errorTooLong",
         }),
-        onDraftChange: noop,
-        onSave: noopAsync,
-        onBrowse: noopAsync,
-        onResetToAuto: noopAsync,
+        platform: "windows",
+        onSelectAuto: noopAsync,
+        onSelectShell: noopAsync,
       }),
     );
     expect(zhError).toContain("terminal-shell-error");
-    expect(zhError).toContain('aria-invalid="true"');
     expect(zhError).toContain(String(MAX_TERMINAL_SHELL_CHARS));
 
     // 4. Saved confirmation notice
@@ -517,10 +515,9 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
           savedValue: "/bin/zsh",
           savedNotice: true,
         }),
-        onDraftChange: noop,
-        onSave: noopAsync,
-        onBrowse: noopAsync,
-        onResetToAuto: noopAsync,
+        platform: "macos",
+        onSelectAuto: noopAsync,
+        onSelectShell: noopAsync,
       }),
     );
     expect(enSaved).toContain("terminal-shell-saved-notice");
@@ -532,8 +529,9 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
       createElement(GeneralSettingsSection),
     );
     expect(settingsMarkup).toContain("settings-terminal-shell-row");
-    expect(settingsMarkup).toContain("terminal-shell-input");
-    expect(settingsMarkup).toContain("terminal-shell-browse");
+    expect(settingsMarkup).toContain("terminal-shell-preset-trigger");
+    expect(settingsMarkup).not.toContain("terminal-shell-input");
+    expect(settingsMarkup).not.toContain("terminal-shell-browse");
 
     await i18n.changeLanguage("en-US");
     expect(
@@ -559,11 +557,7 @@ describe("TerminalShellSettingRowView, SettingsView, SettingsSidebar, and biling
     const requiredKeys = [
       "label",
       "description",
-      "placeholder",
-      "placeholderFallback",
-      "browseAction",
-      "saveAction",
-      "resetAction",
+      "presetAuto",
       "envOverrideTitle",
       "envOverrideDescription",
       "savedNotice",

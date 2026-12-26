@@ -1,185 +1,157 @@
 /**
- * Renders the "Default terminal" setting row inside Settings -> General.
- * Supports manual path/name input, native file picking, reset-to-auto-detect,
- * client-side boundary validation, and an honest PAMU_TERMINAL_SHELL env override notice.
+ * Renders the "Default terminal" setting row inside Settings -> General as a single right-aligned
+ * dropdown that saves immediately on change, retaining any previously saved custom shell path
+ * and surfacing inline notices only when overridden by `PAMU_TERMINAL_SHELL` or when saving fails.
  */
 
 import { MAX_TERMINAL_SHELL_CHARS } from "@pamu/contracts";
-import { AlertTriangle, Check, ChevronDown } from "lucide-react";
+import { cn } from "cn";
+import { AlertTriangle, Check } from "lucide-react";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { AppSelect, type AppSelectOption } from "@/components/FormField";
 import {
-  AppDropdownMenuContent,
-  AppDropdownMenuItem,
-} from "@/components/Overlays";
-import { matchesSettingsRowSearch } from "@/components/SettingsLayout";
+  matchesSettingsRowSearch,
+  SettingsRow,
+} from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
-import {
-  DropdownMenu,
-  DropdownMenuGroup,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { useNavigationStore, useSettingsStore } from "@/state";
-import { PathSettingField } from "./PathSettingField";
 import {
   createTerminalShellSettingController,
   type TerminalShellSettingState,
 } from "./terminalShellSetting";
 
+const AUTO_SHELL_VALUE = "__auto__";
+
 export interface TerminalShellSettingRowViewProps {
   state: TerminalShellSettingState;
   platform?: "windows" | "macos" | "linux";
   highlighted?: boolean;
-  onDraftChange: (value: string) => void;
-  onSave: () => Promise<boolean>;
-  onBrowse: () => Promise<boolean>;
-  onResetToAuto: () => Promise<boolean>;
+  onSelectAuto: () => Promise<boolean>;
+  onSelectShell: (shell: string) => Promise<boolean>;
 }
 
-// Lists common shell choices for the active platform alongside the backend-detected default.
+// Lists platform shell candidates alongside any detected or previously saved custom shell path.
 function resolveShellOptions(
   platform: "windows" | "macos" | "linux" | undefined,
   autoDetectedShell: string | null,
+  savedShell: string | null,
 ): string[] {
   const candidates =
     platform === "windows"
-      ? ["pwsh", "powershell", "cmd"]
+      ? ["pwsh", "powershell.exe", "cmd.exe"]
       : ["/bin/zsh", "/bin/bash", "/usr/bin/fish", "/bin/sh"];
   const set = new Set<string>();
+  if (savedShell) set.add(savedShell);
   if (autoDetectedShell) set.add(autoDetectedShell);
   for (const item of candidates) set.add(item);
   return [...set];
 }
 
-// Pure presentational row for Default Terminal inside Settings -> General (exported for SSR tests).
+// Pure presentational single-dropdown row for Default Terminal inside Settings -> General.
 export function TerminalShellSettingRowView({
   state,
   platform,
   highlighted = false,
-  onDraftChange,
-  onSave,
-  onBrowse,
-  onResetToAuto,
+  onSelectAuto,
+  onSelectShell,
 }: TerminalShellSettingRowViewProps) {
   const { t } = useTranslation();
   const busy = state.saving || state.picking;
-  const canReset =
-    !busy && (state.savedValue !== null || state.draft.trim().length > 0);
   const autoDetectedShell = state.info?.autoDetectedShell ?? null;
   const envOverride =
     state.info?.source === "envOverride"
       ? (state.info.envOverride ?? state.info.effectiveShell)
       : null;
-  const shellOptions = resolveShellOptions(platform, autoDetectedShell);
-  const trimmedDraft = state.draft.trim();
-  const selectedLabel =
-    trimmedDraft.length === 0
-      ? t("settings.general.terminalShell.presetAuto")
-      : shellOptions.includes(trimmedDraft)
-        ? trimmedDraft
-        : t("settings.general.terminalShell.presetCustom");
+  const shellOptions = resolveShellOptions(
+    platform,
+    autoDetectedShell,
+    state.savedValue,
+  );
+  const selectedValue = state.savedValue ?? AUTO_SHELL_VALUE;
+  const selectOptions: AppSelectOption<string>[] = [
+    {
+      value: AUTO_SHELL_VALUE,
+      label: t("settings.general.terminalShell.presetAuto"),
+    },
+    ...shellOptions.map((shell) => ({
+      value: shell,
+      label: shell,
+      mono: true,
+    })),
+  ];
+  const errorMessage = state.errorKey
+    ? t(state.errorKey, { max: MAX_TERMINAL_SHELL_CHARS })
+    : null;
+  const showExtras =
+    envOverride !== null || errorMessage !== null || state.savedNotice;
 
   return (
-    <PathSettingField
-      testId="settings-terminal-shell-row"
-      testIdPrefix="terminal-shell"
-      label={t("settings.general.terminalShell.label")}
-      description={t("settings.general.terminalShell.description")}
-      value={state.draft}
-      placeholder={
-        autoDetectedShell
-          ? t("settings.general.terminalShell.placeholder", {
-              shell: autoDetectedShell,
-            })
-          : t("settings.general.terminalShell.placeholderFallback")
-      }
-      busy={busy}
-      saving={state.saving}
-      isDirty={state.isDirty}
-      canReset={canReset}
-      resetLabel={t("settings.general.terminalShell.resetAction")}
-      saveLabel={t("settings.general.terminalShell.saveAction")}
-      browseLabel={t("settings.general.terminalShell.browseAction")}
-      errorMessage={
-        state.errorKey
-          ? t(state.errorKey, { max: MAX_TERMINAL_SHELL_CHARS })
-          : null
-      }
-      savedMessage={
-        state.savedNotice
-          ? t("settings.general.terminalShell.savedNotice")
-          : null
-      }
-      highlighted={highlighted}
-      onChange={onDraftChange}
-      onSave={() => void onSave()}
-      onReset={() => void onResetToAuto()}
-      onBrowse={() => void onBrowse()}
+    <div
+      data-testid="settings-terminal-shell-row"
+      data-highlighted={highlighted ? "true" : undefined}
+      className={cn("transition-colors", highlighted && "bg-selected")}
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                data-testid="terminal-shell-preset-trigger"
-                aria-label={t("settings.general.terminalShell.presetLabel")}
-                className="font-normal"
-              />
-            }
-          >
-            <span>{selectedLabel}</span>
-            <ChevronDown data-icon="inline-end" />
-          </DropdownMenuTrigger>
-          <AppDropdownMenuContent align="start" className="min-w-48">
-            <DropdownMenuGroup>
-              <AppDropdownMenuItem
-                onClick={() => void onResetToAuto()}
-                className="justify-between gap-2"
-              >
-                <span>{t("settings.general.terminalShell.presetAuto")}</span>
-                {trimmedDraft.length === 0 && <Check className="size-3.5" />}
-              </AppDropdownMenuItem>
-              <DropdownMenuSeparator />
-              {shellOptions.map((shell) => (
-                <AppDropdownMenuItem
-                  key={shell}
-                  onClick={() => {
-                    onDraftChange(shell);
-                  }}
-                  className="justify-between gap-2 font-mono text-sm"
-                >
-                  <span className="truncate">{shell}</span>
-                  {trimmedDraft === shell && <Check className="size-3.5" />}
-                </AppDropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
-          </AppDropdownMenuContent>
-        </DropdownMenu>
-      </div>
+      <SettingsRow
+        label={t("settings.general.terminalShell.label")}
+        description={t("settings.general.terminalShell.description")}
+        control={
+          <AppSelect
+            value={selectedValue}
+            disabled={busy}
+            options={selectOptions}
+            ariaLabel={t("settings.general.terminalShell.label")}
+            testId="terminal-shell-preset-trigger"
+            onValueChange={(next) => {
+              if (next === AUTO_SHELL_VALUE) {
+                void onSelectAuto();
+              } else {
+                void onSelectShell(next);
+              }
+            }}
+          />
+        }
+      />
 
-      {envOverride !== null && (
-        <StatusAlert
-          tone="warning"
-          role="status"
-          density="compact"
-          data-testid="terminal-shell-env-override-notice"
-          icon={<AlertTriangle />}
-          title={t("settings.general.terminalShell.envOverrideTitle")}
-          description={t(
-            "settings.general.terminalShell.envOverrideDescription",
-            {
-              shell: envOverride,
-            },
+      {showExtras && (
+        <div className="flex flex-col gap-2 px-4 pb-3">
+          {envOverride !== null && (
+            <StatusAlert
+              tone="warning"
+              role="status"
+              density="compact"
+              data-testid="terminal-shell-env-override-notice"
+              icon={<AlertTriangle />}
+              title={t("settings.general.terminalShell.envOverrideTitle")}
+              description={t(
+                "settings.general.terminalShell.envOverrideDescription",
+                { shell: envOverride },
+              )}
+            />
           )}
-        />
+
+          {errorMessage && (
+            <StatusAlert
+              tone="destructive"
+              data-testid="terminal-shell-error"
+              icon={<AlertTriangle />}
+              description={errorMessage}
+            />
+          )}
+
+          {state.savedNotice && !errorMessage && (
+            <p
+              data-testid="terminal-shell-saved-notice"
+              role="status"
+              className="inline-flex items-center gap-1.5 text-sm text-success-surface-foreground"
+            >
+              <Check className="size-3.5 shrink-0" />
+              <span>{t("settings.general.terminalShell.savedNotice")}</span>
+            </p>
+          )}
+        </div>
       )}
-    </PathSettingField>
+    </div>
   );
 }
 
@@ -220,10 +192,11 @@ export function TerminalShellSettingRow() {
         "终端",
         "默认终端",
       ])}
-      onDraftChange={controller.setDraft}
-      onSave={controller.save}
-      onBrowse={controller.browse}
-      onResetToAuto={controller.reset}
+      onSelectAuto={controller.reset}
+      onSelectShell={async (shell) => {
+        controller.setDraft(shell);
+        return controller.save();
+      }}
     />
   );
 }

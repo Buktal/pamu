@@ -28,6 +28,8 @@ export interface PathSettingControllerConfig<TInfo, TErrorKey extends string> {
   pickPath: () => Promise<string | null>;
   loadInfo: () => Promise<TInfo>;
   saveFailedErrorKey: TErrorKey;
+  /** When false, picking a directory updates the draft until the user explicitly clicks Save. */
+  commitOnPick?: boolean;
 }
 
 export interface PathSettingController<TInfo, TErrorKey extends string> {
@@ -146,6 +148,9 @@ async function runPathBrowseFlow<TInfo, TErrorKey extends string>(
       config.validate,
     ),
   });
+  if (config.commitOnPick === false) {
+    return true;
+  }
   return commitValue(validated.value, nextDraft);
 }
 

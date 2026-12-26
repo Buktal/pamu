@@ -9,6 +9,8 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { SettingsPageContainer } from "@/components/SettingsLayout";
+import { AppearanceSettingsSection } from "@/features/settings/appearance";
+import { ArchiveManagementSection } from "@/features/settings/archive";
 import { GeneralSettingsSection } from "@/features/settings/general";
 import { DataStorageSection } from "@/features/settings/storage";
 import {
@@ -17,15 +19,14 @@ import {
   useNavigationStore,
 } from "@/state";
 import { AboutSettingsSection } from "./AboutSettingsSection";
-import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
-import { ArchiveManagementSection } from "./ArchiveManagementSection";
 import { ShortcutsSettingsSection } from "./ShortcutsSettingsSection";
 
 export interface SettingsViewProps {
   section?: SettingsSection;
   providersSlot?: ReactNode;
   extensionsMcpSlot?: ReactNode;
-  extensionsRulesSkillsSlot?: ReactNode;
+  extensionsSkillsSlot?: ReactNode;
+  extensionsRulesSlot?: ReactNode;
   usageSlot?: ReactNode;
   onImportNativeSessions?: () => void;
   onRestoreArchivedThread?: (threadId: string) => Promise<unknown>;
@@ -34,10 +35,6 @@ export interface SettingsViewProps {
     options?: DeleteThreadOptions,
   ) => Promise<boolean>;
   onDeleteArchivedThreads?: (threadIds: string[]) => Promise<boolean>;
-  renderArchivedThreadActions?: (
-    thread: Thread,
-    options: { busy: boolean },
-  ) => ReactNode;
 }
 
 // Right-hand settings canvas rendering the currently selected section.
@@ -45,13 +42,13 @@ export function SettingsView({
   section: sectionOverride,
   providersSlot,
   extensionsMcpSlot,
-  extensionsRulesSkillsSlot,
+  extensionsSkillsSlot,
+  extensionsRulesSlot,
   usageSlot,
   onImportNativeSessions,
   onRestoreArchivedThread,
   onDeleteArchivedThread,
   onDeleteArchivedThreads,
-  renderArchivedThreadActions,
 }: SettingsViewProps) {
   const { t } = useTranslation();
   const storeSection = useNavigationStore((state) => state.settingsSection);
@@ -72,7 +69,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8">
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8">
       <SettingsPageContainer className="gap-6">
         {section === "general" && <GeneralSettingsSection />}
 
@@ -82,7 +79,9 @@ export function SettingsView({
 
         {section === "extensions-mcp" && extensionsMcpSlot}
 
-        {section === "extensions-rules-skills" && extensionsRulesSkillsSlot}
+        {section === "extensions-skills" && extensionsSkillsSlot}
+
+        {section === "extensions-rules" && extensionsRulesSlot}
 
         {section === "usage" && usageSlot}
 
@@ -91,7 +90,6 @@ export function SettingsView({
             onRestoreThread={onRestoreArchivedThread}
             onDeleteThread={onDeleteArchivedThread}
             onDeleteArchivedThreads={onDeleteArchivedThreads}
-            renderThreadExtraActions={renderArchivedThreadActions}
           />
         )}
 

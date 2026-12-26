@@ -1,7 +1,8 @@
 /**
  * Renders the settings navigation sidebar that replaces the workspace rail in Settings mode.
- * Preserves the exact width and top/bottom chrome coordinates of the workspace sidebar,
- * with a back-to-workspace button, live search input, and grouped category links.
+ * Shares top/bottom chrome coordinates with the workspace sidebar on `lg+`, aligns the recessed
+ * back button and inline search input along a single 10px rail, and collapses smoothly to a 68px
+ * icon rail with right-side hover tooltips and a search popover below `lg` (`< 1024px`).
  */
 
 import { cn } from "cn";
@@ -11,13 +12,14 @@ import {
   BarChart3,
   Bot,
   Database,
+  FileText,
   Info,
   Keyboard,
   Palette,
   Plug,
   Search,
   SlidersHorizontal,
-  Sparkles,
+  WandSparkles,
   X,
 } from "lucide-react";
 import { useState } from "react";
@@ -31,16 +33,26 @@ import {
 } from "@/components/FormField";
 import { ScrollFadeViewport } from "@/components/motion";
 import {
+  AppPopoverContent,
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
+import {
   ShellSidebarFooter,
   ShellSidebarHeader,
 } from "@/components/shell-chrome";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
 import {
+  ORDERED_SETTINGS_SECTIONS,
+  SETTINGS_SECTION_KEYWORDS,
   type SettingsSection,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
+import { useCompactSettingsRail } from "./useCompactSettingsRail";
 
 type SettingsNavGroupId = "general" | "agents" | "data" | "help";
 
@@ -54,235 +66,87 @@ const SETTINGS_NAV_GROUPS: readonly {
   { id: "data", titleKey: "settings.groupData" },
   { id: "help", titleKey: "settings.groupHelp" },
 ];
+
 interface SettingsNavItem {
   id: SettingsSection;
   group: SettingsNavGroupId;
   labelKey: TranslationKey;
-  keywords: readonly string[];
   icon: typeof SlidersHorizontal;
 }
 
-const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
-  {
+const SETTINGS_NAV_ITEM_MAP: Readonly<
+  Record<SettingsSection, SettingsNavItem>
+> = {
+  general: {
     id: "general",
     group: "general",
     labelKey: "settings.navGeneral",
-    keywords: [
-      "language",
-      "locale",
-      "terminal",
-      "shell",
-      "pwsh",
-      "bash",
-      "zsh",
-      "worktree",
-      "worktrees",
-      "git",
-      "proxy",
-      "network",
-      "http",
-      "socks5",
-      "editor",
-      "ide",
-      "vscode",
-      "tray",
-      "语言",
-      "常规",
-      "终端",
-      "默认终端",
-      "工作副本",
-      "受管",
-      "目录",
-      "代理",
-      "网络",
-      "编辑器",
-      "托盘",
-    ],
     icon: SlidersHorizontal,
   },
-  {
-    id: "providers",
-    group: "agents",
-    labelKey: "settings.navProviders",
-    keywords: [
-      "provider",
-      "providers",
-      "agent",
-      "agents",
-      "cli",
-      "claude",
-      "codex",
-      "opencode",
-      "pi",
-      "acp",
-      "antigravity",
-      "marketplace",
-      "catalog",
-      "registry",
-      "model",
-      "api",
-      "key",
-      "密钥",
-      "模型",
-      "智能体",
-      "实例",
-      "目录",
-    ],
-    icon: Bot,
-  },
-  {
+  appearance: {
     id: "appearance",
     group: "general",
     labelKey: "settings.navAppearance",
-    keywords: [
-      "theme",
-      "dark",
-      "light",
-      "zoom",
-      "scale",
-      "font",
-      "font size",
-      "主题",
-      "外观",
-      "缩放",
-      "字号",
-      "字体",
-      "代码字号",
-    ],
     icon: Palette,
   },
-  {
+  shortcuts: {
     id: "shortcuts",
     group: "general",
     labelKey: "settings.navShortcuts",
-    keywords: ["keyboard", "hotkey", "快捷键"],
     icon: Keyboard,
   },
-  {
+  providers: {
+    id: "providers",
+    group: "agents",
+    labelKey: "settings.navProviders",
+    icon: Bot,
+  },
+  "extensions-mcp": {
     id: "extensions-mcp",
     group: "agents",
     labelKey: "extensions.navExternalMcp",
-    keywords: [
-      "mcp",
-      "external",
-      "server",
-      "tool",
-      "trust",
-      "外部",
-      "服务",
-      "扩展",
-      "授权",
-    ],
     icon: Plug,
   },
-  {
-    id: "extensions-rules-skills",
+  "extensions-skills": {
+    id: "extensions-skills",
     group: "agents",
-    labelKey: "extensions.navRulesAndSkills",
-    keywords: [
-      "rules",
-      "skills",
-      "agents.md",
-      "skill.md",
-      "规则",
-      "技能",
-      "项目规则",
-      "扩展",
-    ],
-    icon: Sparkles,
+    labelKey: "extensions.navSkills",
+    icon: WandSparkles,
   },
-  {
+  "extensions-rules": {
+    id: "extensions-rules",
+    group: "agents",
+    labelKey: "extensions.navRules",
+    icon: FileText,
+  },
+  usage: {
     id: "usage",
     group: "data",
     labelKey: "settings.navUsage",
-    keywords: [
-      "usage",
-      "stats",
-      "token",
-      "cost",
-      "pricing",
-      "runtime",
-      "status",
-      "quota",
-      "rate limit",
-      "用量",
-      "统计",
-      "使用统计",
-      "费用",
-      "定价",
-      "运行状态",
-    ],
     icon: BarChart3,
   },
-  {
+  archive: {
     id: "archive",
     group: "data",
     labelKey: "settings.navArchive",
-    keywords: [
-      "archive",
-      "archived",
-      "history",
-      "cleanup",
-      "delete",
-      "restore",
-      "归档",
-      "归档管理",
-      "历史",
-      "清理",
-      "恢复",
-    ],
     icon: Archive,
   },
-  {
+  "data-storage": {
     id: "data-storage",
     group: "data",
     labelKey: "settings.navDataStorage",
-    keywords: [
-      "backup",
-      "snapshot",
-      "sqlite",
-      "restore",
-      "export",
-      "import",
-      "external",
-      "storage",
-      "cleanup",
-      "reset",
-      "数据",
-      "备份",
-      "快照",
-      "恢复",
-      "导出",
-      "导入",
-      "外部对话",
-      "清理",
-      "重置",
-    ],
     icon: Database,
   },
-  {
+  about: {
     id: "about",
     group: "help",
     labelKey: "settings.navAbout",
-    keywords: [
-      "version",
-      "update",
-      "release",
-      "log",
-      "diagnostics",
-      "bundle",
-      "export",
-      "版本",
-      "更新",
-      "日志",
-      "诊断包",
-      "导出",
-      "关于",
-      "帮助",
-    ],
     icon: Info,
   },
-];
+};
+
+const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] =
+  ORDERED_SETTINGS_SECTIONS.map((id) => SETTINGS_NAV_ITEM_MAP[id]);
 
 // Filters Settings sidebar navigation items against localized labels and curated search keywords.
 export function filterSettingsNavItems(
@@ -295,30 +159,212 @@ export function filterSettingsNavItems(
   return fuzzyFilter(
     SETTINGS_NAV_ITEMS,
     rawQuery,
-    (item) => `${translate(item.labelKey)} ${item.keywords.join(" ")}`,
+    (item) =>
+      `${translate(item.labelKey)} ${SETTINGS_SECTION_KEYWORDS[item.id].join(" ")}`,
   );
 }
 
-// Renders one grouped category section of settings navigation buttons.
-function SettingsNavGroup({
-  title,
-  items,
+// Wraps rail buttons in a right-side hover tooltip strictly while the sidebar is collapsed to icon-rail mode.
+function RailTooltip({
+  enabled,
+  label,
+  open,
+  children,
+}: {
+  enabled: boolean;
+  label: string;
+  open?: boolean;
+  children: React.ReactElement;
+}) {
+  if (!enabled) return children;
+  return (
+    <Tooltip open={open}>
+      <TooltipTrigger render={children} />
+      <AppTooltipContent side="right">
+        <span className="text-sm font-medium text-tooltip-foreground">
+          {label}
+        </span>
+      </AppTooltipContent>
+    </Tooltip>
+  );
+}
+
+interface SettingsSearchInputController {
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onCompositionStart: () => void;
+  onCompositionEnd: (value: string) => void;
+  onClear: () => void;
+}
+
+// Renders the shared inline settings search input aligned to the 10px rail icon axis.
+function SettingsSearchField({
+  search,
+  className,
+}: {
+  search: SettingsSearchInputController;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <AppInputGroup
+      className={cn(
+        "h-8 rounded-lg border-border bg-transparent hover:border-border-hover",
+        className,
+      )}
+    >
+      <InputGroupAddon align="inline-start" className="pl-2.5">
+        <Search className="size-4 text-muted-foreground" />
+      </InputGroupAddon>
+      <AppInputGroupInput
+        type="text"
+        value={search.draft}
+        onCompositionStart={search.onCompositionStart}
+        onCompositionEnd={(event) =>
+          search.onCompositionEnd(event.currentTarget.value)
+        }
+        onChange={(event) => search.onDraftChange(event.target.value)}
+        placeholder={t("settings.searchPlaceholder")}
+        aria-label={t("settings.searchLabel")}
+        className="pl-2 placeholder:text-subtle-foreground"
+      />
+      {search.draft.trim().length > 0 && (
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton
+            size="icon-xs"
+            aria-label={t("sidebar.clearSearch")}
+            onClick={search.onClear}
+            className="text-subtle-foreground hover:bg-sidebar-accent hover:text-foreground"
+          >
+            <X className="size-3" />
+          </InputGroupButton>
+        </InputGroupAddon>
+      )}
+    </AppInputGroup>
+  );
+}
+
+// Renders the compact icon-rail search trigger and right-side popover listing filtered settings links.
+function CompactSettingsSearchPopover({
+  isCompact,
+  search,
+  filtered,
   activeSection,
   onSelect,
 }: {
-  title: string;
-  items: readonly SettingsNavItem[];
+  isCompact: boolean;
+  search: SettingsSearchInputController;
+  filtered: readonly SettingsNavItem[];
   activeSection: SettingsSection;
   onSelect: (section: SettingsSection) => void;
 }) {
   const { t } = useTranslation();
+  const [popoverOpen, setPopoverOpen] = useState(false);
 
   return (
-    <div
+    <div className="hidden max-lg:flex max-lg:justify-center">
+      <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+        <RailTooltip
+          enabled={isCompact}
+          label={t("settings.searchLabel")}
+          open={popoverOpen ? false : undefined}
+        >
+          <PopoverTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-lg"
+                data-testid="settings-search-trigger-compact"
+                aria-label={t("settings.searchLabel")}
+                className="size-10 rounded-xl border-border bg-transparent text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground"
+              />
+            }
+          >
+            <Search className="size-4" />
+          </PopoverTrigger>
+        </RailTooltip>
+        <AppPopoverContent
+          side="right"
+          align="start"
+          sideOffset={8}
+          className="flex w-64 flex-col gap-2 p-2"
+        >
+          <SettingsSearchField search={search} />
+          <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
+            {filtered.map((item) => {
+              const Icon = item.icon;
+              const active = activeSection === item.id;
+              return (
+                <Button
+                  key={item.id}
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    onSelect(item.id);
+                    setPopoverOpen(false);
+                  }}
+                  className={cn(
+                    "h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-base font-normal",
+                    active
+                      ? "bg-selected text-foreground hover:bg-selected"
+                      : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" />
+                  <span className="truncate">{t(item.labelKey)}</span>
+                </Button>
+              );
+            })}
+            {filtered.length === 0 && (
+              <p className="px-2.5 py-3 text-center text-sm text-subtle-foreground">
+                {t("settings.noSearchMatch")}
+              </p>
+            )}
+          </div>
+        </AppPopoverContent>
+      </Popover>
+    </div>
+  );
+}
+
+// Renders one grouped category section of settings navigation buttons with compact-rail dividers.
+function SettingsNavGroup({
+  groupId,
+  title,
+  items,
+  activeSection,
+  isCompact,
+  showCompactDivider,
+  onSelect,
+}: {
+  groupId: SettingsNavGroupId;
+  title: string;
+  items: readonly SettingsNavItem[];
+  activeSection: SettingsSection;
+  isCompact: boolean;
+  showCompactDivider: boolean;
+  onSelect: (section: SettingsSection) => void;
+}) {
+  const { t } = useTranslation();
+  const groupLabelId = `settings-sidebar-group-${groupId}`;
+
+  return (
+    <section
+      aria-labelledby={groupLabelId}
       data-testid="settings-nav-group"
-      className="flex flex-col items-stretch gap-1"
+      className="flex flex-col items-stretch gap-1 max-lg:gap-1.5"
     >
-      <div className="px-2.5 pb-1 text-sm font-medium text-muted-foreground">
+      {showCompactDivider && (
+        <div
+          aria-hidden="true"
+          className="hidden max-lg:mx-1.5 max-lg:my-1.5 max-lg:block max-lg:border-t max-lg:border-border/50"
+        />
+      )}
+      <div
+        id={groupLabelId}
+        className="px-2.5 pb-1 text-sm font-medium text-muted-foreground max-lg:sr-only"
+      >
         {title}
       </div>
       {items.map((item) => {
@@ -326,37 +372,40 @@ function SettingsNavGroup({
         const active = activeSection === item.id;
         const label = t(item.labelKey);
         return (
-          <Button
-            key={item.id}
-            type="button"
-            variant="ghost"
-            data-testid={`settings-nav-${item.id}`}
-            aria-label={label}
-            onClick={() => onSelect(item.id)}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-base font-normal text-foreground",
-              active
-                ? "bg-selected hover:bg-selected"
-                : "hover:bg-sidebar-accent hover:text-foreground",
-            )}
-          >
-            <Icon className="size-4 shrink-0" />
-            <span className="truncate">{label}</span>
-          </Button>
+          <RailTooltip key={item.id} enabled={isCompact} label={label}>
+            <Button
+              type="button"
+              variant="ghost"
+              data-testid={`settings-nav-${item.id}`}
+              aria-label={label}
+              onClick={() => onSelect(item.id)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-base font-normal transition-colors",
+                "max-lg:mx-auto max-lg:size-10 max-lg:justify-center max-lg:rounded-xl max-lg:px-0 max-lg:text-foreground",
+                active
+                  ? "bg-selected text-foreground hover:bg-selected"
+                  : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+              )}
+            >
+              <Icon className="size-4 shrink-0" />
+              <span className="truncate max-lg:sr-only">{label}</span>
+            </Button>
+          </RailTooltip>
         );
       })}
-    </div>
+    </section>
   );
 }
 
-// Left navigation sidebar displayed when Settings mode is active, preserving full workspace sidebar geometry.
+// Left navigation sidebar displayed when Settings mode is active, collapsing smoothly below `lg`.
 export function SettingsSidebar({
   hideBrandBadge = false,
 }: {
   hideBrandBadge?: boolean;
 } = {}) {
   const { t } = useTranslation();
+  const isCompact = useCompactSettingsRail();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const theme = useSettingsStore((state) => state.settings.theme);
   const cycleTheme = useSettingsStore((state) => state.cycleTheme);
@@ -379,97 +428,115 @@ export function SettingsSidebar({
     items: filtered.filter((item) => item.group === group.id),
   })).filter((group) => group.items.length > 0);
 
+  const handleDraftChange = (next: string) => {
+    setInputDraft(next);
+    if (!isComposing) {
+      setSettingsSearch(next);
+    }
+  };
+
+  const handleCompositionEnd = (next: string) => {
+    setIsComposing(false);
+    setInputDraft(next);
+    setSettingsSearch(next);
+  };
+
+  const handleClearSearch = () => {
+    setInputDraft("");
+    setSettingsSearch("");
+  };
+
+  const searchController: SettingsSearchInputController = {
+    draft: inputDraft,
+    onDraftChange: handleDraftChange,
+    onCompositionStart: () => setIsComposing(true),
+    onCompositionEnd: handleCompositionEnd,
+    onClear: handleClearSearch,
+  };
+
   return (
     <aside
       data-testid="settings-sidebar"
       aria-label={t("sidebar.settings")}
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
-      <ShellSidebarHeader platform={platform} hideBrandBadge={hideBrandBadge} />
+      <ShellSidebarHeader
+        platform={platform}
+        hideBrandBadge={hideBrandBadge}
+        className={cn(platform === "macos" && "max-lg:h-16")}
+      />
 
-      <div className="flex flex-col gap-2 px-2 py-3">
-        <Button
-          type="button"
-          variant="ghost"
-          data-testid="settings-back-to-workspace"
-          aria-label={t("settings.backToWorkspace")}
-          onClick={() => setActiveView("home")}
-          className="h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-base font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-        >
-          <ArrowLeft className="size-4 shrink-0" />
-          <span className="truncate">{t("settings.backToWorkspace")}</span>
-        </Button>
+      <div className="flex flex-col gap-2 pt-3 pr-2.5 pb-2 pl-3.5 max-lg:gap-3 max-lg:px-2 max-lg:pb-3">
+        <RailTooltip enabled={isCompact} label={t("settings.backToWorkspace")}>
+          <Button
+            type="button"
+            variant="ghost"
+            data-testid="settings-back-to-workspace"
+            aria-label={t("settings.backToWorkspace")}
+            onClick={() => setActiveView("home")}
+            className={cn(
+              "h-8 w-full justify-start gap-2 rounded-lg bg-surface px-2.5 text-base font-normal text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+              "max-lg:mx-auto max-lg:size-10 max-lg:justify-center max-lg:rounded-xl max-lg:px-0",
+            )}
+          >
+            <ArrowLeft className="size-4 shrink-0" />
+            <span className="truncate max-lg:sr-only">
+              {t("settings.backToWorkspace")}
+            </span>
+          </Button>
+        </RailTooltip>
 
-        <AppInputGroup className="h-8 rounded-lg border-border bg-transparent hover:border-border-hover">
-          <InputGroupAddon align="inline-start">
-            <Search className="size-4 text-muted-foreground" />
-          </InputGroupAddon>
-          <AppInputGroupInput
-            type="text"
-            value={inputDraft}
-            onCompositionStart={() => {
-              setIsComposing(true);
-            }}
-            onCompositionEnd={(event) => {
-              setIsComposing(false);
-              const next = event.currentTarget.value;
-              setInputDraft(next);
-              setSettingsSearch(next);
-            }}
-            onChange={(event) => {
-              const next = event.target.value;
-              setInputDraft(next);
-              if (!isComposing) {
-                setSettingsSearch(next);
-              }
-            }}
-            placeholder={t("settings.searchPlaceholder")}
-            aria-label={t("settings.searchLabel")}
-          />
-          {inputDraft.trim().length > 0 && (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                size="icon-xs"
-                aria-label={t("sidebar.clearSearch")}
-                onClick={() => {
-                  setInputDraft("");
-                  setSettingsSearch("");
-                }}
-                className="text-subtle-foreground hover:bg-sidebar-accent hover:text-foreground"
-              >
-                <X className="size-3" />
-              </InputGroupButton>
-            </InputGroupAddon>
-          )}
-        </AppInputGroup>
+        <SettingsSearchField
+          search={searchController}
+          className="max-lg:hidden"
+        />
+
+        <CompactSettingsSearchPopover
+          isCompact={isCompact}
+          search={searchController}
+          filtered={filtered}
+          activeSection={settingsSection}
+          onSelect={setSettingsSection}
+        />
       </div>
 
-      <ScrollFadeViewport className="min-h-0 flex-1 px-2 py-1">
-        <nav className="flex flex-col gap-4">
-          {groups.map((group) => (
+      <ScrollFadeViewport
+        hideScrollbar
+        className="min-h-0 flex-1 py-2 pr-2.5 pl-3.5 max-lg:px-2 max-lg:py-0 max-lg:pb-3"
+      >
+        <nav
+          aria-label={t("sidebar.settings")}
+          className="flex flex-col gap-4 max-lg:gap-1.5"
+        >
+          {groups.map((group, groupIndex) => (
             <SettingsNavGroup
               key={group.id}
+              groupId={group.id}
               title={t(group.titleKey)}
               items={group.items}
               activeSection={settingsSection}
+              isCompact={isCompact}
+              showCompactDivider={groupIndex > 0}
               onSelect={setSettingsSection}
             />
           ))}
 
           {groups.length === 0 && (
-            <p className="px-2.5 py-2 text-sm text-subtle-foreground">
+            <p className="px-2.5 py-2 text-sm text-subtle-foreground max-lg:hidden">
               {t("settings.noSearchMatch")}
             </p>
           )}
         </nav>
       </ScrollFadeViewport>
 
-      <ShellSidebarFooter
-        theme={theme}
-        onCycleTheme={() => void cycleTheme()}
-        settingsActive
-        onOpenSettings={() => {}}
-      />
+      <div className="max-lg:hidden">
+        <ShellSidebarFooter
+          theme={theme}
+          onCycleTheme={() => void cycleTheme()}
+          settingsActive
+          onOpenSettings={() => setActiveView("home")}
+        />
+      </div>
     </aside>
   );
 }

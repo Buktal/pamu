@@ -11,15 +11,18 @@ import {
   resetLocalData,
   restoreDatabaseSnapshot,
 } from "@/agent/shell";
+import { resetUsageStats } from "@/agent/usage";
 
 export type PendingDataAction =
   | { kind: "restore"; snapshotPath: string; summary: RuntimeExitSummary }
   | { kind: "reset"; summary: RuntimeExitSummary }
-  | { kind: "reset_credentials" };
+  | { kind: "reset_credentials" }
+  | { kind: "reset_usage" };
 
 export type DataStorageNotice =
   | { kind: "exported"; bytesWritten: number }
   | { kind: "credentials_reset"; clearedSecretRefs: number }
+  | { kind: "usage_reset" }
   | { kind: "restarting" };
 
 export interface DataStorageState {
@@ -34,12 +37,14 @@ export interface DataStorageState {
   prepareRestore: () => Promise<void>;
   prepareReset: () => Promise<void>;
   prepareResetCredentials: () => void;
+  prepareResetUsage: () => void;
   confirm: () => Promise<void>;
   cancel: () => void;
 }
 
 export interface CreateDataStorageStoreOptions {
   onCredentialsReset?: () => Promise<void> | void;
+  onUsageReset?: () => Promise<void> | void;
 }
 
 // Creates a page-owned action store with synchronous single-flight admission.
@@ -112,6 +117,14 @@ export function createDataStorageStore(
           error: null,
         });
       },
+      prepareResetUsage: () => {
+        if (get().busy) return;
+        set({
+          pending: { kind: "reset_usage" },
+          notice: null,
+          error: null,
+        });
+      },
       confirm: () => {
         const pending = get().pending;
         if (!pending) return Promise.resolve();
@@ -125,6 +138,15 @@ export function createDataStorageStore(
                 kind: "credentials_reset",
                 clearedSecretRefs: result.clearedSecretRefs,
               },
+            });
+            return;
+          }
+          if (pending.kind === "reset_usage") {
+            await resetUsageStats();
+            await options.onUsageReset?.();
+            set({
+              pending: null,
+              notice: { kind: "usage_reset" },
             });
             return;
           }

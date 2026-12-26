@@ -1,12 +1,12 @@
-/** Presents external chat import, snapshot export, confirmed restore, credential vault reset, and owned local-history reset. */
+/**
+ * Presents local storage metadata, SQLite snapshot export/restore, external chat import,
+ * usage statistics clearing, saved credentials clearing, and local-data reset with confirmations.
+ */
 import type { LocalStorageInfo } from "@pamu/contracts";
-import { cn } from "cn";
 import {
-  Check,
-  Copy,
+  BarChart3,
   Download,
   FolderInput,
-  FolderOpen,
   KeyRound,
   RotateCcw,
   Upload,
@@ -20,51 +20,23 @@ import { AppCheckbox } from "@/components/FormField";
 import {
   matchesSettingsRowSearch,
   SettingsCard,
+  SettingsDirectoryRow,
   SettingsPageHeader,
+  SettingsRow,
 } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { TaskConfirmationDialog } from "@/components/task-confirmation";
 import { extractErrorMessage } from "@/i18n";
-import { useCopyFeedback } from "@/lib/clipboard";
-import { truncatePathMiddle } from "@/lib/executionRoot";
 import { formatByteSize } from "@/lib/format";
-import { useNavigationStore, useSettingsStore } from "@/state";
+import { useSafeQueryClient } from "@/lib/queryClient";
+import { usageQueryKey, useNavigationStore, useSettingsStore } from "@/state";
 import {
   createDataStorageStore,
   type DataStorageNotice,
   type DataStorageState,
 } from "./dataStorageStore";
 
-// Renders one compact settings row with its native data action.
-function DataActionRow({
-  title,
-  description,
-  highlighted = false,
-  children,
-}: {
-  title: string;
-  description: string;
-  highlighted?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div
-      data-highlighted={highlighted ? "true" : undefined}
-      className={cn(
-        "flex flex-wrap items-center justify-between gap-4 px-4 py-3 transition-colors",
-        highlighted && "bg-selected",
-      )}
-    >
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <h2 className="text-base font-medium text-foreground">{title}</h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-// Renders the localized success StatusAlert for a completed data or credential vault action.
+// Renders the localized success StatusAlert for a completed backup, usage, or credentials action.
 function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
   const { t } = useTranslation();
   const title =
@@ -74,16 +46,18 @@ function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
         ? t("dataStorage.exported", {
             size: formatByteSize(notice.bytesWritten, { standard: "jedec" }),
           })
-        : notice.clearedSecretRefs > 0
-          ? t("dataStorage.credentialsResetCleared", {
-              count: notice.clearedSecretRefs,
-            })
-          : t("dataStorage.credentialsResetDone");
+        : notice.kind === "usage_reset"
+          ? t("dataStorage.usageResetDone")
+          : notice.clearedSecretRefs > 0
+            ? t("dataStorage.credentialsResetCleared", {
+                count: notice.clearedSecretRefs,
+              })
+            : t("dataStorage.credentialsResetDone");
   return <StatusAlert tone="success" role="status" title={title} />;
 }
 
-// Renders a destructive-tinted confirmation checkbox box shared by reset confirmation modals.
-function DestructiveAckBox({
+// Renders an inline destructive acknowledgement checkbox directly on the modal surface.
+function DestructiveAckCheckbox({
   id,
   testId,
   checked,
@@ -101,7 +75,7 @@ function DestructiveAckBox({
   return (
     <label
       htmlFor={id}
-      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2.5 text-sm text-destructive-surface-foreground select-none"
+      className="flex cursor-pointer items-start gap-2.5 pt-0.5 text-sm text-foreground select-none"
     >
       <AppCheckbox
         id={id}
@@ -109,14 +83,58 @@ function DestructiveAckBox({
         disabled={disabled}
         data-testid={testId}
         onCheckedChange={(value) => onCheckedChange(Boolean(value))}
-        className="mt-0.5"
+        className="mt-0.5 data-checked:border-destructive-solid data-checked:bg-destructive-solid"
       />
       <span>{label}</span>
     </label>
   );
 }
 
-// Renders external chat import and safe backup/restore actions separately from destructive resets.
+// Renders the modal body details (error alert, full snapshot path block, or inline reset checkbox) for restore/reset confirmations.
+export function DataStorageShutdownConfirmContent({
+  kind,
+  snapshotPath,
+  errorText,
+  ackChecked,
+  busy,
+  onAckCheckedChange,
+}: {
+  kind: "restore" | "reset";
+  snapshotPath?: string;
+  errorText: string | null;
+  ackChecked: boolean;
+  busy: boolean;
+  onAckCheckedChange: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-3">
+      {errorText && (
+        <StatusAlert tone="destructive" role="alert" title={errorText} />
+      )}
+      {kind === "restore" && snapshotPath && (
+        <div
+          data-testid="restore-snapshot-path"
+          className="max-h-24 overflow-auto rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
+        >
+          {snapshotPath}
+        </div>
+      )}
+      {kind === "reset" && (
+        <DestructiveAckCheckbox
+          id="ack-reset-local-data"
+          testId="ack-reset-local-data-checkbox"
+          checked={ackChecked}
+          disabled={busy}
+          label={t("dataStorage.ackResetLocalData")}
+          onCheckedChange={onAckCheckedChange}
+        />
+      )}
+    </div>
+  );
+}
+
+// Renders safe backup/import and ascending-impact cleanup/reset cards separately.
 function DataStorageActions({
   state,
   searchQuery,
@@ -128,12 +146,64 @@ function DataStorageActions({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-4">
-      <SettingsCard>
+    <>
+      <SettingsCard title={t("dataStorage.backupSectionTitle")}>
+        <SettingsRow
+          label={t("dataStorage.exportTitle")}
+          description={t("dataStorage.exportDescription")}
+          controlWidth="auto"
+          highlighted={matchesSettingsRowSearch(searchQuery, [
+            t("dataStorage.exportTitle"),
+            "export",
+            "backup",
+            "snapshot",
+            "备份",
+            "导出",
+            "快照",
+          ])}
+          control={
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={state.busy}
+              data-testid="export-database-snapshot-button"
+              onClick={() => void state.exportSnapshot()}
+            >
+              <Download data-icon="inline-start" />
+              {t("dataStorage.exportAction")}
+            </Button>
+          }
+        />
+        <SettingsRow
+          label={t("dataStorage.restoreTitle")}
+          description={t("dataStorage.restoreDescription")}
+          controlWidth="auto"
+          highlighted={matchesSettingsRowSearch(searchQuery, [
+            t("dataStorage.restoreTitle"),
+            "restore",
+            "backup",
+            "snapshot",
+            "恢复",
+            "快照",
+          ])}
+          control={
+            <Button
+              size="lg"
+              variant="outline"
+              disabled={state.busy}
+              data-testid="restore-database-snapshot-button"
+              onClick={() => void state.prepareRestore()}
+            >
+              <Upload data-icon="inline-start" />
+              {t("dataStorage.restoreAction")}
+            </Button>
+          }
+        />
         {onImportNativeSessions && (
-          <DataActionRow
-            title={t("dataStorage.importExternalTitle")}
+          <SettingsRow
+            label={t("dataStorage.importExternalTitle")}
             description={t("dataStorage.importExternalDescription")}
+            controlWidth="auto"
             highlighted={matchesSettingsRowSearch(searchQuery, [
               t("dataStorage.importExternalTitle"),
               "import",
@@ -147,85 +217,70 @@ function DataStorageActions({
               "导入",
               "外部对话",
             ])}
-          >
-            <Button
-              size="lg"
-              variant="outline"
-              disabled={state.busy}
-              data-testid="import-native-sessions-button"
-              onClick={onImportNativeSessions}
-            >
-              <FolderInput data-icon="inline-start" />
-              {t("dataStorage.importExternalAction")}
-            </Button>
-          </DataActionRow>
+            control={
+              <Button
+                size="lg"
+                variant="outline"
+                disabled={state.busy}
+                data-testid="import-native-sessions-button"
+                onClick={onImportNativeSessions}
+              >
+                <FolderInput data-icon="inline-start" />
+                {t("dataStorage.importExternalAction")}
+              </Button>
+            }
+          />
         )}
-        <DataActionRow
-          title={t("dataStorage.exportTitle")}
-          description={t("dataStorage.exportDescription")}
-          highlighted={matchesSettingsRowSearch(searchQuery, [
-            t("dataStorage.exportTitle"),
-            "export",
-            "backup",
-            "snapshot",
-            "备份",
-            "导出",
-          ])}
-        >
-          <Button
-            size="lg"
-            variant="outline"
-            disabled={state.busy}
-            data-testid="export-database-snapshot-button"
-            onClick={() => void state.exportSnapshot()}
-          >
-            <Download data-icon="inline-start" />
-            {t("dataStorage.exportAction")}
-          </Button>
-        </DataActionRow>
-        <DataActionRow
-          title={t("dataStorage.restoreTitle")}
-          description={t("dataStorage.restoreDescription")}
-          highlighted={matchesSettingsRowSearch(searchQuery, [
-            t("dataStorage.restoreTitle"),
-            "restore",
-            "import",
-            "backup",
-            "恢复",
-            "导入",
-          ])}
-        >
-          <Button
-            size="lg"
-            variant="outline"
-            disabled={state.busy}
-            data-testid="restore-database-snapshot-button"
-            onClick={() => void state.prepareRestore()}
-          >
-            <Upload data-icon="inline-start" />
-            {t("dataStorage.restoreAction")}
-          </Button>
-        </DataActionRow>
       </SettingsCard>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="px-1 text-base font-medium text-destructive-surface-foreground">
-          {t("dataStorage.dangerZoneTitle")}
-        </h2>
-        <SettingsCard className="border-destructive/30">
-          <DataActionRow
-            title={t("dataStorage.resetCredentialsTitle")}
-            description={t("dataStorage.resetCredentialsDescription")}
-            highlighted={matchesSettingsRowSearch(searchQuery, [
-              t("dataStorage.resetCredentialsTitle"),
-              "key",
-              "keys",
-              "credential",
-              "secret",
-              "密钥",
-              "凭据",
-            ])}
-          >
+      <SettingsCard
+        title={t("dataStorage.cleanupSectionTitle")}
+        tone="destructive"
+      >
+        <SettingsRow
+          label={t("dataStorage.resetUsageTitle")}
+          description={t("dataStorage.resetUsageDescription")}
+          controlWidth="auto"
+          highlighted={matchesSettingsRowSearch(searchQuery, [
+            t("dataStorage.resetUsageTitle"),
+            "usage",
+            "stats",
+            "token",
+            "clear",
+            "reset",
+            "用量",
+            "统计",
+            "清除",
+            "重置",
+          ])}
+          control={
+            <Button
+              size="lg"
+              variant="destructive-outline"
+              disabled={state.busy}
+              data-testid="reset-usage-stats-button"
+              onClick={() => state.prepareResetUsage()}
+            >
+              <BarChart3 data-icon="inline-start" />
+              {t("dataStorage.resetUsageAction")}
+            </Button>
+          }
+        />
+        <SettingsRow
+          label={t("dataStorage.resetCredentialsTitle")}
+          description={t("dataStorage.resetCredentialsDescription")}
+          controlWidth="auto"
+          highlighted={matchesSettingsRowSearch(searchQuery, [
+            t("dataStorage.resetCredentialsTitle"),
+            "key",
+            "keys",
+            "credential",
+            "credentials",
+            "secret",
+            "密钥",
+            "凭据",
+          ])}
+          control={
             <Button
               size="lg"
               variant="destructive-outline"
@@ -236,19 +291,21 @@ function DataStorageActions({
               <KeyRound data-icon="inline-start" />
               {t("dataStorage.resetCredentialsAction")}
             </Button>
-          </DataActionRow>
-          <DataActionRow
-            title={t("dataStorage.resetTitle")}
-            description={t("dataStorage.resetDescription")}
-            highlighted={matchesSettingsRowSearch(searchQuery, [
-              t("dataStorage.resetTitle"),
-              "reset",
-              "clear",
-              "重置",
-              "清除",
-              "数据",
-            ])}
-          >
+          }
+        />
+        <SettingsRow
+          label={t("dataStorage.resetTitle")}
+          description={t("dataStorage.resetDescription")}
+          controlWidth="auto"
+          highlighted={matchesSettingsRowSearch(searchQuery, [
+            t("dataStorage.resetTitle"),
+            "reset",
+            "clear",
+            "重置",
+            "清除",
+            "数据",
+          ])}
+          control={
             <Button
               size="lg"
               variant="destructive-outline"
@@ -259,103 +316,155 @@ function DataStorageActions({
               <RotateCcw data-icon="inline-start" />
               {t("dataStorage.resetAction")}
             </Button>
-          </DataActionRow>
-        </SettingsCard>
-      </section>
-    </div>
+          }
+        />
+      </SettingsCard>
+    </>
   );
 }
 
-// Renders a calm O(1) read-only summary card for `agent.sqlite3` size and `<data_dir>`.
+// Renders a destructive ConfirmDialog with shared Cancel/Confirm footer buttons and inline error banner.
+function DestructiveConfirmDialog({
+  open,
+  busy,
+  title,
+  description,
+  contentTestId,
+  cancelLabel,
+  confirmLabel,
+  confirmTestId,
+  confirmDisabled = false,
+  errorText,
+  onCancel,
+  onConfirm,
+  children,
+}: {
+  open: boolean;
+  busy: boolean;
+  title: string;
+  description: string;
+  contentTestId: string;
+  cancelLabel: string;
+  confirmLabel: string;
+  confirmTestId: string;
+  confirmDisabled?: boolean;
+  errorText: string | null;
+  onCancel: () => void;
+  onConfirm: () => void;
+  children?: ReactNode;
+}) {
+  const bodyContent =
+    errorText || children ? (
+      <div className="flex flex-col gap-3">
+        {errorText && (
+          <StatusAlert tone="destructive" role="alert" title={errorText} />
+        )}
+        {children}
+      </div>
+    ) : undefined;
+
+  return (
+    <ConfirmDialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onCancel();
+      }}
+      locked={busy}
+      busy={busy}
+      tone="destructive"
+      closeLabel={cancelLabel}
+      contentTestId={contentTestId}
+      title={title}
+      description={description}
+      footer={
+        <>
+          <Button
+            size="default"
+            variant="outline"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {cancelLabel}
+          </Button>
+          <Button
+            size="default"
+            variant="destructive"
+            disabled={busy || confirmDisabled}
+            data-testid={confirmTestId}
+            onClick={onConfirm}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      {bodyContent}
+    </ConfirmDialog>
+  );
+}
+
+// Renders a flat O(1) read-only summary card for `<data_dir>` and `agent.sqlite3` size.
 export function LocalStorageSummaryCard({
   storageInfo,
   busy,
-  highlighted = false,
   onOpenDataDir,
+  searchQuery = "",
 }: {
   storageInfo: LocalStorageInfo;
   busy: boolean;
-  highlighted?: boolean;
   onOpenDataDir: () => void;
+  searchQuery?: string;
 }) {
   const { t } = useTranslation();
-  const [copied, copyPath] = useCopyFeedback();
+  const dirHighlighted = matchesSettingsRowSearch(searchQuery, [
+    t("dataStorage.dataDirectoryLabel"),
+    "data directory",
+    "folder",
+    "path",
+    "目录",
+    "路径",
+  ]);
+  const dbHighlighted = matchesSettingsRowSearch(searchQuery, [
+    t("dataStorage.databaseTitle"),
+    "database",
+    "sqlite",
+    "size",
+    "数据库",
+    "体积",
+  ]);
 
   return (
-    <SettingsCard testId="local-storage-summary-card">
-      <div
-        data-highlighted={highlighted ? "true" : undefined}
-        className={cn(
-          "flex flex-col gap-3 px-4 py-3 transition-colors",
-          highlighted && "bg-selected",
-        )}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h2 className="text-base font-medium text-foreground">
-              {t("dataStorage.storageSummaryTitle")}
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              {t("dataStorage.storageSummaryDescription")}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="text-xs text-muted-foreground">
-              {t("dataStorage.databaseSizeLabel")}
-            </span>
-            <span
-              data-testid="local-storage-database-size"
-              className="font-mono text-sm font-medium tabular-nums text-foreground"
-            >
-              {formatByteSize(storageInfo.databaseBytes, { standard: "jedec" })}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-xs text-muted-foreground">
-              {t("dataStorage.dataDirectoryLabel")}
-            </span>
-            <span
-              title={storageInfo.dataDir}
-              data-testid="local-storage-data-dir"
-              className="truncate font-mono text-xs text-foreground"
-            >
-              {truncatePathMiddle(storageInfo.dataDir, 52)}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              data-testid="copy-data-dir-button"
-              onClick={() => void copyPath(storageInfo.dataDir)}
-            >
-              {copied ? (
-                <Check data-icon="inline-start" className="text-success" />
-              ) : (
-                <Copy data-icon="inline-start" />
-              )}
-              {copied
-                ? t("dataStorage.pathCopied")
-                : t("dataStorage.copyPathAction")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              data-testid="open-data-dir-button"
-              onClick={onOpenDataDir}
-            >
-              <FolderOpen data-icon="inline-start" />
-              {t("dataStorage.openDataDirAction")}
-            </Button>
-          </div>
-        </div>
-      </div>
+    <SettingsCard
+      title={t("dataStorage.storageSectionTitle")}
+      testId="local-storage-summary-card"
+    >
+      <SettingsDirectoryRow
+        label={t("dataStorage.dataDirectoryLabel")}
+        path={storageInfo.dataDir}
+        copyLabel={t("dataStorage.copyPathAction")}
+        copiedLabel={t("dataStorage.pathCopied")}
+        openLabel={t("dataStorage.openDataDirAction")}
+        disabled={busy}
+        highlighted={dirHighlighted}
+        onOpen={onOpenDataDir}
+        pathTestId="local-storage-data-dir"
+        copyButtonTestId="copy-data-dir-button"
+        openButtonTestId="open-data-dir-button"
+      />
+      <SettingsRow
+        label={t("dataStorage.databaseTitle")}
+        description={t("dataStorage.databaseDescription")}
+        controlWidth="auto"
+        highlighted={dbHighlighted}
+        control={
+          <span
+            data-testid="local-storage-database-size"
+            className="shrink-0 font-mono text-sm font-medium tabular-nums text-foreground"
+          >
+            {formatByteSize(storageInfo.databaseBytes, { standard: "jedec" })}
+          </span>
+        }
+      />
     </SettingsCard>
   );
 }
@@ -364,15 +473,18 @@ export interface DataStorageSectionProps {
   onImportNativeSessions?: () => void;
 }
 
-// Mounts the data settings page (external chat import, snapshots, and resets) and confirmation modals.
+// Mounts the Data & backup settings page (storage summary, backups, import, and cleanup resets).
 export function DataStorageSection({
   onImportNativeSessions,
 }: DataStorageSectionProps) {
   const { t } = useTranslation();
+  const queryClient = useSafeQueryClient();
   const settingsSearch = useNavigationStore((state) => state.settingsSearch);
   const [store] = useState(() =>
     createDataStorageStore({
       onCredentialsReset: () => useSettingsStore.getState().reloadSettings(),
+      onUsageReset: () =>
+        queryClient.invalidateQueries({ queryKey: usageQueryKey() }),
     }),
   );
   const state = useStore(store);
@@ -392,46 +504,35 @@ export function DataStorageSection({
       : null;
   const resetting = shutdownPending?.kind === "reset";
   const resettingCredentials = state.pending?.kind === "reset_credentials";
+  const resettingUsage = state.pending?.kind === "reset_usage";
   const errorText =
     state.error === null ? null : extractErrorMessage(state.error);
 
   return (
     <div data-testid="data-storage-section" className="flex flex-col gap-6">
-      <SettingsPageHeader
-        title={t("dataStorage.pageTitle")}
-        description={t("dataStorage.pageDescription")}
-      />
+      <SettingsPageHeader title={t("dataStorage.pageTitle")} />
 
-      {state.notice && <DataStorageNoticeAlert notice={state.notice} />}
-      {errorText && state.pending === null && (
-        <StatusAlert tone="destructive" role="alert" title={errorText} />
-      )}
+      <div className="flex flex-col gap-4">
+        {state.notice && <DataStorageNoticeAlert notice={state.notice} />}
+        {errorText && state.pending === null && (
+          <StatusAlert tone="destructive" role="alert" title={errorText} />
+        )}
 
-      {state.storageInfo && (
-        <LocalStorageSummaryCard
-          storageInfo={state.storageInfo}
-          busy={state.busy}
-          highlighted={matchesSettingsRowSearch(settingsSearch, [
-            t("dataStorage.storageSummaryTitle"),
-            t("dataStorage.databaseSizeLabel"),
-            t("dataStorage.dataDirectoryLabel"),
-            "database",
-            "sqlite",
-            "size",
-            "folder",
-            "数据库",
-            "体积",
-            "目录",
-          ])}
-          onOpenDataDir={() => void state.openDataDir()}
+        {state.storageInfo && (
+          <LocalStorageSummaryCard
+            storageInfo={state.storageInfo}
+            busy={state.busy}
+            searchQuery={settingsSearch}
+            onOpenDataDir={() => void state.openDataDir()}
+          />
+        )}
+
+        <DataStorageActions
+          state={state}
+          searchQuery={settingsSearch}
+          onImportNativeSessions={onImportNativeSessions}
         />
-      )}
-
-      <DataStorageActions
-        state={state}
-        searchQuery={settingsSearch}
-        onImportNativeSessions={onImportNativeSessions}
-      />
+      </div>
 
       <TaskConfirmationDialog
         open={shutdownPending !== null}
@@ -455,67 +556,37 @@ export function DataStorageSection({
           resetting ? "dataStorage.resetWarning" : "dataStorage.restoreWarning",
         )}
       >
-        {errorText && (
-          <StatusAlert tone="destructive" role="alert" title={errorText} />
-        )}
-        {shutdownPending?.kind === "restore" && (
-          <p
-            title={shutdownPending.snapshotPath}
-            className="break-words [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground"
-          >
-            {truncatePathMiddle(shutdownPending.snapshotPath, 52)}
-          </p>
-        )}
-        {resetting && (
-          <DestructiveAckBox
-            id="ack-reset-local-data"
-            testId="ack-reset-local-data-checkbox"
-            checked={ackChecked}
-            disabled={state.busy}
-            label={t("dataStorage.ackResetLocalData")}
-            onCheckedChange={setAckChecked}
+        {shutdownPending && (
+          <DataStorageShutdownConfirmContent
+            kind={shutdownPending.kind}
+            snapshotPath={
+              shutdownPending.kind === "restore"
+                ? shutdownPending.snapshotPath
+                : undefined
+            }
+            errorText={errorText}
+            ackChecked={ackChecked}
+            busy={state.busy}
+            onAckCheckedChange={setAckChecked}
           />
         )}
       </TaskConfirmationDialog>
 
-      <ConfirmDialog
+      <DestructiveConfirmDialog
         open={resettingCredentials}
-        onOpenChange={(open) => {
-          if (!open) state.cancel();
-        }}
-        locked={state.busy}
         busy={state.busy}
-        tone="destructive"
-        closeLabel={t("dataStorage.cancel")}
-        contentTestId="reset-credentials-confirm-dialog"
         title={t("dataStorage.confirmResetCredentials")}
         description={t("dataStorage.resetCredentialsWarning")}
-        footer={
-          <>
-            <Button
-              size="default"
-              variant="outline"
-              disabled={state.busy}
-              onClick={state.cancel}
-            >
-              {t("dataStorage.cancel")}
-            </Button>
-            <Button
-              size="default"
-              variant="destructive"
-              disabled={state.busy || !ackChecked}
-              data-testid="confirm-reset-credentials-vault-button"
-              onClick={() => void state.confirm()}
-            >
-              {t("dataStorage.confirmResetCredentialsAction")}
-            </Button>
-          </>
-        }
+        contentTestId="reset-credentials-confirm-dialog"
+        cancelLabel={t("dataStorage.cancel")}
+        confirmLabel={t("dataStorage.confirmResetCredentialsAction")}
+        confirmTestId="confirm-reset-credentials-vault-button"
+        confirmDisabled={!ackChecked}
+        errorText={errorText}
+        onCancel={state.cancel}
+        onConfirm={() => void state.confirm()}
       >
-        {errorText && (
-          <StatusAlert tone="destructive" role="alert" title={errorText} />
-        )}
-        <DestructiveAckBox
+        <DestructiveAckCheckbox
           id="ack-reset-credentials"
           testId="ack-reset-credentials-checkbox"
           checked={ackChecked}
@@ -523,7 +594,21 @@ export function DataStorageSection({
           label={t("dataStorage.ackResetCredentials")}
           onCheckedChange={setAckChecked}
         />
-      </ConfirmDialog>
+      </DestructiveConfirmDialog>
+
+      <DestructiveConfirmDialog
+        open={resettingUsage}
+        busy={state.busy}
+        title={t("dataStorage.confirmResetUsage")}
+        description={t("dataStorage.resetUsageWarning")}
+        contentTestId="reset-usage-confirm-dialog"
+        cancelLabel={t("dataStorage.cancel")}
+        confirmLabel={t("dataStorage.confirmResetUsageAction")}
+        confirmTestId="confirm-reset-usage-stats-button"
+        errorText={errorText}
+        onCancel={state.cancel}
+        onConfirm={() => void state.confirm()}
+      />
     </div>
   );
 }

@@ -1,200 +1,154 @@
 /**
- * Lazy-loaded Recharts daily token trend chart for Settings -> Usage Stats.
- * Built on CLI-owned shadcn `ChartContainer` primitives and `--chart-1..5` semantic tokens,
- * imported strictly via `React.lazy` from `UsageTrendChartSlot.tsx` to stay out of cold start.
+ * Lazy-loaded Recharts smooth multi-model daily token trend line chart for Settings -> Usage Stats.
+ * Built on shadcn `ChartContainer` and `--chart-1..6` semantic tokens, loaded strictly via
+ * `React.lazy` from `UsageTrendChartSlot.tsx`.
  */
-import type { UsageDailyPoint } from "@pamu/contracts";
+import type {
+  UsageDailyPoint,
+  UsageDateRange,
+  UsageModelBreakdown,
+} from "@pamu/contracts";
 import { useReducedMotion } from "motion/react";
-import { useMemo } from "react";
+import { type ComponentProps, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
 import {
-  Bar,
-  BarChart,
-  type BarShapeProps,
-  CartesianGrid,
-  Rectangle,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
-  type ChartConfig,
   ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart";
-import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
+import { formatCompactTokens } from "@/lib/format";
+import {
+  buildDailyModelTrendViewModel,
+  type DailyModelTrendDatum,
+  filterPositiveTooltipPayload,
+} from "./usageChartModel";
+import { formatEstimatedAwareUsageUsd } from "./usageFormatters";
 
 export interface UsageTrendChartProps {
   points: readonly UsageDailyPoint[];
+  models: readonly UsageModelBreakdown[];
+  dateRange: UsageDateRange;
+  anchorDate?: Date;
 }
 
-export type TokenSeriesKey =
-  "input" | "output" | "cacheRead" | "cacheWrite" | "reasoning";
+const CHART_MARGIN = { top: 8, right: 24, left: 24, bottom: 0 } as const;
 
-export interface UsageTrendDatum {
-  date: string;
-  label: string;
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  reasoning: number;
-  topSeriesKey: TokenSeriesKey | null;
-  costNanodollars: number | null;
-  confidence: UsageDailyPoint["cost"]["confidence"];
+type TooltipContentProps = ComponentProps<typeof ChartTooltipContent>;
+
+// Filters zero-usage model rows out of the multi-series hover tooltip.
+function PositiveOnlyTooltipContent(props: TooltipContentProps) {
+  const filtered = useMemo(
+    () => filterPositiveTooltipPayload(props.payload),
+    [props.payload],
+  );
+  if (!props.active || filtered.length === 0) return null;
+  return <ChartTooltipContent {...props} payload={filtered} />;
 }
 
-interface SeriesSpec {
-  key: TokenSeriesKey;
-  alwaysShow: boolean;
-  color: string;
-  labelKey:
-    | "usage.bucketInput"
-    | "usage.bucketOutput"
-    | "usage.bucketCacheRead"
-    | "usage.bucketCacheWrite"
-    | "usage.bucketReasoning";
-}
-
-const SERIES_SPECS: readonly SeriesSpec[] = [
-  {
-    key: "input",
-    alwaysShow: true,
-    color: "var(--chart-1)",
-    labelKey: "usage.bucketInput",
-  },
-  {
-    key: "output",
-    alwaysShow: true,
-    color: "var(--chart-2)",
-    labelKey: "usage.bucketOutput",
-  },
-  {
-    key: "cacheRead",
-    alwaysShow: true,
-    color: "var(--chart-3)",
-    labelKey: "usage.bucketCacheRead",
-  },
-  {
-    key: "cacheWrite",
-    alwaysShow: false,
-    color: "var(--chart-4)",
-    labelKey: "usage.bucketCacheWrite",
-  },
-  {
-    key: "reasoning",
-    alwaysShow: false,
-    color: "var(--chart-5)",
-    labelKey: "usage.bucketReasoning",
-  },
-];
-
-const TOP_BAR_RADIUS: [number, number, number, number] = [4, 4, 0, 0];
-const FLAT_BAR_RADIUS: [number, number, number, number] = [0, 0, 0, 0];
-
-// Resolves which non-zero stacked token bucket sits at the top of a single day's bar.
-function resolveTopSeriesKey(
-  values: Record<TokenSeriesKey, number>,
-): TokenSeriesKey | null {
-  for (let i = SERIES_SPECS.length - 1; i >= 0; i -= 1) {
-    const spec = SERIES_SPECS[i];
-    if (spec && values[spec.key] > 0) {
-      return spec.key;
-    }
-  }
-  return null;
-}
-
-// Projects daily usage points into honest 5-bucket chart rows with per-day top-cap metadata.
-export function buildUsageTrendChartData(
-  points: readonly UsageDailyPoint[],
-): UsageTrendDatum[] {
-  return points.map((point) => {
-    const values: Record<TokenSeriesKey, number> = {
-      input: point.tokens.inputTokens,
-      output: point.tokens.outputTokens,
-      cacheRead: point.tokens.cacheReadTokens,
-      cacheWrite: point.tokens.cacheWriteTokens,
-      reasoning: point.tokens.reasoningTokens,
-    };
-    return {
-      date: point.date,
-      label: point.date.slice(5),
-      ...values,
-      topSeriesKey: resolveTopSeriesKey(values),
-      costNanodollars: point.cost.totalPricedCostNanodollars,
-      confidence: point.cost.confidence,
-    };
-  });
-}
-
-// Renders a Recharts Rectangle with rounded top corners strictly for the topmost non-zero stacked segment.
-function renderStackedBarShape(seriesKey: TokenSeriesKey) {
-  return (props: BarShapeProps) => {
-    const { x, y, width, height, fill, payload } = props;
-    if (width <= 0 || height <= 0) {
-      return <g />;
-    }
-    const datum = payload as UsageTrendDatum | undefined;
-    const isTop = datum?.topSeriesKey === seriesKey;
-    return (
-      <Rectangle
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        fill={fill}
-        radius={isTop ? TOP_BAR_RADIUS : FLAT_BAR_RADIUS}
-      />
-    );
-  };
-}
-
-// Renders a responsive stacked daily token bar chart built on shadcn ChartContainer and semantic chart tokens.
-export default function UsageTrendChart({ points }: UsageTrendChartProps) {
-  const { t } = useTranslation();
+// Renders a responsive smooth multi-model daily token line chart with an inline dot legend.
+export default function UsageTrendChart({
+  points,
+  models,
+  dateRange,
+  anchorDate,
+}: UsageTrendChartProps) {
+  const { t, i18n } = useTranslation();
   const prefersReducedMotion = Boolean(useReducedMotion());
+  const unknownModelLabel = t("usage.unknownModel");
+  const unknownCostLabel = t("usage.confidenceUnknown");
+  const tokensUnit = t("usage.tokensUnit");
+  const locale = i18n.language || "en-US";
 
-  const chartData = useMemo(() => buildUsageTrendChartData(points), [points]);
-
-  const activeSeries = useMemo(
+  const { series, chartConfig, chartData, maxSeriesTokens } = useMemo(
     () =>
-      SERIES_SPECS.filter(
-        (spec) =>
-          spec.alwaysShow || chartData.some((datum) => datum[spec.key] > 0),
-      ),
-    [chartData],
+      buildDailyModelTrendViewModel({
+        points,
+        models,
+        dateRange,
+        locale,
+        unknownModelLabel,
+        anchorDate,
+      }),
+    [points, models, dateRange, locale, unknownModelLabel, anchorDate],
   );
 
-  const chartConfig = useMemo<ChartConfig>(() => {
-    const config: ChartConfig = {};
-    for (const spec of activeSeries) {
-      config[spec.key] = {
-        label: t(spec.labelKey),
-        color: spec.color,
-      };
-    }
-    return config;
-  }, [activeSeries, t]);
+  const formatLabel = useCallback(
+    (_label: unknown, payload: readonly { payload?: unknown }[]) => {
+      const datum = payload[0]?.payload as DailyModelTrendDatum | undefined;
+      if (!datum) return "";
+      const base = `${datum.date} · ${formatCompactTokens(datum.totalTokens)} ${tokensUnit}`;
+      const usd = formatEstimatedAwareUsageUsd(
+        datum.costNanodollars,
+        datum.costConfidence,
+        unknownCostLabel,
+      );
+      return `${base} · ${usd}`;
+    },
+    [tokensUnit, unknownCostLabel],
+  );
+
+  const formatItem = useCallback(
+    (value: unknown, name: unknown, item: { color?: string }) => {
+      const key = String(name);
+      const entry = chartConfig[key];
+      return (
+        <>
+          <span
+            className="size-2 shrink-0 self-center rounded-full"
+            style={{ backgroundColor: item.color ?? `var(--color-${key})` }}
+          />
+          <div className="flex flex-1 items-center justify-between gap-4 leading-none">
+            <span className="truncate text-muted-foreground">
+              {entry?.label ?? key}
+            </span>
+            <span className="font-mono font-medium text-foreground tabular-nums">
+              {formatCompactTokens(Number(value ?? 0))}
+            </span>
+          </div>
+        </>
+      );
+    },
+    [chartConfig],
+  );
+
+  const tooltipContent = useMemo(
+    () => (
+      <PositiveOnlyTooltipContent
+        indicator="line"
+        labelFormatter={formatLabel}
+        formatter={formatItem}
+      />
+    ),
+    [formatItem, formatLabel],
+  );
 
   return (
     <div
-      className="flex w-full min-w-0 flex-col"
+      className="flex w-full min-w-0 flex-col gap-3"
       data-testid="usage-trend-chart-canvas"
     >
+      {series.length > 0 && (
+        <ul className="m-0 flex list-none flex-wrap items-center gap-x-4 gap-y-1.5 p-0">
+          {series.map((s) => (
+            <li key={s.key} className="flex min-w-0 items-center gap-2 text-sm">
+              <span
+                className="size-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: s.color }}
+              />
+              <span className="truncate text-muted-foreground">{s.label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       <ChartContainer
         config={chartConfig}
         role="img"
         aria-label={t("usage.trendTitle")}
         className="aspect-auto h-60 w-full min-w-0"
       >
-        <BarChart
-          accessibilityLayer
-          data={chartData}
-          margin={{ top: 8, right: 24, left: 24, bottom: 0 }}
-        >
+        <LineChart accessibilityLayer data={chartData} margin={CHART_MARGIN}>
           <CartesianGrid vertical={false} strokeDasharray="3 3" />
           <XAxis
             dataKey="label"
@@ -204,65 +158,21 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
             minTickGap={8}
             tickMargin={8}
           />
-          <YAxis hide />
-          <ChartTooltip
-            cursor={false}
-            content={
-              <ChartTooltipContent
-                labelFormatter={(_label, payload) => {
-                  const datum = payload?.[0]?.payload as
-                    | UsageTrendDatum
-                    | undefined;
-                  if (!datum) return "";
-                  const cost = formatUsageUsd(
-                    datum.costNanodollars,
-                    datum.confidence,
-                    t("usage.confidenceUnknown"),
-                  );
-                  return `${datum.date} · ${cost}`;
-                }}
-                formatter={(value, name, item) => {
-                  const key = String(item.dataKey ?? name);
-                  const entry = chartConfig[key];
-                  return (
-                    <>
-                      <span
-                        className="size-2 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor: item.color ?? entry?.color,
-                        }}
-                      />
-                      <div className="flex flex-1 items-center justify-between gap-4 leading-none">
-                        <span className="text-muted-foreground">
-                          {entry?.label ?? name}
-                        </span>
-                        <span className="font-mono font-medium text-foreground tabular-nums">
-                          {formatCompactTokens(Number(value ?? 0))}
-                        </span>
-                      </div>
-                    </>
-                  );
-                }}
-              />
-            }
-          />
-          <ChartLegend
-            verticalAlign="top"
-            content={
-              <ChartLegendContent className="justify-start gap-x-3 pt-0 pb-3 text-sm text-muted-foreground" />
-            }
-          />
-          {activeSeries.map((spec) => (
-            <Bar
-              key={spec.key}
-              dataKey={spec.key}
-              stackId="tokens"
-              fill={`var(--color-${spec.key})`}
+          <YAxis hide domain={[0, Math.max(1, maxSeriesTokens)]} />
+          <ChartTooltip cursor={false} content={tooltipContent} />
+          {series.map((s) => (
+            <Line
+              key={s.key}
+              dataKey={s.key}
+              type="monotone"
+              stroke={`var(--color-${s.key})`}
+              strokeWidth={2}
+              dot={chartData.length <= 1 ? { r: 3 } : false}
+              activeDot={{ r: 4 }}
               isAnimationActive={!prefersReducedMotion}
-              shape={renderStackedBarShape(spec.key)}
             />
           ))}
-        </BarChart>
+        </LineChart>
       </ChartContainer>
     </div>
   );
