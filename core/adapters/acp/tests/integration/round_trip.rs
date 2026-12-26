@@ -74,6 +74,7 @@ async fn acp_replays_structured_events_plans_and_failures() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -217,6 +218,7 @@ async fn acp_enforces_client_permission_gate_and_workspace_realpath_boundary() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -246,6 +248,7 @@ async fn acp_enforces_client_permission_gate_and_workspace_realpath_boundary() {
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -340,6 +343,7 @@ async fn acp_enforces_client_permission_gate_and_workspace_realpath_boundary() {
             permission_mode: Some(PermissionMode::FullAccess),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -402,6 +406,7 @@ async fn acp_discovers_catalog_switches_config_options_and_passes_slash_commands
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("gemini-2.5-flash".into()),
             reasoning_effort: Some("high".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -508,6 +513,7 @@ async fn acp_negotiates_image_capability_and_degrades_when_unsupported() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -595,6 +601,7 @@ async fn acp_negotiates_image_capability_and_degrades_when_unsupported() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -727,6 +734,7 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -741,6 +749,7 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1004,6 +1013,7 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -1047,6 +1057,7 @@ async fn acp_rejects_oversized_line_and_captures_redacted_crash_stderr() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -1083,6 +1094,7 @@ async fn acp_rejects_oversized_line_and_captures_redacted_crash_stderr() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

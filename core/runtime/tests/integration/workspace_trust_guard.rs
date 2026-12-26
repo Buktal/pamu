@@ -369,6 +369,7 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -702,6 +703,7 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

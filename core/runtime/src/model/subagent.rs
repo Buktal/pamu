@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 pub const MAX_SUBAGENT_TRACE_ITEMS: usize = 128;
 
 /// Maximum UTF-8 byte length for any single string field inside one `SubagentTraceEntry`.
-pub const MAX_SUBAGENT_TRACE_ITEM_BYTES: usize = 4 * 1024;
+pub const MAX_SUBAGENT_TRACE_ITEM_BYTES: usize = 64 * 1024;
 
 /// Maximum aggregate UTF-8 byte budget across all `trace_items` inside one `TurnItem::SubagentSummary`.
-pub const MAX_SUBAGENT_TRACE_TOTAL_BYTES: usize = 64 * 1024;
+pub const MAX_SUBAGENT_TRACE_TOTAL_BYTES: usize = 256 * 1024;
 
 /// Maximum concurrent read-only subagent detail tabs open in the desktop workspace side pane.
 pub const MAX_OPEN_SUBAGENT_TABS: usize = 8;

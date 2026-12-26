@@ -41,6 +41,7 @@ async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str) ->
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -153,6 +154,7 @@ mod resolver {
             forked_from_thread_id: None,
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,
+            side_chat_parent_thread_id: None,
             import_source_provider: None,
             import_history_truncated: false,
             imported_at: None,
@@ -336,6 +338,7 @@ mod resolver {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap_err();
@@ -356,6 +359,7 @@ mod resolver {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap_err();
@@ -1623,6 +1627,7 @@ mod pre_dispatch_guard {
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap()
@@ -2133,6 +2138,7 @@ mod pre_dispatch_guard {
                 permission_mode: Some(PermissionMode::ReadOnly),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap()
@@ -2663,6 +2669,7 @@ mod catalog_and_probe_cache {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap()
@@ -3043,6 +3050,7 @@ mod catalog_and_probe_cache {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -3298,6 +3306,7 @@ mod global_thread_activity_tests {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -3410,6 +3419,7 @@ mod global_thread_activity_tests {
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -3943,6 +3953,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4071,6 +4082,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4141,6 +4153,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4257,6 +4270,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4391,6 +4405,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(pamu_provider_api::PermissionMode::AutoEdit),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4494,6 +4509,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4508,6 +4524,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::AutoEdit),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4638,6 +4655,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     permission_mode: Some(PermissionMode::Ask),
                     model_id: None,
                     reasoning_effort: None,
+                    side_chat_parent_thread_id: None,
                 })
                 .await
                 .unwrap()
@@ -4739,6 +4757,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4804,6 +4823,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -4888,6 +4908,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -5023,6 +5044,7 @@ mod runtime_lifecycle_and_guard_hardening {
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         };
         let t_send = runtime.create_thread(mk_thread()).await.unwrap();
         let t_comp_start = runtime.create_thread(mk_thread()).await.unwrap();
@@ -5079,6 +5101,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             }))
             .expect("create thread");
         drop(rt);
@@ -5172,6 +5195,7 @@ mod runtime_lifecycle_and_guard_hardening {
                 permission_mode: Some(PermissionMode::Ask),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();

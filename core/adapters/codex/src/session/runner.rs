@@ -16,8 +16,9 @@ use pamu_adapter_support::{
 };
 use pamu_platform::process;
 use pamu_provider_api::{
-    ContextUsage, InteractionReply, PermissionMode, ProviderCommand, ProviderError, ProviderEvent,
-    ProviderFailure, ProviderNotice, ProviderSession, SessionContext, TurnInput,
+    ContextUsage, INLINE_CODE_COMMENT_INSTRUCTIONS, InteractionReply, PermissionMode,
+    ProviderCommand, ProviderError, ProviderEvent, ProviderFailure, ProviderNotice,
+    ProviderSession, SessionContext, TurnInput,
 };
 
 use crate::{
@@ -188,10 +189,26 @@ async fn open(peer: &mut Peer, context: SessionContext) -> Result<String, String
     let cwd = context.workspace;
     let result = match context.native_session.as_ref() {
         Some(id) => {
-            peer.call("thread/resume", json!({ "threadId": id, "cwd": cwd }))
-                .await?
+            peer.call(
+                "thread/resume",
+                json!({
+                    "threadId": id,
+                    "cwd": cwd,
+                    "developerInstructions": INLINE_CODE_COMMENT_INSTRUCTIONS,
+                }),
+            )
+            .await?
         }
-        None => peer.call("thread/start", json!({ "cwd": cwd })).await?,
+        None => {
+            peer.call(
+                "thread/start",
+                json!({
+                    "cwd": cwd,
+                    "developerInstructions": INLINE_CODE_COMMENT_INSTRUCTIONS,
+                }),
+            )
+            .await?
+        }
     };
     let native_session = result["thread"]["id"]
         .as_str()
@@ -297,6 +314,7 @@ impl Session {
                     json!({
                         "threadId": self.native_session,
                         "cwd": self.workspace,
+                        "developerInstructions": INLINE_CODE_COMMENT_INSTRUCTIONS,
                     }),
                 )
                 .await?;

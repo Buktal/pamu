@@ -316,6 +316,9 @@ impl AgentRuntime {
             return Ok(());
         }
         let record = initial_snapshot.record;
+        if record.side_chat_parent_thread_id.is_some() {
+            input.permission_mode = pamu_provider_api::PermissionMode::ReadOnly;
+        }
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
         let binding = provider.workspace_binding(&runtime_launch.spec);

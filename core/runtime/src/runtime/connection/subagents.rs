@@ -151,6 +151,7 @@ pub(in crate::runtime) async fn settle_drained_connection_subagents(
                     status,
                     can_cancel,
                     ended_at,
+                    trace_items,
                     ..
                 } = &mut item
                 {
@@ -166,6 +167,7 @@ pub(in crate::runtime) async fn settle_drained_connection_subagents(
                     if ended_at.is_none() {
                         *ended_at = Some(now_ms);
                     }
+                    crate::turn::subagent::settle_open_subagent_trace_items(trace_items, *status);
                 }
                 updated.push((turn_id, item));
             }

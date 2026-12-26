@@ -14,13 +14,17 @@ mod watcher;
 mod tests;
 
 use self::search_cache::CachedWorkspaceIndex;
+pub use self::validate::resolve_contained_workspace_file;
 pub use self::{
     directory::WORKSPACE_DIR_MAX_ENTRIES,
     grep::{
         WORKSPACE_GREP_DEFAULT_MAX_RESULTS, WORKSPACE_GREP_MAX_FILES_SCANNED,
         WORKSPACE_GREP_MAX_LINE_BYTES, WORKSPACE_GREP_MAX_RESULTS,
     },
-    preview::{WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES},
+    preview::{
+        WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_MAX_BYTES,
+        WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
+    },
     search_cache::{
         WORKSPACE_INDEX_MAX_CACHED_WORKSPACES, WORKSPACE_INDEX_MAX_ENTRIES, WORKSPACE_INDEX_TTL,
         WORKSPACE_SEARCH_DEFAULT_LIMIT, WORKSPACE_SEARCH_MAX_LIMIT,
@@ -28,9 +32,9 @@ pub use self::{
     service::WorkspaceFilesService,
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
-        WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceFileSearchResponse, WorkspaceGrepMatch,
-        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceIssue,
-        WorkspaceReferenceValidation,
+        WorkspaceDocumentPreviewKind, WorkspaceFileEntry, WorkspaceFilePreview,
+        WorkspaceFileSearchResponse, WorkspaceGrepMatch, WorkspaceGrepRequest,
+        WorkspaceGrepResponse, WorkspaceReferenceIssue, WorkspaceReferenceValidation,
     },
     watcher::MAX_WATCHED_DIRS,
 };

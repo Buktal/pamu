@@ -19,6 +19,7 @@ import { markStarted, type Turn } from "@/turn/turns";
 import { asRecord, compactTitle } from "@/util";
 import {
   MAX_SUBAGENT_ALIASES,
+  MAX_SUBAGENT_HYDRATED_KEYS,
   MAX_SUBAGENT_INTERACTION_ORIGINS,
   MAX_SUBAGENT_PENDING_HYDRATIONS,
   MAX_SUBAGENT_PER_AGENT_BLOCKS,
@@ -26,7 +27,7 @@ import {
   MAX_TRACKED_SUBAGENTS,
 } from "./bounds";
 import { hydrateClaudeSubagentHistory } from "./history";
-import { buildPromptPreview } from "./protocol";
+import { buildPromptPreview, emitSubagentItemDelta } from "./protocol";
 import {
   projectNestedAssistantMessage,
   projectNestedStreamEvent,
@@ -51,6 +52,8 @@ export function isClaudeSubagentToolName(toolName: string): boolean {
   return toolName === "Agent" || toolName === "Task";
 }
 
+const LIVE_HYDRATION_THROTTLE_MS = 2_000;
+
 // Tracks active Claude subagent lifecycles, tool_use_id <-> task_id aliases, and nested stream items.
 export class ClaudeSubagentTracker {
   private readonly subagents = new LRUCache<string, TrackedSubagent>({
@@ -73,6 +76,8 @@ export class ClaudeSubagentTracker {
     ensureSubagent: (turn, primaryId, parentToolCallId) =>
       this.ensureSubagent(turn, primaryId, parentToolCallId),
     emitLifecycle: (turn, entry) => this.emitLifecycle(turn, entry),
+    scheduleLiveHydration: (turn, entry) =>
+      this.scheduleHydration(turn, entry, false),
   };
 
   // Awaits bounded in-flight subagent history hydrations for the active turn before emitting `turnFinished`.
@@ -159,12 +164,17 @@ export class ClaudeSubagentTracker {
     ) {
       return;
     }
-    const compact = summaryText.trim() ? compactTitle(summaryText) : null;
+    const rawSummary = summaryText.trim();
+    const compact = rawSummary ? compactTitle(rawSummary) : null;
     entry.status = isError ? "failed" : "completed";
     entry.canCancel = false;
+    if (rawSummary && !isError) {
+      entry.finalResultText = rawSummary;
+    }
     if (compact) entry.currentStepSummary = compact;
-    if (isError) entry.error = summaryText.trim() || "子 Agent 执行失败";
+    if (isError) entry.error = rawSummary || "子 Agent 执行失败";
     this.emitLifecycle(turn, entry);
+    this.scheduleHydration(turn, entry, true);
   }
 
   // Consumes Claude SDK `task_started`, `task_progress`, and `task_notification` system frames.
@@ -342,6 +352,7 @@ export class ClaudeSubagentTracker {
     }
     entry.canCancel = true;
     this.emitLifecycle(turn, entry);
+    this.scheduleHydration(turn, entry, false);
   }
 
   // Handles SDK `task_notification` by settling the subagent into `completed`, `failed`, or `cancelled`.
@@ -374,35 +385,95 @@ export class ClaudeSubagentTracker {
       entry.error = null;
     }
     entry.canCancel = false;
+    if (summary && msg.status === "completed") {
+      entry.finalResultText = entry.finalResultText ?? summary;
+    }
     if (summary) {
       entry.currentStepSummary = compactTitle(summary);
     }
     this.emitLifecycle(turn, entry);
-    // When no live nested stream arrived for this subagent, hydrate bounded history via `getSubagentMessages`
-    // and track the task so `query.ts` can settle it before emitting `turnFinished` (discarding if turn closed).
-    if (
-      !entry.hasDetailedStream &&
-      this.pendingHydrations.size < MAX_SUBAGENT_PENDING_HYDRATIONS
-    ) {
-      const agentId = entry.taskId ?? entry.nativeSubagentId;
-      const gen = this.turnGeneration;
-      const task = hydrateClaudeSubagentHistory(
-        turn.id,
-        entry.nativeSubagentId,
-        agentId,
-        () => this.turnGeneration === gen,
-      )
-        .then((hydrated) => {
-          if (hydrated && this.turnGeneration === gen) {
-            entry.hasDetailedStream = true;
-            this.emitLifecycle(turn, entry);
-          }
-        })
-        .finally(() => {
-          this.pendingHydrations.delete(task);
-        });
-      this.pendingHydrations.add(task);
+    this.scheduleHydration(turn, entry, true);
+  }
+
+  // Schedules throttled live hydration during active work or unconditional final hydration on settlement.
+  private scheduleHydration(
+    turn: Turn,
+    entry: TrackedSubagent,
+    isFinal: boolean,
+  ) {
+    if (this.pendingHydrations.size >= MAX_SUBAGENT_PENDING_HYDRATIONS) return;
+    if (entry.receivedLiveContentStream) return;
+    if (!isFinal) {
+      if (!entry.taskId || entry.hydrating) return;
+      if (Date.now() - entry.lastHydratedAt < LIVE_HYDRATION_THROTTLE_MS) {
+        return;
+      }
     }
+    const agentId = entry.taskId ?? entry.nativeSubagentId;
+    if (!agentId.trim()) return;
+    const gen = this.turnGeneration;
+    entry.hydrating = true;
+    entry.lastHydratedAt = Date.now();
+    const knownToolIds = new Set<string>(entry.toolMeta.keys());
+    const completedToolIds = new Set<string>();
+    for (const [toolId, meta] of entry.toolMeta.entries()) {
+      if (meta.completed) completedToolIds.add(toolId);
+    }
+    const task = hydrateClaudeSubagentHistory(
+      turn.id,
+      entry.nativeSubagentId,
+      agentId,
+      () => this.turnGeneration === gen,
+      {
+        hydratedKeys: entry.hydratedKeys,
+        knownToolIds,
+        completedToolIds,
+        emittedAssistantText: entry.emittedAssistantText,
+      },
+      isFinal,
+    )
+      .then((result) => {
+        if (this.turnGeneration !== gen) return;
+        let dirty = false;
+        if (result.emittedCount > 0) {
+          entry.hasDetailedStream = true;
+          dirty = true;
+        }
+        if (result.emittedAssistantText) {
+          entry.emittedAssistantText = true;
+        }
+        if (result.latestSummary && !isFinal) {
+          entry.currentStepSummary = result.latestSummary;
+          dirty = true;
+        }
+        if (
+          isFinal &&
+          !entry.emittedAssistantText &&
+          entry.status === "completed" &&
+          entry.finalResultText &&
+          !entry.hydratedKeys.has("final-summary")
+        ) {
+          entry.hydratedKeys.set("final-summary", true);
+          emitSubagentItemDelta(turn.id, entry.nativeSubagentId, {
+            itemId: "final-summary",
+            kind: "assistant_text",
+            textDelta: entry.finalResultText,
+            completed: true,
+          });
+          entry.emittedAssistantText = true;
+          entry.hasDetailedStream = true;
+          entry.currentStepSummary = compactTitle(entry.finalResultText);
+          dirty = true;
+        }
+        if (dirty) {
+          this.emitLifecycle(turn, entry);
+        }
+      })
+      .finally(() => {
+        entry.hydrating = false;
+        this.pendingHydrations.delete(task);
+      });
+    this.pendingHydrations.add(task);
   }
 
   // Resolves an existing subagent by either canonical ID, task_id, or parent tool_use_id.
@@ -475,6 +546,14 @@ export class ClaudeSubagentTracker {
       textBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
       reasoningBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
       toolMeta: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
+      hydratedKeys: new LRUCache<string, true>({
+        max: MAX_SUBAGENT_HYDRATED_KEYS,
+      }),
+      receivedLiveContentStream: false,
+      emittedAssistantText: false,
+      lastHydratedAt: 0,
+      hydrating: false,
+      finalResultText: null,
       streamMessageId: undefined,
       streamBlocks: new LRUCache({ max: MAX_SUBAGENT_PER_AGENT_BLOCKS }),
       blockDeduper: new ClaudeMessageBlockDeduper(

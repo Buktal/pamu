@@ -61,6 +61,31 @@ pub struct ThreadsAutoArchivedEvent {
     pub thread_ids: Vec<Uuid>,
 }
 
+/// Request payload opening a validated workspace path or user-global extension file in an external editor.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInExternalEditorRequest {
+    #[serde(default)]
+    pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    pub relative_path: Option<String>,
+    #[serde(default)]
+    pub line: Option<u32>,
+    #[serde(default)]
+    pub column: Option<u32>,
+    #[serde(default)]
+    pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub user_extension_path: Option<String>,
+}
+
+/// Non-sensitive notification emitted whenever local scheduled tasks or run history change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduledTasksChangedEvent {
+    pub task_id: Option<Uuid>,
+}
+
 /// Operating system family reported by the desktop host in diagnostics and About metadata.
 /// Serialized in lowercase to match renderer platform branching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

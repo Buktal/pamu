@@ -215,6 +215,7 @@ async fn foreground_startup_preempts_and_suppresses_background_probes_and_auth_r
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread");

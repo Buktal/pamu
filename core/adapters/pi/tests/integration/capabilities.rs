@@ -162,6 +162,7 @@ async fn validates_launch_args_and_forwards_custom_args_and_env() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -345,6 +346,7 @@ async fn discovers_catalog_and_hot_switches_models_and_compact() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("openrouter/anthropic/claude-3.7-sonnet".into()),
             reasoning_effort: Some("high".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -459,6 +461,7 @@ async fn streams_reasoning_tool_calls_attachments_and_structured_failures() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -896,6 +899,7 @@ async fn embedded_extension_enforces_all_four_permission_modes() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1077,6 +1081,7 @@ async fn preserves_native_session_file_across_restarts_and_fails_when_missing() 
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1209,6 +1214,7 @@ async fn pi_compact_with_attachment_sends_prompt_preserving_attachments() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1326,6 +1332,7 @@ async fn pi_model_catalog_refresh_failure_emits_notice_and_rejects_ambiguous_mul
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("openrouter/anthropic/claude-3.7-sonnet".into()),
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1416,6 +1423,7 @@ async fn pi_turn2_catalog_failure_refuses_unlisted_multi_slash_even_after_prior_
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("openrouter/anthropic/claude-3.7-sonnet".into()),
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

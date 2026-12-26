@@ -696,6 +696,8 @@ pub enum RuntimeError {
     #[error(transparent)]
     Extensions(#[from] ExtensionsError),
     #[error(transparent)]
+    ScheduledTask(#[from] crate::scheduled_tasks::ScheduledTaskError),
+    #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
     Core(#[from] RuntimeCoreError),
@@ -728,6 +730,7 @@ impl RuntimeError {
             Self::Attachment(error) => error.code(),
             Self::SessionOps(error) => error.code(),
             Self::Extensions(error) => error.code(),
+            Self::ScheduledTask(error) => error.code(),
             Self::Storage(error) => error.code(),
             Self::Core(error) => error.code(),
         }
@@ -746,6 +749,7 @@ impl RuntimeError {
             Self::Attachment(error) => error.summary(),
             Self::SessionOps(error) => error.summary(),
             Self::Extensions(error) => error.summary(),
+            Self::ScheduledTask(error) => error.summary(),
             Self::Storage(error) => error.summary(),
             Self::Core(error) => error.summary(),
         }

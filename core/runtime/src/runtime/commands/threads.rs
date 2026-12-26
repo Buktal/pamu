@@ -14,8 +14,8 @@ use crate::{
         sanitize_export_file_name,
     },
     model::{
-        CreateThread, HistoryPageDirection, ReconciledTurn, Thread, ThreadHistoryPage,
-        ThreadSnapshot, TurnItemDetail,
+        CreateThread, HistoryPageDirection, MAX_THREAD_TRACE_TURNS, ReconciledTurn, Thread,
+        ThreadHistoryPage, ThreadSnapshot, ThreadTraceSnapshot, TurnItemDetail,
     },
     storage::{ThreadSearchQuery, ThreadSearchResponse},
     support::now_epoch_millis,
@@ -155,6 +155,54 @@ struct CreateThreadRootResolution {
     removal_guard: Option<RemovalOperationGuard>,
 }
 
+/// Assembles the initial persisted `Thread` record from validated creation inputs.
+fn build_initial_thread_record(
+    input: &CreateThread,
+    is_side_chat: bool,
+    provider: ProviderLaunchSpec,
+    resolved: ResolvedThreadInstance,
+    root: &CreateThreadRootResolution,
+    now_ms: i64,
+) -> Thread {
+    let default_permission = if is_side_chat {
+        pamu_provider_api::PermissionMode::ReadOnly
+    } else {
+        pamu_provider_api::PermissionMode::default()
+    };
+    Thread {
+        id: Uuid::new_v4(),
+        workspace_id: None,
+        workspace: root.workspace.clone(),
+        worktree_path: root.worktree_path.clone(),
+        worktree_branch: root.worktree_branch.clone(),
+        execution_root_available: true,
+        provider,
+        instance_id: resolved.instance_id,
+        instance_display_name: resolved.display_name,
+        instance_accent_color: resolved.accent_color,
+        instance_deleted: false,
+        title: None,
+        title_locked: false,
+        native_session: None,
+        forked_from_thread_id: None,
+        forked_from_turn_id: None,
+        forked_from_turn_ordinal: None,
+        side_chat_parent_thread_id: input.side_chat_parent_thread_id,
+        import_source_provider: None,
+        import_history_truncated: false,
+        imported_at: None,
+        context_usage: None,
+        context_usage_pending: false,
+        permission_mode: input.permission_mode.unwrap_or(default_permission),
+        model_id: normalize_optional_non_empty(input.model_id.as_deref()),
+        reasoning_effort: normalize_optional_non_empty(input.reasoning_effort.as_deref()),
+        pinned_at: None,
+        archived_at: None,
+        created_at: now_ms,
+        updated_at: now_ms,
+    }
+}
+
 impl AgentRuntime {
     /// Resolves local or remote workspace bindings and managed worktree guards for `create_thread`.
     fn resolve_create_thread_execution_root(
@@ -226,34 +274,74 @@ impl AgentRuntime {
         }
     }
 
+    /// Validates and normalizes `CreateThread` input for a read-only side-chat anchored to its parent.
+    async fn prepare_side_chat_create_input(
+        &self,
+        input: &mut CreateThread,
+    ) -> Result<Option<Thread>, RuntimeError> {
+        let Some(parent_id) = input.side_chat_parent_thread_id else {
+            return Ok(None);
+        };
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+            if state.deleting_threads.contains(&parent_id) {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::CommandConflict,
+                ));
+            }
+        }
+        let parent = self
+            .inner
+            .store
+            .read(move |store| store.thread(parent_id))
+            .await?;
+        if parent.side_chat_parent_thread_id.is_some() {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::CommandConflict,
+            ));
+        }
+        // Side chats always inherit the parent thread's execution root and provider instance
+        // and remain locked to `ReadOnly` regardless of caller overrides.
+        input.workspace = parent.workspace.clone();
+        input.worktree_path = parent.worktree_path.clone();
+        input.worktree_branch = parent.worktree_branch.clone();
+        input.provider = parent.provider.clone();
+        input.instance_id = Some(parent.instance_id.clone());
+        input.permission_mode = Some(pamu_provider_api::PermissionMode::ReadOnly);
+        Ok(Some(parent))
+    }
+
     /// Creates and persists a new thread bound to a workspace and provider instance.
     pub async fn create_thread(&self, input: CreateThread) -> Result<Thread, RuntimeError> {
-        let requested_instance_id = normalize_optional_non_empty(input.instance_id.as_deref())
-            .or_else(|| normalize_optional_non_empty(input.provider.instance_id.as_deref()));
+        let mut effective_input = input;
+        let parent_thread = self
+            .prepare_side_chat_create_input(&mut effective_input)
+            .await?;
 
-        let ResolvedThreadInstance {
-            sanitized_spec: raw_provider,
-            instance_id,
-            display_name: instance_display_name,
-            accent_color: instance_accent_color,
-        } = self
+        let requested_instance_id =
+            normalize_optional_non_empty(effective_input.instance_id.as_deref()).or_else(|| {
+                normalize_optional_non_empty(effective_input.provider.instance_id.as_deref())
+            });
+
+        let resolved_instance = self
             .inner
             .instance_resolver
-            .resolve_for_create_thread(input.provider.clone(), requested_instance_id)?;
+            .resolve_for_create_thread(effective_input.provider.clone(), requested_instance_id)?;
 
         // Connection rules belong to each adapter: map typed `ProviderError` exhaustively so
         // non-URL configuration errors surface as `ProviderInstanceInvalid` rather than `InvalidServerUrl`.
-        let adapter = self.provider(&raw_provider.provider)?;
-        let mut provider = adapter.normalize_settings(raw_provider).map_err(|err| {
-            RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
-        })?;
-        let CreateThreadRootResolution {
-            canonical_workspace,
-            workspace,
-            worktree_path,
-            worktree_branch,
-            removal_guard: _removal_guard,
-        } = self.resolve_create_thread_execution_root(adapter.as_ref(), &provider, &input)?;
+        let adapter = self.provider(&resolved_instance.sanitized_spec.provider)?;
+        let mut provider = adapter
+            .normalize_settings(resolved_instance.sanitized_spec.clone())
+            .map_err(|err| {
+                RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
+            })?;
+        let root_resolution = self.resolve_create_thread_execution_root(
+            adapter.as_ref(),
+            &provider,
+            &effective_input,
+        )?;
         if let Some(path) = provider.executable_path.as_mut() {
             if path.as_os_str().is_empty() {
                 provider.executable_path = None;
@@ -262,41 +350,27 @@ impl AgentRuntime {
             }
         }
         let now_ms = now_epoch_millis();
-        let mut thread = Thread {
-            id: Uuid::new_v4(),
-            workspace_id: None,
-            workspace,
-            worktree_path,
-            worktree_branch,
-            execution_root_available: true,
+        let mut thread = build_initial_thread_record(
+            &effective_input,
+            parent_thread.is_some(),
             provider,
-            instance_id,
-            instance_display_name,
-            instance_accent_color,
-            instance_deleted: false,
-            title: None,
-            title_locked: false,
-            native_session: None,
-            forked_from_thread_id: None,
-            forked_from_turn_id: None,
-            forked_from_turn_ordinal: None,
-            import_source_provider: None,
-            import_history_truncated: false,
-            imported_at: None,
-            context_usage: None,
-            context_usage_pending: false,
-            permission_mode: input.permission_mode.unwrap_or_default(),
-            model_id: normalize_optional_non_empty(input.model_id.as_deref()),
-            reasoning_effort: normalize_optional_non_empty(input.reasoning_effort.as_deref()),
-            pinned_at: None,
-            archived_at: None,
-            created_at: now_ms,
-            updated_at: now_ms,
-        };
+            resolved_instance,
+            &root_resolution,
+            now_ms,
+        );
         {
             let state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
+            if let Some(parent_id) = effective_input.side_chat_parent_thread_id
+                && state.deleting_threads.contains(&parent_id)
+            {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::CommandConflict,
+                ));
+            }
         }
+        let canonical_workspace = root_resolution.canonical_workspace;
+        let _removal_guard = root_resolution.removal_guard;
         let thread = self
             .inner
             .store
@@ -317,9 +391,23 @@ impl AgentRuntime {
         Ok(thread)
     }
 
-    /// Lists all persisted threads ordered by most recently updated first.
+    /// Lists all persisted primary threads ordered by most recently updated first.
     pub async fn threads(&self) -> Result<Vec<Thread>, RuntimeError> {
         let mut threads = self.inner.store.read(|store| store.list_threads()).await?;
+        self.annotate_threads_instance_status(&mut threads).await;
+        Ok(threads)
+    }
+
+    /// Lists all persisted read-only side-chat threads belonging to `parent_thread_id`.
+    pub async fn list_side_chats(
+        &self,
+        parent_thread_id: Uuid,
+    ) -> Result<Vec<Thread>, RuntimeError> {
+        let mut threads = self
+            .inner
+            .store
+            .read(move |store| store.list_side_chats(parent_thread_id))
+            .await?;
         self.annotate_threads_instance_status(&mut threads).await;
         Ok(threads)
     }
@@ -484,6 +572,91 @@ impl AgentRuntime {
                 store.history_around_turn(thread_id, turn_id, seq, live, policy)
             })
             .await
+    }
+
+    /// Loads the bounded call trace for a thread (latest `MAX_THREAD_TRACE_TURNS` preview-capped
+    /// turns, committing/live overlays, and per-turn usage) so full payloads load lazily via `get_turn_item_detail`.
+    pub async fn get_thread_trace(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<ThreadTraceSnapshot, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.flush_committing_turns(thread_id).await?;
+        self.inner.ensure_thread_seq(thread_id).await?;
+        let (mem_seq, live_turn, committing_turns, live_native_session) = {
+            let mut state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+            state.flush_pending_deltas(thread_id);
+            let mem_seq = state.current_seq(thread_id);
+            let live_turn = state
+                .live_turns
+                .get(&thread_id)
+                .map(LiveTurnState::to_snapshot_turn);
+            let committing_turns = state
+                .committing_turns
+                .get(&thread_id)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| entry.turn)
+                .collect::<Vec<_>>();
+            let live_native_session = state
+                .thread_meta
+                .peek(&thread_id)
+                .and_then(|meta| meta.native_session.clone());
+            (mem_seq, live_turn, committing_turns, live_native_session)
+        };
+        let pricing = self.inner.usage.pricing_resolver();
+        let mut trace = self
+            .inner
+            .store
+            .read(move |store| store.load_thread_trace(thread_id, pricing.as_ref()))
+            .await?;
+        for committed in &committing_turns {
+            if let Some(slot) = trace.turns.iter_mut().find(|turn| turn.id == committed.id)
+                && !slot.status.is_terminal()
+            {
+                *slot = committed.clone();
+            }
+        }
+        let has_in_flight_overlay = live_turn.is_some() || !committing_turns.is_empty();
+        if let Some(live_turn) = live_turn {
+            if let Some(slot) = trace.turns.iter_mut().find(|turn| turn.id == live_turn.id) {
+                if !slot.status.is_terminal() {
+                    *slot = live_turn;
+                }
+            } else {
+                trace.turns.push(live_turn);
+                trace.total_turn_count = trace.total_turn_count.saturating_add(1);
+            }
+        }
+        if has_in_flight_overlay
+            && trace.thread.native_session.is_none()
+            && let Some(native_session) = live_native_session
+        {
+            trace.thread.native_session = Some(native_session);
+        }
+        if trace.turns.len() > MAX_THREAD_TRACE_TURNS {
+            let excess = trace.turns.len() - MAX_THREAD_TRACE_TURNS;
+            trace.turns.drain(0..excess);
+            trace.omitted_older_turn_count =
+                trace.omitted_older_turn_count.saturating_add(excess as u64);
+            let retained: std::collections::HashSet<Uuid> =
+                trace.turns.iter().map(|turn| turn.id).collect();
+            trace
+                .turn_usage
+                .retain(|row| retained.contains(&row.turn_id));
+        }
+        trace.seq = trace.seq.max(mem_seq);
+        self.inner
+            .usage
+            .maybe_refresh_pricing_for_unknown_turns(trace.usage_summary.cost.unknown_cost_turns);
+        self.annotate_thread_instance_status(&mut trace.thread)
+            .await;
+        Ok(trace)
     }
 
     /// Loads the full retained payload (up to 64 KiB terminal tail / 2 MiB structured head) of one reasoning or tool item on demand.

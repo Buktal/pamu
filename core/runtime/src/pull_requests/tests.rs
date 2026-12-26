@@ -965,6 +965,7 @@ mod service_and_cache_tests {
                 model_id: None,
                 reasoning_effort: None,
                 permission_mode: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -985,6 +986,7 @@ mod service_and_cache_tests {
                 model_id: None,
                 reasoning_effort: None,
                 permission_mode: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();

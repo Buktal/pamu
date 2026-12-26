@@ -219,6 +219,7 @@ async fn create_thread_with_mode(
             permission_mode: Some(permission_mode),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

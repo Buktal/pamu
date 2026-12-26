@@ -169,6 +169,7 @@ async fn idempotent_turn_dedup_workspace_filter_and_cross_view_reconciliation() 
             permission_mode: None,
             model_id: Some("claude-sonnet-4".into()),
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread 1");
@@ -183,6 +184,7 @@ async fn idempotent_turn_dedup_workspace_filter_and_cross_view_reconciliation() 
             permission_mode: None,
             model_id: Some("local-ollama-qwen".into()),
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread 2");
@@ -358,6 +360,7 @@ async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread");
@@ -663,6 +666,7 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

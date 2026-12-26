@@ -297,6 +297,7 @@ impl AgentRuntime {
             active_compactions,
             active_terminals: Vec::new(),
             active_local_git_writes: Vec::new(),
+            active_scheduled_pre_turns: Vec::new(),
         };
         self.populate_external_exit_entries(&mut summary, &workspace_names);
         self.backfill_checkpoint_restore_titles(&mut summary, &labels)

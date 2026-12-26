@@ -52,6 +52,7 @@ async fn codex_replays_structured_events_plans_and_failures() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -217,6 +218,7 @@ async fn codex_applies_per_turn_permission_policies_and_invalidates_cache_on_swi
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -319,6 +321,7 @@ async fn codex_discovers_paginated_models_and_passes_model_effort_per_turn() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("gpt-5.4".into()),
             reasoning_effort: Some("high".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -377,6 +380,7 @@ async fn codex_delivers_data_url_images_and_degrades_non_images_to_paths() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -713,6 +717,7 @@ async fn codex_resumes_session_when_explicit_model_or_effort_resets_to_none() {
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: Some("gpt-5.4".into()),
             reasoning_effort: Some("high".into()),
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -970,6 +975,7 @@ async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

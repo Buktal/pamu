@@ -493,6 +493,7 @@ async fn sending_turn_never_concatenates_project_rule_text_into_prompt() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

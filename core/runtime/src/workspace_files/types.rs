@@ -1,5 +1,5 @@
 //! DTOs for workspace file search, `@` reference validation, lazy directory listing,
-//! 8 MiB read-only file previews and directory change notifications.
+//! 8 MiB text/image and 25 MiB document read-only file previews, and directory change notifications.
 
 use pamu_provider_api::WorkspaceReferenceKind;
 use serde::{Deserialize, Serialize};
@@ -66,9 +66,20 @@ pub struct WorkspaceDirectoryListing {
     pub max_entries: usize,
 }
 
-/// Bounded read-only file preview response enforcing the 8 MiB hard upper bound.
+/// Supported binary document formats rendered by built-in read-only preview engines.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceDocumentPreviewKind {
+    Pdf,
+    Docx,
+    Xlsx,
+    Pptx,
+}
+
+/// Bounded read-only file preview response enforcing 8 MiB text/image and 25 MiB document caps.
 /// Text over 8 MiB returns a safe 256 KiB UTF-8 prefix; raster images <= 8 MiB return base64 data;
-/// SVG <= 8 MiB is returned as UTF-8 text (`extension: Some("svg")`) so UI can toggle preview/source.
+/// SVG <= 8 MiB is returned as UTF-8 text (`extension: Some("svg")`) so UI can toggle preview/source;
+/// PDF/DOCX/XLSX/XLS/PPTX <= 25 MiB return base64 payloads for read-only document viewers.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(
     tag = "kind",
@@ -93,6 +104,20 @@ pub enum WorkspaceFilePreview {
     },
     TooLargeImage {
         relative_path: String,
+        mime_type: String,
+        byte_length: u64,
+        limit_bytes: u64,
+    },
+    Document {
+        relative_path: String,
+        document_kind: WorkspaceDocumentPreviewKind,
+        mime_type: String,
+        byte_length: u64,
+        data_base64: String,
+    },
+    TooLargeDocument {
+        relative_path: String,
+        document_kind: WorkspaceDocumentPreviewKind,
         mime_type: String,
         byte_length: u64,
         limit_bytes: u64,

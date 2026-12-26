@@ -227,6 +227,7 @@ async fn live_turns_ingest_usage_idempotently_preserve_partial_on_interrupt_and_
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .expect("create thread");

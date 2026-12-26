@@ -11,6 +11,7 @@ use crate::{
     git_delivery::{ActiveGitDeliveryRegistry, GitPushBounds},
     model::ExitBlockerSource,
     pull_requests::{PullRequestProvider, PullRequestService},
+    scheduled_tasks::{ScheduledTaskPolicy, ScheduledTaskService},
     terminal::{TerminalManager, TerminalPolicy},
     workspace_files::WorkspaceFilesService,
     worktrees::{ExecutionRootWatcherControl, ManagedWorktreeService, WorktreePolicy},
@@ -55,6 +56,7 @@ pub struct RuntimeServicesOptions {
     pub terminal: TerminalPolicy,
     pub worktree: WorktreePolicy,
     pub checkpoint: CheckpointPolicy,
+    pub scheduled_task: ScheduledTaskPolicy,
 }
 
 /// Sibling handles opened together from a single SQLite store.
@@ -71,9 +73,39 @@ pub struct RuntimeServices {
     pub attachments: AttachmentService,
     pub worktrees: ManagedWorktreeService,
     pub checkpoints: CheckpointService,
+    pub scheduled_tasks: ScheduledTaskService,
 }
 
-/// Wires all 7 sibling services onto an unsealed `AgentRuntime` and seals its `SiblingBindings` once.
+/// Builds shutdown and workspace-removed lifecycle hooks across all sibling services.
+fn build_runtime_lifecycle_hooks(
+    workspace_files: &WorkspaceFilesService,
+    scheduled_tasks: &ScheduledTaskService,
+    checkpoints: &CheckpointService,
+    worktrees: &ManagedWorktreeService,
+    delivery_registry: &Arc<ActiveGitDeliveryRegistry>,
+    git: &GitService,
+    terminals: &TerminalManager,
+) -> LifecycleHooks {
+    let clear_watches = workspace_files.weak_shutdown_callback();
+    let mut lifecycle_hooks = LifecycleHooks::default();
+    lifecycle_hooks.push_shutdown(Arc::new(move || {
+        clear_watches();
+        Box::pin(async {})
+    }));
+    lifecycle_hooks.push_shutdown(Arc::new(scheduled_tasks.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(checkpoints.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(worktrees.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(delivery_registry.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(git.weak_shutdown_callback()));
+    lifecycle_hooks.push_shutdown(Arc::new(terminals.weak_shutdown_callback()));
+    lifecycle_hooks.push_workspace_removed(Arc::new(git.weak_workspace_removed_callback()));
+    lifecycle_hooks
+        .push_workspace_removed(Arc::new(workspace_files.weak_workspace_removed_callback()));
+    lifecycle_hooks.push_threads_inactivated(scheduled_tasks.weak_threads_inactivated_callback());
+    lifecycle_hooks
+}
+
+/// Wires all 8 sibling services onto an unsealed `AgentRuntime` and seals its `SiblingBindings` once.
 pub(super) fn assemble_runtime_services(
     runtime: AgentRuntime,
     options: RuntimeServicesOptions,
@@ -121,11 +153,19 @@ pub(super) fn assemble_runtime_services(
         });
     let worktrees = ManagedWorktreeService::with_shared_dependencies(
         options.worktree,
-        shared_git_cli,
+        Arc::clone(&shared_git_cli),
         runtime.clone(),
         terminals.clone(),
         removal_gate,
         watcher_control,
+    );
+    let scheduled_tasks = ScheduledTaskService::new(
+        options.scheduled_task,
+        runtime.inner.store.clone(),
+        runtime.clone(),
+        worktrees.clone(),
+        workspace_files.clone(),
+        shared_git_cli,
     );
 
     let runtime_for_branch_sync = runtime.clone();
@@ -145,23 +185,19 @@ pub(super) fn assemble_runtime_services(
         pull_requests.weak_exit_blocker_source(),
         git.weak_exit_blocker_source(),
         terminals.weak_exit_blocker_source(),
+        scheduled_tasks.weak_exit_blocker_source(),
     ];
     exit_blocker_sources.append(&mut extra_exit_blockers);
 
-    let clear_watches = workspace_files.weak_shutdown_callback();
-    let mut lifecycle_hooks = LifecycleHooks::default();
-    lifecycle_hooks.push_shutdown(Arc::new(move || {
-        clear_watches();
-        Box::pin(async {})
-    }));
-    lifecycle_hooks.push_shutdown(Arc::new(checkpoints.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(worktrees.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(delivery_registry.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(git.weak_shutdown_callback()));
-    lifecycle_hooks.push_shutdown(Arc::new(terminals.weak_shutdown_callback()));
-    lifecycle_hooks.push_workspace_removed(Arc::new(git.weak_workspace_removed_callback()));
-    lifecycle_hooks
-        .push_workspace_removed(Arc::new(workspace_files.weak_workspace_removed_callback()));
+    let lifecycle_hooks = build_runtime_lifecycle_hooks(
+        &workspace_files,
+        &scheduled_tasks,
+        &checkpoints,
+        &worktrees,
+        &delivery_registry,
+        &git,
+        &terminals,
+    );
 
     let _ = runtime.inner.sibling_bindings.set(SiblingBindings {
         exit_blocker_sources,
@@ -179,5 +215,6 @@ pub(super) fn assemble_runtime_services(
         attachments,
         worktrees,
         checkpoints,
+        scheduled_tasks,
     }
 }

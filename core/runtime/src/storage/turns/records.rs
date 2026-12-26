@@ -1,7 +1,7 @@
 //! Turn, turn-item, and execution-plan persistence: turn insertion, atomic checkpoint writes,
 //! on-demand item detail lookup, full unpaginated export loading, and turn row decoding.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use pamu_provider_api::{
     ExecutionPlan, FailureDetail, PermissionMode, PlanStep, TurnAttachmentMeta, TurnStatus,
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{Thread, Turn, TurnItem, TurnItemDetail},
+    model::{MAX_THREAD_TRACE_TURNS, Thread, ThreadTraceSnapshot, Turn, TurnItem, TurnItemDetail},
     session_ops::TurnKind,
     storage::{
         Store, advance_thread_seq,
@@ -22,7 +22,8 @@ use crate::{
         },
         threads::derive_auto_title,
     },
-    turn::{extract_item_detail, hydrate_turn_items},
+    turn::{extract_item_detail, hydrate_turn_items, project_item_for_snapshot},
+    usage::PricingResolver,
 };
 
 /// Shared SQL column list selecting all persisted `Turn` columns from `turns`.
@@ -68,16 +69,51 @@ impl Store {
         .map_err(Into::into)
     }
 
-    /// Loads a thread, its execution plan, and every persisted turn/item in chronological order
-    /// inside a single WAL read snapshot without applying UI pagination or 4 KiB truncation.
-    pub fn load_full_thread_for_export(
+    /// Loads a bounded chronological slice of persisted turns and items (latest `limit` turns
+    /// when specified, or all turns for export), projecting completed payloads when requested.
+    fn load_turns_for_thread(
         &self,
         thread_id: Uuid,
-    ) -> Result<FullThreadExportRecord, RuntimeError> {
-        let _tx = self.read_tx()?;
-        let thread = self.thread(thread_id)?;
-        let plan = self.thread_plan(thread_id)?;
+        max_latest_turns: Option<usize>,
+        project_previews: bool,
+    ) -> Result<(Vec<Turn>, u64), RuntimeError> {
+        let total_turn_count: u64 = self
+            .connection
+            .prepare_cached("SELECT COUNT(*) FROM turns WHERE thread_id = ?")?
+            .query_row([thread_id], |row| row.get::<_, i64>(0))?
+            .max(0) as u64;
 
+        let mut raw_turns = match max_latest_turns {
+            Some(limit) => {
+                let mut turn_stmt = self.connection.prepare_cached(&format!(
+                    "SELECT {TURN_COLUMNS}
+                     FROM turns
+                     WHERE thread_id = ?1
+                     ORDER BY ordinal DESC, id DESC
+                     LIMIT ?2"
+                ))?;
+                let mut turns = turn_stmt
+                    .query_map(params![thread_id, limit as i64], read_turn)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                turns.reverse();
+                turns
+            }
+            None => {
+                let mut turn_stmt = self.connection.prepare_cached(&format!(
+                    "SELECT {TURN_COLUMNS}
+                     FROM turns
+                     WHERE thread_id = ?
+                     ORDER BY ordinal ASC, id ASC"
+                ))?;
+                turn_stmt
+                    .query_map([thread_id], read_turn)?
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+        };
+
+        let turn_ids: Vec<Uuid> = raw_turns.iter().map(|turn| turn.id).collect();
+        let retained_ids: Option<HashSet<Uuid>> =
+            max_latest_turns.map(|_| turn_ids.iter().copied().collect());
         let mut item_stmt = self.connection.prepare_cached(
             "SELECT turn_id, payload_json
              FROM turn_items
@@ -87,41 +123,80 @@ impl Store {
         let mut items_by_turn: HashMap<Uuid, Vec<TurnItem>> = HashMap::new();
         let item_rows = item_stmt.query_map([thread_id], |row| {
             let turn_id: Uuid = row.get(0)?;
+            if retained_ids
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&turn_id))
+            {
+                return Ok(None);
+            }
             let payload_json: String = row.get(1)?;
             let item: TurnItem = serde_json::from_str(&payload_json)
                 .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
-            Ok((turn_id, item))
+            Ok(Some((turn_id, item)))
         })?;
         for row in item_rows {
-            let (turn_id, item) = row?;
+            let Some((turn_id, item)) = row? else {
+                continue;
+            };
+            let item = if project_previews {
+                project_item_for_snapshot(&item, false)
+            } else {
+                item
+            };
             items_by_turn.entry(turn_id).or_default().push(item);
         }
 
-        let mut turn_stmt = self.connection.prepare_cached(&format!(
-            "SELECT {TURN_COLUMNS}
-             FROM turns
-             WHERE thread_id = ?
-             ORDER BY ordinal ASC, id ASC"
-        ))?;
-        let raw_turns = turn_stmt
-            .query_map([thread_id], read_turn)?
-            .collect::<Result<Vec<_>, _>>()?;
-        let turn_ids: Vec<Uuid> = raw_turns.iter().map(|turn| turn.id).collect();
         let mut checkpoints_by_turn = self.load_turn_checkpoint_summaries(thread_id, &turn_ids)?;
-        let turns = raw_turns
-            .into_iter()
-            .map(|mut turn| {
-                let items = items_by_turn.remove(&turn.id).unwrap_or_default();
-                hydrate_turn_items(&mut turn, items);
-                turn.checkpoint = checkpoints_by_turn.remove(&turn.id).map(Box::new);
-                turn
-            })
-            .collect();
+        for turn in &mut raw_turns {
+            let items = items_by_turn.remove(&turn.id).unwrap_or_default();
+            hydrate_turn_items(turn, items);
+            turn.checkpoint = checkpoints_by_turn.remove(&turn.id).map(Box::new);
+        }
+        Ok((raw_turns, total_turn_count))
+    }
+
+    /// Loads a thread, its execution plan, and every persisted turn/item in chronological order
+    /// inside a single WAL read snapshot without applying UI pagination or 4 KiB truncation.
+    pub fn load_full_thread_for_export(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<FullThreadExportRecord, RuntimeError> {
+        let _tx = self.read_tx()?;
+        let thread = self.thread(thread_id)?;
+        let plan = self.thread_plan(thread_id)?;
+        let (turns, _) = self.load_turns_for_thread(thread_id, None, false)?;
 
         Ok(FullThreadExportRecord {
             thread,
             plan,
             turns,
+        })
+    }
+
+    /// Loads a bounded chronological call-trace snapshot (latest `MAX_THREAD_TRACE_TURNS`
+    /// preview-capped turns plus cumulative and per-turn usage) inside one WAL read transaction.
+    pub fn load_thread_trace(
+        &self,
+        thread_id: Uuid,
+        pricing: &dyn PricingResolver,
+    ) -> Result<ThreadTraceSnapshot, RuntimeError> {
+        let _tx = self.read_tx()?;
+        let thread = self.thread(thread_id)?;
+        let seq = self.thread_seq(thread_id)?;
+        let (turns, total_turn_count) =
+            self.load_turns_for_thread(thread_id, Some(MAX_THREAD_TRACE_TURNS), true)?;
+        let omitted_older_turn_count = total_turn_count.saturating_sub(turns.len() as u64);
+        let retained_ids: HashSet<Uuid> = turns.iter().map(|turn| turn.id).collect();
+        let (usage_summary, turn_usage) =
+            self.query_thread_trace_usage(thread_id, Some(&retained_ids), pricing)?;
+        Ok(ThreadTraceSnapshot {
+            thread,
+            seq,
+            turns,
+            total_turn_count,
+            omitted_older_turn_count,
+            usage_summary,
+            turn_usage,
         })
     }
 

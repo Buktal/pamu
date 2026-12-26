@@ -1,0 +1,756 @@
+//! Black-box integration acceptance tests for `ScheduledTaskService`:
+//! hard task/run caps, pre-check gate pass/skip preserving `/command` and `@` references,
+//! misfire grace window, three destination modes (`fresh_session` / `new_thread` / `continue_thread`),
+//! auto-pause on bound thread archive/delete, one-shot `run_now` vs scheduled `tick`,
+//! and workspace protection / relocation / merge.
+
+use crate::common::ProviderCapabilitiesTestExt;
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use pamu_agent_runtime::{
+    MAX_RUNS_PER_SCHEDULED_TASK, MAX_SCHEDULED_TASKS, RuntimeBuilder, RuntimeError,
+    RuntimeServices, StaticManagedWorktreeRoots,
+    extensions::{
+        GrantWorkspaceExtensionTrustRequest, TrustWorkspaceExtensionItem, WorkspaceExtensionKind,
+    },
+    scheduled_tasks::{
+        CreateScheduledTaskInput, SCHEDULED_TASK_RUN_RETENTION_DAYS, ScheduledTaskDestinationMode,
+        ScheduledTaskError, ScheduledTaskLifecycleStatus, ScheduledTaskRunStatus,
+        ScheduledTaskSkipReason, ScheduledTaskWorktreeConfig, TaskSchedule,
+    },
+    worktrees::{CreateManagedWorktreeRequest, RemoveManagedWorktreeRequest},
+};
+use pamu_provider_api::{
+    ClaudeInstanceConfig, PermissionMode, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCommand, ProviderConfig, ProviderDescription, ProviderEvent,
+    ProviderFuture, ProviderInstanceConfig, ProviderInstanceResolver, ProviderKind,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderInstance,
+    ResolvedRuntimeContext, SessionContext, TurnInput, TurnStatus, WorkspaceReference,
+    WorkspaceReferenceKind, compute_config_fingerprint,
+};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+/// Minimal in-memory `ProviderInstanceResolver` registering a single mock `"claude"` instance.
+struct TestInstanceResolver {
+    data_dir: PathBuf,
+    instances: Mutex<HashMap<String, ProviderInstanceConfig>>,
+}
+
+impl TestInstanceResolver {
+    /// Creates an in-memory resolver seeded with enabled instance `"claude"`.
+    fn new(data_dir: PathBuf) -> Arc<Self> {
+        let mut map = HashMap::new();
+        map.insert(
+            "claude".to_string(),
+            ProviderInstanceConfig {
+                id: "claude".to_string(),
+                provider_kind: ProviderKind::Claude,
+                display_name: "Claude".to_string(),
+                accent_color: Some(ProviderKind::Claude.default_accent_color()),
+                enabled: true,
+                builtin_default: true,
+                environment: Vec::new(),
+                config: ProviderConfig::Claude(ClaudeInstanceConfig::default()),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
+                last_permission_mode: None,
+                last_model_id: None,
+                last_reasoning_effort: None,
+            },
+        );
+        Arc::new(Self {
+            data_dir,
+            instances: Mutex::new(map),
+        })
+    }
+}
+
+impl ProviderInstanceResolver for TestInstanceResolver {
+    /// Resolves `instance_id` to a synthetic local launch spec without reading host secrets.
+    fn resolve(
+        &self,
+        instance_id: &str,
+    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
+        let guard = self.instances.lock().unwrap();
+        let instance = guard.get(instance_id).ok_or_else(|| {
+            pamu_provider_api::InstanceResolveError::NotFound(instance_id.to_string())
+        })?;
+        let fingerprint = compute_config_fingerprint(
+            instance.provider_kind,
+            &instance.config,
+            &instance.environment,
+        );
+        let sanitized_spec = ProviderLaunchSpec {
+            provider: instance.provider_kind.as_str().to_string(),
+            instance_id: Some(instance.id.clone()),
+            executable_path: None,
+            server_url: None,
+            provider_config: Some(instance.config.clone()),
+        };
+        let runtime_launch = pamu_provider_api::ResolvedProviderLaunch {
+            spec: sanitized_spec.clone(),
+            runtime: ResolvedRuntimeContext {
+                environment: Vec::new(),
+                server_password: None,
+                api_key: None,
+                data_dir: Some(self.data_dir.clone()),
+                config_fingerprint: Some(fingerprint),
+                secret_values: Vec::new(),
+                acp_registry_launch: None,
+            },
+        };
+        Ok(ResolvedProviderInstance {
+            instance_id: instance.id.clone(),
+            display_name: instance.display_name.clone(),
+            accent_color: instance.accent_color,
+            enabled: instance.enabled,
+            sanitized_spec,
+            runtime_launch,
+        })
+    }
+
+    /// Reports whether `instance_id` exists in the synthetic store.
+    fn exists(&self, instance_id: &str) -> bool {
+        self.instances.lock().unwrap().contains_key(instance_id)
+    }
+}
+
+/// Shared log capturing `(resume_session, TurnInput)` for every dispatched turn.
+type RecordedTurns = Arc<Mutex<Vec<(Option<String>, TurnInput)>>>;
+
+/// Recording mock provider capturing received inputs, native session bindings, and optional turn holds.
+struct ScheduleMockAdapter {
+    received: RecordedTurns,
+    session_counter: Arc<AtomicUsize>,
+    hold_turns: Arc<AtomicBool>,
+}
+
+impl ScheduleMockAdapter {
+    /// Creates a new recording mock adapter registered under `"claude"`.
+    fn new() -> (Arc<Self>, RecordedTurns) {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let adapter = Arc::new(Self {
+            received: Arc::clone(&received),
+            session_counter: Arc::new(AtomicUsize::new(0)),
+            hold_turns: Arc::new(AtomicBool::new(false)),
+        });
+        (adapter, received)
+    }
+}
+
+impl ProviderAdapter for ScheduleMockAdapter {
+    /// Reports resume-capable mock provider metadata.
+    fn description(&self) -> ProviderDescription {
+        ProviderDescription {
+            id: "claude",
+            name: "Claude Mock",
+            supports_server_url: false,
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.text_streaming = true;
+                caps.interrupt = true;
+                caps.resume = true;
+            }),
+        }
+    }
+
+    /// Returns an authenticated synthetic probe status.
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
+        Box::pin(async {
+            ProviderStatus::available(
+                "1.0.0",
+                None,
+                ProviderAuthStatus::Authenticated {
+                    label: Some("Mock".into()),
+                    account: None,
+                },
+            )
+        })
+    }
+
+    /// Records every turn's incoming `resume_session` and `TurnInput` and completes or holds turns.
+    fn connect(
+        &self,
+        context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
+        let received = Arc::clone(&self.received);
+        let session_counter = Arc::clone(&self.session_counter);
+        let hold_turns = Arc::clone(&self.hold_turns);
+        let bound_at_connect = context.native_session;
+        Box::pin(async move {
+            let session_num = session_counter.fetch_add(1, Ordering::SeqCst) + 1;
+            let native_id = format!("native-sched-{session_num}");
+            let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+            let (ev_tx, ev_rx) = mpsc::channel(32);
+            tokio::spawn(async move {
+                while let Some(command) = cmd_rx.recv().await {
+                    match command {
+                        ProviderCommand::Start { turn_id, input } => {
+                            received
+                                .lock()
+                                .unwrap()
+                                .push((bound_at_connect.clone(), input));
+                            let _ = ev_tx
+                                .send(ProviderEvent::SessionBound {
+                                    turn_id,
+                                    native_session: native_id.clone(),
+                                })
+                                .await;
+                            let _ = ev_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                            if hold_turns.load(Ordering::SeqCst) {
+                                tokio::time::sleep(Duration::from_secs(10)).await;
+                                continue;
+                            }
+                            let _ = ev_tx
+                                .send(ProviderEvent::TextDelta {
+                                    turn_id,
+                                    text: "done".into(),
+                                })
+                                .await;
+                            let _ = ev_tx
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: TurnStatus::Completed,
+                                    error: None,
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        ProviderCommand::Interrupt { turn_id } => {
+                            let _ = ev_tx
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: TurnStatus::Interrupted,
+                                    error: None,
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        ProviderCommand::Shutdown => break,
+                        _ => {}
+                    }
+                }
+            });
+            Ok(ProviderSession {
+                commands: cmd_tx,
+                events: ev_rx,
+            })
+        })
+    }
+}
+
+/// Opens a fresh isolated `RuntimeServices` bundle plus a registered temp workspace directory.
+async fn open_fixture() -> (
+    tempfile::TempDir,
+    PathBuf,
+    Uuid,
+    RuntimeServices,
+    Arc<ScheduleMockAdapter>,
+    RecordedTurns,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace_dir = dir.path().join("repo");
+    fs::create_dir_all(&workspace_dir).unwrap();
+    fs::write(workspace_dir.join("README.md"), "# demo\n").unwrap();
+    let (adapter, received) = ScheduleMockAdapter::new();
+    let resolver = TestInstanceResolver::new(dir.path().to_path_buf());
+    let services = RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter.clone() as Arc<dyn ProviderAdapter>],
+    )
+    .instance_resolver(resolver)
+    .build_services()
+    .unwrap();
+    let ws = services
+        .runtime
+        .register_workspace(workspace_dir.clone())
+        .await
+        .unwrap();
+    (dir, workspace_dir, ws.id, services, adapter, received)
+}
+
+/// Constructs a baseline valid `CreateScheduledTaskInput` targeting `workspace_id`.
+fn base_input(workspace_id: Uuid, title: &str) -> CreateScheduledTaskInput {
+    CreateScheduledTaskInput {
+        workspace_id,
+        title: title.to_string(),
+        prompt: "/review check README".to_string(),
+        rich_prompt_json: None,
+        references: Vec::new(),
+        schedule: TaskSchedule::Interval {
+            every_ms: 60_000,
+            anchor_ms: chrono_now_ms() + 60_000,
+        },
+        destination_mode: ScheduledTaskDestinationMode::FreshSession,
+        worktree_config: ScheduledTaskWorktreeConfig::WorkspaceRoot,
+        instance_id: "claude".to_string(),
+        model_id: None,
+        reasoning_effort: None,
+        permission_mode: PermissionMode::ReadOnly,
+        gate_command: None,
+        enabled: true,
+    }
+}
+
+/// Returns current wall-clock epoch milliseconds.
+fn chrono_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+/// Polls until the given task's latest run settles out of `Running`.
+async fn wait_latest_run_settled(
+    services: &RuntimeServices,
+    task_id: Uuid,
+) -> pamu_agent_runtime::scheduled_tasks::ScheduledTaskRun {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let runs = services.scheduled_tasks.list_runs(task_id).await.unwrap();
+        if let Some(latest) = runs.first()
+            && latest.status != ScheduledTaskRunStatus::Running
+        {
+            return latest.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for scheduled run to settle"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn enforces_task_cap_and_run_history_pruning() {
+    let (_dir, _ws_dir, ws_id, services, _adapter, _received) = open_fixture().await;
+    let mut first_id = Uuid::nil();
+    for i in 0..MAX_SCHEDULED_TASKS {
+        let created = services
+            .scheduled_tasks
+            .create(base_input(ws_id, &format!("Task {i}")))
+            .await
+            .unwrap();
+        if i == 0 {
+            first_id = created.id;
+        }
+    }
+    let overflow = services
+        .scheduled_tasks
+        .create(base_input(ws_id, "Overflow"))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        overflow,
+        RuntimeError::ScheduledTask(ScheduledTaskError::LimitReached)
+    ));
+
+    // Delete all other tasks so pruning stays focused on task 0 across 101 runs.
+    let mut input = base_input(ws_id, "Pruned");
+    input.gate_command = Some("exit 1".to_string());
+    let updated = services
+        .scheduled_tasks
+        .update(
+            pamu_agent_runtime::scheduled_tasks::UpdateScheduledTaskInput {
+                id: first_id,
+                workspace_id: input.workspace_id,
+                title: input.title,
+                prompt: input.prompt,
+                rich_prompt_json: input.rich_prompt_json,
+                references: input.references,
+                schedule: input.schedule,
+                destination_mode: input.destination_mode,
+                worktree_config: input.worktree_config,
+                instance_id: input.instance_id,
+                model_id: input.model_id,
+                reasoning_effort: input.reasoning_effort,
+                permission_mode: input.permission_mode,
+                gate_command: input.gate_command,
+                enabled: input.enabled,
+            },
+        )
+        .await
+        .unwrap();
+
+    for _ in 0..=MAX_RUNS_PER_SCHEDULED_TASK {
+        let _ = services.scheduled_tasks.run_now(updated.id).await.unwrap();
+        let _ = wait_latest_run_settled(&services, updated.id).await;
+    }
+    let runs = services
+        .scheduled_tasks
+        .list_runs(updated.id)
+        .await
+        .unwrap();
+    assert_eq!(runs.len(), MAX_RUNS_PER_SCHEDULED_TASK);
+}
+
+#[tokio::test]
+async fn gate_command_skips_nonzero_and_preserves_prompt_and_refs_on_pass() {
+    let (_dir, _ws_dir, ws_id, services, _adapter, received) = open_fixture().await;
+    let mut skip_input = base_input(ws_id, "Gate skip");
+    skip_input.gate_command = Some("exit 7".to_string());
+    let skip_task = services.scheduled_tasks.create(skip_input).await.unwrap();
+    let _ = services
+        .scheduled_tasks
+        .run_now(skip_task.id)
+        .await
+        .unwrap();
+    let skip_run = wait_latest_run_settled(&services, skip_task.id).await;
+    assert_eq!(skip_run.status, ScheduledTaskRunStatus::Skipped);
+    assert_eq!(
+        skip_run.skip_reason,
+        Some(ScheduledTaskSkipReason::GateExitNonZero)
+    );
+    assert_eq!(skip_run.gate_exit_code, Some(7));
+    assert!(received.lock().unwrap().is_empty());
+
+    let mut pass_input = base_input(ws_id, "Gate pass");
+    pass_input.gate_command = Some("exit 0".to_string());
+    pass_input.references = vec![WorkspaceReference {
+        relative_path: "README.md".to_string(),
+        label: "README.md".to_string(),
+        kind: WorkspaceReferenceKind::File,
+    }];
+    let pass_task = services.scheduled_tasks.create(pass_input).await.unwrap();
+    let _ = services
+        .scheduled_tasks
+        .run_now(pass_task.id)
+        .await
+        .unwrap();
+    let pass_run = wait_latest_run_settled(&services, pass_task.id).await;
+    assert_eq!(pass_run.status, ScheduledTaskRunStatus::Succeeded);
+    let captured = received.lock().unwrap().clone();
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].1.prompt, "/review check README");
+    assert_eq!(captured[0].1.references.len(), 1);
+    assert_eq!(captured[0].1.references[0].relative_path, "README.md");
+}
+
+#[tokio::test]
+async fn misfire_grace_and_once_manual_vs_scheduled_semantics() {
+    let (_dir, _ws_dir, ws_id, services, _adapter, received) = open_fixture().await;
+    let now_ms = chrono_now_ms();
+    let mut once_input = base_input(ws_id, "One-shot");
+    once_input.schedule = TaskSchedule::Once {
+        run_at_ms: now_ms + 3_600_000,
+    };
+    let once = services.scheduled_tasks.create(once_input).await.unwrap();
+    let original_next = once.next_run_at;
+
+    // Manual run_now must leave enabled=true and preserve next_run_at.
+    let _ = services.scheduled_tasks.run_now(once.id).await.unwrap();
+    let _ = wait_latest_run_settled(&services, once.id).await;
+    let after_manual = services
+        .scheduled_tasks
+        .list(Some(ws_id))
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == once.id)
+        .unwrap();
+    assert!(after_manual.enabled);
+    assert_eq!(after_manual.next_run_at, original_next);
+
+    // Late tick beyond 15m grace skips with MissedWindow and completes Once.
+    services
+        .scheduled_tasks
+        .tick(original_next.unwrap() + 1_000_000)
+        .await
+        .unwrap();
+    let after_late = services
+        .scheduled_tasks
+        .list(Some(ws_id))
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == once.id)
+        .unwrap();
+    assert!(!after_late.enabled);
+    assert_eq!(
+        after_late.lifecycle_status,
+        ScheduledTaskLifecycleStatus::Completed
+    );
+    let runs = services.scheduled_tasks.list_runs(once.id).await.unwrap();
+    assert_eq!(
+        runs[0].skip_reason,
+        Some(ScheduledTaskSkipReason::MissedWindow)
+    );
+    assert_eq!(received.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn destination_modes_busy_skip_and_archive_auto_pause() {
+    let (_dir, _ws_dir, ws_id, services, adapter, received) = open_fixture().await;
+
+    // FreshSession reuses the same bound_thread_id while resetting native_session (resume_session = None).
+    let mut fresh_input = base_input(ws_id, "Fresh");
+    fresh_input.destination_mode = ScheduledTaskDestinationMode::FreshSession;
+    let fresh = services.scheduled_tasks.create(fresh_input).await.unwrap();
+    let _ = services.scheduled_tasks.run_now(fresh.id).await.unwrap();
+    let r1 = wait_latest_run_settled(&services, fresh.id).await;
+    let _ = services.scheduled_tasks.run_now(fresh.id).await.unwrap();
+    let r2 = wait_latest_run_settled(&services, fresh.id).await;
+    assert_eq!(r1.thread_id, r2.thread_id);
+    {
+        let log = received.lock().unwrap();
+        assert_eq!(log[0].0, None);
+        assert_eq!(log[1].0, None);
+    }
+
+    // NewThread always creates a distinct thread.
+    let mut new_input = base_input(ws_id, "New thread");
+    new_input.destination_mode = ScheduledTaskDestinationMode::NewThread;
+    let new_task = services.scheduled_tasks.create(new_input).await.unwrap();
+    let _ = services.scheduled_tasks.run_now(new_task.id).await.unwrap();
+    let n1 = wait_latest_run_settled(&services, new_task.id).await;
+    let _ = services.scheduled_tasks.run_now(new_task.id).await.unwrap();
+    let n2 = wait_latest_run_settled(&services, new_task.id).await;
+    assert_ne!(n1.thread_id, n2.thread_id);
+
+    // ContinueThread skips when bound thread is busy and auto-pauses when bound thread is archived.
+    let mut cont_input = base_input(ws_id, "Continue");
+    cont_input.destination_mode = ScheduledTaskDestinationMode::ContinueThread;
+    let cont = services.scheduled_tasks.create(cont_input).await.unwrap();
+    let _ = services.scheduled_tasks.run_now(cont.id).await.unwrap();
+    let c1 = wait_latest_run_settled(&services, cont.id).await;
+    let bound_id = c1.thread_id.unwrap();
+
+    adapter.hold_turns.store(true, Ordering::SeqCst);
+    let held_turn_id = Uuid::new_v4();
+    services
+        .runtime
+        .send_turn(
+            bound_id,
+            held_turn_id,
+            TurnInput {
+                prompt: "hold".into(),
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: None,
+                reasoning_effort: None,
+                attachments: Vec::new(),
+                references: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let _ = services.scheduled_tasks.run_now(cont.id).await.unwrap();
+    let busy_run = wait_latest_run_settled(&services, cont.id).await;
+    assert_eq!(
+        busy_run.skip_reason,
+        Some(ScheduledTaskSkipReason::ThreadBusy)
+    );
+
+    adapter.hold_turns.store(false, Ordering::SeqCst);
+    let _ = services.runtime.interrupt(bound_id, held_turn_id).await;
+    let _ = crate::common::wait_turn_terminal(&services.runtime, bound_id, held_turn_id).await;
+    let mut changed_rx = services.scheduled_tasks.subscribe_changed();
+    let _ = services.runtime.archive_thread(bound_id).await.unwrap();
+    let changed = tokio::time::timeout(Duration::from_secs(2), changed_rx.recv())
+        .await
+        .expect("archive_thread must emit scheduled tasks changed notification")
+        .expect("changed channel must remain open");
+    assert_eq!(changed.task_id, None);
+
+    let after_archive = services
+        .scheduled_tasks
+        .list(Some(ws_id))
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == cont.id)
+        .unwrap();
+    assert!(!after_archive.enabled);
+    assert_eq!(after_archive.bound_thread_id, None);
+}
+
+#[tokio::test]
+async fn workspace_protection_and_relocate_preserve_scheduled_tasks() {
+    let (dir, _ws_dir, ws_id, services, _adapter, _received) = open_fixture().await;
+    let task = services
+        .scheduled_tasks
+        .create(base_input(ws_id, "Ws protected"))
+        .await
+        .unwrap();
+
+    let err = services.runtime.remove_workspace(ws_id).await.unwrap_err();
+    assert!(matches!(
+        err,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::WorkspaceHasThreads)
+    ));
+
+    let moved_dir = dir.path().join("repo-moved");
+    fs::create_dir_all(&moved_dir).unwrap();
+    let relocated = services
+        .runtime
+        .relocate_workspace(ws_id, moved_dir.clone())
+        .await
+        .unwrap();
+    let listed = services
+        .scheduled_tasks
+        .list(Some(relocated.id))
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, task.id);
+    assert_eq!(listed[0].workspace_path, relocated.path);
+}
+
+#[tokio::test]
+async fn run_history_retention_keeps_at_bound_and_prunes_over_bound() {
+    let (dir, _ws_dir, ws_id, services, _adapter, _received) = open_fixture().await;
+    let mut input = base_input(ws_id, "Retention bound");
+    input.gate_command = Some("exit 1".to_string());
+    let task = services.scheduled_tasks.create(input).await.unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    drop(services);
+
+    // Seed one run safely within 90 days and one run strictly beyond 90 days while closed.
+    let now_ms = chrono_now_ms();
+    let retention_ms = SCHEDULED_TASK_RUN_RETENTION_DAYS * 86_400_000;
+    let retained_id = Uuid::new_v4();
+    let expired_id = Uuid::new_v4();
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        for (run_id, started_at) in [
+            (retained_id, now_ms - retention_ms + 30_000),
+            (expired_id, now_ms - retention_ms - 1_000),
+        ] {
+            conn.execute(
+                "INSERT INTO scheduled_task_runs (
+                     id, task_id, trigger_kind, scheduled_for_ms, status, skip_reason,
+                     gate_exit_code, gate_output, error_message, thread_id, turn_id,
+                     started_at, completed_at
+                 ) VALUES (?1, ?2, 'manual', NULL, 'skipped', 'gate_exit_non_zero',
+                           1, NULL, NULL, NULL, NULL, ?3, ?3)",
+                rusqlite::params![run_id, task.id, started_at],
+            )
+            .unwrap();
+        }
+    }
+
+    let (adapter, _received) = ScheduleMockAdapter::new();
+    let resolver = TestInstanceResolver::new(dir.path().to_path_buf());
+    let reopened = RuntimeBuilder::new(db_path, [adapter as Arc<dyn ProviderAdapter>])
+        .instance_resolver(resolver)
+        .build_services()
+        .unwrap();
+    let _ = reopened.scheduled_tasks.run_now(task.id).await.unwrap();
+    let _ = wait_latest_run_settled(&reopened, task.id).await;
+    let runs = reopened.scheduled_tasks.list_runs(task.id).await.unwrap();
+    assert!(runs.iter().any(|run| run.id == retained_id));
+    assert!(!runs.iter().any(|run| run.id == expired_id));
+}
+
+#[tokio::test]
+async fn new_worktree_setup_hook_trust_and_ephemeral_reclamation() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws_dir = dir.path().join("repo");
+    let managed_root = dir.path().join("worktrees");
+    fs::create_dir_all(&managed_root).unwrap();
+    crate::common::clone_template_git_repo(&ws_dir);
+    fs::create_dir_all(ws_dir.join(".pamu")).unwrap();
+    fs::write(
+        ws_dir.join(".pamu").join("worktree-setup.json"),
+        r#"{"setupCommand":"echo ran > hook.txt"}"#,
+    )
+    .unwrap();
+    crate::common::run_git(&ws_dir, &["add", ".pamu/worktree-setup.json"]);
+    crate::common::run_git(&ws_dir, &["commit", "-m", "add setup hook"]);
+
+    let (adapter, _received) = ScheduleMockAdapter::new();
+    let resolver = TestInstanceResolver::new(dir.path().to_path_buf());
+    let services = RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .instance_resolver(resolver)
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([managed_root])))
+    .build_services()
+    .unwrap();
+    let ws = services.runtime.register_workspace(ws_dir).await.unwrap();
+
+    let mut input = base_input(ws.id, "Worktree hook");
+    input.destination_mode = ScheduledTaskDestinationMode::ContinueThread;
+    input.worktree_config = ScheduledTaskWorktreeConfig::NewWorktree {
+        start_ref: None,
+        branch_name: None,
+    };
+    let task = services.scheduled_tasks.create(input).await.unwrap();
+
+    // Untrusted hook is skipped; clean ephemeral worktree is reclaimed and thread detaches to root.
+    let _ = services.scheduled_tasks.run_now(task.id).await.unwrap();
+    let first_run = wait_latest_run_settled(&services, task.id).await;
+    assert_eq!(first_run.status, ScheduledTaskRunStatus::Succeeded);
+    let thread_id = first_run.thread_id.unwrap();
+    let after_first = services.runtime.snapshot(thread_id).await.unwrap();
+    assert_eq!(after_first.thread.worktree_path, None);
+    assert!(
+        services
+            .worktrees
+            .list(ws.id)
+            .await
+            .unwrap()
+            .worktrees
+            .is_empty()
+    );
+
+    // Discover digest, grant trust, then re-run: trusted hook writes hook.txt and keeps worktree attached.
+    let probe_wt = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            operation_id: None,
+            workspace_id: ws.id,
+            start_ref: None,
+            branch_name: Some("probe/digest".to_string()),
+        })
+        .await
+        .unwrap();
+    let hook = probe_wt.setup_hook.expect("setup hook must be discovered");
+    let _ = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: probe_wt.worktree.path,
+            force: true,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    services
+        .runtime
+        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            items: vec![TrustWorkspaceExtensionItem {
+                extension_kind: WorkspaceExtensionKind::ProjectHook,
+                item_key: hook.item_key,
+                declaration_digest: hook.declaration_digest,
+            }],
+        })
+        .await
+        .unwrap();
+
+    let _ = services.scheduled_tasks.run_now(task.id).await.unwrap();
+    let second_run = wait_latest_run_settled(&services, task.id).await;
+    assert_eq!(second_run.status, ScheduledTaskRunStatus::Succeeded);
+    assert_eq!(second_run.thread_id, Some(thread_id));
+    let after_second = services.runtime.snapshot(thread_id).await.unwrap();
+    let kept_wt = after_second
+        .thread
+        .worktree_path
+        .expect("dirty ephemeral worktree must stay attached");
+    assert!(kept_wt.join("hook.txt").is_file());
+}

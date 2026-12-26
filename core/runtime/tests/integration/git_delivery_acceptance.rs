@@ -748,6 +748,7 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -769,6 +770,7 @@ async fn e2e_agent_to_pr_delivery_and_linked_threads() {
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -2100,6 +2102,7 @@ async fn per_thread_pr_links_persist_without_16_item_cap() {
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -2217,6 +2220,7 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -2236,6 +2240,7 @@ async fn parallel_managed_worktrees_push_distinct_branches_concurrently() {
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

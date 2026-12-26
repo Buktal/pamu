@@ -408,3 +408,19 @@ pub(crate) fn validate_remote_workspace_references(
     }
     Ok(())
 }
+
+/// Resolves a workspace-relative regular file through the unified `.git`-shielded path boundary.
+pub fn resolve_contained_workspace_file(
+    canonical_root: &Path,
+    raw_relative_path: &str,
+) -> Result<PathBuf, WorkspaceReferenceIssue> {
+    let resolved = resolve_workspace_path(canonical_root, raw_relative_path)?;
+    let meta = fs::metadata(&resolved.canonical_path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => WorkspaceReferenceIssue::Missing,
+        _ => WorkspaceReferenceIssue::Unreadable,
+    })?;
+    if !meta.is_file() {
+        return Err(WorkspaceReferenceIssue::OutOfWorkspace);
+    }
+    Ok(resolved.canonical_path)
+}

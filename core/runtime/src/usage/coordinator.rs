@@ -133,6 +133,21 @@ impl UsageCoordinator {
         self.pricing_auto_refresh
     }
 
+    /// Returns a cloned handle to the active pricing resolver for single-snapshot storage queries.
+    pub(crate) fn pricing_resolver(&self) -> Arc<dyn PricingResolver> {
+        Arc::clone(&self.pricing_resolver)
+    }
+
+    /// Triggers a cooldown-gated background pricing sync when unknown-cost turns were observed.
+    pub(crate) fn maybe_refresh_pricing_for_unknown_turns(
+        self: &Arc<Self>,
+        unknown_cost_turns: u64,
+    ) {
+        if unknown_cost_turns > 0 {
+            self.maybe_spawn_query_pricing_refresh(now_epoch_millis());
+        }
+    }
+
     /// Idempotently persists one normalized Pamu turn usage record into `usage_records`.
     pub async fn record_usage(&self, input: NewUsageRecordInput) -> Result<bool, RuntimeError> {
         self.store

@@ -253,6 +253,7 @@ async fn create_mock_thread(runtime: &AgentRuntime, workspace: &std::path::Path)
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

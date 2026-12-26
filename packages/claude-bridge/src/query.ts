@@ -6,6 +6,7 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { INLINE_CODE_COMMENT_INSTRUCTIONS } from "@pamu/contracts";
 import {
   collectCatalogFromQuery,
   mapClaudeSlashCommands,
@@ -292,6 +293,11 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
       ...(resume ? { resume } : {}),
       includePartialMessages: true,
       permissionMode: policy.sdkPermissionMode,
+      systemPrompt: {
+        type: "preset",
+        preset: "claude_code",
+        append: INLINE_CODE_COMMENT_INSTRUCTIONS,
+      },
       ...(policy.readOnly
         ? { planModeInstructions: READ_ONLY_PLAN_MODE_INSTRUCTIONS }
         : {}),

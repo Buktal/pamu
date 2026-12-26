@@ -44,7 +44,16 @@ export interface TrackedSubagent {
   error: string | null;
   textBlocks: LRUCache<string, BoundedBlockTrack>;
   reasoningBlocks: LRUCache<string, BoundedBlockTrack>;
-  toolMeta: LRUCache<string, { toolName: string }>;
+  toolMeta: LRUCache<
+    string,
+    { toolName: string; title?: string; completed?: boolean }
+  >;
+  hydratedKeys: LRUCache<string, true>;
+  receivedLiveContentStream: boolean;
+  emittedAssistantText: boolean;
+  lastHydratedAt: number;
+  hydrating: boolean;
+  finalResultText: string | null;
   streamMessageId: string | undefined;
   streamBlocks: LRUCache<
     number,
@@ -64,6 +73,52 @@ export interface SubagentStreamSink {
     parentToolCallId: string | null,
   ): TrackedSubagent;
   emitLifecycle(turn: Turn, entry: TrackedSubagent): void;
+  scheduleLiveHydration?(turn: Turn, entry: TrackedSubagent): void;
+}
+
+// Extracts a concise human-readable title for nested subagent tool calls from input fields.
+export function deriveSubagentToolTitle(
+  toolName: string,
+  input: Record<string, unknown> | null | undefined,
+): string {
+  const candidates = [
+    input?.file_path,
+    input?.filePath,
+    input?.path,
+    input?.pattern,
+    input?.query,
+    input?.command,
+    input?.cmd,
+    input?.url,
+    input?.description,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      const value = candidate.trim();
+      const short =
+        toolName === "Read" || toolName === "Edit" || toolName === "Write"
+          ? value.split(/[\\/]/).pop() || value
+          : value;
+      return compactTitle(`${toolName} ${short}`);
+    }
+  }
+  return compactTitle(toolName);
+}
+
+// Returns true when a nested `tool_progress` frame represents an SDK heartbeat rather than a child tool.
+function isSyntheticSubagentHeartbeat(
+  parentId: string,
+  message: SDKToolProgressMessage,
+): boolean {
+  const toolUseId = message.tool_use_id?.trim() ?? "";
+  const toolName = message.tool_name?.trim() ?? "";
+  return (
+    toolUseId.length === 0 ||
+    toolUseId === parentId ||
+    toolUseId.includes("-heartbeat-") ||
+    toolName === "Agent" ||
+    toolName === "Task"
+  );
 }
 
 // Lazily ensures a nested stream block key exists once non-empty text or thinking content arrives.
@@ -91,6 +146,7 @@ export function projectNestedStreamEvent(
   const parentId = message.parent_tool_use_id;
   if (!parentId) return;
   const subagent = sink.ensureSubagent(turn, parentId, parentId);
+  subagent.receivedLiveContentStream = true;
   const event = message.event;
   if (event.type === "message_start") {
     subagent.streamMessageId = event.message.id || "msg";
@@ -177,6 +233,7 @@ export function projectNestedAssistantMessage(
   const parentId = message.parent_tool_use_id;
   if (!parentId) return;
   const subagent = sink.ensureSubagent(turn, parentId, parentId);
+  subagent.receivedLiveContentStream = true;
   if (subagent.blockDeduper.isDuplicateAssistantUuid(message.uuid)) return;
   const content = message.message.content;
   if (!Array.isArray(content)) return;
@@ -257,6 +314,11 @@ export function projectNestedToolProgress(
   const parentId = message.parent_tool_use_id;
   if (!parentId) return;
   const subagent = sink.ensureSubagent(turn, parentId, parentId);
+  if (isSyntheticSubagentHeartbeat(parentId, message)) {
+    // Heartbeats indicate active thinking/writing; poll transcript instead of fabricating fake tool rows.
+    sink.scheduleLiveHydration?.(turn, subagent);
+    return;
+  }
   if (!subagent.toolMeta.has(message.tool_use_id)) {
     emitSubagentToolStart(
       sink,
@@ -268,11 +330,12 @@ export function projectNestedToolProgress(
     );
   }
   const meta = subagent.toolMeta.get(message.tool_use_id);
-  const step = compactTitle(meta?.toolName ?? message.tool_name);
+  const step = meta?.title ?? compactTitle(meta?.toolName ?? message.tool_name);
   if (step && step !== subagent.currentStepSummary) {
     subagent.currentStepSummary = step;
     sink.emitLifecycle(turn, subagent);
   }
+  sink.scheduleLiveHydration?.(turn, subagent);
 }
 
 // Translates nested `user` `tool_result` frames into completed subagent tool trace items.
@@ -284,6 +347,7 @@ export function projectNestedUserMessage(
   const parentId = message.parent_tool_use_id;
   if (!parentId) return;
   const subagent = sink.ensureSubagent(turn, parentId, parentId);
+  subagent.receivedLiveContentStream = true;
   const content = message.message?.content;
   if (!Array.isArray(content)) return;
 
@@ -302,10 +366,15 @@ export function projectNestedUserMessage(
     const isError = block.is_error === true;
     const outputText = extractToolResultText(block.content);
     const status: ToolCallStatus = isError ? "failed" : "completed";
+    subagent.toolMeta.set(callId, {
+      toolName: meta?.toolName ?? "Tool",
+      ...(meta?.title ? { title: meta.title } : {}),
+      completed: true,
+    });
     emitSubagentDelta(turn, subagent, {
       itemId: `tool:${callId}`,
       kind: "tool_call",
-      title: null,
+      title: meta?.title ?? null,
       rawToolName: meta?.toolName ?? null,
       rawInput: null,
       status,
@@ -333,6 +402,7 @@ function emitSubagentTextDelta(
   itemId: string,
   text: string,
 ) {
+  subagent.emittedAssistantText = true;
   subagent.textBlocks.set(
     itemId,
     appendBoundedBlockTrack(subagent.textBlocks.get(itemId), text),
@@ -376,19 +446,19 @@ function emitSubagentToolStart(
   input: Record<string, unknown> | undefined,
 ) {
   const inputPreview = formatPayload(input);
-  subagent.toolMeta.set(callId, { toolName });
+  const title = deriveSubagentToolTitle(toolName, input);
+  subagent.toolMeta.set(callId, { toolName, title });
   emitSubagentDelta(turn, subagent, {
     itemId: `tool:${callId}`,
     kind: "tool_call",
-    title: null,
+    title,
     rawToolName: toolName,
     rawInput: input ?? null,
     status: "running",
     inputPreview,
   });
-  const step = compactTitle(toolName);
-  if (step && step !== subagent.currentStepSummary) {
-    subagent.currentStepSummary = step;
+  if (title && title !== subagent.currentStepSummary) {
+    subagent.currentStepSummary = title;
     sink.emitLifecycle(turn, subagent);
   }
 }

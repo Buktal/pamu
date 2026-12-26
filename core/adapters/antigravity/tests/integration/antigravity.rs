@@ -212,6 +212,7 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -228,6 +229,7 @@ async fn antigravity_two_instances_isolate_profiles_auth_env_and_clean_temp_dirs
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -446,6 +448,7 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
             permission_mode: Some(PermissionMode::ReadOnly),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

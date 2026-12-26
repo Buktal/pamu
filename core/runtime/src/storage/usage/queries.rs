@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
+    model::TurnTraceUsage,
     storage::Store,
     support::time::{local_civil_date, local_date_string, local_day_start_epoch_ms},
     usage::{
@@ -424,8 +425,18 @@ impl Store {
         thread_id: Uuid,
         pricing: &dyn PricingResolver,
     ) -> Result<ThreadUsageSummary, RuntimeError> {
-        let mut stmt = self.connection.prepare(
-            "SELECT provider, model_id, completed_at,
+        Ok(self.query_thread_trace_usage(thread_id, None, pricing)?.0)
+    }
+
+    /// Queries cumulative thread usage plus optional per-turn usage rows filtered to `retained_turn_ids`.
+    pub fn query_thread_trace_usage(
+        &self,
+        thread_id: Uuid,
+        retained_turn_ids: Option<&std::collections::HashSet<Uuid>>,
+        pricing: &dyn PricingResolver,
+    ) -> Result<(ThreadUsageSummary, Vec<TurnTraceUsage>), RuntimeError> {
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT turn_id, provider, model_id, duration_ms, completed_at,
                     input_tokens, output_tokens, cache_read_tokens,
                     cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
              FROM usage_records
@@ -434,18 +445,20 @@ impl Store {
         )?;
         let rows = stmt.query_map([thread_id], |row| {
             let tokens = UsageTokenBuckets::new(
-                row.get::<_, i64>(3)?.max(0) as u64,
-                row.get::<_, i64>(4)?.max(0) as u64,
                 row.get::<_, i64>(5)?.max(0) as u64,
                 row.get::<_, i64>(6)?.max(0) as u64,
                 row.get::<_, i64>(7)?.max(0) as u64,
+                row.get::<_, i64>(8)?.max(0) as u64,
+                row.get::<_, i64>(9)?.max(0) as u64,
             );
             Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Option<String>>(1)?,
-                row.get::<_, i64>(2)?,
+                row.get::<_, Uuid>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, i64>(4)?,
                 tokens,
-                row.get::<_, Option<i64>>(8)?,
+                row.get::<_, Option<i64>>(10)?,
             ))
         })?;
 
@@ -454,32 +467,50 @@ impl Store {
         let mut cost = UsageCostSummary::default();
         let mut latest_model_id = None;
         let mut last_completed_at = None;
+        let mut turn_usage = Vec::new();
 
         for row in rows {
-            let (provider, model_id, completed_at, tokens, reported_cost) = row?;
+            let (turn_id, provider, model_id, duration_ms, completed_at, tokens, reported_cost) =
+                row?;
             let resolved =
                 pricing.resolve_record_cost(&provider, model_id.as_deref(), &tokens, reported_cost);
             turns = turns.saturating_add(1);
             total_tokens.add_assign(&tokens);
             cost.add_resolved(resolved);
-            if let Some(m) = model_id.filter(|m| !m.trim().is_empty()) {
-                latest_model_id = Some(m);
+            if let Some(m) = model_id.as_ref().filter(|m| !m.trim().is_empty()) {
+                latest_model_id = Some(m.clone());
             }
             last_completed_at = Some(
                 last_completed_at
                     .map(|prev: i64| prev.max(completed_at))
                     .unwrap_or(completed_at),
             );
+            if retained_turn_ids.is_some_and(|ids| ids.contains(&turn_id)) {
+                turn_usage.push(TurnTraceUsage {
+                    turn_id,
+                    provider,
+                    model_id,
+                    duration_ms,
+                    cache_hit_rate: tokens.cache_hit_rate(),
+                    tokens,
+                    cost_confidence: resolved.confidence,
+                    cost_nanodollars: resolved.cost_nanodollars,
+                    cache_savings_nanodollars: resolved.cache_savings_nanodollars.max(0),
+                });
+            }
         }
         cost.finalize();
-        Ok(ThreadUsageSummary {
-            thread_id,
-            turns,
-            cache_hit_rate: total_tokens.cache_hit_rate(),
-            tokens: total_tokens,
-            cost,
-            latest_model_id,
-            last_completed_at,
-        })
+        Ok((
+            ThreadUsageSummary {
+                thread_id,
+                turns,
+                cache_hit_rate: total_tokens.cache_hit_rate(),
+                tokens: total_tokens,
+                cost,
+                latest_model_id,
+                last_completed_at,
+            },
+            turn_usage,
+        ))
     }
 }

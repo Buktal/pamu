@@ -388,6 +388,72 @@ impl AgentRuntime {
         Ok(threads)
     }
 
+    /// Rebinds one idle scheduled-task thread between workspace root and an ephemeral managed worktree.
+    pub(crate) async fn set_scheduled_thread_worktree(
+        &self,
+        thread_id: Uuid,
+        execution_path: &Path,
+        worktree_path: Option<&Path>,
+        worktree_branch: Option<&str>,
+    ) -> Result<Thread, RuntimeError> {
+        let _ = self.inner.ensure_thread_seq(thread_id).await;
+        let exec_owned = execution_path.to_path_buf();
+        let wt_owned = worktree_path.map(Path::to_path_buf);
+        let branch_owned = worktree_branch.map(str::to_string);
+        let updated = self
+            .inner
+            .store
+            .write(move |store| {
+                store.update_thread_worktree(
+                    thread_id,
+                    &exec_owned,
+                    wt_owned.as_deref(),
+                    branch_owned.as_deref(),
+                    0,
+                )
+            })
+            .await?;
+        let (stale_connection, drained_subagents) = {
+            let mut state = self.inner.state.lock().await;
+            state.cache_thread_meta(&updated);
+            let next_seq = state.broadcast_change(
+                thread_id,
+                crate::model::ThreadChange::ThreadMetadataUpdated {
+                    title: updated.title.clone(),
+                    title_locked: updated.title_locked,
+                    pinned_at: updated.pinned_at,
+                    archived_at: updated.archived_at,
+                    permission_mode: updated.permission_mode,
+                    model_id: updated.model_id.clone(),
+                    reasoning_effort: updated.reasoning_effort.clone(),
+                },
+            );
+            self.inner
+                .store
+                .enqueue_write_detached("advance thread seq", move |store| {
+                    store.advance_thread_seq(thread_id, next_seq)
+                });
+            let subagents = state.drain_connection_subagents(thread_id);
+            let conn = state
+                .connections
+                .remove(&thread_id)
+                .map(|c| (c.turn, c.commands, c.closed));
+            (conn, subagents)
+        };
+        let now_ms = now_epoch_millis();
+        connection::settle_drained_connection_subagents(
+            &self.inner,
+            thread_id,
+            drained_subagents,
+            now_ms,
+        )
+        .await;
+        if let Some((turn, commands, closed)) = stale_connection {
+            connection::teardown_provider_connection(turn, commands, closed).await;
+        }
+        Ok(updated)
+    }
+
     /// Returns whether any active or queued turn targets an execution root matching `execution_root_key`.
     pub async fn has_active_or_queued_turn_for_execution_root(
         &self,

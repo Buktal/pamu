@@ -232,6 +232,7 @@ fn build_imported_thread_model(
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
+        side_chat_parent_thread_id: None,
         import_source_provider: Some(resolved.runtime_launch.spec.provider.clone()),
         import_history_truncated: false,
         imported_at: Some(now_ms),

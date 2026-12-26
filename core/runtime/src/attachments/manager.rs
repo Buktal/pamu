@@ -48,8 +48,24 @@ pub(crate) const PERIODIC_SWEEP_INTERVAL: Duration = Duration::from_secs(15 * 60
 /// Larger images keep `thumbnail_data_url = None` in SQLite and serve previews on demand via IPC.
 pub(super) const MAX_INLINE_THUMBNAIL_BYTES: u64 = 32 * 1024;
 
-/// Maximum image file size served by on-demand `read_preview` IPC (10 MiB).
-const MAX_ON_DEMAND_PREVIEW_BYTES: u64 = 10 * 1024 * 1024;
+/// Upper bound on on-demand attachment preview reads (25 MiB matching workspace documents).
+const MAX_ON_DEMAND_PREVIEW_BYTES: u64 = crate::WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES;
+
+/// Returns whether a detected attachment MIME type supports on-demand renderer previewing.
+fn is_previewable_attachment_mime(mime: &str) -> bool {
+    let lower = mime.to_ascii_lowercase();
+    is_native_inline_image(&lower)
+        || lower == "image/svg+xml"
+        || matches!(
+            lower.as_str(),
+            "application/pdf"
+                | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                | "application/vnd.ms-excel.sheet.macroenabled.12"
+                | "application/vnd.ms-excel"
+                | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        )
+}
 
 /// Subdirectory under `<db_parent>/attachments/` holding pending staged uploads and `.part` fragments.
 const STAGED_DIR_NAME: &str = "staged";
@@ -124,7 +140,7 @@ impl AttachmentManager {
         map.remove(staged_id);
     }
 
-    /// Reads an image preview as a `data:<mime>;base64,...` URL from either a claimed thread file or `staged/`.
+    /// Reads an image, SVG, or document preview as a `data:<mime>;base64,...` URL from either a claimed thread file or `staged/`.
     pub(crate) fn read_preview(
         &self,
         thread_id: Option<Uuid>,
@@ -166,8 +182,20 @@ impl AttachmentManager {
         if bytes.len() as u64 > MAX_ON_DEMAND_PREVIEW_BYTES {
             return Ok(None);
         }
-        let mime = detect_mime_type(attachment_id, None, &bytes);
-        if !is_native_inline_image(&mime) {
+        let (sidecar_name, sidecar_mime) = if thread_id.is_none() {
+            let meta_path = self
+                .staged_dir()
+                .join(format!("{attachment_id}{META_SUFFIX}"));
+            fs::read(&meta_path)
+                .ok()
+                .and_then(|raw| serde_json::from_slice::<super::staging::StagedSidecar>(&raw).ok())
+                .map(|meta| (meta.file_name, Some(meta.mime_type)))
+                .unwrap_or_else(|| (attachment_id.to_string(), None))
+        } else {
+            (attachment_id.to_string(), None)
+        };
+        let mime = detect_mime_type(&sidecar_name, sidecar_mime.as_deref(), &bytes);
+        if !is_previewable_attachment_mime(&mime) {
             return Ok(None);
         }
         Ok(Some(format!(

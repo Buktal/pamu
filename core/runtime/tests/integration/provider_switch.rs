@@ -381,6 +381,7 @@ async fn same_continuation_identity_reuses_session_without_handoff() {
             permission_mode: Some(PermissionMode::default()),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -472,6 +473,7 @@ async fn cross_provider_full_summary_inline_handoff_and_fresh_return_binding() {
             permission_mode: Some(PermissionMode::default()),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -639,6 +641,7 @@ async fn fresh_start_active_turn_guard_and_zombie_rescue() {
             permission_mode: Some(PermissionMode::default()),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -775,6 +778,7 @@ async fn deterministic_handoff_enforces_64kib_6kib_512b_and_anchoring() {
             permission_mode: Some(PermissionMode::default()),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -864,6 +868,7 @@ async fn cross_provider_handoff_survives_restart_and_prepends_on_first_turn() {
                 permission_mode: Some(PermissionMode::default()),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();
@@ -955,6 +960,7 @@ async fn first_dispatch_failure_before_bind_restages_pending_handoff_for_retry()
             permission_mode: Some(PermissionMode::default()),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1055,6 +1061,7 @@ async fn subsequent_switch_supersedes_unconsumed_pending_handoff_to_failed() {
             permission_mode: Some(PermissionMode::default()),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1163,6 +1170,7 @@ async fn commit_provider_switch_rolls_back_binding_when_handoff_insert_fails() {
             permission_mode: Some(PermissionMode::default()),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -1258,6 +1266,7 @@ async fn fresh_start_switch_matches_pre_and_post_restart_compact_and_handoff_beh
                 permission_mode: Some(PermissionMode::default()),
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .unwrap();

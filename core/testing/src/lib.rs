@@ -125,6 +125,7 @@ pub async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -292,6 +293,7 @@ pub async fn protocol_round_trip(adapter: Arc<dyn ProviderAdapter>, executable: 
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()
@@ -347,6 +349,7 @@ pub async fn crash_scenarios(adapter: Arc<dyn ProviderAdapter>, executable: &Pat
             permission_mode: Some(PermissionMode::Ask),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap()

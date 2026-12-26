@@ -200,6 +200,7 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
+        side_chat_parent_thread_id: None,
         import_source_provider: None,
         import_history_truncated: false,
         imported_at: None,
@@ -283,6 +284,8 @@ fn baseline_v1_initializes_15_tables_strict_without_rowid_and_pragmas() {
         .unwrap();
     let mut expected = vec![
         "composer_drafts",
+        "scheduled_task_runs",
+        "scheduled_tasks",
         "thread_context_handoffs",
         "thread_plans",
         "thread_pull_requests",
@@ -3409,6 +3412,7 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
             forked_from_thread_id: None,
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,
+            side_chat_parent_thread_id: None,
             import_source_provider: None,
             import_history_truncated: false,
             imported_at: None,
@@ -3510,4 +3514,198 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
         )
         .unwrap();
     assert_eq!(turn_count, 0);
+}
+
+/// Verifies an existing v1 SQLite database created before `side_chat_parent_thread_id` existed
+/// upgrades non-destructively in place while preserving existing threads and turns.
+#[test]
+fn upgrades_v1_database_without_side_chat_column_non_destructively() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("legacy-v1.sqlite3");
+    let legacy_turn_id = uuid::Uuid::new_v4();
+
+    let (mut store, _) = Store::open(&db_path).unwrap();
+    let mut legacy_thread = sample_thread(PathBuf::from("/repo/legacy"), "claude");
+    let legacy_thread_id = legacy_thread.id;
+    legacy_thread.title = Some("Preserved conversation".into());
+    store
+        .insert_thread_with_workspace(None, &mut legacy_thread, 1_000)
+        .unwrap();
+    let legacy_turn = Turn {
+        id: legacy_turn_id,
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some("claude".into()),
+        provider: Some("claude".into()),
+        model_id: None,
+        prompt: "Keep my history safe".into(),
+        response: String::new(),
+        status: TurnStatus::Completed,
+        permission_mode: PermissionMode::ReadOnly,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        queue: None,
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: 1_000,
+        completed_at: Some(2_000),
+    };
+    store
+        .insert_turn(legacy_thread_id, &legacy_turn, 1, 1_000)
+        .unwrap();
+    store
+        .connection
+        .execute_batch(
+            "DROP INDEX IF EXISTS idx_threads_side_chat_parent;
+             ALTER TABLE threads DROP COLUMN side_chat_parent_thread_id;
+             DROP TABLE IF EXISTS scheduled_task_runs;
+             DROP TABLE IF EXISTS scheduled_tasks;",
+        )
+        .unwrap();
+    drop(store);
+
+    let snapshot_info = crate::storage::validate_restore_snapshot(&db_path).unwrap();
+    assert_eq!(snapshot_info.schema_version, 1);
+
+    let (mut upgraded, _) = Store::open(&db_path).unwrap();
+    let loaded = upgraded.thread(legacy_thread_id).unwrap();
+    assert_eq!(loaded.title.as_deref(), Some("Preserved conversation"));
+    assert_eq!(loaded.side_chat_parent_thread_id, None);
+    assert_eq!(upgraded.count_turns(legacy_thread_id).unwrap(), 1);
+    let has_scheduled_tables: i64 = upgraded
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('scheduled_tasks', 'scheduled_task_runs')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(has_scheduled_tables, 2);
+
+    let mut side_chat = sample_thread(PathBuf::from("/repo/legacy"), "claude");
+    let side_id = side_chat.id;
+    side_chat.side_chat_parent_thread_id = Some(legacy_thread_id);
+    upgraded
+        .insert_thread_with_workspace(None, &mut side_chat, 3_000)
+        .unwrap();
+    assert_eq!(
+        upgraded.list_side_chats(legacy_thread_id).unwrap()[0].id,
+        side_id
+    );
+}
+
+/// Verifies side-chat threads stay excluded from primary lists, archive lists, auto-archive scans,
+/// and global search, while deleting the parent cascades child rows and FTS5 entries cleanly.
+#[test]
+fn isolates_side_chat_threads_from_primary_lists_archive_search_and_cascades_delete() {
+    let (mut store, _) = Store::open(std::path::Path::new(":memory:")).unwrap();
+
+    let mut parent = sample_thread(PathBuf::from("/repo/main"), "claude");
+    let parent_id = parent.id;
+    parent.title = Some("Parent roadmap".into());
+    store
+        .insert_thread_with_workspace(None, &mut parent, 1_000)
+        .unwrap();
+    store.rename_thread(parent_id, "Parent roadmap", 1).unwrap();
+
+    let mut side = sample_thread(PathBuf::from("/repo/main"), "claude");
+    let side_id = side.id;
+    side.title = Some("UniqueSideChatNeedle".into());
+    side.side_chat_parent_thread_id = Some(parent_id);
+    store
+        .insert_thread_with_workspace(None, &mut side, 1_500)
+        .unwrap();
+    store
+        .rename_thread(side_id, "UniqueSideChatNeedle", 1)
+        .unwrap();
+
+    assert_eq!(
+        store
+            .list_threads()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>(),
+        vec![parent_id]
+    );
+    assert_eq!(
+        store
+            .list_side_chats(parent_id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>(),
+        vec![side_id]
+    );
+    assert_eq!(
+        store.list_auto_archive_candidate_ids(999_999, 10).unwrap(),
+        vec![parent_id]
+    );
+
+    let search = store
+        .search_threads_with_policy(
+            &ThreadSearchQuery {
+                query: "UniqueSideChatNeedle".into(),
+                workspace_id: None,
+                limit: Some(10),
+                include_archived: true,
+            },
+            SearchPolicy::default(),
+        )
+        .unwrap();
+    assert!(search.hits.is_empty());
+
+    store.archive_thread(side_id, 2_000, 2).unwrap();
+    assert!(
+        store
+            .list_archived_threads(&crate::model::ArchivedThreadsQuery::default())
+            .unwrap()
+            .is_empty()
+    );
+
+    store.delete_thread(parent_id).unwrap();
+    assert!(matches!(
+        store.thread(side_id),
+        Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::ThreadNotFound
+        ))
+    ));
+    let docs_left: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM thread_search_docs WHERE thread_id = ?1",
+            [side_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(docs_left, 0);
+}
+
+/// Verifies `derive_auto_title` extracts clean quote metadata instead of raw `pamu-quote` JSON.
+#[test]
+fn derive_auto_title_handles_quote_only_and_prefixed_prompts() {
+    use super::threads::lifecycle::derive_auto_title;
+
+    assert_eq!(
+        derive_auto_title("Check this function\n\n```pamu-quote\n[{\"text\":\"raw\"}]\n```"),
+        "Check this function"
+    );
+    assert_eq!(
+        derive_auto_title("```pamu-quote\n[{\"text\":\"quoted   snippet\\nhere\"}]\n```"),
+        "quoted snippet here"
+    );
+    assert_eq!(
+        derive_auto_title(
+            "```pamu-quote\n[{\"text\":\"slide\",\"pptxElement\":{\"comment\":\"Fix alignment\"}}]\n```"
+        ),
+        "Fix alignment"
+    );
+    assert_eq!(
+        derive_auto_title(
+            "```pamu-quote\n[{\"text\":\"btn\",\"webElement\":{\"tagName\":\"button\",\"selector\":\"#submit\"}}]\n```"
+        ),
+        "<button> #submit"
+    );
 }

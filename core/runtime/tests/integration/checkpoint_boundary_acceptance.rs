@@ -246,6 +246,7 @@ fn make_auto_edit_thread(
         permission_mode: Some(PermissionMode::AutoEdit),
         model_id: None,
         reasoning_effort: None,
+        side_chat_parent_thread_id: None,
     }
 }
 

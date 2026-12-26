@@ -152,6 +152,7 @@ async fn populate_via_agent_runtime(
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await
             .map_err(|err| format!("Failed to create smoke thread: {err}"))?;

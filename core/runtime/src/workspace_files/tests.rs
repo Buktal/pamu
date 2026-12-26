@@ -856,3 +856,98 @@ fn grep_invalid_regex_and_overlength_query_return_invalid_query_error() {
         "over-length query must return InvalidQuery, got {over_length:?}"
     );
 }
+
+/// Verifies empty `@` queries rank non-hidden project files ahead of dot-prefixed entries
+/// while keeping hidden config files searchable by query.
+#[test]
+fn empty_search_prioritizes_visible_entries_ahead_of_hidden_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".agents/skills/demo")).unwrap();
+    fs::write(root.join(".agents/skills/demo/SKILL.md"), "# Demo").unwrap();
+    fs::write(root.join(".env"), "KEY=1\n").unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+
+    let cache = std::sync::Mutex::new(WorkspaceFileIndexCache::default());
+    let top_two =
+        search_cache::search_workspace_files_unlocked(&cache, root, "", false, Some(2)).unwrap();
+    let top_paths: Vec<&str> = top_two
+        .entries
+        .iter()
+        .map(|entry| entry.relative_path.as_str())
+        .collect();
+    assert_eq!(top_paths, vec!["src", "src/main.rs"]);
+
+    let env_hit =
+        search_cache::search_workspace_files_unlocked(&cache, root, ".env", false, Some(10))
+            .unwrap();
+    assert_eq!(env_hit.entries.len(), 1);
+    assert_eq!(env_hit.entries[0].relative_path, ".env");
+
+    let skill_hit =
+        search_cache::search_workspace_files_unlocked(&cache, root, "SKILL", false, Some(10))
+            .unwrap();
+    assert!(
+        skill_hit
+            .entries
+            .iter()
+            .any(|entry| entry.relative_path == ".agents/skills/demo/SKILL.md")
+    );
+}
+
+/// Verifies `read_workspace_file_preview` returns `Document` for PDF/DOCX/XLSX/PPTX within the
+/// 25 MiB cap and `read_document_preview` returns `TooLargeDocument` when exceeding the limit.
+#[test]
+fn document_preview_returns_base64_within_limit_and_reports_too_large_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF";
+    fs::write(root.join("spec.pdf"), pdf_bytes).unwrap();
+    fs::write(root.join("deck.pptx"), b"PK\x03\x04pptx").unwrap();
+
+    let pdf_preview = read_workspace_file_preview(root, "spec.pdf").unwrap();
+    match pdf_preview {
+        WorkspaceFilePreview::Document {
+            document_kind,
+            mime_type,
+            byte_length,
+            data_base64,
+            ..
+        } => {
+            assert_eq!(document_kind, WorkspaceDocumentPreviewKind::Pdf);
+            assert_eq!(mime_type, "application/pdf");
+            assert_eq!(byte_length, pdf_bytes.len() as u64);
+            assert!(!data_base64.is_empty());
+        }
+        other => panic!("expected Document preview for PDF, got {other:?}"),
+    }
+
+    let pptx_preview = read_workspace_file_preview(root, "deck.pptx").unwrap();
+    assert!(matches!(
+        pptx_preview,
+        WorkspaceFilePreview::Document {
+            document_kind: WorkspaceDocumentPreviewKind::Pptx,
+            ..
+        }
+    ));
+
+    let file = fs::File::open(root.join("spec.pdf")).unwrap();
+    let oversized = preview::read_document_preview(
+        file,
+        "spec.pdf".into(),
+        WorkspaceDocumentPreviewKind::Pdf,
+        "application/pdf".into(),
+        pdf_bytes.len() as u64,
+        8,
+    )
+    .unwrap();
+    assert!(matches!(
+        oversized,
+        WorkspaceFilePreview::TooLargeDocument {
+            document_kind: WorkspaceDocumentPreviewKind::Pdf,
+            limit_bytes: 8,
+            ..
+        }
+    ));
+}

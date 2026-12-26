@@ -78,6 +78,16 @@ pub struct ActiveLocalGitWriteSummary {
     pub detail: Option<String>,
 }
 
+/// Summary of one scheduled task executing pre-turn checks or worktree setup before turn start.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveScheduledPreTurnSummary {
+    pub run_id: Uuid,
+    pub task_id: Uuid,
+    pub task_title: String,
+    pub workspace_id: Uuid,
+}
+
 /// Unified trait implemented by sibling subsystems to report active work blocking clean desktop exit.
 pub trait ExitBlockerSource: Send + Sync {
     /// Appends this subsystem's active exit blockers into `summary`.
@@ -99,12 +109,15 @@ pub struct RuntimeExitSummary {
     pub active_compactions: Vec<ActiveCompactionSummary>,
     pub active_terminals: Vec<ActiveTerminalSummary>,
     pub active_local_git_writes: Vec<ActiveLocalGitWriteSummary>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub active_scheduled_pre_turns: Vec<ActiveScheduledPreTurnSummary>,
 }
 
 impl RuntimeExitSummary {
     /// Returns whether any active turn, pending interaction, active terminal,
     /// in-flight worktree creation, checkpoint restore, local Git write, remote Git delivery,
-    /// or context compaction requires exit confirmation.
+    /// context compaction, or scheduled-task pre-turn check requires exit confirmation.
     pub fn has_pending_work(&self) -> bool {
         !self.active_turns.is_empty()
             || !self.pending_interactions.is_empty()
@@ -114,6 +127,7 @@ impl RuntimeExitSummary {
             || !self.active_compactions.is_empty()
             || !self.active_terminals.is_empty()
             || !self.active_local_git_writes.is_empty()
+            || !self.active_scheduled_pre_turns.is_empty()
     }
 }
 

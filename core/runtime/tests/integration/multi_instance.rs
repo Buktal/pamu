@@ -340,6 +340,7 @@ async fn deleted_instance_threads_stay_readable_secrets_are_scrubbed_and_capabil
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -449,6 +450,7 @@ async fn deleted_instance_threads_stay_readable_secrets_are_scrubbed_and_capabil
                 permission_mode: None,
                 model_id: None,
                 reasoning_effort: None,
+                side_chat_parent_thread_id: None,
             })
             .await,
         Err(RuntimeError::Core(
@@ -705,6 +707,7 @@ async fn resolver_calls_in_send_turn_and_snapshot_do_not_hold_runtime_state_lock
             permission_mode: None,
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();

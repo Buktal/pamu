@@ -1,6 +1,6 @@
-//! 1.0 single-baseline SQLite schema initialization (`user_version = 1`, 15 tables with
+//! 1.0 single-baseline SQLite schema initialization (`user_version = 1`, 17 tables with
 //! `STRICT` / `WITHOUT ROWID`, cascade triggers) and startup reconciliation of unfinished turns,
-//! checkpoints, and subagents from prior process exits.
+//! checkpoints, subagents, and scheduled task runs from prior process exits.
 
 use std::collections::HashSet;
 
@@ -32,7 +32,26 @@ pub const INTERRUPTED_UNSTARTED_BY_EXIT_REASON: &str = "Pamu 退出时该消息�
 /// Current 1.0 single-baseline SQLite schema version supported by this runtime build.
 pub const CURRENT_SCHEMA_VERSION: i64 = 1;
 
-/// Application tables required by the current database baseline and every restored snapshot.
+/// Core 15 tables required before WAL switch on any admitted `user_version = 1` database or snapshot.
+const CORE_V1_REQUIRED_TABLES: &[&str] = &[
+    "workspaces",
+    "threads",
+    "turns",
+    "turn_items",
+    "thread_plans",
+    "composer_drafts",
+    "thread_search_docs",
+    "thread_search_fts",
+    "thread_context_handoffs",
+    "thread_pull_requests",
+    "turn_checkpoints",
+    "workspace_extension_trust",
+    "workspace_extension_overrides",
+    "usage_records",
+    "usage_daily_rollups",
+];
+
+/// Full 17 tables guaranteed after `initialize_schema` or `ensure_v1_additive_schema` completes.
 const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "workspaces",
     "threads",
@@ -49,6 +68,8 @@ const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "workspace_extension_overrides",
     "usage_records",
     "usage_daily_rollups",
+    "scheduled_tasks",
+    "scheduled_task_runs",
 ];
 
 /// SQL `IN (...)` tuple matching every non-terminal `TurnStatus` reconciled on startup.
@@ -92,6 +113,7 @@ CREATE TABLE threads (
     forked_from_thread_id BLOB,
     forked_from_turn_id BLOB,
     forked_from_turn_ordinal INTEGER,
+    side_chat_parent_thread_id BLOB REFERENCES threads(id) ON DELETE CASCADE,
     import_source_provider TEXT,
     import_history_truncated INTEGER NOT NULL DEFAULT 0,
     imported_at INTEGER,
@@ -117,6 +139,9 @@ CREATE INDEX idx_threads_worktree_path_norm
     );
 CREATE INDEX idx_threads_forked_from
     ON threads(forked_from_thread_id) WHERE forked_from_thread_id IS NOT NULL;
+CREATE INDEX idx_threads_side_chat_parent
+    ON threads(side_chat_parent_thread_id, updated_at DESC)
+    WHERE side_chat_parent_thread_id IS NOT NULL;
 CREATE UNIQUE INDEX idx_threads_active_native_session
     ON threads(instance_id, native_session)
     WHERE native_session IS NOT NULL AND native_session != '';
@@ -203,7 +228,7 @@ BEGIN
 END;
 ";
 
-/// Checkpoints, pull requests, handoffs, workspace extension policies, and usage telemetry tables (tables 9–15).
+/// Checkpoints, pull requests, handoffs, workspace extension policies, and usage telemetry (tables 9–15).
 const BASELINE_SUBSYSTEM_TABLES_SQL: &str = r"
 CREATE TABLE turn_checkpoints (
     turn_id BLOB PRIMARY KEY NOT NULL,
@@ -354,6 +379,66 @@ CREATE INDEX idx_usage_daily_rollups_date ON usage_daily_rollups(date_local DESC
 CREATE INDEX idx_usage_daily_rollups_workspace_date ON usage_daily_rollups(workspace_id, date_local DESC);
 ";
 
+/// Idempotent single-source DDL for local scheduled task tables (tables 16–17).
+const SCHEDULED_TASKS_DDL_SQL: &str = r"
+CREATE TABLE IF NOT EXISTS scheduled_tasks (
+    id BLOB PRIMARY KEY NOT NULL,
+    workspace_id BLOB NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    rich_prompt_json TEXT,
+    references_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    lifecycle_status TEXT NOT NULL DEFAULT 'active',
+    schedule_json TEXT NOT NULL,
+    destination_mode TEXT NOT NULL DEFAULT 'fresh_session',
+    bound_thread_id BLOB REFERENCES threads(id) ON DELETE SET NULL,
+    worktree_config_json TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    instance_id TEXT NOT NULL,
+    model_id TEXT,
+    reasoning_effort TEXT,
+    permission_mode TEXT NOT NULL DEFAULT 'read_only',
+    gate_command TEXT,
+    next_run_at INTEGER,
+    last_run_at INTEGER,
+    last_run_status TEXT,
+    last_run_error TEXT,
+    scheduled_run_count INTEGER NOT NULL DEFAULT 0,
+    manual_run_count INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_due
+    ON scheduled_tasks(enabled, next_run_at)
+    WHERE enabled = 1 AND next_run_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_workspace
+    ON scheduled_tasks(workspace_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scheduled_tasks_bound_thread
+    ON scheduled_tasks(bound_thread_id)
+    WHERE bound_thread_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS scheduled_task_runs (
+    id BLOB PRIMARY KEY NOT NULL,
+    task_id BLOB NOT NULL REFERENCES scheduled_tasks(id) ON DELETE CASCADE,
+    trigger_kind TEXT NOT NULL,
+    scheduled_for_ms INTEGER,
+    status TEXT NOT NULL,
+    skip_reason TEXT,
+    gate_exit_code INTEGER,
+    gate_output TEXT,
+    error_message TEXT,
+    thread_id BLOB REFERENCES threads(id) ON DELETE SET NULL,
+    turn_id BLOB,
+    started_at INTEGER NOT NULL,
+    completed_at INTEGER
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_task_runs_task
+    ON scheduled_task_runs(task_id, started_at DESC);
+";
+
 /// Reads SQLite's `PRAGMA user_version` without starting a write transaction.
 pub(super) fn read_schema_version(connection: &Connection) -> Result<i64, rusqlite::Error> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
@@ -380,13 +465,14 @@ pub(super) fn interrupted_failure_detail_json(summary: &str) -> Result<String, r
 fn initialize_schema(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
     tx.execute_batch(BASELINE_CORE_AND_SEARCH_SQL)?;
     tx.execute_batch(BASELINE_SUBSYSTEM_TABLES_SQL)?;
+    tx.execute_batch(SCHEDULED_TASKS_DDL_SQL)?;
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     Ok(())
 }
 
-/// Verifies required application tables without writing to the candidate database.
+/// Verifies core 15 v1 tables read-only before switching WAL or opening a candidate snapshot.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
-    for table in REQUIRED_BASELINE_TABLES {
+    for table in CORE_V1_REQUIRED_TABLES {
         let exists: i64 = connection.query_row(
             "SELECT COUNT(1) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
             [table],
@@ -401,18 +487,78 @@ pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), Stor
     Ok(())
 }
 
-/// Initializes a fresh schema when requested and reconciles unfinished state in the same transaction.
+/// Idempotently completes additive v1 columns, indexes, and scheduled-task tables without losing history.
+fn ensure_v1_additive_schema(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    tx.execute_batch(SCHEDULED_TASKS_DDL_SQL)?;
+    let has_side_chat_col: bool = {
+        let mut stmt = tx.prepare("PRAGMA table_info(threads)")?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<Result<Vec<_>, _>>()?;
+        names
+            .iter()
+            .any(|name| name == "side_chat_parent_thread_id")
+    };
+    if !has_side_chat_col {
+        tx.execute_batch(
+            "ALTER TABLE threads ADD COLUMN side_chat_parent_thread_id BLOB REFERENCES threads(id) ON DELETE CASCADE;
+             CREATE INDEX IF NOT EXISTS idx_threads_side_chat_parent
+                 ON threads(side_chat_parent_thread_id, updated_at DESC)
+                 WHERE side_chat_parent_thread_id IS NOT NULL;",
+        )?;
+    }
+    for table in REQUIRED_BASELINE_TABLES {
+        let exists: i64 = tx.query_row(
+            "SELECT COUNT(1) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+            [table],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Err(rusqlite::Error::InvalidParameterName(format!(
+                "missing baseline table {table}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Initializes a fresh schema when requested, completes additive v1 schema, and reconciles unfinished state.
 pub(super) fn initialize_and_reconcile(
     tx: &Transaction<'_>,
     initialize: bool,
 ) -> Result<Vec<ReconciledTurn>, rusqlite::Error> {
     if initialize {
         initialize_schema(tx)?;
+    } else {
+        ensure_v1_additive_schema(tx)?;
     }
     let reconciled = reconcile_interrupted_turns(tx)?;
     reconcile_unfinished_checkpoints(tx)?;
     reconcile_interrupted_subagents(tx)?;
+    reconcile_interrupted_scheduled_task_runs(tx)?;
     Ok(reconciled)
+}
+
+/// Settles any `scheduled_task_runs` left in `running` across an unclean restart into `interrupted`.
+fn reconcile_interrupted_scheduled_task_runs(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    let now_ms = now_epoch_millis();
+    tx.execute(
+        "UPDATE scheduled_task_runs
+         SET status = 'interrupted',
+             error_message = COALESCE(error_message, ?1),
+             completed_at = COALESCE(completed_at, ?2)
+         WHERE status = 'running'",
+        params![INTERRUPTED_BY_RESTART_REASON, now_ms],
+    )?;
+    tx.execute(
+        "UPDATE scheduled_tasks
+         SET last_run_status = 'interrupted',
+             last_run_error = COALESCE(last_run_error, ?1),
+             updated_at = MAX(updated_at, ?2)
+         WHERE last_run_status = 'running'",
+        params![INTERRUPTED_BY_RESTART_REASON, now_ms],
+    )?;
+    Ok(())
 }
 
 /// Settles any non-terminal `subagent_summary` turn items left open across an unclean restart
@@ -449,6 +595,7 @@ pub(super) fn reconcile_interrupted_subagents(tx: &Transaction<'_>) -> Result<()
             status,
             can_cancel,
             ended_at,
+            trace_items,
             ..
         } = &mut item
         {
@@ -457,6 +604,7 @@ pub(super) fn reconcile_interrupted_subagents(tx: &Transaction<'_>) -> Result<()
             if ended_at.is_none() {
                 *ended_at = Some(now_ms);
             }
+            crate::turn::subagent::settle_open_subagent_trace_items(trace_items, *status);
         }
         let next_json = serde_json::to_string(&item)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;

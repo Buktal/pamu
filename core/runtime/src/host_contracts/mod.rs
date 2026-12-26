@@ -4,6 +4,7 @@
 //! generation and CI verification stay fast without native WebView dependencies.
 
 pub mod antigravity;
+pub mod browser;
 pub mod data_recovery;
 pub mod errors;
 pub mod marketplace;
@@ -15,6 +16,12 @@ pub mod updater;
 mod tests;
 
 pub use antigravity::{AntigravityAuthEventPayload, AntigravityLoginStartResult};
+pub use browser::{
+    BROWSER_PREVIEW_EVENT, BrowserPreviewEventPayload, BrowserViewportBounds,
+    MAX_BROWSER_LOCAL_ASSET_BYTES, MAX_BROWSER_URL_CHARS, MAX_OPEN_BROWSER_TABS,
+    MAX_WEB_ELEMENT_HTML_CHARS, MAX_WEB_ELEMENT_TEXT_CHARS, PickedWebElement, PickedWebElementRect,
+    PickedWebElementStyle,
+};
 pub use data_recovery::{
     CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
     LocalStorageInfo,
@@ -34,14 +41,16 @@ pub use settings::{
     AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
     DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
     DesktopSettingsPatch, LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS,
-    MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE,
-    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode,
-    OutboundProxySettings, ProviderDefaultsPatch, ThemePreference, WindowState,
+    MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE,
+    MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings,
+    ProviderDefaultsPatch, ThemePreference, WindowState, WorkspaceReasoningEffortPatch,
 };
 pub use shell::{
-    HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, ProviderAuthChangedEvent,
-    StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent,
-    UiFailure, UncleanExitInfo,
+    HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, OpenInExternalEditorRequest,
+    ProviderAuthChangedEvent, ScheduledTasksChangedEvent, StartupRecoveryState,
+    ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent, UiFailure,
+    UncleanExitInfo,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
@@ -76,6 +85,9 @@ pub const RUNTIME_QUOTA_UPDATED_EVENT: &str = "pamu://runtime-quota-updated";
 
 /// Tauri event channel broadcasting lightweight non-sensitive thread activity transitions across workspaces.
 pub const RUNTIME_THREAD_ACTIVITY_EVENT: &str = "pamu://runtime-thread-activity";
+
+/// Tauri event channel emitted whenever local scheduled tasks or their run ledger change.
+pub const SCHEDULED_TASKS_CHANGED_EVENT: &str = "pamu://scheduled-tasks-changed";
 
 /// Tauri event channel emitted when background auto-archive moves idle threads into the archive.
 pub const THREADS_AUTO_ARCHIVED_EVENT: &str = "pamu://threads-auto-archived";

@@ -639,6 +639,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -654,6 +655,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
@@ -669,6 +671,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             permission_mode: Some(PermissionMode::AutoEdit),
             model_id: None,
             reasoning_effort: None,
+            side_chat_parent_thread_id: None,
         })
         .await
         .unwrap();
