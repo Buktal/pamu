@@ -15,7 +15,7 @@
 
 ### `settings.json`（Tauri 宿主独占）
 
-- **schema v1**：`CURRENT_SETTINGS_VERSION = 1`，存首帧渲染、窗口几何、Provider 实例、外部 MCP 非敏感元数据（含 `closeToTray`、`preferredExternalEditor`、`uiFontSize`/`codeFontSize` `12–20px`、`uiZoomPercent` `80–150%`、`outboundProxy`、`disabledUserSkills`、一等 `baseUrl`/`apiKeySecretRef`）。
+- **schema v1**：`CURRENT_SETTINGS_VERSION = 1`，存首帧渲染、窗口几何、Provider 实例、外部 MCP 非敏感元数据（含 `autoCheckUpdates`、`autoDownloadAndInstallUpdates`、`autoArchiveEnabled`、`autoArchiveAfterDays`（`3`/`7`/`14`/`30`）、`closeToTray`、`preferredExternalEditor`、`uiFontSize`/`codeFontSize` `12–20px`、`uiZoomPercent` `80–150%`、`outboundProxy`、`disabledUserSkills`、一等 `baseUrl`/`apiKeySecretRef`）。
 - **写入校验**：同目录 temp 文件同步落盘后原子替换；落盘前完成全量校验（含出站代理客户端构建；禁 `customUrl` 内嵌 `user:pass@`，错误禁回显原始代理 URL）。仅接受当前版本，低版本拒启并提示显式重置（保留原文件）。
 
 ### `secrets.enc`（`InstanceSecretStore`）

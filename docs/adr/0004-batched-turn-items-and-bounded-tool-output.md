@@ -7,7 +7,7 @@
 ## Decision & Invariants
 
 - **单流合批与检查点**：维持单一单调 `seq` `ThreadEvent` 流。内存持活跃轮次态，前沿立即推送 + `24 ms`（`16–33 ms`，~40 Hz）合批窗口；仅在轮次项边界、约 `2 s` 检查点、终态结算与退出时落库（FTS5 仅随正文变更更新）。流式期 `ThreadSnapshot` 合并内存活跃态与 SQLite，保障 `seq` 连续。
-- **单次 ANSI 解析与截断**：仅 Rust 侧 `vte` 单次解析工具/命令输出（规整 `\r`/`\b`/CSI 清行与跨块转义），输出轻量样式段并留 **64 KiB UTF-8 安全尾部** + `truncated`；前端直渲 `<span>`（零二次解析）。结构化工具入参/结果与思考正文留 **32 KiB 头部**。
+- **单次 ANSI 解析与截断**：仅 Rust 侧 `vte` 单次解析工具/命令输出（规整 `\r`/`\b`/CSI 清行与跨块转义），输出轻量样式段并留 **64 KiB UTF-8 安全尾部** + `truncated`；前端直渲 `<span>`（零二次解析）。结构化工具入参/结果、思考正文与失败原始详情留 **2 MiB UTF-8 安全头部**（防 OOM 安全上界，常规长思考与工具载荷零截断）。
 - **轻量快照与按需展开**：`ThreadSnapshot` 内已完成工具项与思考项仅带元数据、预览（`<= 4 KiB`）及 `hasMoreDetail`/`truncated`；展开调 `get_turn_item_detail` 拉取完整留存负载。
 - **高亮与 Markdown**：代码预览与 Markdown 共用 `@pierre/diffs` Shiki Worker 池（裁剪主流语言/主题子集）；显式静态配置禁用单波浪线删除线；按需懒加载 `@streamdown/mermaid`。
 

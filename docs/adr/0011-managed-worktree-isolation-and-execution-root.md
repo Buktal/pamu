@@ -7,7 +7,7 @@
 ## Decision & Invariants
 
 - **SSOT 持久化**：`threads` 存 `worktree_path TEXT`（可空，归一化索引）与 `worktree_branch TEXT`（缓存最后分支名）；工作区重定位仅改 `worktree_path IS NULL` 线程。存在态、分支、HEAD、锁定态（含创建期 `--lock --reason pamu-create-<id>` 标记）与 `prunable` 以 `git worktree list --porcelain -z` 与受管布局为唯一事实源。基准引用写 `branch.<name>.pamu-merge-base`；创建任务与删除租约闸门仅驻内存（创建纳入退出屏障）。
-- **可配置根与两级布局**：默认 `<data_dir>/worktrees`；`settings.json` 维护 `worktreesDirectory` 与 `previousWorktreesDirectories`。受管判定须同时命中：任一受管根下精确两级 `<root>/<8-hex>/<repoName>`、`.git` 为文件且 `git-common-dir` 回指源仓库、出现于 `git worktree list --porcelain -z`。新建分支从所选起点（不 fetch、不切主目录）创建（默认 `pamu/<8-hex>`，碰撞降级 `pamu-<8-hex>`）。支持三态策略：主目录 / 新建 / 复用。
+- **可配置根与两级布局**：默认 `<home>/.pamu/worktrees`（无法解析主目录时回退 `<data_dir>/.pamu/worktrees`）；`settings.json` 维护基准目录 `worktreesDirectory`（固定拼接 `.pamu/worktrees` 后缀）与 `previousWorktreesDirectories`。受管判定须同时命中：任一受管根下精确两级 `<root>/<8-hex>/<repoName>`、`.git` 为文件且 `git-common-dir` 回指源仓库、出现于 `git worktree list --porcelain -z`。新建分支从所选起点（不 fetch、不切主目录）创建（默认 `pamu/<8-hex>`，碰撞降级 `pamu-<8-hex>`）。支持三态策略：主目录 / 新建 / 复用。
 - **统一 `ExecutionRoot` 与写租约**：全链路按后端校验的 `(workspaceId, worktreePath?)` 寻址（禁前端裸路径）。不同根独立 `identity_key` 可并行写入与操作 Git；同根共享 ADR 0006 FIFO 写租约；跨 Worktree 共享仓库元数据（`add/remove/prune`/config）按 `git_common_dir` 串行锁。保留 `git worktree add` `120 s` 超时（取消/超时杀树解锁回滚目录与临时分支）；终端每根 `4`、全局 `8`。
 - **`.worktreeinclude` 与 Setup 钩子**：创建后按 `.worktreeinclude` 复制被忽略本地文件（边界校验，禁跟随 symlink）；Setup 钩子在内置终端透明执行（可中断），须先过 ADR 0015 SHA-256 声明摘要信任门禁。
 - **同步删除闸门与 Windows 安全拆除**：

@@ -54,7 +54,7 @@ Pamu 使用 `tauri-plugin-updater` 强制校验更新包签名。公钥提交至
 | macOS x64   | `*_x64.dmg`           | `Pamu_<version>_x64.app.tar.gz` + `.sig`     | `darwin-x86_64`  |
 | Ubuntu x64  | `*_amd64.deb`         | `*_amd64.AppImage` + `.sig`                  | `linux-x86_64`   |
 
-Ubuntu `.deb` 不支持应用内覆写更新；客户端检测到新版本后会在「设置 → 关于与诊断」提示用户手动下载新版 `.deb`。
+Ubuntu `.deb` 不支持应用内覆写更新；客户端检测到新版本后会在「设置 → 关于」提示用户手动下载新版 `.deb`。
 
 ## 4. 本地预检命令
 

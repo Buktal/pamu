@@ -10,6 +10,8 @@
 | ------------------------------------------------------------------------- | ---------------------- |
 | `CURRENT_SETTINGS_VERSION`                                                | `1`                    |
 | `MAX_PROVIDER_INSTANCES`                                                  | `64`                   |
+| `MAX_CUSTOM_MODELS_PER_INSTANCE` / `MAX_CUSTOM_MODEL_EFFORT_LEVELS`       | `64` / `8`             |
+| `MAX_MODEL_PREFERENCES_PER_INSTANCE`                                      | `256`                  |
 | `DEFAULT_UI_ZOOM_PERCENT` / `MIN_UI_ZOOM_PERCENT` / `MAX_UI_ZOOM_PERCENT` | `100` / `80` / `150` % |
 | `DEFAULT_UI_FONT_SIZE` / `MIN_UI_FONT_SIZE` / `MAX_UI_FONT_SIZE`          | `14` / `12` / `20` px  |
 | `DEFAULT_CODE_FONT_SIZE` / `MIN_CODE_FONT_SIZE` / `MAX_CODE_FONT_SIZE`    | `13` / `12` / `20` px  |
@@ -17,6 +19,9 @@
 | `MAX_EXTERNAL_EDITOR_CHARS`                                               | `512` 字符             |
 | `MAX_TERMINAL_SHELL_CHARS` / `MAX_WORKTREE_DIRECTORY_CHARS`               | `1024` / `1024` 字符   |
 | `MAX_CONNECTION_NOTICES`                                                  | `16`                   |
+| `DEFAULT_AUTO_ARCHIVE_AFTER_DAYS`                                         | `30` 天                |
+| `AUTO_ARCHIVE_STARTUP_DELAY_MS` / `AUTO_ARCHIVE_SCAN_INTERVAL_MS`         | `10 s` / `5 min`       |
+| `AUTO_ARCHIVE_MAX_BATCH_THREADS`                                          | `256`                  |
 
 ### 线程、历史分页、检索与草稿
 
@@ -65,7 +70,7 @@
 | 常量                                                                                                                | 值                           |
 | ------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
 | `MAX_SUBAGENT_TRACE_ITEMS` / `MAX_SUBAGENT_TRACE_ITEM_BYTES`                                                        | `128` / `4 KiB`              |
-| `MAX_SUBAGENT_TRACE_TOTAL_BYTES` / `MAX_OPEN_SUBAGENT_TABS`                                                         | `64 KiB` / `8`               |
+| `MAX_SUBAGENT_TRACE_TOTAL_BYTES` / `MAX_OPEN_SUBAGENT_TABS` / `MAX_CAPSULE_SUBAGENT_ENTRIES`                        | `64 KiB` / `8` / `32`        |
 | `CONTEXT_HANDOFF_MAX_TOKENS` / `CONTEXT_HANDOFF_MAX_BYTES`                                                          | `16,000` / `64 KiB`          |
 | `CONTEXT_HANDOFF_DEFAULT_CONTEXT_WINDOW` / `CONTEXT_HANDOFF_MIN_RESERVE_TOKENS` / `CONTEXT_HANDOFF_RESERVE_PERCENT` | `128,000` / `16,000` / `25%` |
 | `CONTEXT_HANDOFF_MAX_MESSAGE_BYTES` / `CONTEXT_HANDOFF_MAX_TOOL_SUMMARY_BYTES`                                      | `6 KiB` / `512 B`            |

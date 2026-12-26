@@ -48,21 +48,21 @@ Pamu 直接使用你电脑上已经安装并登录的 AI 编程命令行工具�
 
 ### 三个实用说明
 
-- **官方命令引导，安全移除**：Pamu 优先识别系统已安装的工具；缺失或需要升级/卸载时，界面会直接显示官方命令，方便你复制或在内置终端运行。移除某个实例只会删除 Pamu 里的配置，**不会**卸载本机命令行工具或删除历史线程。
+- **官方命令引导，安全移除**：Pamu 优先识别系统已安装的工具；缺失或需要升级/卸载时，界面会直接显示官方命令，方便你一键复制（在「探索市场」安装或升级时也可发送到内置终端运行）。移除某个智能体只会删除 Pamu 里的配置，**不会**卸载本机命令行工具或删除历史对话。
 - **多账号与加密保存**：同一类工具最多可添加 64 个独立实例。标记为「敏感」的密钥和密码会通过系统钥匙串保护的主密钥加密存储在本地 `secrets.enc` 中，界面不回显明文。
 - **找不到已安装的命令？**：如果工具装在版本管理器目录等非标准位置，可以在实例设置里手动填入可执行文件路径，点击「**保存并检测**」。
 
 ## 3. 快速上手与常用设置
 
-1. **打开本地目录**：点击左侧栏「**打开本地目录**」选择 Git 仓库或普通文件夹，再点击「**新建线程**」开始对话。
+1. **打开本地目录**：点击左侧栏「**打开本地目录**」选择 Git 仓库或普通文件夹，再点击「**新对话**」开始对话。
 2. **选择合适的权限模式**：
-   - **只读（默认）**：AI 只能阅读和分析代码，不能修改文件或执行写入命令，最适合初次浏览项目。
-   - **变更前确认**：每次修改或执行敏感操作前都会请求你批准。
+   - **只读**：AI 只能阅读和分析代码，不能修改文件或执行写入命令，最适合初次浏览项目。
+   - **变更前确认（默认）**：每次修改或执行敏感操作前都会请求你批准。
    - **自动编辑**：自动允许文件修改，高风险命令仍需你确认。
    - **完全访问**：放宽审批限制，仅建议在你明确了解风险时开启。
 3. **5 个最常用快捷键**（macOS 将 `Ctrl` 换为 `⌘`）：
-   - `Ctrl+K`：打开命令面板（快速搜索线程、切换工作区、执行命令）
-   - `Ctrl+N`：新建线程
+   - `Ctrl+K`：打开命令面板（快速搜索对话、切换工作区、执行命令）
+   - `Ctrl+N`：新对话
    - `Ctrl+B`：展开或收起左侧栏
    - `Ctrl+J`：展开或收起底部内置终端
    - `Ctrl+,`：打开全局设置
@@ -70,7 +70,7 @@ Pamu 直接使用你电脑上已经安装并登录的 AI 编程命令行工具�
 
 ## 4. 自动更新
 
-- **检查更新**：应用启动 15 秒后及持续运行时每 6 小时会自动静默检查一次（可在「**设置 → 关于与诊断**」开关）；发现新版仅在界面提示，不会静默下载或打断当前工作。也可点击顶栏「**帮助与关于 → 检查更新**」手动触发。
+- **检查更新**：应用启动 15 秒后及持续运行时每 6 小时会自动静默检查一次（可在「**设置 → 关于**」开关）；默认仅在界面提示而不自动下载。如需自动下载并在空闲时重启安装，可开启「**设置 → 关于 → 自动下载并安装**」（有运行中任务时仍会等待确认）。也可点击顶栏「**帮助与关于 → 检查更新**」手动触发。
 - **安装更新**（Windows、macOS、Ubuntu `.AppImage`）：在更新弹窗点击「**下载更新**」→ 验证签名通过 → 点击「**重启并安装更新**」。若当前仍有运行中的对话、终端或 Git 操作，Pamu 会先弹出安全退出确认框，等你确认后再重启升级。
 - **Ubuntu `.deb`**：由于 `.deb` 包不支持应用内直接覆盖，发现新版后请按提示下载新版安装包并运行 `sudo apt install ./Pamu_<version>_amd64.deb` 升级（如需应用内自动更新，可改用 `.AppImage`）。
 - **失败保护**：断网、超时或签名验证不通过都不会改动现有安装，界面会保留 `Pamu 错误编号` 和重试按钮。
@@ -80,17 +80,17 @@ Pamu 直接使用你电脑上已经安装并登录的 AI 编程命令行工具�
 ### 常见问题速查
 
 - **提示找不到 CLI 或检测失败**：确认该命令在系统终端可直接运行；若安装在自定义目录，前往「**设置 → 智能体市场**」填写完整路径并点击「**保存并检测**」。
-- **提示无法解密本地凭据库**：通常是系统钥匙串里的主密钥缺失或 `secrets.enc` 损坏。可前往「**设置 → 数据与存储 → 重置凭据库**」，重置后重新填写密钥即可；你的历史线程与代码文件不受影响。
+- **提示无法解密本地凭据**：通常是系统钥匙串里的主密钥缺失或 `secrets.enc` 损坏。可前往「**设置 → 数据与备份 → 清除已保存凭据**」，清除后重新填写凭据即可；你的历史对话与代码文件不受影响。
 - **需要联网却超时**：前往「**设置 → 常规 → 全局网络代理**」检查代理地址是否正确，并按需填写 `NO_PROXY` 排除内网地址。
-- **为什么新线程默认是只读模式？**：为了防止 AI 在你未确认前误改文件。提交第一条消息后，后续新建线程会沿用你最近一次选择的权限模式。
+- **为什么新对话默认需要确认？**：在允许协助编码的同时防止 AI 未经批准误改文件或执行命令；如需纯粹浏览项目可切换为「只读」。首次选择或提交消息后，后续新建对话会沿用你最近一次选择的权限模式。
 
 ### 导出诊断包并提交反馈
 
 1. **记录版本号与 `Pamu 错误编号`**：
-   - 版本号：在「**帮助与关于 → 关于 Pamu**」或「**设置 → 关于与诊断**」一键复制。
+   - 版本号：在「**帮助与关于 → 关于 Pamu**」或「**设置 → 关于**」一键复制。
    - `Pamu 错误编号`：会显示在失败卡片、更新报错或启动故障提示中。
 2. **离线导出诊断包（`.zip`）**：
-   - 点击「**帮助与关于 → 导出诊断包**」或「**设置 → 关于与诊断 → 导出诊断包**」。
+   - 点击「**帮助与关于 → 导出诊断包**」或「**设置 → 关于 → 导出诊断包**」。
    - **纯离线、保护隐私**：诊断包仅保存到本地，不会自动上传。它只包含脱敏后的基础环境、设置摘要和运行日志，**绝对不会**包含你的代码文件、对话历史数据库（`agent.sqlite3`）、加密凭据库（`secrets.enc`）或终端内容；导出时会自动抹掉密钥、密码与个人路径（大小上限 **10 MiB**，超出自动截取较旧日志）。导出完成后会自动在文件管理器中定位，你可以先解压自行检查。
 3. **提交反馈**：
    - 遇错反馈：[GitHub Bug 报告表单](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml)（请附上 `Pamu 错误编号` 与脱敏后的 `.zip` 诊断包）。
@@ -98,32 +98,32 @@ Pamu 直接使用你电脑上已经安装并登录的 AI 编程命令行工具�
 
 ## 6. 卸载与清理本地数据
 
-> **安全承诺**：无论卸载还是在应用内重置，Pamu **绝不会**修改或删除你自己的代码仓库与外部 AI 工具的配置目录（如 `~/.claude`、`~/.codex`），且默认**保留** Pamu 创建的独立分支目录（`worktrees/`），防止误删尚未提交的代码。
+> **安全承诺**：无论卸载还是在应用内重置，Pamu **绝不会**修改或删除你自己的代码仓库与外部 AI 工具的配置目录（如 `~/.claude`、`~/.codex`），且默认**保留** Pamu 创建的独立分支目录（默认位于 `~/.pamu/worktrees/`），防止误删尚未提交的代码。
 
-- **Windows**：在「**系统设置 → 应用 → 已安装的应用**」中卸载。如需一并清理应用数据，可在卸载向导中勾选「**删除应用数据**」（或传 `/DELETEAPPDATA`），仅会清理 `%APPDATA%\win.buktal.pamu` 与 `%LOCALAPPDATA%\win.buktal.pamu` 下的自有文件，保留 `worktrees\`。
+- **Windows**：在「**系统设置 → 应用 → 已安装的应用**」中卸载。如需一并清理应用数据，可在卸载向导中勾选「**删除应用数据**」（或传 `/DELETEAPPDATA`），仅会清理 `%APPDATA%\pamu` 下的自有文件，并保留 `%USERPROFILE%\.pamu\worktrees`。
 - **macOS**：完全退出 Pamu 后将 `/Applications/Pamu.app` 移入废纸篓；如需清理本地数据，可执行：
 
   ```bash
-  PAMU_DATA="$HOME/Library/Application Support/win.buktal.pamu"
+  PAMU_DATA="$HOME/Library/Application Support/pamu"
   rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
   rm -rf "$PAMU_DATA"/{antigravity-tmp,attachments,backups,cache,logs,providers} \
-    "$HOME/Library/Caches/win.buktal.pamu" \
-    "$HOME/Library/Logs/win.buktal.pamu" \
+    "$HOME/Library/Caches/pamu" \
+    "$HOME/Library/Logs/pamu" \
     "$HOME/Library/WebKit/win.buktal.pamu"
   # 确认没有未提交改动后，再按需删除 worktrees 与钥匙串主密钥：
-  # rm -rf "$PAMU_DATA/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
+  # rm -rf "$HOME/.pamu/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
   # security delete-generic-password -s win.buktal.pamu -a master-key-v1
   ```
 
 - **Ubuntu / Linux**：完全退出后执行 `sudo apt remove pamu`（或直接删除 `.AppImage`）；如需清理本地数据，可执行：
 
   ```bash
-  PAMU_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/win.buktal.pamu"
-  PAMU_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/win.buktal.pamu"
-  PAMU_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/win.buktal.pamu"
+  PAMU_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/pamu"
+  PAMU_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/pamu"
+  PAMU_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pamu"
   rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
   rm -rf "$PAMU_DATA"/{antigravity-tmp,attachments,backups,cache,logs,providers} "$PAMU_CONFIG" "$PAMU_CACHE"
   # 确认没有未提交改动后，再按需删除 worktrees 与系统钥匙串主密钥：
-  # rm -rf "$PAMU_DATA/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
+  # rm -rf "$HOME/.pamu/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
   # secret-tool clear service win.buktal.pamu username master-key-v1
   ```
