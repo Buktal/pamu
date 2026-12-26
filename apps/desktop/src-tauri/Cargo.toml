@@ -1,6 +1,6 @@
 [package]
 name = "pamu"
-version = "0.2.1"
+version = "0.3.0"
 description = "Desktop workspace for coding agents"
 edition = "2024"
 license.workspace = true
