@@ -14,7 +14,26 @@ use pamu_provider_api::{
 };
 use uuid::Uuid;
 
-use crate::extensions::{ExtensionDiscoveryDiagnostic, SkillEntry, SkillScope};
+use crate::extensions::{
+    ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
+    SkillEntry, SkillScope,
+};
+
+/// Builds a typed skill discovery diagnostic entry.
+fn skill_diagnostic(
+    code: &str,
+    severity: ExtensionDiagnosticSeverity,
+    path: Option<String>,
+    message: impl Into<String>,
+) -> ExtensionDiscoveryDiagnostic {
+    ExtensionDiscoveryDiagnostic {
+        domain: ExtensionDiagnosticDomain::Skill,
+        code: code.into(),
+        severity,
+        path,
+        message: message.into(),
+    }
+}
 
 use super::parse_skill_frontmatter;
 
@@ -156,14 +175,14 @@ struct SkillRootScanContext<'a> {
 fn mark_skills_truncated(out: &mut DiscoveredSkills) {
     if !out.truncated {
         out.truncated = true;
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "skills_truncated".into(),
-            severity: "warning".into(),
-            path: None,
-            message: format!(
+        out.diagnostics.push(skill_diagnostic(
+            "skills_truncated",
+            ExtensionDiagnosticSeverity::Warning,
+            None,
+            format!(
                 "Discovered skills exceeded cap of {MAX_WORKSPACE_SKILLS}; remaining entries omitted"
             ),
-        });
+        ));
     }
 }
 
@@ -239,12 +258,12 @@ fn scan_workspace_skill_roots(
         return;
     };
     let Ok(canonical_exec) = dunce::canonicalize(exec_root) else {
-        diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "skill_root_unreadable".into(),
-            severity: "error".into(),
-            path: Some(exec_root.to_string_lossy().into_owned()),
-            message: "Unable to resolve execution root for skill discovery".into(),
-        });
+        diagnostics.push(skill_diagnostic(
+            "skill_root_unreadable",
+            ExtensionDiagnosticSeverity::Error,
+            Some(exec_root.to_string_lossy().into_owned()),
+            "Unable to resolve execution root for skill discovery",
+        ));
         return;
     };
     let mut seen_files = HashSet::new();
@@ -380,37 +399,36 @@ fn scan_skill_root(
     let canonical_root = match dunce::canonicalize(skill_root) {
         Ok(path) => path,
         Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "skill_root_unreadable".into(),
-                severity: "error".into(),
-                path: Some(ctx.spec.source_label.to_string()),
-                message: format!("Cannot access skill directory: {}", classify_io_err(&err)),
-            });
+            diagnostics.push(skill_diagnostic(
+                "skill_root_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(ctx.spec.source_label.to_string()),
+                format!("Cannot access skill directory: {}", classify_io_err(&err)),
+            ));
             return;
         }
     };
     if let Some(boundary) = ctx.workspace_boundary
         && !pamu_platform::paths::is_within_canonical_root(boundary, &canonical_root)
     {
-        diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "symlink_escape".into(),
-            severity: "warning".into(),
-            path: Some(ctx.spec.source_label.to_string()),
-            message: "Blocked skill root symlink/junction pointing outside workspace boundary"
-                .into(),
-        });
+        diagnostics.push(skill_diagnostic(
+            "symlink_escape",
+            ExtensionDiagnosticSeverity::Warning,
+            Some(ctx.spec.source_label.to_string()),
+            "Blocked skill root symlink/junction pointing outside workspace boundary",
+        ));
         return;
     }
 
     let entries = match fs::read_dir(&canonical_root) {
         Ok(read_dir) => read_dir,
         Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "skill_root_unreadable".into(),
-                severity: "error".into(),
-                path: Some(ctx.spec.source_label.to_string()),
-                message: format!("Cannot read skill directory: {}", classify_io_err(&err)),
-            });
+            diagnostics.push(skill_diagnostic(
+                "skill_root_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(ctx.spec.source_label.to_string()),
+                format!("Cannot read skill directory: {}", classify_io_err(&err)),
+            ));
             return;
         }
     };
@@ -420,12 +438,12 @@ fn scan_skill_root(
         match entry {
             Ok(dir_entry) => subdirs.push(dir_entry.path()),
             Err(err) => {
-                diagnostics.push(ExtensionDiscoveryDiagnostic {
-                    code: "skill_root_unreadable".into(),
-                    severity: "error".into(),
-                    path: Some(ctx.spec.source_label.to_string()),
-                    message: format!("Error reading skill directory: {}", classify_io_err(&err)),
-                });
+                diagnostics.push(skill_diagnostic(
+                    "skill_root_unreadable",
+                    ExtensionDiagnosticSeverity::Error,
+                    Some(ctx.spec.source_label.to_string()),
+                    format!("Error reading skill directory: {}", classify_io_err(&err)),
+                ));
             }
         }
     }
@@ -467,24 +485,24 @@ fn resolve_contained_skill_file(
     let canonical_file = match dunce::canonicalize(skill_file) {
         Ok(path) => path,
         Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "skill_unreadable".into(),
-                severity: "error".into(),
-                path: Some(display_rel.to_string()),
-                message: format!("Cannot access SKILL.md: {}", classify_io_err(&err)),
-            });
+            diagnostics.push(skill_diagnostic(
+                "skill_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(display_rel.to_string()),
+                format!("Cannot access SKILL.md: {}", classify_io_err(&err)),
+            ));
             return None;
         }
     };
     if let Some(boundary) = workspace_boundary
         && !pamu_platform::paths::is_within_canonical_root(boundary, &canonical_file)
     {
-        diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "symlink_escape".into(),
-            severity: "warning".into(),
-            path: Some(display_rel.to_string()),
-            message: "Blocked SKILL.md symlink/junction pointing outside workspace boundary".into(),
-        });
+        diagnostics.push(skill_diagnostic(
+            "symlink_escape",
+            ExtensionDiagnosticSeverity::Warning,
+            Some(display_rel.to_string()),
+            "Blocked SKILL.md symlink/junction pointing outside workspace boundary",
+        ));
         return None;
     }
     (canonical_file.is_file() && seen_files.insert(canonical_file.clone()))
@@ -519,24 +537,24 @@ fn load_skill_folder_entry(
     let content = match read_skill_file(&canonical_file) {
         Ok(text) => text,
         Err(err) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "skill_unreadable".into(),
-                severity: "error".into(),
-                path: Some(display_rel),
-                message: format!("Cannot read SKILL.md: {}", classify_io_err(&err)),
-            });
+            diagnostics.push(skill_diagnostic(
+                "skill_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(display_rel),
+                format!("Cannot read SKILL.md: {}", classify_io_err(&err)),
+            ));
             return None;
         }
     };
     let parsed = match parse_skill_frontmatter(&content, &folder_name) {
         Ok(meta) => meta,
         Err(reason) => {
-            diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "skill_frontmatter_invalid".into(),
-                severity: "warning".into(),
-                path: Some(display_rel),
-                message: reason,
-            });
+            diagnostics.push(skill_diagnostic(
+                "skill_frontmatter_invalid",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(display_rel),
+                reason,
+            ));
             return None;
         }
     };

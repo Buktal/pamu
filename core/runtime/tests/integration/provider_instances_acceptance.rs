@@ -603,8 +603,13 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
                 binary_path: None,
                 server_url: Some("https://secure.internal:4096".into()),
                 server_password_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
-                custom_models: vec!["custom/model-a".into()],
+                custom_models: vec![pamu_provider_api::CustomModelConfig {
+                    id: "custom/model-a".into(),
+                    ..Default::default()
+                }],
             }),
+            hidden_models: Vec::new(),
+            favorite_models: Vec::new(),
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,
@@ -634,6 +639,8 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
                     command_args: vec!["--acp".into(), format!("--slot={idx}")],
                     ..AcpInstanceConfig::default()
                 }),
+                hidden_models: Vec::new(),
+                favorite_models: Vec::new(),
                 last_permission_mode: None,
                 last_model_id: None,
                 last_reasoning_effort: None,
@@ -961,6 +968,8 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
             gcp_location: Some("us-central1".into()),
             ..AntigravityInstanceConfig::default()
         }),
+        hidden_models: Vec::new(),
+        favorite_models: Vec::new(),
         last_permission_mode: None,
         last_model_id: None,
         last_reasoning_effort: None,
@@ -977,6 +986,8 @@ async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
             home_path: Some("/tmp/claude-personal".into()),
             ..ClaudeInstanceConfig::default()
         }),
+        hidden_models: Vec::new(),
+        favorite_models: Vec::new(),
         last_permission_mode: None,
         last_model_id: None,
         last_reasoning_effort: None,
@@ -1046,6 +1057,8 @@ async fn tool_call_and_subagent_errors_redact_active_session_secrets() {
             builtin_default: false,
             environment: Vec::new(),
             config: ProviderConfig::OpenCode(OpenCodeInstanceConfig::default()),
+            hidden_models: Vec::new(),
+            favorite_models: Vec::new(),
             last_permission_mode: None,
             last_model_id: None,
             last_reasoning_effort: None,

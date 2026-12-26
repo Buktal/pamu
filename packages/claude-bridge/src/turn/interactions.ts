@@ -97,7 +97,7 @@ function denied(message = "用户拒绝或关闭了这个请求。"): Permission
 export const canUseTool: CanUseTool = async (
   tool,
   input,
-  { signal, agentID },
+  { signal, agentID, blockedPath },
 ) => {
   const turn = runtime.active;
   if (!turn || turn.stopping || runtime.closing) return denied();
@@ -148,11 +148,18 @@ export const canUseTool: CanUseTool = async (
 
   // Hard-deny every non-read-only tool in `read_only` mode without prompting the user.
   if (runtime.activePermissionMode === "read_only") {
-    runtime.subagents.endInteraction(turn, id);
-    if (isClaudeReadOnlyTool(tool)) {
+    if (!isClaudeReadOnlyTool(tool)) {
+      runtime.subagents.endInteraction(turn, id);
+      return denied(
+        "当前对话处于只读权限模式，无法修改文件或执行命令；如需写入或执行，请提示用户在输入框左下角切换权限模式（如「需确认」或「自动编辑」）。",
+      );
+    }
+    // Auto-allow in-workspace read-only tools; out-of-workspace `blockedPath` reads and
+    // external web fetches fall through to interactive user approval.
+    if (!blockedPath && tool !== "WebFetch" && tool !== "WebSearch") {
+      runtime.subagents.endInteraction(turn, id);
       return { behavior: "allow", updatedInput: input };
     }
-    return denied("当前线程处于只读权限模式，已拒绝写入或命令执行操作。");
   }
 
   let reply: InteractionReply;

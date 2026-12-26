@@ -17,7 +17,7 @@ pub use types::{
     NANODOLLARS_PER_USD, NoopPricingResolver, PricingResolver, PricingSyncStatus,
     ProviderRuntimeStatusItem, QuotaWindowSlot, ResolvedRecordCost, RuntimeInstanceFailureSummary,
     RuntimeQuotaUpdatedEvent, RuntimeStatusSnapshot, ThreadUsageSummary, UsageCostSummary,
-    UsageDailyPoint, UsageDashboardQuery, UsageDashboardSnapshot, UsageDateRange, UsageHeatmapDay,
-    UsageModelBreakdown, UsagePolicy, UsageProviderBreakdown, UsageResetResult, UsageSummary,
-    UsageThreadBreakdown, UsageTokenBuckets, usd_to_nanodollars,
+    UsageDailyModelTokens, UsageDailyPoint, UsageDashboardQuery, UsageDashboardSnapshot,
+    UsageDateRange, UsageHeatmapDay, UsageModelBreakdown, UsagePolicy, UsageProviderBreakdown,
+    UsageResetResult, UsageSummary, UsageThreadBreakdown, UsageTokenBuckets, usd_to_nanodollars,
 };

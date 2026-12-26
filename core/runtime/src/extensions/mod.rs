@@ -15,16 +15,17 @@ pub mod workspace_mcp;
 mod tests;
 
 pub use contracts::{
-    ExtensionDiscoveryDiagnostic, GetWorkspaceExtensionsRequest,
-    GrantWorkspaceExtensionTrustRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
-    McpConflictState, McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpProbeResult,
-    McpServerSource, McpServerState, McpServerStatus, McpToolSummary,
-    NativeMcpImportConflictStrategy, NativeMcpImportPreview, NativeMcpKeyValueEntry,
-    NativeMcpSecretFill, ProbeExternalMcpRequest, ProjectRuleEffectiveness, ProjectRuleEntry,
-    ProjectRuleScope, RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest,
-    SkillEntry, SkillScope, TrustWorkspaceExtensionItem, WorkspaceExtensionKind,
-    WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
-    WorkspaceExtensionsSnapshot, WorkspaceNativeConfigNotice,
+    ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
+    GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
+    ImportNativeMcpServerRequest, ImportNativeMcpServerResult, McpConflictState,
+    McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpProbeResult, McpServerSource,
+    McpServerState, McpServerStatus, McpToolSummary, NativeMcpImportConflictStrategy,
+    NativeMcpImportPreview, NativeMcpKeyValueEntry, NativeMcpSecretFill, ProbeExternalMcpRequest,
+    ProjectRuleEffectiveness, ProjectRuleEntry, ProjectRuleScope,
+    RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest, SkillEntry,
+    SkillScope, TrustWorkspaceExtensionItem, WorkspaceExtensionKind, WorkspaceExtensionOverride,
+    WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, WorkspaceExtensionsSnapshot,
+    WorkspaceNativeConfigNotice,
 };
 pub use coordinator::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES;
 pub(crate) use coordinator::{ExtensionProviderPolicy, ExtensionsCoordinator};

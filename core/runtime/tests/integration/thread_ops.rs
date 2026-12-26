@@ -777,3 +777,108 @@ async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_wit
     // Now workspace alpha has zero threads (active or archived) -> removal succeeds!
     runtime.remove_workspace(ws_a_id).await.unwrap();
 }
+
+/// Verifies auto-archive archives only unpinned idle threads older than the cutoff, skips pinned,
+/// recent, and active-turn threads, preserves `updated_at`, and protects manually restored threads
+/// from being re-archived by a subsequent sweep.
+#[tokio::test]
+async fn auto_archive_skips_pinned_recent_and_active_threads_and_respects_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("auto-ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-auto"));
+    let runtime = pamu_agent_runtime::RuntimeBuilder::new(db_path.clone(), [adapter])
+        .build()
+        .unwrap();
+
+    let t_old_idle = new_thread(&runtime, &ws, "org-auto").await;
+    let t_old_pinned = new_thread(&runtime, &ws, "org-auto").await;
+    let t_old_active = new_thread(&runtime, &ws, "org-auto").await;
+    let t_recent_idle = new_thread(&runtime, &ws, "org-auto").await;
+
+    runtime.set_thread_pinned(t_old_pinned, true).await.unwrap();
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let old_ts = now_ms - 40 * 86_400_000;
+    let cutoff_ms = now_ms - 30 * 86_400_000;
+
+    // Backdate `updated_at` directly on disk to simulate aged threads without sleeping.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        for id in [t_old_idle, t_old_pinned, t_old_active] {
+            conn.execute(
+                "UPDATE threads SET updated_at = ?1 WHERE id = ?2",
+                rusqlite::params![old_ts, id],
+            )
+            .unwrap();
+        }
+    }
+
+    // Start an in-flight turn on `t_old_active` so it must be skipped during the sweep.
+    let mut sub_active = runtime.subscribe(t_old_active).await.unwrap();
+    let active_turn_id = Uuid::new_v4();
+    runtime
+        .send(t_old_active, active_turn_id, "hold-with-approval".into())
+        .await
+        .unwrap();
+    loop {
+        if let ThreadChange::TurnState {
+            turn_id,
+            status: TurnStatus::Running,
+            ..
+        } = recv_event(&mut sub_active).await.change
+            && turn_id == active_turn_id
+        {
+            break;
+        }
+    }
+
+    let archived = runtime
+        .auto_archive_inactive_threads(cutoff_ms)
+        .await
+        .unwrap();
+    let archived_ids: Vec<Uuid> = archived.iter().map(|t| t.id).collect();
+    assert_eq!(archived_ids, vec![t_old_idle]);
+    assert_eq!(archived[0].updated_at, old_ts);
+
+    let remaining_active: Vec<Uuid> = runtime
+        .threads()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert!(remaining_active.contains(&t_old_pinned));
+    assert!(remaining_active.contains(&t_old_active));
+    assert!(remaining_active.contains(&t_recent_idle));
+    assert!(!remaining_active.contains(&t_old_idle));
+
+    // Restoring `t_old_idle` advances `updated_at`, so a subsequent sweep must not re-archive it.
+    let restored = runtime.restore_thread(t_old_idle).await.unwrap();
+    assert!(restored.updated_at >= cutoff_ms);
+    let second_pass = runtime
+        .auto_archive_inactive_threads(cutoff_ms)
+        .await
+        .unwrap();
+    assert!(second_pass.is_empty());
+
+    runtime
+        .interrupt(t_old_active, active_turn_id)
+        .await
+        .unwrap();
+    loop {
+        if let ThreadChange::TurnState {
+            turn_id,
+            status: TurnStatus::Interrupted,
+            ..
+        } = recv_event(&mut sub_active).await.change
+            && turn_id == active_turn_id
+        {
+            break;
+        }
+    }
+}

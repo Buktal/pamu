@@ -24,7 +24,10 @@ pub const MAX_PREVIOUS_WORKTREE_DIRS: usize = 16;
 /// Maximum Unicode character length accepted for a custom `worktreesDirectory` setting.
 pub const MAX_WORKTREE_DIRECTORY_CHARS: usize = 1_024;
 
-/// Default subfolder name created beneath Pamu's user data directory for managed worktrees.
+/// Default parent directory name created beneath a configured or home base directory for managed worktrees.
+pub const DEFAULT_WORKTREES_NAMESPACE_DIR: &str = ".pamu";
+
+/// Default subfolder name created beneath `.pamu/` for managed worktrees.
 pub const DEFAULT_WORKTREES_DIR_NAME: &str = "worktrees";
 
 /// Verified Git linked-worktree geometry proven to share the owning workspace's `git-common-dir`
@@ -92,9 +95,11 @@ impl ManagedWorktreeRootsProvider for StaticManagedWorktreeRoots {
     }
 }
 
-/// Computes the default managed worktrees root directory under Pamu's user data directory.
-pub fn default_worktrees_directory(data_dir: &Path) -> PathBuf {
-    data_dir.join(DEFAULT_WORKTREES_DIR_NAME)
+/// Computes the default managed worktrees root directory under `base_dir` (`<base_dir>/.pamu/worktrees`).
+pub fn default_worktrees_directory(base_dir: &Path) -> PathBuf {
+    base_dir
+        .join(DEFAULT_WORKTREES_NAMESPACE_DIR)
+        .join(DEFAULT_WORKTREES_DIR_NAME)
 }
 
 /// Normalizes and validates an optional custom `worktreesDirectory` input.

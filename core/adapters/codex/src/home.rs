@@ -131,8 +131,8 @@ pub(crate) fn configured_shadow_home_path(spec: &ProviderLaunchSpec) -> Option<P
     }
 }
 
-/// Returns user-configured custom model identifiers on this Codex instance.
-pub(crate) fn custom_models(spec: &ProviderLaunchSpec) -> &[String] {
+/// Returns user-configured custom model entries on this Codex instance.
+pub(crate) fn custom_models(spec: &ProviderLaunchSpec) -> &[pamu_provider_api::CustomModelConfig] {
     match &spec.provider_config {
         Some(ProviderConfig::Codex(cfg)) => &cfg.custom_models,
         _ => &[],

@@ -974,3 +974,69 @@ async fn concurrent_remote_sessions_preserve_active_mcp_servers_until_lease_drop
 
     server_task.abort();
 }
+
+#[test]
+fn read_only_keeps_ask_rules_and_hard_rejects_mutating_actions() {
+    use pamu_provider_api::PermissionMode;
+
+    let rules = crate::interaction::session_permission_rules(PermissionMode::ReadOnly);
+    let entries = rules.as_array().expect("permission rules array");
+    assert!(
+        !entries.iter().any(|rule| rule["effect"] == "deny"),
+        "read_only must not emit deny rules that hide tools from the model schema: {rules}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|rule| rule["action"] == "*" && rule["effect"] == "ask"),
+        "read_only must lead with wildcard ask rule to block mutating MCP/unlisted tools: {rules}"
+    );
+    for allowed_action in ["read", "lsp", "question", "form"] {
+        assert!(
+            entries
+                .iter()
+                .any(|rule| rule["action"] == allowed_action && rule["effect"] == "allow"),
+            "read_only must allow {allowed_action} after the wildcard ask rule: {rules}"
+        );
+    }
+
+    let workspace = std::path::Path::new("/workspace");
+    for action in [
+        "edit",
+        "write",
+        "patch",
+        "shell",
+        "bash",
+        "external_directory",
+        "mcp_dbx_create_table",
+    ] {
+        let decision = crate::interaction::evaluate_permission_asked(
+            PermissionMode::ReadOnly,
+            workspace,
+            true,
+            action,
+            &["src/main.rs".into()],
+        );
+        assert!(
+            matches!(
+                decision,
+                pamu_adapter_support::policy::PermissionDecision::HardReject(_)
+            ),
+            "expected HardReject for {action}, got {decision:?}"
+        );
+    }
+    for action in ["read", "grep", "glob", "lsp", "question", "form"] {
+        let decision = crate::interaction::evaluate_permission_asked(
+            PermissionMode::ReadOnly,
+            workspace,
+            true,
+            action,
+            &["src/main.rs".into()],
+        );
+        assert_eq!(
+            decision,
+            pamu_adapter_support::policy::PermissionDecision::AutoAllow,
+            "expected AutoAllow for {action}"
+        );
+    }
+}

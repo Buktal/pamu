@@ -223,7 +223,7 @@ impl LiveTurnState {
         self.pending_deltas.push_text(item_id, text);
     }
 
-    /// Appends reasoning text to an open reasoning item while enforcing the 32 KiB head-kept bound.
+    /// Appends reasoning text to an open reasoning item while enforcing the 2 MiB head-kept bound.
     /// Never mutates a completed reasoning item; allocates a new ordered item when needed and returns `Some(item)`.
     pub fn push_reasoning_delta(
         &mut self,
@@ -264,7 +264,7 @@ impl LiveTurnState {
         };
 
         if *truncated {
-            // Already hit the 32 KiB head cap; discard additional reasoning bytes silently.
+            // Already hit the 2 MiB head cap; discard additional reasoning bytes silently.
             return None;
         }
 
@@ -306,7 +306,7 @@ impl LiveTurnState {
         Some(self.items[index].clone())
     }
 
-    /// Starts (or idempotently updates) a tool call item with 32 KiB head-bounded input.
+    /// Starts (or idempotently updates) a tool call item with 2 MiB head-bounded input.
     #[expect(
         clippy::too_many_arguments,
         reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"

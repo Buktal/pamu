@@ -66,7 +66,10 @@ mod home {
                 binary_path: None,
                 home_path: Some(base.to_string_lossy().into_owned()),
                 shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
-                custom_models: vec!["gpt-5.4-custom".into()],
+                custom_models: vec![pamu_provider_api::CustomModelConfig {
+                    id: "gpt-5.4-custom".into(),
+                    ..Default::default()
+                }],
             })),
             ..ProviderLaunchSpec::default()
         };

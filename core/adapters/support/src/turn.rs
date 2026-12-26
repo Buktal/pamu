@@ -1,5 +1,5 @@
 //! Turn state machine primitives reused across Rust protocol adapters:
-//! assistant text reconciliation, 32 KiB bounded reasoning deduplication (`ReasoningTrack`),
+//! assistant text reconciliation, 64 KiB bounded reasoning deduplication (`ReasoningTrack`),
 //! tool call lifecycle and output diff tracking (`ToolCallTrack`), pending interaction
 //! bookkeeping, single-shot `TurnStarted` semantics, and the single terminal-state rule.
 
@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use pamu_provider_api::{ProviderEvent, ProviderFailure, ToolCallStatus, ToolKind, TurnStatus};
 
-/// Upper bound in bytes retained per reasoning item prefix for delta/snapshot deduplication (32 KiB).
-pub const MAX_REASONING_BYTES: usize = 32 * 1024;
+/// Upper bound in bytes retained per reasoning item prefix for delta/snapshot deduplication (64 KiB).
+pub const MAX_REASONING_BYTES: usize = 64 * 1024;
 
 /// Upper bound in bytes retained per assistant text block prefix for delta/snapshot deduplication (64 KiB).
 pub const MAX_TEXT_BLOCK_TRACK_BYTES: usize = 64 * 1024;
@@ -155,7 +155,7 @@ impl ReasoningTrack {
     }
 
     /// Reconciles an incremental (`delta = true`) or cumulative snapshot (`delta = false`) chunk
-    /// against the bounded 32 KiB prefix and total emitted byte count, returning only newly
+    /// against the bounded 64 KiB prefix and total emitted byte count, returning only newly
     /// unseen bytes without re-emitting content past the prefix cap.
     pub fn reconcile<'a>(&mut self, text: &'a str, delta: bool) -> &'a str {
         self.inner.reconcile(text, delta, MAX_REASONING_BYTES)
@@ -566,7 +566,7 @@ impl<P> TurnDriver<P> {
     }
 
     /// Appends (`delta = true`) or reconciles (`delta = false`) reasoning text for `item_id`
-    /// under the 32 KiB bounded tracker and returns any resulting `ReasoningDelta`.
+    /// under the 64 KiB bounded tracker and returns any resulting `ReasoningDelta`.
     pub fn push_reasoning(
         &mut self,
         item_id: &str,

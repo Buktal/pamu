@@ -9,8 +9,8 @@ use crate::model::AnsiSpan;
 /// Maximum retained plain-text UTF-8 bytes for normalized tool/command streaming output (64 KiB tail-kept).
 pub const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 
-/// Maximum retained bytes for structured tool input/result, reasoning text, and failure details (32 KiB head-kept).
-pub const MAX_STRUCTURED_ITEM_BYTES: usize = 32 * 1024;
+/// Maximum retained bytes for structured tool input/result, reasoning text, and failure details (2 MiB head-kept safety bound).
+pub const MAX_STRUCTURED_ITEM_BYTES: usize = 2 * 1024 * 1024;
 
 /// Maximum preview bytes carried inline inside `ThreadSnapshot` for completed tool/reasoning items (4 KiB).
 pub const MAX_SNAPSHOT_PREVIEW_BYTES: usize = 4 * 1024;

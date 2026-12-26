@@ -104,32 +104,32 @@ impl JsonFrameTransport for MockTransport {
     }
 }
 
-/// Verifies `ReasoningTrack` enforces the 32 KiB prefix cap on multi-byte UTF-8 boundaries,
+/// Verifies `ReasoningTrack` enforces the 64 KiB prefix cap on multi-byte UTF-8 boundaries,
 /// freezes the prefix once saturated, and deduplicates multiple cumulative snapshots past the cap.
 #[test]
-fn reasoning_track_caps_at_32_kib_utf8_boundary_and_deduplicates_snapshots() {
+fn reasoning_track_caps_at_64_kib_utf8_boundary_and_deduplicates_snapshots() {
     let mut track = ReasoningTrack::new();
     let chunk = "思".repeat(5_000); // 15,000 bytes (3 bytes/char)
-    assert_eq!(track.reconcile(&chunk, true), chunk);
-    assert_eq!(track.reconcile(&chunk, true), chunk);
-    assert_eq!(track.reconcile(&chunk, true), chunk);
+    for _ in 0..5 {
+        assert_eq!(track.reconcile(&chunk, true), chunk);
+    }
 
     let expected_prefix_len = (MAX_REASONING_BYTES / 3) * 3;
     assert!(track.prefix().len() <= MAX_REASONING_BYTES);
     assert_eq!(track.prefix().len(), expected_prefix_len);
-    assert_eq!(track.emitted_bytes(), 45_000);
+    assert_eq!(track.emitted_bytes(), 75_000);
 
-    let full_streamed = format!("{chunk}{chunk}{chunk}");
+    let full_streamed = chunk.repeat(5);
     assert_eq!(track.reconcile(&full_streamed, false), "");
 
     let with_tail = format!("{full_streamed}tail");
     assert_eq!(track.reconcile(&with_tail, false), "tail");
-    assert_eq!(track.emitted_bytes(), 45_004);
+    assert_eq!(track.emitted_bytes(), 75_004);
     assert_eq!(track.prefix().len(), expected_prefix_len);
 
     let with_more = format!("{with_tail}-more");
     assert_eq!(track.reconcile(&with_more, false), "-more");
-    assert_eq!(track.emitted_bytes(), 45_009);
+    assert_eq!(track.emitted_bytes(), 75_009);
     assert_eq!(track.prefix().len(), expected_prefix_len);
 }
 

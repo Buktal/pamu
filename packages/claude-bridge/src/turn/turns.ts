@@ -16,8 +16,8 @@ export type Outcome = {
 
 /** Upper bound on leading prefix characters retained per text/reasoning block for deduplication. */
 export const MAX_BLOCK_PREFIX_CHARS = 64 * 1024;
-/** Upper bound on in-memory streamed reasoning text retained per block for deduplication (32 KiB). */
-export const MAX_REASONING_BUFFER_CHARS = 32 * 1024;
+/** Upper bound on in-memory streamed reasoning text retained per block for deduplication (64 KiB). */
+export const MAX_REASONING_BUFFER_CHARS = 64 * 1024;
 /** Upper bound on per-turn tracked text, reasoning, tool, and stream block entries. */
 export const MAX_TURN_TRACKED_ENTRIES = 512;
 

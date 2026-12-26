@@ -335,7 +335,7 @@ describe("ClaudeSubagentTracker", () => {
     }
   });
 
-  test("caps nested subagent reasoning deduplication prefix at 32 KiB", async () => {
+  test("caps nested subagent reasoning deduplication prefix at 64 KiB", async () => {
     const tracker = new ClaudeSubagentTracker();
     const turn = createTurn("turn-reasoning-cap");
     const first = "r".repeat(MAX_REASONING_BUFFER_CHARS + 500);
@@ -383,7 +383,7 @@ describe("ClaudeSubagentTracker", () => {
         turn,
         makeAssistant(`${first}tail`, "u-cap-1"),
       );
-      // Diverging inside the retained 32 KiB prefix suppresses duplicate emission.
+      // Diverging inside the retained 64 KiB prefix suppresses duplicate emission.
       tracker.consumeNestedStreamEvent(turn, {
         type: "stream_event",
         parent_tool_use_id: "tool-agent-cap",
@@ -416,7 +416,7 @@ describe("ClaudeSubagentTracker", () => {
           ],
         },
       } as never);
-      // Diverging at byte 32 KiB (beyond 32 KiB cap, below 64 KiB) still emits the unseen suffix.
+      // Diverging at byte 64 KiB (beyond 64 KiB cap) still emits the unseen suffix.
       tracker.consumeNestedStreamEvent(turn, {
         type: "stream_event",
         parent_tool_use_id: "tool-agent-cap",

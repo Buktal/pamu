@@ -715,7 +715,7 @@ mod streaming {
     }
 
     /// Verifies high-frequency streaming coalesces broadcast deltas, avoids per-chunk SQLite transactions,
-    /// bounds historical snapshot previews to <= 4 KiB, and serves full 64 KiB / 32 KiB payloads via `get_turn_item_detail`.
+    /// bounds historical snapshot previews to <= 4 KiB, and serves full 64 KiB / 2 MiB payloads via `get_turn_item_detail`.
     #[tokio::test]
     async fn batches_high_frequency_streaming_and_serves_full_item_details_on_demand() {
         let dir = tempfile::tempdir().unwrap();
@@ -850,7 +850,7 @@ mod streaming {
             _ => unreachable!(),
         }
 
-        // On-demand `get_turn_item_detail` must return the full retained 64 KiB output and 32 KiB input.
+        // On-demand `get_turn_item_detail` must return the full retained 64 KiB output and 2 MiB input.
         let detail = runtime
             .get_turn_item_detail(thread_id, turn_id, &tool_item_id)
             .await
@@ -5471,5 +5471,161 @@ mod runtime_lifecycle_and_guard_hardening {
         tokio::time::timeout(Duration::from_secs(1), tracker_tasks.wait())
             .await
             .expect("all usage/pricing/quota background tasks must drain during shutdown");
+    }
+}
+
+mod auto_archive {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    use pamu_provider_api::{
+        ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+        ProviderDescription, ProviderError, ProviderEvent, ProviderFuture, ProviderSession,
+        ProviderStatus, ResolvedProviderLaunch, SessionContext, TurnStatus,
+    };
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    use crate::{RuntimeBuilder, model::ThreadChange, support::now_epoch_millis};
+
+    use super::{new_thread, next_change};
+
+    /// Minimal adapter tracking shutdown signals so warm-connection preservation can be asserted.
+    struct WarmConnectionAdapter {
+        shutdown_signals: Arc<AtomicUsize>,
+    }
+
+    impl ProviderAdapter for WarmConnectionAdapter {
+        /// Returns static metadata for the warm-connection test adapter.
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "auto-archive-warm",
+                name: "Warm Fixture",
+                capabilities: ProviderCapabilities::default(),
+                supports_server_url: false,
+            }
+        }
+
+        /// Reports authenticated availability for the warm-connection test adapter.
+        fn probe(&self, _settings: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::available(
+                    "1.0.0",
+                    None,
+                    ProviderAuthStatus::Authenticated {
+                        label: Some("Fixture".into()),
+                        account: None,
+                    },
+                )
+            })
+        }
+
+        /// Keeps a warm connection open after completing turns until `ProviderCommand::Shutdown`.
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            let shutdown_signals = Arc::clone(&self.shutdown_signals);
+            Box::pin(async move {
+                let (commands, mut input) = mpsc::channel(8);
+                let (output, events) = mpsc::channel(8);
+                tokio::spawn(async move {
+                    while let Some(command) = input.recv().await {
+                        match command {
+                            ProviderCommand::Start { turn_id, .. } => {
+                                let _ = output.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                let _ = output
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Completed,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Shutdown => {
+                                shutdown_signals.fetch_add(1, Ordering::AcqRel);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+                Ok(ProviderSession { commands, events })
+            })
+        }
+    }
+
+    /// Verifies `try_auto_archive_candidate` preserves a warm idle connection when SQLite skips archival.
+    #[tokio::test]
+    async fn skipped_auto_archive_candidate_preserves_warm_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let shutdown_signals = Arc::new(AtomicUsize::new(0));
+        let adapter: Arc<dyn ProviderAdapter> = Arc::new(WarmConnectionAdapter {
+            shutdown_signals: Arc::clone(&shutdown_signals),
+        });
+        let runtime = RuntimeBuilder::new(dir.path().join("agent.sqlite3"), [adapter])
+            .build()
+            .unwrap();
+
+        let thread_id = new_thread(&runtime, &ws, "auto-archive-warm").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send(thread_id, turn_id, "warm up".into())
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |change| {
+            matches!(
+                change,
+                ThreadChange::TurnState {
+                    turn_id: id,
+                    status: TurnStatus::Completed,
+                    ..
+                } if *id == turn_id
+            )
+        })
+        .await;
+
+        assert!(
+            runtime
+                .inner
+                .state
+                .lock()
+                .await
+                .connections
+                .contains_key(&thread_id),
+            "completed turn should keep a warm idle connection"
+        );
+        // Pin the thread after candidate discovery would have selected it.
+        runtime.set_thread_pinned(thread_id, true).await.unwrap();
+
+        let now_ms = now_epoch_millis();
+        let result = runtime
+            .try_auto_archive_candidate(thread_id, now_ms + 60_000, now_ms)
+            .await
+            .unwrap();
+        assert!(result.is_none());
+        assert_eq!(shutdown_signals.load(Ordering::Acquire), 0);
+        assert!(
+            runtime
+                .inner
+                .state
+                .lock()
+                .await
+                .connections
+                .contains_key(&thread_id),
+            "skipped auto-archive must leave warm connection intact"
+        );
+
+        runtime.shutdown().await;
+        assert_eq!(shutdown_signals.load(Ordering::Acquire), 1);
     }
 }

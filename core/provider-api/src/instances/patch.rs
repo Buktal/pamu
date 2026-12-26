@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    AcpDistributionKind, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN, MAX_CUSTOM_MODELS_PER_INSTANCE,
-    MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN, MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN,
-    ProviderAccentColor, ProviderConfig, ProviderInstanceConfig, ProviderKind, SECRET_REF_PREFIX,
-    default_true,
+    AcpDistributionKind, CustomModelConfig, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN,
+    MAX_CUSTOM_MODEL_EFFORT_LEVELS, MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_DISPLAY_NAME_CHARS,
+    MAX_ENV_VAR_NAME_LEN, MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN,
+    MAX_MODEL_PREFERENCES_PER_INSTANCE, ProviderAccentColor, ProviderConfig,
+    ProviderInstanceConfig, ProviderKind, SECRET_REF_PREFIX, default_true,
 };
 use crate::{ProviderLaunchSpec, ResolvedProviderLaunch};
 
@@ -163,6 +164,10 @@ pub struct CreateProviderInstanceInput {
     #[serde(default)]
     pub environment: Vec<ProviderEnvVarPatch>,
     pub config: ProviderConfig,
+    #[serde(default)]
+    pub hidden_models: Vec<String>,
+    #[serde(default)]
+    pub favorite_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretFieldPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +194,10 @@ pub struct UpdateProviderInstanceInput {
     pub environment: Option<Vec<ProviderEnvVarPatch>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<ProviderConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_models: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite_models: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<SecretFieldPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -432,21 +441,103 @@ pub fn validate_provider_instance_config(
             "Invalid default reasoning effort identifier",
         ));
     }
+    validate_model_preference_list(&instance.hidden_models, "hidden")?;
+    validate_model_preference_list(&instance.favorite_models, "favorite")?;
     validate_provider_config(&instance.config)
 }
 
-/// Validates custom model identifier count and string bounds for one provider instance.
-fn validate_custom_models(models: &[String]) -> Result<(), ProviderConfigValidationError> {
+/// Checks whether a required single-line string contains non-whitespace text within bounds and no control chars.
+fn is_valid_required_label(raw: &str, max_len: usize) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty() && raw.len() <= max_len && !raw.chars().any(char::is_control)
+}
+
+/// Validates a bounded, case-insensitively deduplicated list of hidden or favorite model identifiers.
+fn validate_model_preference_list(
+    ids: &[String],
+    label: &str,
+) -> Result<(), ProviderConfigValidationError> {
+    if ids.len() > MAX_MODEL_PREFERENCES_PER_INSTANCE {
+        return Err(ProviderConfigValidationError::new(format!(
+            "Model {label} preference count exceeds limit"
+        )));
+    }
+    let mut seen = HashSet::with_capacity(ids.len());
+    for id in ids {
+        if !is_valid_required_label(id, 256) {
+            return Err(ProviderConfigValidationError::new(format!(
+                "Invalid model identifier in {label} preferences"
+            )));
+        }
+        if !seen.insert(id.trim().to_ascii_lowercase()) {
+            return Err(ProviderConfigValidationError::new(format!(
+                "Duplicate model identifier in {label} preferences"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Validates structured custom model entries, capabilities, uniqueness, and bounds for one instance.
+fn validate_custom_models(
+    models: &[CustomModelConfig],
+) -> Result<(), ProviderConfigValidationError> {
     if models.len() > MAX_CUSTOM_MODELS_PER_INSTANCE {
         return Err(ProviderConfigValidationError::new(
             "Custom model count exceeds limit",
         ));
     }
+    let mut seen_ids = HashSet::with_capacity(models.len());
     for model in models {
-        if !is_valid_optional_text(Some(model.as_str()), 256) {
+        let trimmed_id = model.id.trim();
+        if !is_valid_required_label(&model.id, 256) || trimmed_id.eq_ignore_ascii_case("default") {
             return Err(ProviderConfigValidationError::new(
                 "Invalid custom model identifier",
             ));
+        }
+        if !seen_ids.insert(trimmed_id.to_ascii_lowercase()) {
+            return Err(ProviderConfigValidationError::new(
+                "Duplicate custom model identifier",
+            ));
+        }
+        if let Some(display_name) = model.display_name.as_deref()
+            && !is_valid_required_label(display_name, 128)
+        {
+            return Err(ProviderConfigValidationError::new(
+                "Invalid custom model display name",
+            ));
+        }
+        if model.effort_levels.len() > MAX_CUSTOM_MODEL_EFFORT_LEVELS {
+            return Err(ProviderConfigValidationError::new(
+                "Custom model effort level count exceeds limit",
+            ));
+        }
+        let mut seen_efforts = HashSet::with_capacity(model.effort_levels.len());
+        for level in &model.effort_levels {
+            if !is_valid_required_label(level, 32) {
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid custom model effort level",
+                ));
+            }
+            if !seen_efforts.insert(level.trim().to_ascii_lowercase()) {
+                return Err(ProviderConfigValidationError::new(
+                    "Duplicate custom model effort level",
+                ));
+            }
+        }
+        if let Some(default_effort) = model.default_effort.as_deref() {
+            if !is_valid_required_label(default_effort, 32) {
+                return Err(ProviderConfigValidationError::new(
+                    "Invalid custom model default effort",
+                ));
+            }
+            if !seen_efforts.is_empty()
+                && !seen_efforts.contains(&default_effort.trim().to_ascii_lowercase())
+            {
+                return Err(ProviderConfigValidationError::new(
+                    "Custom model default effort must be listed in effort levels",
+                ));
+            }
         }
     }
     Ok(())
@@ -463,7 +554,6 @@ fn validate_provider_config(config: &ProviderConfig) -> Result<(), ProviderConfi
                     "Invalid Claude instance path configuration",
                 ));
             }
-            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Codex(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
@@ -474,7 +564,6 @@ fn validate_provider_config(config: &ProviderConfig) -> Result<(), ProviderConfi
                     "Invalid Codex instance path configuration",
                 ));
             }
-            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Antigravity(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
@@ -492,7 +581,6 @@ fn validate_provider_config(config: &ProviderConfig) -> Result<(), ProviderConfi
                     "Invalid Antigravity API key secret reference",
                 ));
             }
-            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::OpenCode(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
@@ -509,7 +597,6 @@ fn validate_provider_config(config: &ProviderConfig) -> Result<(), ProviderConfi
                     "Invalid OpenCode server password secret reference",
                 ));
             }
-            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Pi(cfg) => {
             if !is_valid_optional_text(cfg.binary_path.as_deref(), MAX_CONFIG_PATH_LEN)
@@ -519,7 +606,6 @@ fn validate_provider_config(config: &ProviderConfig) -> Result<(), ProviderConfi
                     "Invalid Pi instance configuration",
                 ));
             }
-            validate_custom_models(&cfg.custom_models)
         }
         ProviderConfig::Acp(cfg) => {
             if !is_valid_optional_text(cfg.agent_id.as_deref(), 128)
@@ -542,9 +628,9 @@ fn validate_provider_config(config: &ProviderConfig) -> Result<(), ProviderConfi
                     ));
                 }
             }
-            validate_custom_models(&cfg.custom_models)
         }
     }
+    validate_custom_models(config.custom_models())
 }
 
 // Feeds a byte slice into a SHA-256 hasher with a delimiter byte to prevent boundary collisions.
@@ -572,6 +658,18 @@ fn feed_hash_vec(hasher: &mut Sha256, items: &[String]) {
     }
 }
 
+// Feeds structured custom model definitions into a SHA-256 hasher so metadata edits bust catalog caches.
+fn feed_hash_custom_models(hasher: &mut Sha256, models: &[CustomModelConfig]) {
+    feed_hash_bytes(hasher, &(models.len() as u64).to_le_bytes());
+    for model in models {
+        feed_hash_bytes(hasher, model.id.as_bytes());
+        feed_hash_opt(hasher, model.display_name.as_deref());
+        feed_hash_bytes(hasher, &[u8::from(model.supports_vision)]);
+        feed_hash_vec(hasher, &model.effort_levels);
+        feed_hash_opt(hasher, model.default_effort.as_deref());
+    }
+}
+
 /// Computes a deterministic non-secret SHA-256 hex fingerprint for an instance's persisted config + env descriptors.
 /// Used by Rust and TS catalog caches so config edits immediately invalidate stale cache entries.
 pub fn compute_config_fingerprint(
@@ -586,14 +684,12 @@ pub fn compute_config_fingerprint(
             feed_hash_bytes(&mut hasher, b"claude");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.home_path.as_deref());
-            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderConfig::Codex(cfg) => {
             feed_hash_bytes(&mut hasher, b"codex");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.home_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.shadow_home_path.as_deref());
-            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderConfig::Antigravity(cfg) => {
             feed_hash_bytes(&mut hasher, b"antigravity");
@@ -602,20 +698,17 @@ pub fn compute_config_fingerprint(
             feed_hash_opt(&mut hasher, cfg.api_key_secret_ref.as_deref());
             feed_hash_opt(&mut hasher, cfg.gcp_project.as_deref());
             feed_hash_opt(&mut hasher, cfg.gcp_location.as_deref());
-            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderConfig::OpenCode(cfg) => {
             feed_hash_bytes(&mut hasher, b"opencode");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.server_url.as_deref());
             feed_hash_opt(&mut hasher, cfg.server_password_secret_ref.as_deref());
-            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderConfig::Pi(cfg) => {
             feed_hash_bytes(&mut hasher, b"pi");
             feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
             feed_hash_opt(&mut hasher, cfg.launch_args.as_deref());
-            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderConfig::Acp(cfg) => {
             feed_hash_bytes(&mut hasher, b"acp");
@@ -632,9 +725,9 @@ pub fn compute_config_fingerprint(
                     AcpDistributionKind::Uvx => "uvx",
                 }),
             );
-            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
     }
+    feed_hash_custom_models(&mut hasher, config.custom_models());
 
     let mut sorted_env: Vec<&ProviderEnvVarEntry> = environment.iter().collect();
     sorted_env.sort_by(|a, b| a.name.cmp(&b.name));

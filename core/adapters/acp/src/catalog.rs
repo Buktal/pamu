@@ -246,7 +246,9 @@ pub(crate) async fn authenticate_if_configured(
 }
 
 /// Extracts user-configured generic ACP `custom_models` from `spec`.
-pub(crate) fn acp_custom_models(spec: &ProviderLaunchSpec) -> &[String] {
+pub(crate) fn acp_custom_models(
+    spec: &ProviderLaunchSpec,
+) -> &[pamu_provider_api::CustomModelConfig] {
     match &spec.provider_config {
         Some(ProviderConfig::Acp(cfg)) => &cfg.custom_models,
         _ => &[],

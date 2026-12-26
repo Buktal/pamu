@@ -78,8 +78,10 @@ pub(crate) fn continuation_identity(launch: &ResolvedProviderLaunch) -> String {
     }
 }
 
-/// Returns custom model IDs configured on this Claude instance, if any.
-pub(crate) fn custom_models(launch: &ResolvedProviderLaunch) -> &[String] {
+/// Returns custom model entries configured on this Claude instance, if any.
+pub(crate) fn custom_models(
+    launch: &ResolvedProviderLaunch,
+) -> &[pamu_provider_api::CustomModelConfig] {
     match &launch.spec.provider_config {
         Some(ProviderConfig::Claude(cfg)) => &cfg.custom_models,
         _ => &[],

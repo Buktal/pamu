@@ -185,11 +185,21 @@ impl Store {
                 .query_row([thread_id], |row| row.get(0))?;
             max_ordinal + 1
         };
-        let (fallback_instance, fallback_provider): (Option<String>, Option<String>) = tx
-            .prepare_cached("SELECT instance_id, provider FROM threads WHERE id = ?")?
-            .query_row([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))
-            .optional()?
-            .unwrap_or((None, None));
+        let thread_meta: Option<(Option<String>, Option<String>, Option<i64>)> = tx
+            .prepare_cached("SELECT instance_id, provider, archived_at FROM threads WHERE id = ?")?
+            .query_row([thread_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()?;
+        let (fallback_instance, fallback_provider) = match thread_meta {
+            Some((_, _, Some(_))) => {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
+                ));
+            }
+            Some((instance_id, provider, None)) => (instance_id, provider),
+            None => (None, None),
+        };
         let instance_id = turn.instance_id.as_deref().or(fallback_instance.as_deref());
         let provider = turn.provider.as_deref().or(fallback_provider.as_deref());
         tx.prepare_cached(

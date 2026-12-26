@@ -264,6 +264,14 @@ pub struct UsageSummary {
     pub duration_ms_sum: u64,
 }
 
+/// Per-model token total observed on a single local calendar day.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageDailyModelTokens {
+    pub model_id: String,
+    pub total_tokens: u64,
+}
+
 /// One local calendar day data point in the daily trend chart.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -272,6 +280,7 @@ pub struct UsageDailyPoint {
     pub turns: u64,
     pub tokens: UsageTokenBuckets,
     pub cost: UsageCostSummary,
+    pub models: Vec<UsageDailyModelTokens>,
 }
 
 /// One day cell in the 365-day annual activity heatmap.

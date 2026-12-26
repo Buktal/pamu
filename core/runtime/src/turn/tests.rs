@@ -7,7 +7,7 @@ mod failure {
     use super::super::failure::*;
     use super::super::terminal::MAX_STRUCTURED_ITEM_BYTES;
 
-    /// Verifies `build_failure_detail` classifies fallback errors, redacts secrets, and caps raw_detail at 32 KiB.
+    /// Verifies `build_failure_detail` classifies fallback errors, redacts secrets, and caps raw_detail at the 2 MiB safety bound.
     #[test]
     fn builds_classified_redacted_and_bounded_failure_detail() {
         let error_id = Uuid::new_v4();
@@ -127,7 +127,7 @@ mod terminal {
         );
     }
 
-    /// Verifies exact at-limit samples (64 KiB tail, 32 KiB head, 4 KiB preview) do not truncate.
+    /// Verifies exact at-limit samples (64 KiB tail, 2 MiB head, 4 KiB preview) do not truncate.
     #[test]
     fn at_limit_samples_are_preserved_without_truncation() {
         let exact_64k = "a".repeat(MAX_TOOL_OUTPUT_BYTES);
@@ -136,10 +136,15 @@ mod terminal {
         assert_eq!(out_64k.len(), MAX_TOOL_OUTPUT_BYTES);
         assert_eq!(spans_plain_text(&spans_64k).len(), MAX_TOOL_OUTPUT_BYTES);
 
-        let exact_32k = "b".repeat(MAX_STRUCTURED_ITEM_BYTES);
-        let (out_32k, trunc_32k) = truncate_utf8_head(&exact_32k, MAX_STRUCTURED_ITEM_BYTES);
-        assert!(!trunc_32k);
-        assert_eq!(out_32k.len(), MAX_STRUCTURED_ITEM_BYTES);
+        let long_reasoning = "r".repeat(80 * 1024);
+        let (out_80k, trunc_80k) = truncate_utf8_head(&long_reasoning, MAX_STRUCTURED_ITEM_BYTES);
+        assert!(!trunc_80k);
+        assert_eq!(out_80k.len(), 80 * 1024);
+
+        let exact_cap = "b".repeat(MAX_STRUCTURED_ITEM_BYTES);
+        let (out_cap, trunc_cap) = truncate_utf8_head(&exact_cap, MAX_STRUCTURED_ITEM_BYTES);
+        assert!(!trunc_cap);
+        assert_eq!(out_cap.len(), MAX_STRUCTURED_ITEM_BYTES);
 
         let exact_4k = [AnsiSpan {
             text: "c".repeat(MAX_SNAPSHOT_PREVIEW_BYTES),
@@ -175,12 +180,12 @@ mod terminal {
         assert_eq!(spans_plain[0].fg, None);
         assert!(out_plain.chars().all(|ch| ch == 'x'));
 
-        // Head truncation on 32 KiB with 3-byte CJK never splits a character.
-        let over_32k = cjk_unit.repeat((MAX_STRUCTURED_ITEM_BYTES / 3) + 10);
-        let (head_32k, trunc_head) = truncate_utf8_head(&over_32k, MAX_STRUCTURED_ITEM_BYTES);
+        // Head truncation at the 2 MiB safety cap with 3-byte CJK never splits a character.
+        let over_cap = cjk_unit.repeat((MAX_STRUCTURED_ITEM_BYTES / 3) + 10);
+        let (head_cap, trunc_head) = truncate_utf8_head(&over_cap, MAX_STRUCTURED_ITEM_BYTES);
         assert!(trunc_head);
-        assert!(head_32k.len() <= MAX_STRUCTURED_ITEM_BYTES);
-        assert_eq!(head_32k.len() % 3, 0);
+        assert!(head_cap.len() <= MAX_STRUCTURED_ITEM_BYTES);
+        assert_eq!(head_cap.len() % 3, 0);
 
         // Snapshot 4 KiB tail preview preserves span style and stays <= 4 KiB.
         let (preview_4k, trunc_preview) =

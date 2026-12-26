@@ -24,7 +24,7 @@ const CONTROL_RPC_TIMEOUT: Duration = Duration::from_secs(15);
 /// Snapshot of verified startup state retrieved before entering the live turn loop.
 pub(super) struct InitialSessionState {
     pub(super) native_session: String,
-    pub(super) custom_models: Vec<String>,
+    pub(super) custom_models: Vec<pamu_provider_api::CustomModelConfig>,
     pub(super) baseline_model: Option<(String, String)>,
     pub(super) baseline_thinking: Option<String>,
     pub(super) baseline_thinking_applied: Option<String>,
@@ -69,7 +69,7 @@ pub(super) async fn initialize_session(
     let baseline_thinking =
         normalize_reasoning_effort(state.get("thinkingLevel").and_then(Value::as_str));
 
-    let custom_models: Vec<String> = pi_config(&context.launch.spec)
+    let custom_models: Vec<pamu_provider_api::CustomModelConfig> = pi_config(&context.launch.spec)
         .map(|cfg| cfg.custom_models.clone())
         .unwrap_or_default();
 

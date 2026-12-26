@@ -15,8 +15,25 @@ use pamu_provider_api::{MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_WORKSPACE_PROJECT_RU
 use uuid::Uuid;
 
 use super::{
-    ExtensionDiscoveryDiagnostic, ProjectRuleEffectiveness, ProjectRuleEntry, ProjectRuleScope,
+    ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
+    ProjectRuleEffectiveness, ProjectRuleEntry, ProjectRuleScope,
 };
+
+/// Builds a typed project-rule discovery diagnostic entry.
+fn rule_diagnostic(
+    code: &str,
+    severity: ExtensionDiagnosticSeverity,
+    path: Option<String>,
+    message: impl Into<String>,
+) -> ExtensionDiscoveryDiagnostic {
+    ExtensionDiscoveryDiagnostic {
+        domain: ExtensionDiagnosticDomain::Rule,
+        code: code.into(),
+        severity,
+        path,
+        message: message.into(),
+    }
+}
 
 /// Result returned by scanning workspace and user-global project rule files.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,12 +97,12 @@ pub fn discover_project_rules(
         return out;
     };
     let Ok(canonical_exec) = dunce::canonicalize(exec_root) else {
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "rule_root_unreadable".into(),
-            severity: "error".into(),
-            path: Some(exec_root.to_string_lossy().into_owned()),
-            message: "Unable to resolve execution root directory for project rule discovery".into(),
-        });
+        out.diagnostics.push(rule_diagnostic(
+            "rule_root_unreadable",
+            ExtensionDiagnosticSeverity::Error,
+            Some(exec_root.to_string_lossy().into_owned()),
+            "Unable to resolve execution root directory for project rule discovery",
+        ));
         return out;
     };
 
@@ -224,37 +241,36 @@ fn scan_claude_rules_dir(
     seen_paths: &mut HashSet<PathBuf>,
 ) {
     let Ok(canonical_dir) = dunce::canonicalize(rules_dir) else {
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "rule_unreadable".into(),
-            severity: "error".into(),
-            path: Some(display_relative(rules_dir, boundary_root)),
-            message: "Unable to access .claude/rules directory".into(),
-        });
+        out.diagnostics.push(rule_diagnostic(
+            "rule_unreadable",
+            ExtensionDiagnosticSeverity::Error,
+            Some(display_relative(rules_dir, boundary_root)),
+            "Unable to access .claude/rules directory",
+        ));
         return;
     };
     if !pamu_platform::paths::is_within_canonical_root(boundary_root, &canonical_dir) {
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "symlink_escape".into(),
-            severity: "warning".into(),
-            path: Some(display_relative(rules_dir, boundary_root)),
-            message: "Blocked symlink or junction escaping workspace boundary in .claude/rules"
-                .into(),
-        });
+        out.diagnostics.push(rule_diagnostic(
+            "symlink_escape",
+            ExtensionDiagnosticSeverity::Warning,
+            Some(display_relative(rules_dir, boundary_root)),
+            "Blocked symlink or junction escaping workspace boundary in .claude/rules",
+        ));
         return;
     }
 
     let entries = match fs::read_dir(&canonical_dir) {
         Ok(read_dir) => read_dir,
         Err(err) => {
-            out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "rule_unreadable".into(),
-                severity: "error".into(),
-                path: Some(display_relative(rules_dir, boundary_root)),
-                message: format!(
+            out.diagnostics.push(rule_diagnostic(
+                "rule_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(display_relative(rules_dir, boundary_root)),
+                format!(
                     "Cannot read .claude/rules directory: {}",
                     classify_io_err(&err)
                 ),
-            });
+            ));
             return;
         }
     };
@@ -273,12 +289,12 @@ fn scan_claude_rules_dir(
                 }
             }
             Err(err) => {
-                out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                    code: "rule_unreadable".into(),
-                    severity: "error".into(),
-                    path: Some(display_relative(rules_dir, boundary_root)),
-                    message: format!("Error iterating .claude/rules: {}", classify_io_err(&err)),
-                });
+                out.diagnostics.push(rule_diagnostic(
+                    "rule_unreadable",
+                    ExtensionDiagnosticSeverity::Error,
+                    Some(display_relative(rules_dir, boundary_root)),
+                    format!("Error iterating .claude/rules: {}", classify_io_err(&err)),
+                ));
             }
         }
     }
@@ -332,12 +348,12 @@ fn record_workspace_rule(
         Err(err) => {
             // Broken symlink or permission denied on candidate -> emit explicit diagnostic + unreadable entry.
             let msg = format!("Cannot read project rule file: {}", classify_io_err(&err));
-            out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "rule_unreadable".into(),
-                severity: "error".into(),
-                path: Some(display_path.clone()),
-                message: msg.clone(),
-            });
+            out.diagnostics.push(rule_diagnostic(
+                "rule_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(display_path.clone()),
+                msg.clone(),
+            ));
             out.rules.push(ProjectRuleEntry {
                 id: format!("workspace:{display_path}"),
                 title: file_title(candidate),
@@ -358,13 +374,12 @@ fn record_workspace_rule(
 
     // Enforce workspace/Git-root physical boundary to block symlink & NTFS junction escape.
     if !pamu_platform::paths::is_within_canonical_root(boundary_root, &canonical) {
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "symlink_escape".into(),
-            severity: "warning".into(),
-            path: Some(display_path),
-            message: "Blocked project rule symlink/junction pointing outside workspace boundary"
-                .into(),
-        });
+        out.diagnostics.push(rule_diagnostic(
+            "symlink_escape",
+            ExtensionDiagnosticSeverity::Warning,
+            Some(display_path),
+            "Blocked project rule symlink/junction pointing outside workspace boundary",
+        ));
         return false;
     }
 
@@ -433,12 +448,12 @@ fn read_rule_entry(
         }
         Err(err) => {
             let msg = format!("Cannot read project rule file: {}", classify_io_err(&err));
-            out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "rule_unreadable".into(),
-                severity: "error".into(),
-                path: Some(display_path.clone()),
-                message: msg.clone(),
-            });
+            out.diagnostics.push(rule_diagnostic(
+                "rule_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(display_path.clone()),
+                msg.clone(),
+            ));
             ProjectRuleEntry {
                 id,
                 title,
@@ -542,14 +557,14 @@ fn path_entry_exists(path: &Path) -> bool {
 fn mark_rules_truncated(out: &mut DiscoveredProjectRules) {
     if !out.truncated {
         out.truncated = true;
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "rules_truncated".into(),
-            severity: "warning".into(),
-            path: None,
-            message: format!(
+        out.diagnostics.push(rule_diagnostic(
+            "rules_truncated",
+            ExtensionDiagnosticSeverity::Warning,
+            None,
+            format!(
                 "Workspace project rules exceeded cap of {MAX_WORKSPACE_PROJECT_RULES}; remaining files omitted"
             ),
-        });
+        ));
     }
 }
 

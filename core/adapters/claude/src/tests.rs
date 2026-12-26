@@ -43,7 +43,16 @@ mod env {
                 provider_config: Some(ProviderConfig::Claude(ClaudeInstanceConfig {
                     binary_path: Some("  \"/opt/claude\"  ".into()),
                     home_path: Some(home.to_string_lossy().into_owned()),
-                    custom_models: vec!["claude-custom-1".into(), "claude-sonnet-4-6".into()],
+                    custom_models: vec![
+                        pamu_provider_api::CustomModelConfig {
+                            id: "claude-custom-1".into(),
+                            ..Default::default()
+                        },
+                        pamu_provider_api::CustomModelConfig {
+                            id: "claude-sonnet-4-6".into(),
+                            ..Default::default()
+                        },
+                    ],
                 })),
                 ..ProviderLaunchSpec::default()
             },

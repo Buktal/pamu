@@ -16,6 +16,9 @@ pub const MAX_SUBAGENT_TRACE_TOTAL_BYTES: usize = 64 * 1024;
 /// Maximum concurrent read-only subagent detail tabs open in the desktop workspace side pane.
 pub const MAX_OPEN_SUBAGENT_TABS: usize = 8;
 
+/// Maximum active and settled subagent entries retained inside the bottom-dock status capsule popover.
+pub const MAX_CAPSULE_SUBAGENT_ENTRIES: usize = 32;
+
 /// One bounded read-only execution trace entry captured from a native subagent's detail stream.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]

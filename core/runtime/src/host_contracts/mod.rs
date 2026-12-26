@@ -30,16 +30,18 @@ pub use marketplace::{
     MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin, MarketplaceVersionState,
 };
 pub use settings::{
-    CURRENT_SETTINGS_VERSION, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
-    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch, LanguagePreference,
-    MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE,
-    MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT,
-    ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings, ProviderDefaultsPatch,
-    ThemePreference, WindowState,
+    AUTO_ARCHIVE_ALLOWED_DAYS, AUTO_ARCHIVE_MAX_BATCH_THREADS, AUTO_ARCHIVE_SCAN_INTERVAL_MS,
+    AUTO_ARCHIVE_STARTUP_DELAY_MS, CURRENT_SETTINGS_VERSION, DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
+    DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
+    DesktopSettingsPatch, LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS,
+    MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE,
+    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode,
+    OutboundProxySettings, ProviderDefaultsPatch, ThemePreference, WindowState,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, ProviderAuthChangedEvent,
-    StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus, UiFailure, UncleanExitInfo,
+    StartupRecoveryState, ThreadActivityEvent, ThreadActivityStatus, ThreadsAutoArchivedEvent,
+    UiFailure, UncleanExitInfo,
 };
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
@@ -74,6 +76,9 @@ pub const RUNTIME_QUOTA_UPDATED_EVENT: &str = "pamu://runtime-quota-updated";
 
 /// Tauri event channel broadcasting lightweight non-sensitive thread activity transitions across workspaces.
 pub const RUNTIME_THREAD_ACTIVITY_EVENT: &str = "pamu://runtime-thread-activity";
+
+/// Tauri event channel emitted when background auto-archive moves idle threads into the archive.
+pub const THREADS_AUTO_ARCHIVED_EVENT: &str = "pamu://threads-auto-archived";
 
 /// Tauri event channel emitted when watched expanded workspace directories change on disk.
 pub const WORKSPACE_DIRS_CHANGED_EVENT: &str = "pamu://workspace-dirs-changed";

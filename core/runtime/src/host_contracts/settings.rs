@@ -46,6 +46,21 @@ pub const MAX_DISABLED_USER_SKILLS: usize = 256;
 /// Maximum character length for a persisted external editor identifier or custom command path.
 pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
 
+/// Default inactivity retention period (in days) for automatic thread archiving.
+pub const DEFAULT_AUTO_ARCHIVE_AFTER_DAYS: u16 = 30;
+
+/// Allowed inactivity retention periods (in days) selectable for automatic thread archiving.
+pub const AUTO_ARCHIVE_ALLOWED_DAYS: &[u16] = &[3, 7, 14, 30];
+
+/// Initial delay (milliseconds) after window creation before the first background auto-archive scan.
+pub const AUTO_ARCHIVE_STARTUP_DELAY_MS: u64 = 10_000;
+
+/// Fixed interval (milliseconds) between periodic background auto-archive scans (5 minutes).
+pub const AUTO_ARCHIVE_SCAN_INTERVAL_MS: u64 = 5 * 60 * 1000;
+
+/// Maximum number of inactive candidate threads processed per auto-archive sweep pass.
+pub const AUTO_ARCHIVE_MAX_BATCH_THREADS: usize = 256;
+
 /// Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -155,6 +170,9 @@ pub struct DesktopSettings {
     pub onboarding_dismissed: bool,
     pub terminal_shell: Option<String>,
     pub auto_check_updates: bool,
+    pub auto_download_and_install_updates: bool,
+    pub auto_archive_enabled: bool,
+    pub auto_archive_after_days: u16,
     pub worktrees_directory: Option<String>,
     pub previous_worktrees_directories: Vec<String>,
     pub external_mcp_servers: BTreeMap<String, ExternalMcpServerConfig>,
@@ -180,6 +198,9 @@ impl Default for DesktopSettings {
             onboarding_dismissed: false,
             terminal_shell: None,
             auto_check_updates: true,
+            auto_download_and_install_updates: false,
+            auto_archive_enabled: false,
+            auto_archive_after_days: DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
             worktrees_directory: None,
             previous_worktrees_directories: Vec::new(),
             external_mcp_servers: BTreeMap::new(),
@@ -198,6 +219,7 @@ impl Default for DesktopSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedWorktreeRootsInfo {
+    pub default_base_directory: String,
     pub default_directory: String,
     pub configured_directory: Option<String>,
     pub effective_directory: String,
@@ -241,6 +263,12 @@ pub struct DesktopSettingsPatch {
     pub terminal_shell: Option<Option<String>>,
     #[serde(default)]
     pub auto_check_updates: Option<bool>,
+    #[serde(default)]
+    pub auto_download_and_install_updates: Option<bool>,
+    #[serde(default)]
+    pub auto_archive_enabled: Option<bool>,
+    #[serde(default)]
+    pub auto_archive_after_days: Option<u16>,
     #[serde(default, with = "double_option")]
     #[specta(optional, type = Option<String>)]
     pub worktrees_directory: Option<Option<String>>,

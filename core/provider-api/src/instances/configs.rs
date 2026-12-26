@@ -6,6 +6,21 @@ use serde::{Deserialize, Serialize};
 use super::{AcpDistributionKind, AcpSourceKind, AntigravityAuthMethod, ProviderKind};
 use crate::ProviderAuthStatus;
 
+/// Structured custom model entry persisted on a provider instance.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomModelConfig {
+    pub id: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub supports_vision: bool,
+    #[serde(default)]
+    pub effort_levels: Vec<String>,
+    #[serde(default)]
+    pub default_effort: Option<String>,
+}
+
 /// Typed persisted configuration for a Claude Code provider instance.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -15,7 +30,7 @@ pub struct ClaudeInstanceConfig {
     #[serde(default)]
     pub home_path: Option<String>,
     #[serde(default)]
-    pub custom_models: Vec<String>,
+    pub custom_models: Vec<CustomModelConfig>,
 }
 
 /// Typed persisted configuration for a Codex provider instance.
@@ -29,7 +44,7 @@ pub struct CodexInstanceConfig {
     #[serde(default)]
     pub shadow_home_path: Option<String>,
     #[serde(default)]
-    pub custom_models: Vec<String>,
+    pub custom_models: Vec<CustomModelConfig>,
 }
 
 /// Typed persisted configuration for a Google Antigravity provider instance.
@@ -48,7 +63,7 @@ pub struct AntigravityInstanceConfig {
     #[serde(default)]
     pub gcp_location: Option<String>,
     #[serde(default)]
-    pub custom_models: Vec<String>,
+    pub custom_models: Vec<CustomModelConfig>,
 }
 
 /// Live lifecycle event streamed during an in-app Google Antigravity OAuth login session.
@@ -97,7 +112,7 @@ pub struct OpenCodeInstanceConfig {
     #[serde(default)]
     pub server_password_secret_ref: Option<String>,
     #[serde(default)]
-    pub custom_models: Vec<String>,
+    pub custom_models: Vec<CustomModelConfig>,
 }
 
 /// Typed persisted configuration for a Pi provider instance.
@@ -109,7 +124,7 @@ pub struct PiInstanceConfig {
     #[serde(default)]
     pub launch_args: Option<String>,
     #[serde(default)]
-    pub custom_models: Vec<String>,
+    pub custom_models: Vec<CustomModelConfig>,
 }
 
 /// Typed persisted configuration for a generic ACP provider instance (`local` and `registry` slots).
@@ -130,7 +145,7 @@ pub struct AcpInstanceConfig {
     #[serde(default)]
     pub distribution: Option<AcpDistributionKind>,
     #[serde(default)]
-    pub custom_models: Vec<String>,
+    pub custom_models: Vec<CustomModelConfig>,
 }
 
 /// Discriminated union holding the strongly typed configuration block for one provider kind.
@@ -188,6 +203,30 @@ impl ProviderConfig {
         match self {
             Self::OpenCode(cfg) => cfg.server_url.as_deref(),
             _ => None,
+        }
+    }
+
+    /// Returns the structured custom models configured on this instance.
+    pub fn custom_models(&self) -> &[CustomModelConfig] {
+        match self {
+            Self::Claude(cfg) => &cfg.custom_models,
+            Self::Codex(cfg) => &cfg.custom_models,
+            Self::Antigravity(cfg) => &cfg.custom_models,
+            Self::OpenCode(cfg) => &cfg.custom_models,
+            Self::Pi(cfg) => &cfg.custom_models,
+            Self::Acp(cfg) => &cfg.custom_models,
+        }
+    }
+
+    /// Replaces the structured custom models configured on this instance.
+    pub fn set_custom_models(&mut self, models: Vec<CustomModelConfig>) {
+        match self {
+            Self::Claude(cfg) => cfg.custom_models = models,
+            Self::Codex(cfg) => cfg.custom_models = models,
+            Self::Antigravity(cfg) => cfg.custom_models = models,
+            Self::OpenCode(cfg) => cfg.custom_models = models,
+            Self::Pi(cfg) => cfg.custom_models = models,
+            Self::Acp(cfg) => cfg.custom_models = models,
         }
     }
 

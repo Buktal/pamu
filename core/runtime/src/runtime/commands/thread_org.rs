@@ -2,11 +2,13 @@
 //! execution settings updates, manual rename with title lock, pin/unpin, archive/restore,
 //! and archived thread queries. All SQLite I/O executes strictly outside `Mutex<State>`.
 
-use pamu_provider_api::PermissionMode;
+use pamu_provider_api::{PermissionMode, ProviderCommand, SubagentStatus};
+use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
+    host_contracts::AUTO_ARCHIVE_MAX_BATCH_THREADS,
     model::{
         ArchivedThreadsQuery, ComposerDraftRecord, Thread, ThreadChange, UpsertComposerDraftInput,
     },
@@ -14,9 +16,25 @@ use crate::{
         AgentRuntime,
         connection::{settle_drained_connection_subagents, teardown_provider_connection},
     },
-    storage::normalize_and_validate_title,
+    storage::{PendingStoreWrite, normalize_and_validate_title},
     support::now_epoch_millis,
 };
+
+type IdleConnectionHandle = Option<(mpsc::Sender<ProviderCommand>, watch::Receiver<()>)>;
+type DrainedSubagents = Vec<(Uuid, String, SubagentStatus)>;
+
+/// Drains non-terminal subagents and detaches any idle provider connection while `state.lock()` is held.
+fn detach_idle_connection(
+    state: &mut crate::runtime::state::State,
+    thread_id: Uuid,
+) -> (IdleConnectionHandle, DrainedSubagents) {
+    let drained = state.drain_connection_subagents(thread_id);
+    let idle = state
+        .connections
+        .remove(&thread_id)
+        .map(|conn| (conn.commands, conn.closed));
+    (idle, drained)
+}
 
 /// Builds a `ThreadChange::ThreadMetadataUpdated` payload mirroring all live metadata fields of `thread`.
 fn metadata_update_change(thread: &Thread) -> ThreadChange {
@@ -200,16 +218,7 @@ impl AgentRuntime {
                 store.rename_thread(thread_id, &normalized, 0)
             })
             .await?;
-        {
-            let mut state = self.inner.state.lock().await;
-            state.cache_thread_meta(&updated);
-            let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
-            self.inner
-                .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
-        }
+        self.publish_thread_metadata(thread_id, &updated).await;
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
     }
@@ -235,7 +244,49 @@ impl AgentRuntime {
             .store
             .write(move |store| store.set_thread_pinned(thread_id, pinned_at, 0))
             .await?;
-        {
+        self.publish_thread_metadata(thread_id, &updated).await;
+        self.annotate_thread_instance_status(&mut updated).await;
+        Ok(updated)
+    }
+
+    /// Publishes updated thread metadata to in-memory cache, live subscribers, and detached seq storage.
+    async fn publish_thread_metadata(&self, thread_id: Uuid, updated: &Thread) {
+        let mut state = self.inner.state.lock().await;
+        state.cache_thread_meta(updated);
+        let next_seq = state.broadcast_change(thread_id, metadata_update_change(updated));
+        self.inner
+            .store
+            .enqueue_write_detached("advance thread seq", move |store| {
+                store.advance_thread_seq(thread_id, next_seq)
+            });
+    }
+
+    /// Settles drained subagent summaries and tears down a detached idle provider connection off-lock.
+    async fn teardown_idle_connection(
+        &self,
+        thread_id: Uuid,
+        idle_connection: IdleConnectionHandle,
+        drained_subagents: DrainedSubagents,
+        now_ms: i64,
+    ) {
+        settle_drained_connection_subagents(&self.inner, thread_id, drained_subagents, now_ms)
+            .await;
+        if let Some((commands, closed)) = idle_connection {
+            teardown_provider_connection(None, commands, closed).await;
+        }
+    }
+
+    /// Awaits a FIFO-enqueued archive write, then publishes metadata and detaches any idle connection only if archived.
+    async fn finalize_archive_write(
+        &self,
+        thread_id: Uuid,
+        archive_write: PendingStoreWrite<Option<Thread>>,
+        now_ms: i64,
+    ) -> Result<Option<Thread>, RuntimeError> {
+        let Some(mut updated) = archive_write.await? else {
+            return Ok(None);
+        };
+        let (idle_connection, drained_subagents) = {
             let mut state = self.inner.state.lock().await;
             state.cache_thread_meta(&updated);
             let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
@@ -244,9 +295,16 @@ impl AgentRuntime {
                 .enqueue_write_detached("advance thread seq", move |store| {
                     store.advance_thread_seq(thread_id, next_seq)
                 });
-        }
+            if state.thread_work_status(thread_id).has_any_blocking_work() {
+                (None, Vec::new())
+            } else {
+                detach_idle_connection(&mut state, thread_id)
+            }
+        };
+        self.teardown_idle_connection(thread_id, idle_connection, drained_subagents, now_ms)
+            .await;
         self.annotate_thread_instance_status(&mut updated).await;
-        Ok(updated)
+        Ok(Some(updated))
     }
 
     /// Archives an idle thread (auto-unpinning it and tearing down any idle provider session)
@@ -264,46 +322,25 @@ impl AgentRuntime {
         self.inner.ensure_thread_seq(thread_id).await?;
 
         let now_ms = now_epoch_millis();
-        let (idle_connection, drained_subagents) = {
-            let mut state = self.inner.state.lock().await;
+        let archive_write = {
+            let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
             if state.thread_work_status(thread_id).has_any_blocking_work() {
                 return Err(RuntimeError::Core(
                     crate::error::RuntimeCoreError::ActiveTurnCannotArchive,
                 ));
             }
-            let drained = state.drain_connection_subagents(thread_id);
-            let idle = state
-                .connections
-                .remove(&thread_id)
-                .map(|conn| (conn.commands, conn.closed));
-            (idle, drained)
-        };
-
-        let mut updated = self
-            .inner
-            .store
-            .write(move |store| store.archive_thread(thread_id, now_ms, 0))
-            .await?;
-        {
-            let mut state = self.inner.state.lock().await;
-            state.cache_thread_meta(&updated);
-            let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
+            // Enqueue under `state.lock()` so SQLite FIFO ordering matches in-memory turn staging.
             self.inner
                 .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
-        }
+                .enqueue_write(move |store| store.archive_thread(thread_id, now_ms, 0).map(Some))
+        };
 
-        settle_drained_connection_subagents(&self.inner, thread_id, drained_subagents, now_ms)
-            .await;
-        if let Some((commands, closed)) = idle_connection {
-            teardown_provider_connection(None, commands, closed).await;
-        }
-
-        self.annotate_thread_instance_status(&mut updated).await;
-        Ok(updated)
+        self.finalize_archive_write(thread_id, archive_write, now_ms)
+            .await?
+            .ok_or(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ThreadNotFound,
+            ))
     }
 
     /// Restores an archived thread back to its workspace's active list and broadcasts updated metadata.
@@ -313,6 +350,7 @@ impl AgentRuntime {
             state.ensure_thread_mutable(thread_id)?;
         }
         self.inner.ensure_thread_seq(thread_id).await?;
+        let now_ms = now_epoch_millis();
         {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
@@ -320,20 +358,89 @@ impl AgentRuntime {
         let mut updated = self
             .inner
             .store
-            .write(move |store| store.restore_thread(thread_id, 0))
+            .write(move |store| store.restore_thread(thread_id, now_ms, 0))
             .await?;
-        {
-            let mut state = self.inner.state.lock().await;
-            state.cache_thread_meta(&updated);
-            let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
-            self.inner
-                .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
-        }
+        self.publish_thread_metadata(thread_id, &updated).await;
         self.annotate_thread_instance_status(&mut updated).await;
         Ok(updated)
+    }
+
+    /// Attempts to auto-archive one inactive candidate thread without interrupting active or deleting work.
+    pub(crate) async fn try_auto_archive_candidate(
+        &self,
+        thread_id: Uuid,
+        cutoff_epoch_ms: i64,
+        now_ms: i64,
+    ) -> Result<Option<Thread>, RuntimeError> {
+        if let Err(err) = self.inner.ensure_thread_seq(thread_id).await {
+            if matches!(
+                err,
+                RuntimeError::Core(crate::error::RuntimeCoreError::ThreadNotFound)
+            ) {
+                return Ok(None);
+            }
+            return Err(err);
+        }
+        let archive_write = {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+            if state.deleting_threads.contains(&thread_id)
+                || state.thread_work_status(thread_id).has_any_blocking_work()
+            {
+                return Ok(None);
+            }
+            // Enqueue under `state.lock()` so SQLite FIFO ordering matches in-memory turn staging.
+            self.inner.store.enqueue_write(move |store| {
+                store.archive_thread_if_inactive(thread_id, cutoff_epoch_ms, now_ms, 0)
+            })
+        };
+
+        self.finalize_archive_write(thread_id, archive_write, now_ms)
+            .await
+    }
+
+    /// Scans up to `AUTO_ARCHIVE_MAX_BATCH_THREADS` inactive unpinned threads and archives idle ones.
+    pub async fn auto_archive_inactive_threads(
+        &self,
+        cutoff_epoch_ms: i64,
+    ) -> Result<Vec<Thread>, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_not_shutting_down()?;
+        }
+        let candidates = self
+            .inner
+            .store
+            .read(move |store| {
+                store.list_auto_archive_candidate_ids(
+                    cutoff_epoch_ms,
+                    AUTO_ARCHIVE_MAX_BATCH_THREADS,
+                )
+            })
+            .await?;
+        let now_ms = now_epoch_millis();
+        let mut archived_threads = Vec::new();
+        for thread_id in candidates {
+            match self
+                .try_auto_archive_candidate(thread_id, cutoff_epoch_ms, now_ms)
+                .await
+            {
+                Ok(Some(archived)) => archived_threads.push(archived),
+                Ok(None) => {}
+                Err(err) => {
+                    if archived_threads.is_empty() {
+                        return Err(err);
+                    }
+                    log::warn!(
+                        target: "pamu::runtime",
+                        "auto-archive sweep stopped after archiving {} threads: {err}",
+                        archived_threads.len()
+                    );
+                    break;
+                }
+            }
+        }
+        Ok(archived_threads)
     }
 
     /// Lists archived threads filtered by workspace, keyword, and sort order.

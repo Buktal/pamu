@@ -9,9 +9,9 @@ use uuid::Uuid;
 use crate::{
     support::time::local_date_string,
     usage::{
-        PricingSyncStatus, UsageCostSummary, UsageDailyPoint, UsageDashboardQuery,
-        UsageDashboardSnapshot, UsageHeatmapDay, UsageModelBreakdown, UsageProviderBreakdown,
-        UsageSummary, UsageThreadBreakdown, UsageTokenBuckets,
+        PricingSyncStatus, UsageCostSummary, UsageDailyModelTokens, UsageDailyPoint,
+        UsageDashboardQuery, UsageDashboardSnapshot, UsageHeatmapDay, UsageModelBreakdown,
+        UsageProviderBreakdown, UsageSummary, UsageThreadBreakdown, UsageTokenBuckets,
     },
 };
 
@@ -71,6 +71,7 @@ pub(super) struct DashboardAccumulator {
     active_providers: BTreeSet<String>,
     active_models: BTreeSet<(String, String)>,
     daily: BTreeMap<String, UsageBucketAccum>,
+    daily_models: BTreeMap<String, BTreeMap<String, u64>>,
     heatmap: BTreeMap<String, UsageBucketAccum>,
     providers: BTreeMap<(String, Option<String>), UsageBucketAccum>,
     models: BTreeMap<(String, String), UsageBucketAccum>,
@@ -185,6 +186,13 @@ impl DashboardAccumulator {
             .entry(fact.date_local.to_string())
             .or_default()
             .add_fact(fact);
+        let daily_model_total = self
+            .daily_models
+            .entry(fact.date_local.to_string())
+            .or_default()
+            .entry(model_label.to_string())
+            .or_default();
+        *daily_model_total = daily_model_total.saturating_add(fact.tokens.total_tokens);
         self.providers
             .entry((
                 fact.provider.to_string(),
@@ -347,16 +355,32 @@ impl DashboardAccumulator {
             cost: self.cost,
             duration_ms_sum: self.duration_ms_sum,
         };
+        let mut daily_models = self.daily_models;
         let daily_series = self
             .daily
             .into_iter()
             .map(|(date, mut d)| {
                 d.cost.finalize();
+                let mut models: Vec<UsageDailyModelTokens> = daily_models
+                    .remove(&date)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(model_id, total_tokens)| UsageDailyModelTokens {
+                        model_id,
+                        total_tokens,
+                    })
+                    .collect();
+                models.sort_by(|a, b| {
+                    b.total_tokens
+                        .cmp(&a.total_tokens)
+                        .then_with(|| a.model_id.cmp(&b.model_id))
+                });
                 UsageDailyPoint {
                     date,
                     turns: d.turns,
                     tokens: d.tokens,
                     cost: d.cost,
+                    models,
                 }
             })
             .collect();
