@@ -78,7 +78,7 @@ impl AcpConversation {
             return Ok(());
         }
         let built = self.build_gated_mcp_servers();
-        let opened = match self.context.native_session.as_deref() {
+        let opened = match self.context.native_session_id.as_deref() {
             Some(native) => {
                 restore(
                     &self.cx,

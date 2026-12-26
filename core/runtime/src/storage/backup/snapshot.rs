@@ -234,6 +234,7 @@ fn write_and_verify_temp_snapshot(
     dest_conn
         .close()
         .map_err(|(_, err)| StorageError::Database(err))?;
+    crate::storage::store::restrict_database_file_permissions(temp_path);
     Ok(())
 }
 

@@ -62,10 +62,10 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
 pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSession, ProviderError> {
     let launch_args =
         resolve_settings_launch_args(&context.launch.spec).map_err(ProviderError::InvalidConfig)?;
-    let native_session = context.native_session.clone();
+    let native_session_id = context.native_session_id.clone();
     let workspace = context.workspace.clone();
     let (extension, canonical_workspace) = tokio::task::spawn_blocking(move || {
-        if let Some(session_path) = native_session.as_deref()
+        if let Some(session_path) = native_session_id.as_deref()
             && !Path::new(session_path).is_file()
         {
             return Err(ProviderError::InvalidConfig(format!(
@@ -84,7 +84,7 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
     let path = locate(&context.launch.spec)?;
     let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
     let args = build_pi_connect_args(
-        context.native_session.as_deref(),
+        context.native_session_id.as_deref(),
         &launch_args,
         &extension,
         context.workspace_trust.workspace_extensions_trusted,
@@ -105,13 +105,13 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
 /// Builds CLI arguments for launching a Pi RPC session, injecting `--no-extensions` on
 /// untrusted workspaces while retaining Pamu's own embedded approval extension (`--extension`).
 pub(crate) fn build_pi_connect_args(
-    native_session: Option<&str>,
+    native_session_id: Option<&str>,
     launch_args: &[String],
     extension_path: &Path,
     workspace_extensions_trusted: bool,
 ) -> Vec<String> {
     let mut args = vec!["--mode".into(), "rpc".into()];
-    if let Some(session_path) = native_session {
+    if let Some(session_path) = native_session_id {
         args.push("--session".into());
         args.push(session_path.to_string());
     }

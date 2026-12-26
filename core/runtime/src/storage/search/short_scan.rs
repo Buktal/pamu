@@ -1,16 +1,12 @@
-//! Bounded short-query (1-2 character) fallback scanning, batch `assistant_text` loading,
+//! Bounded short-query (1-2 character) fallback scanning, flat cross-thread `assistant_text` loading,
 //! and pre-joined candidate document evaluation for full-text thread search (ADR 0005).
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::params;
+use rusqlite::{Row, params};
 use uuid::Uuid;
 
-use crate::{
-    RuntimeError,
-    model::TurnItem,
-    storage::{Store, THREAD_TITLE_SQL},
-};
+use crate::{RuntimeError, model::TurnItem, storage::Store};
 
 use super::{
     index::{DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, DOC_KIND_TITLE},
@@ -21,15 +17,52 @@ use super::{
     },
 };
 
+const TITLE_SCAN_SELECT: &str = "\
+SELECT t.id AS thread_id, t.workspace_id,
+       w.name AS workspace_name,
+       t.execution_root_path AS workspace_path,
+       t.title AS thread_title,
+       t.updated_at AS thread_updated_at
+FROM threads t
+LEFT JOIN workspaces w ON w.id = t.workspace_id
+WHERE t.side_chat_parent_thread_id IS NULL";
+
+const DOC_SCAN_SELECT: &str = "\
+SELECT d.id AS doc_id, d.thread_id, d.turn_id, d.doc_kind,
+       t.workspace_id,
+       w.name AS workspace_name,
+       t.execution_root_path AS workspace_path,
+       t.title AS thread_title,
+       t.updated_at AS thread_updated_at,
+       tu.prompt AS turn_prompt,
+       tu.started_at AS turn_started_at
+FROM thread_search_docs d
+JOIN threads t ON t.id = d.thread_id
+LEFT JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN turns tu ON tu.id = d.turn_id
+WHERE d.doc_kind IN ('prompt', 'assistant')
+  AND t.side_chat_parent_thread_id IS NULL";
+
 /// Active thread title row inspected during short-query (1-2 char) scans.
 struct ActiveTitleRow {
-    rowid: i64,
     thread_id: Uuid,
     workspace_id: Option<Uuid>,
     workspace_name: Option<String>,
     workspace_path: String,
     thread_title: Option<String>,
     thread_updated_at: i64,
+}
+
+/// Decodes one `ActiveTitleRow` from a short-scan title query.
+fn read_active_title_row(row: &Row<'_>) -> rusqlite::Result<ActiveTitleRow> {
+    Ok(ActiveTitleRow {
+        thread_id: row.get("thread_id")?,
+        workspace_id: row.get("workspace_id")?,
+        workspace_name: row.get("workspace_name")?,
+        workspace_path: row.get("workspace_path")?,
+        thread_title: row.get("thread_title")?,
+        thread_updated_at: row.get("thread_updated_at")?,
+    })
 }
 
 /// Matches active thread title rows against short-query tokens and collects deduplicated title hits.
@@ -51,7 +84,7 @@ fn collect_short_title_hits(
         title_hits.insert(
             row.thread_id,
             (
-                row.rowid,
+                row.thread_updated_at,
                 ThreadSearchHit {
                     thread_id: row.thread_id,
                     workspace_id: row.workspace_id,
@@ -71,7 +104,7 @@ fn collect_short_title_hits(
 }
 
 impl Store {
-    /// Loads up to `limit` newest thread titles for short-query scanning and reports truncation.
+    /// Loads up to `limit` newest thread titles using branched SQL so SQLite matches partial/prefix indexes.
     fn load_active_title_rows(
         &self,
         workspace_id: Option<Uuid>,
@@ -79,38 +112,36 @@ impl Store {
         limit: usize,
     ) -> Result<(Vec<ActiveTitleRow>, bool), RuntimeError> {
         let fetch_limit = limit.saturating_add(1) as i64;
-        let sql = format!(
-            "SELECT t.rowid, t.id AS thread_id, t.workspace_id,
-                    w.name AS workspace_name,
-                    t.workspace AS workspace_path,
-                    {THREAD_TITLE_SQL} AS thread_title,
-                    t.updated_at AS thread_updated_at
-             FROM threads t
-             LEFT JOIN workspaces w ON w.id = t.workspace_id
-             WHERE t.side_chat_parent_thread_id IS NULL
-               AND (?3 = 1 OR t.archived_at IS NULL)
-               AND (?1 IS NULL OR t.workspace_id = ?1)
-             ORDER BY t.updated_at DESC, t.rowid DESC
-             LIMIT ?2"
-        );
-        let mut stmt = self.connection.prepare_cached(&sql)?;
-        let mut rows: Vec<ActiveTitleRow> = stmt
-            .query_map(
-                params![workspace_id, fetch_limit, i64::from(include_archived)],
-                |row| {
-                    Ok(ActiveTitleRow {
-                        rowid: row.get("rowid")?,
-                        thread_id: row.get("thread_id")?,
-                        workspace_id: row.get("workspace_id")?,
-                        workspace_name: row.get("workspace_name")?,
-                        workspace_path: row.get("workspace_path")?,
-                        thread_title: row.get("thread_title")?,
-                        thread_updated_at: row.get("thread_updated_at")?,
-                    })
-                },
-            )?
-            .collect::<Result<_, _>>()?;
-        drop(stmt);
+        let mut rows: Vec<ActiveTitleRow> = match (workspace_id, include_archived) {
+            (Some(ws_id), false) => self
+                .connection
+                .prepare_cached(&format!(
+                    "{TITLE_SCAN_SELECT} AND t.workspace_id = ?1 AND t.archived_at IS NULL ORDER BY t.updated_at DESC, t.id DESC LIMIT ?2"
+                ))?
+                .query_map(params![ws_id, fetch_limit], read_active_title_row)?
+                .collect::<Result<_, _>>()?,
+            (Some(ws_id), true) => self
+                .connection
+                .prepare_cached(&format!(
+                    "{TITLE_SCAN_SELECT} AND t.workspace_id = ?1 ORDER BY t.updated_at DESC, t.id DESC LIMIT ?2"
+                ))?
+                .query_map(params![ws_id, fetch_limit], read_active_title_row)?
+                .collect::<Result<_, _>>()?,
+            (None, false) => self
+                .connection
+                .prepare_cached(&format!(
+                    "{TITLE_SCAN_SELECT} AND t.archived_at IS NULL ORDER BY t.updated_at DESC, t.id DESC LIMIT ?1"
+                ))?
+                .query_map([fetch_limit], read_active_title_row)?
+                .collect::<Result<_, _>>()?,
+            (None, true) => self
+                .connection
+                .prepare_cached(&format!(
+                    "{TITLE_SCAN_SELECT} ORDER BY t.updated_at DESC, t.id DESC LIMIT ?1"
+                ))?
+                .query_map([fetch_limit], read_active_title_row)?
+                .collect::<Result<_, _>>()?,
+        };
 
         let capped = rows.len() > limit;
         if capped {
@@ -119,7 +150,7 @@ impl Store {
         Ok((rows, capped))
     }
 
-    /// Loads one keyset-paginated batch of prompt and assistant documents strictly older than `before_doc_id`.
+    /// Loads one keyset-paginated batch of prompt and assistant docs strictly older than `before_doc_id`.
     fn load_short_scan_doc_batch(
         &self,
         workspace_id: Option<Uuid>,
@@ -128,39 +159,43 @@ impl Store {
         batch_limit: usize,
     ) -> Result<Vec<CandidateDocRow>, RuntimeError> {
         let fetch_limit = batch_limit as i64;
+        let ws_clause = if workspace_id.is_some() {
+            " AND t.workspace_id = ?2"
+        } else {
+            ""
+        };
+        let archived_clause = if include_archived {
+            ""
+        } else {
+            " AND t.archived_at IS NULL"
+        };
+        let cursor_clause = if before_doc_id.is_some() {
+            if workspace_id.is_some() {
+                " AND d.id < ?3"
+            } else {
+                " AND d.id < ?2"
+            }
+        } else {
+            ""
+        };
         let sql = format!(
-            "SELECT d.doc_id, d.thread_id, d.turn_id, d.doc_kind,
-                    t.workspace_id,
-                    w.name AS workspace_name,
-                    t.workspace AS workspace_path,
-                    {THREAD_TITLE_SQL} AS thread_title,
-                    t.updated_at AS thread_updated_at,
-                    tu.prompt AS turn_prompt,
-                    tu.started_at AS turn_started_at
-             FROM thread_search_docs d
-             JOIN threads t ON t.id = d.thread_id
-             LEFT JOIN workspaces w ON w.id = t.workspace_id
-             LEFT JOIN turns tu ON tu.thread_id = d.thread_id AND tu.id = d.turn_id
-             WHERE d.doc_kind IN ('prompt', 'assistant')
-               AND t.side_chat_parent_thread_id IS NULL
-               AND (?3 = 1 OR t.archived_at IS NULL)
-               AND (?1 IS NULL OR t.workspace_id = ?1)
-               AND (?4 IS NULL OR d.doc_id < ?4)
-             ORDER BY d.doc_id DESC
-             LIMIT ?2"
+            "{DOC_SCAN_SELECT}{archived_clause}{ws_clause}{cursor_clause} ORDER BY d.id DESC LIMIT ?1"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
-        let rows: Vec<CandidateDocRow> = stmt
-            .query_map(
-                params![
-                    workspace_id,
-                    fetch_limit,
-                    i64::from(include_archived),
-                    before_doc_id
-                ],
-                read_candidate_doc_row,
-            )?
-            .collect::<Result<_, _>>()?;
+        let rows: Vec<CandidateDocRow> = match (workspace_id, before_doc_id) {
+            (Some(ws_id), Some(cursor)) => stmt
+                .query_map(params![fetch_limit, ws_id, cursor], read_candidate_doc_row)?
+                .collect::<Result<_, _>>()?,
+            (Some(ws_id), None) => stmt
+                .query_map(params![fetch_limit, ws_id], read_candidate_doc_row)?
+                .collect::<Result<_, _>>()?,
+            (None, Some(cursor)) => stmt
+                .query_map(params![fetch_limit, cursor], read_candidate_doc_row)?
+                .collect::<Result<_, _>>()?,
+            (None, None) => stmt
+                .query_map([fetch_limit], read_candidate_doc_row)?
+                .collect::<Result<_, _>>()?,
+        };
         Ok(rows)
     }
 
@@ -251,59 +286,47 @@ impl Store {
         })
     }
 
-    /// Batch-loads concatenated `assistant_text` prose grouped by `thread_id` in 200-ID chunks so
-    /// SQLite seeks the `(thread_id, turn_id, item_id)` clustered primary key cleanly.
+    /// Batch-loads concatenated `assistant_text` prose across all candidate `turn_id`s in 250-ID chunks.
     pub(super) fn batch_load_assistant_bodies(
         &self,
         candidates: &[CandidateDocRow],
-    ) -> Result<HashMap<(Uuid, Uuid), String>, RuntimeError> {
-        const CHUNK_SIZE: usize = 200;
-        let mut seen: HashSet<(Uuid, Uuid)> = HashSet::new();
-        let mut turn_ids_by_thread: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    ) -> Result<HashMap<Uuid, String>, RuntimeError> {
+        const CHUNK_SIZE: usize = 250;
+        let mut seen: HashSet<Uuid> = HashSet::new();
+        let mut turn_ids: Vec<Uuid> = Vec::new();
         for row in candidates {
             if row.doc_kind == DOC_KIND_ASSISTANT
                 && let Some(turn_id) = row.turn_id
-                && seen.insert((row.thread_id, turn_id))
+                && seen.insert(turn_id)
             {
-                turn_ids_by_thread
-                    .entry(row.thread_id)
-                    .or_default()
-                    .push(turn_id);
+                turn_ids.push(turn_id);
             }
         }
-        if turn_ids_by_thread.is_empty() {
+        if turn_ids.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let mut parts_by_turn: HashMap<(Uuid, Uuid), Vec<String>> = HashMap::new();
-        for (thread_id, turn_ids) in turn_ids_by_thread {
-            for chunk in turn_ids.chunks(CHUNK_SIZE) {
-                let placeholders = vec!["?"; chunk.len()].join(", ");
-                let sql = format!(
-                    "SELECT turn_id, payload_json FROM turn_items
-                     WHERE thread_id = ? AND kind = 'assistant_text' AND turn_id IN ({placeholders})
-                     ORDER BY ordinal ASC"
-                );
-                let mut stmt = self.connection.prepare(&sql)?;
-                let mut param_refs: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
-                param_refs.push(&thread_id);
-                for turn_id in chunk {
-                    param_refs.push(turn_id);
-                }
-                let rows = stmt.query_map(param_refs.as_slice(), |row| {
-                    Ok((row.get::<_, Uuid>(0)?, row.get::<_, String>(1)?))
-                })?;
-                for item in rows {
-                    let (turn_id, payload_json) = item?;
-                    if let Ok(TurnItem::AssistantText { text, .. }) =
-                        serde_json::from_str::<TurnItem>(&payload_json)
-                        && !text.trim().is_empty()
-                    {
-                        parts_by_turn
-                            .entry((thread_id, turn_id))
-                            .or_default()
-                            .push(text);
-                    }
+        let mut parts_by_turn: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for chunk in turn_ids.chunks(CHUNK_SIZE) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT turn_id, payload_json FROM turn_items
+                 WHERE turn_id IN ({placeholders}) AND kind = 'assistant_text'
+                 ORDER BY turn_id ASC, ordinal ASC"
+            );
+            let mut stmt = self.connection.prepare(&sql)?;
+            let param_refs: Vec<&dyn rusqlite::ToSql> =
+                chunk.iter().map(|id| id as &dyn rusqlite::ToSql).collect();
+            let rows = stmt.query_map(param_refs.as_slice(), |row| {
+                Ok((row.get::<_, Uuid>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for item in rows {
+                let (turn_id, payload_json) = item?;
+                if let Ok(TurnItem::AssistantText { text, .. }) =
+                    serde_json::from_str::<TurnItem>(&payload_json)
+                    && !text.trim().is_empty()
+                {
+                    parts_by_turn.entry(turn_id).or_default().push(text);
                 }
             }
         }
@@ -317,7 +340,7 @@ impl Store {
 /// Evaluates one pre-joined candidate document against query tokens without issuing extra SQL queries.
 pub(super) fn evaluate_candidate_doc(
     row: CandidateDocRow,
-    assistant_bodies: &HashMap<(Uuid, Uuid), String>,
+    assistant_bodies: &HashMap<Uuid, String>,
     normalized: &str,
     tokens: &[&str],
     snippet_max_chars: usize,
@@ -360,7 +383,7 @@ pub(super) fn evaluate_candidate_doc(
                     None => return,
                 }
             } else {
-                match assistant_bodies.get(&(row.thread_id, turn_id)) {
+                match assistant_bodies.get(&turn_id) {
                     Some(text) => text.as_str(),
                     None => return,
                 }

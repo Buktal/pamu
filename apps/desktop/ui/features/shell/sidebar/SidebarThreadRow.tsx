@@ -353,7 +353,7 @@ export function SidebarThreadRow({
       return;
     }
 
-    if (thread.titleLocked && validation.title === thread.title) {
+    if (thread.isTitleLocked && validation.title === thread.title) {
       cancelRename();
       return;
     }

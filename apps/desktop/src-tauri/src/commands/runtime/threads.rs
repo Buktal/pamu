@@ -6,9 +6,8 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
-        ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview,
-        ComposerDraftRecord, CreateThread, DeleteThreadResult, Thread, ThreadDeletePreview,
-        UpsertComposerDraftInput,
+        ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview, CreateThread,
+        DeleteThreadResult, Thread, ThreadDeletePreview, ThreadDraftRecord, UpsertThreadDraftInput,
     },
     worktrees::DeleteThreadOptions,
 };
@@ -49,44 +48,44 @@ pub async fn agent_list_side_chats(
         .map_err(HostCommandError::from)
 }
 
-/// Loads the persisted bounded composer draft for one thread, if present.
+/// Loads the persisted bounded thread draft for one thread, if present.
 #[tauri::command]
-pub async fn agent_get_composer_draft(
+pub async fn agent_get_thread_draft(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     thread_id: Uuid,
-) -> HostResult<Option<ComposerDraftRecord>> {
+) -> HostResult<Option<ThreadDraftRecord>> {
     host.require_services()?
         .runtime
-        .get_composer_draft(thread_id)
+        .get_thread_draft(thread_id)
         .await
         .map_err(HostCommandError::from)
 }
 
-/// Upserts a bounded composer draft for one thread into SQLite (`composer_drafts`).
+/// Upserts a bounded thread draft for one thread into SQLite (`thread_drafts`).
 #[tauri::command]
-pub async fn agent_upsert_composer_draft(
+pub async fn agent_upsert_thread_draft(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
-    input: UpsertComposerDraftInput,
-) -> HostResult<ComposerDraftRecord> {
+    input: UpsertThreadDraftInput,
+) -> HostResult<ThreadDraftRecord> {
     host.require_services()?
         .runtime
-        .upsert_composer_draft(input)
+        .upsert_thread_draft(input)
         .await
         .map_err(HostCommandError::from)
 }
 
-/// Deletes any persisted composer draft for one thread.
+/// Deletes any persisted thread draft for one thread.
 #[tauri::command]
-pub async fn agent_delete_composer_draft(
+pub async fn agent_delete_thread_draft(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     thread_id: Uuid,
 ) -> HostResult<bool> {
     host.require_services()?
         .runtime
-        .delete_composer_draft(thread_id)
+        .delete_thread_draft(thread_id)
         .await
         .map_err(HostCommandError::from)
 }

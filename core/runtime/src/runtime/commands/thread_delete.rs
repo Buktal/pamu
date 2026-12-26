@@ -133,7 +133,7 @@ impl AgentRuntime {
                         continue;
                     };
                     let turns = store.count_turns(thread_id)?;
-                    rows.push((thread_id, thread.native_session, turns));
+                    rows.push((thread_id, thread.native_session_id, turns));
                 }
                 Ok(rows)
             })
@@ -145,13 +145,13 @@ impl AgentRuntime {
         let mut active_turn_count = 0usize;
         let mut pending_interaction_count = 0usize;
 
-        for (thread_id, native_session, turn_count) in records {
+        for (thread_id, native_session_id, turn_count) in records {
             if state.deleting_threads.contains(&thread_id) {
                 continue;
             }
             thread_count += 1;
             total_local_turn_count = total_local_turn_count.saturating_add(turn_count);
-            if native_session
+            if native_session_id
                 .as_deref()
                 .is_some_and(|session| !session.trim().is_empty())
             {
@@ -310,7 +310,7 @@ impl AgentRuntime {
         let in_memory_native_session = state
             .thread_meta
             .peek(&thread_id)
-            .and_then(|meta| meta.native_session.as_deref())
+            .and_then(|meta| meta.native_session_id.as_deref())
             .is_some_and(|session| !session.trim().is_empty());
 
         Ok(ThreadDeletePreview {
@@ -322,7 +322,7 @@ impl AgentRuntime {
             pending_interaction_count,
             has_native_session: in_memory_native_session
                 || thread
-                    .native_session
+                    .native_session_id
                     .as_deref()
                     .is_some_and(|session| !session.trim().is_empty()),
             is_archived: thread.archived_at.is_some(),

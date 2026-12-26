@@ -35,7 +35,7 @@
 | `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                     | `50` 条               |
 | `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                | `200` / `3` 字符      |
 | `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                | `50` / `240`          |
-| `COMPOSER_DRAFT_MAX_BYTES` / `MAX_COMPOSER_DRAFTS`               | `256 KiB` / `64` 线程 |
+| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                   | `256 KiB` / `64` 线程 |
 | `MAX_WORKSPACES`（`storage/workspaces.rs`）                      | `200`                 |
 
 ### 本地定时任务

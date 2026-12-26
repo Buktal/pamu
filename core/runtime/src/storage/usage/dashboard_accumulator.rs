@@ -42,7 +42,7 @@ enum ThreadGroupKey {
     DeletedThread {
         provider: String,
         instance_id: Option<String>,
-        native_session: Option<String>,
+        native_session_id: Option<String>,
         title_snapshot: Option<String>,
     },
 }
@@ -97,7 +97,7 @@ pub(super) struct RawUsageRow {
     pub(super) display_title: Option<String>,
     pub(super) instance_id: Option<String>,
     pub(super) provider: String,
-    pub(super) native_session: Option<String>,
+    pub(super) native_session_id: Option<String>,
     pub(super) model_id: Option<String>,
     pub(super) completed_at: i64,
     pub(super) duration_ms: u64,
@@ -121,7 +121,7 @@ pub(super) fn read_raw_usage_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ra
         display_title: row.get(1)?,
         instance_id: row.get(2)?,
         provider: row.get(3)?,
-        native_session: row.get(4)?,
+        native_session_id: row.get(4)?,
         model_id: row.get(5)?,
         completed_at,
         duration_ms: row.get::<_, Option<i64>>(7)?.unwrap_or(0).max(0) as u64,
@@ -217,7 +217,7 @@ impl DashboardAccumulator {
             None => ThreadGroupKey::DeletedThread {
                 provider: row.provider.clone(),
                 instance_id: row.instance_id.clone(),
-                native_session: row.native_session,
+                native_session_id: row.native_session_id,
                 title_snapshot: row.display_title.clone(),
             },
         };

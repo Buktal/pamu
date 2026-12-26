@@ -264,26 +264,26 @@ describe("daily-driver conversation & composer loop", () => {
     const fakeBridge = installFakeTauriBridge();
     const restore = installTestTransports({
       agent: {
-        getComposerDraft: async (threadId) => {
+        getThreadDraft: async (threadId) => {
           getCalls += 1;
           return {
             threadId,
-            text: `persisted-${threadId}`,
-            richDocJson: null,
-            referencesJson: null,
-            truncated: false,
+            prompt: `persisted-${threadId}`,
+            richPromptJson: null,
+            references: [],
+            isTruncated: false,
             updatedAt: 1_700_000_000_000,
           };
         },
-        upsertComposerDraft: async (input) => ({
+        upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
-          text: input.text,
-          richDocJson: input.richDocJson ?? null,
-          referencesJson: input.referencesJson ?? null,
-          truncated: false,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
     try {
@@ -327,15 +327,15 @@ describe("daily-driver conversation & composer loop", () => {
     const fakeBridge = installFakeTauriBridge();
     const restore = installTestTransports({
       agent: {
-        upsertComposerDraft: async (input) => ({
+        upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
-          text: input.text,
-          richDocJson: input.richDocJson ?? null,
-          referencesJson: input.referencesJson ?? null,
-          truncated: false,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
     const followupMessages = {
@@ -677,15 +677,15 @@ describe("daily-driver conversation & composer loop", () => {
         cancelStagedAttachment: async (stagedId) => {
           cancelledStagedIds.push(stagedId);
         },
-        upsertComposerDraft: async (input) => ({
+        upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
-          text: input.text,
-          richDocJson: input.richDocJson ?? null,
-          referencesJson: input.referencesJson ?? null,
-          truncated: false,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
     const makeAttachment = (
@@ -930,15 +930,15 @@ describe("daily-driver conversation & composer loop", () => {
     const fakeBridge = installFakeTauriBridge();
     const restore = installTestTransports({
       agent: {
-        upsertComposerDraft: async (input) => ({
+        upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
-          text: input.text,
-          richDocJson: input.richDocJson ?? null,
-          referencesJson: input.referencesJson ?? null,
-          truncated: false,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
     const staleRef: WorkspaceReference = {
@@ -1133,15 +1133,15 @@ describe("daily-driver conversation & composer loop", () => {
     const fakeBridge = installFakeTauriBridge();
     const restore = installTestTransports({
       agent: {
-        upsertComposerDraft: async (input) => ({
+        upsertThreadDraft: async (input) => ({
           threadId: input.threadId,
-          text: input.text,
-          richDocJson: input.richDocJson ?? null,
-          referencesJson: input.referencesJson ?? null,
-          truncated: false,
+          prompt: input.prompt,
+          richPromptJson: input.richPromptJson ?? null,
+          references: input.references ?? [],
+          isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
-        deleteComposerDraft: async () => true,
+        deleteThreadDraft: async () => true,
       },
     });
     const ref: WorkspaceReference = {

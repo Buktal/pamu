@@ -1,4 +1,4 @@
-//! Structured compaction `ProviderEvent` projection onto active live turns and `context_usage_pending`.
+//! Structured compaction `ProviderEvent` projection onto active live turns and `is_context_usage_pending`.
 //! Uses cached in-memory thread metadata and non-blocking FIFO SQLite writes so `Mutex<State>` never blocks.
 
 use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnStatus};
@@ -14,7 +14,7 @@ use super::ActiveCompaction;
 
 impl State {
     /// Applies structured `CompactionStarted`, `CompactionCompleted`, and `CompactionFailed` events
-    /// onto the active live turn and updates `context_usage_pending` when post-compaction usage is absent.
+    /// onto the active live turn and updates `is_context_usage_pending` when post-compaction usage is absent.
     pub(in crate::runtime) fn receive_compaction_event(
         &mut self,
         thread_id: Uuid,
@@ -95,7 +95,7 @@ impl State {
             });
     }
 
-    /// Marks the compaction item completed and updates `context_usage` or `context_usage_pending`.
+    /// Marks the compaction item completed and updates `context_usage` or `is_context_usage_pending`.
     fn handle_compaction_completed(
         &mut self,
         thread_id: Uuid,

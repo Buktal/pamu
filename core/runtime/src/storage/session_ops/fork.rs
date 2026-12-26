@@ -3,6 +3,8 @@
 //! subagents, queue state, and checkpoints), appends the terminal `TurnItem::ForkNotice` item, and
 //! updates the FTS5 search index inside a single transaction.
 
+use std::path::Path;
+
 use pamu_provider_api::{ProviderAccentColor, TurnStatus};
 use rusqlite::params;
 use uuid::Uuid;
@@ -17,6 +19,10 @@ use crate::{
         search::{
             DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, extract_assistant_text_for_turn,
             upsert_title_index, upsert_turn_doc_index,
+        },
+        threads::{
+            compute_worktree_identity_key, derive_auto_title, normalize_stored_title,
+            trim_non_empty,
         },
     },
 };
@@ -43,6 +49,7 @@ fn is_fork_copyable_item(item: &TurnItem) -> bool {
 fn insert_forked_thread_row(
     tx: &rusqlite::Transaction<'_>,
     child: &Thread,
+    resolved_title: Option<&str>,
     now_ms: i64,
 ) -> Result<(), RuntimeError> {
     let sanitized_snapshot = child
@@ -52,14 +59,17 @@ fn insert_forked_thread_row(
         .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
         .transpose()
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-    let worktree_path_str = child
-        .worktree_path
-        .as_deref()
-        .map(|path| {
-            path.to_str()
-                .ok_or(RuntimeError::Core(RuntimeCoreError::InvalidPath))
-        })
-        .transpose()?;
+    let worktree_path_str = trim_non_empty(
+        child
+            .worktree_path
+            .as_deref()
+            .map(|path| {
+                path.to_str()
+                    .ok_or(RuntimeError::Core(RuntimeCoreError::InvalidPath))
+            })
+            .transpose()?,
+    );
+    let worktree_identity_key = compute_worktree_identity_key(worktree_path_str.map(Path::new));
     let workspace_str = child
         .workspace
         .to_str()
@@ -73,41 +83,44 @@ fn insert_forked_thread_row(
                 .ok_or(RuntimeError::Core(RuntimeCoreError::InvalidPath))
         })
         .transpose()?;
+    let native_session_id = trim_non_empty(child.native_session_id.as_deref());
 
     tx.prepare_cached(
         "INSERT INTO threads (
-             id, workspace_id, workspace, worktree_path, worktree_branch,
-             provider, executable_path, server_url, instance_id, instance_display_name,
-             instance_accent_color, instance_config_snapshot, title, title_locked,
-             native_session, forked_from_thread_id, forked_from_turn_id,
-             forked_from_turn_ordinal, import_source_provider, imported_at,
-             context_used_tokens, context_max_tokens, context_usage_pending, permission_mode, model_id,
-             reasoning_effort, created_at, updated_at
+             id, workspace_id, execution_root_path, worktree_path, worktree_identity_key,
+             worktree_branch, provider_id, instance_id, executable_path, server_url,
+             instance_display_name, instance_accent_color, instance_config_json,
+             native_session_id, forked_from_thread_id, forked_from_turn_id,
+             forked_from_turn_ordinal, import_source_provider_id, is_import_history_truncated,
+             imported_at, context_used_tokens, context_max_tokens, is_context_usage_pending,
+             permission_mode, model_id, reasoning_effort, title, is_title_locked,
+             created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?, ?, ?)",
     )?
     .execute(params![
             child.id,
             child.workspace_id,
             workspace_str,
             worktree_path_str,
+            worktree_identity_key,
             child.worktree_branch,
             child.provider.provider,
+            child.instance_id,
             executable_path_str,
             child.provider.server_url,
-            child.instance_id,
             child.instance_display_name,
             child.instance_accent_color.map(ProviderAccentColor::as_str),
             sanitized_snapshot,
-            child.title,
-            child.title_locked as i64,
-            child.native_session,
+            native_session_id,
             child.forked_from_thread_id,
             child.forked_from_turn_id,
             child.forked_from_turn_ordinal.map(i64::from),
             child.permission_mode.as_str(),
             child.model_id,
             child.reasoning_effort,
+            resolved_title,
+            child.is_title_locked as i64,
             now_ms,
             now_ms,
         ],
@@ -174,13 +187,9 @@ fn insert_forked_turns_in_tx(
     turns: &[Turn],
 ) -> Result<(), RuntimeError> {
     for turn in turns {
-        let attachments_json = (!turn.attachments.is_empty())
-            .then(|| serde_json::to_string(&turn.attachments))
-            .transpose()
+        let attachments_json = serde_json::to_string(&turn.attachments)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let references_json = (!turn.references.is_empty())
-            .then(|| serde_json::to_string(&turn.references))
-            .transpose()
+        let references_json = serde_json::to_string(&turn.references)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
         let failure_json = match turn.failure.as_ref() {
             Some(detail) => Some(
@@ -198,25 +207,28 @@ fn insert_forked_turns_in_tx(
 
         tx.prepare_cached(
             "INSERT INTO turns (
-                 thread_id, id, kind, ordinal, instance_id, provider, model_id,
-                 prompt, status, permission_mode, attachments_json, references_json,
+                 id, thread_id, ordinal, kind, provider_id, instance_id, model_id,
+                 permission_mode, prompt, attachments_json, references_json, status,
                  failure_json, started_at, completed_at
              )
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(params![
-            child.id,
             turn.id,
-            turn.kind.as_str(),
+            child.id,
             i64::from(turn.ordinal),
-            turn.instance_id.as_deref().unwrap_or(&child.instance_id),
+            turn.kind.as_str(),
             turn.provider.as_deref().unwrap_or(&child.provider.provider),
-            turn.model_id.as_deref(),
-            turn.prompt,
-            turn.status.as_str(),
+            turn.instance_id.as_deref().unwrap_or(&child.instance_id),
+            turn.model_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
             turn.permission_mode.as_str(),
+            turn.prompt,
             attachments_json,
             references_json,
+            turn.status.as_str(),
             failure_json,
             turn.started_at,
             turn.completed_at,
@@ -227,13 +239,11 @@ fn insert_forked_turns_in_tx(
                 .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
             tx.prepare_cached(
                 "INSERT INTO turn_items (
-                     thread_id, turn_id, item_id, ordinal, kind, status,
-                     payload_json, created_at, completed_at
+                     turn_id, id, ordinal, kind, status, payload_json, created_at, completed_at
                  )
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )?
             .execute(params![
-                child.id,
                 turn.id,
                 item.id(),
                 item_ordinal as i64,
@@ -246,7 +256,7 @@ fn insert_forked_turns_in_tx(
         }
 
         upsert_turn_doc_index(tx, child.id, turn.id, DOC_KIND_PROMPT, &turn.prompt)?;
-        let assistant_text = extract_assistant_text_for_turn(tx, child.id, turn.id)?;
+        let assistant_text = extract_assistant_text_for_turn(tx, turn.id)?;
         upsert_turn_doc_index(tx, child.id, turn.id, DOC_KIND_ASSISTANT, &assistant_text)?;
     }
     Ok(())
@@ -262,12 +272,13 @@ impl Store {
     ) -> Result<Thread, RuntimeError> {
         let tx = self.write_tx()?;
         let child = &input.child_thread;
-        let native_session = child.native_session.as_deref().ok_or_else(|| {
-            RuntimeError::SessionOps(SessionOpsError::ForkFailed(
-                "分叉子线程缺少新的原生会话标识".into(),
-            ))
-        })?;
-        if let Some(owner) = find_owner_in_tx(&tx, &child.instance_id, native_session)?
+        let native_session_id =
+            trim_non_empty(child.native_session_id.as_deref()).ok_or_else(|| {
+                RuntimeError::SessionOps(SessionOpsError::ForkFailed(
+                    "分叉子线程缺少新的原生会话标识".into(),
+                ))
+            })?;
+        if let Some(owner) = find_owner_in_tx(&tx, &child.instance_id, native_session_id)?
             && owner.thread_id != child.id
         {
             return Err(RuntimeError::SessionOps(
@@ -277,11 +288,17 @@ impl Store {
             ));
         }
 
-        insert_forked_thread_row(&tx, child, now_ms)?;
         let turns_to_insert =
             prepare_forked_turn_copies(child, input.copied_turns, input.fork_notice, now_ms);
+        let resolved_title = normalize_stored_title(child.title.as_deref()).or_else(|| {
+            turns_to_insert
+                .iter()
+                .map(|turn| derive_auto_title(&turn.prompt))
+                .find(|title| !title.is_empty())
+        });
+        insert_forked_thread_row(&tx, child, resolved_title.as_deref(), now_ms)?;
         insert_forked_turns_in_tx(&tx, child, &turns_to_insert)?;
-        upsert_title_index(&tx, child.id, child.title.as_deref())?;
+        upsert_title_index(&tx, child.id, resolved_title.as_deref())?;
         let hydrated = tx.query_row(
             &format!("{THREAD_SELECT} WHERE t.id = ?"),
             [child.id],

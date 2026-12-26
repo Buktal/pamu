@@ -73,12 +73,12 @@ impl ProviderAdapter for CodexAdapter {
     /// Reads normalized read-only turn history for one Codex native thread via `thread/read`.
     fn read_native_session_history(
         &self,
-        native_session: String,
+        native_session_id: String,
         workspace: Option<PathBuf>,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         Box::pin(sessions::run_read_native_session_history(
-            native_session,
+            native_session_id,
             workspace,
             launch,
         ))

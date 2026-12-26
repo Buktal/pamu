@@ -34,9 +34,9 @@ use super::handoff::{BuiltHandoffPayload, build_deterministic_handoff, prepend_h
 pub(in crate::runtime) struct PendingHandoff {
     pub handoff_id: Uuid,
     pub from_instance_id: String,
-    pub from_provider: String,
+    pub from_provider_id: String,
     pub to_instance_id: String,
-    pub to_provider: String,
+    pub to_provider_id: String,
     pub strategy: ContextHandoffStrategy,
     pub carried_turn_count: u32,
     pub omitted_turn_count: u32,
@@ -50,9 +50,9 @@ impl PendingHandoff {
         Self {
             handoff_id: record.id,
             from_instance_id: record.from_instance_id,
-            from_provider: record.from_provider,
+            from_provider_id: record.from_provider_id,
             to_instance_id: record.to_instance_id,
-            to_provider: record.to_provider,
+            to_provider_id: record.to_provider_id,
             strategy: record.strategy,
             carried_turn_count: record.carried_turn_count,
             omitted_turn_count: record.omitted_turn_count,
@@ -160,7 +160,7 @@ async fn compute_switch_plan(
         == target_resolved.runtime_launch.spec.provider
         && source_identity.is_some()
         && source_identity == target_identity
-        && record.native_session.is_some();
+        && record.native_session_id.is_some();
 
     let (strategy, should_carry) =
         if target_resolved.instance_id == record.instance_id || same_continuation_identity {
@@ -248,9 +248,9 @@ async fn persist_provider_switch_tx(
     let target_accent_color = target_resolved.accent_color;
     let target_settings = target_resolved.sanitized_spec.clone();
     let from_instance_id = plan.record.instance_id.clone();
-    let from_provider = plan.record.provider.provider.clone();
+    let from_provider_id = plan.record.provider.provider.clone();
     let from_model_id = plan.record.model_id.clone();
-    let source_native_session = plan.record.native_session.clone();
+    let source_native_session_id = plan.record.native_session_id.clone();
     let strategy = plan.strategy;
     let carried_turn_count = plan.payload.carried_turn_count;
     let omitted_turn_count = plan.payload.omitted_turn_count;
@@ -267,7 +267,7 @@ async fn persist_provider_switch_tx(
                 target_model_id: target_model_id.as_deref(),
                 target_reasoning_effort: target_effort.as_deref(),
                 strategy,
-                source_native_session: source_native_session.as_deref(),
+                source_native_session_id: source_native_session_id.as_deref(),
                 seq: 0,
             };
             let handoff_input = NewContextHandoffInput {
@@ -275,10 +275,10 @@ async fn persist_provider_switch_tx(
                 thread_id,
                 turn_id: None,
                 from_instance_id: &from_instance_id,
-                from_provider: &from_provider,
+                from_provider_id: &from_provider_id,
                 from_model_id: from_model_id.as_deref(),
                 to_instance_id: &target_instance_id,
-                to_provider: &target_settings.provider,
+                to_provider_id: &target_settings.provider,
                 to_model_id: target_model_id.as_deref(),
                 strategy,
                 status: handoff_status,
@@ -304,7 +304,7 @@ fn broadcast_provider_switch_updates(state: &mut State, updated_thread: &Thread)
             instance_display_name: updated_thread.instance_display_name.clone(),
             instance_accent_color: updated_thread.instance_accent_color,
             instance_deleted: false,
-            native_session: updated_thread.native_session.clone(),
+            native_session_id: updated_thread.native_session_id.clone(),
         },
     );
     let _ = state.broadcast_change(
@@ -318,7 +318,7 @@ fn broadcast_provider_switch_updates(state: &mut State, updated_thread: &Thread)
         updated_thread.id,
         ThreadChange::ThreadMetadataUpdated {
             title: updated_thread.title.clone(),
-            title_locked: updated_thread.title_locked,
+            is_title_locked: updated_thread.is_title_locked,
             pinned_at: updated_thread.pinned_at,
             archived_at: updated_thread.archived_at,
             permission_mode: updated_thread.permission_mode,
@@ -341,9 +341,9 @@ fn stage_pending_handoff(
         PendingHandoff {
             handoff_id,
             from_instance_id: plan.record.instance_id,
-            from_provider: plan.record.provider.provider,
+            from_provider_id: plan.record.provider.provider,
             to_instance_id: updated_thread.instance_id.clone(),
-            to_provider: updated_thread.provider.provider.clone(),
+            to_provider_id: updated_thread.provider.provider.clone(),
             strategy: plan.strategy,
             carried_turn_count: plan.payload.carried_turn_count,
             omitted_turn_count: plan.payload.omitted_turn_count,
@@ -359,9 +359,9 @@ fn build_handoff_turn_item(pending: &PendingHandoff) -> TurnItem {
         id: format!("handoff-{}", pending.handoff_id),
         handoff_id: pending.handoff_id,
         from_instance_id: pending.from_instance_id.clone(),
-        from_provider: pending.from_provider.clone(),
+        from_provider_id: pending.from_provider_id.clone(),
         to_instance_id: pending.to_instance_id.clone(),
-        to_provider: pending.to_provider.clone(),
+        to_provider_id: pending.to_provider_id.clone(),
         strategy: pending.strategy,
         carried_turn_count: pending.carried_turn_count,
         omitted_turn_count: pending.omitted_turn_count,
@@ -420,9 +420,9 @@ impl AgentRuntime {
         Ok(ProviderSwitchPreview {
             thread_id: request.thread_id,
             from_instance_id: plan.record.instance_id,
-            from_provider: plan.record.provider.provider,
+            from_provider_id: plan.record.provider.provider,
             to_instance_id: target_resolved.instance_id,
-            to_provider: target_resolved.runtime_launch.spec.provider,
+            to_provider_id: target_resolved.runtime_launch.spec.provider,
             strategy: plan.strategy,
             estimated_carried_turns: plan.payload.carried_turn_count,
             estimated_omitted_turns: plan.payload.omitted_turn_count,

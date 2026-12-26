@@ -61,7 +61,7 @@ export interface SessionImportDialogState {
   setScope: (scope: SessionImportScope) => Promise<void>;
   setTimeRange: (timeRange: SessionImportTimeRange) => void;
   setKeyword: (keyword: string) => void;
-  toggleSelectCandidate: (nativeSession: string) => void;
+  toggleSelectCandidate: (nativeSessionId: string) => void;
   selectAllCandidates: (nativeSessions: readonly string[]) => void;
   clearSelection: () => void;
   reload: () => Promise<void>;
@@ -364,17 +364,17 @@ function buildSelectionAndFilterActions(
     setKeyword: (keyword) => set({ keyword }),
 
     // Toggles selection membership for one directly selectable candidate row.
-    toggleSelectCandidate: (nativeSession) => {
+    toggleSelectCandidate: (nativeSessionId) => {
       const state = get();
       const target = state.sessions.find(
-        (item) => item.nativeSession === nativeSession,
+        (item) => item.nativeSessionId === nativeSessionId,
       );
       if (!target || !isCandidateDirectlySelectable(target)) return;
-      const exists = state.selectedIds.includes(nativeSession);
+      const exists = state.selectedIds.includes(nativeSessionId);
       set({
         selectedIds: exists
-          ? state.selectedIds.filter((id) => id !== nativeSession)
-          : [...state.selectedIds, nativeSession],
+          ? state.selectedIds.filter((id) => id !== nativeSessionId)
+          : [...state.selectedIds, nativeSessionId],
       });
     },
 
@@ -384,7 +384,7 @@ function buildSelectionAndFilterActions(
       const selectableSet = new Set(
         state.sessions
           .filter(isCandidateDirectlySelectable)
-          .map((item) => item.nativeSession),
+          .map((item) => item.nativeSessionId),
       );
       const next = nativeSessions.filter((id) => selectableSet.has(id));
       set({ selectedIds: [...new Set(next)] });
@@ -468,7 +468,7 @@ function buildScanAndImportActions(
     importCandidateAsCopy: async (candidate) => {
       const state = get();
       const item: ImportNativeSessionItem = {
-        nativeSession: candidate.nativeSession,
+        nativeSessionId: candidate.nativeSessionId,
         workspaceId:
           state.scope === "current" && state.scopedWorkspaceId
             ? state.scopedWorkspaceId
@@ -482,7 +482,7 @@ function buildScanAndImportActions(
         get,
         set,
         items: [item],
-        copySessionId: candidate.nativeSession,
+        copySessionId: candidate.nativeSessionId,
         getSessionGen,
       });
     },

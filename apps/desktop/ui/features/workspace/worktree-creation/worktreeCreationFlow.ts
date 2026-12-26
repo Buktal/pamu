@@ -315,7 +315,7 @@ export function notifyWorktreeBootstrap(
               items: [
                 {
                   extensionKind: "project_hook",
-                  itemKey: setupHook.itemKey,
+                  extensionKey: setupHook.extensionKey,
                   declarationDigest: setupHook.declarationDigest,
                 },
               ],

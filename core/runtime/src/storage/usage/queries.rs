@@ -30,7 +30,7 @@ struct UsageDateWindow<'a> {
 
 impl Store {
     /// Queries reconciled dashboard usage combining `usage_records` and `usage_daily_rollups`,
-    /// using `jiff`-computed `[start_ms, end_ms)` integer bounds on `idx_usage_records_completed_at`.
+    /// using `jiff`-computed `[start_ms, end_ms)` integer bounds on `idx_usage_records_completed`.
     pub fn query_usage_dashboard(
         &self,
         query: &UsageDashboardQuery,
@@ -92,13 +92,7 @@ impl Store {
         let rollup_min_date = range_start_str
             .as_deref()
             .map(|_| heatmap_start_str.as_str());
-        let workspace_rollup_filter = query.workspace_id.map(|id| id.to_string());
-        self.ingest_rollup_rows(
-            &mut acc,
-            workspace_rollup_filter.as_deref(),
-            rollup_min_date,
-            window,
-        )?;
+        self.ingest_rollup_rows(&mut acc, query.workspace_id, rollup_min_date, window)?;
         let (raw_record_count, rollup_row_count) = self.usage_table_counts()?;
         Ok(acc.into_snapshot(
             query,
@@ -122,7 +116,7 @@ impl Store {
     ) -> Result<(), RuntimeError> {
         const SELECT_COLS: &str =
             "SELECT u.thread_id, COALESCE(t.title, u.thread_title_snapshot) AS display_title,
-                    u.instance_id, u.provider, u.native_session, u.model_id,
+                    u.instance_id, u.provider_id, u.native_session_id, u.model_id,
                     u.completed_at, u.duration_ms,
                     u.input_tokens, u.output_tokens, u.cache_read_tokens,
                     u.cache_write_tokens, u.reasoning_tokens, u.reported_cost_nanodollars
@@ -133,20 +127,22 @@ impl Store {
             (Some(ws_id), Some(start), Some(end)) => self
                 .connection
                 .prepare_cached(&format!(
-                    "{SELECT_COLS} WHERE u.workspace_id = ?1 AND u.completed_at >= ?2 AND u.completed_at < ?3"
+                    "{SELECT_COLS} WHERE u.workspace_id IS NOT NULL AND u.workspace_id = ?1 AND u.completed_at >= ?2 AND u.completed_at < ?3"
                 ))?
                 .query_map(params![ws_id, start, end], read_raw_usage_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (Some(ws_id), Some(start), None) => self
                 .connection
                 .prepare_cached(&format!(
-                    "{SELECT_COLS} WHERE u.workspace_id = ?1 AND u.completed_at >= ?2"
+                    "{SELECT_COLS} WHERE u.workspace_id IS NOT NULL AND u.workspace_id = ?1 AND u.completed_at >= ?2"
                 ))?
                 .query_map(params![ws_id, start], read_raw_usage_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (Some(ws_id), None, _) => self
                 .connection
-                .prepare_cached(&format!("{SELECT_COLS} WHERE u.workspace_id = ?1"))?
+                .prepare_cached(&format!(
+                    "{SELECT_COLS} WHERE u.workspace_id IS NOT NULL AND u.workspace_id = ?1"
+                ))?
                 .query_map(params![ws_id], read_raw_usage_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (None, Some(start), Some(end)) => self
@@ -229,10 +225,11 @@ impl Store {
 
         let rows: Vec<HeatmapTailRow> = if let Some(ws_id) = workspace_id {
             let mut stmt = self.connection.prepare_cached(
-                "SELECT provider, model_id, completed_at, input_tokens, output_tokens,
+                "SELECT provider_id, model_id, completed_at, input_tokens, output_tokens,
                         cache_read_tokens, cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
                  FROM usage_records
-                 WHERE workspace_id = ?1
+                 WHERE workspace_id IS NOT NULL
+                   AND workspace_id = ?1
                    AND completed_at >= ?2
                    AND completed_at < ?3",
             )?;
@@ -240,7 +237,7 @@ impl Store {
                 .collect::<Result<Vec<_>, _>>()?
         } else {
             let mut stmt = self.connection.prepare_cached(
-                "SELECT provider, model_id, completed_at, input_tokens, output_tokens,
+                "SELECT provider_id, model_id, completed_at, input_tokens, output_tokens,
                         cache_read_tokens, cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
                  FROM usage_records
                  WHERE completed_at >= ?1
@@ -290,11 +287,11 @@ type RollupRow = (
 );
 
 /// Column projection shared across `usage_daily_rollups` range queries.
-const SELECT_ROLLUP_COLS: &str = "SELECT date_local, provider, instance_id, model_id,
+const SELECT_ROLLUP_COLS: &str = "SELECT local_date, provider_id, instance_id, model_id,
             turn_count, input_tokens, output_tokens, cache_read_tokens,
             cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
-            estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
-            estimated_cost_turns, unknown_cost_turns, duration_ms_sum
+            estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turn_count,
+            estimated_cost_turn_count, unknown_cost_turn_count, total_duration_ms
      FROM usage_daily_rollups";
 
 /// Maps one SQLite `usage_daily_rollups` row into a typed `RollupRow` tuple.
@@ -330,7 +327,7 @@ impl Store {
     fn ingest_rollup_rows(
         &self,
         acc: &mut DashboardAccumulator,
-        workspace_filter: Option<&str>,
+        workspace_filter: Option<Uuid>,
         min_date: Option<&str>,
         window: UsageDateWindow<'_>,
     ) -> Result<(), RuntimeError> {
@@ -338,14 +335,14 @@ impl Store {
             (Some(ws), Some(date), Some(max_date)) => self
                 .connection
                 .prepare_cached(&format!(
-                    "{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1 AND date_local >= ?2 AND date_local <= ?3"
+                    "{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1 AND local_date >= ?2 AND local_date <= ?3"
                 ))?
                 .query_map(params![ws, date, max_date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (Some(ws), Some(date), None) => self
                 .connection
                 .prepare_cached(&format!(
-                    "{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1 AND date_local >= ?2"
+                    "{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1 AND local_date >= ?2"
                 ))?
                 .query_map(params![ws, date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
@@ -357,13 +354,13 @@ impl Store {
             (None, Some(date), Some(max_date)) => self
                 .connection
                 .prepare_cached(&format!(
-                    "{SELECT_ROLLUP_COLS} WHERE date_local >= ?1 AND date_local <= ?2"
+                    "{SELECT_ROLLUP_COLS} WHERE local_date >= ?1 AND local_date <= ?2"
                 ))?
                 .query_map(params![date, max_date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (None, Some(date), None) => self
                 .connection
-                .prepare_cached(&format!("{SELECT_ROLLUP_COLS} WHERE date_local >= ?1"))?
+                .prepare_cached(&format!("{SELECT_ROLLUP_COLS} WHERE local_date >= ?1"))?
                 .query_map(params![date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (None, None, _) => self
@@ -436,12 +433,12 @@ impl Store {
         pricing: &dyn PricingResolver,
     ) -> Result<(ThreadUsageSummary, Vec<TurnTraceUsage>), RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT turn_id, provider, model_id, duration_ms, completed_at,
+            "SELECT turn_id, provider_id, model_id, duration_ms, completed_at,
                     input_tokens, output_tokens, cache_read_tokens,
                     cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
              FROM usage_records
-             WHERE thread_id = ?
-             ORDER BY completed_at ASC, rowid ASC",
+             WHERE thread_id IS NOT NULL AND thread_id = ?
+             ORDER BY completed_at ASC, turn_id ASC",
         )?;
         let rows = stmt.query_map([thread_id], |row| {
             let tokens = UsageTokenBuckets::new(

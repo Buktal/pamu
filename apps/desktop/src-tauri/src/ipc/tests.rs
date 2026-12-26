@@ -32,8 +32,8 @@ use pamu_agent_runtime::{
         WORKTREE_CREATION_PROGRESS_EVENT,
     },
     model::{
-        ComposerDraftRecord, CreateThread, RuntimeExitSummary, StreamMessage, Thread,
-        ThreadExecutionSettingsPatch, UpsertComposerDraftInput,
+        CreateThread, RuntimeExitSummary, StreamMessage, Thread, ThreadDraftRecord,
+        ThreadExecutionSettingsPatch, UpsertThreadDraftInput,
     },
     updater::{DesktopUpdatePackagingKind, DesktopUpdateState, DesktopUpdateStatus},
     usage::{RuntimeQuotaUpdatedEvent, UsageDashboardQuery, UsageDashboardSnapshot},
@@ -352,25 +352,25 @@ mod mock_commands {
     }
 
     #[tauri::command]
-    pub(super) async fn mock_agent_upsert_composer_draft(
+    pub(super) async fn mock_agent_upsert_thread_draft(
         _main: MainWindow<MockRuntime>,
         runtime: State<'_, AgentRuntime>,
-        input: UpsertComposerDraftInput,
-    ) -> HostResult<ComposerDraftRecord> {
+        input: UpsertThreadDraftInput,
+    ) -> HostResult<ThreadDraftRecord> {
         runtime
-            .upsert_composer_draft(input)
+            .upsert_thread_draft(input)
             .await
             .map_err(HostCommandError::from)
     }
 
     #[tauri::command]
-    pub(super) async fn mock_agent_get_composer_draft(
+    pub(super) async fn mock_agent_get_thread_draft(
         _main: MainWindow<MockRuntime>,
         runtime: State<'_, AgentRuntime>,
         thread_id: Uuid,
-    ) -> HostResult<Option<ComposerDraftRecord>> {
+    ) -> HostResult<Option<ThreadDraftRecord>> {
         runtime
-            .get_composer_draft(thread_id)
+            .get_thread_draft(thread_id)
             .await
             .map_err(HostCommandError::from)
     }
@@ -680,8 +680,8 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     let specta = Builder::<MockRuntime>::new()
         .commands(collect_commands![
             mock_commands::mock_agent_threads,
-            mock_commands::mock_agent_get_composer_draft,
-            mock_commands::mock_agent_upsert_composer_draft,
+            mock_commands::mock_agent_get_thread_draft,
+            mock_commands::mock_agent_upsert_thread_draft,
             mock_commands::mock_agent_set_thread_execution_settings,
             mock_commands::mock_agent_get_usage_dashboard,
             mock_commands::mock_agent_respond,
@@ -723,28 +723,28 @@ fn mock_app_enforces_main_window_and_dispatches_real_commands() {
     assert_eq!(threads_arr.len(), 1);
     assert_eq!(threads_arr[0]["id"], seeded_thread.id.to_string());
 
-    // 3. Upsert + read composer draft round-trips structured input/output DTOs.
+    // 3. Upsert + read thread draft round-trips structured input/output DTOs.
     let saved = invoke_value(
         &main_win,
-        "mock_agent_upsert_composer_draft",
+        "mock_agent_upsert_thread_draft",
         serde_json::json!({
-            "input": UpsertComposerDraftInput {
+            "input": UpsertThreadDraftInput {
                 thread_id: seeded_thread.id,
-                text: "hello mock_app".into(),
-                rich_doc_json: None,
-                references_json: None,
+                prompt: "hello mock_app".into(),
+                rich_prompt_json: None,
+                references: Vec::new(),
             }
         }),
     )
-    .expect("upsert composer draft");
-    assert_eq!(saved["text"], "hello mock_app");
+    .expect("upsert thread draft");
+    assert_eq!(saved["prompt"], "hello mock_app");
     let fetched = invoke_value(
         &main_win,
-        "mock_agent_get_composer_draft",
+        "mock_agent_get_thread_draft",
         serde_json::json!({ "threadId": seeded_thread.id }),
     )
-    .expect("get composer draft");
-    assert_eq!(fetched["text"], "hello mock_app");
+    .expect("get thread draft");
+    assert_eq!(fetched["prompt"], "hello mock_app");
 
     // 4. Double-Option patch clears `modelId: null` while setting `reasoningEffort: "high"`.
     let updated = invoke_value(

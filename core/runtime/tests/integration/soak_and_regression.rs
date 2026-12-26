@@ -535,9 +535,9 @@ async fn soak_concurrent_worktrees_terminals_and_restart_reconciliation() {
     {
         let conn = Connection::open(&db_path).unwrap();
         conn.execute(
-            "INSERT INTO turns (thread_id, id, ordinal, prompt, status, started_at)
-             VALUES (?, ?, 99, 'crash-prompt', 'running', 1700000000000)",
-            params![t1, crashed_turn_id],
+            "INSERT INTO turns (id, thread_id, ordinal, provider_id, instance_id, prompt, status, started_at)
+             VALUES (?, ?, 99, 'claude', 'claude', 'crash-prompt', 'running', 1700000000000)",
+            params![crashed_turn_id, t1],
         )
         .unwrap();
     }

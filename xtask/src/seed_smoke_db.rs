@@ -12,7 +12,7 @@ use std::{
 
 use pamu_agent_runtime::{
     CURRENT_SCHEMA_VERSION, RuntimeBuilder,
-    model::{CreateThread, ThreadChange, UpsertComposerDraftInput},
+    model::{CreateThread, ThreadChange, UpsertThreadDraftInput},
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCommand, ProviderDescription, ProviderError,
@@ -34,8 +34,8 @@ pub const SMOKE_TURN_PROMPT: &str = "Smoke check: current baseline";
 /// Assistant text emitted by `SmokeSeedAdapter` so `turn_items` and FTS5 indexing execute end-to-end.
 pub const SMOKE_ASSISTANT_REPLY: &str = "Smoke check response verified.";
 
-/// Composer draft text persisted through `AgentRuntime::upsert_composer_draft`.
-pub const SMOKE_COMPOSER_DRAFT: &str = "Smoke draft";
+/// Thread draft prompt persisted through `AgentRuntime::upsert_thread_draft`.
+pub const SMOKE_THREAD_DRAFT: &str = "Smoke draft";
 
 /// Upper bound waited for the deterministic in-process smoke turn to finish.
 const SMOKE_TURN_TIMEOUT: Duration = Duration::from_secs(10);
@@ -197,14 +197,14 @@ async fn populate_via_agent_runtime(
         }
 
         runtime
-            .upsert_composer_draft(UpsertComposerDraftInput {
+            .upsert_thread_draft(UpsertThreadDraftInput {
                 thread_id: thread.id,
-                text: SMOKE_COMPOSER_DRAFT.to_string(),
-                rich_doc_json: None,
-                references_json: None,
+                prompt: SMOKE_THREAD_DRAFT.to_string(),
+                rich_prompt_json: None,
+                references: Vec::new(),
             })
             .await
-            .map_err(|err| format!("Failed to upsert smoke composer draft: {err}"))?;
+            .map_err(|err| format!("Failed to upsert smoke thread draft: {err}"))?;
 
         drop(subscription);
         Ok(())

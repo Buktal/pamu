@@ -204,7 +204,7 @@ async fn get_thread_trace_returns_unpaginated_preview_turns_usage_and_live_overl
             thread_title_snapshot: None,
             instance_id: Some(thread.instance_id.clone()),
             provider: thread.provider.provider.clone(),
-            native_session: None,
+            native_session_id: None,
             model_id: Some("fixture-model".into()),
             started_at: 1_000,
             completed_at: 2_500,

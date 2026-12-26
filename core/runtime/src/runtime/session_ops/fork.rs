@@ -56,7 +56,7 @@ pub(crate) struct PreparedForkPlan {
     pub copied_turns: Vec<Turn>,
     pub target_instance: ResolvedProviderInstance,
     pub target_adapter: Arc<dyn ProviderAdapter>,
-    pub source_native_session: String,
+    pub source_native_session_id: String,
     pub is_earlier_turn: bool,
     pub up_to_turn_ordinal: Option<u32>,
     pub requested_title: Option<String>,
@@ -93,13 +93,13 @@ fn resolve_source_binding(
     target_instance_id: &str,
 ) -> Result<String, RuntimeError> {
     if target_instance_id == source_thread.instance_id
-        && let Some(native_session) = source_thread
-            .native_session
+        && let Some(native_session_id) = source_thread
+            .native_session_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
     {
-        return Ok(native_session.to_string());
+        return Ok(native_session_id.to_string());
     }
     Err(RuntimeError::SessionOps(
         SessionOpsError::ForkSourceBindingMissing,
@@ -250,7 +250,7 @@ fn build_forked_child_records(
             plan.source_thread.worktree_branch.clone(),
         ),
     };
-    let (child_title, title_locked) = match plan.requested_title.clone() {
+    let (child_title, is_title_locked) = match plan.requested_title.clone() {
         Some(explicit) => (Some(explicit), true),
         None => (
             Some(derive_forked_title(
@@ -276,17 +276,17 @@ fn build_forked_child_records(
         instance_accent_color: plan.target_instance.accent_color,
         instance_deleted: false,
         title: child_title,
-        title_locked,
-        native_session: Some(new_native_session),
+        is_title_locked,
+        native_session_id: Some(new_native_session),
         forked_from_thread_id: Some(plan.source_thread.id),
         forked_from_turn_id: plan.source_turn_id,
         forked_from_turn_ordinal: plan.source_turn_ordinal,
         side_chat_parent_thread_id: None,
-        import_source_provider: None,
-        import_history_truncated: false,
+        import_source_provider_id: None,
+        is_import_history_truncated: false,
         imported_at: None,
         context_usage: None,
-        context_usage_pending: false,
+        is_context_usage_pending: false,
         permission_mode: plan.source_thread.permission_mode,
         model_id: same_instance
             .then(|| plan.source_thread.model_id.clone())
@@ -375,7 +375,7 @@ impl AgentRuntime {
             source_turn_ordinal,
             target_instance_id,
         } = select_fork_turn_slice(&source_thread, &all_turns, request.up_to_turn_id)?;
-        let source_native_session = resolve_source_binding(&source_thread, &target_instance_id)?;
+        let source_native_session_id = resolve_source_binding(&source_thread, &target_instance_id)?;
         let target_instance = self
             .inner
             .instance_resolver
@@ -434,7 +434,7 @@ impl AgentRuntime {
             copied_turns,
             target_instance,
             target_adapter,
-            source_native_session,
+            source_native_session_id,
             is_earlier_turn,
             up_to_turn_ordinal,
             requested_title,
@@ -518,7 +518,7 @@ impl AgentRuntime {
         let native_request = ForkNativeSessionRequest {
             workspace: plan.source_thread.execution_root().to_path_buf(),
             target_workspace: worktree_dest.as_ref().map(|d| d.execution_path.clone()),
-            source_native_session: plan.source_native_session.clone(),
+            source_native_session_id: plan.source_native_session_id.clone(),
             up_to_turn_ordinal: plan.up_to_turn_ordinal,
             up_to_native_ref: None,
             title: plan.requested_title.clone(),
@@ -546,8 +546,8 @@ impl AgentRuntime {
             }
         };
 
-        let new_native_session = native_result.native_session.trim().to_string();
-        if new_native_session.is_empty() || new_native_session == plan.source_native_session {
+        let new_native_session = native_result.native_session_id.trim().to_string();
+        if new_native_session.is_empty() || new_native_session == plan.source_native_session_id {
             return Err(RuntimeError::SessionOps(SessionOpsError::ForkFailed(
                 "Provider 未返回独立的新原生会话标识".into(),
             )));

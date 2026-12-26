@@ -131,7 +131,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       items: [
         {
           extensionKind: "mcp_server",
-          itemKey: "repo-mcp",
+          extensionKey: "repo-mcp",
           declarationDigest: "a".repeat(64),
         },
       ],
@@ -142,8 +142,8 @@ describe("workspace extensions and external MCP transport and contracts", () => 
     await setWorkspaceExtensionOverride({
       workspaceId: "ws-1",
       extensionKind: "mcp_server",
-      itemKey: "repo-mcp",
-      enabled: false,
+      extensionKey: "repo-mcp",
+      isEnabled: false,
     });
     await probeExternalMcp({
       serverId: "github",
@@ -229,7 +229,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
           req.items.map((item) => ({
             workspaceId: req.workspaceId,
             extensionKind: item.extensionKind,
-            itemKey: item.itemKey,
+            extensionKey: item.extensionKey,
             declarationDigest: item.declarationDigest,
             grantedAt: 1000,
             updatedAt: 1000,
@@ -238,8 +238,8 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         setWorkspaceExtensionOverride: async (req) => ({
           workspaceId: req.workspaceId,
           extensionKind: req.extensionKind,
-          itemKey: req.itemKey,
-          enabled: req.enabled,
+          extensionKey: req.extensionKey,
+          isEnabled: req.isEnabled,
           updatedAt: 1000,
         }),
         probeExternalMcp: async (req) => ({
@@ -281,7 +281,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       items: [
         {
           extensionKind: "mcp_server",
-          itemKey: "repo-mcp",
+          extensionKey: "repo-mcp",
           declarationDigest: "b".repeat(64),
         },
       ],
@@ -291,10 +291,10 @@ describe("workspace extensions and external MCP transport and contracts", () => 
     const override = await setWorkspaceExtensionOverride({
       workspaceId: "ws-1",
       extensionKind: "mcp_server",
-      itemKey: "repo-mcp",
-      enabled: false,
+      extensionKey: "repo-mcp",
+      isEnabled: false,
     });
-    expect(override.enabled).toBe(false);
+    expect(override.isEnabled).toBe(false);
     const probe = await probeExternalMcp({ serverId: "github" });
     expect(probe.toolCount).toBe(2);
   });

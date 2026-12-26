@@ -23,7 +23,7 @@ use tempfile::tempdir;
 use crate::{
     SmokeDbKind,
     seed_smoke_db::{
-        CORRUPT_FIXTURE_BYTES, SMOKE_ASSISTANT_REPLY, SMOKE_COMPOSER_DRAFT, SMOKE_TURN_PROMPT,
+        CORRUPT_FIXTURE_BYTES, SMOKE_ASSISTANT_REPLY, SMOKE_THREAD_DRAFT, SMOKE_TURN_PROMPT,
         seed_smoke_db,
     },
 };
@@ -216,11 +216,11 @@ fn seed_smoke_db_current_roundtrips_through_real_agent_runtime_public_apis() {
         );
 
         let draft = runtime
-            .get_composer_draft(thread.id)
+            .get_thread_draft(thread.id)
             .await
             .unwrap()
-            .expect("expected persisted smoke composer draft");
-        assert_eq!(draft.text, SMOKE_COMPOSER_DRAFT);
+            .expect("expected persisted smoke thread draft");
+        assert_eq!(draft.prompt, SMOKE_THREAD_DRAFT);
 
         let search = runtime
             .search_threads(ThreadSearchQuery {

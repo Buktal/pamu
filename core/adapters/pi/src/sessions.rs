@@ -117,11 +117,11 @@ pub(crate) async fn run_list_native_sessions(
 
 /// Parses the active main branch of one Pi tree-structured `.jsonl` session file into read-only turns.
 pub(crate) async fn run_read_native_session_history(
-    native_session: String,
+    native_session_id: String,
     _workspace: Option<PathBuf>,
     _launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let trimmed = native_session.trim().to_string();
+    let trimmed = native_session_id.trim().to_string();
     if trimmed.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Missing a valid Pi native session file path".into(),
@@ -174,7 +174,7 @@ fn pre_read_pi_session_meta(path: &Path) -> Option<NativeSessionSummary> {
         sessions::read_bounded_prefix_lines(path, DEFAULT_META_MAX_LINES, DEFAULT_META_MAX_BYTES)
             .ok()?;
     let canonical = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let native_session = canonical.to_str()?.to_string();
+    let native_session_id = canonical.to_str()?.to_string();
 
     let mut title: Option<String> = None;
     let mut first_prompt: Option<String> = None;
@@ -258,7 +258,7 @@ fn pre_read_pi_session_meta(path: &Path) -> Option<NativeSessionSummary> {
     });
 
     Some(NativeSessionSummary {
-        native_session,
+        native_session_id,
         title: resolved_title,
         preview: first_prompt,
         workspace_path: workspace_path.map(PathBuf::from),
@@ -479,7 +479,7 @@ fn build_pi_imported_turns(
 /// Parses a Pi tree-structured `.jsonl` file, walking from the active leaf back to root along `parentId`.
 pub(crate) fn parse_pi_tree_jsonl_history(
     path: &Path,
-    native_session: &str,
+    native_session_id: &str,
     deadline: Instant,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let parsed = read_pi_tree_records(path, deadline)?;
@@ -492,7 +492,7 @@ pub(crate) fn parse_pi_tree_jsonl_history(
     });
 
     Ok(NativeSessionHistory {
-        native_session: native_session.to_string(),
+        native_session_id: native_session_id.to_string(),
         title,
         workspace_path: parsed.workspace_path.map(PathBuf::from),
         turns,

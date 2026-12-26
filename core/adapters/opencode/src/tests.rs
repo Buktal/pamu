@@ -898,7 +898,7 @@ async fn concurrent_remote_sessions_preserve_active_mcp_servers_until_lease_drop
             .collect();
         SessionContext {
             workspace: std::path::PathBuf::from("/workspace"),
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::default(),
             model_id: None,
             reasoning_effort: None,

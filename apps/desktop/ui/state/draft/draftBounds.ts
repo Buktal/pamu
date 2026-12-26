@@ -4,19 +4,13 @@
  */
 
 import {
-  COMPOSER_DRAFT_MAX_BYTES,
-  MAX_COMPOSER_DRAFTS,
+  MAX_THREAD_DRAFT_BYTES,
+  MAX_THREAD_DRAFTS,
   type WorkspaceReference,
 } from "@pamu/contracts";
 import { upsertLruRecord, utf8ByteLength } from "@/lib/utils";
 
-export { utf8ByteLength };
-
-/** Maximum number of threads whose unsent composer drafts are retained simultaneously in memory. */
-export const MAX_THREAD_DRAFTS = MAX_COMPOSER_DRAFTS;
-
-/** Maximum UTF-8 byte length allowed for one thread's composer draft (256 KiB). */
-export const MAX_THREAD_DRAFT_BYTES = COMPOSER_DRAFT_MAX_BYTES;
+export { MAX_THREAD_DRAFT_BYTES, MAX_THREAD_DRAFTS, utf8ByteLength };
 
 export interface ComposerRichDraft {
   editorStateJson: string;

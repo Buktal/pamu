@@ -136,9 +136,10 @@ impl ExtensionsCoordinator {
             let effective_enabled = overrides
                 .iter()
                 .find(|e| {
-                    e.extension_kind == WorkspaceExtensionKind::McpServer && e.item_key == cfg.id
+                    e.extension_kind == WorkspaceExtensionKind::McpServer
+                        && e.extension_key == cfg.id
                 })
-                .map_or(cfg.enabled, |e| e.enabled);
+                .map_or(cfg.enabled, |e| e.is_enabled);
             user_names.insert(cfg.name.to_ascii_lowercase());
             if !effective_enabled {
                 continue;
@@ -179,9 +180,10 @@ impl ExtensionsCoordinator {
                 .overrides
                 .iter()
                 .find(|e| {
-                    e.extension_kind == WorkspaceExtensionKind::McpServer && e.item_key == decl.name
+                    e.extension_kind == WorkspaceExtensionKind::McpServer
+                        && e.extension_key == decl.name
                 })
-                .is_none_or(|e| e.enabled);
+                .is_none_or(|e| e.is_enabled);
             if !trusted || !enabled {
                 continue;
             }

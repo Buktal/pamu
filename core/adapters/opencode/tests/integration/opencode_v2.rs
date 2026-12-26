@@ -262,7 +262,7 @@ async fn rejects_local_opencode_v1_cli_with_upgrade_diagnostic() {
         .connect(SessionContext {
             workspace: dir.path().to_path_buf(),
             launch: settings,
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
@@ -1139,7 +1139,7 @@ async fn opencode_v2_compact_emits_structured_lifecycle_without_text_delta() {
     let mut session = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "opencode".into(),
                 executable_path: Some(v2_fixture()),
@@ -1478,7 +1478,7 @@ async fn opencode_resume_sync_failures_disconnect_instead_of_silently_continuing
     let mut sess_a = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: Some("ses_resume".into()),
+            native_session_id: Some("ses_resume".into()),
             launch: settings_a,
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
@@ -1509,7 +1509,7 @@ async fn opencode_resume_sync_failures_disconnect_instead_of_silently_continuing
     let mut sess_b = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: Some("ses_resume".into()),
+            native_session_id: Some("ses_resume".into()),
             launch: settings_b,
             permission_mode: PermissionMode::Ask,
             model_id: Some("openai/gpt-5".into()),
@@ -1560,7 +1560,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
     let mut s1 = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -1679,7 +1679,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
     let mut sa = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -1701,7 +1701,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
     let mut sa2 = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -1752,7 +1752,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
     let mut sa3 = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -1772,7 +1772,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
     let mut sb = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: dyn_settings.clone(),
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -1814,7 +1814,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
     let mut sc = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: dyn_settings,
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -1878,7 +1878,7 @@ async fn opencode_auto_permission_reply_failures_propagate_disconnect() {
         let mut sess = adapter
             .connect(SessionContext {
                 workspace: dir.path().into(),
-                native_session: None,
+                native_session_id: None,
                 launch: settings,
                 permission_mode: mode,
                 model_id: None,
@@ -1938,7 +1938,7 @@ async fn opencode_corrupt_sse_skipped_and_idle_eof_backoff_circuit_breaker() {
     let mut sess_c = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: settings_c,
             permission_mode: PermissionMode::Ask,
             model_id: None,
@@ -1992,7 +1992,7 @@ async fn opencode_corrupt_sse_skipped_and_idle_eof_backoff_circuit_breaker() {
     let mut sess_eof = adapter
         .connect(SessionContext {
             workspace: dir.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: settings_eof,
             permission_mode: PermissionMode::Ask,
             model_id: None,

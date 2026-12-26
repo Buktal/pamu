@@ -142,7 +142,7 @@ impl Session {
         }
         self.emit(ProviderEvent::SessionBound {
             turn_id,
-            native_session: self.id.clone(),
+            native_session_id: self.id.clone(),
         })
         .await?;
 
@@ -249,7 +249,7 @@ impl Session {
         }
         self.emit(ProviderEvent::SessionBound {
             turn_id,
-            native_session: self.id.clone(),
+            native_session_id: self.id.clone(),
         })
         .await?;
         self.turn = Some(Turn::new(turn_id, true));

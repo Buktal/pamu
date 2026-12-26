@@ -17,7 +17,7 @@ pub struct NewUsageRecordInput {
     pub thread_title_snapshot: Option<String>,
     pub instance_id: Option<String>,
     pub provider: String,
-    pub native_session: Option<String>,
+    pub native_session_id: Option<String>,
     pub model_id: Option<String>,
     pub started_at: i64,
     pub completed_at: i64,

@@ -1,17 +1,18 @@
-//! SQLite persistence for per-thread Lexical composer drafts (`composer_drafts`), enforcing the
+//! SQLite persistence for per-thread Lexical composer drafts (`thread_drafts`), enforcing the
 //! 256 KiB UTF-8 payload bound (degrading oversized rich documents to bounded plain text) and
 //! bounded 64-thread LRU eviction ordered by `updated_at ASC`.
 
+use pamu_provider_api::WorkspaceReference;
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
 
-use crate::{RuntimeError, error::RuntimeCoreError, model::ComposerDraftRecord, storage::Store};
+use crate::{RuntimeError, error::RuntimeCoreError, model::ThreadDraftRecord, storage::Store};
 
-/// Maximum UTF-8 byte footprint allowed for one persisted composer draft (`256 KiB`).
-pub const COMPOSER_DRAFT_MAX_BYTES: usize = 256 * 1024;
+/// Maximum UTF-8 byte footprint allowed for one persisted thread draft (`256 KiB`).
+pub const MAX_THREAD_DRAFT_BYTES: usize = 256 * 1024;
 
-/// Maximum number of per-thread drafts retained in `composer_drafts` before LRU eviction.
-pub const MAX_COMPOSER_DRAFTS: usize = 64;
+/// Maximum number of per-thread drafts retained in `thread_drafts` before LRU eviction.
+pub const MAX_THREAD_DRAFTS: usize = 64;
 
 /// Truncates `raw` on a valid UTF-8 scalar boundary not exceeding `max_bytes`.
 fn truncate_utf8_to_bytes(raw: &str, max_bytes: usize) -> (&str, bool) {
@@ -21,63 +22,73 @@ fn truncate_utf8_to_bytes(raw: &str, max_bytes: usize) -> (&str, bool) {
     (&raw[..raw.floor_char_boundary(max_bytes)], true)
 }
 
-/// Enforces `COMPOSER_DRAFT_MAX_BYTES` across plain text, optional Lexical JSON, and references JSON.
+/// Bounded draft payload ready for SQLite persistence and DTO echo.
+struct SanitizedDraftPayload<'a> {
+    prompt: &'a str,
+    rich_prompt_json: Option<&'a str>,
+    references: Vec<WorkspaceReference>,
+    references_json: String,
+    is_truncated: bool,
+}
+
+/// Enforces `MAX_THREAD_DRAFT_BYTES` across plain prompt, optional Lexical JSON, and serialized references.
 fn sanitize_draft_payload<'a>(
-    text: &'a str,
-    rich_doc_json: Option<&'a str>,
-    references_json: Option<&'a str>,
-) -> (&'a str, Option<&'a str>, Option<&'a str>, bool) {
-    let (bounded_text, text_truncated) = truncate_utf8_to_bytes(text, COMPOSER_DRAFT_MAX_BYTES);
-    let mut total_bytes = bounded_text.len();
+    prompt: &'a str,
+    rich_prompt_json: Option<&'a str>,
+    references: &'a [WorkspaceReference],
+) -> Result<SanitizedDraftPayload<'a>, rusqlite::Error> {
+    let (bounded_prompt, text_truncated) = truncate_utf8_to_bytes(prompt, MAX_THREAD_DRAFT_BYTES);
+    let mut total_bytes = bounded_prompt.len();
 
-    let kept_refs = references_json.filter(|refs| {
-        if total_bytes.saturating_add(refs.len()) <= COMPOSER_DRAFT_MAX_BYTES {
-            total_bytes += refs.len();
-            true
+    let (kept_refs, refs_json, dropped_refs) = if references.is_empty() {
+        (Vec::new(), "[]".to_string(), false)
+    } else {
+        let encoded_refs = serde_json::to_string(references)
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        if total_bytes.saturating_add(encoded_refs.len()) <= MAX_THREAD_DRAFT_BYTES {
+            total_bytes += encoded_refs.len();
+            (references.to_vec(), encoded_refs, false)
         } else {
-            false
+            (Vec::new(), "[]".to_string(), true)
         }
-    });
-    let kept_rich = rich_doc_json
-        .filter(|rich| total_bytes.saturating_add(rich.len()) <= COMPOSER_DRAFT_MAX_BYTES);
+    };
+    let kept_rich = rich_prompt_json
+        .filter(|rich| total_bytes.saturating_add(rich.len()) <= MAX_THREAD_DRAFT_BYTES);
+    let dropped_rich = rich_prompt_json.is_some() && kept_rich.is_none();
 
-    let dropped_rich = rich_doc_json.is_some() && kept_rich.is_none();
-    let dropped_refs = references_json.is_some() && kept_refs.is_none();
-    (
-        bounded_text,
-        kept_rich,
-        kept_refs,
-        text_truncated || dropped_rich || dropped_refs,
-    )
+    Ok(SanitizedDraftPayload {
+        prompt: bounded_prompt,
+        rich_prompt_json: kept_rich,
+        references: kept_refs,
+        references_json: refs_json,
+        is_truncated: text_truncated || dropped_rich || dropped_refs,
+    })
 }
 
 impl Store {
-    /// Loads the persisted composer draft for `thread_id`, if present.
-    pub fn get_composer_draft(
+    /// Loads the persisted thread draft for `thread_id`, if present.
+    pub fn get_thread_draft(
         &self,
         thread_id: Uuid,
-    ) -> Result<Option<ComposerDraftRecord>, RuntimeError> {
+    ) -> Result<Option<ThreadDraftRecord>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT thread_id, text, rich_doc_json, references_json, truncated, updated_at
-             FROM composer_drafts
+            "SELECT thread_id, prompt, rich_prompt_json, references_json, is_truncated, updated_at
+             FROM thread_drafts
              WHERE thread_id = ?",
         )?;
-        Ok(stmt
-            .query_row([thread_id], read_composer_draft)
-            .optional()?)
+        Ok(stmt.query_row([thread_id], read_thread_draft).optional()?)
     }
 
-    /// Inserts or updates the composer draft for `thread_id`, enforcing 256 KiB bounding and 64-entry LRU eviction.
-    pub fn upsert_composer_draft(
+    /// Inserts or updates the thread draft for `thread_id`, enforcing 256 KiB bounding and 64-entry LRU eviction.
+    pub fn upsert_thread_draft(
         &mut self,
         thread_id: Uuid,
-        text: &str,
-        rich_doc_json: Option<&str>,
-        references_json: Option<&str>,
+        prompt: &str,
+        rich_prompt_json: Option<&str>,
+        references: &[WorkspaceReference],
         updated_at: i64,
-    ) -> Result<ComposerDraftRecord, RuntimeError> {
-        let (bounded_text, kept_rich, kept_refs, truncated) =
-            sanitize_draft_payload(text, rich_doc_json, references_json);
+    ) -> Result<ThreadDraftRecord, RuntimeError> {
+        let sanitized = sanitize_draft_payload(prompt, rich_prompt_json, references)?;
         let tx = self.write_tx()?;
         let exists: Option<Uuid> = {
             let mut stmt = tx.prepare_cached("SELECT id FROM threads WHERE id = ?")?;
@@ -89,43 +100,43 @@ impl Store {
 
         {
             let mut upsert = tx.prepare_cached(
-                "INSERT INTO composer_drafts (thread_id, text, rich_doc_json, references_json, truncated, updated_at)
+                "INSERT INTO thread_drafts (thread_id, prompt, rich_prompt_json, references_json, is_truncated, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?)
                  ON CONFLICT(thread_id) DO UPDATE SET
-                     text = excluded.text,
-                     rich_doc_json = excluded.rich_doc_json,
+                     prompt = excluded.prompt,
+                     rich_prompt_json = excluded.rich_prompt_json,
                      references_json = excluded.references_json,
-                     truncated = excluded.truncated,
+                     is_truncated = excluded.is_truncated,
                      updated_at = excluded.updated_at",
             )?;
             upsert.execute(params![
                 thread_id,
-                bounded_text,
-                kept_rich,
-                kept_refs,
-                i64::from(truncated),
+                sanitized.prompt,
+                sanitized.rich_prompt_json,
+                sanitized.references_json,
+                i64::from(sanitized.is_truncated),
                 updated_at,
             ])?;
         }
 
-        evict_excess_composer_drafts(&tx)?;
+        evict_excess_thread_drafts(&tx)?;
         tx.commit()?;
 
-        Ok(ComposerDraftRecord {
+        Ok(ThreadDraftRecord {
             thread_id,
-            text: bounded_text.to_string(),
-            rich_doc_json: kept_rich.map(str::to_string),
-            references_json: kept_refs.map(str::to_string),
-            truncated,
+            prompt: sanitized.prompt.to_string(),
+            rich_prompt_json: sanitized.rich_prompt_json.map(str::to_string),
+            references: sanitized.references,
+            is_truncated: sanitized.is_truncated,
             updated_at,
         })
     }
 
-    /// Deletes any persisted composer draft for `thread_id`, returning whether a row was removed.
-    pub fn delete_composer_draft(&mut self, thread_id: Uuid) -> Result<bool, RuntimeError> {
+    /// Deletes any persisted thread draft for `thread_id`, returning whether a row was removed.
+    pub fn delete_thread_draft(&mut self, thread_id: Uuid) -> Result<bool, RuntimeError> {
         let tx = self.write_tx()?;
         let removed = {
-            let mut stmt = tx.prepare_cached("DELETE FROM composer_drafts WHERE thread_id = ?")?;
+            let mut stmt = tx.prepare_cached("DELETE FROM thread_drafts WHERE thread_id = ?")?;
             stmt.execute([thread_id])?
         };
         tx.commit()?;
@@ -133,29 +144,32 @@ impl Store {
     }
 }
 
-/// Evicts oldest drafts ordered by `updated_at ASC` whenever count exceeds `MAX_COMPOSER_DRAFTS`.
-fn evict_excess_composer_drafts(tx: &rusqlite::Transaction<'_>) -> Result<(), rusqlite::Error> {
+/// Evicts oldest drafts ordered by `updated_at ASC` whenever count exceeds `MAX_THREAD_DRAFTS`.
+fn evict_excess_thread_drafts(tx: &rusqlite::Transaction<'_>) -> Result<(), rusqlite::Error> {
     let mut del = tx.prepare_cached(
-        "DELETE FROM composer_drafts
+        "DELETE FROM thread_drafts
          WHERE thread_id IN (
              SELECT thread_id
-             FROM composer_drafts
+             FROM thread_drafts
              ORDER BY updated_at DESC, thread_id DESC
              LIMIT -1 OFFSET ?
          )",
     )?;
-    del.execute([MAX_COMPOSER_DRAFTS as i64])?;
+    del.execute([MAX_THREAD_DRAFTS as i64])?;
     Ok(())
 }
 
-/// Decodes one `composer_drafts` query row into `ComposerDraftRecord`.
-fn read_composer_draft(row: &Row<'_>) -> rusqlite::Result<ComposerDraftRecord> {
-    Ok(ComposerDraftRecord {
+/// Decodes one `thread_drafts` query row into `ThreadDraftRecord`.
+fn read_thread_draft(row: &Row<'_>) -> rusqlite::Result<ThreadDraftRecord> {
+    let references_json: String = row.get(3)?;
+    let references: Vec<WorkspaceReference> = serde_json::from_str(&references_json)
+        .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
+    Ok(ThreadDraftRecord {
         thread_id: row.get(0)?,
-        text: row.get(1)?,
-        rich_doc_json: row.get(2)?,
-        references_json: row.get(3)?,
-        truncated: row.get::<_, i64>(4)? != 0,
+        prompt: row.get(1)?,
+        rich_prompt_json: row.get(2)?,
+        references,
+        is_truncated: row.get::<_, i64>(4)? != 0,
         updated_at: row.get(5)?,
     })
 }

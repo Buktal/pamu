@@ -555,22 +555,22 @@ impl State {
         match event {
             ProviderEvent::SessionBound {
                 turn_id,
-                native_session,
+                native_session_id,
             } if turn_id == turn.id => {
                 self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
-                let bound_session = native_session.clone();
+                let bound_session = native_session_id.clone();
                 self.enqueue_store_write(move |store| {
                     store.bind_session(thread_id, &bound_session)
                 });
                 if let Some(meta) = self.thread_meta.get_mut(&thread_id) {
-                    meta.native_session = Some(native_session);
+                    meta.native_session_id = Some(native_session_id);
                     let change = ThreadChange::ProviderBindingUpdated {
                         provider: meta.provider.clone(),
                         instance_id: meta.instance_id.clone(),
                         instance_display_name: meta.instance_display_name.clone(),
                         instance_accent_color: meta.instance_accent_color,
                         instance_deleted: false,
-                        native_session: meta.native_session.clone(),
+                        native_session_id: meta.native_session_id.clone(),
                     };
                     self.broadcast_change(thread_id, change);
                 }

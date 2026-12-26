@@ -112,11 +112,11 @@ export function ImportedThreadOriginBanner({
         <Download className="size-3.5 shrink-0 text-subtle-foreground" />
         <span>
           {t("sessionImport.threadOriginBanner", {
-            provider: thread.importSourceProvider
-              ? providerDisplayLabel(thread.importSourceProvider)
+            provider: thread.importSourceProviderId
+              ? providerDisplayLabel(thread.importSourceProviderId)
               : providerLabel,
           })}
-          {thread.importHistoryTruncated
+          {thread.isImportHistoryTruncated
             ? ` ${t("sessionImport.threadOriginTruncatedHint")}`
             : ""}
         </span>

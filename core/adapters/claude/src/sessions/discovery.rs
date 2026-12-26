@@ -43,7 +43,7 @@ pub(crate) async fn run_list_native_sessions(
 
     let mut by_id: HashMap<String, NativeSessionSummary> = local_summaries
         .into_iter()
-        .map(|summary| (summary.native_session.clone(), summary))
+        .map(|summary| (summary.native_session_id.clone(), summary))
         .collect();
 
     // Enrich with SDK `listSessions` when Claude CLI + Node 24+ bridge are available.
@@ -85,17 +85,17 @@ fn merge_sdk_session_entries(
     locks: &HashMap<String, (u32, Option<String>)>,
 ) {
     for mut summary in sdk_entries {
-        if excluded_ids.contains(&summary.native_session) {
+        if excluded_ids.contains(&summary.native_session_id) {
             continue;
         }
         if !sessions::workspace_matches(summary.workspace_path.as_deref(), workspace_filter) {
             continue;
         }
-        if let Some((pid, _)) = locks.get(&summary.native_session) {
+        if let Some((pid, _)) = locks.get(&summary.native_session_id) {
             summary.external_lock_pid = Some(*pid);
         }
         by_id
-            .entry(summary.native_session.clone())
+            .entry(summary.native_session_id.clone())
             .and_modify(|existing| {
                 if summary.title.is_some() {
                     existing.title = summary.title.clone();
@@ -121,11 +121,11 @@ fn merge_sdk_session_entries(
 /// `getSessionMessages`, falling back to direct local project JSONL parsing if unavailable.
 pub(crate) async fn run_read_native_session_history(
     bridge: &Path,
-    native_session: String,
+    native_session_id: String,
     workspace: Option<PathBuf>,
     launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let trimmed = native_session.trim().to_string();
+    let trimmed = native_session_id.trim().to_string();
     if trimmed.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Missing a valid Claude native session ID".into(),

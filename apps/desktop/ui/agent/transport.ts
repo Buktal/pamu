@@ -25,7 +25,6 @@ import type {
   CommitProviderSwitchResult,
   CompactThreadRequest,
   CompactThreadResult,
-  ComposerDraftRecord,
   CreateExternalMcpServerInput,
   CreateProviderInstanceInput,
   CreatePullRequestRequest,
@@ -120,6 +119,7 @@ import type {
   ThreadActivityEvent,
   ThreadContextHandoffRecord,
   ThreadDeletePreview,
+  ThreadDraftRecord,
   ThreadExecutionSettingsPatch,
   ThreadExportFormat,
   ThreadExportResult,
@@ -137,7 +137,7 @@ import type {
   UpdateExternalMcpServerInput,
   UpdateProviderInstanceInput,
   UpdateScheduledTaskInput,
-  UpsertComposerDraftInput,
+  UpsertThreadDraftInput,
   UsageDashboardQuery,
   UsageDashboardSnapshot,
   UsageResetResult,
@@ -241,11 +241,9 @@ export interface AgentTransport {
   listSideChats(parentThreadId: string): Promise<Thread[]>;
   searchThreads(query: ThreadSearchQuery): Promise<ThreadSearchResponse>;
   createThread(input: CreateThreadInput): Promise<Thread>;
-  getComposerDraft(threadId: string): Promise<ComposerDraftRecord | null>;
-  upsertComposerDraft(
-    input: UpsertComposerDraftInput,
-  ): Promise<ComposerDraftRecord>;
-  deleteComposerDraft(threadId: string): Promise<boolean>;
+  getThreadDraft(threadId: string): Promise<ThreadDraftRecord | null>;
+  upsertThreadDraft(input: UpsertThreadDraftInput): Promise<ThreadDraftRecord>;
+  deleteThreadDraft(threadId: string): Promise<boolean>;
   renameThread(params: { threadId: string; title: string }): Promise<Thread>;
   setThreadPinned(params: {
     threadId: string;

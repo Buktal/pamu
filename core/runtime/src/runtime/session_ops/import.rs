@@ -180,12 +180,12 @@ fn clamp_imported_title(raw: Option<&str>) -> Option<String> {
 
 /// Constructs a `Failed` batch outcome entry for one native session item.
 fn failed_outcome(
-    native_session: String,
+    native_session_id: String,
     code: CommandFailureCode,
     message: String,
 ) -> ImportNativeSessionOutcome {
     ImportNativeSessionOutcome {
-        native_session,
+        native_session_id,
         kind: ImportNativeSessionOutcomeKind::Failed,
         thread: None,
         existing_thread_id: None,
@@ -227,17 +227,17 @@ fn build_imported_thread_model(
         instance_accent_color: resolved.accent_color,
         instance_deleted: false,
         title,
-        title_locked: false,
-        native_session: Some(bound_native_session),
+        is_title_locked: false,
+        native_session_id: Some(bound_native_session),
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
         side_chat_parent_thread_id: None,
-        import_source_provider: Some(resolved.runtime_launch.spec.provider.clone()),
-        import_history_truncated: false,
+        import_source_provider_id: Some(resolved.runtime_launch.spec.provider.clone()),
+        is_import_history_truncated: false,
         imported_at: Some(now_ms),
         context_usage: None,
-        context_usage_pending: false,
+        is_context_usage_pending: false,
         permission_mode,
         model_id: None,
         reasoning_effort: None,
@@ -278,8 +278,8 @@ impl AgentRuntime {
             .read(move |store| {
                 let mut found = Vec::with_capacity(summaries.len());
                 for summary in summaries {
-                    let owner =
-                        store.find_native_session_owner(&instance_id, &summary.native_session)?;
+                    let owner = store
+                        .find_native_session_owner(&instance_id, &summary.native_session_id)?;
                     found.push((summary, owner));
                 }
                 Ok(found)
@@ -295,7 +295,7 @@ impl AgentRuntime {
                 None => ExternalSessionLockStatus::Free,
             };
             candidates.push(NativeSessionImportCandidate {
-                native_session: summary.native_session,
+                native_session_id: summary.native_session_id,
                 instance_id: resolved.instance_id.clone(),
                 provider: resolved.runtime_launch.spec.provider.clone(),
                 title: summary.title,
@@ -467,7 +467,7 @@ impl AgentRuntime {
             .await?;
         if let Some(owner) = existing {
             return Ok(Some(ImportNativeSessionOutcome {
-                native_session: native_session.to_string(),
+                native_session_id: native_session.to_string(),
                 kind: ImportNativeSessionOutcomeKind::AlreadyImported,
                 thread: None,
                 existing_thread_id: Some(owner.thread_id),
@@ -550,7 +550,7 @@ impl AgentRuntime {
         }
         let fork_future = adapter.fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: native_session.to_string(),
+                source_native_session_id: native_session.to_string(),
                 workspace: target_workspace.workspace_path.clone(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -578,7 +578,7 @@ impl AgentRuntime {
                 )));
             }
         };
-        let cloned_id = cloned.native_session.trim().to_string();
+        let cloned_id = cloned.native_session_id.trim().to_string();
         if cloned_id.is_empty() || cloned_id == native_session {
             return Err(Box::new(failed_outcome(
                 native_session.to_string(),
@@ -596,7 +596,7 @@ impl AgentRuntime {
         adapter: &Arc<dyn ProviderAdapter>,
         item: ImportNativeSessionItem,
     ) -> Result<ImportNativeSessionOutcome, RuntimeError> {
-        let native_session = item.native_session.trim().to_string();
+        let native_session = item.native_session_id.trim().to_string();
         if native_session.is_empty() {
             return Ok(failed_outcome(
                 native_session,
@@ -700,7 +700,7 @@ impl AgentRuntime {
     /// Converts a transactional storage import outcome into the public `ImportNativeSessionOutcome`.
     async fn finalize_import_outcome(
         &self,
-        native_session: String,
+        native_session_id: String,
         permission_clamped: bool,
         persisted: PersistImportedThreadOutcome,
     ) -> ImportNativeSessionOutcome {
@@ -713,7 +713,7 @@ impl AgentRuntime {
                 let mut thread = *thread;
                 self.annotate_thread_instance_status(&mut thread).await;
                 ImportNativeSessionOutcome {
-                    native_session,
+                    native_session_id,
                     kind: ImportNativeSessionOutcomeKind::Imported,
                     thread: Some(thread),
                     existing_thread_id: None,
@@ -726,7 +726,7 @@ impl AgentRuntime {
             }
             PersistImportedThreadOutcome::AlreadyImported { existing_thread_id } => {
                 ImportNativeSessionOutcome {
-                    native_session,
+                    native_session_id,
                     kind: ImportNativeSessionOutcomeKind::AlreadyImported,
                     thread: None,
                     existing_thread_id: Some(existing_thread_id),

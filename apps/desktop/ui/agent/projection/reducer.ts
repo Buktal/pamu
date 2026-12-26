@@ -288,7 +288,7 @@ function applyTurnAddedChange(
   const turns =
     exists || detachedTail ? current.turns : [...current.turns, change.turn];
   // Mirror core/src/store_threads.rs: locked titles never get overwritten by the first prompt.
-  const derivedTitle = current.thread.titleLocked
+  const derivedTitle = current.thread.isTitleLocked
     ? current.thread.title
     : (current.thread.title ??
       change.turn.prompt.slice(0, AUTO_THREAD_TITLE_MAX_CHARS));
@@ -315,7 +315,7 @@ function applyThreadMetadataPatch(
   return {
     ...thread,
     title: change.title,
-    titleLocked: change.titleLocked,
+    isTitleLocked: change.isTitleLocked,
     pinnedAt: change.pinnedAt,
     archivedAt: change.archivedAt,
     permissionMode: change.permissionMode,
@@ -405,7 +405,7 @@ function applyProviderBindingUpdated(
       instanceDisplayName: change.instanceDisplayName,
       instanceAccentColor: change.instanceAccentColor,
       instanceDeleted: change.instanceDeleted,
-      nativeSession: change.nativeSession,
+      nativeSessionId: change.nativeSessionId,
     },
   };
 }
@@ -537,7 +537,7 @@ export function applyThreadChangeAtSeq(
         thread: {
           ...current.thread,
           contextUsage: change.usage,
-          contextUsagePending: change.pending,
+          isContextUsagePending: change.pending,
         },
       };
     case "providerBindingUpdated":

@@ -60,7 +60,7 @@ fn normalize_acp_session_list(
             .as_deref()
             .and_then(sessions::parse_iso8601_ms);
         summaries.push(NativeSessionSummary {
-            native_session: id,
+            native_session_id: id,
             title: title.clone(),
             preview: title,
             workspace_path,
@@ -148,11 +148,11 @@ pub(crate) async fn run_list_native_sessions(
 /// or returns an empty history record when the peer supports `session/resume` without replay.
 pub(crate) async fn run_read_native_session_history(
     flavor: &dyn AcpFlavor,
-    native_session: String,
+    native_session_id: String,
     workspace: Option<PathBuf>,
     launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let session_id = native_session.trim().to_string();
+    let session_id = native_session_id.trim().to_string();
     if session_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Missing a valid ACP native session ID".into(),
@@ -190,7 +190,7 @@ pub(crate) async fn run_read_native_session_history(
             if !caps.load_session {
                 if caps.session_capabilities.resume.is_some() {
                     return Ok(Ok(NativeSessionHistory {
-                        native_session: session_id.clone(),
+                        native_session_id: session_id.clone(),
                         title: None,
                         workspace_path: Some(canonical_cwd.clone()),
                         turns: Vec::new(),
@@ -237,7 +237,7 @@ async fn collect_loaded_session_history(
     }
     let collected = collector.finish();
     NativeSessionHistory {
-        native_session: session_id.to_string(),
+        native_session_id: session_id.to_string(),
         title: collected.title,
         workspace_path: Some(canonical_cwd.to_path_buf()),
         turns: collected.turns,

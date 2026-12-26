@@ -46,7 +46,7 @@ async fn open_and_bootstrap(
         .connect(SessionContext {
             workspace: workspace.to_path_buf(),
             launch: settings,
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,

@@ -94,7 +94,7 @@ impl ProviderAdapter for OrgFixtureAdapter {
                             let _ = output
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: "native-org-session".into(),
+                                    native_session_id: "native-org-session".into(),
                                 })
                                 .await;
                             let _ = output.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -205,7 +205,7 @@ async fn renames_thread_with_validation_title_lock_and_fts_sync() {
         .await
         .unwrap();
     assert_eq!(renamed_120.title.as_deref(), Some(exact_120.as_str()));
-    assert!(renamed_120.title_locked);
+    assert!(renamed_120.is_title_locked);
 
     let over_120 = "字".repeat(MAX_THREAD_TITLE_CHARS + 1);
     let err_long = runtime
@@ -223,7 +223,7 @@ async fn renames_thread_with_validation_title_lock_and_fts_sync() {
         event.change,
         ThreadChange::ThreadMetadataUpdated {
             title: Some(ref t),
-            title_locked: true,
+            is_title_locked: true,
             pinned_at: None,
             archived_at: None,
             ..
@@ -236,7 +236,7 @@ async fn renames_thread_with_validation_title_lock_and_fts_sync() {
         .await
         .unwrap();
     assert_eq!(locked.title.as_deref(), Some("自定义核心架构讨论"));
-    assert!(locked.title_locked);
+    assert!(locked.is_title_locked);
 
     let turn_id = Uuid::new_v4();
     runtime
@@ -255,9 +255,9 @@ async fn renames_thread_with_validation_title_lock_and_fts_sync() {
 
     let snapshot = runtime.snapshot(thread_id).await.unwrap();
     assert_eq!(snapshot.thread.title.as_deref(), Some("自定义核心架构讨论"));
-    assert!(snapshot.thread.title_locked);
+    assert!(snapshot.thread.is_title_locked);
     assert_eq!(
-        snapshot.thread.native_session.as_deref(),
+        snapshot.thread.native_session_id.as_deref(),
         Some("native-org-session")
     );
 

@@ -154,7 +154,7 @@ export function evaluateSidebarThreadForkAvailability({
   if (activeInstanceMissing) {
     return forkResult(false, "thread.forkDisabledInstanceDeleted", false);
   }
-  if (!thread.nativeSession) {
+  if (!thread.nativeSessionId) {
     return forkResult(false, "thread.forkDisabledNoNativeSession", false);
   }
 
@@ -215,7 +215,7 @@ export function evaluateTurnForkAvailability({
     );
   }
 
-  if (!thread.nativeSession) {
+  if (!thread.nativeSessionId) {
     return forkResult(
       false,
       "thread.forkDisabledNoNativeSession",

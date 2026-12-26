@@ -620,7 +620,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             worktree_path: None,
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::McpServer,
-                item_key: "real-echo".into(),
+                extension_key: "real-echo".into(),
                 declaration_digest: digest_v1.clone(),
             }],
         })
@@ -756,7 +756,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             workspace_id: workspace.id,
             worktree_path: None,
             extension_kind: Some(WorkspaceExtensionKind::McpServer),
-            item_key: Some("real-echo".into()),
+            extension_key: Some("real-echo".into()),
         })
         .await
         .unwrap();

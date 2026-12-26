@@ -87,12 +87,12 @@ impl ProviderAdapter for PiAdapter {
     /// Reads the active linear main branch of one Pi tree `.jsonl` session file.
     fn read_native_session_history(
         &self,
-        native_session: String,
+        native_session_id: String,
         workspace: Option<PathBuf>,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         Box::pin(sessions::run_read_native_session_history(
-            native_session,
+            native_session_id,
             workspace,
             launch,
         ))

@@ -32,8 +32,8 @@ fn upsert_doc_fts_entry(
                 .execute(params![doc_id, body])?;
         }
         (Some(doc_id), None) => {
-            // `trg_thread_search_docs_ad` automatically cleans `thread_search_fts` for this rowid.
-            tx.prepare_cached("DELETE FROM thread_search_docs WHERE doc_id = ?")?
+            // `trg_thread_search_docs_after_delete` cleans `thread_search_fts` for this rowid.
+            tx.prepare_cached("DELETE FROM thread_search_docs WHERE id = ?")?
                 .execute([doc_id])?;
         }
         (None, Some(body)) => {
@@ -58,9 +58,9 @@ pub(crate) fn upsert_title_index(
 ) -> Result<(), rusqlite::Error> {
     let existing: Option<i64> = tx
         .prepare_cached(
-            "SELECT doc_id FROM thread_search_docs WHERE thread_id = ? AND doc_kind = ?",
+            "SELECT id FROM thread_search_docs WHERE thread_id = ? AND doc_kind = 'title'",
         )?
-        .query_row(params![thread_id, DOC_KIND_TITLE], |row| row.get(0))
+        .query_row([thread_id], |row| row.get(0))
         .optional()?;
     let trimmed = title.map(str::trim).filter(|text| !text.is_empty());
     upsert_doc_fts_entry(tx, existing, thread_id, None, DOC_KIND_TITLE, trimmed)
@@ -75,10 +75,8 @@ pub(crate) fn upsert_turn_doc_index(
     text: &str,
 ) -> Result<(), rusqlite::Error> {
     let existing: Option<i64> = tx
-        .prepare_cached(
-            "SELECT doc_id FROM thread_search_docs WHERE thread_id = ? AND turn_id = ? AND doc_kind = ?",
-        )?
-        .query_row(params![thread_id, turn_id, doc_kind], |row| row.get(0))
+        .prepare_cached("SELECT id FROM thread_search_docs WHERE turn_id = ? AND doc_kind = ?")?
+        .query_row(params![turn_id, doc_kind], |row| row.get(0))
         .optional()?;
     let trimmed = Some(text.trim()).filter(|value| !value.is_empty());
     upsert_doc_fts_entry(tx, existing, thread_id, Some(turn_id), doc_kind, trimmed)
@@ -87,16 +85,15 @@ pub(crate) fn upsert_turn_doc_index(
 /// Extracts concatenated assistant prose for a turn from `assistant_text` items in `turn_items`.
 pub(crate) fn extract_assistant_text_for_turn(
     conn: &Connection,
-    thread_id: Uuid,
     turn_id: Uuid,
 ) -> Result<String, rusqlite::Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT payload_json FROM turn_items
-         WHERE thread_id = ? AND turn_id = ? AND kind = 'assistant_text'
+         WHERE turn_id = ? AND kind = 'assistant_text'
          ORDER BY ordinal ASC",
     )?;
     let payloads: Vec<String> = stmt
-        .query_map(params![thread_id, turn_id], |row| row.get(0))?
+        .query_map([turn_id], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     drop(stmt);
 

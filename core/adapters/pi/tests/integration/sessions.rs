@@ -108,7 +108,7 @@ async fn pi_scans_local_jsonl_sessions_and_extracts_active_tree_main_branch() {
         page.sessions[0].title.as_deref(),
         Some("Pi Tree Branch Session")
     );
-    let canonical_session = page.sessions[0].native_session.clone();
+    let canonical_session = page.sessions[0].native_session_id.clone();
     assert!(std::path::Path::new(&canonical_session).is_file());
 
     let history = adapter

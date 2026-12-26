@@ -44,7 +44,7 @@ async fn codex_lists_top_level_sessions_with_cursor_and_reads_turn_history() {
         .await
         .unwrap();
     assert_eq!(page1.sessions.len(), 1);
-    assert_eq!(page1.sessions[0].native_session, "codex-native-1");
+    assert_eq!(page1.sessions[0].native_session_id, "codex-native-1");
     assert_eq!(
         page1.sessions[0].title.as_deref(),
         Some("Refactor runtime storage")
@@ -63,7 +63,7 @@ async fn codex_lists_top_level_sessions_with_cursor_and_reads_turn_history() {
         .await
         .unwrap();
     assert_eq!(page2.sessions.len(), 1);
-    assert_eq!(page2.sessions[0].native_session, "codex-native-2");
+    assert_eq!(page2.sessions[0].native_session_id, "codex-native-2");
     assert_eq!(page2.next_cursor, None);
 
     let history = adapter

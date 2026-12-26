@@ -461,6 +461,7 @@ pub(super) async fn execute_claimed_run(
     active_pre_turns: Arc<StdMutex<HashMap<Uuid, ActiveScheduledPreTurnSummary>>>,
     run_id: Uuid,
     on_started_persisted: impl FnOnce(),
+    on_release_claim: impl FnOnce() + Send + 'static,
 ) -> FinalizedRunOutcome {
     let started_at = now_epoch_millis();
     let is_scheduled_once = trigger == ScheduledTaskRunTrigger::Scheduled
@@ -544,7 +545,12 @@ pub(super) async fn execute_claimed_run(
     };
     let _ = ctx
         .store
-        .write(move |store| store.complete_scheduled_task_run(&finalize_row))
+        .write(move |store| {
+            // Release the task claim on the exclusive SQLite writer thread before committing the
+            // terminal run row so WAL readers observing settled status never race `run_now`.
+            on_release_claim();
+            store.complete_scheduled_task_run(&finalize_row)
+        })
         .await;
     outcome
 }

@@ -8,8 +8,8 @@
 
 ### `agent.sqlite3`（Rust Runtime 独占）
 
-- **单一基线**：仅支持 `PRAGMA user_version = 1`（17 张表，完整基线与快照均由同一 DDL 源定义）。非空 `v0` 库与缺少 15 张核心 `v1` 表的损坏库在切换 WAL 或写事务前 Fail-Closed 拒开并保留原文件；建表与启动对账用 `BEGIN IMMEDIATE`。既有 15 表 `v1` 库与恢复后的 `v1` 快照通过核心表准入后，在 `BEGIN IMMEDIATE` 内幂等补齐 `scheduled_tasks`、`scheduled_task_runs`、`threads.side_chat_parent_thread_id` 与 `idx_threads_side_chat_parent`，并复核全部 17 张表存在，无损保留既有对话历史。
-- **PRAGMA 顺序**：`busy_timeout = 5000` → `journal_mode = WAL` → `synchronous = NORMAL` → `foreign_keys = ON` → `auto_vacuum = INCREMENTAL` → `cache_size = -16384` → `mmap_size = 0` → `SQLITE_FCNTL_PERSIST_WAL`（空闲 `PRAGMA shrink_memory;`，退出 `PRAGMA optimize;`）。全表 `STRICT`（纯复合键表叠加 `WITHOUT ROWID`）+ `prepare_cached()`。
+- **单一基线**：仅支持 `PRAGMA user_version = 1`（17 张表，完整基线与快照均由同一 DDL 源定义，零旧版本迁移或加列兼容层）。非空 `v0` 库、缺少任一 17 张基线表或外键校验失败的数据库/快照在切换 WAL 或写事务前 Fail-Closed 拒开并保留原文件；建表与启动对账用 `BEGIN IMMEDIATE`。全表 `STRICT`（纯复合键表叠加 `WITHOUT ROWID`），辅以精确 `CHECK` 不变量与稳态零行活跃态部分索引。
+- **PRAGMA 顺序**：`busy_timeout = 5000` → `trusted_schema = OFF` →（仅新建库 `auto_vacuum = INCREMENTAL`）→ `journal_mode = WAL` → `synchronous = NORMAL` → `checkpoint_fullfsync = ON` → `foreign_keys = ON` → `temp_store = MEMORY` → `cache_size = -16384` → `mmap_size = 0` → `journal_size_limit = 67108864` → `analysis_limit = 400` → `optimize = 0x10002`（只读连接池叠加 `trusted_schema = OFF` + `query_only = ON`；空闲 `PRAGMA shrink_memory;`；退出 `PRAGMA analysis_limit = 400; PRAGMA optimize;`）。Unix 平台对数据库主文件、`-wal`/`-shm` 旁路文件及临时快照尽最大努力收紧为 `0o600` 权限。候选恢复快照只读打开后第一时间执行 `PRAGMA trusted_schema = OFF; PRAGMA query_only = ON;`，再执行 `PRAGMA integrity_check;`、`PRAGMA foreign_key_check;` 与 17 表完整性校验。全表查询使用 `prepare_cached()`，跨层遵循 `unsafe_code = "forbid"`。
 - **读写分离**：单专用写线程 + `r2d2_sqlite` 只读连接池（经 `spawn_blocking`），隔离快照备份/FTS5/用量查询与实时流写。选用 `rusqlite`（`bundled`、`backup`）。
 - **句柄边界**：记录应用数据根目录与主库真实路径供快照目标校验；释放句柄即关闭异步读写准入（禁返停机占位库），已准入读操作按读写锁顺序结算。
 
@@ -26,7 +26,7 @@
 ### 辅助存储与高版本/损坏保护
 
 - **ACP 离线缓存**：`cache/acp-registry.json` 同目录 temp 原子替换（`<= 1 MiB`、`<= 512` 条）。
-- **草稿持久化**：Lexical 草稿存 `agent.sqlite3` `composer_drafts`（64 线程 LRU、`256 KiB` UTF-8 截断、300ms 防抖、随线程硬删级联）。
+- **草稿持久化**：Lexical 草稿存 `agent.sqlite3` `thread_drafts`（64 线程 LRU、`256 KiB` UTF-8 截断、300ms 防抖、随线程硬删级联）。
 - **版本与损坏**：数据库或设置版本高于当前值时拒启且零覆写。当前版本 `settings.json` 损坏、超 `1 MiB` 或校验失败时改名 `settings.json.corrupt-<ts>-<rand>` 并回退默认继续启动；`agent.sqlite3` 启动失败交宿主原生弹窗（ADR 0017）。
 
 ## Rejected & Trade-offs

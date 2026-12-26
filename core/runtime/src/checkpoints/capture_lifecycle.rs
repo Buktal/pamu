@@ -69,9 +69,9 @@ impl StatusCheckpointInput {
             after_commit: None,
             after_head: None,
             files: Vec::new(),
-            total_files: 0,
-            total_additions: 0,
-            total_deletions: 0,
+            file_count: 0,
+            addition_count: 0,
+            deletion_count: 0,
             error_code: self.error_code,
             error_message: self.error_message,
             restored_at: None,
@@ -206,9 +206,9 @@ impl CheckpointService {
             after_commit: None,
             after_head: None,
             files: Vec::new(),
-            total_files: 0,
-            total_additions: 0,
-            total_deletions: 0,
+            file_count: 0,
+            addition_count: 0,
+            deletion_count: 0,
             error_code: None,
             error_message: None,
             restored_at: None,
@@ -412,7 +412,7 @@ impl CheckpointService {
                     record.before_ref = None;
                     record.before_commit = None;
                 }
-                Ok(Some((snap, changes))) if changes.total_files == 0 => {
+                Ok(Some((snap, changes))) if changes.file_count == 0 => {
                     self.record_timeout_reset(root_key);
                     self.apply_empty_after_outcome(&mut record, snap).await;
                 }
@@ -424,9 +424,9 @@ impl CheckpointService {
                     record.after_commit = Some(snap.commit_oid);
                     record.after_head = snap.head_oid;
                     record.files = changes.files;
-                    record.total_files = changes.total_files;
-                    record.total_additions = changes.total_additions;
-                    record.total_deletions = changes.total_deletions;
+                    record.file_count = changes.file_count;
+                    record.addition_count = changes.addition_count;
+                    record.deletion_count = changes.deletion_count;
                     record.error_code = None;
                     record.error_message = None;
                     should_prune = true;
@@ -512,9 +512,9 @@ impl CheckpointService {
         }
         record.after_head = snap.head_oid;
         record.files = Vec::new();
-        record.total_files = 0;
-        record.total_additions = 0;
-        record.total_deletions = 0;
+        record.file_count = 0;
+        record.addition_count = 0;
+        record.deletion_count = 0;
         record.error_code = None;
         record.error_message = None;
     }

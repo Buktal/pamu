@@ -319,8 +319,8 @@ export function ExternalMcpSection({
         await setWorkspaceExtensionOverride({
           workspaceId: validWorkspaceId,
           extensionKind: "mcp_server",
-          itemKey: resolveWorkspaceMcpItemKey(server),
-          enabled: nextEnabled,
+          extensionKey: resolveWorkspaceMcpItemKey(server),
+          isEnabled: nextEnabled,
         });
       }
       await invalidateAll();
@@ -352,7 +352,7 @@ export function ExternalMcpSection({
       .filter((srv) => Boolean(srv.declarationDigest))
       .map((srv) => ({
         extensionKind: "mcp_server" as const,
-        itemKey: resolveWorkspaceMcpItemKey(srv),
+        extensionKey: resolveWorkspaceMcpItemKey(srv),
         declarationDigest: srv.declarationDigest as string,
       }));
     if (items.length === 0) return;
@@ -372,7 +372,7 @@ export function ExternalMcpSection({
       await revokeWorkspaceExtensionTrust({
         workspaceId: validWorkspaceId,
         extensionKind: "mcp_server",
-        itemKey: resolveWorkspaceMcpItemKey(server),
+        extensionKey: resolveWorkspaceMcpItemKey(server),
       });
       setReviewServers(null);
       await refresh();
@@ -385,7 +385,7 @@ export function ExternalMcpSection({
       await revokeWorkspaceExtensionTrust({
         workspaceId: validWorkspaceId,
         extensionKind: "mcp_server",
-        itemKey: null,
+        extensionKey: null,
       });
       setReviewServers(null);
       await refresh();

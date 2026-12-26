@@ -93,7 +93,7 @@ export function useComposerBannerDismissals(params: {
   useEffect(() => {
     if (
       dismissedReminderThreadId === thread.id &&
-      (thread.contextUsagePending ||
+      (thread.isContextUsagePending ||
         contextUsageRatio === null ||
         contextUsageRatio < CONTEXT_COMPACTION_REMINDER_THRESHOLD)
     ) {
@@ -103,7 +103,7 @@ export function useComposerBannerDismissals(params: {
     contextUsageRatio,
     dismissedReminderThreadId,
     setDismissedReminderThreadId,
-    thread.contextUsagePending,
+    thread.isContextUsagePending,
     thread.id,
   ]);
 
@@ -111,7 +111,7 @@ export function useComposerBannerDismissals(params: {
     () =>
       deriveContextCompactionReminder({
         usage: thread.contextUsage,
-        pending: thread.contextUsagePending,
+        pending: thread.isContextUsagePending,
         compactSupported: params.compactSupported,
         hasCompletedTurns: params.hasCompletedTurns,
         activeTurnRunning: params.activeTurnRunning,
@@ -141,7 +141,7 @@ export function useComposerBannerDismissals(params: {
       params.isSubmitting,
       params.workspaceMissing,
       thread.contextUsage,
-      thread.contextUsagePending,
+      thread.isContextUsagePending,
       thread.id,
     ],
   );

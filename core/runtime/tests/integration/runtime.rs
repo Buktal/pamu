@@ -55,9 +55,9 @@ impl ProviderAdapter for ReplayAdapter {
     ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
         let provider = self.0;
         Box::pin(async move {
-            let native_session = format!("{provider}-native");
-            let resumed = context.native_session.is_some();
-            if resumed && context.native_session.as_deref() != Some(&native_session) {
+            let native_session_id = format!("{provider}-native");
+            let resumed = context.native_session_id.is_some();
+            if resumed && context.native_session_id.as_deref() != Some(&native_session_id) {
                 return Err(pamu_provider_api::ProviderError::Protocol(
                     "Unexpected session binding".into(),
                 ));
@@ -74,7 +74,7 @@ impl ProviderAdapter for ReplayAdapter {
                             output
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: native_session.clone(),
+                                    native_session_id: native_session_id.clone(),
                                 })
                                 .await
                                 .unwrap();

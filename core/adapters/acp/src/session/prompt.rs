@@ -52,7 +52,7 @@ impl AcpConversation {
             return Ok(true);
         }
 
-        let native_session = self
+        let native_session_id = self
             .session
             .as_ref()
             .expect("session was just opened")
@@ -63,7 +63,7 @@ impl AcpConversation {
             "ACP",
             ProviderEvent::SessionBound {
                 turn_id,
-                native_session,
+                native_session_id,
             },
         )
         .await
@@ -121,7 +121,7 @@ impl AcpConversation {
             return reject_compact_turn(&self.events, turn_id, error).await;
         }
 
-        let native_session = self
+        let native_session_id = self
             .session
             .as_ref()
             .expect("session was just opened")
@@ -132,7 +132,7 @@ impl AcpConversation {
             "ACP",
             ProviderEvent::SessionBound {
                 turn_id,
-                native_session,
+                native_session_id,
             },
         )
         .await

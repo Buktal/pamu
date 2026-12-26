@@ -159,7 +159,7 @@ function makeCandidate(
   overrides: Partial<NativeSessionImportCandidate> = {},
 ): NativeSessionImportCandidate {
   return {
-    nativeSession: "claude-sess-abcdef1234567890",
+    nativeSessionId: "claude-sess-abcdef1234567890",
     instanceId: "claude",
     provider: "claude",
     title: "Refactor auth middleware",
@@ -196,16 +196,16 @@ function makeImportedThread(overrides: Partial<Thread> = {}): Thread {
     instanceAccentColor: null,
     instanceDeleted: false,
     title: "Refactor auth middleware",
-    titleLocked: false,
-    nativeSession: "claude-sess-abcdef1234567890",
+    isTitleLocked: false,
+    nativeSessionId: "claude-sess-abcdef1234567890",
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
-    importSourceProvider: null,
-    importHistoryTruncated: false,
+    importSourceProviderId: null,
+    isImportHistoryTruncated: false,
     importedAt: NOW_MS,
     contextUsage: null,
-    contextUsagePending: false,
+    isContextUsagePending: false,
     permissionMode: "ask",
     modelId: "claude-sonnet-4",
     reasoningEffort: null,
@@ -301,19 +301,19 @@ describe("Native Session Import domain model", () => {
 
   test("filters candidates by time range and keyword across title, native ID, and workspace path", () => {
     const recent = makeCandidate({
-      nativeSession: "sess-recent-0001",
+      nativeSessionId: "sess-recent-0001",
       title: "Fix SQLite lock",
       workspacePath: "/repos/alpha",
       updatedAt: NOW_MS - 3 * HOUR_MS,
     });
     const fiveDaysAgo = makeCandidate({
-      nativeSession: "sess-week-0002",
+      nativeSessionId: "sess-week-0002",
       title: "Add sidebar search",
       workspacePath: "/repos/beta",
       updatedAt: NOW_MS - 5 * 24 * HOUR_MS,
     });
     const fortyDaysAgo = makeCandidate({
-      nativeSession: "sess-old-0003",
+      nativeSessionId: "sess-old-0003",
       title: "Legacy migration",
       workspacePath: "/repos/gamma",
       updatedAt: NOW_MS - 40 * 24 * HOUR_MS,
@@ -325,7 +325,7 @@ describe("Native Session Import domain model", () => {
         timeRange: "24h",
         keyword: "",
         nowMs: NOW_MS,
-      }).map((c) => c.nativeSession),
+      }).map((c) => c.nativeSessionId),
     ).toEqual(["sess-recent-0001"]);
 
     expect(
@@ -333,7 +333,7 @@ describe("Native Session Import domain model", () => {
         timeRange: "7d",
         keyword: "",
         nowMs: NOW_MS,
-      }).map((c) => c.nativeSession),
+      }).map((c) => c.nativeSessionId),
     ).toEqual(["sess-recent-0001", "sess-week-0002"]);
 
     expect(
@@ -341,7 +341,7 @@ describe("Native Session Import domain model", () => {
         timeRange: "all",
         keyword: "BETA",
         nowMs: NOW_MS,
-      }).map((c) => c.nativeSession),
+      }).map((c) => c.nativeSessionId),
     ).toEqual(["sess-week-0002"]);
 
     expect(
@@ -349,7 +349,7 @@ describe("Native Session Import domain model", () => {
         timeRange: "all",
         keyword: "sess-old",
         nowMs: NOW_MS,
-      }).map((c) => c.nativeSession),
+      }).map((c) => c.nativeSessionId),
     ).toEqual(["sess-old-0003"]);
   });
 
@@ -359,13 +359,13 @@ describe("Native Session Import domain model", () => {
       "claude-s…7890",
     );
 
-    const selectable = makeCandidate({ nativeSession: "s-1" });
+    const selectable = makeCandidate({ nativeSessionId: "s-1" });
     const imported = makeCandidate({
-      nativeSession: "s-2",
+      nativeSessionId: "s-2",
       existingThreadId: "t-existing",
     });
     const locked = makeCandidate({
-      nativeSession: "s-3",
+      nativeSessionId: "s-3",
       externalLock: { status: "held", pid: 4242, processName: "claude" },
     });
 
@@ -377,7 +377,7 @@ describe("Native Session Import domain model", () => {
       [selectable, imported],
       [imported, locked],
     );
-    expect(merged.map((c) => c.nativeSession)).toEqual(["s-1", "s-2", "s-3"]);
+    expect(merged.map((c) => c.nativeSessionId)).toEqual(["s-1", "s-2", "s-3"]);
 
     const batch = buildBatchImportItems({
       candidates: merged,
@@ -388,7 +388,7 @@ describe("Native Session Import domain model", () => {
     });
     expect(batch).toEqual([
       {
-        nativeSession: "s-1",
+        nativeSessionId: "s-1",
         workspaceId: "ws-1",
         workspacePath: "/repos/pamu",
         importAsCopy: false,
@@ -416,7 +416,7 @@ describe("Native Session Import dialog store lifecycle", () => {
               instanceId: "codex",
               sessions: [
                 makeCandidate({
-                  nativeSession: "codex-1",
+                  nativeSessionId: "codex-1",
                   instanceId: "codex",
                   provider: "codex",
                   title: "Codex Page 1",
@@ -430,7 +430,7 @@ describe("Native Session Import dialog store lifecycle", () => {
             instanceId: req.instanceId,
             sessions: [
               makeCandidate({
-                nativeSession: "codex-2",
+                nativeSessionId: "codex-2",
                 instanceId: "codex",
                 provider: "codex",
                 title: "Codex Page 2",
@@ -463,7 +463,7 @@ describe("Native Session Import dialog store lifecycle", () => {
     await store.getState().selectInstance("codex");
     resolveSlowClaude({
       instanceId: "claude",
-      sessions: [makeCandidate({ nativeSession: "stale-claude" })],
+      sessions: [makeCandidate({ nativeSessionId: "stale-claude" })],
       nextCursor: null,
       truncated: false,
     });
@@ -471,14 +471,14 @@ describe("Native Session Import dialog store lifecycle", () => {
 
     // Stale claude response must be dropped; codex page 1 stays active.
     expect(store.getState().selectedInstanceId).toBe("codex");
-    expect(store.getState().sessions.map((s) => s.nativeSession)).toEqual([
+    expect(store.getState().sessions.map((s) => s.nativeSessionId)).toEqual([
       "codex-1",
     ]);
     expect(listCalls[1]?.workspacePath).toBe("/repos/pamu");
 
     // Load page 2 via cursor pagination.
     await store.getState().loadMore();
-    expect(store.getState().sessions.map((s) => s.nativeSession)).toEqual([
+    expect(store.getState().sessions.map((s) => s.nativeSessionId)).toEqual([
       "codex-1",
       "codex-2",
     ]);
@@ -503,10 +503,10 @@ describe("Native Session Import dialog store lifecycle", () => {
     const importCalls: ImportNativeSessionsRequest[] = [];
     const invalidateSpy = spyOn(appQueryClient, "invalidateQueries");
 
-    const selectableA = makeCandidate({ nativeSession: "sess-a" });
-    const selectableB = makeCandidate({ nativeSession: "sess-b" });
+    const selectableA = makeCandidate({ nativeSessionId: "sess-a" });
+    const selectableB = makeCandidate({ nativeSessionId: "sess-b" });
     const lockedC = makeCandidate({
-      nativeSession: "sess-locked",
+      nativeSessionId: "sess-locked",
       externalLock: { status: "held", pid: 9001, processName: "claude" },
     });
 
@@ -527,11 +527,11 @@ describe("Native Session Import dialog store lifecycle", () => {
             return {
               outcomes: [
                 {
-                  nativeSession: "sess-locked",
+                  nativeSessionId: "sess-locked",
                   kind: "imported",
                   thread: makeImportedThread({
                     id: "thread-copy-1",
-                    nativeSession: "sess-locked-forked-copy",
+                    nativeSessionId: "sess-locked-forked-copy",
                   }),
                   existingThreadId: null,
                   importedTurnCount: 5,
@@ -549,7 +549,7 @@ describe("Native Session Import dialog store lifecycle", () => {
           return {
             outcomes: [
               {
-                nativeSession: "sess-a",
+                nativeSessionId: "sess-a",
                 kind: "imported",
                 thread: makeImportedThread({ id: "thread-a" }),
                 existingThreadId: null,
@@ -560,7 +560,7 @@ describe("Native Session Import dialog store lifecycle", () => {
                 message: null,
               },
               {
-                nativeSession: "sess-b",
+                nativeSessionId: "sess-b",
                 kind: "already_imported",
                 thread: null,
                 existingThreadId: "thread-existing-b",
@@ -598,13 +598,13 @@ describe("Native Session Import dialog store lifecycle", () => {
       expect(batchReport?.skippedCount).toBe(1);
       expect(importCalls[0]?.items).toEqual([
         {
-          nativeSession: "sess-a",
+          nativeSessionId: "sess-a",
           workspaceId: "ws-1",
           workspacePath: "/repos/pamu",
           importAsCopy: false,
         },
         {
-          nativeSession: "sess-b",
+          nativeSessionId: "sess-b",
           workspaceId: "ws-1",
           workspacePath: "/repos/pamu",
           importAsCopy: false,
@@ -623,7 +623,7 @@ describe("Native Session Import dialog store lifecycle", () => {
       expect(copyReport?.importedCount).toBe(1);
       expect(importCalls[1]?.items).toEqual([
         {
-          nativeSession: "sess-locked",
+          nativeSessionId: "sess-locked",
           workspaceId: "ws-1",
           workspacePath: "/repos/pamu",
           importAsCopy: true,
@@ -638,7 +638,7 @@ describe("Native Session Import dialog store lifecycle", () => {
   test("discards stale importSelected settlement when dialog is closed and reopened mid-import", async () => {
     let resolveSlowImport!: (res: ImportNativeSessionsResult) => void;
     const candidateA = makeCandidate({
-      nativeSession: "sess-a",
+      nativeSessionId: "sess-a",
       title: "Session A",
     });
 
@@ -756,16 +756,16 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
     });
 
     const normalCandidate = makeCandidate({
-      nativeSession: "claude-normal-1234567890",
+      nativeSessionId: "claude-normal-1234567890",
       title: "Design session import wizard",
     });
     const importedCandidate = makeCandidate({
-      nativeSession: "claude-imported-99999999",
+      nativeSessionId: "claude-imported-99999999",
       title: "Already managed thread",
       existingThreadId: "thread-99",
     });
     const lockedCandidate = makeCandidate({
-      nativeSession: "claude-locked-88888888",
+      nativeSessionId: "claude-locked-88888888",
       title: "Active terminal session",
       externalLock: { status: "held", pid: 7742, processName: "claude" },
     });
@@ -877,7 +877,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
       failedCount: 1,
       outcomes: [
         {
-          nativeSession: "sess-ok-1",
+          nativeSessionId: "sess-ok-1",
           kind: "imported",
           thread: makeImportedThread({
             id: "thread-new-1",
@@ -891,7 +891,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
           message: null,
         },
         {
-          nativeSession: "sess-dup-2",
+          nativeSessionId: "sess-dup-2",
           kind: "already_imported",
           thread: null,
           existingThreadId: "thread-existing-2",
@@ -902,7 +902,7 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
           message: null,
         },
         {
-          nativeSession: "sess-fail-3",
+          nativeSessionId: "sess-fail-3",
           kind: "failed",
           thread: null,
           existingThreadId: null,

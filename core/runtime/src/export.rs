@@ -106,8 +106,8 @@ pub(crate) fn format_thread_markdown(record: &FullThreadExportRecord, exported_a
         "- **Workspace**: `{}`",
         record.thread.workspace.display()
     );
-    if let Some(native_session) = &record.thread.native_session {
-        let _ = writeln!(out, "- **Native Session**: `{native_session}`");
+    if let Some(native_session_id) = &record.thread.native_session_id {
+        let _ = writeln!(out, "- **Native Session**: `{native_session_id}`");
     }
     let _ = writeln!(
         out,
@@ -411,8 +411,8 @@ fn append_session_ops_item_markdown(out: &mut String, item: &TurnItem) {
             out.push('\n');
         }
         TurnItem::Handoff {
-            from_provider,
-            to_provider,
+            from_provider_id,
+            to_provider_id,
             strategy,
             carried_turn_count,
             omitted_turn_count,
@@ -420,7 +420,7 @@ fn append_session_ops_item_markdown(out: &mut String, item: &TurnItem) {
         } => {
             let _ = writeln!(
                 out,
-                "> **Provider Handoff**: `{from_provider}` -> `{to_provider}` (`{}`, carried {carried_turn_count} turns, omitted {omitted_turn_count})\n",
+                "> **Provider Handoff**: `{from_provider_id}` -> `{to_provider_id}` (`{}`, carried {carried_turn_count} turns, omitted {omitted_turn_count})\n",
                 strategy.as_str()
             );
         }

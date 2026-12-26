@@ -96,7 +96,7 @@ export function filterNativeSessionCandidates(
     [
       candidate.title ?? "",
       candidate.preview ?? "",
-      candidate.nativeSession,
+      candidate.nativeSessionId,
       candidate.workspacePath ?? "",
       candidate.modelId ?? "",
     ].join(" "),
@@ -108,11 +108,11 @@ export function mergeNativeSessionPages(
   existing: readonly NativeSessionImportCandidate[],
   incoming: readonly NativeSessionImportCandidate[],
 ): NativeSessionImportCandidate[] {
-  const seen = new Set(existing.map((item) => item.nativeSession));
+  const seen = new Set(existing.map((item) => item.nativeSessionId));
   const merged = [...existing];
   for (const item of incoming) {
-    if (!seen.has(item.nativeSession)) {
-      seen.add(item.nativeSession);
+    if (!seen.has(item.nativeSessionId)) {
+      seen.add(item.nativeSessionId);
       merged.push(item);
     }
   }
@@ -148,7 +148,7 @@ export function buildBatchImportItems(params: {
 }): ImportNativeSessionItem[] {
   const items: ImportNativeSessionItem[] = [];
   for (const candidate of params.candidates) {
-    if (!params.selectedIds.has(candidate.nativeSession)) continue;
+    if (!params.selectedIds.has(candidate.nativeSessionId)) continue;
     if (!isCandidateDirectlySelectable(candidate)) continue;
     const workspaceId =
       params.scope === "current" && params.scopedWorkspaceId
@@ -158,7 +158,7 @@ export function buildBatchImportItems(params: {
       candidate.workspacePath ??
       (params.scope === "current" ? params.scopedWorkspacePath : null);
     items.push({
-      nativeSession: candidate.nativeSession,
+      nativeSessionId: candidate.nativeSessionId,
       workspaceId,
       workspacePath,
       importAsCopy: false,

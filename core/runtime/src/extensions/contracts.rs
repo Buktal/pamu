@@ -7,7 +7,7 @@ use pamu_provider_api::{ExternalMcpServerConfig, ExternalMcpTransportKind};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Kind of workspace-declared extension tracked in `workspace_extension_trust` and overrides.
+/// Kind of workspace-declared extension tracked in `workspace_extension_trusts` and overrides.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize, specta::Type,
 )]
@@ -61,7 +61,7 @@ pub enum WorkspaceExtensionTrustStatus {
 pub struct WorkspaceExtensionTrustRecord {
     pub workspace_id: Uuid,
     pub extension_kind: WorkspaceExtensionKind,
-    pub item_key: String,
+    pub extension_key: String,
     pub declaration_digest: String,
     pub granted_at: i64,
     pub updated_at: i64,
@@ -73,8 +73,8 @@ pub struct WorkspaceExtensionTrustRecord {
 pub struct WorkspaceExtensionOverride {
     pub workspace_id: Uuid,
     pub extension_kind: WorkspaceExtensionKind,
-    pub item_key: String,
-    pub enabled: bool,
+    pub extension_key: String,
+    pub is_enabled: bool,
     pub updated_at: i64,
 }
 
@@ -436,7 +436,7 @@ pub struct GetWorkspaceExtensionsRequest {
 #[serde(rename_all = "camelCase")]
 pub struct TrustWorkspaceExtensionItem {
     pub extension_kind: WorkspaceExtensionKind,
-    pub item_key: String,
+    pub extension_key: String,
     pub declaration_digest: String,
 }
 
@@ -450,7 +450,7 @@ pub struct GrantWorkspaceExtensionTrustRequest {
     pub items: Vec<TrustWorkspaceExtensionItem>,
 }
 
-/// Request payload for revoking one extension item or all extensions (`item_key == None`) in a workspace.
+/// Request payload for revoking one extension item or all extensions (`extension_key == None`) in a workspace.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RevokeWorkspaceExtensionTrustRequest {
@@ -460,7 +460,7 @@ pub struct RevokeWorkspaceExtensionTrustRequest {
     #[serde(default)]
     pub extension_kind: Option<WorkspaceExtensionKind>,
     #[serde(default)]
-    pub item_key: Option<String>,
+    pub extension_key: Option<String>,
 }
 
 /// Request payload for toggling a workspace-level external MCP / extension enable override.
@@ -471,8 +471,8 @@ pub struct SetWorkspaceExtensionOverrideRequest {
     #[serde(default)]
     pub worktree_path: Option<String>,
     pub extension_kind: WorkspaceExtensionKind,
-    pub item_key: String,
-    pub enabled: bool,
+    pub extension_key: String,
+    pub is_enabled: bool,
 }
 
 /// Request payload for explicitly probing an authorized and enabled external MCP server.

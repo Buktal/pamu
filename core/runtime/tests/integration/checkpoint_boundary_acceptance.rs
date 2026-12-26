@@ -418,7 +418,7 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
     .await;
 
     assert_eq!(cp.status, CheckpointStatus::Ready);
-    assert_eq!(cp.total_files, 5);
+    assert_eq!(cp.file_count, 5);
     let cp_paths: HashSet<&str> = cp.files.iter().map(|f| f.path.as_str()).collect();
     assert!(cp_paths.contains("agent_modify.txt"));
     assert!(cp_paths.contains("generated/agent_created.txt"));
@@ -1155,7 +1155,7 @@ async fn summary_truncation_at_500_and_501_files_still_restores_501st_file() {
         .await;
     assert_eq!(cp_500.status, CheckpointStatus::Ready);
     assert_eq!(cp_500.files.len(), 500);
-    assert_eq!(cp_500.total_files, 500);
+    assert_eq!(cp_500.file_count, 500);
     assert!(!cp_500.files_truncated);
 
     // Over-limit (501 files): summary truncates to 500 while preserving `total_files == 501`.
@@ -1170,7 +1170,7 @@ async fn summary_truncation_at_500_and_501_files_still_restores_501st_file() {
         .await;
     assert_eq!(cp_501.status, CheckpointStatus::Ready);
     assert_eq!(cp_501.files.len(), 500);
-    assert_eq!(cp_501.total_files, 501);
+    assert_eq!(cp_501.file_count, 501);
     assert!(cp_501.files_truncated);
 
     let summarized: HashSet<&str> = cp_501.files.iter().map(|f| f.path.as_str()).collect();

@@ -121,7 +121,7 @@ pub(in crate::runtime) struct CachedThreadMeta {
     pub instance_display_name: Option<String>,
     pub instance_accent_color: Option<ProviderAccentColor>,
     pub provider: ProviderLaunchSpec,
-    pub native_session: Option<String>,
+    pub native_session_id: Option<String>,
     pub context_usage: Option<ContextUsage>,
 }
 
@@ -135,7 +135,7 @@ impl CachedThreadMeta {
             instance_display_name: thread.instance_display_name.clone(),
             instance_accent_color: thread.instance_accent_color,
             provider: thread.provider.clone(),
-            native_session: thread.native_session.clone(),
+            native_session_id: thread.native_session_id.clone(),
             context_usage: thread.context_usage,
         }
     }

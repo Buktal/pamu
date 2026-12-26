@@ -814,7 +814,7 @@ mod service_tests {
             .unwrap();
         let empty_cp = wait_for_checkpoint_event(&mut sub.events, empty_turn).await;
         assert_eq!(empty_cp.status, CheckpointStatus::Empty);
-        assert_eq!(empty_cp.total_files, 0);
+        assert_eq!(empty_cp.file_count, 0);
         assert!(
             list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
                 .await
@@ -835,9 +835,9 @@ mod service_tests {
             .unwrap();
         let ready_cp = wait_for_checkpoint_event(&mut sub.events, edit_turn).await;
         assert_eq!(ready_cp.status, CheckpointStatus::Ready);
-        assert_eq!(ready_cp.total_files, 3);
-        assert!(ready_cp.total_additions >= 2);
-        assert!(ready_cp.total_deletions >= 1);
+        assert_eq!(ready_cp.file_count, 3);
+        assert!(ready_cp.addition_count >= 2);
+        assert!(ready_cp.deletion_count >= 1);
         assert_eq!(
             list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
                 .await
@@ -1007,7 +1007,7 @@ mod service_tests {
         assert_eq!(cp_4.status, CheckpointStatus::Ready);
         let pruned_evt = wait_for_checkpoint_event(&mut sub.events, turn_ids[0]).await;
         assert_eq!(pruned_evt.status, CheckpointStatus::Pruned);
-        assert_eq!(pruned_evt.total_files, 1);
+        assert_eq!(pruned_evt.file_count, 1);
 
         assert_eq!(
             list_checkpoint_refs_async(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
@@ -1100,7 +1100,7 @@ mod service_tests {
             .unwrap();
         let cp = wait_for_checkpoint_event(&mut sub.events, turn_id).await;
         assert_eq!(cp.status, CheckpointStatus::Ready);
-        assert_eq!(cp.total_files, 5);
+        assert_eq!(cp.file_count, 5);
 
         // External tool modifies `agent_conflict.txt` after the turn completes.
         fs::write(
@@ -1757,7 +1757,7 @@ mod service_tests {
         assert_eq!(summary.status, CheckpointStatus::Ready);
         assert_eq!(summary.files.len(), MAX_CHECKPOINT_FILES_SUMMARY);
         assert!(summary.files_truncated);
-        assert_eq!(summary.total_files, 503);
+        assert_eq!(summary.file_count, 503);
         assert!(
             summary
                 .files
@@ -2050,9 +2050,9 @@ mod service_tests {
                 before_blob: None,
                 after_blob: None,
             }],
-            total_files: 1,
-            total_additions: 2,
-            total_deletions: 0,
+            file_count: 1,
+            addition_count: 2,
+            deletion_count: 0,
             error_code: None,
             error_message: None,
             restored_at: None,

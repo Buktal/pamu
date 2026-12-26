@@ -61,7 +61,7 @@ function CandidateExternalLockBanner({
     <StatusAlert
       tone="warning"
       density="compact"
-      data-testid={`native-session-lock-warning-${candidate.nativeSession}`}
+      data-testid={`native-session-lock-warning-${candidate.nativeSessionId}`}
       icon={<AlertTriangle />}
       description={
         lockPid !== null
@@ -74,7 +74,7 @@ function CandidateExternalLockBanner({
           variant="outline"
           size="xs"
           disabled={importing}
-          data-testid={`native-session-import-copy-${candidate.nativeSession}`}
+          data-testid={`native-session-import-copy-${candidate.nativeSessionId}`}
           onClick={() => onImportAsCopy(candidate)}
           className="shrink-0 gap-1 border-warning/30 bg-card text-foreground"
         >
@@ -111,7 +111,7 @@ export function NativeSessionCandidateRow({
     candidate,
     t("sessionImport.untitledSession"),
   );
-  const shortId = formatShortNativeSessionId(candidate.nativeSession);
+  const shortId = formatShortNativeSessionId(candidate.nativeSessionId);
   const alreadyImported = candidate.existingThreadId !== null;
   const externallyLocked = isCandidateExternallyLocked(candidate);
   const lockPid = getCandidateExternalLockPid(candidate);
@@ -124,7 +124,7 @@ export function NativeSessionCandidateRow({
           {title}
         </span>
         <span
-          title={candidate.nativeSession}
+          title={candidate.nativeSessionId}
           className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-xs text-subtle-foreground"
         >
           {shortId}
@@ -170,7 +170,7 @@ export function NativeSessionCandidateRow({
 
   return (
     <div
-      data-testid={`native-session-row-${candidate.nativeSession}`}
+      data-testid={`native-session-row-${candidate.nativeSessionId}`}
       data-selected={selected ? "true" : "false"}
       data-locked={externallyLocked ? "true" : "false"}
       data-already-imported={alreadyImported ? "true" : "false"}
@@ -187,8 +187,8 @@ export function NativeSessionCandidateRow({
             checked={selected}
             disabled={!selectable || importing}
             aria-label={t("sessionImport.checkboxAria", { label: title })}
-            data-testid={`native-session-checkbox-${candidate.nativeSession}`}
-            onCheckedChange={() => onToggleSelect(candidate.nativeSession)}
+            data-testid={`native-session-checkbox-${candidate.nativeSessionId}`}
+            onCheckedChange={() => onToggleSelect(candidate.nativeSessionId)}
           />
         </div>
 
@@ -196,7 +196,7 @@ export function NativeSessionCandidateRow({
           <Pressable
             type="button"
             aria-label={t("sessionImport.checkboxAria", { label: title })}
-            onClick={() => onToggleSelect(candidate.nativeSession)}
+            onClick={() => onToggleSelect(candidate.nativeSessionId)}
             className="flex min-w-0 flex-1 flex-col gap-1 rounded-md text-left"
           >
             {rowSummary}
@@ -210,7 +210,7 @@ export function NativeSessionCandidateRow({
             type="button"
             variant="outline"
             size="xs"
-            data-testid={`native-session-jump-${candidate.nativeSession}`}
+            data-testid={`native-session-jump-${candidate.nativeSessionId}`}
             onClick={() =>
               candidate.existingThreadId &&
               onJumpExisting(candidate.existingThreadId)

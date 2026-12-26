@@ -278,7 +278,7 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
         .await
         .unwrap()
         .thread
-        .native_session
+        .native_session_id
         .expect("expected native session binding");
 
     // Attempting a Write tool call in `read_only` must be hard-denied immediately without opening an interaction.
@@ -474,7 +474,7 @@ async fn claude_discovers_catalog_switches_model_effort_and_passes_slash_command
         .await
         .unwrap()
         .thread
-        .native_session
+        .native_session_id
         .expect("expected native session");
 
     // Hot-switch model only via setModel without restarting process.
@@ -792,7 +792,7 @@ async fn claude_streams_and_restores_the_native_session() {
         .await
         .unwrap()
         .thread
-        .native_session;
+        .native_session_id;
     assert!(binding.is_some());
     runtime.shutdown().await;
     drop(runtime);
@@ -814,7 +814,7 @@ async fn claude_streams_and_restores_the_native_session() {
             .await
             .unwrap()
             .thread
-            .native_session,
+            .native_session_id,
         binding
     );
     reopened.shutdown().await;
@@ -997,7 +997,7 @@ async fn claude_exit_while_pending_approval_reclaims_and_resumes_after_restart()
             .await
             .unwrap()
             .thread
-            .native_session
+            .native_session_id
             .expect("Expected Claude to bind a native session");
 
         let mut sub = runtime.subscribe(thread).await.unwrap();
@@ -1065,7 +1065,7 @@ async fn claude_exit_while_pending_approval_reclaims_and_resumes_after_restart()
             .await
             .unwrap()
             .thread
-            .native_session
+            .native_session_id
             .as_deref(),
         Some(bound_session.as_str())
     );
@@ -1191,7 +1191,7 @@ async fn claude_cold_start_compact_uses_session_execution_settings_and_emits_dow
                 ..ProviderLaunchSpec::default()
             }),
             workspace: workspace.path().to_path_buf(),
-            native_session: Some("cold-sess-1".into()),
+            native_session_id: Some("cold-sess-1".into()),
             permission_mode: PermissionMode::FullAccess,
             model_id: Some("claude-opus-4-6".into()),
             reasoning_effort: Some("high".into()),

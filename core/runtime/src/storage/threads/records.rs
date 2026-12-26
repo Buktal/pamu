@@ -1,5 +1,5 @@
 //! Core thread table CRUD, active listing, sequence lookup, native session binding,
-//! and shared SQL thread row projection/decoding.
+//! worktree identity normalization, and shared SQL thread row projection/decoding.
 
 use std::path::Path;
 
@@ -20,71 +20,59 @@ use crate::{
     workspace::{CanonicalWorkspace, normalize_identity_key},
 };
 
-/// Single-source SQL expression computing a thread's display title with first-prompt fallback.
-macro_rules! thread_title_sql {
-    () => {
-        "COALESCE(\n    t.title,\n    (SELECT CASE WHEN ltrim(prompt) LIKE '```pamu-quote%' THEN NULL ELSE substr(prompt, 1, 80) END FROM turns WHERE thread_id = t.id ORDER BY ordinal ASC, id ASC LIMIT 1)\n)"
-    };
-}
-
-/// Shared SQL expression computing a thread's display title with first-prompt fallback.
-pub(crate) const THREAD_TITLE_SQL: &str = thread_title_sql!();
+use super::lifecycle::MAX_THREAD_TITLE_CHARS;
 
 /// Shared SQL projection selecting all `Thread` columns from `threads t`.
-pub(crate) const THREAD_SELECT: &str = concat!(
-    "SELECT t.id, t.workspace_id, t.workspace, t.worktree_path, t.worktree_branch,\n",
-    "     t.provider, t.executable_path, t.native_session,\n",
-    "     t.forked_from_thread_id, t.forked_from_turn_id, t.forked_from_turn_ordinal, t.side_chat_parent_thread_id,\n",
-    "     t.import_source_provider, t.import_history_truncated, t.imported_at,\n",
-    "     t.context_used_tokens, t.context_max_tokens, t.context_usage_pending,\n",
-    "     t.server_url, t.instance_id, t.instance_display_name, t.instance_accent_color, t.instance_config_snapshot,\n",
-    "     t.permission_mode, t.model_id, t.reasoning_effort,\n",
-    "     t.title_locked, t.pinned_at, t.archived_at, t.created_at, t.updated_at,\n",
-    "     ",
-    thread_title_sql!(),
-    " AS title\n  FROM threads t"
-);
+pub(crate) const THREAD_SELECT: &str = "\
+SELECT t.id, t.workspace_id, t.execution_root_path, t.worktree_path, t.worktree_branch,
+       t.provider_id, t.executable_path, t.native_session_id,
+       t.forked_from_thread_id, t.forked_from_turn_id, t.forked_from_turn_ordinal, t.side_chat_parent_thread_id,
+       t.import_source_provider_id, t.is_import_history_truncated, t.imported_at,
+       t.context_used_tokens, t.context_max_tokens, t.is_context_usage_pending,
+       t.server_url, t.instance_id, t.instance_display_name, t.instance_accent_color, t.instance_config_json,
+       t.permission_mode, t.model_id, t.reasoning_effort,
+       t.title, t.is_title_locked, t.pinned_at, t.archived_at, t.created_at, t.updated_at
+  FROM threads t";
 
-/// Pre-normalized raw and canonical identity keys for one target worktree path.
-struct WorktreeLookupKeys {
-    raw_key: String,
-    canonical_key: Option<String>,
+/// Trims `raw` and drops whitespace-only values so `NULL` / non-empty `CHECK` constraints hold.
+pub(in crate::storage) fn trim_non_empty(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|s| !s.is_empty())
 }
 
-impl WorktreeLookupKeys {
-    /// Builds raw and optional canonicalized identity keys for `target` once per lookup.
-    fn from_path(target: &Path) -> Option<Self> {
-        let raw_trimmed = target.to_string_lossy();
-        let trimmed = raw_trimmed.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let raw_key = normalize_identity_key(&trimmed.replace('\\', "/"));
-        let canonical_key = dunce::canonicalize(target)
-            .ok()
-            .map(|canon| normalize_identity_key(&canon.to_string_lossy().replace('\\', "/")));
-        Some(Self {
-            raw_key,
-            canonical_key,
-        })
-    }
+/// Collapses runs of whitespace in `raw` and truncates to at most `max_chars` Unicode scalar values.
+pub(in crate::storage) fn collapse_and_truncate_title(raw: &str, max_chars: usize) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.chars().take(max_chars).collect()
+}
 
-    /// Checks whether a stored `worktree_path` resolves to the same physical directory as this target.
-    fn matches(&self, stored: &Path) -> bool {
-        let stored_raw = normalize_identity_key(&stored.to_string_lossy().replace('\\', "/"));
-        if stored_raw == self.raw_key {
-            return true;
-        }
-        let Some(target_canon) = self.canonical_key.as_deref() else {
-            return false;
-        };
-        if stored_raw == target_canon {
-            return true;
-        }
-        dunce::canonicalize(stored).ok().is_some_and(|canon| {
-            normalize_identity_key(&canon.to_string_lossy().replace('\\', "/")) == target_canon
-        })
+/// Derives the normalized canonical worktree identity key persisted in `threads.worktree_identity_key`.
+pub(crate) fn compute_worktree_identity_key(worktree_path: Option<&Path>) -> Option<String> {
+    let raw = worktree_path?;
+    let trimmed = trim_non_empty(Some(&raw.to_string_lossy()))?.to_string();
+    let resolved =
+        dunce::canonicalize(&trimmed).unwrap_or_else(|_| Path::new(&trimmed).to_path_buf());
+    Some(normalize_identity_key(&resolved.to_string_lossy()))
+}
+
+/// Computes raw and canonicalized identity keys for indexed `worktree_identity_key` lookups.
+fn worktree_lookup_keys(target: &Path) -> Option<(String, String)> {
+    let raw_str = target.to_string_lossy();
+    let trimmed = trim_non_empty(Some(&raw_str))?;
+    let raw_key = normalize_identity_key(trimmed);
+    let canonical_key = dunce::canonicalize(trimmed)
+        .ok()
+        .map(|canon| normalize_identity_key(&canon.to_string_lossy()))
+        .unwrap_or_else(|| raw_key.clone());
+    Some((raw_key, canonical_key))
+}
+
+/// Normalizes an optional persisted thread title (collapsing whitespace, clamping length, dropping empty).
+pub(in crate::storage) fn normalize_stored_title(raw: Option<&str>) -> Option<String> {
+    let collapsed = collapse_and_truncate_title(raw?, MAX_THREAD_TITLE_CHARS);
+    if collapsed.is_empty() {
+        return None;
     }
+    Some(collapsed)
 }
 
 impl Store {
@@ -115,7 +103,11 @@ impl Store {
                     crate::error::RuntimeCoreError::InvalidPath,
                 ))
             })
-            .transpose()?;
+            .transpose()?
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let worktree_identity_key = compute_worktree_identity_key(worktree_path_str.map(Path::new));
+        let normalized_title = normalize_stored_title(thread.title.as_deref());
         let context_used_tokens = thread
             .context_usage
             .as_ref()
@@ -125,17 +117,23 @@ impl Store {
             .as_ref()
             .and_then(|usage| usage.max_tokens)
             .map(|max| max.min(i64::MAX as u64) as i64);
+        let native_session_id = thread
+            .native_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         tx.prepare_cached(
             "INSERT INTO threads (
-                 id, workspace_id, workspace, worktree_path, worktree_branch,
-                 provider, executable_path, server_url, instance_id, instance_display_name,
-                 instance_accent_color, instance_config_snapshot, title, title_locked,
-                 native_session, forked_from_thread_id, forked_from_turn_id,
-                 forked_from_turn_ordinal, side_chat_parent_thread_id, import_source_provider, import_history_truncated, imported_at,
-                 context_used_tokens, context_max_tokens, context_usage_pending,
+                 id, workspace_id, execution_root_path, worktree_path, worktree_identity_key, worktree_branch,
+                 provider_id, executable_path, server_url, instance_id, instance_display_name,
+                 instance_accent_color, instance_config_json, title, is_title_locked,
+                 native_session_id, forked_from_thread_id, forked_from_turn_id,
+                 forked_from_turn_ordinal, side_chat_parent_thread_id, import_source_provider_id,
+                 is_import_history_truncated, imported_at,
+                 context_used_tokens, context_max_tokens, is_context_usage_pending,
                  permission_mode, model_id, reasoning_effort, created_at, updated_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )?
         .execute(params![
             thread.id,
@@ -145,7 +143,8 @@ impl Store {
                 .to_str()
                 .ok_or(RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath))?,
             worktree_path_str,
-            thread.worktree_branch,
+            worktree_identity_key,
+            thread.worktree_branch.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             thread.provider.provider,
             thread
                 .provider
@@ -160,22 +159,22 @@ impl Store {
             thread.instance_display_name,
             thread.instance_accent_color.map(ProviderAccentColor::as_str),
             sanitized_snapshot,
-            thread.title,
-            thread.title_locked as i64,
-            thread.native_session,
+            normalized_title,
+            i64::from(thread.is_title_locked),
+            native_session_id,
             thread.forked_from_thread_id,
             thread.forked_from_turn_id,
             thread.forked_from_turn_ordinal.map(i64::from),
             thread.side_chat_parent_thread_id,
-            thread.import_source_provider,
-            thread.import_history_truncated as i64,
+            thread.import_source_provider_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            i64::from(thread.is_import_history_truncated),
             thread.imported_at,
             context_used_tokens,
             context_max_tokens,
-            thread.context_usage_pending as i64,
+            i64::from(thread.is_context_usage_pending),
             thread.permission_mode.as_str(),
-            thread.model_id,
-            thread.reasoning_effort,
+            thread.model_id.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            thread.reasoning_effort.as_deref().map(str::trim).filter(|s| !s.is_empty()),
             now_ms,
             thread.updated_at,
         ])?;
@@ -183,31 +182,23 @@ impl Store {
         Ok(())
     }
 
-    /// Finds all threads (active and archived) whose persisted `worktree_path` matches `worktree_path`
-    /// using canonical identity resolution across symlinks, `/private/var`, and short-path aliases.
+    /// Finds all threads (active and archived) whose indexed `worktree_identity_key` matches `worktree_path`.
     pub fn find_threads_by_worktree_path(
         &self,
         worktree_path: &Path,
     ) -> Result<Vec<Thread>, RuntimeError> {
-        let Some(keys) = WorktreeLookupKeys::from_path(worktree_path) else {
+        let Some((raw_key, canonical_key)) = worktree_lookup_keys(worktree_path) else {
             return Ok(Vec::new());
         };
         let sql = format!(
             "{THREAD_SELECT}
-             WHERE t.worktree_path IS NOT NULL AND trim(t.worktree_path) != ''
-             ORDER BY t.updated_at DESC, t.rowid DESC"
+             WHERE t.worktree_identity_key IS NOT NULL AND t.worktree_identity_key IN (?1, ?2)
+             ORDER BY t.updated_at DESC, t.id DESC"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
-        let candidates: Vec<Thread> = stmt.query_map([], read_thread)?.collect::<Result<_, _>>()?;
-        Ok(candidates
-            .into_iter()
-            .filter(|thread| {
-                thread
-                    .worktree_path
-                    .as_deref()
-                    .is_some_and(|stored| keys.matches(stored))
-            })
-            .collect())
+        Ok(stmt
+            .query_map(params![raw_key, canonical_key], read_thread)?
+            .collect::<Result<_, _>>()?)
     }
 
     /// Returns whether `workspace_id` owns at least one thread (active or archived) bound to `worktree_path`.
@@ -216,23 +207,24 @@ impl Store {
         workspace_id: Uuid,
         worktree_path: &Path,
     ) -> Result<bool, RuntimeError> {
-        let Some(keys) = WorktreeLookupKeys::from_path(worktree_path) else {
+        let Some((raw_key, canonical_key)) = worktree_lookup_keys(worktree_path) else {
             return Ok(false);
         };
-        let mut stmt = self.connection.prepare_cached(
-            "SELECT worktree_path
-             FROM threads
-             WHERE workspace_id = ? AND worktree_path IS NOT NULL AND trim(worktree_path) != ''",
-        )?;
-        let paths = stmt
-            .query_map([workspace_id], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(paths
-            .into_iter()
-            .any(|stored| keys.matches(Path::new(&stored))))
+        let found: bool = self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(
+                     SELECT 1 FROM threads
+                     WHERE workspace_id = ?1 AND worktree_identity_key IS NOT NULL AND worktree_identity_key IN (?2, ?3)
+                 )",
+            )?
+            .query_row(params![workspace_id, raw_key, canonical_key], |row| {
+                row.get(0)
+            })?;
+        Ok(found)
     }
 
-    /// Updates a thread's bound execution directory, worktree path, and worktree branch (e.g. on rebuild).
+    /// Updates a thread's bound execution directory, worktree path, identity key, and branch.
     pub fn update_thread_worktree(
         &mut self,
         thread_id: Uuid,
@@ -250,11 +242,17 @@ impl Store {
                     crate::error::RuntimeCoreError::InvalidPath,
                 ))
             })
-            .transpose()?;
+            .transpose()?
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let wt_key = compute_worktree_identity_key(wt_str.map(Path::new));
+        let branch = worktree_branch.map(str::trim).filter(|s| !s.is_empty());
         let tx = self.write_tx()?;
         let updated = tx.execute(
-            "UPDATE threads SET workspace = ?, worktree_path = ?, worktree_branch = ? WHERE id = ?",
-            params![exec_str, wt_str, worktree_branch, thread_id],
+            "UPDATE threads
+             SET execution_root_path = ?1, worktree_path = ?2, worktree_identity_key = ?3, worktree_branch = ?4
+             WHERE id = ?5",
+            params![exec_str, wt_str, wt_key, branch, thread_id],
         )?;
         if updated == 0 {
             return Err(RuntimeError::Core(
@@ -272,22 +270,15 @@ impl Store {
         worktree_path: &Path,
         branch: Option<&str>,
     ) -> Result<usize, RuntimeError> {
-        let matching_ids: Vec<Uuid> = self
-            .find_threads_by_worktree_path(worktree_path)?
-            .into_iter()
-            .map(|thread| thread.id)
-            .collect();
-        if matching_ids.is_empty() {
+        let Some((raw_key, canonical_key)) = worktree_lookup_keys(worktree_path) else {
             return Ok(0);
-        }
+        };
+        let branch = branch.map(str::trim).filter(|s| !s.is_empty());
         let tx = self.write_tx()?;
-        let mut updated = 0usize;
-        for id in matching_ids {
-            updated += tx.execute(
-                "UPDATE threads SET worktree_branch = ? WHERE id = ?",
-                params![branch, id],
-            )?;
-        }
+        let updated = tx.execute(
+            "UPDATE threads SET worktree_branch = ?1 WHERE worktree_identity_key IN (?2, ?3)",
+            params![branch, raw_key, canonical_key],
+        )?;
         tx.commit()?;
         Ok(updated)
     }
@@ -297,7 +288,7 @@ impl Store {
         let mut statement = self.connection.prepare_cached(&format!(
             "{THREAD_SELECT}
              WHERE t.archived_at IS NULL AND t.side_chat_parent_thread_id IS NULL
-             ORDER BY (t.pinned_at IS NOT NULL) DESC, t.pinned_at DESC, t.updated_at DESC, t.id DESC"
+             ORDER BY t.pinned_at DESC, t.updated_at DESC, t.id DESC"
         ))?;
         Ok(statement
             .query_map([], read_thread)?
@@ -357,9 +348,10 @@ impl Store {
     pub(crate) fn bind_session(
         &mut self,
         thread_id: Uuid,
-        native_session: &str,
+        native_session_id: &str,
     ) -> Result<(), RuntimeError> {
-        if native_session.trim().is_empty() {
+        let trimmed = native_session_id.trim();
+        if trimmed.is_empty() {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::UnexpectedSession,
             ));
@@ -367,7 +359,7 @@ impl Store {
         let tx = self.write_tx()?;
         let row: Option<(Option<String>, String)> = tx
             .query_row(
-                "SELECT native_session, instance_id FROM threads WHERE id = ?",
+                "SELECT native_session_id, instance_id FROM threads WHERE id = ?",
                 [thread_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -378,13 +370,13 @@ impl Store {
             ));
         };
         if let Some(existing) = current_session.as_deref()
-            && existing != native_session
+            && existing != trimmed
         {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::UnexpectedSession,
             ));
         }
-        if let Some(owner) = find_owner_in_tx(&tx, &instance_id, native_session)?
+        if let Some(owner) = find_owner_in_tx(&tx, &instance_id, trimmed)?
             && owner.thread_id != thread_id
         {
             return Err(RuntimeError::SessionOps(
@@ -394,14 +386,14 @@ impl Store {
             ));
         }
         tx.execute(
-            "UPDATE threads SET native_session = ? WHERE id = ?",
-            params![native_session, thread_id],
+            "UPDATE threads SET native_session_id = ? WHERE id = ?",
+            params![trimmed, thread_id],
         )?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Clears `native_session` and context-usage counters on an idle thread so a `fresh_session`
+    /// Clears `native_session_id` and context-usage counters on an idle thread so a `fresh_session`
     /// scheduled run starts with a clean provider session while keeping the same thread container.
     #[expect(
         clippy::too_many_arguments,
@@ -437,17 +429,17 @@ impl Store {
             .transpose()?;
         let updated = tx.execute(
             "UPDATE threads
-             SET provider = ?2,
+             SET provider_id = ?2,
                  executable_path = ?3,
                  server_url = ?4,
                  instance_id = ?5,
                  instance_display_name = ?6,
                  instance_accent_color = ?7,
-                 instance_config_snapshot = ?8,
-                 native_session = NULL,
+                 instance_config_json = ?8,
+                 native_session_id = NULL,
                  context_used_tokens = NULL,
                  context_max_tokens = NULL,
-                 context_usage_pending = 0,
+                 is_context_usage_pending = 0,
                  permission_mode = ?9,
                  model_id = ?10,
                  reasoning_effort = ?11
@@ -462,8 +454,8 @@ impl Store {
                 instance_accent_color.map(ProviderAccentColor::as_str),
                 sanitized_snapshot,
                 permission_mode.as_str(),
-                model_id,
-                reasoning_effort,
+                model_id.map(str::trim).filter(|s| !s.is_empty()),
+                reasoning_effort.map(str::trim).filter(|s| !s.is_empty()),
             ],
         )?;
         if updated == 0 {
@@ -482,7 +474,7 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
     let permission_raw: String = row.get("permission_mode")?;
     let permission_mode =
         PermissionMode::parse(&permission_raw).ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-    let provider_id: String = row.get("provider")?;
+    let provider_id: String = row.get("provider_id")?;
     let instance_id = row
         .get::<_, Option<String>>("instance_id")?
         .filter(|id| !id.trim().is_empty())
@@ -492,7 +484,7 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         .as_deref()
         .and_then(ProviderAccentColor::parse);
     let provider_config = row
-        .get::<_, Option<String>>("instance_config_snapshot")?
+        .get::<_, Option<String>>("instance_config_json")?
         .and_then(|json| serde_json::from_str::<ProviderConfig>(&json).ok());
     let imported_at: Option<i64> = row.get("imported_at")?;
     let context_used_tokens: Option<i64> = row.get("context_used_tokens")?;
@@ -504,7 +496,7 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
     Ok(Thread {
         id: row.get("id")?,
         workspace_id: row.get("workspace_id")?,
-        workspace: row.get::<_, String>("workspace")?.into(),
+        workspace: row.get::<_, String>("execution_root_path")?.into(),
         worktree_path: row
             .get::<_, Option<String>>("worktree_path")?
             .filter(|value| !value.trim().is_empty())
@@ -527,19 +519,19 @@ pub(crate) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         instance_accent_color,
         instance_deleted: false,
         title: row.get("title")?,
-        title_locked: row.get::<_, i64>("title_locked")? != 0,
-        native_session: row.get("native_session")?,
+        is_title_locked: row.get::<_, i64>("is_title_locked")? != 0,
+        native_session_id: row.get("native_session_id")?,
         forked_from_thread_id: row.get("forked_from_thread_id")?,
         forked_from_turn_id: row.get("forked_from_turn_id")?,
         forked_from_turn_ordinal: row
             .get::<_, Option<i64>>("forked_from_turn_ordinal")?
             .map(|value| value.max(0) as u32),
         side_chat_parent_thread_id: row.get("side_chat_parent_thread_id")?,
-        import_source_provider: row.get("import_source_provider")?,
-        import_history_truncated: row.get::<_, i64>("import_history_truncated")? != 0,
+        import_source_provider_id: row.get("import_source_provider_id")?,
+        is_import_history_truncated: row.get::<_, i64>("is_import_history_truncated")? != 0,
         imported_at,
         context_usage,
-        context_usage_pending: row.get::<_, i64>("context_usage_pending")? != 0,
+        is_context_usage_pending: row.get::<_, i64>("is_context_usage_pending")? != 0,
         permission_mode,
         model_id: row.get("model_id")?,
         reasoning_effort: row.get("reasoning_effort")?,

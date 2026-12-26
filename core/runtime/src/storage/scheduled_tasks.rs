@@ -23,10 +23,10 @@ const MILLIS_PER_DAY: i64 = 86_400_000;
 const SCHEDULED_TASK_SELECT: &str = "\
 SELECT s.id, s.workspace_id, w.name AS workspace_name, w.path AS workspace_path,
        s.title, s.prompt, s.rich_prompt_json, s.references_json,
-       s.enabled, s.lifecycle_status, s.schedule_json, s.destination_mode,
-       s.bound_thread_id, s.worktree_config_json, s.provider, s.instance_id,
+       s.is_enabled, s.lifecycle_status, s.schedule_json, s.destination_mode,
+       s.bound_thread_id, s.worktree_config_json, s.provider_id, s.instance_id,
        s.model_id, s.reasoning_effort, s.permission_mode, s.gate_command,
-       s.next_run_at, s.last_run_at, s.last_run_status, s.last_run_error,
+       s.next_run_at, s.last_run_at, s.last_run_status, s.last_run_error_message,
        s.scheduled_run_count, s.manual_run_count, s.created_at, s.updated_at
 FROM scheduled_tasks s
 JOIN workspaces w ON w.id = s.workspace_id";
@@ -143,13 +143,13 @@ fn read_scheduled_task(row: &Row<'_>) -> rusqlite::Result<ScheduledTask> {
         prompt: row.get("prompt")?,
         rich_prompt_json: row.get("rich_prompt_json")?,
         references: decode_json(7, &references_raw)?,
-        enabled: row.get::<_, i64>("enabled")? != 0,
+        enabled: row.get::<_, i64>("is_enabled")? != 0,
         lifecycle_status,
         schedule: decode_json(10, &schedule_raw)?,
         destination_mode,
         bound_thread_id: row.get("bound_thread_id")?,
         worktree_config: decode_json(13, &worktree_raw)?,
-        provider: row.get("provider")?,
+        provider: row.get("provider_id")?,
         instance_id: row.get("instance_id")?,
         model_id: row.get("model_id")?,
         reasoning_effort: row.get("reasoning_effort")?,
@@ -158,7 +158,7 @@ fn read_scheduled_task(row: &Row<'_>) -> rusqlite::Result<ScheduledTask> {
         next_run_at: row.get("next_run_at")?,
         last_run_at: row.get("last_run_at")?,
         last_run_status,
-        last_run_error: row.get("last_run_error")?,
+        last_run_error_message: row.get("last_run_error_message")?,
         scheduled_run_count: row.get::<_, i64>("scheduled_run_count")?.max(0) as u64,
         manual_run_count: row.get::<_, i64>("manual_run_count")?.max(0) as u64,
         created_at: row.get("created_at")?,
@@ -188,7 +188,7 @@ fn read_scheduled_task_run(row: &Row<'_>) -> rusqlite::Result<ScheduledTaskRun> 
         id: row.get("id")?,
         task_id: row.get("task_id")?,
         trigger_kind,
-        scheduled_for_ms: row.get("scheduled_for_ms")?,
+        scheduled_at: row.get("scheduled_at")?,
         status,
         skip_reason,
         gate_exit_code: row.get("gate_exit_code")?,
@@ -237,7 +237,7 @@ impl Store {
             let sql = format!(
                 "{SCHEDULED_TASK_SELECT}
                  WHERE s.workspace_id = ?1
-                 ORDER BY s.enabled DESC, COALESCE(s.next_run_at, 9223372036854775807) ASC, s.updated_at DESC"
+                 ORDER BY s.is_enabled DESC, COALESCE(s.next_run_at, 9223372036854775807) ASC, s.updated_at DESC"
             );
             let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([ws_id], read_scheduled_task)?
@@ -245,7 +245,7 @@ impl Store {
         } else {
             let sql = format!(
                 "{SCHEDULED_TASK_SELECT}
-                 ORDER BY s.enabled DESC, COALESCE(s.next_run_at, 9223372036854775807) ASC, s.updated_at DESC"
+                 ORDER BY s.is_enabled DESC, COALESCE(s.next_run_at, 9223372036854775807) ASC, s.updated_at DESC"
             );
             let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([], read_scheduled_task)?
@@ -293,14 +293,16 @@ impl Store {
         tx.prepare_cached(
             "INSERT INTO scheduled_tasks (
                  id, workspace_id, title, prompt, rich_prompt_json, references_json,
-                 enabled, lifecycle_status, schedule_json, destination_mode, bound_thread_id,
-                 worktree_config_json, provider, instance_id, model_id, reasoning_effort,
-                 permission_mode, gate_command, next_run_at, created_at, updated_at
+                 is_enabled, lifecycle_status, schedule_kind, schedule_json, destination_mode,
+                 bound_thread_id, worktree_mode, worktree_config_json, provider_id, instance_id,
+                 model_id, reasoning_effort, permission_mode, gate_command, next_run_at,
+                 created_at, updated_at
              ) VALUES (
                  ?1, ?2, ?3, ?4, ?5, ?6,
                  ?7, ?8, ?9, ?10, ?11,
                  ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19, ?20, ?20
+                 ?17, ?18, ?19, ?20, ?21,
+                 ?22, ?22
              )",
         )?
         .execute(params![
@@ -312,9 +314,11 @@ impl Store {
             references_json,
             i64::from(row.enabled),
             row.lifecycle_status.as_str(),
+            row.schedule.kind_str(),
             schedule_json,
             row.destination_mode.as_str(),
             row.bound_thread_id,
+            row.worktree_config.mode_str(),
             worktree_json,
             row.provider,
             row.instance_id,
@@ -352,11 +356,12 @@ impl Store {
             .prepare_cached(
                 "UPDATE scheduled_tasks
                  SET workspace_id = ?2, title = ?3, prompt = ?4, rich_prompt_json = ?5,
-                     references_json = ?6, enabled = ?7, lifecycle_status = ?8,
-                     schedule_json = ?9, destination_mode = ?10, bound_thread_id = ?11,
-                     worktree_config_json = ?12, provider = ?13, instance_id = ?14,
-                     model_id = ?15, reasoning_effort = ?16, permission_mode = ?17,
-                     gate_command = ?18, next_run_at = ?19, updated_at = ?20
+                     references_json = ?6, is_enabled = ?7, lifecycle_status = ?8,
+                     schedule_kind = ?9, schedule_json = ?10, destination_mode = ?11,
+                     bound_thread_id = ?12, worktree_mode = ?13, worktree_config_json = ?14,
+                     provider_id = ?15, instance_id = ?16, model_id = ?17,
+                     reasoning_effort = ?18, permission_mode = ?19, gate_command = ?20,
+                     next_run_at = ?21, updated_at = ?22
                  WHERE id = ?1",
             )?
             .execute(params![
@@ -368,9 +373,11 @@ impl Store {
                 references_json,
                 i64::from(row.enabled),
                 row.lifecycle_status.as_str(),
+                row.schedule.kind_str(),
                 schedule_json,
                 row.destination_mode.as_str(),
                 row.bound_thread_id,
+                row.worktree_config.mode_str(),
                 worktree_json,
                 row.provider,
                 row.instance_id,
@@ -400,7 +407,7 @@ impl Store {
         let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE scheduled_tasks
-             SET enabled = ?2, lifecycle_status = ?3, next_run_at = ?4, updated_at = ?5
+             SET is_enabled = ?2, lifecycle_status = ?3, next_run_at = ?4, updated_at = ?5
              WHERE id = ?1",
             params![
                 task_id,
@@ -444,7 +451,7 @@ impl Store {
     pub(crate) fn earliest_scheduled_task_due_at(&self) -> Result<Option<i64>, RuntimeError> {
         let due: Option<i64> = self.connection.query_row(
             "SELECT MIN(next_run_at) FROM scheduled_tasks
-             WHERE enabled = 1 AND next_run_at IS NOT NULL",
+             WHERE is_enabled = 1 AND next_run_at IS NOT NULL",
             [],
             |row| row.get(0),
         )?;
@@ -458,7 +465,7 @@ impl Store {
     ) -> Result<Vec<ScheduledTask>, RuntimeError> {
         let sql = format!(
             "{SCHEDULED_TASK_SELECT}
-             WHERE s.enabled = 1 AND s.next_run_at IS NOT NULL AND s.next_run_at <= ?1
+             WHERE s.is_enabled = 1 AND s.next_run_at IS NOT NULL AND s.next_run_at <= ?1
              ORDER BY s.next_run_at ASC, s.id ASC"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
@@ -478,7 +485,7 @@ impl Store {
         }
         let tx = self.write_tx()?;
         let mut stmt = tx.prepare_cached(
-            "UPDATE scheduled_tasks SET next_run_at = ?2 WHERE id = ?1 AND enabled = 1",
+            "UPDATE scheduled_tasks SET next_run_at = ?2 WHERE id = ?1 AND is_enabled = 1",
         )?;
         for &(task_id, next_run_at) in updates {
             stmt.execute(params![task_id, next_run_at])?;
@@ -497,7 +504,7 @@ impl Store {
         let tx = self.write_tx()?;
         tx.prepare_cached(
             "INSERT INTO scheduled_task_runs (
-                 id, task_id, trigger_kind, scheduled_for_ms, status, skip_reason,
+                 id, task_id, trigger_kind, scheduled_at, status, skip_reason,
                  gate_exit_code, gate_output, error_message, thread_id, turn_id,
                  started_at, completed_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
@@ -530,8 +537,10 @@ impl Store {
         if let Some((enabled, lifecycle)) = row.lifecycle_update {
             tx.execute(
                 "UPDATE scheduled_tasks
-                 SET enabled = ?2, lifecycle_status = ?3
-                 WHERE id = ?1 AND json_extract(schedule_json, '$.kind') = 'once'",
+                 SET is_enabled = ?2,
+                     lifecycle_status = ?3,
+                     next_run_at = CASE WHEN ?2 = 0 THEN NULL ELSE next_run_at END
+                 WHERE id = ?1 AND schedule_kind = 'once'",
                 params![row.task_id, i64::from(enabled), lifecycle.as_str()],
             )?;
         }
@@ -539,7 +548,7 @@ impl Store {
             "UPDATE scheduled_tasks
              SET last_run_at = ?2,
                  last_run_status = ?3,
-                 last_run_error = ?4,
+                 last_run_error_message = ?4,
                  scheduled_run_count = scheduled_run_count + ?5,
                  manual_run_count = manual_run_count + ?6,
                  updated_at = MAX(updated_at, ?2)
@@ -590,15 +599,17 @@ impl Store {
         if let Some((enabled, lifecycle)) = row.lifecycle_update {
             tx.execute(
                 "UPDATE scheduled_tasks
-                 SET enabled = ?2, lifecycle_status = ?3
-                 WHERE id = ?1 AND json_extract(schedule_json, '$.kind') = 'once'",
+                 SET is_enabled = ?2,
+                     lifecycle_status = ?3,
+                     next_run_at = CASE WHEN ?2 = 0 THEN NULL ELSE next_run_at END
+                 WHERE id = ?1 AND schedule_kind = 'once'",
                 params![row.task_id, i64::from(enabled), lifecycle.as_str()],
             )?;
         }
         tx.execute(
             "UPDATE scheduled_tasks
              SET last_run_status = ?2,
-                 last_run_error = ?3,
+                 last_run_error_message = ?3,
                  updated_at = MAX(updated_at, ?4)
              WHERE id = ?1",
             params![
@@ -618,7 +629,7 @@ impl Store {
         task_id: Uuid,
     ) -> Result<Vec<ScheduledTaskRun>, RuntimeError> {
         let mut stmt = self.connection.prepare_cached(
-            "SELECT r.id, r.task_id, r.trigger_kind, r.scheduled_for_ms, r.status,
+            "SELECT r.id, r.task_id, r.trigger_kind, r.scheduled_at, r.status,
                     r.skip_reason, r.gate_exit_code, r.gate_output, r.error_message,
                     r.thread_id, r.turn_id, r.started_at, r.completed_at,
                     CASE WHEN u.turn_id IS NOT NULL THEN

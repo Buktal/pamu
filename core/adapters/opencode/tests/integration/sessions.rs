@@ -138,7 +138,7 @@ async fn opencode_lists_top_level_sessions_with_parent_filter_and_reads_messages
         .await
         .unwrap();
     assert_eq!(page.sessions.len(), 1);
-    assert_eq!(page.sessions[0].native_session, "oc-1");
+    assert_eq!(page.sessions[0].native_session_id, "oc-1");
     assert_eq!(page.sessions[0].title.as_deref(), Some("Fix retry loop"));
 
     let requests = recorded.lock().unwrap().clone();

@@ -37,7 +37,7 @@ async fn acp_fork_honestly_rejects_when_capability_is_not_advertised() {
     let err = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "acp-sess-1".into(),
+                source_native_session_id: "acp-sess-1".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -60,7 +60,7 @@ async fn acp_fork_succeeds_for_whole_session_when_advertised_and_rejects_turn_le
     let forked = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "acp-sess-1".into(),
+                source_native_session_id: "acp-sess-1".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -71,13 +71,13 @@ async fn acp_fork_succeeds_for_whole_session_when_advertised_and_rejects_turn_le
         )
         .await
         .expect("ACP peer advertising sessionCapabilities.fork should succeed");
-    assert_eq!(forked.native_session, "acp-sess-1-forked");
+    assert_eq!(forked.native_session_id, "acp-sess-1-forked");
     assert_eq!(forked.title.as_deref(), Some("ACP Branch"));
 
     let turn_err = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "acp-sess-1".into(),
+                source_native_session_id: "acp-sess-1".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: Some(1),

@@ -127,11 +127,11 @@ pub(crate) async fn run_list_native_sessions(
 
 /// Reads bounded read-only conversation history for one Codex native thread via `thread/read`.
 pub(crate) async fn run_read_native_session_history(
-    native_session: String,
+    native_session_id: String,
     workspace: Option<PathBuf>,
     launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let thread_id = native_session.trim().to_string();
+    let thread_id = native_session_id.trim().to_string();
     if thread_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Missing a valid Codex native session ID".into(),
@@ -180,7 +180,7 @@ pub(crate) async fn run_read_native_session_history(
             let source_permission_mode = parse_codex_permission_mode(thread_doc);
 
             Ok(NativeSessionHistory {
-                native_session: thread_id,
+                native_session_id: thread_id,
                 title: title.or_else(|| {
                     turns
                         .first()
@@ -235,7 +235,7 @@ fn is_excluded_codex_thread(entry: &Value) -> bool {
 
 /// Parses one Codex `thread/list` JSON object into `NativeSessionSummary`.
 fn parse_codex_summary(entry: &Value) -> Option<NativeSessionSummary> {
-    let native_session = entry
+    let native_session_id = entry
         .get("id")
         .or_else(|| entry.get("threadId"))
         .and_then(Value::as_str)
@@ -288,7 +288,7 @@ fn parse_codex_summary(entry: &Value) -> Option<NativeSessionSummary> {
         .map(str::to_string);
 
     Some(NativeSessionSummary {
-        native_session,
+        native_session_id,
         title,
         preview,
         workspace_path,

@@ -139,7 +139,7 @@ fn provider_adapter_inactive_session_ports_have_honest_defaults() {
 
     let fork_res = poll_ready(adapter.fork_native_session(
         ForkNativeSessionRequest {
-            source_native_session: "sess-1".into(),
+            source_native_session_id: "sess-1".into(),
             workspace: PathBuf::from("/tmp/ws"),
             target_workspace: None,
             up_to_turn_ordinal: None,

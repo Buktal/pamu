@@ -168,7 +168,7 @@ export function TitleBarThreadTitle({
       inputRef.current?.focus();
       return;
     }
-    if (targetThread.titleLocked && validation.title === targetThread.title) {
+    if (targetThread.isTitleLocked && validation.title === targetThread.title) {
       cancelRename();
       return;
     }

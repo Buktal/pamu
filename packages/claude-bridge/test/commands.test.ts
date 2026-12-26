@@ -122,17 +122,17 @@ describe("claude-bridge stdin command parsers", () => {
     expect(
       parseClaudeForkInput(
         JSON.stringify({
-          sourceNativeSession: "sess-1",
+          sourceNativeSessionId: "sess-1",
           workspace: "/work/repo",
           upToTurnOrdinal: 2,
         }),
       ),
     ).toMatchObject({
-      sourceNativeSession: "sess-1",
+      sourceNativeSessionId: "sess-1",
       workspace: "/work/repo",
       upToTurnOrdinal: 2,
     });
-    expect(() => parseClaudeForkInput('{"sourceNativeSession":"s"}')).toThrow(
+    expect(() => parseClaudeForkInput('{"sourceNativeSessionId":"s"}')).toThrow(
       /workspace/,
     );
 
@@ -149,12 +149,12 @@ describe("claude-bridge stdin command parsers", () => {
     );
 
     expect(
-      parseClaudeReadHistoryInput('{"nativeSession":"sess-1","dir":null}'),
+      parseClaudeReadHistoryInput('{"nativeSessionId":"sess-1","dir":null}'),
     ).toEqual({
-      nativeSession: "sess-1",
+      nativeSessionId: "sess-1",
       dir: null,
     });
-    expect(() => parseClaudeReadHistoryInput("{}")).toThrow(/nativeSession/);
+    expect(() => parseClaudeReadHistoryInput("{}")).toThrow(/nativeSessionId/);
   });
 
   test("readBoundedStreamText enforces exact byte limit and rejects oversized standalone stdin", async () => {

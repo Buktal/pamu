@@ -99,7 +99,7 @@ impl Store {
         }
         let connection = Connection::open(path).map_err(classify_storage_open_error)?;
         connection
-            .execute_batch("PRAGMA busy_timeout = 5000;")
+            .execute_batch("PRAGMA busy_timeout = 5000; PRAGMA trusted_schema = OFF;")
             .map_err(classify_storage_open_error)?;
         let version = read_schema_version(&connection).map_err(classify_storage_open_error)?;
         if version > CURRENT_SCHEMA_VERSION {
@@ -137,14 +137,20 @@ impl Store {
         connection
             .execute_batch(
                 "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;
-             PRAGMA cache_size = -16384;
-             PRAGMA mmap_size = 0;
-             PRAGMA journal_size_limit = 67108864;",
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA checkpoint_fullfsync = ON;
+                 PRAGMA foreign_keys = ON;
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA cache_size = -16384;
+                 PRAGMA mmap_size = 0;
+                 PRAGMA journal_size_limit = 67108864;
+                 PRAGMA analysis_limit = 400;
+                 PRAGMA optimize = 0x10002;",
             )
             .map_err(classify_storage_open_error)?;
+        if path != Path::new(":memory:") {
+            restrict_database_file_permissions(path);
+        }
         let mut store = Self {
             connection,
             read_only: false,
@@ -231,12 +237,35 @@ impl Store {
 }
 
 impl Drop for Store {
-    /// Refreshes SQLite planner statistics cleanly before closing the exclusive write connection.
+    /// Refreshes bounded SQLite planner statistics cleanly before closing the exclusive write connection.
     fn drop(&mut self) {
         if !self.read_only {
-            let _ = self.connection.execute_batch("PRAGMA optimize;");
+            let _ = self
+                .connection
+                .execute_batch("PRAGMA analysis_limit = 400; PRAGMA optimize;");
         }
     }
+}
+
+/// Restricts the database file and existing WAL/SHM sidecars to owner read/write (`0o600`) on Unix.
+pub(in crate::storage) fn restrict_database_file_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for target in [
+            path.to_path_buf(),
+            sidecar_path(path, "-wal"),
+            sidecar_path(path, "-shm"),
+        ] {
+            if let Ok(meta) = std::fs::metadata(&target)
+                && meta.is_file()
+            {
+                let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 /// Updates `threads.seq` monotonically without disturbing conversation recency timestamps.
@@ -264,7 +293,10 @@ pub(in crate::storage) fn advance_thread_seq(
     }
     {
         let mut stmt = tx.prepare_cached(
-            "UPDATE workspaces SET last_opened_at = ? WHERE id = (SELECT workspace_id FROM threads WHERE id = ?)",
+            "UPDATE workspaces
+             SET last_opened_at = ?1,
+                 updated_at = MAX(updated_at, ?1)
+             WHERE id = (SELECT workspace_id FROM threads WHERE id = ?2)",
         )?;
         stmt.execute(params![now_ms, thread_id])?;
     }

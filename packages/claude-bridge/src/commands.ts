@@ -347,7 +347,7 @@ const bridgeControlCommandSchema: z.ZodType<BridgeControlCommand> =
   ]);
 
 const claudeForkInputSchema: z.ZodType<ClaudeForkInput> = z.object({
-  sourceNativeSession: z.string(),
+  sourceNativeSessionId: z.string(),
   workspace: z.string(),
   targetWorkspace: optionalNullableStringSchema,
   upToTurnOrdinal: optionalNullableNumberSchema,
@@ -364,7 +364,7 @@ const claudeListSessionsInputSchema: z.ZodType<ClaudeListSessionsInput> =
 
 const claudeReadHistoryInputSchema: z.ZodType<ClaudeReadHistoryInput> =
   z.object({
-    nativeSession: z.string(),
+    nativeSessionId: z.string(),
     dir: optionalNullableStringSchema,
   });
 

@@ -32,9 +32,9 @@ const ZERO_OID_PREFIX: &str = "0000000000000000000000000000000000000000";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ComputedTurnChanges {
     pub files: Vec<CheckpointFileSummary>,
-    pub total_files: u32,
-    pub total_additions: u32,
-    pub total_deletions: u32,
+    pub file_count: u32,
+    pub addition_count: u32,
+    pub deletion_count: u32,
     pub files_truncated: bool,
 }
 
@@ -165,11 +165,11 @@ pub(crate) fn compute_turn_changes_cancellable(
 ) -> Result<ComputedTurnChanges, RuntimeError> {
     let mut all_files =
         compute_unbounded_turn_files_cancellable(cli, cwd, before_commit, after_commit, cancel)?;
-    let total_files = all_files.len() as u32;
-    let total_additions = all_files
+    let file_count = all_files.len() as u32;
+    let addition_count = all_files
         .iter()
         .fold(0u32, |acc, f| acc.saturating_add(f.additions));
-    let total_deletions = all_files
+    let deletion_count = all_files
         .iter()
         .fold(0u32, |acc, f| acc.saturating_add(f.deletions));
     let files_truncated = all_files.len() > MAX_CHECKPOINT_FILES_SUMMARY;
@@ -179,9 +179,9 @@ pub(crate) fn compute_turn_changes_cancellable(
 
     Ok(ComputedTurnChanges {
         files: all_files,
-        total_files,
-        total_additions,
-        total_deletions,
+        file_count,
+        addition_count,
+        deletion_count,
         files_truncated,
     })
 }

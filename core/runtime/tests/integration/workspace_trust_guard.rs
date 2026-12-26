@@ -413,12 +413,12 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
             items: vec![
                 TrustWorkspaceExtensionItem {
                     extension_kind: WorkspaceExtensionKind::McpServer,
-                    item_key: "local-db".into(),
+                    extension_key: "local-db".into(),
                     declaration_digest: local_digest,
                 },
                 TrustWorkspaceExtensionItem {
                     extension_kind: WorkspaceExtensionKind::McpServer,
-                    item_key: "remote-api".into(),
+                    extension_key: "remote-api".into(),
                     declaration_digest: remote_digest,
                 },
             ],
@@ -488,7 +488,7 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
             workspace_id: workspace.id,
             worktree_path: None,
             extension_kind: None,
-            item_key: None,
+            extension_key: None,
         })
         .await
         .unwrap();
@@ -638,7 +638,7 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
     let batch_256: Vec<TrustWorkspaceExtensionItem> = (0..256)
         .map(|i| TrustWorkspaceExtensionItem {
             extension_kind: WorkspaceExtensionKind::McpServer,
-            item_key: format!("item-{i:03}"),
+            extension_key: format!("item-{i:03}"),
             declaration_digest: digest.clone(),
         })
         .collect();
@@ -657,7 +657,7 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
             worktree_path: None,
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::McpServer,
-                item_key: "item-256".into(),
+                extension_key: "item-256".into(),
                 declaration_digest: digest,
             }],
         })
@@ -671,11 +671,15 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
     // Corrupt a trust row directly in SQLite -> Fail-Closed on read AND turn dispatch!
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch("PRAGMA ignore_check_constraints = ON;")
+            .unwrap();
         conn.execute(
-            "UPDATE workspace_extension_trust SET declaration_digest = 'not-a-sha256' WHERE item_key = 'item-000'",
+            "UPDATE workspace_extension_trusts SET declaration_digest = 'not-a-sha256' WHERE extension_key = 'item-000'",
             [],
         )
         .unwrap();
+        conn.execute_batch("PRAGMA ignore_check_constraints = OFF;")
+            .unwrap();
     }
     let corrupt_err = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {

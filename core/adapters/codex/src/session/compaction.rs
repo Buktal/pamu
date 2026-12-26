@@ -35,14 +35,14 @@ impl Session {
         }
         self.emit(ProviderEvent::SessionBound {
             turn_id,
-            native_session: self.native_session.clone(),
+            native_session_id: self.native_session_id.clone(),
         })
         .await?;
         let start_request = self
             .peer
             .send(
                 "thread/compact/start",
-                json!({ "threadId": self.native_session }),
+                json!({ "threadId": self.native_session_id }),
             )
             .await?;
         self.turn = Some(Turn::new(

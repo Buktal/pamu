@@ -488,7 +488,7 @@ async fn codex_compact_maps_context_compaction_and_filters_zero_token_noise() {
     let mut session = adapter
         .connect(SessionContext {
             workspace: folder.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
@@ -582,7 +582,7 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
     let mut session = adapter
         .connect(SessionContext {
             workspace: folder.path().into(),
-            native_session: None,
+            native_session_id: None,
             launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
                 provider: "codex".into(),
                 executable_path: Some(peer),
@@ -817,7 +817,7 @@ async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets(
                 ..ProviderLaunchSpec::default()
             }),
             workspace: workspace.path().to_path_buf(),
-            native_session: None,
+            native_session_id: None,
             permission_mode: PermissionMode::ReadOnly,
             model_id: None,
             reasoning_effort: None,

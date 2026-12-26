@@ -121,7 +121,7 @@ impl ProviderAdapter for AcpAdapter {
     /// Reads replayed read-only history for one ACP session via `session/load` when supported.
     fn read_native_session_history(
         &self,
-        native_session: String,
+        native_session_id: String,
         workspace: Option<std::path::PathBuf>,
         launch: ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
@@ -129,7 +129,7 @@ impl ProviderAdapter for AcpAdapter {
         Box::pin(async move {
             sessions::run_read_native_session_history(
                 flavor.as_ref(),
-                native_session,
+                native_session_id,
                 workspace,
                 launch,
             )

@@ -53,7 +53,7 @@ pub(crate) async fn connect_bridge(
         command.env_remove(trust::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV);
     }
     command.env_remove(trust::CLAUDE_MCP_SERVERS_ENV);
-    if let Some(session) = context.native_session {
+    if let Some(session) = context.native_session_id {
         command.arg(session);
     }
     let mut bridge =

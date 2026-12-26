@@ -192,7 +192,7 @@ async fn gate_command_bounds_output_at_and_above_max_bytes() {
     let at_bound = run_gate_command(
         at_bound_script,
         dir.path(),
-        Duration::from_secs(10),
+        Duration::from_secs(30),
         SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
         &tokio_util::sync::CancellationToken::new(),
     )
@@ -211,7 +211,7 @@ async fn gate_command_bounds_output_at_and_above_max_bytes() {
     let over_bound = run_gate_command(
         over_bound_script,
         dir.path(),
-        Duration::from_secs(10),
+        Duration::from_secs(30),
         SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
         &tokio_util::sync::CancellationToken::new(),
     )

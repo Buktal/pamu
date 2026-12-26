@@ -149,8 +149,8 @@ impl ProviderAdapter for SwitchMockAdapter {
             seen_native_sessions
                 .lock()
                 .unwrap()
-                .push(context.native_session.clone());
-            let native_session = match context.native_session {
+                .push(context.native_session_id.clone());
+            let native_session_id = match context.native_session_id {
                 Some(existing) => existing,
                 None => {
                     let mut seq = next_session_seq.lock().unwrap();
@@ -185,7 +185,7 @@ impl ProviderAdapter for SwitchMockAdapter {
                             let _ = ev_tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: native_session.clone(),
+                                    native_session_id: native_session_id.clone(),
                                 })
                                 .await;
                             let _ = ev_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -388,7 +388,7 @@ async fn same_continuation_identity_reuses_session_without_handoff() {
 
     run_turn(&runtime, thread.id, "First prompt").await;
     let before = runtime.snapshot(thread.id).await.unwrap().thread;
-    let original_session = before.native_session.clone().unwrap();
+    let original_session = before.native_session_id.clone().unwrap();
 
     let preview = runtime
         .preview_provider_switch(ProviderSwitchPreviewRequest {
@@ -415,7 +415,7 @@ async fn same_continuation_identity_reuses_session_without_handoff() {
         .unwrap();
     assert_eq!(committed.thread.instance_id, "claude-b");
     assert_eq!(
-        committed.thread.native_session.as_deref(),
+        committed.thread.native_session_id.as_deref(),
         Some(original_session.as_str())
     );
     assert_eq!(committed.thread.model_id.as_deref(), Some("claude-sonnet"));
@@ -485,7 +485,7 @@ async fn cross_provider_full_summary_inline_handoff_and_fresh_return_binding() {
         .await
         .unwrap()
         .thread
-        .native_session
+        .native_session_id
         .unwrap();
 
     // Switch claude-a -> opencode-a (one-way FullSummary inline handoff)
@@ -514,7 +514,7 @@ async fn cross_provider_full_summary_inline_handoff_and_fresh_return_binding() {
         .await
         .unwrap();
     assert_eq!(commit.thread.instance_id, "opencode-a");
-    assert!(commit.thread.native_session.is_none());
+    assert!(commit.thread.native_session_id.is_none());
     let handoff = commit.handoff.unwrap();
     assert_eq!(handoff.status, ContextHandoffStatus::Pending);
     assert_eq!(handoff.carried_turn_count, 2);
@@ -587,7 +587,7 @@ async fn cross_provider_full_summary_inline_handoff_and_fresh_return_binding() {
         })
         .await
         .unwrap();
-    assert!(return_commit.thread.native_session.is_none());
+    assert!(return_commit.thread.native_session_id.is_none());
 
     claude.clear_commands();
     run_turn(&runtime, thread.id, "Back on Claude").await;
@@ -596,7 +596,7 @@ async fn cross_provider_full_summary_inline_handoff_and_fresh_return_binding() {
         .await
         .unwrap()
         .thread
-        .native_session
+        .native_session_id
         .unwrap();
     assert_ne!(rebound_session, claude_session);
     let claude_cmds = claude.commands();
@@ -1203,8 +1203,8 @@ async fn commit_provider_switch_rolls_back_binding_when_handoff_insert_fails() {
     assert_eq!(after_snap.thread.provider.provider, "claude");
     assert_eq!(after_snap.thread.model_id, before_snap.thread.model_id);
     assert_eq!(
-        after_snap.thread.native_session,
-        before_snap.thread.native_session
+        after_snap.thread.native_session_id,
+        before_snap.thread.native_session_id
     );
     assert_eq!(after_snap.seq, before_snap.seq);
 

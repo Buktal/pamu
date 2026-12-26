@@ -73,7 +73,7 @@ enum ForkBehavior {
 /// Recorded native fork request captured by `MockForkAdapter`.
 #[derive(Clone, Debug)]
 struct RecordedForkCall {
-    source_native_session: String,
+    source_native_session_id: String,
     target_workspace: Option<PathBuf>,
     up_to_turn_ordinal: Option<u32>,
 }
@@ -172,7 +172,7 @@ impl ProviderAdapter for MockForkAdapter {
             let (tx, events) = mpsc::channel(32);
             tokio::spawn(async move {
                 let active_session = context
-                    .native_session
+                    .native_session_id
                     .unwrap_or_else(|| format!("{id}-root-session"));
                 while let Some(command) = command_rx.recv().await {
                     match command {
@@ -181,7 +181,7 @@ impl ProviderAdapter for MockForkAdapter {
                             let _ = tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: active_session.clone(),
+                                    native_session_id: active_session.clone(),
                                 })
                                 .await;
                             if let Some(notify) = &turn_started_tx {
@@ -244,7 +244,7 @@ impl ProviderAdapter for MockForkAdapter {
         let cont_id = self.continuation_identity(&settings);
         Box::pin(async move {
             recorded.lock().unwrap().push(RecordedForkCall {
-                source_native_session: request.source_native_session.clone(),
+                source_native_session_id: request.source_native_session_id.clone(),
                 target_workspace: request.target_workspace.clone(),
                 up_to_turn_ordinal: request.up_to_turn_ordinal,
             });
@@ -252,7 +252,7 @@ impl ProviderAdapter for MockForkAdapter {
                 ForkBehavior::Succeed => {
                     let seq = counter.fetch_add(1, Ordering::SeqCst) + 1;
                     Ok(ForkNativeSessionResult {
-                        native_session: format!("{id}-fork-{seq}"),
+                        native_session_id: format!("{id}-fork-{seq}"),
                         continuation_identity: cont_id,
                         title: request.title,
                     })
@@ -262,7 +262,7 @@ impl ProviderAdapter for MockForkAdapter {
                     tokio::time::sleep(dur).await;
                     let seq = counter.fetch_add(1, Ordering::SeqCst) + 1;
                     Ok(ForkNativeSessionResult {
-                        native_session: format!("{id}-late-{seq}"),
+                        native_session_id: format!("{id}-late-{seq}"),
                         continuation_identity: cont_id,
                         title: request.title,
                     })
@@ -393,23 +393,23 @@ async fn fork_creates_isolated_native_session_preserves_disk_bytes_and_handles_t
     assert_eq!(whole_fork.source_turn_ordinal, None);
     assert_eq!(whole_fork.thread.forked_from_thread_id, Some(source.id));
     assert_eq!(
-        whole_fork.thread.native_session.as_deref(),
+        whole_fork.thread.native_session_id.as_deref(),
         Some("mock-fork-fork-1")
     );
     assert_ne!(
-        whole_fork.thread.native_session,
+        whole_fork.thread.native_session_id,
         runtime
             .snapshot(source.id)
             .await
             .unwrap()
             .thread
-            .native_session
+            .native_session_id
     );
 
     assert_eq!(whole_fork.thread.instance_id, source.instance_id);
     assert_eq!(whole_fork.thread.forked_from_thread_id, Some(source.id));
     assert_eq!(
-        whole_fork.thread.native_session.as_deref(),
+        whole_fork.thread.native_session_id.as_deref(),
         Some("mock-fork-fork-1")
     );
 
@@ -460,7 +460,7 @@ async fn fork_creates_isolated_native_session_preserves_disk_bytes_and_handles_t
         turn_fork.thread.title.as_deref(),
         Some("Branch From Turn 1")
     );
-    assert!(turn_fork.thread.title_locked);
+    assert!(turn_fork.thread.is_title_locked);
 
     let recorded_forks = adapter.forks();
     assert_eq!(recorded_forks.len(), 2);
@@ -697,21 +697,21 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.execute(
             "UPDATE threads
-             SET instance_id = 'inst-beta', provider = 'beta',
-                 native_session = 'beta-active-session'
+             SET instance_id = 'inst-beta', provider_id = 'beta',
+                 native_session_id = 'beta-active-session'
              WHERE id = ?",
             params![thread_id],
         )
         .unwrap();
         conn.execute(
             "INSERT INTO turns (
-                 thread_id, id, kind, ordinal, instance_id, provider,
+                 id, thread_id, ordinal, kind, instance_id, provider_id,
                  prompt, status, permission_mode, started_at, completed_at
              )
-             VALUES (?, ?, 'standard', 2, 'inst-beta', 'beta', 'beta turn 2', 'completed', ?, 2000, 2001)",
+             VALUES (?, ?, 2, 'standard', 'inst-beta', 'beta', 'beta turn 2', 'completed', ?, 2000, 2001)",
             params![
-                thread_id,
                 beta_turn_id,
+                thread_id,
                 PermissionMode::default().as_str()
             ],
         )
@@ -761,11 +761,14 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
     assert_eq!(beta_fork.thread.instance_id, "inst-beta");
     assert_eq!(beta_fork.thread.provider.provider, "beta");
     assert_eq!(
-        beta_fork.thread.native_session.as_deref(),
+        beta_fork.thread.native_session_id.as_deref(),
         Some("beta-fork-1")
     );
     assert_eq!(beta.forks().len(), 1);
-    assert_eq!(beta.forks()[0].source_native_session, "beta-active-session");
+    assert_eq!(
+        beta.forks()[0].source_native_session_id,
+        "beta-active-session"
+    );
     assert!(alpha.forks().is_empty());
 
     resolver.remove("inst-beta");
@@ -1085,8 +1088,8 @@ async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.execute(
             "UPDATE threads
-             SET instance_id = 'inst-alpha', provider = 'alpha',
-                 native_session = 'alpha-returned-session'
+             SET instance_id = 'inst-alpha', provider_id = 'alpha',
+                 native_session_id = 'alpha-returned-session'
              WHERE id = ?",
             params![thread_id],
         )
@@ -1127,13 +1130,13 @@ async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_
         ] {
             conn.execute(
                 "INSERT INTO turns (
-                     thread_id, id, kind, ordinal, instance_id, provider,
+                     id, thread_id, ordinal, kind, instance_id, provider_id,
                      prompt, status, permission_mode, started_at, completed_at
                  )
-                 VALUES (?, ?, 'standard', ?, ?, ?, ?, 'completed', ?, ?, ?)",
+                 VALUES (?, ?, ?, 'standard', ?, ?, ?, 'completed', ?, ?, ?)",
                 params![
-                    thread_id,
                     turn_id,
+                    thread_id,
                     ordinal,
                     instance_id,
                     provider,

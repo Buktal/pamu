@@ -25,7 +25,7 @@ pub(crate) async fn run_fork_native_session(
         sessions::build_bridge_command(bridge, "--fork-session", Some(&request.workspace), &launch)
             .await?;
     let payload = json!({
-        "sourceNativeSession": request.source_native_session,
+        "sourceNativeSessionId": request.source_native_session_id,
         "workspace": request.workspace.to_string_lossy(),
         "targetWorkspace": request.target_workspace.as_ref().map(|p| p.to_string_lossy().into_owned()),
         "upToTurnOrdinal": request.up_to_turn_ordinal,
@@ -54,8 +54,8 @@ fn parse_claude_fork_value(
             "Claude session fork response is missing result object".into(),
         )
     })?;
-    let native_session = result
-        .get("nativeSession")
+    let native_session_id = result
+        .get("nativeSessionId")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -73,7 +73,7 @@ fn parse_claude_fork_value(
         .map(str::to_string);
 
     Ok(ForkNativeSessionResult {
-        native_session,
+        native_session_id,
         continuation_identity: Some(env::continuation_identity(launch)),
         title,
     })

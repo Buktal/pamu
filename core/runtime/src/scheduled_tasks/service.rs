@@ -388,6 +388,7 @@ impl ScheduledTaskService {
         let (persisted_tx, persisted_rx) = tokio::sync::oneshot::channel::<()>();
         self.inner.task_tracker.spawn(async move {
             let mut tx_opt = Some(persisted_tx);
+            let inner_for_release = Arc::clone(&inner);
             let _ = execute_claimed_run(
                 inner.runner_ctx.clone(),
                 task,
@@ -406,6 +407,13 @@ impl ScheduledTaskService {
                     if let Some(tx) = tx_opt.take() {
                         let _ = tx.send(());
                     }
+                },
+                move || {
+                    inner_for_release
+                        .active_task_ids
+                        .lock()
+                        .expect("lock poisoned")
+                        .remove(&task_id);
                 },
             )
             .await;

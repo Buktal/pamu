@@ -23,7 +23,7 @@ if (process.argv[3] !== "--fork-session") {
 let raw = "";
 for await (const chunk of process.stdin) raw += chunk.toString("utf8");
 const req = JSON.parse(raw);
-if (req.sourceNativeSession === "missing-session") {
+if (req.sourceNativeSessionId === "missing-session") {
   process.stdout.write(JSON.stringify({ ok: false, kind: "not_found", error: "Session not found" }) + "\n");
   process.exit(1);
 }
@@ -32,7 +32,7 @@ const configDir = process.env.CLAUDE_CONFIG_DIR || "default";
 process.stdout.write(JSON.stringify({
   ok: true,
   result: {
-    nativeSession: `${req.sourceNativeSession}-fork-${suffix}`,
+    nativeSessionId: `${req.sourceNativeSessionId}-fork-${suffix}`,
     title: req.title ?? `config:${configDir}`,
   },
 }) + "\n");
@@ -69,7 +69,7 @@ async fn claude_fork_native_session_handles_full_turn_level_and_not_found() {
     let full = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "sess-alpha".into(),
+                source_native_session_id: "sess-alpha".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -80,7 +80,7 @@ async fn claude_fork_native_session_handles_full_turn_level_and_not_found() {
         )
         .await
         .expect("whole-session fork should succeed");
-    assert_eq!(full.native_session, "sess-alpha-fork-full");
+    assert_eq!(full.native_session_id, "sess-alpha-fork-full");
     assert_eq!(full.title.as_deref(), Some("Forked Alpha"));
     assert_eq!(
         full.continuation_identity,
@@ -90,7 +90,7 @@ async fn claude_fork_native_session_handles_full_turn_level_and_not_found() {
     let at_turn = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "sess-alpha".into(),
+                source_native_session_id: "sess-alpha".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: Some(dir.path().join("wt")),
                 up_to_turn_ordinal: Some(2),
@@ -101,7 +101,7 @@ async fn claude_fork_native_session_handles_full_turn_level_and_not_found() {
         )
         .await
         .expect("turn-level fork should succeed");
-    assert_eq!(at_turn.native_session, "sess-alpha-fork-turn-2");
+    assert_eq!(at_turn.native_session_id, "sess-alpha-fork-turn-2");
     assert!(
         at_turn
             .title
@@ -112,7 +112,7 @@ async fn claude_fork_native_session_handles_full_turn_level_and_not_found() {
     let missing = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: "missing-session".into(),
+                source_native_session_id: "missing-session".into(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,

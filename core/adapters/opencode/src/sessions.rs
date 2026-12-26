@@ -96,11 +96,11 @@ pub(crate) async fn run_list_native_sessions(
 /// `GET /api/session/{id}/message`.
 pub(crate) async fn run_read_native_session_history(
     servers: &LocalServers,
-    native_session: String,
+    native_session_id: String,
     workspace: Option<PathBuf>,
     launch: ResolvedProviderLaunch,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let session_id = native_session.trim().to_string();
+    let session_id = native_session_id.trim().to_string();
     if session_id.is_empty() {
         return Err(NativeSessionOpError::NotFound(
             "Missing a valid OpenCode native session ID".into(),
@@ -167,7 +167,7 @@ pub(crate) async fn run_read_native_session_history(
     }
 
     Ok(NativeSessionHistory {
-        native_session: session_id,
+        native_session_id: session_id,
         title,
         workspace_path,
         turns,
@@ -189,7 +189,7 @@ fn has_parent_session(entry: &Value) -> bool {
 
 /// Parses one OpenCode `/api/session` JSON object into `NativeSessionSummary`.
 fn parse_opencode_summary(entry: &Value) -> Option<NativeSessionSummary> {
-    let native_session = entry
+    let native_session_id = entry
         .get("id")
         .or_else(|| entry.get("sessionID"))
         .and_then(Value::as_str)
@@ -224,7 +224,7 @@ fn parse_opencode_summary(entry: &Value) -> Option<NativeSessionSummary> {
         .or(created_at);
 
     Some(NativeSessionSummary {
-        native_session,
+        native_session_id,
         title,
         preview,
         workspace_path,

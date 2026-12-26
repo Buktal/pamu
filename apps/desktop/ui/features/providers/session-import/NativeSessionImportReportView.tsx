@@ -106,11 +106,11 @@ function OutcomeDetailRow({
   const workspaceId = getOutcomeWorkspaceId(outcome);
   const displayTitle =
     outcome.thread?.title?.trim() ||
-    formatShortNativeSessionId(outcome.nativeSession);
+    formatShortNativeSessionId(outcome.nativeSessionId);
 
   return (
     <div
-      data-testid={`import-outcome-row-${outcome.nativeSession}`}
+      data-testid={`import-outcome-row-${outcome.nativeSessionId}`}
       data-outcome-kind={outcome.kind}
       className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3.5 py-3"
     >
@@ -121,10 +121,10 @@ function OutcomeDetailRow({
             {displayTitle}
           </span>
           <span
-            title={outcome.nativeSession}
+            title={outcome.nativeSessionId}
             className="shrink-0 font-mono text-xs text-subtle-foreground"
           >
-            {formatShortNativeSessionId(outcome.nativeSession)}
+            {formatShortNativeSessionId(outcome.nativeSessionId)}
           </span>
         </div>
 
@@ -133,7 +133,7 @@ function OutcomeDetailRow({
             type="button"
             variant="outline"
             size="xs"
-            data-testid={`import-outcome-open-${outcome.nativeSession}`}
+            data-testid={`import-outcome-open-${outcome.nativeSessionId}`}
             onClick={() => onJumpToThread(navigableThreadId, workspaceId)}
             className="shrink-0 gap-1 bg-surface"
           >
@@ -231,7 +231,7 @@ export function NativeSessionImportReportView({
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
         {report.outcomes.map((outcome) => (
           <OutcomeDetailRow
-            key={outcome.nativeSession}
+            key={outcome.nativeSessionId}
             outcome={outcome}
             onJumpToThread={onJumpToThread}
           />

@@ -521,7 +521,7 @@ export function ThreadComposerArea({
                   threadId={thread.id}
                   instanceId={thread.instanceId}
                   usage={thread.contextUsage}
-                  pending={thread.contextUsagePending}
+                  pending={thread.isContextUsagePending}
                   compactSupported={Boolean(provider.capabilities?.compact)}
                   hasCompletedTurns={execution.hasCompletedTurns ?? false}
                   activeTurnRunning={activity.activeTurnRunning}

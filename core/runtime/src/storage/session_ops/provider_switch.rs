@@ -15,7 +15,7 @@ use crate::{
 
 use super::handoffs::{self, NewContextHandoffInput};
 
-/// Ownership match returned by querying `(instance_id, native_session)` across persisted threads.
+/// Ownership match returned by querying `(instance_id, native_session_id)` across persisted threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NativeSessionOwnershipMatch {
     pub thread_id: Uuid,
@@ -32,27 +32,28 @@ pub(crate) struct ApplyProviderSwitchInput<'a> {
     pub target_model_id: Option<&'a str>,
     pub target_reasoning_effort: Option<&'a str>,
     pub strategy: ContextHandoffStrategy,
-    pub source_native_session: Option<&'a str>,
+    pub source_native_session_id: Option<&'a str>,
     pub seq: i64,
 }
 
-/// Checks global ownership of `(instance_id, native_session)` via `idx_threads_active_native_session`.
+/// Checks global ownership of `(instance_id, native_session_id)` via `uq_threads_native_session`.
 fn find_owner_on_conn(
     conn: &rusqlite::Connection,
     instance_id: &str,
-    native_session: &str,
+    native_session_id: &str,
 ) -> Result<Option<NativeSessionOwnershipMatch>, rusqlite::Error> {
-    if native_session.is_empty() {
+    let trimmed = native_session_id.trim();
+    if trimmed.is_empty() {
         return Ok(None);
     }
     let from_threads: Option<(Uuid, Option<i64>)> = conn
         .prepare_cached(
             "SELECT id, archived_at
              FROM threads
-             WHERE instance_id = ? AND native_session = ? AND native_session != ''
+             WHERE instance_id = ? AND native_session_id = ? AND native_session_id IS NOT NULL
              LIMIT 1",
         )?
-        .query_row(params![instance_id, native_session], |row| {
+        .query_row(params![instance_id, trimmed], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })
         .optional()?;
@@ -64,26 +65,26 @@ fn find_owner_on_conn(
     )
 }
 
-/// Checks global ownership of `(instance_id, native_session)` inside an open transaction.
+/// Checks global ownership of `(instance_id, native_session_id)` inside an open transaction.
 pub(crate) fn find_owner_in_tx(
     tx: &Transaction<'_>,
     instance_id: &str,
-    native_session: &str,
+    native_session_id: &str,
 ) -> Result<Option<NativeSessionOwnershipMatch>, rusqlite::Error> {
-    find_owner_on_conn(tx, instance_id, native_session)
+    find_owner_on_conn(tx, instance_id, native_session_id)
 }
 
 impl Store {
-    /// Checks whether `(instance_id, native_session)` is currently bound to any thread.
+    /// Checks whether `(instance_id, native_session_id)` is currently bound to any thread.
     pub(crate) fn find_native_session_owner(
         &self,
         instance_id: &str,
-        native_session: &str,
+        native_session_id: &str,
     ) -> Result<Option<NativeSessionOwnershipMatch>, RuntimeError> {
         Ok(find_owner_on_conn(
             &self.connection,
             instance_id,
-            native_session,
+            native_session_id,
         )?)
     }
 
@@ -111,11 +112,14 @@ impl Store {
             })
             .transpose()?;
 
-        let next_native_session = match input.strategy {
-            ContextHandoffStrategy::SameIdentityResume => input.source_native_session,
+        let next_native_session_id = match input.strategy {
+            ContextHandoffStrategy::SameIdentityResume => input
+                .source_native_session_id
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
             ContextHandoffStrategy::FullSummary | ContextHandoffStrategy::FreshStart => None,
         };
-        if let Some(session) = next_native_session
+        if let Some(session) = next_native_session_id
             && let Some(owner) = find_owner_in_tx(&tx, input.target_instance_id, session)?
             && owner.thread_id != input.thread_id
         {
@@ -129,19 +133,19 @@ impl Store {
         let updated = tx
             .prepare_cached(
                 "UPDATE threads
-                 SET provider = ?,
+                 SET provider_id = ?,
                      executable_path = ?,
                      server_url = ?,
                      instance_id = ?,
                      instance_display_name = ?,
                      instance_accent_color = ?,
-                     instance_config_snapshot = ?,
+                     instance_config_json = ?,
                      model_id = ?,
                      reasoning_effort = ?,
-                     native_session = ?,
+                     native_session_id = ?,
                      context_used_tokens = NULL,
                      context_max_tokens = NULL,
-                     context_usage_pending = 0
+                     is_context_usage_pending = 0
                  WHERE id = ?",
             )?
             .execute(params![
@@ -154,7 +158,7 @@ impl Store {
                 sanitized_snapshot,
                 input.target_model_id,
                 input.target_reasoning_effort,
-                next_native_session,
+                next_native_session_id,
                 input.thread_id,
             ])?;
         if updated == 0 {
@@ -183,7 +187,7 @@ impl Store {
         let tx = self.write_tx()?;
         let updated = tx
             .prepare_cached(
-                "UPDATE threads SET context_used_tokens = ?, context_max_tokens = ?, context_usage_pending = ? WHERE id = ?",
+                "UPDATE threads SET context_used_tokens = ?, context_max_tokens = ?, is_context_usage_pending = ? WHERE id = ?",
             )?
             .execute(params![used_tokens, max_tokens, pending as i64, thread_id])?;
         if updated == 0 {

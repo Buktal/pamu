@@ -6,7 +6,7 @@
 
 ## Decision & Invariants
 
-- **单活跃绑定**：`threads` 仅持当前唯一活跃绑定（部分唯一索引强制未删除线程间 `(instance_id, native_session)` 唯一），含分叉血缘、导入来源（`import_source_provider`/`imported_at`）及 `context_used_tokens`/`context_max_tokens`。`turns` 记 `turn_kind`（`standard | compaction | imported`）与 `instance_id`/`provider`；`turn_items` 记 `compaction`/`handoff`/`fork_notice`；`thread_context_handoffs` 存交接审计全文。
+- **单活跃绑定**：`threads` 仅持当前唯一活跃绑定（部分唯一索引 `uq_threads_native_session` 强制未删除线程间 `(instance_id, native_session_id)` 唯一），含分叉血缘、导入来源（`import_source_provider_id`/`imported_at`）及 `context_used_tokens`/`context_max_tokens`。`turns` 记 `kind`（`standard | compaction | imported`）与非空 `provider_id`/`instance_id`；`turn_items` 记 `compaction`/`handoff`/`fork_notice`；`thread_context_handoffs` 存交接审计全文。
 - **单向确定性交接**：同 Provider 且 `continuation_identity` 一致直接原生 `resume`。切换不同实例一律走零 LLM 调用单向交接：按「首轮用户需求 → 末轮回复 → 其余由新到旧」在 **16,000 tokens** 或 **64 KiB UTF-8**（先到为准，受 `window - max(16k, 25% * window)` 保护，默认窗口 `128,000`；单消息 `6 KiB`、单工具摘要 `512 B`）构造 `<earlier_conversation>` 前导（附防注入边界与省略轮次计数），投递后落 `carried_text`；`/compact` 与待发交接互锁。
 - **压缩、分叉与安全导入**：
   - 压缩：超时 `180 s`、中断看护 `15 s`、排队上限 `1`、纳入退出屏障；用量约 `85%` 非阻断轻提示。

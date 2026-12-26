@@ -448,7 +448,7 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
             worktree_path: None,
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::McpServer,
-                item_key: "ws-calc".into(),
+                extension_key: "ws-calc".into(),
                 declaration_digest: digest,
             }],
         })
@@ -544,7 +544,7 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
             workspace_id: ws.id,
             worktree_path: None,
             extension_kind: Some(WorkspaceExtensionKind::McpServer),
-            item_key: Some("ws-calc".into()),
+            extension_key: Some("ws-calc".into()),
         })
         .await
         .unwrap();
@@ -1190,7 +1190,7 @@ async fn graded_fail_closed_excludes_broken_mcp_and_surfaces_diagnostic() {
             worktree_path: None,
             items: vec![TrustWorkspaceExtensionItem {
                 extension_kind: WorkspaceExtensionKind::McpServer,
-                item_key: "ws-missing-env".into(),
+                extension_key: "ws-missing-env".into(),
                 declaration_digest: ws_decl.declaration_digest.clone().unwrap(),
             }],
         })

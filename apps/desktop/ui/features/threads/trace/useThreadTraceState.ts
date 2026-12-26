@@ -272,8 +272,8 @@ export function useThreadTraceState(threadId: string) {
     refresh: () => void loader.loadTrace("refresh"),
     retry: () => void loader.loadTrace("initial"),
     nativeSession:
-      liveSnapshot?.thread.nativeSession ??
-      loader.trace?.thread.nativeSession ??
+      liveSnapshot?.thread.nativeSessionId ??
+      loader.trace?.thread.nativeSessionId ??
       null,
     activeThread: liveSnapshot?.thread ?? loader.trace?.thread ?? null,
   };

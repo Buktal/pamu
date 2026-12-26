@@ -259,8 +259,7 @@ function CheckpointExpandedBody({
 }) {
   const { t } = useTranslation();
   const showTruncatedBanner =
-    checkpoint.filesTruncated ||
-    checkpoint.totalFiles > checkpoint.files.length;
+    checkpoint.filesTruncated || checkpoint.fileCount > checkpoint.files.length;
   const pruned = checkpoint.status === "pruned";
 
   if (checkpoint.files.length === 0) {
@@ -296,7 +295,7 @@ function CheckpointExpandedBody({
         >
           {t("checkpoints.filesTruncatedNotice", {
             shown: checkpoint.files.length,
-            total: checkpoint.totalFiles,
+            total: checkpoint.fileCount,
           })}
         </div>
       )}
@@ -324,11 +323,11 @@ function CheckpointHeaderTrigger({
 }) {
   const { t } = useTranslation();
   const statusBadge = resolveCheckpointStatusBadge(checkpoint.status);
-  const hasFileSummary = checkpoint.totalFiles > 0;
+  const hasFileSummary = checkpoint.fileCount > 0;
   const headerLabel = hasFileSummary
-    ? checkpoint.totalFiles === 1
+    ? checkpoint.fileCount === 1
       ? t("checkpoints.filesChangedOne")
-      : t("checkpoints.filesChanged", { count: checkpoint.totalFiles })
+      : t("checkpoints.filesChanged", { count: checkpoint.fileCount })
     : t("checkpoints.notCapturedLabel");
 
   return (
@@ -361,8 +360,8 @@ function CheckpointHeaderTrigger({
       </span>
       {hasFileSummary && (
         <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
-          <span className="text-git-added">+{checkpoint.totalAdditions}</span>
-          <span className="text-git-deleted">-{checkpoint.totalDeletions}</span>
+          <span className="text-git-added">+{checkpoint.additionCount}</span>
+          <span className="text-git-deleted">-{checkpoint.deletionCount}</span>
         </span>
       )}
       {statusBadge && (

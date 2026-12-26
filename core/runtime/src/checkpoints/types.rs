@@ -140,9 +140,9 @@ pub struct TurnCheckpointSummary {
     pub status: CheckpointStatus,
     pub execution_root: String,
     pub files: Vec<CheckpointFileSummary>,
-    pub total_files: u32,
-    pub total_additions: u32,
-    pub total_deletions: u32,
+    pub file_count: u32,
+    pub addition_count: u32,
+    pub deletion_count: u32,
     pub files_truncated: bool,
     #[serde(default)]
     pub head_changed: bool,

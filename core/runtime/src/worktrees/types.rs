@@ -120,7 +120,7 @@ pub struct CreateManagedWorktreeRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeSetupHookInfo {
-    pub item_key: String,
+    pub extension_key: String,
     pub command: String,
     pub declaration_digest: String,
     pub trust_status: WorkspaceExtensionTrustStatus,

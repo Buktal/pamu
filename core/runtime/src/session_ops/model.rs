@@ -163,7 +163,7 @@ pub struct ListNativeSessionsRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeSessionImportCandidate {
-    pub native_session: String,
+    pub native_session_id: String,
     pub instance_id: String,
     pub provider: String,
     pub title: Option<String>,
@@ -192,7 +192,7 @@ pub struct ListNativeSessionsResult {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportNativeSessionItem {
-    pub native_session: String,
+    pub native_session_id: String,
     #[serde(default)]
     pub workspace_id: Option<Uuid>,
     #[serde(default)]
@@ -223,7 +223,7 @@ pub enum ImportNativeSessionOutcomeKind {
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportNativeSessionOutcome {
-    pub native_session: String,
+    pub native_session_id: String,
     pub kind: ImportNativeSessionOutcomeKind,
     pub thread: Option<Thread>,
     pub existing_thread_id: Option<Uuid>,
@@ -314,10 +314,10 @@ pub struct ThreadContextHandoffRecord {
     pub thread_id: Uuid,
     pub turn_id: Option<Uuid>,
     pub from_instance_id: String,
-    pub from_provider: String,
+    pub from_provider_id: String,
     pub from_model_id: Option<String>,
     pub to_instance_id: String,
-    pub to_provider: String,
+    pub to_provider_id: String,
     pub to_model_id: Option<String>,
     pub strategy: ContextHandoffStrategy,
     pub status: ContextHandoffStatus,
@@ -346,9 +346,9 @@ pub struct ProviderSwitchPreviewRequest {
 pub struct ProviderSwitchPreview {
     pub thread_id: Uuid,
     pub from_instance_id: String,
-    pub from_provider: String,
+    pub from_provider_id: String,
     pub to_instance_id: String,
-    pub to_provider: String,
+    pub to_provider_id: String,
     pub strategy: ContextHandoffStrategy,
     pub estimated_carried_turns: u32,
     pub estimated_omitted_turns: u32,

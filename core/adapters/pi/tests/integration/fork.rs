@@ -47,7 +47,7 @@ async fn pi_fork_native_session_handles_full_turn_level_immutability_and_cleanup
     let full = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: source_file.to_string_lossy().into_owned(),
+                source_native_session_id: source_file.to_string_lossy().into_owned(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: None,
@@ -59,11 +59,11 @@ async fn pi_fork_native_session_handles_full_turn_level_immutability_and_cleanup
         .await
         .expect("whole-session Pi fork should succeed");
     assert_ne!(
-        Path::new(&full.native_session),
+        Path::new(&full.native_session_id),
         source_file.as_path(),
         "forked session file must be distinct from source"
     );
-    let full_lines: Vec<String> = fs::read_to_string(&full.native_session)
+    let full_lines: Vec<String> = fs::read_to_string(&full.native_session_id)
         .unwrap()
         .lines()
         .map(str::to_string)
@@ -74,7 +74,7 @@ async fn pi_fork_native_session_handles_full_turn_level_immutability_and_cleanup
     let turn2 = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: source_file.to_string_lossy().into_owned(),
+                source_native_session_id: source_file.to_string_lossy().into_owned(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: Some(2),
@@ -85,7 +85,7 @@ async fn pi_fork_native_session_handles_full_turn_level_immutability_and_cleanup
         )
         .await
         .expect("turn-2 Pi fork should succeed");
-    let turn2_lines: Vec<String> = fs::read_to_string(&turn2.native_session)
+    let turn2_lines: Vec<String> = fs::read_to_string(&turn2.native_session_id)
         .unwrap()
         .lines()
         .map(str::to_string)
@@ -103,7 +103,7 @@ async fn pi_fork_native_session_handles_full_turn_level_immutability_and_cleanup
     let missing_turn = adapter
         .fork_native_session(
             ForkNativeSessionRequest {
-                source_native_session: source_file.to_string_lossy().into_owned(),
+                source_native_session_id: source_file.to_string_lossy().into_owned(),
                 workspace: dir.path().to_path_buf(),
                 target_workspace: None,
                 up_to_turn_ordinal: Some(9),

@@ -1,20 +1,19 @@
 /**
- * Bounded per-thread composer draft store synchronized with SQLite `composer_drafts`
+ * Bounded per-thread composer draft store synchronized with SQLite `thread_drafts`
  * plus per-thread ephemeral send-error state.
- * Enforces the Rust-exported 64-thread LRU eviction cap (`MAX_COMPOSER_DRAFTS`) and
- * 256 KiB UTF-8 per-draft byte limit (`COMPOSER_DRAFT_MAX_BYTES`) with Unicode-scalar-safe
+ * Enforces the Rust-exported 64-thread LRU eviction cap (`MAX_THREAD_DRAFTS`) and
+ * 256 KiB UTF-8 per-draft byte limit (`MAX_THREAD_DRAFT_BYTES`) with Unicode-scalar-safe
  * truncation so surrogate pairs and CJK characters are never corrupted.
  */
 
-import { MAX_COMPOSER_DRAFTS, type WorkspaceReference } from "@pamu/contracts";
+import { MAX_THREAD_DRAFTS, type WorkspaceReference } from "@pamu/contracts";
 import { debounce, Mutex } from "es-toolkit";
 import { LRUCache } from "lru-cache";
-import { z } from "zod";
 import { create, type StoreApi } from "zustand";
 import {
-  deleteComposerDraft,
-  getComposerDraft,
-  upsertComposerDraft,
+  deleteThreadDraft,
+  getThreadDraft,
+  upsertThreadDraft,
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { isDesktopHost } from "@/agent/shell";
@@ -25,17 +24,9 @@ import {
   type ComposerRichDraft,
   clearDraftTruncatedNotice,
   MAX_THREAD_DRAFT_BYTES,
-  MAX_THREAD_DRAFTS,
   removeBoundedDraft,
   upsertBoundedDraft,
 } from "./draftBounds";
-
-const WorkspaceReferenceSchema = z.object({
-  relativePath: z.string(),
-  label: z.string(),
-  kind: z.enum(["file", "directory"]),
-});
-const WorkspaceReferenceListSchema = z.array(WorkspaceReferenceSchema);
 
 type DraftPersistTask = (
   text: string,
@@ -47,11 +38,11 @@ export const DRAFT_PERSIST_DEBOUNCE_MS = 300;
 const pendingDraftPersisters = new Map<string, DebouncedDraftPersister>();
 const draftWriteMutexes = new Map<string, { mutex: Mutex; pending: number }>();
 const hydratedDraftThreads = new LRUCache<string, true>({
-  max: MAX_COMPOSER_DRAFTS,
+  max: MAX_THREAD_DRAFTS,
 });
 const inFlightDraftHydrations = new Set<string>();
 const draftMutationEpochs = new LRUCache<string, number>({
-  max: MAX_COMPOSER_DRAFTS,
+  max: MAX_THREAD_DRAFTS,
 });
 
 // Removes one thread entry from a bounded `{ record, order }` map, returning `null` if absent.
@@ -139,14 +130,11 @@ async function persistUpsertDraft(
   richDraft: ComposerRichDraft | null | undefined,
 ): Promise<void> {
   try {
-    await upsertComposerDraft({
+    await upsertThreadDraft({
       threadId,
-      text,
-      richDocJson: richDraft?.editorStateJson ?? null,
-      referencesJson:
-        richDraft && richDraft.references.length > 0
-          ? JSON.stringify(richDraft.references)
-          : null,
+      prompt: text,
+      richPromptJson: richDraft?.editorStateJson ?? null,
+      references: richDraft?.references ?? [],
     });
     useDraftStore.getState().clearThreadDraftError(threadId);
   } catch (error) {
@@ -157,7 +145,7 @@ async function persistUpsertDraft(
 // Deletes one cleared draft from SQLite, ignoring benign `thread_not_found` after thread deletion.
 async function persistDeleteDraft(threadId: string): Promise<void> {
   try {
-    await deleteComposerDraft(threadId);
+    await deleteThreadDraft(threadId);
     useDraftStore.getState().clearThreadDraftError(threadId);
   } catch (error) {
     if (hasCommandFailureCode(error, "thread_not_found")) {
@@ -303,21 +291,6 @@ const INITIAL_DRAFT_STATE = {
   lastClearedThread: null as ClearedThreadSignal | null,
 };
 
-// Parses persisted JSON workspace references safely, falling back to an empty list on invalid payloads.
-function parseStoredReferences(
-  referencesJson: string | null | undefined,
-): WorkspaceReference[] {
-  if (!referencesJson) return [];
-  try {
-    const parsed = WorkspaceReferenceListSchema.safeParse(
-      JSON.parse(referencesJson),
-    );
-    return parsed.success ? parsed.data : [];
-  } catch {
-    return [];
-  }
-}
-
 // Updates in-memory bounded draft (64-thread LRU, 256 KiB cap) and debounces SQLite persistence.
 function applyThreadDraftUpdate(
   set: DraftStoreSet,
@@ -378,9 +351,9 @@ async function hydratePersistedThreadDraft(
   }
   const epochBefore = draftMutationEpochs.get(threadId) ?? 0;
   inFlightDraftHydrations.add(threadId);
-  let stored: Awaited<ReturnType<typeof getComposerDraft>>;
+  let stored: Awaited<ReturnType<typeof getThreadDraft>>;
   try {
-    stored = await getComposerDraft(threadId);
+    stored = await getThreadDraft(threadId);
   } catch (error) {
     // Transient IPC/SQLite errors must NOT permanently mark the thread hydrated.
     recordDraftPersistenceFailure(threadId, "errors.loadDraftFailed", error);
@@ -398,16 +371,16 @@ async function hydratePersistedThreadDraft(
   if (threadId in latest.threadDrafts || threadId in latest.threadRichDrafts) {
     return;
   }
-  const parsedRefs = parseStoredReferences(stored.referencesJson);
-  const richDraft: ComposerRichDraft | null = stored.richDocJson
+  const refs = stored.references;
+  const richDraft: ComposerRichDraft | null = stored.richPromptJson
     ? {
-        editorStateJson: stored.richDocJson,
-        references: parsedRefs,
+        editorStateJson: stored.richPromptJson,
+        references: refs,
       }
-    : parsedRefs.length > 0
+    : refs.length > 0
       ? {
           editorStateJson: "",
-          references: parsedRefs,
+          references: refs,
         }
       : null;
   set((state) => {
@@ -419,7 +392,7 @@ async function hydratePersistedThreadDraft(
         truncated: state.threadDraftTruncated,
       },
       threadId,
-      stored.text,
+      stored.prompt,
       MAX_THREAD_DRAFTS,
       MAX_THREAD_DRAFT_BYTES,
       richDraft,
@@ -429,7 +402,7 @@ async function hydratePersistedThreadDraft(
       threadDrafts: next.drafts,
       threadRichDrafts: next.richDrafts ?? {},
       threadDraftOrder: next.order,
-      threadDraftTruncated: stored.truncated
+      threadDraftTruncated: stored.isTruncated
         ? { ...next.truncated, [threadId]: true }
         : next.truncated,
     };

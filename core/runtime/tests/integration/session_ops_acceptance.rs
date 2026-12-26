@@ -219,15 +219,15 @@ impl ProviderAdapter for SessionOpsMockAdapter {
 
     fn read_native_session_history(
         &self,
-        native_session: String,
+        native_session_id: String,
         _workspace: Option<PathBuf>,
         _settings: pamu_provider_api::ResolvedProviderLaunch,
     ) -> ProviderFuture<Result<NativeSessionHistory, NativeSessionOpError>> {
         let map = self.external_histories.lock().unwrap().clone();
         Box::pin(async move {
-            map.get(&native_session)
+            map.get(&native_session_id)
                 .cloned()
-                .ok_or(NativeSessionOpError::NotFound(native_session))
+                .ok_or(NativeSessionOpError::NotFound(native_session_id))
         })
     }
 
@@ -242,7 +242,7 @@ impl ProviderAdapter for SessionOpsMockAdapter {
             let mut seq = next_fork_seq.lock().unwrap();
             *seq += 1;
             Ok(ForkNativeSessionResult {
-                native_session: format!("{id}-fork-{}", *seq),
+                native_session_id: format!("{id}-fork-{}", *seq),
                 continuation_identity: Some(format!("{id}:{}", settings.effective_instance_id())),
                 title: request.title,
             })
@@ -265,7 +265,7 @@ impl ProviderAdapter for SessionOpsMockAdapter {
         let last_turn_id = self.last_turn_id.clone();
 
         Box::pin(async move {
-            let native_session = match context.native_session {
+            let native_session_id = match context.native_session_id {
                 Some(existing) => existing,
                 None => {
                     let mut seq = next_session_seq.lock().unwrap();
@@ -285,7 +285,7 @@ impl ProviderAdapter for SessionOpsMockAdapter {
                             let _ = ev_tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: native_session.clone(),
+                                    native_session_id: native_session_id.clone(),
                                 })
                                 .await;
                             let _ = ev_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -330,7 +330,7 @@ impl ProviderAdapter for SessionOpsMockAdapter {
                             let _ = ev_tx
                                 .send(ProviderEvent::SessionBound {
                                     turn_id,
-                                    native_session: native_session.clone(),
+                                    native_session_id: native_session_id.clone(),
                                 })
                                 .await;
                             let _ = ev_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
@@ -538,7 +538,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .lock()
         .unwrap()
         .push(NativeSessionSummary {
-            native_session: "ext-claude-1".into(),
+            native_session_id: "ext-claude-1".into(),
             title: Some("Imported Legacy Session".into()),
             preview: Some("Initial legacy goal".into()),
             workspace_path: Some(repo.clone()),
@@ -551,7 +551,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     claude.external_histories.lock().unwrap().insert(
         "ext-claude-1".into(),
         NativeSessionHistory {
-            native_session: "ext-claude-1".into(),
+            native_session_id: "ext-claude-1".into(),
             title: Some("Imported Legacy Session".into()),
             workspace_path: Some(repo.clone()),
             turns: vec![
@@ -612,7 +612,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "claude-a".into(),
             items: vec![ImportNativeSessionItem {
-                native_session: "ext-claude-1".into(),
+                native_session_id: "ext-claude-1".into(),
                 workspace_id: None,
                 workspace_path: Some(repo.clone()),
                 import_as_copy: false,
@@ -624,9 +624,9 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     assert!(imported.outcomes[0].permission_clamped);
     let thread = imported.outcomes[0].thread.clone().unwrap();
     assert!(thread.imported_at.is_some());
-    assert_eq!(thread.import_source_provider.as_deref(), Some("claude"));
+    assert_eq!(thread.import_source_provider_id.as_deref(), Some("claude"));
     assert_eq!(thread.permission_mode, PermissionMode::Ask);
-    assert_eq!(thread.native_session.as_deref(), Some("ext-claude-1"));
+    assert_eq!(thread.native_session_id.as_deref(), Some("ext-claude-1"));
 
     // 2. Context Compaction on the imported thread.
     let compact = runtime
@@ -643,7 +643,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         TurnStatus::Completed
     );
     let snap_after_compact = runtime.snapshot(thread.id).await.unwrap();
-    assert!(!snap_after_compact.thread.context_usage_pending);
+    assert!(!snap_after_compact.thread.is_context_usage_pending);
     assert_eq!(
         snap_after_compact.thread.context_usage.unwrap().used_tokens,
         1_200
@@ -670,8 +670,8 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     assert_eq!(forked.source_thread_id, thread.id);
     assert_eq!(forked.source_turn_id, Some(first_turn_id));
     assert_eq!(forked.thread.forked_from_thread_id, Some(thread.id));
-    assert!(forked.thread.native_session.is_some());
-    assert_ne!(forked.thread.native_session, thread.native_session);
+    assert!(forked.thread.native_session_id.is_some());
+    assert_ne!(forked.thread.native_session_id, thread.native_session_id);
 
     // 4. Cross-Provider Switch (`claude-a` -> `opencode-a`) + File Edit with Checkpoint!
     let preview = runtime
@@ -698,7 +698,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .unwrap();
     // Original import source provider remains immutable after switching the thread to OpenCode.
     assert_eq!(
-        switched.thread.import_source_provider.as_deref(),
+        switched.thread.import_source_provider_id.as_deref(),
         Some("claude")
     );
     let handoff = switched.handoff.unwrap();
@@ -731,7 +731,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "claude-a".into(),
             items: vec![ImportNativeSessionItem {
-                native_session: "ext-claude-1".into(),
+                native_session_id: "ext-claude-1".into(),
                 workspace_id: None,
                 workspace_path: Some(repo.clone()),
                 import_as_copy: false,
@@ -767,7 +767,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         })
         .await
         .unwrap();
-    assert!(back_commit.thread.native_session.is_none());
+    assert!(back_commit.thread.native_session_id.is_none());
 
     // 7. Subagent approval bubbling (`SubagentOrigin`) and `TurnItem::SubagentSummary` on the returned Claude turn.
     *claude.bubble_subagent_approval.lock().unwrap() = true;
@@ -815,7 +815,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         TurnStatus::Completed
     );
     let snap_final = runtime.snapshot(thread.id).await.unwrap();
-    let bound_claude_session = snap_final.thread.native_session.clone().unwrap();
+    let bound_claude_session = snap_final.thread.native_session_id.clone().unwrap();
     let sub_turn = snap_final
         .turns
         .iter()
@@ -867,7 +867,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
             .await
             .unwrap()
             .thread
-            .native_session
+            .native_session_id
             .as_deref(),
         Some(bound_claude_session.as_str())
     );

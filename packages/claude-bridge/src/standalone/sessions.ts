@@ -46,7 +46,7 @@ export type ClaudeListSessionsInput = {
 };
 
 export type ClaudeListedSession = {
-  nativeSession: string;
+  nativeSessionId: string;
   title: string | null;
   preview: string | null;
   workspacePath: string | null;
@@ -57,7 +57,7 @@ export type ClaudeListedSession = {
 };
 
 export type ClaudeReadHistoryInput = {
-  nativeSession: string;
+  nativeSessionId: string;
   dir?: string | null;
 };
 
@@ -77,7 +77,7 @@ export type ClaudeImportedTurn = {
 };
 
 export type ClaudeReadHistoryOutput = {
-  nativeSession: string;
+  nativeSessionId: string;
   title: string | null;
   workspacePath: string | null;
   turns: ClaudeImportedTurn[];
@@ -266,7 +266,7 @@ export async function runClaudeListSessions(
         typeof item?.sessionId === "string" && item.sessionId.trim().length > 0,
     )
     .map((item) => ({
-      nativeSession: item.sessionId.trim(),
+      nativeSessionId: item.sessionId.trim(),
       title: compactSnippet(
         item.customTitle ?? item.summary ?? item.firstPrompt,
         96,
@@ -423,22 +423,22 @@ export async function runClaudeReadSessionHistory(
   input: ClaudeReadHistoryInput,
   deps: ClaudeSessionsDeps = DEFAULT_DEPS,
 ): Promise<ClaudeReadHistoryOutput> {
-  const nativeSession = input.nativeSession?.trim() ?? "";
-  if (!nativeSession) {
+  const nativeSessionId = input.nativeSessionId?.trim() ?? "";
+  if (!nativeSessionId) {
     throw new Error("缺少有效的 Claude 原生会话标识。");
   }
   const trimmedDir = input.dir?.trim();
   const options: GetSessionMessagesOptions = trimmedDir
     ? { dir: trimmedDir }
     : {};
-  const messages = await deps.getSessionMessages(nativeSession, options);
+  const messages = await deps.getSessionMessages(nativeSessionId, options);
   const allTurns = normalizeClaudeSessionMessages(messages);
   const title = allTurns[0]?.prompt
     ? compactSnippet(allTurns[0].prompt, 96)
     : null;
   const budgeted = applyClaudeHistoryBudget(allTurns);
   return {
-    nativeSession,
+    nativeSessionId,
     title,
     workspacePath: trimmedDir ?? null,
     turns: budgeted.turns,

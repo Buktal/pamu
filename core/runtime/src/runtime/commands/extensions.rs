@@ -99,7 +99,7 @@ impl AgentRuntime {
             .revoke_workspace_extension_trust(
                 parent_workspace_id,
                 request.extension_kind,
-                request.item_key,
+                request.extension_key,
             )
             .await
     }
@@ -133,8 +133,8 @@ impl AgentRuntime {
             .set_workspace_extension_override(
                 parent_workspace_id,
                 request.extension_kind,
-                request.item_key,
-                request.enabled,
+                request.extension_key,
+                request.is_enabled,
             )
             .await
     }

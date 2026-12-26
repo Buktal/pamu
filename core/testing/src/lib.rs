@@ -415,7 +415,7 @@ pub async fn crash_scenarios(adapter: Arc<dyn ProviderAdapter>, executable: &Pat
             .await
             .unwrap()
             .thread
-            .native_session
+            .native_session_id
             .is_some()
     );
     runtime.shutdown().await;

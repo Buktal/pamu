@@ -13,7 +13,7 @@ use crate::{
     },
 };
 
-use super::{Store, THREAD_TITLE_SQL};
+use super::Store;
 
 /// Shared `SELECT` column list for `thread_pull_requests` rows.
 const THREAD_PR_SELECT: &str = "SELECT thread_id, host, repository_key, pr_number,
@@ -128,26 +128,24 @@ impl Store {
         };
 
         let mut stmt = if workspace_id.is_some() {
-            let sql = format!(
-                "SELECT tpr.thread_id, t.workspace_id, {THREAD_TITLE_SQL} AS title, t.archived_at,
+            self.connection.prepare_cached(
+                "SELECT tpr.thread_id, t.workspace_id, t.title AS title, t.archived_at,
                         t.worktree_path, t.worktree_branch, tpr.source, tpr.linked_at, tpr.updated_at
                  FROM thread_pull_requests tpr
                  INNER JOIN threads t ON t.id = tpr.thread_id
                  WHERE tpr.host = ? AND tpr.repository_key = ? AND tpr.pr_number = ?
                    AND t.workspace_id = ?
-                 ORDER BY tpr.updated_at DESC, t.updated_at DESC"
-            );
-            self.connection.prepare_cached(&sql)?
+                 ORDER BY tpr.updated_at DESC, t.updated_at DESC",
+            )?
         } else {
-            let sql = format!(
-                "SELECT tpr.thread_id, t.workspace_id, {THREAD_TITLE_SQL} AS title, t.archived_at,
+            self.connection.prepare_cached(
+                "SELECT tpr.thread_id, t.workspace_id, t.title AS title, t.archived_at,
                         t.worktree_path, t.worktree_branch, tpr.source, tpr.linked_at, tpr.updated_at
                  FROM thread_pull_requests tpr
                  INNER JOIN threads t ON t.id = tpr.thread_id
                  WHERE tpr.host = ? AND tpr.repository_key = ? AND tpr.pr_number = ?
-                 ORDER BY tpr.updated_at DESC, t.updated_at DESC"
-            );
-            self.connection.prepare_cached(&sql)?
+                 ORDER BY tpr.updated_at DESC, t.updated_at DESC",
+            )?
         };
 
         let rows = if let Some(ws_id) = workspace_id {

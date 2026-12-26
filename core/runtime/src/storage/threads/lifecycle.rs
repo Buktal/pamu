@@ -11,7 +11,7 @@ use crate::{
     storage::{Store, advance_thread_seq_preserving_recency, search::upsert_title_index},
 };
 
-use super::records::{THREAD_SELECT, read_thread};
+use super::records::{THREAD_SELECT, collapse_and_truncate_title, read_thread, trim_non_empty};
 
 /// Maximum accepted Unicode scalar character count for a user-supplied thread title.
 pub const MAX_THREAD_TITLE_CHARS: usize = 120;
@@ -28,19 +28,13 @@ const MAX_VACUUM_BATCHES_PER_DELETE: usize = 8;
 /// Maximum number of incremental vacuum batches run immediately after a batch deletion.
 const MAX_VACUUM_BATCHES_PER_BATCH_DELETE: usize = 64;
 
-/// Removes one thread's (and its cascaded side chats') FTS5 entries before deleting the parent row.
+/// Removes one thread (cascading side chats, turns, items, search docs, and FTS5 entries via triggers).
 fn delete_thread_rows_in_tx(
     tx: &Transaction<'_>,
     thread_id: Uuid,
     now_ms: i64,
 ) -> Result<(), rusqlite::Error> {
     reconcile_bound_scheduled_tasks_on_thread_inactive_tx(tx, thread_id, now_ms)?;
-    tx.prepare_cached(
-        "DELETE FROM thread_search_docs
-         WHERE thread_id = ?1
-            OR thread_id IN (SELECT id FROM threads WHERE side_chat_parent_thread_id = ?1)",
-    )?
-    .execute([thread_id])?;
     tx.prepare_cached("DELETE FROM threads WHERE id = ?")?
         .execute([thread_id])?;
     Ok(())
@@ -54,7 +48,7 @@ fn reconcile_bound_scheduled_tasks_on_thread_inactive_tx(
 ) -> Result<(), rusqlite::Error> {
     tx.prepare_cached(
         "UPDATE scheduled_tasks
-         SET enabled = 0,
+         SET is_enabled = 0,
              lifecycle_status = 'paused',
              next_run_at = NULL,
              bound_thread_id = NULL,
@@ -171,7 +165,7 @@ pub(in crate::storage) fn derive_auto_title(prompt: &str) -> String {
     } else {
         prompt.to_string()
     };
-    source.chars().take(AUTO_THREAD_TITLE_MAX_CHARS).collect()
+    collapse_and_truncate_title(&source, AUTO_THREAD_TITLE_MAX_CHARS)
 }
 
 impl Store {
@@ -187,7 +181,12 @@ impl Store {
         let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE threads SET permission_mode = ?, model_id = ?, reasoning_effort = ? WHERE id = ?",
-            params![permission_mode.as_str(), model_id, reasoning_effort, thread_id],
+            params![
+                permission_mode.as_str(),
+                trim_non_empty(model_id),
+                trim_non_empty(reasoning_effort),
+                thread_id
+            ],
         )?;
         if updated == 0 {
             return Err(RuntimeError::Core(
@@ -208,7 +207,7 @@ impl Store {
     ) -> Result<Thread, RuntimeError> {
         let tx = self.write_tx()?;
         let updated = tx.execute(
-            "UPDATE threads SET title = ?, title_locked = 1 WHERE id = ?",
+            "UPDATE threads SET title = ?, is_title_locked = 1 WHERE id = ?",
             params![title, thread_id],
         )?;
         if updated == 0 {
@@ -316,7 +315,7 @@ impl Store {
              WHERE archived_at IS NULL AND pinned_at IS NULL
                AND side_chat_parent_thread_id IS NULL
                AND updated_at < ?1
-             ORDER BY updated_at ASC, rowid ASC
+             ORDER BY updated_at ASC, id ASC
              LIMIT ?2",
         )?;
         let rows = stmt
@@ -356,10 +355,10 @@ impl Store {
     ) -> Result<Vec<Thread>, RuntimeError> {
         let order_by = match query.sort {
             ArchivedThreadSort::UpdatedAt => {
-                "ORDER BY t.updated_at DESC, t.archived_at DESC, t.rowid DESC"
+                "ORDER BY t.updated_at DESC, t.archived_at DESC, t.id DESC"
             }
             ArchivedThreadSort::CreatedAt => {
-                "ORDER BY t.created_at DESC, t.archived_at DESC, t.rowid DESC"
+                "ORDER BY t.created_at DESC, t.archived_at DESC, t.id DESC"
             }
         };
         let rows: Vec<Thread> = if let Some(workspace_id) = query.workspace_id {

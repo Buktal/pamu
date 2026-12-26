@@ -245,7 +245,7 @@ pub struct NativeSessionListRequest {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeSessionSummary {
-    pub native_session: String,
+    pub native_session_id: String,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -297,7 +297,7 @@ pub struct ImportedTurnRecord {
 /// Bounded read-only history snapshot read from an external native session before import.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NativeSessionHistory {
-    pub native_session: String,
+    pub native_session_id: String,
     pub title: Option<String>,
     pub workspace_path: Option<PathBuf>,
     pub turns: Vec<ImportedTurnRecord>,
@@ -309,7 +309,7 @@ pub struct NativeSessionHistory {
 /// Parameters passed to `ProviderAdapter::fork_native_session` for immediate native forking.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForkNativeSessionRequest {
-    pub source_native_session: String,
+    pub source_native_session_id: String,
     pub workspace: PathBuf,
     pub target_workspace: Option<PathBuf>,
     pub up_to_turn_ordinal: Option<u32>,
@@ -320,7 +320,7 @@ pub struct ForkNativeSessionRequest {
 /// Result returned by `ProviderAdapter::fork_native_session` carrying the newly allocated native session ID.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForkNativeSessionResult {
-    pub native_session: String,
+    pub native_session_id: String,
     pub continuation_identity: Option<String>,
     pub title: Option<String>,
 }
