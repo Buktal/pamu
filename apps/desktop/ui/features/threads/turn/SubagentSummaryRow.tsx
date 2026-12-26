@@ -4,25 +4,54 @@
  * clicking opens or focuses the corresponding read-only subagent detail tab in the right side pane.
  */
 
-import type { SubagentStatus, TurnItem } from "@pamu/contracts";
+import type {
+  ProviderAccentColor,
+  SubagentStatus,
+  TurnItem,
+} from "@pamu/contracts";
 import { cn } from "cn";
 import { Check, CircleStop } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { AgentAvatar, type AgentFaceState } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
+import { QueuedSummaryContent } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
 import type { TranslationKey } from "@/i18n";
 import { useLayoutStore } from "@/state";
 
-const SUBAGENT_IDENTITY_ACCENTS = [
-  { bg: "bg-provider-accent-blue", text: "text-provider-accent-blue" },
-  { bg: "bg-provider-accent-cyan", text: "text-provider-accent-cyan" },
-  { bg: "bg-provider-accent-amber", text: "text-provider-accent-amber" },
-  { bg: "bg-provider-accent-violet", text: "text-provider-accent-violet" },
-  { bg: "bg-provider-accent-emerald", text: "text-provider-accent-emerald" },
-  { bg: "bg-provider-accent-orange", text: "text-provider-accent-orange" },
-  { bg: "bg-provider-accent-rose", text: "text-provider-accent-rose" },
-  { bg: "bg-provider-accent-slate", text: "text-provider-accent-slate" },
+const SUBAGENT_IDENTITY_ACCENTS: readonly {
+  text: string;
+  avatarColor: ProviderAccentColor;
+}[] = [
+  { text: "text-provider-accent-blue", avatarColor: "blue" },
+  { text: "text-provider-accent-cyan", avatarColor: "cyan" },
+  { text: "text-provider-accent-amber", avatarColor: "amber" },
+  { text: "text-provider-accent-violet", avatarColor: "violet" },
+  { text: "text-provider-accent-emerald", avatarColor: "emerald" },
+  { text: "text-provider-accent-orange", avatarColor: "orange" },
+  { text: "text-provider-accent-rose", avatarColor: "rose" },
+  { text: "text-provider-accent-slate", avatarColor: "slate" },
 ] as const;
+
+// Maps subagent lifecycle status onto the matching AgentAvatar eye expression and motion flag.
+function resolveSubagentFace(status: SubagentStatus): {
+  state: AgentFaceState;
+  motionPaused: boolean;
+} {
+  switch (status) {
+    case "pending":
+    case "waiting":
+      return { state: "waiting", motionPaused: false };
+    case "running":
+      return { state: "scanning", motionPaused: false };
+    case "completed":
+      return { state: "content", motionPaused: true };
+    case "failed":
+      return { state: "sad", motionPaused: true };
+    default:
+      return { state: "idle", motionPaused: true };
+  }
+}
 
 // Maps a subagent role or name deterministically onto one semantic identity accent palette entry.
 export function resolveSubagentAccent(identityKey: string) {
@@ -86,21 +115,24 @@ export function resolveSubagentTabTitle(item: SubagentSummaryRowItem): string {
   return name || title || item.nativeSubagentId;
 }
 
-// Identity-colored 16px squircle face avatar with a bottom-left terminal outcome badge.
+// Identity-colored 16px eye-animated squircle avatar with a bottom-left terminal outcome badge.
 export function SubagentStatusAvatar({
   name = "subagent",
   status,
   showResultBadge = true,
+  motionPaused,
   ringClassName = "ring-background",
   className,
 }: {
   name?: string;
   status: SubagentStatus;
   showResultBadge?: boolean;
+  motionPaused?: boolean;
   ringClassName?: string;
   className?: string;
 }) {
   const accent = resolveSubagentAccent(name);
+  const face = resolveSubagentFace(status);
   const badgeKind = !showResultBadge
     ? null
     : status === "completed"
@@ -115,15 +147,16 @@ export function SubagentStatusAvatar({
     <span
       data-status={status}
       className={cn(
-        "relative inline-flex size-4 shrink-0 items-center justify-center rounded-[5px] text-background",
-        accent.bg,
+        "relative inline-flex size-4 shrink-0 items-center justify-center rounded-[5px]",
         className,
       )}
     >
-      <span className="flex items-center gap-[2.5px]" aria-hidden="true">
-        <span className="h-[5px] w-[2.5px] rounded-full bg-current" />
-        <span className="h-[5px] w-[2.5px] rounded-full bg-current" />
-      </span>
+      <AgentAvatar
+        color={accent.avatarColor}
+        state={face.state}
+        motionPaused={motionPaused ?? face.motionPaused}
+        className="size-4"
+      />
       {badgeKind && (
         <span
           className={cn(
@@ -218,9 +251,17 @@ export function SubagentSummaryRow({
         {isActive && item.summary && item.summary !== item.taskTitle && (
           <span
             data-testid="subagent-live-step"
-            className="min-w-0 truncate text-base text-subtle-foreground pamu-shimmer-text"
+            className="min-w-0 truncate text-base text-subtle-foreground"
           >
-            {item.summary}
+            <QueuedSummaryContent
+              enabled={isActive}
+              contentKey={`${item.id}:${item.summary}`}
+              primaryText={
+                <span className="block min-w-0 truncate pamu-shimmer-text">
+                  {item.summary}
+                </span>
+              }
+            />
           </span>
         )}
         {item.status !== "running" && item.status !== "completed" && (

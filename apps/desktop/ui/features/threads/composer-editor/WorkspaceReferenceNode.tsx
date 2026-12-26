@@ -60,6 +60,8 @@ export interface ComposerEditorHandle {
   setText: (text: string) => void;
   loadDraft: (payload: ComposerLoadPayload) => ComposerLoadedSnapshot | null;
   insertMentionTrigger: () => void;
+  insertSkillTrigger: () => void;
+  insertSkillMention: (skillName: string) => void;
   insertSlashTrigger: () => void;
   insertText: (text: string) => void;
   insertWorkspaceReference: (reference: WorkspaceReference) => void;

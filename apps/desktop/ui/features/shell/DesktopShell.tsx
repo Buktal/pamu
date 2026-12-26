@@ -1,10 +1,10 @@
 /**
  * Unified desktop application composition root assembling sidebar, title bar,
- * floating workspace canvas, Thread/Home stage slots, Git/PR/extensions bindings, and global dialogs.
+ * floating workspace canvas, Thread/Home stage slots, Git/PR bindings, and global dialogs.
  */
 import type { HostPlatform, Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
-import { PlusCircle } from "lucide-react";
+import { MessageCirclePlus } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
@@ -15,12 +15,12 @@ import {
 } from "@/components/icons";
 import {
   AppTooltipContent,
+  ShortcutTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { BrandBadge, WindowControls } from "@/components/shell-chrome";
-import { ComposerExtensionsButton } from "@/features/extensions/mcp/ComposerExtensionsButton";
 import { SettingsSidebar } from "@/features/settings/SettingsSidebar";
 import { ThreadExportMenu } from "@/features/threads/export";
 import { useActiveBranchPullRequest } from "@/features/workspace/delivery/executionRootDelivery";
@@ -133,6 +133,7 @@ function ShellTopLeftChrome({
         "pointer-events-auto absolute z-30 flex h-12 items-center gap-0.5 select-none",
         isWindows ? "top-1.5" : "top-1",
         isMac ? "left-20" : "left-3",
+        isSettingsView && !isMac && "max-lg:left-5",
       )}
     >
       {showStaticBadge ? (
@@ -162,12 +163,14 @@ function ShellTopLeftChrome({
                   />
                 }
               >
-                <PlusCircle />
+                <MessageCirclePlus />
               </TooltipTrigger>
               <AppTooltipContent side="bottom">
-                <span className="text-sm">
-                  {t("sidebar.newThread")} ({newThreadShortcutLabel})
-                </span>
+                <ShortcutTooltipContent
+                  label={t("sidebar.newThread")}
+                  shortcut={newThreadShortcutLabel}
+                  isMac={isMac}
+                />
               </AppTooltipContent>
             </Tooltip>
           )}
@@ -236,9 +239,11 @@ function ShellTopRightChrome({
             )}
           </TooltipTrigger>
           <AppTooltipContent side="bottom">
-            <span className="text-sm">
-              {toggleLabel} ({sidePaneShortcutLabel})
-            </span>
+            <ShortcutTooltipContent
+              label={toggleLabel}
+              shortcut={sidePaneShortcutLabel}
+              isMac={platform === "macos"}
+            />
           </AppTooltipContent>
         </Tooltip>
       )}
@@ -365,9 +370,6 @@ export function DesktopShell() {
         threadPullRequestsSlot={
           <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
         }
-        renderComposerExtensions={(params) => (
-          <ComposerExtensionsButton {...params} />
-        )}
         onRebuildWorktree={rebuildMissingThreadWorktree}
         renderMissingWorktreeBanner={(params) => (
           <MissingWorktreeBanner {...params} />
@@ -437,7 +439,7 @@ export function DesktopShell() {
   );
 
   return (
-    <div className="relative flex h-dvh w-screen overflow-hidden bg-sidebar text-foreground">
+    <div className="relative flex h-dvh w-screen overflow-hidden overscroll-none bg-sidebar text-foreground">
       <ShellTopLeftChrome
         platform={stage.platform}
         isSettingsView={isSettingsView}
@@ -458,6 +460,7 @@ export function DesktopShell() {
       <ResizableSidebarFrame
         open={effectiveSidebarOpen}
         resizable={!isSettingsView}
+        compactBelowLg={isSettingsView}
         platform={stage.platform}
       >
         {isSettingsView ? (

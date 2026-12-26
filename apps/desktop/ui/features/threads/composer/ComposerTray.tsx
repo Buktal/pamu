@@ -17,6 +17,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -96,7 +97,6 @@ export interface ComposerTrayProps {
   onDismissError?: () => void;
   className?: string;
   toolbarClassName?: string;
-  extensionsControl?: ReactNode;
   contextControl?: ReactNode;
   trailingExtra?: ReactNode;
   submitControl: ReactNode;
@@ -147,7 +147,6 @@ export function ComposerTray({
   onDismissError,
   className,
   toolbarClassName,
-  extensionsControl,
   contextControl,
   trailingExtra,
   submitControl,
@@ -160,6 +159,17 @@ export function ComposerTray({
   promptHistory,
 }: ComposerTrayProps) {
   const { t } = useTranslation();
+  const composerShellRef = useRef<HTMLDivElement | null>(null);
+  const dropZoneRef = attachments?.dropZoneRef;
+  const setMergedShellRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      composerShellRef.current = node;
+      if (dropZoneRef) {
+        dropZoneRef.current = node;
+      }
+    },
+    [dropZoneRef],
+  );
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [slashPopoverOpen, setSlashPopoverOpen] = useState(false);
@@ -215,7 +225,7 @@ export function ComposerTray({
   const allowEmptySubmit = (attachments?.readyMetas?.length ?? 0) > 0;
 
   return (
-    <div ref={attachments?.dropZoneRef} className={className}>
+    <div ref={setMergedShellRef} className={className}>
       <ComposerDropOverlay visible={attachments?.isDragOver ?? false} />
 
       <AttachmentStrip
@@ -306,14 +316,18 @@ export function ComposerTray({
         onPermissionMenuOpenChange={setPermissionMenuOpen}
         modelPickerOpen={modelPickerOpen}
         onModelPickerOpenChange={setModelPickerOpen}
+        plusAnchorRef={composerShellRef}
         onPickAttachments={() => void attachments?.handlePickAttachments()}
         onInsertMention={() => editorRef?.current?.insertMentionTrigger()}
         onInsertSlash={() => editorRef?.current?.insertSlashTrigger()}
+        onInsertSkill={() => editorRef?.current?.insertSkillTrigger()}
+        onSelectSkill={(skillName) =>
+          editorRef?.current?.insertSkillMention(skillName)
+        }
         onPermissionModeChange={onPermissionModeChange}
         onExecutionSettingsChange={onExecutionSettingsChange}
         onOpenProviderSettings={onOpenProviderSettings}
         providerSwitcher={providerSwitcher}
-        extensionsControl={extensionsControl}
         contextControl={contextControl}
         trailingExtra={trailingExtra}
         submitControl={submitControl}

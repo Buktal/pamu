@@ -556,7 +556,6 @@ describe("Sidebar & TitleBar Worktree indicators and popovers", () => {
         onRename: async () => true,
         onTogglePin: async () => {},
         onArchive: async () => {},
-        onExport: async () => {},
         onRequestDelete: NOOP,
       }),
     );
@@ -572,7 +571,6 @@ describe("Sidebar & TitleBar Worktree indicators and popovers", () => {
         onRename: async () => true,
         onTogglePin: async () => {},
         onArchive: async () => {},
-        onExport: async () => {},
         onRequestDelete: NOOP,
       }),
     );

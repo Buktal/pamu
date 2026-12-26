@@ -7,6 +7,7 @@ import type {
   ModelInfo,
   PermissionMode,
 } from "@pamu/contracts";
+import { resolveProviderSeedPermissionMode } from "@/features/threads/composer/permission/permissionModes";
 import type { TranslationKey } from "@/i18n";
 import { fuzzyFilter, fuzzyMatchText } from "@/lib/fuzzyFilter";
 
@@ -23,6 +24,46 @@ const EFFORT_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   xhigh: "composer.effortLevelXhigh",
   max: "composer.effortLevelMax",
 };
+
+// Filters out hidden models (keeping the currently active model) and pins favorites first.
+export function applyInstanceModelPreferences(
+  models: readonly ModelInfo[],
+  preferences: {
+    hiddenModels?: readonly string[];
+    favoriteModels?: readonly string[];
+    activeModelId?: string | null;
+  },
+): { models: ModelInfo[]; favoriteIds: ReadonlySet<string> } {
+  const hiddenSet = new Set(
+    (preferences.hiddenModels ?? []).map((id) => id.trim().toLowerCase()),
+  );
+  const favoriteOrder = (preferences.favoriteModels ?? []).map((id) =>
+    id.trim().toLowerCase(),
+  );
+  const favoriteIds = new Set(favoriteOrder);
+  const activeKey = preferences.activeModelId?.trim().toLowerCase() || null;
+
+  const visible = models.filter((model) => {
+    const key = model.id.trim().toLowerCase();
+    return key === activeKey || !hiddenSet.has(key);
+  });
+
+  const favorites: ModelInfo[] = [];
+  const rest: ModelInfo[] = [];
+  for (const model of visible) {
+    if (favoriteIds.has(model.id.trim().toLowerCase())) {
+      favorites.push(model);
+    } else {
+      rest.push(model);
+    }
+  }
+  favorites.sort(
+    (a, b) =>
+      favoriteOrder.indexOf(a.id.trim().toLowerCase()) -
+      favoriteOrder.indexOf(b.id.trim().toLowerCase()),
+  );
+  return { models: [...favorites, ...rest], favoriteIds };
+}
 
 // Filters cached catalog models by fuzzy match across display name, id, and description.
 export function filterCatalogModels(
@@ -111,7 +152,7 @@ export function resolveProviderSeedExecutionSettings(
 ): ProviderExecutionSeed {
   const pref = settings.providerInstances[providerId];
   return {
-    permissionMode: pref?.lastPermissionMode ?? "read_only",
+    permissionMode: resolveProviderSeedPermissionMode(settings, providerId),
     modelId: pref?.lastModelId?.trim() || null,
     reasoningEffort: pref?.lastReasoningEffort?.trim() || null,
   };

@@ -36,6 +36,8 @@ import { SubagentSummaryRow } from "@/features/threads/turn/SubagentSummaryRow";
 import { ToolCallRow } from "@/features/threads/turn/ToolCallRow";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
+import { ReasoningRow } from "@/features/threads/turn/TurnWorkSection";
+import { planDisclosureKey } from "@/features/threads/turn/turnWorkModel";
 import { executeSubagentCancellation } from "@/features/threads/useThreadActions";
 import { DEFAULT_PROVIDER_CAPABILITIES } from "@/lib/providerDescriptors";
 import { MAX_DISMISSED_PROVIDER_NOTICE_KEYS, useLifecycleStore } from "@/state";
@@ -927,5 +929,162 @@ describe("ProviderNoticeBanner", () => {
         "thread-overflow\0notice-overflow"
       ],
     ).toBe(true);
+  });
+});
+
+describe("Borderless reasoning, single-panel commands, expandable plan updates, and turn timestamps", () => {
+  test("renders borderless left-hairline ReasoningRow without 32 KB warning banner and omits inner rail when nested", () => {
+    const reasoningItem: Extract<TurnItem, { kind: "reasoning" }> = {
+      kind: "reasoning",
+      id: "reason-1",
+      text: "First line of thought\nSecond line of thought",
+      truncated: true,
+      hasMoreDetail: false,
+      createdAt: 1_000,
+      completedAt: 2_000,
+    };
+    threadViewMemory.setDisclosureExpanded(
+      "th-r",
+      "turn-r:reasoning:reason-1",
+      true,
+    );
+    const topHtml = renderWithTooltip(
+      createElement(ReasoningRow, {
+        threadId: "th-r",
+        turnId: "turn-r",
+        item: reasoningItem,
+      }),
+    );
+    expect(topHtml).toContain('data-testid="reasoning-row"');
+    expect(topHtml).toContain("border-l border-border");
+    expect(topHtml).not.toContain("rounded-xl border border-border-subtle");
+    expect(topHtml).not.toContain("32 KB");
+
+    const nestedHtml = renderWithTooltip(
+      createElement(ReasoningRow, {
+        threadId: "th-r",
+        turnId: "turn-r",
+        item: reasoningItem,
+        nested: true,
+      }),
+    );
+    expect(nestedHtml).not.toContain("border-l border-border");
+    threadViewMemory.clearThread("th-r");
+  });
+
+  test("renders single-panel command ToolCallRow with $ prompt and inline AnsiOutputBox", () => {
+    const cmdItem: Extract<TurnItem, { kind: "tool_call" }> = {
+      kind: "tool_call",
+      id: "cmd-1",
+      callId: "call-cmd-1",
+      toolKind: "command",
+      toolName: "Bash",
+      title: "echo ok",
+      status: "completed",
+      command: "echo ok",
+      input: null,
+      inputTruncated: false,
+      output: "ok\n",
+      outputSpans: [],
+      outputTruncated: false,
+      result: null,
+      resultTruncated: false,
+      exitCode: 0,
+      error: null,
+      hasMoreDetail: false,
+      startedAt: 1_000,
+      completedAt: 2_000,
+    };
+    threadViewMemory.setDisclosureExpanded(
+      "th-cmd",
+      "turn-cmd:tool:cmd-1",
+      true,
+    );
+    const html = renderWithTooltip(
+      createElement(ToolCallRow, {
+        threadId: "th-cmd",
+        turnId: "turn-cmd",
+        item: cmdItem,
+      }),
+    );
+    expect(html).toContain('data-testid="tool-call-detail"');
+    expect(html).toContain('data-testid="tool-command-prompt"');
+    expect(html).toContain("bg-panel px-4 py-3");
+    expect(html).toContain('data-testid="ansi-output-box"');
+    expect(html).not.toContain("bg-terminal-background");
+    threadViewMemory.clearThread("th-cmd");
+  });
+
+  test("renders expandable plan update row and completed assistant timestamp", () => {
+    const planItem: Extract<TurnItem, { kind: "plan_update" }> = {
+      kind: "plan_update",
+      id: "plan-item-1",
+      explanation: null,
+      steps: [
+        { id: "s1", content: "Inspect logs", status: "completed" },
+        { id: "s2", content: "Patch policy", status: "in_progress" },
+      ],
+      createdAt: 2_000,
+    };
+    const turn: Turn = {
+      id: "turn-plan-1",
+      kind: "standard",
+      ordinal: 1,
+      instanceId: null,
+      provider: null,
+      modelId: null,
+      prompt: "Do work",
+      response: "All set.",
+      status: "completed",
+      permissionMode: "ask",
+      attachments: [],
+      references: [],
+      queue: null,
+      error: null,
+      items: [
+        planItem,
+        {
+          kind: "assistant_text",
+          id: "txt-plan-1",
+          text: "All set.",
+          createdAt: 3_000,
+        },
+      ],
+      failure: null,
+      checkpoint: null,
+      startedAt: 1_000,
+      completedAt: 1_700_000_000_000,
+    };
+    threadViewMemory.setDisclosureExpanded(
+      "th-p",
+      planDisclosureKey("turn-plan-1", "plan-item-1"),
+      true,
+    );
+    const html = renderWithTooltip(
+      createElement(AssistantMessageRow, {
+        threadId: "th-p",
+        turn,
+        presentation: {
+          workFold: null,
+          segments: [
+            { kind: "plan_update", id: planItem.id, item: planItem },
+            { kind: "assistant_text", id: "txt-plan-1", text: "All set." },
+          ],
+          hasActiveRunningWork: false,
+          contentLength: 8,
+        },
+        hasPendingInteraction: false,
+        canRetry: false,
+        retryDisabled: false,
+        onRetryTurn: () => {},
+        matches: [],
+        activeMatchIndex: -1,
+      }),
+    );
+    expect(html).toContain('data-testid="plan-update-work-row"');
+    expect(html).toContain("Inspect logs");
+    expect(html).toContain("Patch policy");
+    expect(html).toContain('data-testid="turn-completed-timestamp"');
+    threadViewMemory.clearThread("th-p");
   });
 });

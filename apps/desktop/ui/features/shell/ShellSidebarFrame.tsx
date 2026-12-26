@@ -21,6 +21,8 @@ export interface ResizableSidebarFrameProps {
   open: boolean;
   resizable: boolean;
   platform: HostPlatform;
+  /** Collapses the sidebar smoothly to a 68px icon rail below `lg` (`< 1024px`). */
+  compactBelowLg?: boolean;
   children: ReactNode;
 }
 
@@ -34,6 +36,7 @@ export function ResizableSidebarFrame({
   open,
   resizable,
   platform,
+  compactBelowLg = false,
   children,
 }: ResizableSidebarFrameProps) {
   const { t } = useTranslation();
@@ -173,9 +176,17 @@ export function ResizableSidebarFrame({
         data-platform={platform}
         data-open={open ? "true" : "false"}
         data-resizing={dragging ? "true" : "false"}
-        style={{ width: effectiveWidth }}
+        data-compact-below-lg={compactBelowLg ? "true" : undefined}
+        style={
+          compactBelowLg && open
+            ? ({
+                "--sidebar-frame-width": `${clampedWidth}px`,
+              } as React.CSSProperties)
+            : { width: effectiveWidth }
+        }
         className={cn(
           "relative flex h-full shrink-0 overflow-hidden",
+          compactBelowLg && open && "w-(--sidebar-frame-width) max-lg:w-17",
           dragging || viewSwapping
             ? "transition-none"
             : "transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none",
@@ -186,8 +197,17 @@ export function ResizableSidebarFrame({
           ref={innerRef}
           aria-hidden={!open}
           inert={!open || undefined}
-          className="flex h-full min-w-0 flex-1 overflow-hidden"
-          style={{ minWidth: `${clampedWidth}px`, width: `${clampedWidth}px` }}
+          className={cn(
+            "flex h-full min-w-0 flex-1 overflow-hidden",
+            compactBelowLg &&
+              open &&
+              "w-(--sidebar-frame-width) min-w-(--sidebar-frame-width) max-lg:w-17 max-lg:min-w-17",
+          )}
+          style={
+            compactBelowLg && open
+              ? undefined
+              : { minWidth: `${clampedWidth}px`, width: `${clampedWidth}px` }
+          }
         >
           {children}
         </div>

@@ -19,6 +19,10 @@ import {
   isRevealExcludedNode,
   splitStreamingRevealUnits,
 } from "@/components/markdown/useStreamingTextReveal";
+import {
+  enqueueQueuedSummary,
+  resolveQueuedSummaryPlaybackQueue,
+} from "@/components/motion";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ThreadActivityState } from "@/features/threads/submission/threadActivityModel";
 import {
@@ -30,6 +34,7 @@ import {
   buildTurnNavigatorItems,
   resolveTurnTickVisualState,
   shouldShowTurnNavigator,
+  TURN_NAVIGATOR_TICK_PITCH_PX,
   TurnNavigatorRail,
 } from "@/features/threads/timeline/TurnNavigatorRail";
 import type { TimelineRow } from "@/features/threads/timeline/timelineModel";
@@ -41,7 +46,10 @@ import {
   UserMessageRow,
 } from "@/features/threads/turn/TurnMessageRows";
 import type { ToolCallTurnItem } from "@/features/threads/turn/turnWorkModel";
-import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel";
+import {
+  buildTurnWorkPresentation,
+  resolveStreamingReasoningSummary,
+} from "@/features/threads/turn/turnWorkModel";
 import i18n from "@/i18n";
 import { THREAD_CONTENT_AXIS_CLASS } from "@/lib/utils";
 
@@ -648,7 +656,47 @@ describe("TurnNavigatorRail thresholds, bounding, and weighted tick rendering", 
     expect(hoveredFar.scaleX).toBe(1);
   });
 
-  test("renders virtualized turn navigator rail container", () => {
+  test("renders dense 10px virtualized turn navigator rail and skips stale queued summaries on lag", () => {
+    expect(TURN_NAVIGATOR_TICK_PITCH_PX).toBe(10);
+    expect(resolveQueuedSummaryPlaybackQueue(["a", "b", "c"], 100)).toEqual([
+      "a",
+      "b",
+      "c",
+    ]);
+    expect(resolveQueuedSummaryPlaybackQueue(["a", "b", "c"], 300)).toEqual([
+      "c",
+    ]);
+    // A -> B -> A must retain the trailing A2 target so playback never freezes on stale B.
+    expect(
+      enqueueQueuedSummary([{ key: "B", v: 1 }], { key: "A", v: 2 }),
+    ).toEqual([
+      { key: "B", v: 1 },
+      { key: "A", v: 2 },
+    ]);
+    // A -> B -> C -> B2 cancels superseded C and settles cleanly on B2.
+    expect(
+      enqueueQueuedSummary(
+        [
+          { key: "B", v: 1 },
+          { key: "C", v: 1 },
+        ],
+        { key: "B", v: 2 },
+      ),
+    ).toEqual([{ key: "B", v: 2 }]);
+    // A -> B -> C -> C2 merges trailing C in place.
+    expect(
+      enqueueQueuedSummary(
+        [
+          { key: "B", v: 1 },
+          { key: "C", v: 1 },
+        ],
+        { key: "C", v: 2 },
+      ),
+    ).toEqual([
+      { key: "B", v: 1 },
+      { key: "C", v: 2 },
+    ]);
+
     const items = buildTurnNavigatorItems([
       makeTimelineRow("t1", "Audit database indexes"),
       makeTimelineRow("t2", "Refactor bottom dock transitions"),
@@ -663,6 +711,27 @@ describe("TurnNavigatorRail thresholds, bounding, and weighted tick rendering", 
     );
 
     expect(html).toContain('data-testid="turn-navigator-rail"');
+    expect(html).toContain("h-2.5");
+    expect(html).toContain("height:20px");
     expect(html).toContain("pamu-turn-nav-enter");
+  });
+
+  test("keys streaming reasoning ticker by line index instead of partial token prefixes", () => {
+    expect(resolveStreamingReasoningSummary("")).toBeNull();
+    expect(resolveStreamingReasoningSummary("  \n\r\n  ")).toBeNull();
+    expect(resolveStreamingReasoningSummary("First")).toEqual({
+      lineKey: "0",
+      text: "First",
+    });
+    expect(resolveStreamingReasoningSummary("First line growing")).toEqual({
+      lineKey: "0",
+      text: "First line growing",
+    });
+    expect(
+      resolveStreamingReasoningSummary("First line\n\nSecond line\n  "),
+    ).toEqual({
+      lineKey: "2",
+      text: "Second line",
+    });
   });
 });

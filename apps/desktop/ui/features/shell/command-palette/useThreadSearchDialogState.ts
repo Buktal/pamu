@@ -28,7 +28,12 @@ import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { createImeCompositionGuard, type ImeCompositionGuard } from "@/lib/ime";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
-import { useDialogStore, useLayoutStore, useNavigationStore } from "@/state";
+import {
+  useDialogStore,
+  useLayoutStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 import {
   buildUnifiedPaletteRows,
   filterCommandPaletteEntries,
@@ -36,12 +41,7 @@ import {
   parsePaletteQuery,
   type UnifiedPaletteRow,
 } from "./commandPaletteModel";
-import {
-  groupSearchHits,
-  resolveDefaultSearchScope,
-  stepSearchSelectionIndex,
-  type ThreadSearchScope,
-} from "./threadSearchModel";
+import { groupSearchHits, stepSearchSelectionIndex } from "./threadSearchModel";
 import { useThreadSearchPaletteEntries } from "./useThreadSearchPaletteEntries";
 
 const SEARCH_DEBOUNCE_MS = 140;
@@ -74,11 +74,9 @@ function recentThreadToHit(
   };
 }
 
-// Executes parallel thread and workspace-file searches without letting thread-search failure erase file hits.
+// Executes parallel global active-thread and active-workspace-file searches without letting thread-search failure erase file hits.
 export async function executeCommandPaletteSearch(req: {
   query: string;
-  workspaceId: string | null;
-  includeArchived: boolean;
   fileWorkspaceId: string | null;
   worktreePath: string | null;
   errorFallback: string;
@@ -89,9 +87,9 @@ export async function executeCommandPaletteSearch(req: {
 }> {
   const threadsPromise = searchThreads({
     query: req.query,
-    workspaceId: req.workspaceId,
+    workspaceId: null,
     limit: null,
-    includeArchived: req.includeArchived,
+    includeArchived: false,
   });
   const filesPromise = req.fileWorkspaceId
     ? searchWorkspaceFiles({
@@ -125,8 +123,6 @@ function useDebouncedThreadFileSearch(params: {
   shouldSearchThreads: boolean;
   imeComposing: boolean;
   trimmedQuery: string;
-  scopedWorkspaceId: string | null;
-  includeArchived: boolean;
   activeWorkspaceId: string | null;
   activeWorktreePath: string | null;
   errorFallback: string;
@@ -137,8 +133,6 @@ function useDebouncedThreadFileSearch(params: {
     shouldSearchThreads,
     imeComposing,
     trimmedQuery,
-    scopedWorkspaceId,
-    includeArchived,
     activeWorkspaceId,
     activeWorktreePath,
     errorFallback,
@@ -155,8 +149,6 @@ function useDebouncedThreadFileSearch(params: {
       debounce(
         (req: {
           query: string;
-          workspaceId: string | null;
-          includeArchived: boolean;
           fileWorkspaceId: string | null;
           worktreePath: string | null;
           requestId: number;
@@ -202,8 +194,6 @@ function useDebouncedThreadFileSearch(params: {
 
     debouncedSearch({
       query: trimmedQuery,
-      workspaceId: scopedWorkspaceId,
-      includeArchived,
       fileWorkspaceId: activeWorkspaceId,
       worktreePath: activeWorktreePath,
       requestId,
@@ -215,10 +205,8 @@ function useDebouncedThreadFileSearch(params: {
     debouncedSearch,
     errorFallback,
     imeComposing,
-    includeArchived,
     onResetSelection,
     open,
-    scopedWorkspaceId,
     shouldSearchThreads,
     trimmedQuery,
   ]);
@@ -345,7 +333,6 @@ function useThreadSearchRows(params: {
   activeWorkspace: Workspace | null;
   activeWorkspaceId: string | null;
   activeWorktreePath: string | null;
-  scopedWorkspaceId: string | null;
   query: string;
   hasQuery: boolean;
   commandOnly: boolean;
@@ -361,7 +348,6 @@ function useThreadSearchRows(params: {
     activeWorkspace,
     activeWorkspaceId,
     activeWorktreePath,
-    scopedWorkspaceId,
     query,
     hasQuery,
     commandOnly,
@@ -393,23 +379,16 @@ function useThreadSearchRows(params: {
   );
   const recentHits = useMemo<ThreadSearchHit[]>(() => {
     if (hasQuery || commandOnly) return [];
-    return threads
-      .filter(
-        (thread) =>
-          scopedWorkspaceId === null ||
-          thread.workspaceId === scopedWorkspaceId,
-      )
-      .slice(0, RECENT_THREAD_LIMIT)
-      .map((thread) =>
-        recentThreadToHit(
-          thread,
-          workspaceNameById,
-          t("sidebar.newThreadFallbackTitle", {
-            provider: providerDisplayLabel(thread.provider.provider),
-          }),
-        ),
-      );
-  }, [commandOnly, hasQuery, scopedWorkspaceId, t, threads, workspaceNameById]);
+    return threads.slice(0, RECENT_THREAD_LIMIT).map((thread) =>
+      recentThreadToHit(
+        thread,
+        workspaceNameById,
+        t("sidebar.newThreadFallbackTitle", {
+          provider: providerDisplayLabel(thread.provider.provider),
+        }),
+      ),
+    );
+  }, [commandOnly, hasQuery, t, threads, workspaceNameById]);
   const grouped = useMemo(
     () =>
       groupSearchHits(
@@ -561,31 +540,19 @@ function useThreadSearchSelectionActions(params: {
   };
 }
 
-// Resets query, scope default, and input focus whenever the command palette opens or closes.
+// Resets query, selection, and input focus whenever the command palette opens or closes.
 function useDialogLifecycleReset(params: {
   open: boolean;
-  activeWorkspaceId: string | null;
   inputRef: React.RefObject<HTMLInputElement | null>;
-  setScope: (scope: ThreadSearchScope) => void;
   setSelectedIndex: (index: number) => void;
   setQuery: (query: string) => void;
-  setIncludeArchived: (include: boolean) => void;
   clearSearchError: () => void;
 }) {
-  const {
-    open,
-    activeWorkspaceId,
-    inputRef,
-    setScope,
-    setSelectedIndex,
-    setQuery,
-    setIncludeArchived,
-    clearSearchError,
-  } = params;
+  const { open, inputRef, setSelectedIndex, setQuery, clearSearchError } =
+    params;
 
   useEffect(() => {
     if (open) {
-      setScope(resolveDefaultSearchScope(activeWorkspaceId));
       setSelectedIndex(0);
       clearSearchError();
       requestAnimationFrame(() => {
@@ -595,18 +562,8 @@ function useDialogLifecycleReset(params: {
       return;
     }
     setQuery("");
-    setIncludeArchived(false);
     setSelectedIndex(0);
-  }, [
-    activeWorkspaceId,
-    clearSearchError,
-    inputRef,
-    open,
-    setIncludeArchived,
-    setQuery,
-    setScope,
-    setSelectedIndex,
-  ]);
+  }, [clearSearchError, inputRef, open, setQuery, setSelectedIndex]);
 }
 
 // Resolves active workspace, threads, and worktree context for thread and file search scoping.
@@ -672,13 +629,10 @@ export function useThreadSearchDialogState(listboxId: string) {
   const setCommandPaletteOpen = useDialogStore(
     (state) => state.setCommandPaletteOpen,
   );
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
   const context = useActiveSearchWorkspaceContext();
 
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<ThreadSearchScope>(() =>
-    resolveDefaultSearchScope(context.activeWorkspaceId),
-  );
-  const [includeArchived, setIncludeArchived] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -691,10 +645,6 @@ export function useThreadSearchDialogState(listboxId: string) {
     handleCompositionEnd,
   } = usePaletteImeGuard(open);
 
-  const effectiveScope: ThreadSearchScope =
-    scope === "current" && context.activeWorkspaceId === null ? "all" : scope;
-  const scopedWorkspaceId =
-    effectiveScope === "current" ? context.activeWorkspaceId : null;
   const parsedQuery = useMemo(() => parsePaletteQuery(query), [query]);
   const trimmedQuery = parsedQuery.text;
   const hasQuery = trimmedQuery.length > 0;
@@ -705,8 +655,6 @@ export function useThreadSearchDialogState(listboxId: string) {
     shouldSearchThreads,
     imeComposing,
     trimmedQuery,
-    scopedWorkspaceId,
-    includeArchived,
     activeWorkspaceId: context.activeWorkspaceId,
     activeWorktreePath: context.activeWorktreePath,
     errorFallback: t("threadSearch.errorFallback"),
@@ -715,18 +663,14 @@ export function useThreadSearchDialogState(listboxId: string) {
 
   useDialogLifecycleReset({
     open,
-    activeWorkspaceId: context.activeWorkspaceId,
     inputRef,
-    setScope,
     setSelectedIndex,
     setQuery,
-    setIncludeArchived,
     clearSearchError: search.clearSearchError,
   });
 
   const rows = useThreadSearchRows({
     ...context,
-    scopedWorkspaceId,
     query,
     hasQuery,
     commandOnly: parsedQuery.commandOnly,
@@ -755,14 +699,10 @@ export function useThreadSearchDialogState(listboxId: string) {
   return {
     t,
     open,
+    isMac: platform === "macos",
     setCommandPaletteOpen,
-    activeWorkspace: context.activeWorkspace,
-    activeWorkspaceId: context.activeWorkspaceId,
     query,
     setQuery,
-    setScope,
-    includeArchived,
-    setIncludeArchived,
     response: search.response,
     loading: search.loading,
     searchError: search.searchError,
@@ -771,8 +711,6 @@ export function useThreadSearchDialogState(listboxId: string) {
     handleCompositionEnd,
     inputRef,
     listRef,
-    effectiveScope,
-    parsedQuery,
     trimmedQuery,
     hasQuery,
     shouldSearchThreads,

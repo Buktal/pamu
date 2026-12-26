@@ -19,7 +19,6 @@ import {
   MAX_TERMINAL_DRAWER_SIZE,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { ThreadExportMenu } from "@/features/threads/export";
 import { SubagentStatusAvatar } from "@/features/threads/turn/SubagentSummaryRow";
 import type { useWorkspaceGitSync } from "@/features/workspace/git";
 import {
@@ -57,13 +56,18 @@ const ExternalMcpSection = lazy(() =>
     default: m.ExternalMcpSection,
   })),
 );
-const RulesAndSkillsSection = lazy(() =>
-  import("@/features/extensions/RulesAndSkillsSection").then((m) => ({
-    default: m.RulesAndSkillsSection,
+const SkillsSection = lazy(() =>
+  import("@/features/extensions/SkillsSection").then((m) => ({
+    default: m.SkillsSection,
+  })),
+);
+const RulesSection = lazy(() =>
+  import("@/features/extensions/RulesSection").then((m) => ({
+    default: m.RulesSection,
   })),
 );
 const UsageStatsSection = lazy(() =>
-  import("@/features/usage/UsageStatsSection").then((m) => ({
+  import("@/features/usage").then((m) => ({
     default: m.UsageStatsSection,
   })),
 );
@@ -257,9 +261,14 @@ export function ShellWorkspaceBody({
               />
             </Suspense>
           }
-          extensionsRulesSkillsSlot={
+          extensionsSkillsSlot={
             <Suspense fallback={<ShellPaneFallback />}>
-              <RulesAndSkillsSection />
+              <SkillsSection />
+            </Suspense>
+          }
+          extensionsRulesSlot={
+            <Suspense fallback={<ShellPaneFallback />}>
+              <RulesSection />
             </Suspense>
           }
           usageSlot={
@@ -274,14 +283,6 @@ export function ShellWorkspaceBody({
           onDeleteArchivedThreads={async (threadIds) =>
             (await deleteArchivedWorkspaceThreads(threadIds)) !== null
           }
-          renderArchivedThreadActions={(thread, { busy }) => (
-            <ThreadExportMenu
-              thread={thread}
-              variant="icon"
-              disabled={busy}
-              testId="archive-row-export"
-            />
-          )}
         />
       </Suspense>
     ) : showOnboarding ? (

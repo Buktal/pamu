@@ -4,7 +4,7 @@
  * boundaries, pins initial keyboard focus on Cancel, blocks global Enter confirmation, and
  * resolves `false` on Cancel, Escape, Close, or backdrop click.
  */
-import { ShieldAlert } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import { type KeyboardEvent, type RefObject, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -57,9 +57,9 @@ export function WorkspaceTrustDialogBody({
   return (
     <>
       <DialogHeader>
-        <div className="flex items-center gap-2 pr-9">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warning-surface text-warning-surface-foreground">
-            <ShieldAlert className="size-4" aria-hidden="true" />
+        <div className="flex items-center gap-2.5 pr-9">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-surface text-foreground">
+            <FolderOpen className="size-4" aria-hidden="true" />
           </span>
           <AppDialogTitle>
             {t("extensions.workspaceTrust.title")}
@@ -70,19 +70,11 @@ export function WorkspaceTrustDialogBody({
         </AppDialogDescription>
       </DialogHeader>
 
-      <div className="flex flex-col gap-2">
-        <span className="text-xs font-medium text-muted-foreground">
-          {t("extensions.workspaceTrust.pathLabel")}
-        </span>
-        <div
-          data-testid="workspace-trust-path"
-          className="max-h-24 overflow-auto rounded-md border border-border-subtle bg-surface px-3 py-2 font-mono text-xs break-words [overflow-wrap:anywhere] text-foreground select-all"
-        >
-          {workspacePath}
-        </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          {t("extensions.workspaceTrust.boundaryNote")}
-        </p>
+      <div
+        data-testid="workspace-trust-path"
+        className="max-h-28 overflow-auto rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
+      >
+        {workspacePath}
       </div>
 
       <AppDialogFooter>

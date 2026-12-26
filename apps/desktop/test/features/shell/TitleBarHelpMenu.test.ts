@@ -113,7 +113,7 @@ describe("TitleBarHelpMenu", () => {
     );
 
     expect(enDisabledHtml).toContain("Install &amp; preview guide");
-    expect(enDisabledHtml).toContain("Report a bug");
+    expect(enDisabledHtml).toContain("Report issue");
     expect(enDisabledHtml).toContain("Feature ideas");
     expect(enDisabledHtml).toContain("Export diagnostic bundle");
     expect(enDisabledHtml).toContain("Check for updates");

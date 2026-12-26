@@ -153,7 +153,7 @@ export function TurnFailureRecoveryBanner({
           <span>{subtitle}</span>
           {!isRateLimit && (
             <span className="font-mono tabular-nums">
-              {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
+              {t("provider.failureErrorIdLabel")}: {failure.errorId}
             </span>
           )}
         </div>

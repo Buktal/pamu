@@ -218,7 +218,7 @@ function SubagentTraceEntryCard({
         </Pressable>
         {entry.text && (
           <SmoothCollapsibleContent>
-            <div className="ml-2 rounded-xl border border-border-subtle bg-panel px-3 py-2 text-base leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
+            <div className="ml-2 border-l border-border pl-3.5 py-0.5 text-base leading-relaxed whitespace-pre-wrap break-words text-subtle-foreground">
               {entry.text}
             </div>
           </SmoothCollapsibleContent>

@@ -8,7 +8,7 @@ import { cn } from "cn";
 import {
   FolderGit2,
   FolderOpen,
-  PlusCircle,
+  MessageCirclePlus,
   Search,
   SquareTerminal,
 } from "lucide-react";
@@ -25,6 +25,7 @@ import {
 } from "@/components/icons";
 import {
   AppTooltipContent,
+  ShortcutTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
@@ -133,9 +134,11 @@ export function BrandSidebarToggleButton({
         )}
       </TooltipTrigger>
       <AppTooltipContent side="bottom">
-        <span className="text-sm">
-          {t("titlebar.toggleSidebar")} ({shortcutLabel})
-        </span>
+        <ShortcutTooltipContent
+          label={t("titlebar.toggleSidebar")}
+          shortcut={shortcutLabel}
+          isMac={isMac}
+        />
       </AppTooltipContent>
     </Tooltip>
   );
@@ -243,12 +246,14 @@ export function TitleBar({
                     />
                   }
                 >
-                  <PlusCircle />
+                  <MessageCirclePlus />
                 </TooltipTrigger>
                 <AppTooltipContent side="bottom">
-                  <span className="text-sm">
-                    {t("sidebar.newThread")} ({newThreadShortcutLabel})
-                  </span>
+                  <ShortcutTooltipContent
+                    label={t("sidebar.newThread")}
+                    shortcut={newThreadShortcutLabel}
+                    isMac={isMac}
+                  />
                 </AppTooltipContent>
               </Tooltip>
             </motion.div>
@@ -327,9 +332,11 @@ export function TitleBar({
                 <Search />
               </TooltipTrigger>
               <AppTooltipContent side="bottom">
-                <span className="text-sm">
-                  {t("thread.searchToggle")} ({findShortcutLabel})
-                </span>
+                <ShortcutTooltipContent
+                  label={t("thread.searchToggle")}
+                  shortcut={findShortcutLabel}
+                  isMac={isMac}
+                />
               </AppTooltipContent>
             </Tooltip>
 
@@ -363,9 +370,11 @@ export function TitleBar({
               <SquareTerminal />
             </TooltipTrigger>
             <AppTooltipContent side="bottom">
-              <span className="text-sm">
-                {t("titlebar.toggleTerminal")} ({terminalShortcutLabel})
-              </span>
+              <ShortcutTooltipContent
+                label={t("titlebar.toggleTerminal")}
+                shortcut={terminalShortcutLabel}
+                isMac={isMac}
+              />
             </AppTooltipContent>
           </Tooltip>
         )}
@@ -396,9 +405,11 @@ export function TitleBar({
               )}
             </TooltipTrigger>
             <AppTooltipContent side="bottom">
-              <span className="text-sm">
-                {t("titlebar.toggleSidePane")} ({sidePaneShortcutLabel})
-              </span>
+              <ShortcutTooltipContent
+                label={t("titlebar.toggleSidePane")}
+                shortcut={sidePaneShortcutLabel}
+                isMac={isMac}
+              />
             </AppTooltipContent>
           </Tooltip>
         )}

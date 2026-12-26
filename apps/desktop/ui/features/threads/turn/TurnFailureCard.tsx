@@ -367,7 +367,7 @@ function TurnFailureHeader({
               data-testid="turn-failure-reset-hint"
               className="rounded-full bg-warning-surface px-2 py-0.5 font-mono text-xs tabular-nums text-warning-surface-foreground"
             >
-              {t("usage.runtimeResetIn", {
+              {t("provider.quotaResetIn", {
                 countdown: formatCountdownMs(remainingResetMs),
               })}
             </span>
@@ -443,14 +443,13 @@ export function TurnFailureCard({
     void copyText(payload);
   };
 
-  // Opens a privacy-safe prefilled GitHub bug report carrying only version, environment, area, and Pamu Error ID.
+  // Opens a privacy-safe prefilled GitHub bug report carrying only version, OS/packaging, and Pamu Error ID inside environment.
   const handleReportIssue = () => {
     if (onReportIssue) {
       onReportIssue();
       return;
     }
     openBugReport({
-      area: "Thread & Turn Execution",
       errorId: detail.errorId,
     });
   };

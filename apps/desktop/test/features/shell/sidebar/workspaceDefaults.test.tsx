@@ -183,7 +183,6 @@ describe("Workspace default presets model, IPC save, and dialog UI", () => {
           onRenameThread={async () => true}
           onTogglePinThread={async () => {}}
           onArchiveThread={async () => {}}
-          onExportThread={async () => {}}
           onRequestDeleteThread={() => {}}
         />
       </TooltipProvider>,

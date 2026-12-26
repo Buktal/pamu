@@ -11,7 +11,7 @@ import type {
   ProviderLaunchSpec,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { ModelPickerPopover } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import type { ProviderInstanceSwitchControl } from "@/features/threads/composer-catalog/ModelPickerSections";
 import { ComposerActionMenu } from "./ComposerActionMenu";
@@ -38,9 +38,9 @@ export interface ComposerToolbarProps {
   onPermissionMenuOpenChange?: (open: boolean) => void;
   modelPickerOpen?: boolean;
   onModelPickerOpenChange?: (open: boolean) => void;
+  plusAnchorRef?: RefObject<HTMLDivElement | null>;
   plusTriggerTestId?: string;
   plusExtraItems?: ReactNode;
-  extensionsControl?: ReactNode;
   contextControl?: ReactNode;
   trailingExtra?: ReactNode;
   submitControl: ReactNode;
@@ -48,6 +48,8 @@ export interface ComposerToolbarProps {
   onPickAttachments: () => void;
   onInsertMention: () => void;
   onInsertSlash: () => void;
+  onInsertSkill?: () => void;
+  onSelectSkill?: (skillName: string) => void;
   onPermissionModeChange: (nextMode: PermissionMode) => void;
   onExecutionSettingsChange: (next: {
     modelId: string | null;
@@ -64,6 +66,8 @@ export function ComposerToolbar({
   providerLabel,
   providerDotClass,
   workspacePath,
+  workspaceId = null,
+  worktreePath = null,
   workspaceAvailable,
   permissionMode,
   modelId,
@@ -76,9 +80,9 @@ export function ComposerToolbar({
   onPermissionMenuOpenChange,
   modelPickerOpen,
   onModelPickerOpenChange,
+  plusAnchorRef,
   plusTriggerTestId,
   plusExtraItems,
-  extensionsControl,
   contextControl,
   trailingExtra,
   submitControl,
@@ -86,6 +90,8 @@ export function ComposerToolbar({
   onPickAttachments,
   onInsertMention,
   onInsertSlash,
+  onInsertSkill,
+  onSelectSkill,
   onPermissionModeChange,
   onExecutionSettingsChange,
   onOpenProviderSettings,
@@ -126,11 +132,16 @@ export function ComposerToolbar({
           <ComposerActionMenu
             disabled={plusDisabled}
             workspaceAvailable={workspaceAvailable}
+            workspaceId={workspaceId}
+            worktreePath={worktreePath}
+            anchorRef={plusAnchorRef}
             triggerTestId={plusTriggerTestId}
             extraItems={plusExtraItems}
             onPickAttachments={onPickAttachments}
             onInsertMention={onInsertMention}
             onInsertSlash={onInsertSlash}
+            onInsertSkill={onInsertSkill}
+            onSelectSkill={onSelectSkill}
           />
           <PermissionModeSelector
             value={permissionMode}
@@ -140,7 +151,6 @@ export function ComposerToolbar({
             shortcutEnabled={shortcutsEnabled}
             onChange={onPermissionModeChange}
           />
-          {extensionsControl}
         </div>
       </div>
 

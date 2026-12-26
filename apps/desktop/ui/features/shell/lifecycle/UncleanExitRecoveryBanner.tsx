@@ -28,7 +28,7 @@ export function UncleanExitRecoveryBannerView({
       role="status"
       className="shrink-0 px-4 pt-2"
     >
-      <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border-subtle bg-surface py-1 pr-1 pl-3 text-sm text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-border/50 bg-surface/80 py-1 pr-1 pl-3 text-sm text-muted-foreground">
         <AlertTriangle
           aria-hidden="true"
           className="size-3.5 shrink-0 text-warning-surface-foreground"

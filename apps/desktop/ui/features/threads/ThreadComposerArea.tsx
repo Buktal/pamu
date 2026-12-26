@@ -11,7 +11,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertTriangle, Archive, FolderGit2, RotateCcw } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
@@ -131,7 +131,6 @@ export interface ThreadComposerAreaProps {
   lifecycle: ThreadComposerLifecycleSlice;
   compaction?: ThreadComposerCompactionSlice;
   followupQueue?: ThreadFollowupQueueControls;
-  extensionsControl?: ReactNode;
   dock?: ThreadComposerDockSlice;
 }
 
@@ -337,7 +336,6 @@ export function ThreadComposerArea({
   lifecycle,
   compaction,
   followupQueue,
-  extensionsControl,
   dock,
 }: ThreadComposerAreaProps) {
   const { t } = useTranslation();
@@ -497,7 +495,6 @@ export function ThreadComposerArea({
               execution.onExecutionSettingsChange?.(next)
             }
             onOpenProviderSettings={provider.onOpenSettings}
-            extensionsControl={extensionsControl}
             contextControl={
               compaction?.onCompact && !pendingSwitchDraft ? (
                 <ContextUsageButton

@@ -16,7 +16,7 @@ export interface HomeStarterChipsProps {
 const WATERFALL_STEP_MS = 65;
 
 const STARTER_CHIP_CLASS =
-  "pamu-starter-waterfall h-8 min-w-0 justify-start gap-1.5 overflow-hidden rounded-lg border-border bg-transparent px-3 text-left text-base font-normal text-foreground hover:border-border-hover hover:bg-input/50";
+  "pamu-starter-waterfall h-8 min-w-0 justify-start gap-1.5 overflow-hidden rounded-lg border-border bg-transparent px-3 text-left text-base font-normal text-foreground hover:border-border-hover hover:bg-hover";
 
 const STARTER_CHIP_ICON_CLASS =
   "flex size-4 shrink-0 items-center justify-center text-foreground opacity-70 transition-opacity group-hover/button:opacity-100 group-focus-visible/button:opacity-100 motion-reduce:transition-none";
@@ -68,7 +68,7 @@ export function HomeStarterChips({
         className,
       )}
     >
-      <div className="mx-auto flex w-max items-center gap-4">
+      <div className="mx-auto flex w-max items-center gap-2.5 sm:gap-3">
         <Button
           type="button"
           variant="outline"

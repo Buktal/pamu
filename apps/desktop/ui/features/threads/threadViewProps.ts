@@ -8,7 +8,7 @@ import type {
   Thread,
   ThreadSnapshot,
 } from "@pamu/contracts";
-import type { ReactNode, RefObject } from "react";
+import type { RefObject } from "react";
 import type { ComposerEditorHandle } from "@/features/threads/composer";
 import type {
   PendingProviderSwitchDraft,
@@ -22,14 +22,6 @@ import type { useThreadComposerSession } from "./submission/useThreadComposerSes
 import type { ThreadProjectionSummary } from "./submission/useThreadProjectionState";
 import type { ThreadComposerAreaProps } from "./ThreadComposerArea";
 import type { useThreadActions } from "./useThreadActions";
-
-export interface ComposerExtensionsRenderParams {
-  workspaceId: string | null;
-  worktreePath: string | null;
-  providerInstanceId: string;
-  externalMcpSupported: boolean;
-  disabled: boolean;
-}
 
 export interface BuildThreadComposerPropsInput {
   summary: ThreadProjectionSummary;
@@ -46,9 +38,6 @@ export interface BuildThreadComposerPropsInput {
   hasPendingRecovery: boolean;
   onRebuildWorktree: () => Promise<void>;
   onOpenProviderSettings: (instanceId: string) => void;
-  renderComposerExtensions?: (
-    params: ComposerExtensionsRenderParams,
-  ) => ReactNode;
 }
 
 // Resolves the provider instance identifier that should receive persisted execution defaults for a thread.
@@ -215,18 +204,8 @@ export function buildThreadComposerProps(
       onCompact: () => void actions.handleCompact(),
       onCancel: () => void actions.handleCancelCompaction(),
       onOpenFullUsageStats: () =>
-        useNavigationStore.getState().openUsageSettings("app-usage"),
+        useNavigationStore.getState().openUsageSettings(),
     },
     followupQueue: params.followupQueue,
-    extensionsControl: params.renderComposerExtensions?.({
-      workspaceId: summary.threadWorkspaceId,
-      worktreePath: summary.threadWorktreePath,
-      providerInstanceId: providerSwitch.draft
-        ? providerSwitch.effectiveInstanceId
-        : (projectedThread.provider.instanceId ??
-          projectedThread.provider.provider),
-      externalMcpSupported: params.resolvedCapabilities.externalMcp,
-      disabled: actions.activity.composerPlusDisabled,
-    }),
   };
 }

@@ -13,6 +13,7 @@ import {
   requestAppExit,
   subscribeMenuActions,
   subscribeProviderAuthChanged,
+  subscribeThreadsAutoArchived,
 } from "@/agent/shell";
 import { notifyMainWindowReady } from "@/agent/startup";
 import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
@@ -25,6 +26,7 @@ import { applyLanguagePreference } from "@/i18n";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
+  ARCHIVED_THREADS_QUERY_KEY,
   isBlockingModalOpen,
   providerProbeQueryKey,
   subscribeSettingsThemeSync,
@@ -34,6 +36,8 @@ import {
   useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
+  useThreadActivityStore,
+  WORKSPACES_QUERY_KEY,
 } from "@/state";
 import { bootShellLifecycle } from "./shellLifecycleCoordinator";
 import { startThreadActivityCoordinator } from "./threadActivityCoordinator";
@@ -153,6 +157,38 @@ export function subscribeSettingsLanguageSync(): () => void {
   });
 }
 
+// Subscribes to background auto-archive notifications to refresh lists, clear ephemeral state, and reconcile projections.
+export function subscribeThreadsAutoArchivedInvalidation(
+  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
+): () => void {
+  return attachAsyncSubscription((isActive) =>
+    subscribeThreadsAutoArchived((event) => {
+      if (!isActive()) return;
+      const activityStore = useThreadActivityStore.getState();
+      const draftStore = useDraftStore.getState();
+      const projectionStore = threadProjectionStore.getState();
+      let shouldSyncActive = false;
+      for (const threadId of event.threadIds) {
+        activityStore.clearThreadActivity(threadId);
+        draftStore.clearThreadEphemeralState(threadId);
+        if (threadId === projectionStore.activeThreadId) {
+          shouldSyncActive = true;
+        } else if (threadId in projectionStore.projections) {
+          void projectionStore.evictThread(threadId);
+        }
+      }
+      if (shouldSyncActive) {
+        void projectionStore.syncActiveThreadSnapshot();
+      }
+      void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
+      void queryClient.invalidateQueries({
+        queryKey: ARCHIVED_THREADS_QUERY_KEY,
+      });
+      void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+    }),
+  );
+}
+
 // Invalidates active sidebar thread queries without re-querying archived threads on turn metadata changes.
 export function subscribeThreadMetadataInvalidation(
   queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
@@ -194,6 +230,9 @@ export function useShellRuntime(params: {
     const stopProviderAuth = subscribeProviderAuthInvalidation(
       queryClientRef.current,
     );
+    const stopAutoArchived = subscribeThreadsAutoArchivedInvalidation(
+      queryClientRef.current,
+    );
     const stopActivityCoordinator = startThreadActivityCoordinator({
       getCachedThreads: () =>
         queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
@@ -224,6 +263,7 @@ export function useShellRuntime(params: {
       stopLanguageSync();
       stopMenu();
       stopProviderAuth();
+      stopAutoArchived();
       stopActivityCoordinator();
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);

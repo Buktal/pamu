@@ -7,7 +7,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { clamp } from "es-toolkit";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Pressable } from "@/components/Button";
@@ -22,7 +22,8 @@ export const TURN_NAVIGATOR_MIN_TURNS = 2;
 /** Minimum conversation container width in pixels required to show the turn navigator rail. */
 export const TURN_NAVIGATOR_MIN_WIDTH_PX = 800;
 
-const TICK_PITCH_PX = 24;
+/** Vertical center-to-center spacing in pixels between navigator ticks. */
+export const TURN_NAVIGATOR_TICK_PITCH_PX = 10;
 
 export interface TurnNavigatorItem {
   /** 1-based real user turn index shown in accessible labels. */
@@ -127,9 +128,14 @@ export function TurnNavigatorRail({
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => railScrollRef.current,
-    estimateSize: () => TICK_PITCH_PX,
+    estimateSize: () => TURN_NAVIGATOR_TICK_PITCH_PX,
     overscan: 6,
   });
+
+  useEffect(() => {
+    if (items.length < TURN_NAVIGATOR_MIN_TURNS) return;
+    virtualizer.scrollToIndex(clampedActive, { align: "auto" });
+  }, [clampedActive, items.length, virtualizer]);
 
   // Moves roving focus across navigator ticks with ArrowUp, ArrowDown, Home, and End keys.
   const handleTickKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -169,7 +175,7 @@ export function TurnNavigatorRail({
       ? virtualRows
       : items.map((_, index) => ({
           index,
-          start: index * TICK_PITCH_PX,
+          start: index * TURN_NAVIGATOR_TICK_PITCH_PX,
         }));
 
   return (
@@ -186,7 +192,7 @@ export function TurnNavigatorRail({
       >
         <div
           className="relative w-6"
-          style={{ height: `${items.length * TICK_PITCH_PX}px` }}
+          style={{ height: `${items.length * TURN_NAVIGATOR_TICK_PITCH_PX}px` }}
         >
           {renderedRows.map((virtualRow) => {
             const navIndex = virtualRow.index;
@@ -214,12 +220,12 @@ export function TurnNavigatorRail({
             return (
               <div
                 key={item.turnId}
-                className="absolute top-0 left-0 h-6 w-6"
+                className="absolute top-0 left-0 h-2.5 w-6"
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 <HoverCard>
                   <HoverCardTrigger
-                    delay={0}
+                    delay={120}
                     closeDelay={80}
                     render={
                       <Pressable
@@ -242,7 +248,7 @@ export function TurnNavigatorRail({
                         }
                         onKeyDown={handleTickKeyDown}
                         onClick={() => onSelectTurn(item, navIndex)}
-                        className="relative flex h-6 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="relative flex h-2.5 w-6 cursor-pointer items-center justify-start rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     }
                   >

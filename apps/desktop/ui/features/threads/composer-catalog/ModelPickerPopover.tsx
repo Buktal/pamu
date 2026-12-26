@@ -15,10 +15,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { RollingTriggerLabel } from "@/components/motion";
-import { AppPopoverContent } from "@/components/Overlays";
+import {
+  AppPopoverContent,
+  AppTooltipContent,
+  ShortcutTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
-  formatShortcutKeys,
+  formatShortcutLabel,
   getShortcutSpec,
   useShortcut,
 } from "@/lib/shortcuts";
@@ -33,6 +39,7 @@ import {
   ReasoningEffortSlider,
 } from "./ModelPickerSections";
 import {
+  applyInstanceModelPreferences,
   effortLevelLabelKey,
   filterCatalogModels,
   findSelectedCatalogModel,
@@ -61,6 +68,8 @@ export interface ModelPickerContentProps {
   providerSwitcher?: ProviderInstanceSwitchControl;
   initialView?: "models" | "instances";
   modelCatalogDisabled?: boolean;
+  hiddenModels?: readonly string[];
+  favoriteModels?: readonly string[];
 }
 
 // Checks whether a pointer coordinate stays inside the submenu trigger, panel, or connecting hover corridor.
@@ -113,6 +122,8 @@ export function ModelPickerContent({
   providerSwitcher,
   initialView = "models",
   modelCatalogDisabled = false,
+  hiddenModels,
+  favoriteModels,
 }: ModelPickerContentProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -200,9 +211,18 @@ export function ModelPickerContent({
   }, [providerSwitcher]);
 
   const defaultTitle = t("composer.modelPickerDefaultTitle");
+  const preferredCatalog = useMemo(
+    () =>
+      applyInstanceModelPreferences(snapshot.models, {
+        hiddenModels,
+        favoriteModels,
+        activeModelId: modelId,
+      }),
+    [favoriteModels, hiddenModels, modelId, snapshot.models],
+  );
   const filteredModels = useMemo(
-    () => filterCatalogModels(snapshot.models, searchQuery),
-    [searchQuery, snapshot.models],
+    () => filterCatalogModels(preferredCatalog.models, searchQuery),
+    [preferredCatalog.models, searchQuery],
   );
   const showDefaultOption = useMemo(
     () => matchesDefaultModelOption(searchQuery, defaultTitle),
@@ -274,6 +294,7 @@ export function ModelPickerContent({
         canSwitchProvider={Boolean(
           providerSwitcher && providerSwitcher.options.length > 0,
         )}
+        submenuOpen={submenuOpen}
         switchDisabled={Boolean(providerSwitcher?.disabled)}
         switchDisabledReason={providerSwitcher?.disabledReason ?? null}
         providerSwitcherTriggerRef={providerTriggerRef}
@@ -300,7 +321,7 @@ export function ModelPickerContent({
               : "absolute top-0 right-full z-30 pr-1.5"
           }
         >
-          <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md [scrollbar-gutter:stable]">
+          <div className="max-h-[min(20rem,calc(100dvh-2rem))] w-60 overflow-y-auto rounded-lg border border-border bg-menu p-1 shadow-md">
             <ModelPickerInstanceList
               switcher={providerSwitcher}
               compactSubmenu
@@ -331,7 +352,8 @@ export function ModelPickerContent({
         defaultTitle={defaultTitle}
         showDefaultOption={showDefaultOption}
         filteredModels={filteredModels}
-        totalModelCount={snapshot.models.length}
+        favoriteIds={preferredCatalog.favoriteIds}
+        totalModelCount={preferredCatalog.models.length}
         modelId={modelId}
         isLoading={isLoading}
         onChooseModel={handleChooseModel}
@@ -471,6 +493,11 @@ export function ModelPickerPopover({
 }: ModelPickerPopoverProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
+  const instanceKey =
+    providerSettings.instanceId?.trim() || providerSettings.provider;
+  const instanceConfig = useSettingsStore(
+    (state) => state.settings.providerInstances[instanceKey],
+  );
   const [internalOpen, setInternalOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const isOpen = controlledOpen ?? internalOpen;
@@ -534,14 +561,16 @@ export function ModelPickerPopover({
     return key ? t(key) : activeEffort;
   }, [activeEffort, t]);
 
-  const effortShortcutLabel = useMemo(
-    () =>
-      formatShortcutKeys(
-        getShortcutSpec("cycle-reasoning-effort"),
-        platform,
-      ).join(platform === "macos" ? "" : "+"),
+  const pickerShortcutLabel = useMemo(
+    () => formatShortcutLabel(getShortcutSpec("open-model-picker"), platform),
     [platform],
   );
+  const effortShortcutLabel = useMemo(
+    () =>
+      formatShortcutLabel(getShortcutSpec("cycle-reasoning-effort"), platform),
+    [platform],
+  );
+  const isMac = platform === "macos";
 
   // Registers scoped Mod+M (toggle picker) and Mod+T (cycle reasoning effort) via `appShortcutRegistry`.
   useShortcut(
@@ -588,47 +617,59 @@ export function ModelPickerPopover({
 
   return (
     <Popover open={isOpen} onOpenChange={setOpen}>
-      <PopoverTrigger
-        disabled={disabled}
-        render={
-          <Pressable
-            ref={triggerRef}
-            type="button"
-            disabled={disabled}
-            data-testid="model-picker-trigger"
-            data-model-id={modelId ?? "default"}
-            data-reasoning-effort={activeEffort ?? ""}
-            data-composer-collapse-priority="3"
-            data-composer-model-control=""
-            aria-label={`${t("composer.modelPickerTriggerLabel")}: ${triggerTitle}`}
-            title={triggerTitle}
-            className="group/model inline-flex h-7 max-w-52 shrink-0 items-center justify-center gap-1 rounded-lg pr-1.5 pl-2 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0"
+      <Tooltip disabled={isOpen}>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              disabled={disabled}
+              render={
+                <Pressable
+                  ref={triggerRef}
+                  type="button"
+                  disabled={disabled}
+                  data-testid="model-picker-trigger"
+                  data-model-id={modelId ?? "default"}
+                  data-reasoning-effort={activeEffort ?? ""}
+                  data-composer-collapse-priority="3"
+                  data-composer-model-control=""
+                  aria-label={`${t("composer.modelPickerTriggerLabel")}: ${triggerTitle}`}
+                  className="group/model inline-flex h-7 max-w-52 shrink-0 items-center justify-center gap-1 rounded-lg pr-1.5 pl-2 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground data-popup-open:bg-hover data-popup-open:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0"
+                />
+              }
+            >
+              <Cpu
+                aria-hidden="true"
+                className="hidden size-4 shrink-0 text-foreground group-data-[composer-compact=true]/model:inline-block"
+              />
+              <RollingTriggerLabel
+                labelKey={modelId ?? "default"}
+                label={triggerLabel}
+                className="font-normal text-foreground group-data-[composer-compact=true]/model:hidden"
+              />
+              {activeEffortLabel && (
+                <span
+                  data-testid="model-picker-trigger-effort"
+                  data-composer-collapse-priority="1"
+                  className="shrink-0 whitespace-nowrap text-base text-muted-foreground data-[composer-compact=true]:hidden group-data-[composer-compact=true]/model:hidden"
+                >
+                  <RollingTriggerLabel
+                    labelKey={`${modelId ?? "default"}:${activeEffort ?? ""}`}
+                    label={activeEffortLabel}
+                  />
+                </span>
+              )}
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[composer-compact=true]/model:hidden" />
+            </PopoverTrigger>
+          }
+        />
+        <AppTooltipContent side="top">
+          <ShortcutTooltipContent
+            label={t("composer.modelPickerTriggerLabel")}
+            shortcut={pickerShortcutLabel}
+            isMac={isMac}
           />
-        }
-      >
-        <Cpu
-          aria-hidden="true"
-          className="hidden size-4 shrink-0 text-foreground group-data-[composer-compact=true]/model:inline-block"
-        />
-        <RollingTriggerLabel
-          labelKey={modelId ?? "default"}
-          label={triggerLabel}
-          className="font-normal text-foreground group-data-[composer-compact=true]/model:hidden"
-        />
-        {activeEffortLabel && (
-          <span
-            data-testid="model-picker-trigger-effort"
-            data-composer-collapse-priority="1"
-            className="shrink-0 whitespace-nowrap text-base text-muted-foreground data-[composer-compact=true]:hidden group-data-[composer-compact=true]/model:hidden"
-          >
-            <RollingTriggerLabel
-              labelKey={`${modelId ?? "default"}:${activeEffort ?? ""}`}
-              label={activeEffortLabel}
-            />
-          </span>
-        )}
-        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-data-[composer-compact=true]/model:hidden" />
-      </PopoverTrigger>
+        </AppTooltipContent>
+      </Tooltip>
 
       <AppPopoverContent
         align="end"
@@ -642,6 +683,8 @@ export function ModelPickerPopover({
           providerLabel={providerLabel}
           providerDotClass={providerDotClass}
           modelCatalogDisabled={modelCatalogDisabled}
+          hiddenModels={instanceConfig?.hiddenModels}
+          favoriteModels={instanceConfig?.favoriteModels}
           snapshot={snapshot}
           isLoading={isLoading}
           isRefreshing={isRefreshing}

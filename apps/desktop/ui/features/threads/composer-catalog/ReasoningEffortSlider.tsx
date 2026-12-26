@@ -67,18 +67,24 @@ export function ReasoningEffortSlider({
   const isMaxTier = clampedIndex === maxIndex;
   const showParticles = isMaxTier && !disabled && !reducedMotion;
 
-  // Resolves the closest discrete stop index from pointer X position across the track.
+  // Resolves the closest discrete stop index within 10px of its thumb-inset center.
   const handleTrackPointerMove = (
     event: React.PointerEvent<HTMLDivElement>,
   ) => {
-    if (disabled) {
+    if (disabled || event.pointerType === "touch") {
       setHoveredIndex(null);
       return;
     }
     const rect = event.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = clamp((event.clientX - rect.left) / rect.width, 0, 1);
-    setHoveredIndex(Math.round(ratio * maxIndex));
+    const trackWidth = rect.width - 28;
+    if (trackWidth <= 0) return;
+    const index = clamp(
+      Math.round(((event.clientX - rect.left - 14) / trackWidth) * maxIndex),
+      0,
+      maxIndex,
+    );
+    const center = rect.left + 14 + (trackWidth * index) / maxIndex;
+    setHoveredIndex(Math.abs(event.clientX - center) <= 10 ? index : null);
   };
 
   return (
@@ -86,10 +92,13 @@ export function ReasoningEffortSlider({
       data-testid="reasoning-effort-section"
       data-disabled={disabled ? "true" : "false"}
       data-max-tier={isMaxTier ? "true" : "false"}
-      className="pamu-effort-slider px-2 pt-1.5 pb-1"
+      className="pamu-effort-slider px-2 py-2"
     >
-      <div className="mb-2 flex items-center gap-2">
-        <span id={headingId} className="shrink-0 text-sm text-muted-foreground">
+      <div className="mb-1.5 flex items-center gap-2">
+        <span
+          id={headingId}
+          className="shrink-0 text-sm text-subtle-foreground"
+        >
           {t("composer.effortHeading")}
         </span>
         <span
@@ -100,7 +109,7 @@ export function ReasoningEffortSlider({
         </span>
         <ShortcutKbd
           data-testid="reasoning-effort-shortcut"
-          className="ml-auto h-4 shrink-0 border-0 bg-tag px-1.5 font-sans text-xs font-medium text-muted-foreground"
+          className="ml-auto h-4.5 shrink-0 px-1.5 font-sans text-xs font-medium text-muted-foreground"
         >
           {effortShortcutLabel}
         </ShortcutKbd>
@@ -109,54 +118,73 @@ export function ReasoningEffortSlider({
       <div
         onPointerMove={handleTrackPointerMove}
         onPointerLeave={() => setHoveredIndex(null)}
-        className="relative isolate flex h-8 w-full items-center"
+        className="pamu-effort-slider-control relative isolate h-8 w-full rounded-full has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
       >
-        {/* Visual 24px track with underlying hairline border, thumb-aligned fill, max-tier gradient, and GPU particles. */}
+        {/* Visual track, stop dots, and concentric thumb stacked cleanly under the transparent interactive Slider. */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-1 h-6 overflow-hidden rounded-full bg-foreground/10"
+          className="pointer-events-none absolute inset-0"
         >
-          <div className="absolute inset-0 rounded-full border border-border" />
-          <div
-            data-testid="reasoning-effort-fill"
-            data-max={isMaxTier ? "true" : "false"}
-            style={{
-              width:
-                clampedIndex > 0
-                  ? `calc(14px + (100% - 28px) * ${fillPercent / 100})`
-                  : 0,
-            }}
-            className="pamu-effort-slider-fill relative h-full overflow-hidden rounded-full"
-          >
-            {showParticles && (
-              <div
-                data-testid="reasoning-effort-particles"
-                className="pamu-effort-particles pointer-events-none absolute inset-0 overflow-hidden"
-              >
-                {MAX_TIER_PARTICLES.map((particle) => (
-                  <span
-                    key={particle.id}
-                    style={
-                      {
-                        top: `${particle.topPx}px`,
-                        animationDuration: `${particle.durationSec}s`,
-                        animationDelay: `${particle.delaySec}s`,
-                      } as CSSProperties
-                    }
-                    className="pamu-effort-particle absolute inset-x-0"
-                  >
+          <div className="absolute inset-x-0 top-1 h-6 overflow-hidden rounded-full bg-foreground/10">
+            <div className="absolute inset-0 rounded-full border border-foreground/10" />
+            <div
+              data-testid="reasoning-effort-fill"
+              data-max={isMaxTier ? "true" : "false"}
+              style={{
+                width:
+                  clampedIndex > 0
+                    ? `calc(14px + (100% - 28px) * ${fillPercent / 100})`
+                    : 0,
+              }}
+              className="pamu-effort-slider-fill absolute inset-y-0 left-0 overflow-hidden rounded-l-full"
+            >
+              {showParticles && (
+                <div
+                  data-testid="reasoning-effort-particles"
+                  className="pamu-effort-particles pointer-events-none absolute inset-0 overflow-hidden"
+                >
+                  {MAX_TIER_PARTICLES.map((particle) => (
                     <span
-                      style={{
-                        width: `${particle.sizePx}px`,
-                        height: `${particle.sizePx}px`,
-                      }}
-                      className="block rounded-full bg-effort-slider-thumb"
-                    />
-                  </span>
-                ))}
-              </div>
-            )}
+                      key={particle.id}
+                      style={
+                        {
+                          top: `${particle.topPx}px`,
+                          animationDuration: `${particle.durationSec}s`,
+                          animationDelay: `${particle.delaySec}s`,
+                        } as CSSProperties
+                      }
+                      className="pamu-effort-particle absolute inset-x-0"
+                    >
+                      <span
+                        style={{
+                          width: `${particle.sizePx}px`,
+                          height: `${particle.sizePx}px`,
+                        }}
+                        className="block rounded-full bg-effort-slider-thumb"
+                      />
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
+
+          <div className="absolute inset-x-3 inset-y-0 flex items-center justify-between">
+            {effortLevels.map((level, index) => (
+              <span
+                key={level}
+                data-filled={index <= clampedIndex ? "true" : "false"}
+                data-hovered={hoveredIndex === index ? "true" : "false"}
+                className="pamu-effort-slider-stop size-1 shrink-0 rounded-full"
+              />
+            ))}
+          </div>
+
+          <div
+            data-testid="reasoning-effort-thumb"
+            style={{ left: `calc((100% - 28px) * ${fillPercent / 100})` }}
+            className="pamu-effort-slider-thumb absolute top-0.5 size-7 rounded-full shadow-sm"
+          />
         </div>
 
         {/* Interactive shadcn Slider preserving keyboard accessibility and focus during `aria-disabled` waits. */}
@@ -182,28 +210,14 @@ export function ReasoningEffortSlider({
             }
           }}
           className={cn(
-            "pamu-effort-slider-root relative z-10 h-8 w-full",
+            "pamu-effort-slider-root absolute inset-0 z-20 h-8 w-full cursor-pointer",
             disabled && "cursor-not-allowed",
+            "[&>*]:h-8",
             "[&_[data-slot=slider-track]]:h-6 [&_[data-slot=slider-track]]:bg-transparent",
             "[&_[data-slot=slider-range]]:bg-transparent",
-            "[&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-7 [&_[data-slot=slider-thumb]]:border-0 [&_[data-slot=slider-thumb]]:bg-effort-slider-thumb [&_[data-slot=slider-thumb]]:shadow-sm [&_[data-slot=slider-thumb]]:ring-ring",
+            "[&_[data-slot=slider-thumb]]:size-7 [&_[data-slot=slider-thumb]]:border-0 [&_[data-slot=slider-thumb]]:bg-transparent [&_[data-slot=slider-thumb]]:shadow-none [&_[data-slot=slider-thumb]]:ring-0 [&_[data-slot=slider-thumb]]:hover:ring-0 [&_[data-slot=slider-thumb]]:focus-visible:ring-0 [&_[data-slot=slider-thumb]]:active:ring-0",
           )}
         />
-
-        {/* Discrete stop ticks with 120ms hover micro-scaling. */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-3.5 inset-y-0 z-10 flex items-center justify-between"
-        >
-          {effortLevels.map((level, index) => (
-            <span
-              key={level}
-              data-filled={index <= clampedIndex ? "true" : "false"}
-              data-hovered={hoveredIndex === index ? "true" : "false"}
-              className="pamu-effort-slider-stop size-1 rounded-full"
-            />
-          ))}
-        </div>
       </div>
     </div>
   );

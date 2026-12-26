@@ -5,42 +5,10 @@
 import type { AnsiSpan } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertTriangle } from "lucide-react";
-import { type CSSProperties, useLayoutEffect, useRef } from "react";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  computeNextAnchorOnScroll,
-  type ScrollMetrics,
-} from "@/features/threads/timeline/scrollAnchor";
-
-export interface AnsiScrollFollowState {
-  following: boolean;
-  lastScrollTop: number;
-}
-
-export type AnsiScrollMetrics = ScrollMetrics;
-
-/** Bottom tolerance in CSS pixels for treating an ANSI output container as scrolled to bottom. */
-export const ANSI_BOTTOM_THRESHOLD_PX = 16;
-
-// Computes the next bottom-following state for an ANSI output box using the shared stick-to-bottom anchor rule.
-export function computeAnsiScrollFollow(
-  previous: AnsiScrollFollowState,
-  metrics: AnsiScrollMetrics,
-): AnsiScrollFollowState {
-  const next = computeNextAnchorOnScroll(
-    {
-      pinnedToBottom: previous.following,
-      scrollTop: previous.lastScrollTop,
-    },
-    metrics,
-    null,
-    ANSI_BOTTOM_THRESHOLD_PX,
-  );
-  return {
-    following: next.pinnedToBottom,
-    lastScrollTop: next.scrollTop,
-  };
-}
+import { ScrollFadeViewport } from "@/components/motion";
+import { useStreamingAutoScroll } from "./useTurnWorkScroll";
 
 // Builds inline CSS color overrides for one Rust-parsed `AnsiSpan`, or undefined when unstyled.
 function spanInlineStyle(span: AnsiSpan): CSSProperties | undefined {
@@ -76,6 +44,7 @@ interface AnsiOutputBoxProps {
   spans?: readonly AnsiSpan[];
   streaming: boolean;
   truncated: boolean;
+  variant?: "card" | "inline";
   className?: string;
 }
 
@@ -85,50 +54,16 @@ export function AnsiOutputBox({
   spans,
   streaming,
   truncated,
+  variant = "card",
   className,
 }: AnsiOutputBoxProps) {
   const { t } = useTranslation();
-  const scrollRef = useRef<HTMLPreElement | null>(null);
-  const followRef = useRef<AnsiScrollFollowState>({
-    following: true,
-    lastScrollTop: 0,
-  });
-
-  // Auto-scrolls to the live tail on incoming output chunks only while bottom-following is active.
-  useLayoutEffect(() => {
-    void text;
-    void spans;
-    const node = scrollRef.current;
-    if (!node || !followRef.current.following) return;
-    if (!streaming && followRef.current.lastScrollTop > 0) return;
-    node.scrollTop = node.scrollHeight;
-    followRef.current = {
-      following: true,
-      lastScrollTop: node.scrollTop,
-    };
-  }, [spans, streaming, text]);
-
-  // Immediately freezes bottom-following on upward wheel gestures so streaming deltas never snap back.
-  const handleWheel = (event: React.WheelEvent<HTMLPreElement>) => {
-    if (event.deltaY < 0 && followRef.current.following) {
-      const node = scrollRef.current;
-      followRef.current = {
-        following: false,
-        lastScrollTop: node?.scrollTop ?? followRef.current.lastScrollTop,
-      };
-    }
-  };
-
-  // Updates follow state on manual scroll, freezing on upward scroll and resuming when returning to bottom.
-  const handleScroll = () => {
-    const node = scrollRef.current;
-    if (!node) return;
-    followRef.current = computeAnsiScrollFollow(followRef.current, {
-      scrollTop: node.scrollTop,
-      clientHeight: node.clientHeight,
-      scrollHeight: node.scrollHeight,
-    });
-  };
+  const { scrollRef, handleScroll, handleWheel } =
+    useStreamingAutoScroll<HTMLElement>(
+      streaming,
+      spans && spans.length > 0 ? spans : text,
+      true,
+    );
 
   const renderedSpans = (() => {
     if (!spans || spans.length === 0) return null;
@@ -148,6 +83,35 @@ export function AnsiOutputBox({
     });
   })();
 
+  if (variant === "inline") {
+    return (
+      <div data-testid="ansi-output-box" className={cn("min-w-0", className)}>
+        {truncated && (
+          <div
+            data-testid="ansi-output-truncated"
+            className="mb-1.5 flex items-center gap-1.5 text-xs text-subtle-foreground"
+          >
+            <AlertTriangle className="size-3 shrink-0 text-warning-surface-foreground" />
+            <span>{t("thread.toolOutputTruncatedNotice")}</span>
+          </div>
+        )}
+        <ScrollFadeViewport
+          ref={(node) => {
+            scrollRef.current = node;
+          }}
+          onWheel={handleWheel}
+          onScroll={handleScroll}
+          data-testid="ansi-output-viewport"
+          className="max-h-[5lh] min-w-0 max-w-full"
+        >
+          <pre className="pamu-terminal-body m-0 font-mono whitespace-pre-wrap break-words text-muted-foreground">
+            {renderedSpans ?? text}
+          </pre>
+        </ScrollFadeViewport>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="ansi-output-box"
@@ -166,7 +130,9 @@ export function AnsiOutputBox({
         </div>
       )}
       <pre
-        ref={scrollRef}
+        ref={(node) => {
+          scrollRef.current = node;
+        }}
         onWheel={handleWheel}
         onScroll={handleScroll}
         data-testid="ansi-output-viewport"

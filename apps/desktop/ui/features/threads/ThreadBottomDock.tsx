@@ -49,7 +49,7 @@ export interface ThreadBottomDockProps {
   showExecutionPlanCapsule: boolean;
   showComposerGitPill: boolean;
   composerGitSlot?: ReactNode;
-  activeSubagentsSlot?: ReactNode;
+  subagentsSlot?: ReactNode;
   activeTurn: Turn | null;
   composerProps: ThreadComposerAreaProps;
 }
@@ -63,7 +63,7 @@ export function ThreadBottomDock({
   showExecutionPlanCapsule,
   showComposerGitPill,
   composerGitSlot,
-  activeSubagentsSlot,
+  subagentsSlot,
   activeTurn,
   composerProps,
 }: ThreadBottomDockProps) {
@@ -138,9 +138,7 @@ export function ThreadBottomDock({
   }, [activity.composerEditable, cancelPendingFocusFrame, showingInteraction]);
 
   const showCapsules =
-    showExecutionPlanCapsule ||
-    showComposerGitPill ||
-    Boolean(activeSubagentsSlot);
+    showExecutionPlanCapsule || showComposerGitPill || Boolean(subagentsSlot);
 
   const hasQueuedFollowups = Boolean(
     followupQueue && followupQueue.items.length > 0,
@@ -166,7 +164,7 @@ export function ThreadBottomDock({
                 <ExecutionPlanCapsule plan={executionPlan} inline />
               )}
               {showComposerGitPill && composerGitSlot}
-              {activeSubagentsSlot}
+              {subagentsSlot}
             </div>
           </StatusCapsuleGroup>
         </div>

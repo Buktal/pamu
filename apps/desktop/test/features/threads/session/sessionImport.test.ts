@@ -128,6 +128,8 @@ function makeInstanceState(params: {
     lastReasoningEffort: null,
     environment: [],
     config,
+    hiddenModels: [],
+    favoriteModels: [],
   };
   return {
     instance,
@@ -722,7 +724,6 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
         onRenameThread: async () => true,
         onTogglePinThread: async () => {},
         onArchiveThread: async () => {},
-        onExportThread: async () => {},
         onRequestDeleteThread: () => {},
       }),
     );

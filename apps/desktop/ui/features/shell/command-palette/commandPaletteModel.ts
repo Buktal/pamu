@@ -9,7 +9,11 @@ import type {
   WorkspaceFileEntry,
 } from "@pamu/contracts";
 import { fuzzyFilter } from "@/lib/fuzzyFilter";
-import type { SettingsSection } from "@/state";
+import {
+  ORDERED_SETTINGS_SECTIONS,
+  SETTINGS_SECTION_KEYWORDS,
+  type SettingsSection,
+} from "@/state";
 
 export type CommandPaletteEntry =
   | {
@@ -89,69 +93,6 @@ export interface CommandPaletteActionHandlers {
   onSelectWorkspace: (workspaceId: string) => void;
   onOpenAbout: () => void;
 }
-
-const SETTINGS_SECTION_KEYWORDS: Record<SettingsSection, readonly string[]> = {
-  general: [
-    "general",
-    "language",
-    "proxy",
-    "tray",
-    "editor",
-    "通用",
-    "代理",
-    "托盘",
-  ],
-  providers: [
-    "providers",
-    "models",
-    "cli",
-    "api",
-    "claude",
-    "codex",
-    "opencode",
-    "模型",
-    "提供方",
-  ],
-  appearance: [
-    "appearance",
-    "theme",
-    "dark",
-    "light",
-    "zoom",
-    "外观",
-    "主题",
-    "缩放",
-  ],
-  shortcuts: ["shortcuts", "keybindings", "hotkeys", "快捷键"],
-  "extensions-mcp": ["mcp", "extensions", "servers", "扩展"],
-  "extensions-rules-skills": ["rules", "skills", "prompts", "规则", "技能"],
-  usage: ["usage", "tokens", "cost", "runtime", "用量", "统计"],
-  archive: ["archive", "archived", "归档"],
-  "data-storage": [
-    "data",
-    "storage",
-    "backup",
-    "restore",
-    "reset",
-    "数据",
-    "备份",
-    "存储",
-  ],
-  about: ["about", "version", "updates", "关于", "版本", "更新"],
-};
-
-const ORDERED_SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  "general",
-  "providers",
-  "appearance",
-  "shortcuts",
-  "extensions-mcp",
-  "extensions-rules-skills",
-  "usage",
-  "archive",
-  "data-storage",
-  "about",
-];
 
 // Parses raw palette input, detecting the leading '>' command-only filter prefix.
 export function parsePaletteQuery(rawQuery: string): ParsedPaletteQuery {

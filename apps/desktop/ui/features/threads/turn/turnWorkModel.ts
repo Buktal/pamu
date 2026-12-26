@@ -200,6 +200,11 @@ export function toolDisclosureKey(turnId: string, itemId: string): string {
   return `${turnId}:tool:${itemId}`;
 }
 
+// Builds the stable per-thread disclosure key for one expandable plan update item.
+export function planDisclosureKey(turnId: string, itemId: string): string {
+  return `${turnId}:plan:${itemId}`;
+}
+
 // Builds the stable per-thread disclosure key for one expandable reasoning item.
 export function reasoningDisclosureKey(turnId: string, itemId: string): string {
   return `${turnId}:reasoning:${itemId}`;
@@ -707,4 +712,18 @@ export function deriveToolDisplaySummary(item: ToolCallTurnItem): string {
     firstInputString(inputRecord, ["path", "query", "url", "command"]) ??
     item.toolName
   );
+}
+
+// Extracts the latest non-empty trimmed line and its stable line index for streaming reasoning tickers.
+export function resolveStreamingReasoningSummary(
+  text: string,
+): { lineKey: string; text: string } | null {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const trimmed = lines[index]?.trim() ?? "";
+    if (trimmed.length > 0) {
+      return { lineKey: String(index), text: trimmed };
+    }
+  }
+  return null;
 }

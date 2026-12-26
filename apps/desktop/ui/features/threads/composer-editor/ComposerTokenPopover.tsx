@@ -99,7 +99,7 @@ export function ComposerTokenPopover({
       data-testid="composer-token-popover"
       data-trigger={trigger}
       data-slot="popover-content"
-      className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-composer-soft"
+      className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-border bg-menu text-popover-foreground shadow-md"
     >
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1.5">
         <span className="text-xs font-medium text-muted-foreground">

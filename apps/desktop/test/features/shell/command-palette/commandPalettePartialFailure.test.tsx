@@ -87,8 +87,6 @@ describe("Mod+K command palette partial failure resilience", () => {
 
     const result = await executeCommandPaletteSearch({
       query: "index",
-      workspaceId: "ws-1",
-      includeArchived: false,
       fileWorkspaceId: "ws-1",
       worktreePath: null,
       errorFallback: "Thread search failed",
@@ -105,15 +103,12 @@ describe("Mod+K command palette partial failure resilience", () => {
         searchError={result.searchError}
         loading={false}
         unifiedRowCount={rows.length}
-        hasQuery={true}
         trimmedQuery="index"
         shouldSearchThreads={true}
-        effectiveScope="current"
         groupedCommands={groupedCommands}
         groupedHits={{ titleHits: [], messageHits: [], flatHits: [] }}
         fileHits={result.fileHits}
         activeSelectedIndex={0}
-        onSwitchToAllWorkspaces={() => {}}
         onHover={() => {}}
         onSelectHit={() => {}}
         onSelectFile={() => {}}
@@ -177,8 +172,6 @@ describe("Mod+K command palette partial failure resilience", () => {
 
     const result = await executeCommandPaletteSearch({
       query: "zzzz",
-      workspaceId: null,
-      includeArchived: false,
       fileWorkspaceId: "ws-1",
       worktreePath: null,
       errorFallback: "Thread search failed",
@@ -190,15 +183,12 @@ describe("Mod+K command palette partial failure resilience", () => {
         searchError={result.searchError}
         loading={false}
         unifiedRowCount={0}
-        hasQuery={true}
         trimmedQuery="zzzz"
         shouldSearchThreads={true}
-        effectiveScope="all"
         groupedCommands={{ actions: [], workspaces: [], settings: [] }}
         groupedHits={{ titleHits: [], messageHits: [], flatHits: [] }}
         fileHits={result.fileHits}
         activeSelectedIndex={-1}
-        onSwitchToAllWorkspaces={() => {}}
         onHover={() => {}}
         onSelectHit={() => {}}
         onSelectFile={() => {}}

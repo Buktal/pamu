@@ -22,7 +22,6 @@ import { createThreadProjectionStore } from "@/agent/projection";
 import {
   buildSearchHighlightSegments,
   groupSearchHits,
-  resolveDefaultSearchScope,
   searchHitKey,
   stepSearchSelectionIndex,
 } from "@/features/shell/command-palette/threadSearchModel";
@@ -106,11 +105,6 @@ afterEach(() => {
 });
 
 describe("threadSearchModel helpers", () => {
-  test("resolves default scope from active workspace presence", () => {
-    expect(resolveDefaultSearchScope("ws-1")).toBe("current");
-    expect(resolveDefaultSearchScope(null)).toBe("all");
-  });
-
   test("segments CJK, multi-word, case-insensitive, and punctuation queries safely", () => {
     const exactSegments = buildSearchHighlightSegments(
       "检查 OAuth(v2) 认证流程与 OAUTH 回调",

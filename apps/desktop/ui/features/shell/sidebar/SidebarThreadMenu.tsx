@@ -3,16 +3,10 @@
  * Extracted from `SidebarThreadRow.tsx` to keep both files focused and reuse Pamu overlay wrappers.
  */
 
-import type {
-  ForkThreadTarget,
-  Thread,
-  ThreadExportFormat,
-} from "@pamu/contracts";
+import type { ForkThreadTarget, Thread } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   Archive,
-  FileCode2,
-  FileText,
   FolderGit2,
   FolderOpen,
   GitFork,
@@ -59,7 +53,6 @@ export interface SidebarThreadMenuHandlers {
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchive: (thread: Thread) => Promise<void>;
-  onExport: (thread: Thread, format: ThreadExportFormat) => Promise<void>;
   onRequestDelete: (thread: Thread) => void;
 }
 
@@ -217,27 +210,12 @@ export function SidebarThreadContextMenuContent({
   onFork,
   onTogglePin,
   onArchive,
-  onExport,
   onRequestDelete,
 }: SidebarThreadMenuHandlers) {
   const { t } = useTranslation();
   return (
     <AppContextMenuContent>
       <ContextMenuGroup>
-        <AppContextMenuItem
-          onClick={onBeginRename}
-          className="gap-2 px-2 py-1.5"
-        >
-          <Pencil className="size-3.5" />
-          <span>{t("sidebar.renameThread")}</span>
-        </AppContextMenuItem>
-        <ContextForkMenuItem
-          thread={thread}
-          isGitRepo={isGitRepo}
-          forkAvailability={forkAvailability}
-          isForking={isForking}
-          onFork={onFork}
-        />
         <AppContextMenuItem
           onClick={() => void onTogglePin(thread, !isPinned)}
           className="gap-2 px-2 py-1.5"
@@ -255,30 +233,25 @@ export function SidebarThreadContextMenuContent({
           )}
         </AppContextMenuItem>
         <AppContextMenuItem
+          onClick={onBeginRename}
+          className="gap-2 px-2 py-1.5"
+        >
+          <Pencil className="size-3.5" />
+          <span>{t("sidebar.renameThread")}</span>
+        </AppContextMenuItem>
+        <ContextForkMenuItem
+          thread={thread}
+          isGitRepo={isGitRepo}
+          forkAvailability={forkAvailability}
+          isForking={isForking}
+          onFork={onFork}
+        />
+        <AppContextMenuItem
           onClick={() => void onArchive(thread)}
           className="gap-2 px-2 py-1.5"
         >
           <Archive className="size-3.5" />
           <span>{t("sidebar.archiveThread")}</span>
-        </AppContextMenuItem>
-      </ContextMenuGroup>
-
-      <ContextMenuSeparator />
-
-      <ContextMenuGroup>
-        <AppContextMenuItem
-          onClick={() => void onExport(thread, "markdown")}
-          className="gap-2 px-2 py-1.5"
-        >
-          <FileText className="size-3.5" />
-          <span>{t("sidebar.exportMarkdown")}</span>
-        </AppContextMenuItem>
-        <AppContextMenuItem
-          onClick={() => void onExport(thread, "json")}
-          className="gap-2 px-2 py-1.5"
-        >
-          <FileCode2 className="size-3.5" />
-          <span>{t("sidebar.exportJson")}</span>
         </AppContextMenuItem>
       </ContextMenuGroup>
 
@@ -311,7 +284,6 @@ export function SidebarThreadActionMenu({
   onFork,
   onTogglePin,
   onArchive,
-  onExport,
   onRequestDelete,
 }: SidebarThreadMenuHandlers & {
   menuOpen: boolean;
@@ -332,7 +304,7 @@ export function SidebarThreadActionMenu({
               "absolute right-0 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
               menuOpen
                 ? "opacity-100"
-                : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100",
+                : "opacity-0 group-hover/thread:opacity-100 group-has-[:focus-visible]/thread:opacity-100",
             )}
           />
         }
@@ -342,21 +314,6 @@ export function SidebarThreadActionMenu({
 
       <AppDropdownMenuContent align="end" side="bottom" sideOffset={4}>
         <DropdownMenuGroup>
-          <AppDropdownMenuItem
-            onClick={onBeginRename}
-            className="gap-2 px-2 py-1.5"
-          >
-            <Pencil className="size-3.5" />
-            <span>{t("sidebar.renameThread")}</span>
-          </AppDropdownMenuItem>
-          <DropdownForkMenuItem
-            thread={thread}
-            isGitRepo={isGitRepo}
-            forkAvailability={forkAvailability}
-            isForking={isForking}
-            onFork={onFork}
-            onCloseMenu={() => onMenuOpenChange(false)}
-          />
           <AppDropdownMenuItem
             onClick={() => void onTogglePin(thread, !isPinned)}
             className="gap-2 px-2 py-1.5"
@@ -374,32 +331,26 @@ export function SidebarThreadActionMenu({
             )}
           </AppDropdownMenuItem>
           <AppDropdownMenuItem
+            onClick={onBeginRename}
+            className="gap-2 px-2 py-1.5"
+          >
+            <Pencil className="size-3.5" />
+            <span>{t("sidebar.renameThread")}</span>
+          </AppDropdownMenuItem>
+          <DropdownForkMenuItem
+            thread={thread}
+            isGitRepo={isGitRepo}
+            forkAvailability={forkAvailability}
+            isForking={isForking}
+            onFork={onFork}
+            onCloseMenu={() => onMenuOpenChange(false)}
+          />
+          <AppDropdownMenuItem
             onClick={() => void onArchive(thread)}
             className="gap-2 px-2 py-1.5"
           >
             <Archive className="size-3.5" />
             <span>{t("sidebar.archiveThread")}</span>
-          </AppDropdownMenuItem>
-        </DropdownMenuGroup>
-
-        <DropdownMenuSeparator />
-
-        <DropdownMenuGroup>
-          <AppDropdownMenuItem
-            data-testid="sidebar-export-markdown"
-            onClick={() => void onExport(thread, "markdown")}
-            className="gap-2 px-2 py-1.5"
-          >
-            <FileText className="size-3.5" />
-            <span>{t("sidebar.exportMarkdown")}</span>
-          </AppDropdownMenuItem>
-          <AppDropdownMenuItem
-            data-testid="sidebar-export-json"
-            onClick={() => void onExport(thread, "json")}
-            className="gap-2 px-2 py-1.5"
-          >
-            <FileCode2 className="size-3.5" />
-            <span>{t("sidebar.exportJson")}</span>
           </AppDropdownMenuItem>
         </DropdownMenuGroup>
 

@@ -75,15 +75,13 @@ export function getNextPermissionMode(current: PermissionMode): PermissionMode {
   );
   const nextIndex =
     index === -1 ? 0 : (index + 1) % ORDERED_PERMISSION_SPECS.length;
-  return ORDERED_PERMISSION_SPECS[nextIndex]?.id ?? "read_only";
+  return ORDERED_PERMISSION_SPECS[nextIndex]?.id ?? "ask";
 }
 
-// Resolves a provider's persisted permission mode seed for new threads, defaulting to read_only.
+// Resolves a provider's persisted permission mode seed for new threads, defaulting to ask.
 export function resolveProviderSeedPermissionMode(
   settings: DesktopSettings,
   providerId: string,
 ): PermissionMode {
-  return (
-    settings.providerInstances[providerId]?.lastPermissionMode ?? "read_only"
-  );
+  return settings.providerInstances[providerId]?.lastPermissionMode ?? "ask";
 }

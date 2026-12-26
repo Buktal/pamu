@@ -37,7 +37,7 @@ afterEach(() => {
 });
 
 describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows", () => {
-  test("SettingsSidebar preserves full width, shared ShellSidebarHeader, and always-visible search", () => {
+  test("SettingsSidebar supports expanded desktop rail and compact 68px icon rail below lg", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TooltipProvider delay={300}>
@@ -49,29 +49,41 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
     expect(html).toContain('data-testid="settings-sidebar"');
     expect(html).toContain('data-testid="shell-sidebar-header"');
     expect(html).toContain('data-testid="settings-back-to-workspace"');
+    expect(html).toContain("bg-surface");
     expect(html).toContain('data-testid="settings-nav-general"');
     expect(html).toContain('aria-current="page"');
-    expect(html).not.toContain("sr-only truncate lg:not-sr-only");
-    expect(html).not.toContain("hidden h-8 rounded-lg border-border");
+    expect(html).toContain("max-lg:sr-only");
+    expect(html).toContain("pl-3.5");
+    expect(html).toContain("pr-2.5");
+    expect(html).toContain("max-lg:px-2");
+    expect(html).toContain("pamu-scrollbar-hidden");
+    expect(html).toContain("max-lg:rounded-xl");
+    expect(html).toContain("max-lg:text-foreground");
+    expect(html).not.toContain("[scrollbar-gutter:stable]");
+    expect(html).toContain('data-testid="settings-search-trigger-compact"');
     expect(html).toContain('data-testid="shell-sidebar-footer"');
     expect(html).toContain('data-testid="sidebar-theme-toggle"');
     expect(html).toContain('data-testid="sidebar-settings-button"');
     expect(html.match(/data-testid="brand-badge"/g)?.length ?? 0).toBe(1);
   });
 
-  test("ResizableSidebarFrame binds both Workspace and Settings to sidebarWidth with zero jump", () => {
+  test("ResizableSidebarFrame binds Workspace to sidebarWidth and collapses Settings to 68px below lg", () => {
     const settingsFrameHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <ResizableSidebarFrame open resizable={false} platform="windows">
+        <ResizableSidebarFrame
+          open
+          resizable={false}
+          compactBelowLg
+          platform="windows"
+        >
           <div>rail</div>
         </ResizableSidebarFrame>
       </I18nextProvider>,
     );
     expect(settingsFrameHtml).toContain('data-testid="sidebar-static-spacer"');
-    expect(settingsFrameHtml).toContain("width:264px");
-    expect(settingsFrameHtml).toContain("min-width:264px;width:264px");
-    expect(settingsFrameHtml).not.toContain("w-[68px]");
-    expect(settingsFrameHtml).not.toContain("lg:w-[264px]");
+    expect(settingsFrameHtml).toContain("--sidebar-frame-width:264px");
+    expect(settingsFrameHtml).toContain("max-lg:w-17");
+    expect(settingsFrameHtml).toContain("max-lg:min-w-17");
 
     const workspaceFrameHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>

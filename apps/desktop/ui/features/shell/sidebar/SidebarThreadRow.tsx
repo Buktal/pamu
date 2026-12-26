@@ -7,7 +7,6 @@ import {
   type ForkThreadTarget,
   MAX_THREAD_TITLE_CHARS,
   type Thread,
-  type ThreadExportFormat,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { Pin } from "lucide-react";
@@ -80,7 +79,6 @@ interface SidebarThreadRowProps {
   onFork?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePin: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchive: (thread: Thread) => Promise<void>;
-  onExport: (thread: Thread, format: ThreadExportFormat) => Promise<void>;
   onRequestDelete: (thread: Thread) => void;
 }
 
@@ -203,12 +201,12 @@ export function SidebarThreadRow({
   onFork,
   onTogglePin,
   onArchive,
-  onExport,
   onRequestDelete,
 }: SidebarThreadRowProps) {
   const { t } = useTranslation();
   const renameErrorId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
@@ -338,15 +336,23 @@ export function SidebarThreadRow({
   const rowContent = (
     <div
       className={cn(
-        "group/thread relative flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1 text-foreground transition-colors",
-        isSelected ? "bg-selected" : "hover:bg-sidebar-accent",
+        "group/thread relative flex h-8 w-full items-center gap-2 rounded-lg pl-2.5 pr-1.5 text-foreground transition-colors",
+        isSelected
+          ? "bg-selected"
+          : menuOpen || contextMenuOpen
+            ? "bg-sidebar-accent"
+            : "hover:bg-sidebar-accent",
       )}
     >
       <Pressable
         type="button"
-        onClick={onSelect}
+        onClick={(event) => {
+          if (event.detail > 1) return;
+          onSelect();
+        }}
+        onDoubleClick={beginRename}
         title={displayTitle}
-        className="flex h-full min-w-0 flex-1 items-center gap-2 text-left text-base font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left text-base font-normal text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
           <SidebarThreadLeadingIcon
@@ -354,7 +360,7 @@ export function SidebarThreadRow({
             isPinned={isPinned}
           />
         </span>
-        <span className="min-w-0 flex-1 truncate text-base font-normal text-foreground">
+        <span className="pamu-sidebar-fade-mask min-w-0 flex-1 overflow-hidden text-base font-normal whitespace-nowrap text-foreground">
           {displayTitle}
         </span>
       </Pressable>
@@ -363,11 +369,12 @@ export function SidebarThreadRow({
 
       <div className="relative flex min-w-7 shrink-0 items-center justify-end">
         <span
+          data-testid="sidebar-thread-timestamp"
           className={cn(
-            "mr-1 font-sans text-sm text-muted-foreground tabular-nums transition-opacity",
+            "mr-1 font-sans text-sm text-subtle-foreground tabular-nums transition-opacity",
             menuOpen
               ? "pointer-events-none opacity-0"
-              : "group-hover/thread:pointer-events-none group-hover/thread:opacity-0 group-focus-within/thread:pointer-events-none group-focus-within/thread:opacity-0",
+              : "group-hover/thread:pointer-events-none group-hover/thread:opacity-0 group-has-[:focus-visible]/thread:pointer-events-none group-has-[:focus-visible]/thread:opacity-0",
           )}
         >
           {formatRelativeTime(thread.updatedAt, locale)}
@@ -385,7 +392,6 @@ export function SidebarThreadRow({
           onFork={onFork}
           onTogglePin={onTogglePin}
           onArchive={onArchive}
-          onExport={onExport}
           onRequestDelete={onRequestDelete}
         />
       </div>
@@ -393,7 +399,7 @@ export function SidebarThreadRow({
   );
 
   return (
-    <ContextMenu>
+    <ContextMenu open={contextMenuOpen} onOpenChange={setContextMenuOpen}>
       <ContextMenuTrigger render={rowContent} />
       <SidebarThreadContextMenuContent
         thread={thread}
@@ -405,7 +411,6 @@ export function SidebarThreadRow({
         onFork={onFork}
         onTogglePin={onTogglePin}
         onArchive={onArchive}
-        onExport={onExport}
         onRequestDelete={onRequestDelete}
       />
     </ContextMenu>

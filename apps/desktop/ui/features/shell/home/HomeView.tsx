@@ -1,6 +1,6 @@
 /**
  * Renders the centered home workbench canvas.
- * Features a subtle brand watermark, time-of-day greeting, double-layered composer with workspace/branch
+ * Features a time-of-day greeting, double-layered composer with workspace/branch
  * and multi-provider controls powered by the shared `ComposerTray`, and starter prompt chips.
  */
 
@@ -13,8 +13,6 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
-import { BrandWatermark } from "@/components/shell-chrome";
-import { ComposerExtensionsButton } from "@/features/extensions/mcp/ComposerExtensionsButton";
 import { ComposerTray } from "@/features/threads/composer";
 import {
   openWorkspaceWithPicker,
@@ -99,16 +97,10 @@ export function HomeView() {
         className="relative z-10 flex w-full max-w-2xl flex-col items-center"
       >
         <div className="relative mb-10 flex w-full flex-col items-center justify-center sm:mb-8">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-1/2 -mt-[min(3.5rem,9cqh)] aspect-square w-[min(56vw,44cqh,17rem)] -translate-x-1/2 -translate-y-1/2"
-          >
-            <BrandWatermark className="size-full" />
-          </div>
           <h1
             ref={adaptiveGreeting.headingRef}
             data-testid="home-greeting"
-            className="pamu-home-greeting relative z-10 w-full px-4 text-center font-medium text-balance text-foreground"
+            className="pamu-home-greeting relative z-10 w-full px-4 text-center font-medium tracking-tight text-balance text-foreground"
           >
             {greetingText}
           </h1>
@@ -198,20 +190,6 @@ export function HomeView() {
             onExecutionSettingsChange={handleExecutionSettingsChange}
             onOpenProviderSettings={() =>
               openProviderSettings(activeInstanceId)
-            }
-            extensionsControl={
-              <ComposerExtensionsButton
-                workspaceId={activeWorkspace?.id ?? null}
-                worktreePath={selectedExistingWorktreePath}
-                providerInstanceId={
-                  activeProviderSettings.instanceId ??
-                  activeProviderSettings.provider
-                }
-                externalMcpSupported={
-                  resolvedActiveInstance.capabilities.externalMcp
-                }
-                disabled={busy}
-              />
             }
             submitControl={
               <Tooltip>

@@ -3,16 +3,12 @@
  * Always displays all pinned threads first plus recent unpinned items with incremental "Show more" expansion.
  */
 
-import type {
-  ForkThreadTarget,
-  Thread,
-  ThreadExportFormat,
-  Workspace,
-} from "@pamu/contracts";
+import type { ForkThreadTarget, Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   AlertTriangle,
   ChevronRight,
+  Folder,
   FolderGit2,
   FolderOpen,
   MoreHorizontal,
@@ -78,7 +74,6 @@ export interface WorkspaceSidebarGroupProps {
   forkingThreadId?: string | null;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
   onArchiveThread: (thread: Thread) => Promise<void>;
-  onExportThread: (thread: Thread, format: ThreadExportFormat) => Promise<void>;
   onRequestDeleteThread: (thread: Thread) => void;
 }
 
@@ -174,7 +169,7 @@ function WorkspaceOverflowMenu({
               "text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
               alwaysVisible || menuOpen
                 ? "opacity-100"
-                : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+                : "opacity-0 group-hover/workspace:opacity-100 group-has-[:focus-visible]/workspace:opacity-100",
             )}
           />
         }
@@ -250,7 +245,6 @@ export function WorkspaceSidebarGroup({
   forkingThreadId = null,
   onTogglePinThread,
   onArchiveThread,
-  onExportThread,
   onRequestDeleteThread,
 }: WorkspaceSidebarGroupProps) {
   const { t } = useTranslation();
@@ -278,7 +272,7 @@ export function WorkspaceSidebarGroup({
   const headerRow = (
     <div
       className={cn(
-        "group mx-2 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1 transition-colors hover:bg-sidebar-accent",
+        "group/workspace mx-2.5 flex h-8 min-w-0 items-center justify-between gap-1 rounded-lg pr-1.5 transition-colors hover:bg-sidebar-accent",
         isSelectedWorkspace && "bg-selected",
       )}
     >
@@ -287,19 +281,27 @@ export function WorkspaceSidebarGroup({
           <Pressable
             type="button"
             title={workspace.path}
-            className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-1.5 pr-1 text-left text-base font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg pl-2.5 pr-1 text-left text-base font-normal text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
-        <ChevronRight
-          aria-hidden="true"
-          className={cn(
-            "size-3.5 shrink-0 text-subtle-foreground transition-transform duration-150 motion-reduce:transition-none",
-            !isCollapsed && "rotate-90",
-          )}
-        />
         {workspace.available ? (
-          <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+          <span
+            aria-hidden="true"
+            className="flex size-4 shrink-0 items-center justify-center"
+          >
+            {isCollapsed ? (
+              <Folder className="size-4 text-muted-foreground group-hover/workspace:hidden" />
+            ) : (
+              <FolderOpen className="size-4 text-muted-foreground group-hover/workspace:hidden" />
+            )}
+            <ChevronRight
+              className={cn(
+                "hidden size-3.5 text-subtle-foreground transition-transform duration-150 group-hover/workspace:block motion-reduce:transition-none",
+                !isCollapsed && "rotate-90",
+              )}
+            />
+          </span>
         ) : (
           <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
         )}
@@ -332,7 +334,7 @@ export function WorkspaceSidebarGroup({
               name: workspace.name,
             })}
             onClick={onQuickNewThread}
-            className="text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 group-hover:opacity-100 group-focus-within:opacity-100"
+            className="text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 group-hover/workspace:opacity-100 group-has-[:focus-visible]/workspace:opacity-100"
           >
             <Plus className="size-3.5" />
           </Button>
@@ -372,9 +374,9 @@ export function WorkspaceSidebarGroup({
         headerRow
       )}
 
-      <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 px-2 pt-1">
+      <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 px-2.5 pt-1">
         {visible.length === 0 ? (
-          <span className="px-8.5 py-2 text-base text-subtle-foreground">
+          <span className="pl-8.5 pr-2 py-1.5 text-sm text-placeholder-foreground">
             {t("sidebar.noThreadsInWorkspace")}
           </span>
         ) : (
@@ -393,7 +395,6 @@ export function WorkspaceSidebarGroup({
                 onFork={onForkThread}
                 onTogglePin={onTogglePinThread}
                 onArchive={onArchiveThread}
-                onExport={onExportThread}
                 onRequestDelete={onRequestDeleteThread}
               />
             ))}
@@ -408,7 +409,7 @@ export function WorkspaceSidebarGroup({
                     (prev) => prev + SHOW_MORE_THREADS_STEP,
                   )
                 }
-                className="ml-8.5 h-auto justify-start p-0 py-1 text-base font-normal text-subtle-foreground hover:bg-transparent hover:text-foreground"
+                className="ml-8.5 h-auto justify-start p-0 py-1 text-sm font-normal text-subtle-foreground hover:bg-transparent hover:text-foreground"
               >
                 {t("sidebar.showMoreThreads", { count: remainingCount })}
               </Button>

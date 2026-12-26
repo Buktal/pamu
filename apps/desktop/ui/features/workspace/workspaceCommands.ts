@@ -245,9 +245,7 @@ export async function createWorkspaceThread(
     const { settings } = useSettingsStore.getState();
     const providerInstance = settings.providerInstances[params.instanceId];
     const resolvedPermissionMode =
-      params.permissionMode ??
-      providerInstance?.lastPermissionMode ??
-      "read_only";
+      params.permissionMode ?? providerInstance?.lastPermissionMode ?? "ask";
     const provider: ProviderLaunchSpec = providerInstance
       ? buildInstanceProviderSettings(providerInstance)
       : {

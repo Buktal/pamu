@@ -877,7 +877,6 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
       onRenameThread: async () => true,
       onTogglePinThread: async () => {},
       onArchiveThread: async () => {},
-      onExportThread: async () => {},
       onRequestDeleteThread: () => {},
     };
 

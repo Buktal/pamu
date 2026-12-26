@@ -45,6 +45,7 @@ import {
   userPromptTargetId,
 } from "@/features/threads/timeline/timelineModel";
 import { useCopyFeedback } from "@/lib/clipboard";
+import { formatTurnTimestampLabel } from "@/lib/format";
 import {
   CompactionDivider,
   resolveTurnCompactionItem,
@@ -403,7 +404,7 @@ export function UserMessageRow({
         (Boolean(onEditAndResend) && attachments.length > 0)) && (
         <div
           data-testid="user-turn-hover-actions"
-          className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
+          className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
         >
           {text.trim().length > 0 && (
             <CopyMarkdownActionButton
@@ -464,6 +465,85 @@ interface AssistantMessageRowProps {
   onCancelCompaction?: () => void;
   subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
+}
+
+// Renders completed assistant footer icon actions (copy, fork) beside a quiet completion timestamp.
+function AssistantTurnFooterActions({
+  turn,
+  assistantMarkdown,
+  showCopy,
+  showFork,
+  forkContext,
+}: {
+  turn: Turn;
+  assistantMarkdown: string;
+  showCopy: boolean;
+  showFork: boolean;
+  forkContext?: ThreadForkContext;
+}) {
+  const { t, i18n } = useTranslation();
+  const turnForkAvailability =
+    showFork && forkContext
+      ? forkContext.resolveTurnForkAvailability(turn)
+      : null;
+  const isForkingThisTurn =
+    showFork &&
+    forkContext !== undefined &&
+    forkContext.forkingTurnId === turn.id;
+  const timestampLabel =
+    turn.kind === "standard" &&
+    turn.status === "completed" &&
+    !isSyntheticForkNoticeTurn(turn)
+      ? formatTurnTimestampLabel(
+          turn.completedAt ?? turn.startedAt,
+          i18n.language,
+          (time) => t("thread.turnTimestampYesterday", { time }),
+        )
+      : null;
+
+  if (
+    !showCopy &&
+    !(showFork && turnForkAvailability && forkContext) &&
+    !timestampLabel
+  ) {
+    return null;
+  }
+
+  return (
+    <div
+      data-testid="turn-hover-actions"
+      className={cn(
+        "flex items-center gap-1 pt-0.5 transition-opacity duration-150",
+        isForkingThisTurn
+          ? "opacity-100"
+          : "opacity-0 group-hover/assistant-turn:opacity-100 group-focus-within/assistant-turn:opacity-100",
+      )}
+    >
+      {showCopy && (
+        <CopyMarkdownActionButton
+          text={assistantMarkdown}
+          testId="copy-assistant-markdown-button"
+        />
+      )}
+      {showFork && turnForkAvailability && forkContext && (
+        <ForkDestinationMenu
+          turnId={turn.id}
+          isGitRepo={forkContext.isGitRepo}
+          availability={turnForkAvailability}
+          isForking={isForkingThisTurn}
+          onSelectTarget={(target) => forkContext.onForkAtTurn(turn.id, target)}
+        />
+      )}
+      {timestampLabel && (
+        <span
+          data-testid="turn-completed-timestamp"
+          className="ml-1 select-none text-sm tabular-nums text-subtle-foreground"
+        >
+          {timestampLabel}
+        </span>
+      )}
+    </div>
+  );
 }
 
 // Renders one assistant response row with two-level work folding, Markdown prose, calm failure card, and status banners.
@@ -543,11 +623,6 @@ export function AssistantMessageRow({
     turn.status === "completed" &&
     assistantMarkdown.length > 0 &&
     !isSyntheticForkNoticeTurn(turn);
-  const turnForkAvailability = showTurnForkAction
-    ? forkContext.resolveTurnForkAvailability(turn)
-    : null;
-  const isForkingThisTurn =
-    showTurnForkAction && forkContext.forkingTurnId === turn.id;
 
   return (
     <div
@@ -642,36 +717,13 @@ export function AssistantMessageRow({
         restoreContext={checkpointRestoreContext}
       />
 
-      {(showAssistantCopyAction ||
-        (showTurnForkAction && turnForkAvailability && forkContext)) && (
-        <div
-          data-testid="turn-hover-actions"
-          className={cn(
-            "flex items-center gap-1 pt-0.5 transition-opacity",
-            isForkingThisTurn
-              ? "opacity-100"
-              : "opacity-0 group-hover/assistant-turn:opacity-100 group-focus-within/assistant-turn:opacity-100",
-          )}
-        >
-          {showAssistantCopyAction && (
-            <CopyMarkdownActionButton
-              text={assistantMarkdown}
-              testId="copy-assistant-markdown-button"
-            />
-          )}
-          {showTurnForkAction && turnForkAvailability && forkContext && (
-            <ForkDestinationMenu
-              turnId={turn.id}
-              isGitRepo={forkContext.isGitRepo}
-              availability={turnForkAvailability}
-              isForking={isForkingThisTurn}
-              onSelectTarget={(target) =>
-                forkContext.onForkAtTurn(turn.id, target)
-              }
-            />
-          )}
-        </div>
-      )}
+      <AssistantTurnFooterActions
+        turn={turn}
+        assistantMarkdown={assistantMarkdown}
+        showCopy={showAssistantCopyAction}
+        showFork={showTurnForkAction}
+        forkContext={forkContext}
+      />
     </div>
   );
 }
