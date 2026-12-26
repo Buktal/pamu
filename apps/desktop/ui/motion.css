@@ -272,8 +272,7 @@
   opacity: 0.5;
 }
 
-.pamu-effort-slider-thumb,
-.pamu-effort-slider-root [data-slot="slider-thumb"] {
+.pamu-effort-slider-thumb {
   background: var(--effort-slider-thumb);
   transition: left 120ms ease-out;
 }
@@ -292,7 +291,7 @@
   transition: opacity 200ms ease-out;
   background: linear-gradient(
     270deg in oklch shorter hue,
-    var(--info) 0%,
+    var(--effort-slider-max-accent) 0%,
     var(--success) 100%
   );
 }
@@ -322,7 +321,7 @@
 }
 
 .pamu-effort-slider-stop {
-  background: var(--subtle-foreground);
+  background: color-mix(in oklab, var(--foreground) 30%, transparent);
   scale: 1;
   transition:
     scale 120ms ease-out,
@@ -331,12 +330,184 @@
 
 .pamu-effort-slider-stop[data-filled="true"] {
   background: var(--effort-slider-thumb);
-  opacity: 0.35;
+  opacity: 0.3;
 }
 
 .pamu-effort-slider-stop[data-hovered="true"] {
   scale: 1.75;
   opacity: 1;
+}
+
+/* Animated two-eyed agent avatar motion rules; token defaults live exclusively in App.css. */
+.pamu-agent-face-eyes {
+  transform: translate(var(--pamu-face-x, 0px), var(--pamu-face-y, 0px));
+  transition: transform 360ms ease-in-out;
+}
+
+.pamu-agent-face-lids {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.pamu-agent-face [data-eye-expression] {
+  display: none;
+}
+
+.pamu-agent-face[data-expression="dots"] [data-eye-expression="dots"],
+.pamu-agent-face[data-expression="pill"] [data-eye-expression="pill"],
+.pamu-agent-face[data-expression="happy"] [data-eye-expression="happy"],
+.pamu-agent-face[data-expression="sleepy"] [data-eye-expression="sleepy"],
+.pamu-agent-face[data-expression="focused"] [data-eye-expression="focused"],
+.pamu-agent-face[data-expression="sad"] [data-eye-expression="sad"],
+.pamu-agent-face[data-expression="confused"] [data-eye-expression="confused"] {
+  display: inline;
+}
+
+.pamu-agent-face[data-motion="blink"] .pamu-agent-face-lids {
+  animation: pamu-face-blink var(--pamu-face-blink-time, 230ms) ease-in-out
+    var(--pamu-face-blinks, 2);
+}
+
+.pamu-agent-face[data-motion="morph"] .pamu-agent-face-lids {
+  animation: pamu-face-morph 180ms ease-in-out;
+}
+
+.pamu-agent-face[data-motion="hop"] .pamu-agent-face-bounce {
+  animation: pamu-face-hop 240ms ease-in-out var(--pamu-face-hops, 2);
+}
+
+.pamu-agent-face-closed {
+  opacity: 0;
+}
+
+.pamu-agent-face[data-motion="blink"] .pamu-agent-face-closed {
+  animation: pamu-face-closed-blink var(--pamu-face-blink-time, 230ms)
+    ease-in-out var(--pamu-face-blinks, 2);
+}
+
+.pamu-agent-face[data-motion="morph"] .pamu-agent-face-closed {
+  animation: pamu-face-closed-morph 180ms ease-in-out;
+}
+
+.pamu-agent-face[data-motion="float"] .pamu-agent-face-bounce {
+  animation: pamu-face-float 600ms ease-in-out var(--pamu-face-floats, 1);
+}
+
+.pamu-agent-face[data-motion="shake"] .pamu-agent-face-bounce {
+  animation: pamu-face-shake 90ms linear var(--pamu-face-shakes, 3);
+}
+
+.pamu-agent-face[data-motion="dots-wave"] [data-eye-expression="dots"] circle {
+  animation: pamu-face-dot-float 500ms ease-in-out both;
+}
+
+.pamu-agent-face[data-motion="dots-wave"]
+  [data-eye-expression="dots"]
+  circle:nth-child(2) {
+  animation-delay: 200ms;
+}
+
+.pamu-agent-face[data-motion="dots-wave"]
+  [data-eye-expression="dots"]
+  circle:nth-child(3) {
+  animation-delay: 400ms;
+}
+
+@keyframes pamu-face-blink {
+  0%,
+  70%,
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  35% {
+    transform: scaleY(0.333333);
+    opacity: 0;
+  }
+}
+
+@keyframes pamu-face-closed-blink {
+  0%,
+  70%,
+  100% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+
+@keyframes pamu-face-morph {
+  0%,
+  100% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  40%,
+  50% {
+    transform: scaleY(0.333333);
+    opacity: 0;
+  }
+}
+
+@keyframes pamu-face-closed-morph {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  40%,
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes pamu-face-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  30% {
+    transform: translateY(-0.5px);
+  }
+  70% {
+    transform: translateY(0.5px);
+  }
+}
+
+@keyframes pamu-face-shake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(-0.9px, -0.35px);
+  }
+  75% {
+    transform: translate(0.9px, 0.35px);
+  }
+}
+
+@keyframes pamu-face-dot-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes pamu-face-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  35% {
+    transform: translateY(-1px);
+  }
+  70% {
+    transform: translateY(0.7px);
+  }
 }
 
 /* Reduced-motion safety net across all keyframes, reveals, shimmer, progress, particles, and transitions. */
@@ -403,7 +574,6 @@
   .pamu-collapsible-panel > .pamu-collapsible-inner,
   .pamu-toast-root,
   .pamu-effort-slider-thumb,
-  .pamu-effort-slider-root [data-slot="slider-thumb"],
   .pamu-effort-slider-fill,
   .pamu-effort-slider-fill::before,
   .pamu-effort-slider-stop,
@@ -415,5 +585,15 @@
   .pamu-toast-root[data-starting-style],
   .pamu-toast-root[data-ending-style] {
     transform: none;
+  }
+
+  .pamu-agent-face [data-eye-expression="dots"] circle,
+  .pamu-agent-face-body,
+  .pamu-agent-face-lids,
+  .pamu-agent-face-closed,
+  .pamu-agent-face-eyes,
+  .pamu-agent-face-bounce {
+    animation: none;
+    transition: none;
   }
 }

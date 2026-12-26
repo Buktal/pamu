@@ -20,6 +20,7 @@ import {
 import { useCopyFeedback } from "@/lib/clipboard";
 import {
   type CodeThemeMode,
+  type HighlightedCodeLine,
   type HighlightedCodeResult,
   normalizeCodeLanguage,
 } from "./shikiHighlighter";
@@ -80,6 +81,30 @@ function resolveCodeIconFileName(language: string): string {
   return CODE_ICON_FILENAMES[key] ?? `snippet.${key}`;
 }
 
+// Renders inline tokenized spans for a single Shiki-highlighted line.
+export function ShikiTokenSpans({ line }: { line: HighlightedCodeLine }) {
+  return (
+    <>
+      {line.tokens.map((token) => {
+        const styleFlag = token.fontStyle ?? 0;
+        return (
+          <span
+            key={`tok-${line.lineNumber}-${token.offset}`}
+            style={token.color ? { color: token.color } : undefined}
+            className={cn(
+              (styleFlag & SHIKI_FONT_ITALIC) !== 0 && "italic",
+              (styleFlag & SHIKI_FONT_BOLD) !== 0 && "font-semibold",
+              (styleFlag & SHIKI_FONT_UNDERLINE) !== 0 && "underline",
+            )}
+          >
+            {token.content}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 // Renders tokenized Shiki lines as inline spans separated by exact '\n' characters so manual copy matches plain text.
 function MarkdownHighlightedCode({
   result,
@@ -92,22 +117,7 @@ function MarkdownHighlightedCode({
         const isLastLine = line.lineNumber === result.lines.length;
         return (
           <Fragment key={`line-${line.lineNumber}`}>
-            {line.tokens.map((token) => {
-              const styleFlag = token.fontStyle ?? 0;
-              return (
-                <span
-                  key={`tok-${line.lineNumber}-${token.offset}`}
-                  style={token.color ? { color: token.color } : undefined}
-                  className={cn(
-                    (styleFlag & SHIKI_FONT_ITALIC) !== 0 && "italic",
-                    (styleFlag & SHIKI_FONT_BOLD) !== 0 && "font-semibold",
-                    (styleFlag & SHIKI_FONT_UNDERLINE) !== 0 && "underline",
-                  )}
-                >
-                  {token.content}
-                </span>
-              );
-            })}
+            <ShikiTokenSpans line={line} />
             {isLastLine ? null : "\n"}
           </Fragment>
         );

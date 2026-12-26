@@ -55,7 +55,7 @@ export function SegmentedControl<T extends string>({
       }}
       aria-label={ariaLabel}
       data-testid={testId}
-      spacing={0}
+      spacing={isPill ? 1 : 0}
       className={cn(
         isPill
           ? "inline-flex h-7 items-center gap-0.5 rounded-full bg-surface p-0.5"
@@ -73,7 +73,7 @@ export function SegmentedControl<T extends string>({
           data-testid={option.testId}
           className={cn(
             isPill
-              ? "inline-flex h-6 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-none [&_svg:not([class*='size-'])]:size-3.5"
+              ? "inline-flex h-6 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground aria-pressed:bg-background data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-none [&_svg:not([class*='size-'])]:size-3.5"
               : cn(
                   "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-selected data-pressed:text-foreground data-pressed:shadow-xs",
                   size === "xs"

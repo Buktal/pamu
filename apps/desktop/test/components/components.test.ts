@@ -5,6 +5,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -67,12 +69,15 @@ import {
   AppTooltipContent,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import {
+  SettingsDashedEmptyState,
+  SettingsResourceGroupHeader,
+} from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   BrandBadge,
-  BrandWatermark,
   ShellSidebarFooter,
   ShellSidebarHeader,
   WindowControls,
@@ -278,6 +283,24 @@ describe("components/ composition layer", () => {
     expect(segmentedHtml).toContain('data-testid="seg-files"');
     expect(segmentedHtml).toContain("data-pressed");
 
+    const pillSegmentedHtml = renderToStaticMarkup(
+      createElement(SegmentedControl, {
+        value: "daily",
+        onValueChange: () => {},
+        ariaLabel: "Heatmap mode",
+        variant: "pill",
+        options: [
+          { value: "daily", label: "Daily", testId: "pill-daily" },
+          { value: "weekly", label: "Weekly", testId: "pill-weekly" },
+        ],
+      }),
+    );
+    expect(pillSegmentedHtml).toContain('data-spacing="1"');
+    expect(pillSegmentedHtml).not.toContain('data-spacing="0"');
+    expect(pillSegmentedHtml).toContain("rounded-full");
+    expect(pillSegmentedHtml).toContain("data-pressed:bg-background");
+    expect(pillSegmentedHtml).toContain("aria-pressed:bg-background");
+
     const badgeHtml = renderToStaticMarkup(
       createElement(StatusBadge, { tone: "success", shape: "pill" }, "Ready"),
     );
@@ -311,7 +334,10 @@ describe("components/ composition layer", () => {
     expect(fieldHtml).toContain('data-slot="input-group"');
     expect(fieldHtml).toContain('data-slot="kbd"');
     expect(fieldHtml).toContain("text-destructive-surface-foreground");
-    expect(fieldHtml).toContain("in-data-[slot=tooltip-content]:bg-surface");
+    expect(fieldHtml).toContain("pamu-kbd");
+    expect(fieldHtml).toContain(
+      "in-data-[slot=tooltip-content]:text-muted-foreground",
+    );
 
     const inputGroupBtnHtml = renderToStaticMarkup(
       createElement(InputGroupButton, { size: "icon-xs" }, "×"),
@@ -472,19 +498,18 @@ describe("components/ composition layer", () => {
     ).toBeNull();
   });
 
-  test("BrandBadge uses canonical pamu.svg emblem and BrandWatermark shares its open-ribbon P path", () => {
+  test("BrandBadge renders canonical pamu.svg emblem cleanly", () => {
+    const svgSource = readFileSync(
+      resolve(import.meta.dir, "../../public/pamu.svg"),
+      "utf8",
+    );
+    const ribbonPath =
+      "M 110,456 A 14,14 0 0 1 96,442 V 208 A 152,152 0 0 1 248,56 H 276 A 152,152 0 0 1 276,360 H 214 A 14,14 0 0 1 200,346 V 294 A 14,14 0 0 1 214,280 H 276 A 72,72 0 0 0 276,136 H 248 A 72,72 0 0 0 176,208 V 442 A 14,14 0 0 1 162,456 Z";
+    expect(svgSource).toContain(ribbonPath);
+
     const badgeHtml = renderToStaticMarkup(createElement(BrandBadge));
     expect(badgeHtml).toContain("pamu-brand-badge");
     expect(badgeHtml).toContain('src="/pamu.svg"');
-
-    const watermarkHtml = renderToStaticMarkup(createElement(BrandWatermark));
-    expect(watermarkHtml).toContain("pamu-brand-watermark");
-    expect(watermarkHtml).toContain(
-      "M 110,456 A 14,14 0 0 1 96,442 V 208 A 152,152 0 0 1 248,56",
-    );
-    expect(watermarkHtml).toContain("V 294 A 14,14 0 0 1 214,280");
-    expect(watermarkHtml).not.toContain('id="pamu-watermark-blur"');
-    expect(watermarkHtml).not.toContain("opacity-[0.06]");
   });
 
   test("closed Dialog, AlertDialog, and ConfirmDialog keep overlay portals and modal scopes unmounted", () => {
@@ -872,11 +897,64 @@ describe("components/ composition layer", () => {
       );
       expect(footerHtml).toContain('data-testid="shell-sidebar-footer"');
       expect(footerHtml).toContain('aria-current="page"');
+      expect(footerHtml).toContain(
+        `aria-label="${i18n.t("settings.backToWorkspace")}"`,
+      );
+      expect(footerHtml).not.toContain("lucide-laptop");
       expect(footerHtml).not.toContain("disabled=");
+
+      const workspaceFooterHtml = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(
+            TooltipProvider,
+            { delay: 300 },
+            createElement(ShellSidebarFooter, {
+              theme: "system",
+              onCycleTheme: () => {},
+              settingsActive: false,
+              onOpenSettings: () => {},
+            }),
+          ),
+        ),
+      );
+      expect(workspaceFooterHtml).toContain(
+        `aria-label="${i18n.t("sidebar.settings")}"`,
+      );
+      expect(workspaceFooterHtml).not.toContain('aria-current="page"');
       expect(footerHtml).not.toContain("hidden lg:flex");
       expect(footerHtml).not.toContain("lg:flex-row");
     } finally {
       resetAppStateForTests();
     }
+  });
+
+  test("SettingsLayout resource primitives render tabular counts and dashed empty states", () => {
+    const headerHtml = renderToStaticMarkup(
+      createElement(SettingsResourceGroupHeader, {
+        title: "Configured",
+        count: 3,
+        actions: createElement(Button, { variant: "outline" }, "New"),
+      }),
+    );
+    expect(headerHtml).toContain("Configured");
+    expect(headerHtml).toContain("tabular-nums");
+    expect(headerHtml).toContain("3");
+    expect(headerHtml).toContain('data-variant="outline"');
+
+    const emptyHtml = renderToStaticMarkup(
+      createElement(SettingsDashedEmptyState, {
+        testId: "res-empty",
+        title: "No servers",
+        description: "Add one to start.",
+        action: createElement(Button, { variant: "default" }, "Add"),
+      }),
+    );
+    expect(emptyHtml).toContain('data-testid="res-empty"');
+    expect(emptyHtml).toContain("border-dashed");
+    expect(emptyHtml).toContain("No servers");
+    expect(emptyHtml).toContain("Add one to start.");
+    expect(emptyHtml).toContain('data-variant="default"');
   });
 });

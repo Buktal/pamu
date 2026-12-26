@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   createImeCompositionGuard,
+  handleImeSafeSearchEscape,
   IME_POST_COMPOSITION_GRACE_MS,
   isSubmitEnterBlocked,
 } from "@/lib/ime";
@@ -67,5 +68,61 @@ describe("IME composition grace guard", () => {
       true,
     );
     expect(isSubmitEnterBlocked(enterEvent(), guard)).toBe(false);
+  });
+
+  test("handleImeSafeSearchEscape clears query only on non-composing unmodified Escape", () => {
+    const makeEscape = (overrides: Record<string, unknown> = {}) => {
+      let prevented = false;
+      let stopped = false;
+      return {
+        event: {
+          key: "Escape",
+          keyCode: 27,
+          defaultPrevented: false,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          shiftKey: false,
+          isComposing: false,
+          preventDefault: () => {
+            prevented = true;
+          },
+          stopPropagation: () => {
+            stopped = true;
+          },
+          ...overrides,
+        },
+        state: () => ({ prevented, stopped }),
+      };
+    };
+
+    let cleared = 0;
+    const composing = makeEscape({ isComposing: true });
+    handleImeSafeSearchEscape(composing.event, "abc", () => {
+      cleared += 1;
+    });
+    expect(composing.state()).toEqual({ prevented: false, stopped: true });
+    expect(cleared).toBe(0);
+
+    const empty = makeEscape();
+    handleImeSafeSearchEscape(empty.event, "", () => {
+      cleared += 1;
+    });
+    expect(empty.state()).toEqual({ prevented: false, stopped: false });
+    expect(cleared).toBe(0);
+
+    const modified = makeEscape({ ctrlKey: true });
+    handleImeSafeSearchEscape(modified.event, "abc", () => {
+      cleared += 1;
+    });
+    expect(modified.state()).toEqual({ prevented: false, stopped: false });
+    expect(cleared).toBe(0);
+
+    const plain = makeEscape();
+    handleImeSafeSearchEscape(plain.event, "abc", () => {
+      cleared += 1;
+    });
+    expect(plain.state()).toEqual({ prevented: true, stopped: true });
+    expect(cleared).toBe(1);
   });
 });

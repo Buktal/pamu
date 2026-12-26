@@ -1,22 +1,21 @@
 /**
- * Cross-file contract tests for GitHub Issue Forms (`BUG_REPORT_AREAS`, triage labels,
- * UUIDv4 Error ID placeholder, `.zip` upload accept list, Discussions routing) and
- * `.config/cliff.toml` presence.
+ * Cross-file contract tests for GitHub Issue Forms (`bug_report.yml` fields,
+ * triage labels, pre-fill query parameter sync, `.zip` upload accept list, Discussions routing)
+ * and `.config/cliff.toml` presence.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { BUG_REPORT_AREAS } from "@pamu/desktop/feedback-links";
+import {
+  BUG_REPORT_ENVIRONMENT_FIELD_ID,
+  buildBugReportUrl,
+} from "@pamu/desktop/feedback-links";
 
 import { REPO_ROOT, readRepoUtf8 } from "./support";
 
 interface IssueFormField {
   type: string;
   id?: string;
-  attributes?: {
-    placeholder?: string;
-    options?: Array<string | { label: string; required?: boolean }>;
-  };
   validations?: {
     required?: boolean;
     accept?: string;
@@ -24,6 +23,7 @@ interface IssueFormField {
 }
 
 interface BugReportForm {
+  title?: string;
   labels: string[];
   body: IssueFormField[];
 }
@@ -36,34 +36,55 @@ interface IssueTemplateConfig {
 }
 
 describe("GitHub Issue Templates", () => {
-  test("bug_report.yml stays synced with BUG_REPORT_AREAS, triage labels, Error ID, and .zip upload", () => {
+  test("bug_report.yml stays minimal and synced with triage labels, pre-fill params, and .zip upload", () => {
     const form = Bun.YAML.parse(
       readRepoUtf8(".github", "ISSUE_TEMPLATE", "bug_report.yml"),
     ) as BugReportForm;
 
     expect(form.labels).toEqual(["bug", "needs-triage"]);
+    expect(form.title).toBe("[Bug]: ");
+
+    const interactiveFields = form.body.filter(
+      (item) => item.type !== "markdown",
+    );
+    expect(interactiveFields.map((item) => item.id)).toEqual([
+      "description",
+      BUG_REPORT_ENVIRONMENT_FIELD_ID,
+      "attachments",
+    ]);
 
     const byId = new Map<string, IssueFormField>();
-    for (const item of form.body) {
+    for (const item of interactiveFields) {
       if (item.id) byId.set(item.id, item);
     }
 
-    const area = byId.get("area");
-    expect(area?.type).toBe("dropdown");
-    expect(area?.validations?.required).toBe(true);
-    expect(area?.attributes?.options).toEqual([...BUG_REPORT_AREAS]);
+    const description = byId.get("description");
+    expect(description?.type).toBe("textarea");
+    expect(description?.validations?.required).toBe(true);
 
-    const errorId = byId.get("error_id");
-    expect(errorId?.type).toBe("input");
-    expect(errorId?.validations?.required).not.toBe(true);
-    expect(errorId?.attributes?.placeholder).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    );
+    const environment = byId.get(BUG_REPORT_ENVIRONMENT_FIELD_ID);
+    expect(environment?.type).toBe("input");
+    expect(environment?.validations?.required).toBe(false);
 
     const attachments = byId.get("attachments");
     expect(attachments?.type).toBe("upload");
     expect(attachments?.validations?.required).toBe(false);
     expect(attachments?.validations?.accept).toContain(".zip");
+    expect(attachments?.validations?.accept).toContain(".png");
+
+    const sampleUrl = new URL(
+      buildBugReportUrl({
+        version: "0.1.0",
+        platform: "windows",
+        packagingKind: "nsis",
+        errorId: "550e8400-e29b-41d4-a716-446655440000",
+        title: "Test",
+      }),
+    );
+    for (const key of sampleUrl.searchParams.keys()) {
+      if (key === "template" || key === "title") continue;
+      expect(byId.has(key)).toBe(true);
+    }
   });
 
   test("config.yml disables blank issues and routes feature ideas to GitHub Discussions", () => {

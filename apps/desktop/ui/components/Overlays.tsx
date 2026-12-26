@@ -6,6 +6,7 @@
 
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import { X } from "lucide-react";
 import * as React from "react";
@@ -34,7 +35,6 @@ import {
   HoverCardTrigger,
   HoverCardContent as UiHoverCardContent,
 } from "@/components/ui/hover-card";
-import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
 import {
   Tooltip,
   TooltipProvider,
@@ -43,6 +43,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
 import { Button } from "./Button";
+import { ShortcutKbd } from "./FormField";
 
 export {
   HoverCard,
@@ -225,19 +226,42 @@ export function AppAlertDialogContent({
   );
 }
 
-// Renders a floating PopoverContent styled with DESIGN.md popover surface and border tokens.
+export type AppPopoverContentProps = PopoverPrimitive.Popup.Props &
+  Pick<
+    PopoverPrimitive.Positioner.Props,
+    "align" | "alignOffset" | "anchor" | "side" | "sideOffset"
+  >;
+
+// Renders a floating PopoverContent styled with DESIGN.md popover surface and border tokens, with optional external anchor support.
 export function AppPopoverContent({
   className,
+  anchor,
+  align = "center",
+  alignOffset = 0,
+  side = "bottom",
+  sideOffset = 4,
   ...props
-}: React.ComponentProps<typeof UiPopoverContent>) {
+}: AppPopoverContentProps) {
   return (
-    <UiPopoverContent
-      className={cn(
-        "rounded-xl border border-border bg-popover text-base text-popover-foreground ring-0",
-        className,
-      )}
-      {...props}
-    />
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Positioner
+        anchor={anchor}
+        align={align}
+        alignOffset={alignOffset}
+        side={side}
+        sideOffset={sideOffset}
+        className="isolate z-50"
+      >
+        <PopoverPrimitive.Popup
+          data-slot="popover-content"
+          className={cn(
+            "z-50 flex w-72 origin-(--transform-origin) flex-col gap-2.5 rounded-xl border border-border bg-popover p-2.5 text-base text-popover-foreground shadow-md ring-0 outline-hidden duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=inline-end]:slide-in-from-left-2 data-[side=inline-start]:slide-in-from-right-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+            className,
+          )}
+          {...props}
+        />
+      </PopoverPrimitive.Positioner>
+    </PopoverPrimitive.Portal>
   );
 }
 
@@ -271,11 +295,38 @@ export function AppTooltipContent({
     <UiTooltipContent
       sideOffset={sideOffset}
       className={cn(
-        "rounded-lg border border-border bg-tooltip px-2.5 py-1 text-sm text-tooltip-foreground shadow-sm [&>[data-side]]:hidden [&_svg]:hidden",
+        "gap-2 rounded-lg border border-border bg-tooltip px-2.5 py-1 text-sm text-tooltip-foreground shadow-sm has-data-[slot=kbd]:pr-1 [&>[data-side]]:hidden [&_svg]:hidden",
         className,
       )}
       {...props}
     />
+  );
+}
+
+// Consistent tooltip label paired with a flat keyboard shortcut keycap pill.
+export function ShortcutTooltipContent({
+  label,
+  shortcut,
+  isMac,
+}: {
+  label: string;
+  shortcut: string;
+  isMac: boolean;
+}) {
+  return (
+    <>
+      <span className="text-sm font-medium text-tooltip-foreground">
+        {label}
+      </span>
+      <ShortcutKbd
+        className={cn(
+          "h-5 shrink-0 px-1.5 text-xs font-medium",
+          isMac ? "font-sans tracking-normal" : "font-mono",
+        )}
+      >
+        {shortcut}
+      </ShortcutKbd>
+    </>
   );
 }
 

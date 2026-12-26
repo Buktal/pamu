@@ -4,13 +4,12 @@
  */
 import type { DesktopUpdatePackagingKind, HostPlatform } from "@pamu/contracts";
 import { openExternalUrl } from "@/agent/shell";
-import { type BugReportArea, buildBugReportUrl } from "@/lib/feedbackLinks";
+import { buildBugReportUrl } from "@/lib/feedbackLinks";
 import { appToast } from "@/state/toast";
 import { useWorkbenchSyncStore } from "@/state/workbenchSyncStore";
 import { useSettingsStore } from "./settingsStore";
 
 export interface BugReportActionOptions {
-  area?: BugReportArea;
   errorId?: string | null;
   title?: string | null;
   packagingKind?: DesktopUpdatePackagingKind | null;
@@ -49,7 +48,6 @@ export function buildCurrentBugReportUrl(
       snapshot?.packagingKind !== undefined
         ? snapshot.packagingKind
         : (options.packagingKind ?? updateMeta?.packagingKind),
-    area: options.area,
     errorId: options.errorId,
     title: options.title,
   });

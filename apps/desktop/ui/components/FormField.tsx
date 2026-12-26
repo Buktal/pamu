@@ -1,12 +1,13 @@
 /**
- * DESIGN.md-aligned form field, search input group, and keyboard-shortcut keycap wrappers
- * over CLI-owned `@/components/ui/field`, `@/components/ui/input-group`, and `@/components/ui/kbd`.
+ * DESIGN.md-aligned form field, select, checkbox, search input group, and keyboard-shortcut keycap wrappers
+ * over CLI-owned `@/components/ui/field`, `@/components/ui/input-group`, `@/components/ui/kbd`, and Base UI primitives.
  */
 
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
+import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type * as React from "react";
 import {
   Field,
@@ -49,14 +50,14 @@ export function FormFieldLabel({
   );
 }
 
-// Renders a FieldDescription sized with DESIGN.md secondary metadata typography.
+// Renders a FieldDescription sized with DESIGN.md secondary metadata typography for clear title separation.
 export function FormFieldDescription({
   className,
   ...props
 }: React.ComponentProps<typeof FieldDescription>) {
   return (
     <FieldDescription
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-sm text-subtle-foreground", className)}
       {...props}
     />
   );
@@ -152,7 +153,7 @@ export function InputGroupButton({
   );
 }
 
-// Renders a compact monospace keycap indicator with readable contrast inside both surfaces and same-theme tooltips.
+// Renders a tactile monospace keycap indicator that stays flat and quiet inside same-theme tooltips.
 export function ShortcutKbd({
   className,
   ...props
@@ -160,7 +161,7 @@ export function ShortcutKbd({
   return (
     <Kbd
       className={cn(
-        "border border-border-subtle bg-surface font-mono text-sm text-muted-foreground in-data-[slot=tooltip-content]:bg-surface in-data-[slot=tooltip-content]:text-tooltip-foreground dark:in-data-[slot=tooltip-content]:bg-surface",
+        "pamu-kbd font-mono text-sm text-foreground in-data-[slot=tooltip-content]:text-muted-foreground",
         className,
       )}
       {...props}
@@ -206,6 +207,134 @@ export function AppTextarea({
       )}
       {...props}
     />
+  );
+}
+
+export interface AppSelectOption<T extends string> {
+  value: T;
+  label: React.ReactNode;
+  icon?: React.ReactNode;
+  disabled?: boolean;
+  mono?: boolean;
+  testId?: string;
+}
+
+export interface AppSelectProps<T extends string> {
+  id?: string;
+  value: T;
+  onValueChange: (value: T) => void;
+  options: readonly AppSelectOption<T>[];
+  ariaLabel: string;
+  placeholder?: React.ReactNode;
+  disabled?: boolean;
+  align?: "start" | "center" | "end";
+  triggerClassName?: string;
+  popupClassName?: string;
+  testId?: string;
+}
+
+// Renders a single-select dropdown built on Base UI Select styled to DESIGN.md input and menu tokens.
+export function AppSelect<T extends string>({
+  id,
+  value,
+  onValueChange,
+  options,
+  ariaLabel,
+  placeholder,
+  disabled = false,
+  align = "end",
+  triggerClassName,
+  popupClassName,
+  testId,
+}: AppSelectProps<T>) {
+  const selected = options.find((opt) => opt.value === value);
+  const items = options.map((opt) => ({ value: opt.value, label: opt.label }));
+
+  return (
+    <SelectPrimitive.Root
+      value={value}
+      items={items}
+      disabled={disabled}
+      onValueChange={(next) => {
+        if (typeof next === "string" && next !== value) {
+          onValueChange(next as T);
+        }
+      }}
+    >
+      <SelectPrimitive.Trigger
+        id={id}
+        aria-label={ariaLabel}
+        data-testid={testId}
+        className={cn(
+          "flex h-8 w-48 min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg border border-input-border bg-input px-3 text-base font-normal whitespace-nowrap text-foreground transition-colors outline-none hover:border-input-border-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
+          triggerClassName,
+        )}
+      >
+        <SelectPrimitive.Value className="flex min-w-0 items-center gap-2 truncate">
+          {selected ? (
+            <>
+              {selected.icon && (
+                <span className="inline-flex shrink-0 items-center text-muted-foreground [&_svg]:size-3.5">
+                  {selected.icon}
+                </span>
+              )}
+              <span className={cn("truncate", selected.mono && "font-mono")}>
+                {selected.label}
+              </span>
+            </>
+          ) : (
+            <span className="truncate text-subtle-foreground">
+              {placeholder}
+            </span>
+          )}
+        </SelectPrimitive.Value>
+        <SelectPrimitive.Icon className="inline-flex shrink-0 text-subtle-foreground">
+          <ChevronDown className="size-3.5" />
+        </SelectPrimitive.Icon>
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Positioner
+          side="bottom"
+          align={align}
+          sideOffset={6}
+          alignItemWithTrigger={false}
+          className="z-50"
+        >
+          <SelectPrimitive.Popup
+            className={cn(
+              "max-h-72 min-w-(--anchor-width) overflow-y-auto rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground shadow-md outline-none",
+              popupClassName,
+            )}
+          >
+            <SelectPrimitive.List className="flex flex-col gap-0.5">
+              {options.map((opt) => (
+                <SelectPrimitive.Item
+                  key={opt.value}
+                  value={opt.value}
+                  disabled={opt.disabled}
+                  data-testid={opt.testId}
+                  className="flex min-h-7 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 whitespace-nowrap text-popover-foreground transition-colors outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-highlighted:bg-menu-hover data-highlighted:text-foreground"
+                >
+                  <SelectPrimitive.ItemText className="flex min-w-0 items-center gap-2 truncate">
+                    {opt.icon && (
+                      <span className="inline-flex shrink-0 items-center text-muted-foreground [&_svg]:size-3.5">
+                        {opt.icon}
+                      </span>
+                    )}
+                    <span className={cn("truncate", opt.mono && "font-mono")}>
+                      {opt.label}
+                    </span>
+                  </SelectPrimitive.ItemText>
+                  <SelectPrimitive.ItemIndicator className="inline-flex shrink-0 text-foreground">
+                    <Check className="size-3.5" />
+                  </SelectPrimitive.ItemIndicator>
+                </SelectPrimitive.Item>
+              ))}
+            </SelectPrimitive.List>
+          </SelectPrimitive.Popup>
+        </SelectPrimitive.Positioner>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
   );
 }
 

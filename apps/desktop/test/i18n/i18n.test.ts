@@ -164,10 +164,10 @@ describe("i18n domain locality, parity, and terminology", () => {
     expect(zhViolations).toEqual([]);
     expect(enViolations).toEqual([]);
     expect(errorsZh["errors.codes.credential_vault_unreadable"]).toContain(
-      "设置 → 备份与重置 → 清除密钥",
+      "设置 → 数据与备份 → 清除凭据",
     );
     expect(errorsEn["errors.codes.credential_vault_unreadable"]).toContain(
-      "Settings → Backup & reset → Clear keys",
+      "Settings → Data & backup → Clear credentials",
     );
     expect(errorsZh["errors.codes.marketplace_agent_not_found"]).toContain(
       "设置 → 智能体市场",

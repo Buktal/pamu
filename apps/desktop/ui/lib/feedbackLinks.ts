@@ -1,7 +1,7 @@
 /**
  * Pure, host-independent GitHub feedback URL builder and privacy boundary constants.
- * Mirrors `.github/ISSUE_TEMPLATE/bug_report.yml` area options and enforces an explicit allowlist
- * of non-sensitive query parameters (`template`, `title`, `area`, `version`, `environment`, `error_id`).
+ * Mirrors `.github/ISSUE_TEMPLATE/bug_report.yml` (`environment` field) and enforces an explicit
+ * allowlist of non-sensitive query parameters (`template`, `title`, `environment`).
  */
 import type { DesktopUpdatePackagingKind, HostPlatform } from "@pamu/contracts";
 import { stripAsciiControlCharacters } from "./externalUrl";
@@ -18,25 +18,13 @@ export const PAMU_BUG_REPORT_BASE_URL =
 export const PAMU_DISCUSSIONS_IDEAS_URL =
   "https://github.com/Buktal/pamu/discussions/categories/ideas";
 
-/** Canonical area dropdown options matching `.github/ISSUE_TEMPLATE/bug_report.yml` verbatim. */
-export const BUG_REPORT_AREAS = [
-  "Desktop UI & Shell",
-  "Thread & Turn Execution",
-  "Providers & CLI Discovery",
-  "Workspace Files, Git & Terminal",
-  "Auto-Updater & Diagnostics",
-  "Packaging, Install & CI",
-  "Docs",
-  "Not sure",
-] as const;
-
-export type BugReportArea = (typeof BUG_REPORT_AREAS)[number];
+/** Canonical form field ID in `.github/ISSUE_TEMPLATE/bug_report.yml` for version, OS, and Error ID. */
+export const BUG_REPORT_ENVIRONMENT_FIELD_ID = "environment";
 
 export interface BugReportUrlOptions {
   version?: string | null;
   platform?: HostPlatform | null;
   packagingKind?: DesktopUpdatePackagingKind | null;
-  area?: BugReportArea;
   errorId?: string | null;
   title?: string | null;
 }
@@ -45,8 +33,6 @@ const BUG_REPORT_TEMPLATE = "bug_report.yml";
 const MAX_VERSION_CHARS = 32;
 const MAX_ERROR_ID_CHARS = 64;
 const MAX_TITLE_CHARS = 120;
-
-const BUG_REPORT_AREA_SET: ReadonlySet<string> = new Set(BUG_REPORT_AREAS);
 
 const PLATFORM_LABELS: Record<HostPlatform, string> = {
   windows: "Windows",
@@ -95,16 +81,34 @@ function sanitizeTitle(raw: string | null | undefined): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
-// Formats OS platform and optional packaging kind into a concise, host-agnostic environment label.
+// Formats non-empty version, OS/packaging label, and Pamu Error ID into a concise single-line summary.
 export function formatFeedbackEnvironment(
-  platform: HostPlatform,
-  packagingKind?: DesktopUpdatePackagingKind | null,
-): string {
-  const osLabel = PLATFORM_LABELS[platform];
-  const packageLabel = packagingKind
-    ? PACKAGING_LABELS[packagingKind]
-    : undefined;
-  return packageLabel ? `${osLabel} (${packageLabel})` : osLabel;
+  options: Pick<
+    BugReportUrlOptions,
+    "version" | "platform" | "packagingKind" | "errorId"
+  >,
+): string | null {
+  const parts: string[] = [];
+
+  const version = sanitizeVersion(options.version);
+  if (version) {
+    parts.push(`Pamu ${version}`);
+  }
+
+  if (options.platform) {
+    const osLabel = PLATFORM_LABELS[options.platform];
+    const packageLabel = options.packagingKind
+      ? PACKAGING_LABELS[options.packagingKind]
+      : undefined;
+    parts.push(packageLabel ? `${osLabel} (${packageLabel})` : osLabel);
+  }
+
+  const errorId = sanitizeErrorId(options.errorId);
+  if (errorId) {
+    parts.push(`Error ID: ${errorId}`);
+  }
+
+  return parts.length > 0 ? parts.join(", ") : null;
 }
 
 // Builds a pre-filled GitHub Bug Report URL using strictly allowlisted non-sensitive query fields.
@@ -117,25 +121,9 @@ export function buildBugReportUrl(options: BugReportUrlOptions = {}): string {
     url.searchParams.set("title", title);
   }
 
-  if (options.area && BUG_REPORT_AREA_SET.has(options.area)) {
-    url.searchParams.set("area", options.area);
-  }
-
-  const version = sanitizeVersion(options.version);
-  if (version) {
-    url.searchParams.set("version", version);
-  }
-
-  if (options.platform && options.platform in PLATFORM_LABELS) {
-    url.searchParams.set(
-      "environment",
-      formatFeedbackEnvironment(options.platform, options.packagingKind),
-    );
-  }
-
-  const errorId = sanitizeErrorId(options.errorId);
-  if (errorId) {
-    url.searchParams.set("error_id", errorId);
+  const environment = formatFeedbackEnvironment(options);
+  if (environment) {
+    url.searchParams.set(BUG_REPORT_ENVIRONMENT_FIELD_ID, environment);
   }
 
   return url.toString();

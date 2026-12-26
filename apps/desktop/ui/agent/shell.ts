@@ -11,7 +11,9 @@ import {
   type NotificationClickedEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
   RUNTIME_THREAD_ACTIVITY_EVENT,
+  THREADS_AUTO_ARCHIVED_EVENT,
   type ThreadActivityEvent,
+  type ThreadsAutoArchivedEvent,
   UPDATER_STATE_EVENT,
 } from "@pamu/contracts";
 import { classifyExternalUrl } from "@/lib/externalUrl";
@@ -239,6 +241,12 @@ export const subscribeThreadActivity = bindCommand(
   "subscribeThreadActivity",
   (onEvent: (event: ThreadActivityEvent) => void) =>
     listenEvent(RUNTIME_THREAD_ACTIVITY_EVENT, onEvent),
+);
+
+export const subscribeThreadsAutoArchived = bindCommand(
+  "subscribeThreadsAutoArchived",
+  (onEvent: (event: ThreadsAutoArchivedEvent) => void) =>
+    listenEvent(THREADS_AUTO_ARCHIVED_EVENT, onEvent),
 );
 
 export const subscribeNotificationClicked = bindCommand(

@@ -164,11 +164,7 @@ export function CommandArgsEditor({
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <FormFieldLabel
-            className={framed ? undefined : "text-xs text-muted-foreground"}
-          >
-            {label}
-          </FormFieldLabel>
+          <FormFieldLabel>{label}</FormFieldLabel>
           {hint && (
             <FormFieldDescription className="text-xs">
               {hint}

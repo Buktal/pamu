@@ -36,7 +36,7 @@ const zhErrorCodes = {
   invalid_settings: "设置值无效，请检查后重新保存。",
   settings_io_error: "读写本地设置文件失败，请检查用户数据目录权限。",
   credential_vault_unreadable:
-    "无法解密已保存的密钥（主密钥缺失或 secrets.enc 已损坏）。请前往「设置 → 备份与重置 → 清除密钥」安全清除后重新填写。",
+    "无法解密已保存凭据（主密钥缺失或 secrets.enc 已损坏）。请前往「设置 → 数据与备份 → 清除凭据」安全清除后重新填写。",
   host_open_failed: "无法打开目标应用、文件夹或外部编辑器。",
   dialog_failed: "无法打开系统文件或目录选择框。",
   subscription_conflict: "当前对话的实时更新连接出现冲突，请刷新后重试。",
@@ -262,7 +262,7 @@ const enErrorCodes = {
   settings_io_error:
     "Could not read or write the local settings file. Check permissions on your data directory.",
   credential_vault_unreadable:
-    "Could not decrypt saved keys (missing master key or corrupted secrets.enc). Open Settings → Backup & reset → Clear keys to reset safely and re-enter them.",
+    "Could not decrypt saved credentials (missing master key or corrupted secrets.enc). Open Settings → Data & backup → Clear credentials to reset safely and re-enter them.",
   host_open_failed:
     "Could not open the target application, folder, or external editor.",
   dialog_failed: "Could not open the system file or folder dialog.",

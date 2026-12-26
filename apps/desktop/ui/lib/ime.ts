@@ -53,3 +53,47 @@ export function isSubmitEnterBlocked(
     Boolean(event.repeat)
   );
 }
+
+// Clears search input on non-composing unmodified Escape while suppressing Escape during active IME composition.
+export function handleImeSafeSearchEscape(
+  event: {
+    key: string;
+    keyCode?: number;
+    defaultPrevented?: boolean;
+    altKey?: boolean;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    shiftKey?: boolean;
+    nativeEvent?: { isComposing?: boolean };
+    isComposing?: boolean;
+    preventDefault: () => void;
+    stopPropagation: () => void;
+  },
+  query: string,
+  onClear: () => void,
+): void {
+  const composing = isImeComposing({
+    key: event.key,
+    isComposing: event.nativeEvent?.isComposing ?? event.isComposing ?? false,
+    keyCode: event.keyCode ?? 0,
+  });
+  if (composing) {
+    if (event.key === "Escape" || event.key === "Process") {
+      event.stopPropagation();
+    }
+    return;
+  }
+  if (
+    event.key === "Escape" &&
+    !event.defaultPrevented &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    query.length > 0
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    onClear();
+  }
+}

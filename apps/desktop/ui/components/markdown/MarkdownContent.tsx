@@ -164,7 +164,7 @@ function MarkdownCodeRenderer({
     return (
       <code
         className={cn(
-          "mx-0.5 rounded-md bg-markdown-inline-code/50 px-1.5 py-0.5 font-mono text-sm text-foreground",
+          "mx-0.5 rounded-md border border-border-subtle bg-markdown-inline-code/50 px-1.5 py-0.5 font-mono text-sm text-foreground [box-decoration-break:clone]",
           className,
         )}
         {...rest}
@@ -378,7 +378,7 @@ export const MarkdownContent = memo(function MarkdownContent({
           ref={containerRef}
           data-markdown-content=""
           className={cn(
-            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] tracking-wide text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
             className,
           )}
         >

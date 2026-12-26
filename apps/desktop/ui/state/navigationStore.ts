@@ -16,13 +16,12 @@ export type SettingsSection =
   | "appearance"
   | "shortcuts"
   | "extensions-mcp"
-  | "extensions-rules-skills"
+  | "extensions-skills"
+  | "extensions-rules"
   | "usage"
   | "archive"
   | "data-storage"
   | "about";
-
-export type UsageSettingsTab = "app-usage" | "runtime-status";
 
 export interface PrimedThreadSearch {
   query: string;
@@ -65,10 +64,10 @@ export interface NavigationStoreState extends SessionStage {
   marketplaceView: MarketplaceView;
   selectedMarketplaceAgentId: string | null;
   settingsSection: SettingsSection;
-  usageSettingsTab: UsageSettingsTab;
   selectedExtensionsWorkspaceId: string | null;
   selectedExtensionsProviderInstanceId: string | null;
   selectedSettingsInstanceId: string;
+  editingSettingsInstanceId: string | null;
   settingsSearch: string;
   setActiveView: (view: ShellView) => void;
   openMarketplace: (options?: OpenMarketplaceOptions) => void;
@@ -82,14 +81,9 @@ export interface NavigationStoreState extends SessionStage {
   setSearchOpen: (open: boolean) => void;
   toggleSearch: () => void;
   setSettingsSection: (section: SettingsSection) => void;
-  setUsageSettingsTab: (tab: UsageSettingsTab) => void;
-  openUsageSettings: (tab?: UsageSettingsTab) => void;
+  openUsageSettings: () => void;
   setSelectedExtensionsWorkspaceId: (workspaceId: string | null) => void;
   setSelectedExtensionsProviderInstanceId: (instanceId: string | null) => void;
-  openExtensionsSettings: (
-    tab: "mcp" | "rules-skills",
-    workspaceId?: string | null,
-  ) => void;
   openProviderSettings: (
     instanceId?: string,
     availableInstanceIds?: readonly string[],
@@ -97,6 +91,7 @@ export interface NavigationStoreState extends SessionStage {
   openArchiveSettings: () => void;
   openDataStorageSettings: () => void;
   setSelectedSettingsInstanceId: (instanceId: string) => void;
+  setEditingSettingsInstanceId: (instanceId: string | null) => void;
   setSettingsSearch: (query: string) => void;
   reconcileDeletedInstance: (
     deletedInstanceId: string,
@@ -119,10 +114,10 @@ const INITIAL_NAVIGATION_STATE = {
   marketplaceView: "manage" as MarketplaceView,
   selectedMarketplaceAgentId: null as string | null,
   settingsSection: "appearance" as SettingsSection,
-  usageSettingsTab: "app-usage" as UsageSettingsTab,
   selectedExtensionsWorkspaceId: null as string | null,
   selectedExtensionsProviderInstanceId: null as string | null,
   selectedSettingsInstanceId: "claude",
+  editingSettingsInstanceId: null as string | null,
   settingsSearch: "",
 };
 
@@ -165,6 +160,13 @@ function resolveMarketplacePatch(
     selectedSettingsInstanceId: canSelectInstance
       ? (options?.instanceId as string)
       : state.selectedSettingsInstanceId,
+    editingSettingsInstanceId: canSelectInstance
+      ? (options?.instanceId as string)
+      : targetView === "manage" && !options?.instanceId
+        ? null
+        : targetView === "store"
+          ? null
+          : state.editingSettingsInstanceId,
   };
 }
 
@@ -187,6 +189,7 @@ function resolveProviderSettingsPatch(
     selectedSettingsInstanceId: canSelect
       ? (instanceId as string)
       : state.selectedSettingsInstanceId,
+    editingSettingsInstanceId: canSelect ? (instanceId as string) : null,
   };
 }
 
@@ -201,6 +204,10 @@ function resolveDeletedInstancePatch(
       state.selectedSettingsInstanceId === deletedInstanceId
         ? (remainingInstanceIds[0] ?? "claude")
         : state.selectedSettingsInstanceId,
+    editingSettingsInstanceId:
+      state.editingSettingsInstanceId === deletedInstanceId
+        ? null
+        : state.editingSettingsInstanceId,
     selectedExtensionsProviderInstanceId:
       state.selectedExtensionsProviderInstanceId === deletedInstanceId
         ? null
@@ -360,15 +367,14 @@ function createSettingsNavigationActions(
   | "setMarketplaceView"
   | "selectMarketplaceAgent"
   | "setSettingsSection"
-  | "setUsageSettingsTab"
   | "openUsageSettings"
   | "setSelectedExtensionsWorkspaceId"
   | "setSelectedExtensionsProviderInstanceId"
-  | "openExtensionsSettings"
   | "openProviderSettings"
   | "openArchiveSettings"
   | "openDataStorageSettings"
   | "setSelectedSettingsInstanceId"
+  | "setEditingSettingsInstanceId"
   | "setSettingsSearch"
   | "reconcileDeletedInstance"
 > {
@@ -396,7 +402,11 @@ function createSettingsNavigationActions(
     openMarketplace: (options) =>
       enterSettings((state) => resolveMarketplacePatch(state, options)),
     setMarketplaceView: (marketplaceView) =>
-      enterSettings({ settingsSection: "providers", marketplaceView }),
+      enterSettings({
+        settingsSection: "providers",
+        marketplaceView,
+        editingSettingsInstanceId: null,
+      }),
     selectMarketplaceAgent: (agentId) =>
       enterSettings({
         settingsSection: "providers",
@@ -404,23 +414,12 @@ function createSettingsNavigationActions(
         marketplaceView: agentId ? "detail" : "store",
       }),
     setSettingsSection: (settingsSection) => enterSettings({ settingsSection }),
-    setUsageSettingsTab: (usageSettingsTab) => set({ usageSettingsTab }),
-    openUsageSettings: (tab = "app-usage") =>
-      enterSettings({ settingsSection: "usage", usageSettingsTab: tab }),
+    openUsageSettings: () => enterSettings({ settingsSection: "usage" }),
     setSelectedExtensionsWorkspaceId: (selectedExtensionsWorkspaceId) =>
       set({ selectedExtensionsWorkspaceId }),
     setSelectedExtensionsProviderInstanceId: (
       selectedExtensionsProviderInstanceId,
     ) => set({ selectedExtensionsProviderInstanceId }),
-    openExtensionsSettings: (tab, workspaceId) =>
-      enterSettings((state) => ({
-        settingsSection:
-          tab === "mcp" ? "extensions-mcp" : "extensions-rules-skills",
-        selectedExtensionsWorkspaceId:
-          workspaceId !== undefined
-            ? workspaceId
-            : state.selectedExtensionsWorkspaceId,
-      })),
     openProviderSettings: (instanceId, availableInstanceIds) =>
       enterSettings((state) =>
         resolveProviderSettingsPatch(state, instanceId, availableInstanceIds),
@@ -430,6 +429,8 @@ function createSettingsNavigationActions(
       enterSettings({ settingsSection: "data-storage" }),
     setSelectedSettingsInstanceId: (selectedSettingsInstanceId) =>
       set({ selectedSettingsInstanceId }),
+    setEditingSettingsInstanceId: (editingSettingsInstanceId) =>
+      set({ editingSettingsInstanceId }),
     setSettingsSearch: (settingsSearch) => set({ settingsSearch }),
     reconcileDeletedInstance: (deletedInstanceId, remainingInstanceIds) =>
       set((state) =>

@@ -122,6 +122,7 @@ import type {
   ThreadSearchQuery,
   ThreadSearchResponse,
   ThreadSnapshot,
+  ThreadsAutoArchivedEvent,
   ThreadUsageSummary,
   TurnInput,
   TurnItemDetail,
@@ -589,6 +590,9 @@ export interface ShellTransport {
   ): Promise<boolean>;
   subscribeThreadActivity(
     onEvent: (event: ThreadActivityEvent) => void,
+  ): Promise<UnlistenFn>;
+  subscribeThreadsAutoArchived(
+    onEvent: (event: ThreadsAutoArchivedEvent) => void,
   ): Promise<UnlistenFn>;
   subscribeNotificationClicked(
     onClick: (event: NotificationClickedEvent) => void,

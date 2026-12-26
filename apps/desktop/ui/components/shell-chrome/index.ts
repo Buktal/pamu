@@ -3,7 +3,7 @@
  * Groups brand emblems, the shared sidebar header and footer, and Win/Linux window caption controls.
  */
 
-export { BrandBadge, BrandWatermark } from "./BrandMark";
+export { BrandBadge } from "./BrandMark";
 export { resolveRightHeaderReserveClass } from "./headerReserve";
 export { ShellSidebarFooter } from "./ShellSidebarFooter";
 export { ShellSidebarHeader } from "./ShellSidebarHeader";

@@ -5,7 +5,13 @@
 import { describe, expect, test } from "bun:test";
 import { createCopyFeedbackController } from "@/lib/clipboard";
 import { extractPathBasename } from "@/lib/executionRoot";
-import { formatByteSize, formatRelativeTime } from "@/lib/format";
+import {
+  formatByteSize,
+  formatRelativeTime,
+  formatTurnTimestampLabel,
+  MAX_INTL_FORMATTER_CACHE,
+  MAX_TURN_TIME_LOCALE_CACHE,
+} from "@/lib/format";
 import { fuzzyFilter, fuzzyFilterWithHighlights } from "@/lib/fuzzyFilter";
 import { isModKeyPressed } from "@/lib/shortcuts";
 import { utf8ByteLength } from "@/lib/utils";
@@ -101,30 +107,78 @@ describe("isModKeyPressed", () => {
   });
 });
 
-describe("formatRelativeTime (Intl.RelativeTimeFormat)", () => {
-  test("produces locale-standard relative times for zh-CN and en-US", () => {
+describe("formatRelativeTime (compact Intl units)", () => {
+  test("produces compact locale-standard relative times for zh-CN and en-US", () => {
     const now = 1_750_000_000_000;
-    const zh = new Intl.RelativeTimeFormat("zh-CN", {
-      numeric: "auto",
-      style: "narrow",
-    });
-    const en = new Intl.RelativeTimeFormat("en-US", {
-      numeric: "auto",
-      style: "narrow",
-    });
-    expect(formatRelativeTime(0, "zh-CN", now)).toBe(zh.format(0, "second"));
-    expect(formatRelativeTime(now - 45_000, "en-US", now)).toBe(
-      en.format(0, "second"),
-    );
-    expect(formatRelativeTime(now - 12 * 60_000, "zh-CN", now)).toBe(
-      zh.format(-12, "minute"),
-    );
-    expect(formatRelativeTime(now - 4 * 3_600_000, "en-US", now)).toBe(
-      en.format(-4, "hour"),
-    );
-    expect(formatRelativeTime(now - 65 * 86_400_000, "en-US", now)).toBe(
-      en.format(-2, "month"),
-    );
+    expect(formatRelativeTime(0, "zh-CN", now)).toBe("刚刚");
+    expect(formatRelativeTime(now - 45_000, "en-US", now)).toBe("now");
+    expect(formatRelativeTime(now - 12 * 60_000, "zh-CN", now)).toBe("12分钟");
+    expect(formatRelativeTime(now - 12 * 60_000, "en-US", now)).toBe("12m");
+    expect(formatRelativeTime(now - 4 * 3_600_000, "zh-CN", now)).toBe("4小时");
+    expect(formatRelativeTime(now - 4 * 3_600_000, "en-US", now)).toBe("4h");
+    expect(formatRelativeTime(now - 65 * 86_400_000, "en-US", now)).toBe("65d");
+  });
+});
+
+describe("formatTurnTimestampLabel", () => {
+  test("formats same day, yesterday, same year, other year, and bounds locale cache", () => {
+    const now = new Date(2026, 11, 26, 15, 30).getTime();
+    const sameDay = new Date(2026, 11, 26, 9, 5).getTime();
+    const yesterday = new Date(2026, 11, 25, 21, 41).getTime();
+    const sameYear = new Date(2026, 4, 10, 8, 20).getTime();
+    const otherYear = new Date(2025, 1, 2, 14, 15).getTime();
+
+    expect(
+      formatTurnTimestampLabel(null, "zh-CN", (t) => `昨天 ${t}`, now),
+    ).toBeNull();
+    expect(
+      formatTurnTimestampLabel(sameDay, "zh-CN", (t) => `昨天 ${t}`, now),
+    ).toBe("09:05");
+    expect(
+      formatTurnTimestampLabel(yesterday, "zh-CN", (t) => `昨天 ${t}`, now),
+    ).toBe("昨天 21:41");
+    expect(
+      formatTurnTimestampLabel(sameYear, "zh-CN", (t) => `昨天 ${t}`, now),
+    ).toContain("5");
+    expect(
+      formatTurnTimestampLabel(otherYear, "zh-CN", (t) => `昨天 ${t}`, now),
+    ).toContain("2025");
+
+    // Exercise more distinct locales than MAX_TURN_TIME_LOCALE_CACHE without throwing.
+    for (let i = 0; i < MAX_TURN_TIME_LOCALE_CACHE + 10; i += 1) {
+      expect(
+        formatTurnTimestampLabel(sameDay, `en-US-x-t${i}`, (t) => t, now),
+      ).toBeTruthy();
+    }
+
+    // Exercise relative-time and compact-unit Intl caches at and beyond MAX_INTL_FORMATTER_CACHE.
+    const locales = [
+      "en-US",
+      "zh-CN",
+      "ja-JP",
+      "ko-KR",
+      "fr-FR",
+      "de-DE",
+      "es-ES",
+      "it-IT",
+      "pt-BR",
+      "ru-RU",
+      "nl-NL",
+      "sv-SE",
+    ];
+    expect(locales.length * 3).toBeGreaterThan(MAX_INTL_FORMATTER_CACHE);
+    for (const locale of locales) {
+      expect(formatRelativeTime(now - 5 * 60_000, locale, now)).toBeTruthy();
+      expect(formatRelativeTime(now - 2 * 3_600_000, locale, now)).toBeTruthy();
+      expect(
+        formatRelativeTime(now - 3 * 86_400_000, locale, now),
+      ).toBeTruthy();
+    }
+    for (let i = 0; i < MAX_INTL_FORMATTER_CACHE + 6; i += 1) {
+      expect(
+        formatRelativeTime(now - 10_000, `en-US-x-r${i}`, now),
+      ).toBeTruthy();
+    }
   });
 });
 

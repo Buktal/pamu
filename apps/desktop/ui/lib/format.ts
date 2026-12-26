@@ -91,7 +91,27 @@ export function formatByteSize(
   return `${scaled.toFixed(places)} ${label}`;
 }
 
+/** Maximum number of entries cached in each module-level `Intl` formatter map. */
+export const MAX_INTL_FORMATTER_CACHE = 32;
+
 const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
+const compactUnitFormatters = new Map<string, Intl.NumberFormat>();
+
+// Inserts one cache entry using bounded FIFO eviction to prevent unbounded growth.
+function setBoundedCacheEntry<K, V>(
+  cache: Map<K, V>,
+  key: K,
+  value: V,
+  maxEntries: number,
+): void {
+  if (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, value);
+}
 
 // Returns a cached Intl.RelativeTimeFormat configured for compact auto-labeled relative timestamps.
 function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
@@ -102,39 +122,143 @@ function getRelativeTimeFormatter(locale: string): Intl.RelativeTimeFormat {
       numeric: "auto",
       style: "narrow",
     });
-    relativeTimeFormatters.set(key, formatter);
+    setBoundedCacheEntry(
+      relativeTimeFormatters,
+      key,
+      formatter,
+      MAX_INTL_FORMATTER_CACHE,
+    );
   }
   return formatter;
 }
 
-// Formats a compact relative timestamp using Web Standard `Intl.RelativeTimeFormat`.
+// Returns a cached Intl.NumberFormat configured for compact narrow duration units without "ago" suffixes.
+function getCompactUnitFormatter(
+  locale: string,
+  unit: "minute" | "hour" | "day",
+): Intl.NumberFormat {
+  const key = `${locale.trim() || "en-US"}:${unit}`;
+  let formatter = compactUnitFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale.trim() || "en-US", {
+      style: "unit",
+      unit,
+      unitDisplay: "narrow",
+    });
+    setBoundedCacheEntry(
+      compactUnitFormatters,
+      key,
+      formatter,
+      MAX_INTL_FORMATTER_CACHE,
+    );
+  }
+  return formatter;
+}
+
+// Formats a compact relative timestamp using Web Standard `Intl.RelativeTimeFormat` and `Intl.NumberFormat` units.
 export function formatRelativeTime(
   timestampMs: number,
   locale: string,
   nowMs: number = Date.now(),
 ): string {
-  const formatter = getRelativeTimeFormatter(locale);
+  const key = locale.trim() || "en-US";
+  const isZh = key.toLowerCase().startsWith("zh");
+  const justNow = isZh
+    ? "刚刚"
+    : getRelativeTimeFormatter(key).format(0, "second");
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
-    return formatter.format(0, "second");
+    return justNow;
   }
   const diffSeconds = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
   if (diffSeconds < 60) {
-    return formatter.format(0, "second");
+    return justNow;
   }
   const minutes = Math.floor(diffSeconds / 60);
   if (minutes < 60) {
-    return formatter.format(-minutes, "minute");
+    return getCompactUnitFormatter(key, "minute").format(minutes);
   }
   const hours = Math.floor(minutes / 60);
   if (hours < 24) {
-    return formatter.format(-hours, "hour");
+    return getCompactUnitFormatter(key, "hour").format(hours);
   }
   const days = Math.floor(hours / 24);
-  if (days < 30) {
-    return formatter.format(-days, "day");
+  return getCompactUnitFormatter(key, "day").format(days);
+}
+
+/** Maximum number of distinct locale identifiers cached for turn timestamp hour-cycle lookup. */
+export const MAX_TURN_TIME_LOCALE_CACHE = 32;
+
+const turnTimeHourDigitsCache = new Map<string, "numeric" | "2-digit">();
+
+// Resolves 12-hour vs 24-hour clock digit padding from the active locale with bounded FIFO eviction.
+function resolveTurnHourDigits(locale: string): "numeric" | "2-digit" {
+  const key = locale.trim() || "en-US";
+  const cached = turnTimeHourDigitsCache.get(key);
+  if (cached) return cached;
+  const { hourCycle } = new Intl.DateTimeFormat(key, {
+    hour: "numeric",
+  }).resolvedOptions();
+  const digits: "numeric" | "2-digit" =
+    hourCycle === "h11" || hourCycle === "h12" ? "numeric" : "2-digit";
+  setBoundedCacheEntry(
+    turnTimeHourDigitsCache,
+    key,
+    digits,
+    MAX_TURN_TIME_LOCALE_CACHE,
+  );
+  return digits;
+}
+
+// Formats a completed turn timestamp as same-day time, yesterday label, or short localized date-time.
+export function formatTurnTimestampLabel(
+  timestampMs: number | null | undefined,
+  locale: string,
+  formatYesterday: (time: string) => string,
+  nowMs: number = Date.now(),
+): string | null {
+  if (!timestampMs || !Number.isFinite(timestampMs) || timestampMs <= 0) {
+    return null;
   }
-  const months = Math.floor(days / 30);
-  return formatter.format(-months, "month");
+  const date = new Date(timestampMs);
+  const now = new Date(nowMs);
+  if (Number.isNaN(date.getTime()) || Number.isNaN(now.getTime())) {
+    return null;
+  }
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+
+  const key = locale.trim() || "en-US";
+  const hour = resolveTurnHourDigits(key);
+  const timeText = new Intl.DateTimeFormat(key, {
+    hour,
+    minute: "2-digit",
+  }).format(date);
+
+  if (sameDay(date, now)) {
+    return timeText;
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, yesterday)) {
+    return formatYesterday(timeText);
+  }
+  if (date.getFullYear() === now.getFullYear()) {
+    return new Intl.DateTimeFormat(key, {
+      month: "numeric",
+      day: "numeric",
+      hour,
+      minute: "2-digit",
+    }).format(date);
+  }
+  return new Intl.DateTimeFormat(key, {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour,
+    minute: "2-digit",
+  }).format(date);
 }
 
 // Formats an archive list timestamp for display using Intl.DateTimeFormat with safe fallback.

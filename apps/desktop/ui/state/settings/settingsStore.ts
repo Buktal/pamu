@@ -41,6 +41,7 @@ import {
 import { useNavigationStore } from "@/state/navigationStore";
 import { appToast } from "@/state/toast";
 import {
+  type AutoArchiveRetentionDays,
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
 } from "./desktopSettingsModel";
@@ -59,13 +60,15 @@ export interface SettingsStoreState {
     worktreesDirectory: string | null,
   ) => Promise<boolean>;
   setAutoCheckUpdates: (autoCheckUpdates: boolean) => Promise<boolean>;
+  setAutoDownloadAndInstallUpdates: (enabled: boolean) => Promise<boolean>;
+  setAutoArchiveEnabled: (enabled: boolean) => Promise<boolean>;
+  setAutoArchiveAfterDays: (days: AutoArchiveRetentionDays) => Promise<boolean>;
   setCloseToTray: (closeToTray: boolean) => Promise<boolean>;
   setUiZoomPercent: (uiZoomPercent: number) => Promise<boolean>;
   adjustUiZoom: (deltaPercent: number) => Promise<boolean>;
   resetUiZoom: () => Promise<boolean>;
   setUiFontSize: (uiFontSize: number) => Promise<boolean>;
   setCodeFontSize: (codeFontSize: number) => Promise<boolean>;
-  setPreferredExternalEditor: (editor: string | null) => Promise<boolean>;
   setOutboundProxy: (outboundProxy: OutboundProxySettings) => Promise<boolean>;
   setDisabledUserSkills: (disabledUserSkills: string[]) => Promise<boolean>;
   setProviderDefaultPermissionMode: (
@@ -355,7 +358,7 @@ function commitUpdateProviderInstance(
   });
 }
 
-// Deletes a custom provider instance, clears its secret files, and reconciles active selection inside the queued write chain.
+// Deletes any configured provider instance, clears its secret files, and reconciles selection inside the queued write chain.
 function commitDeleteProviderInstance(
   set: SettingsStoreSet,
   instanceId: string,
@@ -370,7 +373,10 @@ function commitDeleteProviderInstance(
         remainingIds = Object.keys(nextInstances);
         const nextDefault =
           state.settings.defaultProviderInstanceId === instanceId
-            ? null
+            ? (Object.values(nextInstances)
+                .filter((inst) => inst.enabled)
+                .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0]
+                ?.id ?? null)
             : state.settings.defaultProviderInstanceId;
         return {
           settings: {
@@ -421,6 +427,12 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { worktreesDirectory }),
   setAutoCheckUpdates: (autoCheckUpdates) =>
     commitSettingsPatch(get, set, { autoCheckUpdates }),
+  setAutoDownloadAndInstallUpdates: (autoDownloadAndInstallUpdates) =>
+    commitSettingsPatch(get, set, { autoDownloadAndInstallUpdates }),
+  setAutoArchiveEnabled: (autoArchiveEnabled) =>
+    commitSettingsPatch(get, set, { autoArchiveEnabled }),
+  setAutoArchiveAfterDays: (autoArchiveAfterDays) =>
+    commitSettingsPatch(get, set, { autoArchiveAfterDays }),
   setCloseToTray: (closeToTray) =>
     commitSettingsPatch(get, set, { closeToTray }),
   setUiZoomPercent: (uiZoomPercent) => {
@@ -435,8 +447,6 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   resetUiZoom: () => resetSettingsUiZoom(get, set),
   setUiFontSize: (uiFontSize) => commitUiFontSize(get, set, uiFontSize),
   setCodeFontSize: (codeFontSize) => commitCodeFontSize(get, set, codeFontSize),
-  setPreferredExternalEditor: (preferredExternalEditor) =>
-    commitSettingsPatch(get, set, { preferredExternalEditor }),
   setOutboundProxy: (outboundProxy) =>
     commitSettingsPatch(get, set, { outboundProxy }),
   setDisabledUserSkills: (disabledUserSkills) =>

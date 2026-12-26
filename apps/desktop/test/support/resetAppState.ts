@@ -1,5 +1,5 @@
 /**
- * Single test-only seam resetting all 28 module-global desktop Zustand stores, the shared
+ * Single test-only seam resetting all 27 module-global desktop Zustand stores, the shared
  * React Query cache, shell lifecycle coordinator, and Tauri/transport overrides between tests.
  * Imported exclusively by `apps/desktop/test/**` suites and never by production code.
  */
@@ -8,7 +8,6 @@ import { threadProjectionStore } from "@/agent/projection";
 import { resetUiFailureReporting } from "@/agent/startup";
 import { disposeDiffWorkerPool } from "@/components/code-view/useDiffWorkerPool";
 import { clearCodeHighlightCache } from "@/components/markdown/code/shikiHighlighter";
-import { useExtensionUnreadStore } from "@/features/extensions";
 import { useSessionImportDialogStore } from "@/features/providers/session-import/sessionImportDialogStore";
 import {
   createInitialUpdateState,
@@ -168,7 +167,6 @@ export function resetAppStateForTests(): void {
   resetStoreState(useWorkbenchSyncStore);
   useWorkspaceTrustStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
-  resetStoreState(useExtensionUnreadStore);
   useFollowupQueueStore.getState().reset();
   useComposerAttachmentStore.getState().resetAll();
   useProviderSwitchStore.getState().reset();
