@@ -314,6 +314,19 @@ impl AgentRuntime {
 
     /// Creates and persists a new thread bound to a workspace and provider instance.
     pub async fn create_thread(&self, input: CreateThread) -> Result<Thread, RuntimeError> {
+        self.create_thread_with_locked_title(input, None).await
+    }
+
+    /// Creates and persists a new thread, optionally applying and FTS5-indexing a validated locked title atomically.
+    pub(crate) async fn create_thread_with_locked_title(
+        &self,
+        input: CreateThread,
+        locked_title: Option<String>,
+    ) -> Result<Thread, RuntimeError> {
+        let normalized_locked_title = locked_title
+            .as_deref()
+            .map(crate::storage::normalize_and_validate_title)
+            .transpose()?;
         let mut effective_input = input;
         let parent_thread = self
             .prepare_side_chat_create_input(&mut effective_input)
@@ -358,6 +371,10 @@ impl AgentRuntime {
             &root_resolution,
             now_ms,
         );
+        if let Some(title) = normalized_locked_title {
+            thread.title = Some(title);
+            thread.is_title_locked = true;
+        }
         {
             let state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
@@ -483,7 +500,10 @@ impl AgentRuntime {
 
     /// Drains the FIFO SQLite writer lane when `thread_id` has a terminal turn still committing
     /// so WAL readers never observe a stale pre-finish turn or item row.
-    async fn flush_committing_turns(&self, thread_id: Uuid) -> Result<(), RuntimeError> {
+    pub(in crate::runtime) async fn flush_committing_turns(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<(), RuntimeError> {
         let has_committing = self
             .inner
             .state

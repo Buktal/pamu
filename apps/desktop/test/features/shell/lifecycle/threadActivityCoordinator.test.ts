@@ -79,6 +79,7 @@ function makeActivityEvent(
   return {
     threadId,
     workspaceId: "ws-1",
+    sideChatParentThreadId: null,
     turnId: `turn-${threadId}`,
     status: "running",
     hasPendingInteraction: false,
@@ -634,6 +635,56 @@ describe("startThreadActivityCoordinator", () => {
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-7");
     expect(
       resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-notify"),
+    ).toBe("idle");
+  });
+
+  test("isolates side-chat activity events even when no side-chat tab is open", async () => {
+    const activityChannel = createEventChannel<ThreadActivityEvent>();
+    const clickChannel = createEventChannel<NotificationClickedEvent>();
+    const settled: ThreadActivityEvent[] = [];
+    const addedToasts: unknown[] = [];
+    addToastSpy = spyOn(appToastManager, "add").mockImplementation((opts) => {
+      addedToasts.push(opts);
+      return `toast-${addedToasts.length}`;
+    });
+
+    installTestTransports({
+      shell: {
+        subscribeThreadActivity: activityChannel.subscribe,
+        subscribeNotificationClicked: clickChannel.subscribe,
+        requestUnfocusedAttention: async () => true,
+      },
+    });
+
+    useNavigationStore.getState().selectThread("parent-1", "ws-1");
+    disposeCoordinator = startThreadActivityCoordinator({
+      onBackgroundThreadSettled: (event) => settled.push(event),
+    });
+    await Promise.resolve();
+
+    activityChannel.emit(
+      makeActivityEvent("side-closed-1", {
+        workspaceId: "ws-1",
+        sideChatParentThreadId: "parent-1",
+        status: "running",
+      }),
+    );
+    activityChannel.emit(
+      makeActivityEvent("side-closed-1", {
+        workspaceId: "ws-1",
+        sideChatParentThreadId: "parent-1",
+        status: "completed",
+      }),
+    );
+
+    expect(addedToasts).toHaveLength(0);
+    expect(settled).toHaveLength(0);
+    expect(useNavigationStore.getState().activeThreadId).toBe("parent-1");
+    expect(
+      resolveThreadLiveStatus(
+        useThreadActivityStore.getState(),
+        "side-closed-1",
+      ),
     ).toBe("idle");
   });
 });

@@ -8,6 +8,7 @@ import {
   MAX_OPEN_SUBAGENT_TABS,
 } from "@pamu/contracts";
 import type { LayoutStoreState } from "./layoutStore";
+import { useSelectionQuoteStore } from "./selectionQuoteStore";
 
 export interface BrowserSidePaneTab {
   /** Stable tab key (`browser:<slotKey>` matching host child WebView validation). */
@@ -113,7 +114,8 @@ function evictLruTab<T extends { tabId: string; lastAccessedAt: number }>(
   tabs: T[],
   activeTabId: string,
   maxTabs: number,
-): void {
+): T[] {
+  const evicted: T[] = [];
   while (tabs.length >= maxTabs) {
     let victimIndex = -1;
     let oldestAccess = Number.POSITIVE_INFINITY;
@@ -128,8 +130,10 @@ function evictLruTab<T extends { tabId: string; lastAccessedAt: number }>(
         victimIndex = idx;
       }
     }
-    tabs.splice(victimIndex === -1 ? 0 : victimIndex, 1);
+    const removed = tabs.splice(victimIndex === -1 ? 0 : victimIndex, 1);
+    evicted.push(...removed);
   }
+  return evicted;
 }
 
 // Activates either a built-in side-pane tab or an existing dynamic subagent / side-chat tab.
@@ -202,9 +206,11 @@ function pushBoundedLruTab<T extends { tabId: string; lastAccessedAt: number }>(
   activeSidePaneTabId: string,
   maxTabs: number,
   entry: T,
+  onEvicted?: (evicted: T[]) => void,
 ): T[] {
   const nextTabs = [...tabs];
-  evictLruTab(nextTabs, activeSidePaneTabId, maxTabs);
+  const evicted = evictLruTab(nextTabs, activeSidePaneTabId, maxTabs);
+  if (evicted.length > 0) onEvicted?.(evicted);
   nextTabs.push(entry);
   return nextTabs;
 }
@@ -266,6 +272,7 @@ export function upsertSideChatTabPatch(
   input: OpenSideChatTabInput,
   tabId: string,
   accessSeq: number,
+  onEvicted?: (evicted: SideChatSidePaneTab[]) => void,
 ): Partial<LayoutStoreState> {
   const existing = state.sideChatTabs.find(
     (tab) =>
@@ -296,6 +303,7 @@ export function upsertSideChatTabPatch(
       title: input.title,
       lastAccessedAt: accessSeq,
     },
+    onEvicted,
   );
   return {
     sidePaneOpen: true,
@@ -337,6 +345,60 @@ export function closeSideChatTabPatch(
   return {
     sideChatTabs: closed.nextTabs,
     activeSidePaneTabId: closed.nextActiveTabId,
+  };
+}
+
+// Closes all subagent, directory, and side-chat tabs owned by or bound to `threadId`.
+export function closeTabsForThreadPatch(
+  state: LayoutStoreState,
+  threadId: string,
+): {
+  patch: Partial<LayoutStoreState> | null;
+  removedSideChatTabs: SideChatSidePaneTab[];
+} {
+  const nextDirectoryThreadId =
+    state.subagentDirectoryThreadId === threadId
+      ? null
+      : state.subagentDirectoryThreadId;
+  const nextSubagentTabs = state.subagentTabs.filter(
+    (tab) => tab.threadId !== threadId,
+  );
+  const removedSideChatTabs = state.sideChatTabs.filter(
+    (tab) => tab.parentThreadId === threadId || tab.childThreadId === threadId,
+  );
+  const nextSideChatTabs =
+    removedSideChatTabs.length > 0
+      ? state.sideChatTabs.filter(
+          (tab) =>
+            tab.parentThreadId !== threadId && tab.childThreadId !== threadId,
+        )
+      : state.sideChatTabs;
+  if (
+    nextDirectoryThreadId === state.subagentDirectoryThreadId &&
+    nextSubagentTabs.length === state.subagentTabs.length &&
+    removedSideChatTabs.length === 0
+  ) {
+    return { patch: null, removedSideChatTabs: [] };
+  }
+  const activeStillPresent =
+    state.activeSidePaneTabId === "files" ||
+    state.activeSidePaneTabId === "changes" ||
+    (nextDirectoryThreadId !== null &&
+      state.activeSidePaneTabId ===
+        buildSubagentDirectoryTabId(nextDirectoryThreadId)) ||
+    nextSubagentTabs.some((tab) => tab.tabId === state.activeSidePaneTabId) ||
+    nextSideChatTabs.some((tab) => tab.tabId === state.activeSidePaneTabId) ||
+    state.browserTabs.some((tab) => tab.tabId === state.activeSidePaneTabId);
+  return {
+    patch: {
+      subagentTabs: nextSubagentTabs,
+      sideChatTabs: nextSideChatTabs,
+      subagentDirectoryThreadId: nextDirectoryThreadId,
+      activeSidePaneTabId: activeStillPresent
+        ? state.activeSidePaneTabId
+        : state.sidePaneTab,
+    },
+    removedSideChatTabs,
   };
 }
 
@@ -523,7 +585,18 @@ export function createDynamicSidePaneTabActions(set: LayoutSet) {
       const slotKey =
         input.childThreadId ?? input.draftKey ?? `draft-${accessSeq}`;
       const tabId = buildSideChatTabId(input.parentThreadId, slotKey);
-      set((state) => upsertSideChatTabPatch(state, input, tabId, accessSeq));
+      let evictedTabs: SideChatSidePaneTab[] = [];
+      set((state) =>
+        upsertSideChatTabPatch(state, input, tabId, accessSeq, (evicted) => {
+          evictedTabs = evicted;
+        }),
+      );
+      if (evictedTabs.length > 0) {
+        const quoteStore = useSelectionQuoteStore.getState();
+        for (const tab of evictedTabs) {
+          quoteStore.clearQuotes(tab.childThreadId ?? tab.tabId);
+        }
+      }
       return tabId;
     },
     bindSideChatTabThread: (
@@ -544,8 +617,19 @@ export function createDynamicSidePaneTabActions(set: LayoutSet) {
           tab.tabId === tabId ? { ...tab, title } : tab,
         ),
       })),
-    closeSideChatTab: (tabId: string) =>
-      set((state) => closeSideChatTabPatch(state, tabId)),
+    closeSideChatTab: (tabId: string) => {
+      let removedQuoteScopeId: string | null = null;
+      set((state) => {
+        const target = state.sideChatTabs.find((tab) => tab.tabId === tabId);
+        if (target) {
+          removedQuoteScopeId = target.childThreadId ?? target.tabId;
+        }
+        return closeSideChatTabPatch(state, tabId);
+      });
+      if (removedQuoteScopeId) {
+        useSelectionQuoteStore.getState().clearQuotes(removedQuoteScopeId);
+      }
+    },
     openSubagentDirectoryTab: (threadId: string) => {
       const tabId = buildSubagentDirectoryTabId(threadId);
       set({
@@ -557,8 +641,33 @@ export function createDynamicSidePaneTabActions(set: LayoutSet) {
     },
     closeSubagentDirectoryTab: () =>
       set((state) => closeSubagentDirectoryTabPatch(state)),
+    closeTabsForThread: (threadId: string) => {
+      let removed: SideChatSidePaneTab[] = [];
+      set((state) => {
+        const result = closeTabsForThreadPatch(state, threadId);
+        removed = result.removedSideChatTabs;
+        return result.patch ?? state;
+      });
+      return removed;
+    },
     ...createBrowserTabActions(set),
-    pruneSubagentTabsForThread: (activeThreadId: string | null) =>
-      set((state) => pruneDynamicTabsPatch(state, activeThreadId)),
+    pruneDynamicTabsForThread: (activeThreadId: string | null) => {
+      let prunedQuoteScopes: string[] = [];
+      set((state) => {
+        prunedQuoteScopes = state.sideChatTabs
+          .filter(
+            (tab) =>
+              activeThreadId === null || tab.parentThreadId !== activeThreadId,
+          )
+          .map((tab) => tab.childThreadId ?? tab.tabId);
+        return pruneDynamicTabsPatch(state, activeThreadId);
+      });
+      if (prunedQuoteScopes.length > 0) {
+        const quoteStore = useSelectionQuoteStore.getState();
+        for (const scopeId of prunedQuoteScopes) {
+          quoteStore.clearQuotes(scopeId);
+        }
+      }
+    },
   };
 }

@@ -9,6 +9,7 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { SubagentStatus, ToolCallStatus } from "@pamu/contracts";
 import type { LRUCache } from "lru-cache";
+import type { BridgeEvent } from "@/state";
 import {
   type ClaudeMessageBlockDeduper,
   countNonEmptySnapshotBlocks,
@@ -67,6 +68,7 @@ export interface TrackedSubagent {
 }
 
 export interface SubagentStreamSink {
+  emit: (event: BridgeEvent) => void;
   ensureSubagent(
     turn: Turn,
     primaryId: string,
@@ -158,7 +160,7 @@ export function projectNestedStreamEvent(
     if (block.type === "text") {
       if (block.text.length > 0) {
         const key = ensureNestedStreamBlockKey(subagent, event.index, "text");
-        emitSubagentTextDelta(turn, subagent, key, block.text);
+        emitSubagentTextDelta(sink, turn, subagent, key, block.text);
       } else {
         subagent.streamBlocks.set(event.index, { kind: "text", itemId: null });
       }
@@ -169,7 +171,7 @@ export function projectNestedStreamEvent(
           event.index,
           "thinking",
         );
-        emitSubagentReasoningDelta(turn, subagent, key, block.thinking);
+        emitSubagentReasoningDelta(sink, turn, subagent, key, block.thinking);
       } else {
         subagent.streamBlocks.set(event.index, {
           kind: "thinking",
@@ -197,7 +199,7 @@ export function projectNestedStreamEvent(
     const delta = event.delta;
     if (delta.type === "text_delta" && delta.text.length > 0) {
       const key = ensureNestedStreamBlockKey(subagent, event.index, "text");
-      emitSubagentTextDelta(turn, subagent, key, delta.text);
+      emitSubagentTextDelta(sink, turn, subagent, key, delta.text);
     } else if (delta.type === "thinking_delta") {
       const thinking = asRecord(delta)?.thinking;
       if (typeof thinking === "string" && thinking.length > 0) {
@@ -206,7 +208,7 @@ export function projectNestedStreamEvent(
           event.index,
           "thinking",
         );
-        emitSubagentReasoningDelta(turn, subagent, key, thinking);
+        emitSubagentReasoningDelta(sink, turn, subagent, key, thinking);
       }
     }
     return;
@@ -215,7 +217,7 @@ export function projectNestedStreamEvent(
     const active = subagent.streamBlocks.get(event.index);
     subagent.streamBlocks.delete(event.index);
     if (active?.kind === "thinking" && active.itemId !== null) {
-      emitSubagentDelta(turn, subagent, {
+      emitSubagentDelta(sink, turn, subagent, {
         itemId: active.itemId,
         kind: "reasoning",
         completed: true,
@@ -258,8 +260,8 @@ export function projectNestedAssistantMessage(
         subagent.textBlocks.get(key),
         block.text,
       );
-      if (suffix) emitSubagentTextDelta(turn, subagent, key, suffix);
-      emitSubagentDelta(turn, subagent, {
+      if (suffix) emitSubagentTextDelta(sink, turn, subagent, key, suffix);
+      emitSubagentDelta(sink, turn, subagent, {
         itemId: key,
         kind: "assistant_text",
         completed: true,
@@ -281,9 +283,9 @@ export function projectNestedAssistantMessage(
         block.thinking,
       );
       if (suffix) {
-        emitSubagentReasoningDelta(turn, subagent, key, suffix);
+        emitSubagentReasoningDelta(sink, turn, subagent, key, suffix);
       }
-      emitSubagentDelta(turn, subagent, {
+      emitSubagentDelta(sink, turn, subagent, {
         itemId: key,
         kind: "reasoning",
         completed: true,
@@ -371,7 +373,7 @@ export function projectNestedUserMessage(
       ...(meta?.title ? { title: meta.title } : {}),
       completed: true,
     });
-    emitSubagentDelta(turn, subagent, {
+    emitSubagentDelta(sink, turn, subagent, {
       itemId: `tool:${callId}`,
       kind: "tool_call",
       title: meta?.title ?? null,
@@ -387,16 +389,18 @@ export function projectNestedUserMessage(
 
 // Emits a normalized `subagentItemDelta` event and marks live detailed streaming active.
 function emitSubagentDelta(
+  sink: SubagentStreamSink,
   turn: Turn,
   subagent: TrackedSubagent,
   patch: SubagentItemDeltaPatch,
 ) {
   subagent.hasDetailedStream = true;
-  emitSubagentItemDelta(turn.id, subagent.nativeSubagentId, patch);
+  emitSubagentItemDelta(sink.emit, turn.id, subagent.nativeSubagentId, patch);
 }
 
 // Appends and emits one nested subagent assistant text delta under a bounded prefix cap.
 function emitSubagentTextDelta(
+  sink: SubagentStreamSink,
   turn: Turn,
   subagent: TrackedSubagent,
   itemId: string,
@@ -407,7 +411,7 @@ function emitSubagentTextDelta(
     itemId,
     appendBoundedBlockTrack(subagent.textBlocks.get(itemId), text),
   );
-  emitSubagentDelta(turn, subagent, {
+  emitSubagentDelta(sink, turn, subagent, {
     itemId,
     kind: "assistant_text",
     textDelta: text,
@@ -416,6 +420,7 @@ function emitSubagentTextDelta(
 
 // Appends and emits one nested subagent reasoning delta under a bounded prefix cap.
 function emitSubagentReasoningDelta(
+  sink: SubagentStreamSink,
   turn: Turn,
   subagent: TrackedSubagent,
   itemId: string,
@@ -429,7 +434,7 @@ function emitSubagentReasoningDelta(
       MAX_REASONING_BUFFER_CHARS,
     ),
   );
-  emitSubagentDelta(turn, subagent, {
+  emitSubagentDelta(sink, turn, subagent, {
     itemId,
     kind: "reasoning",
     textDelta: text,
@@ -448,7 +453,7 @@ function emitSubagentToolStart(
   const inputPreview = formatPayload(input);
   const title = deriveSubagentToolTitle(toolName, input);
   subagent.toolMeta.set(callId, { toolName, title });
-  emitSubagentDelta(turn, subagent, {
+  emitSubagentDelta(sink, turn, subagent, {
     itemId: `tool:${callId}`,
     kind: "tool_call",
     title,

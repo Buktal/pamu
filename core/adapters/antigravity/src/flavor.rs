@@ -1,14 +1,18 @@
 //! Dedicated Google Antigravity `AcpFlavor` implementation: command resolution, version-cached
 //! probing, catalog cache reconciliation, permission mode mapping, and on-demand quota probing.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::process;
 use pamu_provider_api::{
     NativeWorkspaceConfigNoticeRule, PermissionMode, ProviderCapabilities, ProviderCatalog,
-    ProviderConfig, ProviderError, ProviderFuture, ProviderKind, ProviderStatus,
-    ResolvedProviderLaunch,
+    ProviderConfig, ProviderError, ProviderFuture, ProviderKind, ProviderLaunchSpec,
+    ProviderStatus, ResolvedProviderLaunch,
 };
 
 use pamu_adapter_acp::{
@@ -130,39 +134,9 @@ impl AcpFlavor for AntigravityFlavor {
                 Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
             };
             let profile_dir = resolve_profile_dir(&launch);
-            let data_dir = launch.runtime.data_dir.clone();
-
-            // Zero-unpack fast path: hit executable fingerprint cache off the async worker.
-            let cached_version = if let Some(dir) = data_dir.clone() {
-                let exe = executable.clone();
-                tokio::task::spawn_blocking(move || {
-                    version_cache::lookup_cached_version(&dir, &exe)
-                })
-                .await
-                .ok()
-                .flatten()
-            } else {
-                None
-            };
-
-            let version = match cached_version {
-                Some(v) => v,
-                None => match probe_version_cold(&executable, &launch).await {
-                    Ok(v) => {
-                        if let Some(dir) = data_dir.clone() {
-                            let exe = executable.clone();
-                            let ver = v.clone();
-                            let _ = tokio::task::spawn_blocking(move || {
-                                let _ = version_cache::store_cached_version(&dir, &exe, &ver);
-                            })
-                            .await;
-                        }
-                        v
-                    }
-                    Err(error) => {
-                        return ProviderStatus::unavailable_kind(error.kind, error.message);
-                    }
-                },
+            let version = match probe_version_with_cache(&executable, &launch).await {
+                Ok(v) => v,
+                Err(error) => return ProviderStatus::unavailable_kind(error.kind, error.message),
             };
 
             let launch_for_auth = launch.clone();
@@ -453,9 +427,59 @@ fn catalog_cache_target(
     )
 }
 
+/// Probes `agy --version` using the fingerprint cache, short isolated temp directory,
+/// scrubbed environment, and 12-second cold-unpack budget.
+pub async fn probe_antigravity_executable_version(
+    executable: &Path,
+    data_dir: Option<&Path>,
+) -> Result<String, CliProbeError> {
+    let exe_owned = executable.to_path_buf();
+    let resolved_exe = tokio::task::spawn_blocking(move || {
+        pamu_adapter_acp::flavor::resolve_acp_entry(&exe_owned).unwrap_or(exe_owned)
+    })
+    .await
+    .unwrap_or_else(|_| executable.to_path_buf());
+    let mut launch = ResolvedProviderLaunch::from_spec(ProviderLaunchSpec {
+        provider: "antigravity".into(),
+        instance_id: None,
+        executable_path: Some(resolved_exe.clone()),
+        server_url: None,
+        provider_config: None,
+    });
+    launch.runtime.data_dir = data_dir.map(Path::to_path_buf);
+    probe_version_with_cache(&resolved_exe, &launch).await
+}
+
+/// Resolves an Antigravity executable version via fingerprint cache, falling back to cold unpack.
+async fn probe_version_with_cache(
+    executable: &Path,
+    launch: &ResolvedProviderLaunch,
+) -> Result<String, CliProbeError> {
+    let data_dir = launch.runtime.data_dir.clone();
+    if let Some(dir) = data_dir.clone() {
+        let exe = executable.to_path_buf();
+        if let Ok(Some(cached)) =
+            tokio::task::spawn_blocking(move || version_cache::lookup_cached_version(&dir, &exe))
+                .await
+        {
+            return Ok(cached);
+        }
+    }
+    let version = probe_version_cold(executable, launch).await?;
+    if let Some(dir) = data_dir {
+        let exe = executable.to_path_buf();
+        let ver = version.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = version_cache::store_cached_version(&dir, &exe, &ver);
+        })
+        .await;
+    }
+    Ok(version)
+}
+
 /// Spawns `agy --version` on a cold cache miss using a short per-run temp directory cleaned up on exit.
 async fn probe_version_cold(
-    executable: &std::path::Path,
+    executable: &Path,
     launch: &ResolvedProviderLaunch,
 ) -> Result<String, CliProbeError> {
     let temp_guard = profile::RunTempGuard::create(

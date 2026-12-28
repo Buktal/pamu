@@ -1,0 +1,292 @@
+// Instance-scoped Claude bridge session owning command dispatch, policy reconciliation,
+// atomic turn activation, and deterministic shutdown without process-global mutable state.
+import type {
+  SDKUserMessage,
+  PermissionMode as SdkPermissionMode,
+} from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ProviderCommand as Command,
+  PermissionMode,
+} from "@pamu/contracts";
+import { buildClaudeUserContent } from "@/attachments";
+import type { BridgeControlCommand } from "@/commands";
+import { type ClaudeQueryPolicy, resolveClaudeQueryPolicy } from "@/policy";
+import { errorText } from "@/state";
+import { buildClaudeCompactPrompt } from "@/turn/compaction";
+import { createTurn } from "@/turn/turns";
+import {
+  type BridgeSessionState,
+  type ClaudeBridgeDeps,
+  createBridgeSessionState,
+} from "./context";
+import { openQuery, reconcileIdleQueryForPolicy } from "./query";
+
+// Maps an effective Claude SDK permission mode back to Pamu's canonical PermissionMode.
+function sdkPermissionModeToPamuMode(
+  sdkMode: SdkPermissionMode,
+): PermissionMode {
+  switch (sdkMode) {
+    case "bypassPermissions":
+      return "full_access";
+    case "acceptEdits":
+      return "auto_edit";
+    case "plan":
+      return "read_only";
+    default:
+      return "ask";
+  }
+}
+
+// Emits a structured notice whenever local/enterprise policy downgrades bypass mode.
+function emitPermissionDowngradeNotice(
+  ctx: BridgeSessionState,
+  turnId: string,
+  requestedMode: PermissionMode,
+  policy: ClaudeQueryPolicy,
+) {
+  if (!policy.downgradedFromBypass) return;
+  ctx.emit({
+    type: "notice",
+    turnId,
+    notice: {
+      kind: "permission_downgraded",
+      requestedMode,
+      effectiveMode: sdkPermissionModeToPamuMode(policy.sdkPermissionMode),
+    },
+  });
+}
+
+// Encapsulates one isolated Claude Code bridge session behind a narrow command/lifecycle interface.
+export class ClaudeBridgeSession {
+  private readonly state: BridgeSessionState;
+
+  constructor(deps: ClaudeBridgeDeps) {
+    this.state = createBridgeSessionState(deps);
+  }
+
+  // Returns whether `shutdown` or `close` has already been requested.
+  isClosing(): boolean {
+    return this.state.closing;
+  }
+
+  // Dispatches one validated wire-protocol command to this isolated session instance.
+  async handleCommand(command: BridgeControlCommand): Promise<void> {
+    const ctx = this.state;
+    switch (command.type) {
+      case "initSession":
+        if (command.permissionMode !== undefined) {
+          ctx.activePermissionMode = command.permissionMode;
+        }
+        if (command.modelId !== undefined) {
+          ctx.activeModelId = command.modelId ?? null;
+        }
+        if (command.reasoningEffort !== undefined) {
+          ctx.activeReasoningEffort = command.reasoningEffort ?? null;
+        }
+        ctx.mcpServers =
+          command.mcpServers && Object.keys(command.mcpServers).length > 0
+            ? command.mcpServers
+            : undefined;
+        break;
+      case "start":
+        await this.handleStartCommand(command);
+        break;
+      case "compact":
+        await this.handleCompactCommand(command);
+        break;
+      case "cancelSubagent":
+        await ctx.subagents
+          .cancelSubagent(command.nativeSubagentId)
+          .catch(() => {
+            // Cancellation is best-effort if the underlying task already settled.
+          });
+        break;
+      case "respond":
+        ctx.requests.get(command.requestId)?.(command.reply);
+        break;
+      case "interrupt":
+        if (ctx.active?.id === command.turnId) {
+          ctx.active.stopping = true;
+          ctx.dismissRequests();
+          ctx.current?.abort.abort();
+        }
+        break;
+      case "shutdown":
+        ctx.closing = true;
+        break;
+    }
+  }
+
+  // Idempotently closes this session, dismissing pending interactions and awaiting query teardown.
+  async close(): Promise<void> {
+    const ctx = this.state;
+    ctx.closing = true;
+    ctx.dismissRequests();
+    const run = ctx.current;
+    if (run) {
+      run.abort.abort();
+      await run.done;
+    }
+  }
+
+  // Emits a structured busy/state-changed failure without interrupting the active turn.
+  private rejectBusyCommand(
+    turnId: string,
+    message: string,
+    isCompaction: boolean,
+  ): void {
+    const ctx = this.state;
+    if (isCompaction) {
+      ctx.emit({ type: "compactionFailed", turnId, message });
+    }
+    ctx.emit({
+      type: "turnFinished",
+      turnId,
+      status: "failed",
+      error: message,
+      rawErrorCode: "internal_error",
+      rawErrorMessage: message,
+    });
+  }
+
+  // Serializes async prep behind `preparingTurnId` so concurrent commands fail fast and prep errors
+  // never clobber an active turn.
+  private async runTurnCommand(params: {
+    turnId: string;
+    isCompaction: boolean;
+    busyMessage: string;
+    stateChangedMessage: string;
+    prepare: () => Promise<{
+      requestedMode: PermissionMode;
+      policy: ClaudeQueryPolicy;
+      content: SDKUserMessage["message"]["content"];
+      afterActivate?: (policy: ClaudeQueryPolicy) => void;
+    }>;
+  }): Promise<void> {
+    const ctx = this.state;
+    const { turnId, isCompaction } = params;
+    if (ctx.active || ctx.preparingTurnId || ctx.closing) {
+      this.rejectBusyCommand(turnId, params.busyMessage, isCompaction);
+      return;
+    }
+    ctx.preparingTurnId = turnId;
+    try {
+      const prepared = await params.prepare();
+      await reconcileIdleQueryForPolicy(ctx, prepared.policy);
+      if (ctx.active || ctx.closing || ctx.preparingTurnId !== turnId) {
+        this.rejectBusyCommand(
+          turnId,
+          params.stateChangedMessage,
+          isCompaction,
+        );
+        return;
+      }
+      ctx.active = createTurn(turnId, isCompaction);
+      ctx.compaction.beginTurn(turnId, isCompaction);
+      prepared.afterActivate?.(prepared.policy);
+      emitPermissionDowngradeNotice(
+        ctx,
+        turnId,
+        prepared.requestedMode,
+        prepared.policy,
+      );
+      const run = ctx.current ?? openQuery(ctx, prepared.policy);
+      run.boundTurnId = turnId;
+      run.prompts.write({
+        type: "user",
+        message: { role: "user", content: prepared.content },
+        parent_tool_use_id: null,
+        session_id: ctx.nativeSession ?? "",
+      } satisfies SDKUserMessage);
+    } catch (error) {
+      const message = errorText(error);
+      if (ctx.active?.id === turnId) {
+        if (isCompaction) {
+          ctx.compaction.finishManualTurnFailure(message);
+        }
+        ctx.finish(
+          {
+            status: "failed",
+            error: message,
+            failure: { rawErrorMessage: message },
+          },
+          turnId,
+        );
+      } else {
+        this.rejectBusyCommand(turnId, message, isCompaction);
+      }
+    } finally {
+      if (ctx.preparingTurnId === turnId) {
+        ctx.preparingTurnId = null;
+      }
+    }
+  }
+
+  // Dispatches one native `/compact` command after reconciling the idle query against active policy.
+  private async handleCompactCommand(
+    command: Extract<Command, { type: "compact" }>,
+  ): Promise<void> {
+    const ctx = this.state;
+    await this.runTurnCommand({
+      turnId: command.turnId,
+      isCompaction: true,
+      busyMessage: "Claude 正在处理另一轮请求，无法并发压缩上下文。",
+      stateChangedMessage: "Claude 会话状态已变更，无法启动上下文压缩。",
+      prepare: async () => {
+        const compactPrompt = buildClaudeCompactPrompt(
+          command.customInstructions,
+        );
+        const requestedMode = ctx.activePermissionMode;
+        const policy = await resolveClaudeQueryPolicy(
+          {
+            prompt: compactPrompt,
+            permissionMode: requestedMode,
+            modelId: ctx.activeModelId,
+            reasoningEffort: ctx.activeReasoningEffort,
+            attachments: [],
+            references: [],
+            skills: [],
+            handoffContext: null,
+          },
+          ctx.cwd,
+          ctx.env,
+        );
+        return { requestedMode, policy, content: compactPrompt };
+      },
+    });
+  }
+
+  // Prepares policy and attachments before activating the turn so exiting idle queries cannot kill Turn N+1.
+  private async handleStartCommand(
+    command: Extract<Command, { type: "start" }>,
+  ): Promise<void> {
+    const ctx = this.state;
+    await this.runTurnCommand({
+      turnId: command.turnId,
+      isCompaction: false,
+      busyMessage: "Claude 正在处理另一轮请求。",
+      stateChangedMessage: "Claude 会话状态已变更，无法发送本轮请求。",
+      prepare: async () => {
+        const policy = await resolveClaudeQueryPolicy(
+          command.input,
+          ctx.cwd,
+          ctx.env,
+        );
+        const content = await buildClaudeUserContent(
+          command.input,
+          ctx.pdfBudget,
+        );
+        return {
+          requestedMode: command.input.permissionMode,
+          policy,
+          content,
+          afterActivate: (activePolicy) => {
+            ctx.activePermissionMode = activePolicy.mode;
+            ctx.activeModelId = command.input.modelId ?? null;
+            ctx.activeReasoningEffort = command.input.reasoningEffort ?? null;
+          },
+        };
+      },
+    });
+  }
+}

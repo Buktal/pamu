@@ -1628,15 +1628,18 @@ mod notification_click_tests {
 
         let mut tracker = BoundedActiveThreadTracker::new(MAX_TRACKED_ACTIVE_THREADS);
         let ws = Uuid::new_v4();
+        let parent = Uuid::new_v4();
         let first = Uuid::new_v4();
-        tracker.mark_running(first, Some(ws));
+        tracker.mark_running(first, Some(ws), Some(parent));
         let mut last = first;
         for _ in 0..MAX_TRACKED_ACTIVE_THREADS {
             last = Uuid::new_v4();
-            tracker.mark_running(last, Some(ws));
+            tracker.mark_running(last, Some(ws), None);
         }
-        assert_eq!(tracker.workspace_id(&first), None);
-        assert_eq!(tracker.workspace_id(&last), Some(ws));
+        assert_eq!(tracker.context(&first).workspace_id, None);
+        assert_eq!(tracker.context(&first).side_chat_parent_thread_id, None);
+        assert_eq!(tracker.context(&last).workspace_id, Some(ws));
+        assert_eq!(tracker.context(&last).side_chat_parent_thread_id, None);
         let stale = tracker.drain_stale(&HashSet::new());
         assert_eq!(stale.len(), MAX_TRACKED_ACTIVE_THREADS);
     }

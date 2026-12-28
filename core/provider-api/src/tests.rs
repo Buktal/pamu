@@ -598,4 +598,51 @@ fn apply_history_import_budget_enforces_exact_and_over_limits() {
     assert_eq!(clamped.len(), 1);
     assert!(clamped[0].tool_summaries.is_empty());
     assert!(crate::imported_turn_utf8_bytes(&clamped[0]) <= 16);
+
+    // Exact MAX_IMPORTED_TOOLS_PER_TURN stays untruncated; exceeding it caps and flags truncated.
+    let exact_tools = vec![ImportedTurnRecord {
+        prompt: "p".into(),
+        response: "r".into(),
+        tool_summaries: (0..crate::MAX_IMPORTED_TOOLS_PER_TURN)
+            .map(|idx| ImportedToolSummary {
+                tool_name: "read".into(),
+                title: format!("t-{idx}"),
+                summary: None,
+            })
+            .collect(),
+        native_turn_ref: None,
+        started_at: None,
+        completed_at: None,
+    }];
+    let (exact_kept, exact_truncated, exact_omitted) =
+        apply_history_import_budget(exact_tools, 10, 1024 * 1024);
+    assert!(!exact_truncated);
+    assert_eq!(exact_omitted, 0);
+    assert_eq!(
+        exact_kept[0].tool_summaries.len(),
+        crate::MAX_IMPORTED_TOOLS_PER_TURN
+    );
+
+    let many_tools = vec![ImportedTurnRecord {
+        prompt: "p".into(),
+        response: "r".into(),
+        tool_summaries: (0..=crate::MAX_IMPORTED_TOOLS_PER_TURN)
+            .map(|idx| ImportedToolSummary {
+                tool_name: "read".into(),
+                title: format!("t-{idx}"),
+                summary: None,
+            })
+            .collect(),
+        native_turn_ref: None,
+        started_at: None,
+        completed_at: None,
+    }];
+    let (tool_kept, tool_truncated, tool_omitted) =
+        apply_history_import_budget(many_tools, 10, 1024 * 1024);
+    assert!(tool_truncated);
+    assert_eq!(tool_omitted, 0);
+    assert_eq!(
+        tool_kept[0].tool_summaries.len(),
+        crate::MAX_IMPORTED_TOOLS_PER_TURN
+    );
 }

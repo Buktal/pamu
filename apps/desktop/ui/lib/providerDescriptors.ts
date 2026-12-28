@@ -218,3 +218,63 @@ export function buildInstanceProviderSettings(
     providerConfig: instance.config,
   };
 }
+
+export interface InstanceSwitcherLabel {
+  label: string;
+  showAccentDot: boolean;
+  showProviderTag: boolean;
+}
+
+// Orders all configured instances deterministically as one flat list without separating built-in vs ACP.
+export function orderProviderInstances(
+  instances: readonly ProviderInstanceConfig[],
+): ProviderInstanceConfig[] {
+  const providerRank = new Map<string, number>(
+    ALL_PROVIDER_IDS.map((id, index) => [id, index]),
+  );
+  return [...instances].sort((a, b) => {
+    const rankDiff =
+      (providerRank.get(a.providerKind) ?? 99) -
+      (providerRank.get(b.providerKind) ?? 99);
+    if (rankDiff !== 0) return rankDiff;
+    if (a.builtinDefault !== b.builtinDefault) {
+      return a.builtinDefault ? -1 : 1;
+    }
+    return a.displayName.localeCompare(b.displayName);
+  });
+}
+
+// Computes the concise switcher label: clean provider name for a single instance of a provider kind,
+// or custom displayName + semantic accent dot when multiple instances share a provider kind or for ACP.
+export function resolveInstanceSwitcherLabel(
+  instance: ProviderInstanceConfig,
+  visibleInstances: readonly ProviderInstanceConfig[],
+  providerShortName: string = providerDisplayLabel(instance.providerKind),
+): InstanceSwitcherLabel {
+  const sameKindCount = visibleInstances.filter(
+    (entry) => entry.providerKind === instance.providerKind,
+  ).length;
+  const isSingleOfKind = instance.providerKind !== "acp" && sameKindCount <= 1;
+
+  if (isSingleOfKind) {
+    const trimmed = instance.displayName.trim();
+    const isCustomized =
+      trimmed.length > 0 &&
+      trimmed.toLowerCase() !== providerShortName.toLowerCase() &&
+      trimmed.toLowerCase() !==
+        (instance.providerKind === "antigravity"
+          ? "google antigravity"
+          : providerShortName.toLowerCase());
+    return {
+      label: isCustomized ? trimmed : providerShortName,
+      showAccentDot: isCustomized,
+      showProviderTag: false,
+    };
+  }
+
+  return {
+    label: instance.displayName.trim() || providerShortName,
+    showAccentDot: true,
+    showProviderTag: true,
+  };
+}

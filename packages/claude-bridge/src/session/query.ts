@@ -1,62 +1,60 @@
-// SDK session: query lifecycle, message stream consumption, and event translation.
+// SDK session query lifecycle, policy reconciliation, message stream consumption, and bounded usage diffing.
 import { PassThrough } from "node:stream";
 import {
-  type Query,
-  query,
   type SDKMessage,
   type SDKUserMessage,
+  query as sdkQuery,
 } from "@anthropic-ai/claude-agent-sdk";
 import { INLINE_CODE_COMMENT_INSTRUCTIONS } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
+import {
+  type ClaudeQueryPolicy,
+  resolveBridgeRestrictedSettingsPath,
+  resolveBridgeSettingSources,
+} from "@/policy";
 import {
   collectCatalogFromQuery,
   mapClaudeSlashCommands,
 } from "@/standalone/catalog";
 import {
+  errorText,
+  MAX_TRACKED_MODELS_PER_QUERY,
+  requireClaudeExecutable,
+} from "@/state";
+import {
   type ClaudeCompactionSystemMessage,
   extractModelContextWindow,
 } from "@/turn/compaction";
-import { canUseTool } from "@/turn/interactions";
+import { createCanUseTool } from "@/turn/interactions";
 import { consumeStructuredMessage } from "@/turn/structured";
 import {
   type ClaudeModelUsageSnapshot,
   extractClaudeQuotaWindows,
   extractClaudeRateLimitTiming,
   extractClaudeTurnUsage,
-  finish,
-  markStarted,
   type Outcome,
   type Turn,
-  writeText,
 } from "@/turn/turns";
-import {
-  type ClaudeQueryPolicy,
-  resolveBridgeRestrictedSettingsPath,
-  resolveBridgeSettingSources,
-} from "./policy";
-import {
-  bindSession,
-  emit,
-  errorText,
-  executable,
-  requireClaudeExecutable,
-  runtime,
-  session,
-} from "./state";
+import type { BridgeSessionState, ClaudeQueryLike } from "./context";
 
 export type QueryRun = {
   policyKey: string;
   basePolicyKey: string;
   modelId: string | undefined;
+  boundTurnId: string | undefined;
   catalogSynced: boolean;
-  previousModelUsage: Map<string, ClaudeModelUsageSnapshot>;
+  previousModelUsage: LRUCache<string, ClaudeModelUsageSnapshot>;
   prompts: PassThrough;
   abort: AbortController;
-  handle: Query;
+  handle: ClaudeQueryLike;
   done: Promise<void>;
 };
 
+const READ_ONLY_PLAN_MODE_INSTRUCTIONS =
+  "This conversation is in read-only mode. Read, search, and inspect the workspace directly to answer the user's request. Do not write or edit any files (including plan files), do not run mutating commands, and do not call ExitPlanMode; if the user asks to create or modify files or execute commands, explain that the conversation is currently in read-only mode and ask them to switch the permission mode in the bottom-left selector.";
+
 // Queries the active SDK session for dynamic models and slash commands once per query lifecycle.
-function syncCatalogForQuery(run: QueryRun) {
+function syncCatalogForQuery(ctx: BridgeSessionState, run: QueryRun) {
   if (run.catalogSynced) return;
   run.catalogSynced = true;
   void collectCatalogFromQuery(run.handle)
@@ -64,7 +62,7 @@ function syncCatalogForQuery(run: QueryRun) {
       if (catalog.models.length === 0 && catalog.slashCommands.length === 0) {
         return;
       }
-      emit({
+      ctx.emit({
         type: "catalogUpdated",
         models: catalog.models.length > 0 ? catalog.models : null,
         slashCommands:
@@ -78,11 +76,12 @@ function syncCatalogForQuery(run: QueryRun) {
 
 // Settles one SDK `result` message: updates context window, emits per-turn usage, and returns the terminal Outcome.
 function consumeResultMessage(
+  ctx: BridgeSessionState,
   run: QueryRun,
   turn: Turn,
   message: Extract<SDKMessage, { type: "result" }>,
 ): Outcome {
-  runtime.compaction.recordContextWindow(
+  ctx.compaction.recordContextWindow(
     extractModelContextWindow(
       message.modelUsage,
       turn.lastAssistantModel ?? run.modelId,
@@ -90,7 +89,7 @@ function consumeResultMessage(
   );
   // Never fall back to cumulative `result.usage`; only re-report the latest single-request context size.
   if (!turn.isCompaction && turn.lastAssistantContextTokens !== undefined) {
-    runtime.compaction.reportContextUsage(turn.lastAssistantContextTokens);
+    ctx.compaction.reportContextUsage(turn.lastAssistantContextTokens);
   }
   const usageReport = extractClaudeTurnUsage({
     modelUsage: message.modelUsage,
@@ -100,7 +99,7 @@ function consumeResultMessage(
     previousSnapshots: run.previousModelUsage,
   });
   if (usageReport) {
-    emit({
+    ctx.emit({
       type: "turnUsageRecorded",
       turnId: turn.id,
       usage: usageReport,
@@ -108,10 +107,10 @@ function consumeResultMessage(
   }
   if (message.subtype === "success" && !message.is_error) {
     if (turn.isCompaction) {
-      runtime.compaction.finishManualTurnSuccess(message.result);
+      ctx.compaction.finishManualTurnSuccess(message.result);
       return { status: "completed" };
     }
-    if (!turn.writing && message.result) writeText(turn, message.result);
+    if (!turn.writing && message.result) ctx.writeText(turn, message.result);
     return { status: "completed" };
   }
   const rawError =
@@ -123,20 +122,17 @@ function consumeResultMessage(
       .map((line) => line.trim())
       .find((line) => line.length > 0) ?? "";
   const summary = firstLine || "Claude 未能完成本轮。";
-  if (turn.isCompaction) {
-    runtime.compaction.finishManualTurnFailure(summary);
-  }
+  if (turn.isCompaction) ctx.compaction.finishManualTurnFailure(summary);
   const code =
     turn.lastAssistantError ??
     (message.subtype !== "success" ? message.subtype : null);
-  const detail = trimmedError.length > 0 ? trimmedError : null;
   return {
     status: "failed",
     error: summary,
     failure: {
       rawErrorCode: code,
       rawErrorMessage: summary,
-      rawErrorDetail: detail,
+      rawErrorDetail: trimmedError.length > 0 ? trimmedError : null,
       resetAtMs: turn.lastRateLimitResetAtMs ?? null,
       retryAfterMs: turn.lastRateLimitRetryAfterMs ?? null,
     },
@@ -145,45 +141,43 @@ function consumeResultMessage(
 
 // Returns undefined to continue the turn, or an Outcome when the turn has ended.
 function consumeMessage(
+  ctx: BridgeSessionState,
   run: QueryRun,
   turn: Turn,
   message: SDKMessage,
 ): Outcome | undefined {
   if (message.type === "system" && message.subtype === "init") {
-    const bound = session();
+    const bound = ctx.nativeSession;
     if (bound && bound !== message.session_id) {
       const error = "Claude 返回了与线程绑定不同的会话 ID。";
       return {
         status: "failed",
         error,
-        failure: {
-          rawErrorCode: "internal_error",
-          rawErrorMessage: error,
-        },
+        failure: { rawErrorCode: "internal_error", rawErrorMessage: error },
       };
     }
-    bindSession(message.session_id);
-    emit({
+    ctx.nativeSession = message.session_id;
+    ctx.emit({
       type: "sessionBound",
       turnId: turn.id,
       nativeSessionId: message.session_id,
     });
-    syncCatalogForQuery(run);
-    markStarted(turn);
+    syncCatalogForQuery(ctx, run);
+    ctx.markStarted(turn);
     return;
   }
   if (
     message.type === "system" &&
-    runtime.compaction.consumeSystemMessage(
+    ctx.compaction.consumeSystemMessage(
       message as ClaudeCompactionSystemMessage,
     )
   ) {
-    markStarted(turn);
+    ctx.markStarted(turn);
     return;
   }
   if (
     message.type === "system" &&
-    runtime.subagents.consumeTaskSystemMessage(turn, message)
+    ctx.subagents.consumeTaskSystemMessage(turn, message)
   ) {
     return;
   }
@@ -197,55 +191,49 @@ function consumeMessage(
     }
     const quotaWindows = extractClaudeQuotaWindows(message);
     if (quotaWindows.length > 0) {
-      emit({ type: "quotaWindowsUpdated", windows: quotaWindows });
+      ctx.emit({ type: "quotaWindowsUpdated", windows: quotaWindows });
     }
     return;
   }
-  if (consumeStructuredMessage(turn, message)) {
-    return;
-  }
+  if (consumeStructuredMessage(ctx, turn, message)) return;
   if (message.type !== "result") return;
-  return consumeResultMessage(run, turn, message);
+  return consumeResultMessage(ctx, run, turn, message);
 }
 
-// Consumes one query's message stream and finishes the current turn per the outcome.
-async function consume(run: QueryRun) {
+// Consumes one query's message stream and finishes only the turn bound to this query run.
+async function consume(ctx: BridgeSessionState, run: QueryRun) {
   const closedError = "Claude 会话在轮次结束前关闭。";
   let outcome: Outcome = {
     status: "failed",
     error: closedError,
-    failure: {
-      rawErrorCode: "process_exited",
-      rawErrorMessage: closedError,
-    },
+    failure: { rawErrorCode: "process_exited", rawErrorMessage: closedError },
   };
   try {
     for await (const message of run.handle) {
       if (message.type === "system" && message.subtype === "commands_changed") {
-        const slashCommands = mapClaudeSlashCommands(message.commands ?? []);
-        emit({
+        ctx.emit({
           type: "catalogUpdated",
           models: null,
-          slashCommands,
+          slashCommands: mapClaudeSlashCommands(message.commands ?? []),
         });
         continue;
       }
-      const turn = runtime.active;
-      if (!turn || turn.stopping) continue;
-      const result = consumeMessage(run, turn, message);
+      const turn = ctx.active;
+      if (!turn || turn.id !== run.boundTurnId || turn.stopping) continue;
+      const result = consumeMessage(ctx, run, turn, message);
       if (result?.status === "failed") {
         outcome = result;
         run.abort.abort();
         break;
       }
       if (result) {
-        await runtime.subagents.settlePendingHydrations();
-        if (runtime.active === turn) {
-          finish(
-            turn.stopping || runtime.closing
-              ? { status: "interrupted" }
-              : result,
+        await ctx.subagents.settlePendingHydrations();
+        if (ctx.active === turn && run.boundTurnId === turn.id) {
+          ctx.finish(
+            turn.stopping || ctx.closing ? { status: "interrupted" } : result,
+            run.boundTurnId,
           );
+          run.boundTurnId = undefined;
         }
       }
     }
@@ -258,39 +246,70 @@ async function consume(run: QueryRun) {
     };
   } finally {
     run.prompts.end();
-    if (runtime.current === run) runtime.current = undefined;
-    // Active stops and process shutdown finish as interrupted; otherwise keep the outcome from consumption.
-    finish(
-      runtime.active?.stopping || runtime.closing
-        ? { status: "interrupted" }
-        : outcome,
-    );
+    if (ctx.current === run) ctx.current = undefined;
+    // Only settle the active turn when this exiting query actually owns it.
+    if (run.boundTurnId !== undefined) {
+      const boundId = run.boundTurnId;
+      run.boundTurnId = undefined;
+      ctx.finish(
+        ctx.active?.stopping || ctx.closing
+          ? { status: "interrupted" }
+          : outcome,
+        boundId,
+      );
+    }
   }
 }
 
-// Opens a resumable SDK query configured with the resolved permission/model policy and registers it in runtime.
-export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
+// Reconciles an idle query against `policy` (hot-switching model when possible, else closing for reopen).
+export async function reconcileIdleQueryForPolicy(
+  ctx: BridgeSessionState,
+  policy: ClaudeQueryPolicy,
+): Promise<void> {
+  const idle = ctx.current;
+  if (!idle || idle.policyKey === policy.key) return;
+  if (idle.basePolicyKey === policy.baseKey) {
+    try {
+      await idle.handle.setModel(policy.modelId);
+      idle.modelId = policy.modelId;
+      idle.policyKey = policy.key;
+      return;
+    } catch {
+      await closeIdleQuery(ctx, idle);
+      return;
+    }
+  }
+  await closeIdleQuery(ctx, idle);
+}
+
+// Opens a resumable SDK query configured with `policy` and registers it on `ctx`.
+export function openQuery(
+  ctx: BridgeSessionState,
+  policy: ClaudeQueryPolicy,
+): QueryRun {
   const prompts = new PassThrough({ objectMode: true });
   const abort = new AbortController();
-  const resume = session();
-  const settingSources = resolveBridgeSettingSources();
-  const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath();
-  const mcpServers = runtime.mcpServers;
+  const settingSources = resolveBridgeSettingSources(undefined, ctx.env);
+  const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath(
+    undefined,
+    ctx.env,
+  );
   const childEnv: Record<string, string | undefined> = {
-    ...process.env,
+    ...ctx.env,
     DISABLE_AUTOUPDATER: "1",
     MISE_OFFLINE: "1",
   };
   delete childEnv.PAMU_CLAUDE_MCP_SERVERS_JSON;
-  const resolvedExecutable = requireClaudeExecutable(executable);
+  const resolvedExecutable = requireClaudeExecutable(ctx.executable);
+  const query = ctx.queryFn ?? sdkQuery;
   const handle = query({
     prompt: prompts as AsyncIterable<SDKUserMessage>,
     options: {
       abortController: abort,
-      cwd: process.cwd(),
+      cwd: ctx.cwd,
       executable: "node",
       pathToClaudeCodeExecutable: resolvedExecutable,
-      ...(resume ? { resume } : {}),
+      ...(ctx.nativeSession ? { resume: ctx.nativeSession } : {}),
       includePartialMessages: true,
       permissionMode: policy.sdkPermissionMode,
       systemPrompt: {
@@ -308,38 +327,35 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
       ...(policy.effort ? { effort: policy.effort } : {}),
       settingSources,
       ...(restrictedSettingsPath ? { settings: restrictedSettingsPath } : {}),
-      ...(mcpServers ? { mcpServers } : {}),
+      ...(ctx.mcpServers ? { mcpServers: ctx.mcpServers } : {}),
       persistSession: true,
-      canUseTool,
-      // Disable auto-update and mise network access so the bridge process environment stays reproducible.
+      canUseTool: createCanUseTool(ctx),
       env: childEnv,
     },
   });
-  // done is a placeholder reassigned by consume to break the self-reference; the placeholder is never observed.
   const run: QueryRun = {
     policyKey: policy.key,
     basePolicyKey: policy.baseKey,
     modelId: policy.modelId,
+    boundTurnId: undefined,
     catalogSynced: false,
-    previousModelUsage: new Map(),
+    previousModelUsage: new LRUCache({ max: MAX_TRACKED_MODELS_PER_QUERY }),
     prompts,
     abort,
     handle,
     done: Promise.resolve(),
   };
-  runtime.current = run;
-  run.done = consume(run);
+  ctx.current = run;
+  run.done = consume(ctx, run);
   return run;
 }
 
-const READ_ONLY_PLAN_MODE_INSTRUCTIONS =
-  "This conversation is in read-only mode. Read, search, and inspect the workspace directly to answer the user's request. Do not write or edit any files (including plan files), do not run mutating commands, and do not call ExitPlanMode; if the user asks to create or modify files or execute commands, explain that the conversation is currently in read-only mode and ask them to switch the permission mode in the bottom-left selector.";
-
 // Gracefully closes an idle query so the next turn can reopen with updated policy and resume the native session.
-export async function closeIdleQuery(run: QueryRun): Promise<void> {
-  if (runtime.current === run) {
-    runtime.current = undefined;
-  }
+async function closeIdleQuery(
+  ctx: BridgeSessionState,
+  run: QueryRun,
+): Promise<void> {
+  if (ctx.current === run) ctx.current = undefined;
   run.prompts.end();
   run.abort.abort();
   await run.done;

@@ -43,8 +43,8 @@ import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   appToast,
-  clampGlobalSeedPermissionMode,
   type NoticeErrorKey,
+  resolveWorkspaceExecutionPreset,
   THREADS_QUERY_KEY,
   useDraftStore,
   useNavigationStore,
@@ -245,10 +245,19 @@ export async function createWorkspaceThread(
   return runWorkspaceCommand("errors.createThreadFailed", async () => {
     const { settings } = useSettingsStore.getState();
     const providerInstance = settings.providerInstances[params.instanceId];
+    const resolvedPreset = resolveWorkspaceExecutionPreset({
+      workspace: params.workspace,
+      fallbackInstanceId: params.instanceId,
+      enabledInstanceIds: new Set(
+        Object.values(settings.providerInstances)
+          .filter((instance) => instance.enabled)
+          .map((instance) => instance.id),
+      ),
+      targetInstanceId: params.instanceId,
+      settings,
+    });
     const resolvedPermissionMode =
-      params.permissionMode ??
-      params.workspace.defaultPermissionMode ??
-      clampGlobalSeedPermissionMode(providerInstance?.lastPermissionMode);
+      params.permissionMode ?? resolvedPreset.permissionMode;
     const provider: ProviderLaunchSpec = providerInstance
       ? buildInstanceProviderSettings(providerInstance)
       : {
@@ -265,12 +274,10 @@ export async function createWorkspaceThread(
       instanceId: params.instanceId,
       permissionMode: resolvedPermissionMode,
       modelId:
-        params.modelId === undefined
-          ? (providerInstance?.lastModelId ?? null)
-          : params.modelId,
+        params.modelId === undefined ? resolvedPreset.modelId : params.modelId,
       reasoningEffort:
         params.reasoningEffort === undefined
-          ? (providerInstance?.lastReasoningEffort ?? null)
+          ? resolvedPreset.reasoningEffort
           : params.reasoningEffort,
     });
 

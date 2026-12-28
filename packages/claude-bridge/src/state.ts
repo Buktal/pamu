@@ -1,18 +1,19 @@
-// Process-wide shared state: event emission, interaction request bookkeeping, argv conventions, and session binding.
-import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
+// Pure wire-protocol event types, capacity constants, and stateless error/executable guards.
+// Mirrors `BridgeEvent` and raw failure payloads in `core/adapters/claude/src/bridge_events.rs`.
 import type {
-  InteractionReply,
-  PermissionMode,
   ProviderEvent,
   SubagentItemKind,
   ToolCallStatus,
 } from "@pamu/contracts";
-import { ClaudeCompactionTracker } from "@/turn/compaction";
-import { PlanTracker } from "@/turn/plan";
-import type { Turn } from "@/turn/turns";
-import type { ClaudePdfSessionBudget } from "./attachments";
-import type { QueryRun } from "./query";
-import { ClaudeSubagentTracker } from "./subagents";
+
+/**
+ * Upper bound on concurrent pending interactive approval/question requests per bridge session.
+ * Mirrors `MAX_PENDING_INTERACTION_REQUESTS` in `core/adapters/support/src/turn/tracks.rs`.
+ */
+export const MAX_PENDING_INTERACTION_REQUESTS = 64;
+
+/** Upper bound on per-model cumulative usage snapshots retained per active Claude SDK query. */
+export const MAX_TRACKED_MODELS_PER_QUERY = 32;
 
 /** Raw failure fields forwarded verbatim to the Rust Claude adapter for single-source classification. */
 export type BridgeRawFailure = {
@@ -88,11 +89,7 @@ export type BridgeEvent =
       retryAfterMs?: number | null;
     };
 
-// argv: [2] is the Claude executable path, [3] the bound native session ID (empty on the first turn).
-export const executable = process.argv[2];
-let nativeSession = process.argv[3];
-
-// Validates that an explicit user-installed Claude CLI executable path was supplied (never falls back to bundled optional binaries).
+// Validates that an explicit user-installed Claude CLI executable path was supplied.
 export function requireClaudeExecutable(rawPath: string | undefined): string {
   const trimmed = rawPath?.trim() ?? "";
   if (trimmed.length === 0) {
@@ -103,45 +100,7 @@ export function requireClaudeExecutable(rawPath: string | undefined): string {
   return trimmed;
 }
 
-// Writes one bridge wire event to stdout as a JSON line.
-export function emit(event: BridgeEvent) {
-  process.stdout.write(`${JSON.stringify(event)}\n`);
-}
-
-export const runtime = {
-  active: undefined as Turn | undefined,
-  activePermissionMode: "ask" as PermissionMode,
-  activeModelId: null as string | null,
-  activeReasoningEffort: null as string | null,
-  current: undefined as QueryRun | undefined,
-  closing: false,
-  plan: new PlanTracker(),
-  compaction: new ClaudeCompactionTracker(emit),
-  subagents: new ClaudeSubagentTracker(),
-  mcpServers: undefined as Record<string, McpServerConfig> | undefined,
-  pdfBudget: { usedBytes: 0, usedPages: 0 } as ClaudePdfSessionBudget,
-};
-
-// The bound native session ID; undefined before the first turn.
-export function session(): string | undefined {
-  return nativeSession;
-}
-
-// Adopts the native session ID returned by Claude for later resumption.
-export function bindSession(id: string) {
-  nativeSession = id;
-}
-
-export const requests = new Map<string, (reply: InteractionReply) => void>();
-
-// Settles all pending interaction requests as dismissed.
-export function dismissRequests() {
-  for (const respond of requests.values()) {
-    respond({ type: "dismiss" });
-  }
-}
-
-// Narrows an unknown thrown value to a message string.
+// Formats an unknown caught error into a single non-empty diagnostic message.
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

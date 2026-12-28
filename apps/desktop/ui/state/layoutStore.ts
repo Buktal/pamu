@@ -110,7 +110,8 @@ export interface LayoutStoreState {
   closeBrowserTab: (tabId: string) => void;
   openSubagentDirectoryTab: (threadId: string) => string;
   closeSubagentDirectoryTab: () => void;
-  pruneSubagentTabsForThread: (activeThreadId: string | null) => void;
+  closeTabsForThread: (threadId: string) => SideChatSidePaneTab[];
+  pruneDynamicTabsForThread: (activeThreadId: string | null) => void;
   setSidePaneSize: (size: number) => void;
   applyNarrowViewportCollapse: (viewportWidth: number) => void;
 }

@@ -1213,7 +1213,13 @@ mod secrets_tests {
             .expect("vault reset should succeed even when master key is missing");
         assert!(outcome.result.removed_vault_file);
         assert_eq!(outcome.result.cleared_secret_refs, 2);
-        assert_eq!(outcome.affected_external_mcp_ids, vec!["docs".to_string()]);
+        assert_eq!(
+            outcome.effects,
+            crate::host_store::transaction::HostConfigEffects::default()
+                .with_codex_watcher()
+                .invalidate_all_catalogs()
+                .notify_external_mcp("docs")
+        );
         assert!(!vault_path.exists());
 
         let after_settings = settings.current();
@@ -1233,7 +1239,12 @@ mod secrets_tests {
             crate::host_store::data_reset::reset_credentials_vault(&settings, &store).unwrap();
         assert!(!second.result.removed_vault_file);
         assert_eq!(second.result.cleared_secret_refs, 0);
-        assert!(second.affected_external_mcp_ids.is_empty());
+        assert_eq!(
+            second.effects,
+            crate::host_store::transaction::HostConfigEffects::default()
+                .with_codex_watcher()
+                .invalidate_all_catalogs()
+        );
 
         // Writing a new secret after reset generates a fresh master key and round-trips cleanly.
         let fresh_ref = store.put_new("fresh-recovered-secret").unwrap();
@@ -1400,7 +1411,7 @@ mod external_mcp_store_tests {
         );
 
         for idx in 0..MAX_USER_EXTERNAL_MCP_SERVERS {
-            let created = create_user_external_mcp_server(
+            let (created, _) = create_user_external_mcp_server(
                 &settings,
                 &secrets,
                 CreateExternalMcpServerInput {
@@ -1470,7 +1481,7 @@ mod external_mcp_store_tests {
             InMemoryMasterKeyProvider::new_arc(),
         ));
 
-        let created = create_user_external_mcp_server(
+        let (created, create_effects) = create_user_external_mcp_server(
             &settings,
             &secrets,
             CreateExternalMcpServerInput {
@@ -1507,6 +1518,10 @@ mod external_mcp_store_tests {
         )
         .unwrap();
         assert_eq!(created.owned_secret_refs().len(), 2);
+        assert_eq!(
+            create_effects.changed_external_mcp_ids,
+            vec!["corp-remote".to_string()]
+        );
         assert_eq!(count_secret_entries(&secrets), 2);
 
         // Verify raw settings.json bytes contain zero plaintext secrets.
@@ -1540,13 +1555,17 @@ mod external_mcp_store_tests {
         assert_eq!(scrubbed, "failed with [REDACTED] and [REDACTED]");
 
         // Clone must allocate brand-new 1:1 sec_* refs with identical secret values.
-        let cloned = clone_user_external_mcp_server(
+        let (cloned, clone_effects) = clone_user_external_mcp_server(
             &settings,
             &secrets,
             "corp-remote",
             Some("Corp Remote Staging".into()),
         )
         .unwrap();
+        assert_eq!(
+            clone_effects.changed_external_mcp_ids,
+            vec![cloned.id.clone()]
+        );
         assert_ne!(cloned.id, created.id);
         assert_eq!(cloned.owned_secret_refs().len(), 2);
         for orig_ref in created.owned_secret_refs() {
@@ -1558,7 +1577,7 @@ mod external_mcp_store_tests {
         }
 
         // Update original server to stdio with a sensitive env var -> retires old remote secret refs.
-        let updated = update_user_external_mcp_server(
+        let (updated, update_effects) = update_user_external_mcp_server(
             &settings,
             &secrets,
             UpdateExternalMcpServerInput {
@@ -1582,6 +1601,10 @@ mod external_mcp_store_tests {
         )
         .unwrap();
         assert!(!updated.enabled);
+        assert_eq!(
+            update_effects.changed_external_mcp_ids,
+            vec!["corp-remote".to_string()]
+        );
         assert!(matches!(
             updated.transport,
             ExternalMcpTransportConfig::Stdio { .. }
@@ -1626,7 +1649,7 @@ mod external_mcp_store_tests {
             InMemoryMasterKeyProvider::new_arc(),
         ));
 
-        let http = create_user_external_mcp_server(
+        let (http, _) = create_user_external_mcp_server(
             &settings,
             &secrets,
             CreateExternalMcpServerInput {
@@ -1655,7 +1678,7 @@ mod external_mcp_store_tests {
         )
         .unwrap();
 
-        let stdio = create_user_external_mcp_server(
+        let (stdio, _) = create_user_external_mcp_server(
             &settings,
             &secrets,
             CreateExternalMcpServerInput {
@@ -1765,7 +1788,7 @@ mod external_mcp_store_tests {
         };
 
         // 1. Clean import creates server and encrypts filled secret behind 1:1 `sec_*`.
-        let (created, overwritten) = import_user_external_mcp_server(
+        let (created, overwritten, import_effects) = import_user_external_mcp_server(
             &settings,
             &secrets,
             make_input("github", "secret-v1"),
@@ -1773,6 +1796,10 @@ mod external_mcp_store_tests {
         )
         .unwrap();
         assert!(!overwritten);
+        assert_eq!(
+            import_effects.changed_external_mcp_ids,
+            vec![created.id.clone()]
+        );
         assert_eq!(created.name, "github");
         let old_refs = created.owned_secret_refs();
         assert_eq!(old_refs.len(), 1);
@@ -1799,7 +1826,7 @@ mod external_mcp_store_tests {
         );
 
         // 3. Same-name conflict with `OverwriteExisting` updates in place and cleans old `sec_*`.
-        let (updated, was_overwritten) = import_user_external_mcp_server(
+        let (updated, was_overwritten, _) = import_user_external_mcp_server(
             &settings,
             &secrets,
             make_input("github", "secret-v2"),
@@ -1818,7 +1845,7 @@ mod external_mcp_store_tests {
         );
 
         // 4. Renamed import succeeds alongside the existing server.
-        let (renamed, renamed_overwritten) = import_user_external_mcp_server(
+        let (renamed, renamed_overwritten, _) = import_user_external_mcp_server(
             &settings,
             &secrets,
             make_input("github-imported", "secret-v3"),
@@ -1879,7 +1906,7 @@ mod external_mcp_store_tests {
         };
 
         // 1. Create with 5 sensitive slots -> strictly 1 load_key, 1 store_key, 1 secrets.enc write.
-        let created = create_user_external_mcp_server(
+        let (created, _) = create_user_external_mcp_server(
             &settings,
             &create_secrets,
             five_slot_input("five-slot-mcp", "Five Slot MCP", "orig"),
@@ -1900,7 +1927,7 @@ mod external_mcp_store_tests {
             dir.path(),
             clone_counter.clone() as Arc<dyn super::super::secrets::MasterKeyProvider>,
         );
-        let cloned = clone_user_external_mcp_server(
+        let (cloned, _) = clone_user_external_mcp_server(
             &settings,
             &clone_secrets,
             &created.id,
@@ -2025,5 +2052,62 @@ mod external_mcp_store_tests {
                 .workspace_reasoning_efforts
                 .contains_key("ws-000:codex")
         );
+    }
+
+    /// Verifies `execute_two_store_mutation` rolls back newly minted secrets on settings failure
+    /// while preserving existing entries, and `HostConfigEffects` deduplicates and subsumes catalogs.
+    #[test]
+    fn two_store_transaction_rollback_and_effects_subsumption() {
+        use super::super::{
+            data_reset::reset_credentials_vault,
+            external_mcp::ExternalMcpStoreError,
+            secrets::SecretBatchPatch,
+            settings::SettingsError,
+            transaction::{HostConfigEffects, execute_two_store_mutation},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
+        let existing_ref = secrets.put_new("existing-keep-value").unwrap();
+
+        let mut minted_ref = String::new();
+        let err = execute_two_store_mutation::<(), (), ExternalMcpStoreError>(
+            &settings,
+            &secrets,
+            |_snapshot| {
+                let mut batch = SecretBatchPatch::default();
+                minted_ref = batch.stage_put("new-rollback-value").unwrap();
+                Ok((batch, vec![existing_ref.clone()], ()))
+            },
+            |_cfg, _commit, ()| Err(SettingsError::InvalidSettings.into()),
+        )
+        .unwrap_err();
+
+        assert_eq!(err.code, CommandFailureCode::InvalidSettings);
+        assert_eq!(secrets.get(&minted_ref).unwrap(), None);
+        assert_eq!(
+            secrets.get(&existing_ref).unwrap().as_deref(),
+            Some("existing-keep-value")
+        );
+
+        let reset_outcome = reset_credentials_vault(&settings, &secrets).unwrap();
+        assert!(reset_outcome.effects.refresh_codex_auth_watcher);
+        assert_eq!(reset_outcome.effects.catalog_invalidations, vec![None]);
+
+        let effects = HostConfigEffects::default()
+            .with_codex_watcher()
+            .invalidate_instance("claude")
+            .invalidate_instance("claude")
+            .invalidate_all_catalogs()
+            .invalidate_instance("codex")
+            .notify_external_mcp("docs")
+            .notify_external_mcp("docs");
+        assert!(effects.refresh_codex_auth_watcher);
+        assert_eq!(effects.catalog_invalidations, vec![None]);
+        assert_eq!(effects.changed_external_mcp_ids, vec!["docs".to_string()]);
     }
 }

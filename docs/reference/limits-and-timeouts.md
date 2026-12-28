@@ -26,18 +26,24 @@
 
 ### 线程、历史分页、检索与草稿
 
-| 常量                                                                     | 值                    |
-| ------------------------------------------------------------------------ | --------------------- |
-| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                 | `120` / `80` 字符     |
-| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                      | `200` 轮 / `2 MiB`    |
-| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`         | `500` 轮 / `400` 段   |
-| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                    | `64` 条               |
-| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                             | `50` 条               |
-| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                        | `200` / `3` 字符      |
-| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                        | `50` / `240`          |
-| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                           | `256 KiB` / `64` 线程 |
-| `MAX_QUEUED_FOLLOWUPS` / `MAX_QUEUED_THREADS`（`followupQueueStore.ts`） | `16` 条 / `64` 线程   |
-| `MAX_WORKSPACES`（`storage/workspaces.rs`）                              | `200`                 |
+| 常量                                                                      | 值                    |
+| ------------------------------------------------------------------------- | --------------------- |
+| `MAX_THREAD_TITLE_CHARS` / `AUTO_THREAD_TITLE_MAX_CHARS`                  | `120` / `80` 字符     |
+| `HISTORY_PAGE_MAX_TURNS` / `HISTORY_PAGE_MAX_BYTES`                       | `200` 轮 / `2 MiB`    |
+| `MAX_THREAD_TRACE_TURNS` / `MAX_THREAD_TRACE_WATERFALL_SEGMENTS`          | `500` 轮 / `400` 段   |
+| `MAX_CACHED_TRACE_DETAILS`（`useTraceItemDetail.ts`）                     | `64` 条               |
+| `MAX_COMMENT_CARDS`（`codeCommentModel.ts`）                              | `50` 条               |
+| `SEARCH_MAX_QUERY_CHARS` / `SEARCH_FTS_MIN_CHARS`                         | `200` / `3` 字符      |
+| `SEARCH_MAX_RESULTS` / `SEARCH_SNIPPET_MAX_CHARS`                         | `50` / `240`          |
+| `MAX_THREAD_DRAFT_BYTES` / `MAX_THREAD_DRAFTS`                            | `256 KiB` / `64` 线程 |
+| `MAX_QUEUED_FOLLOWUPS` / `MAX_QUEUED_THREADS`（`followupQueueStore.ts`）  | `16` 条 / `64` 线程   |
+| `MAX_CONCURRENT_PROJECTION_STREAMS`（`ui/agent/projection/slots.ts`）     | `16` 路               |
+| `MAX_RETIRED_PROJECTION_GENERATIONS`（`ui/agent/projection/slots.ts`）    | `128` 线程            |
+| `MAX_TRACKED_ANCHOR_SEQUENCES`（`ui/agent/projection/historyActions.ts`） | `64` 线程             |
+| `MAX_TRACKED_PERSISTED_WORKSPACES`（`workspaceExecutionPresets.ts`）      | `128` 工作区          |
+| `MAX_WORKSPACE_PRESET_MUTEXES`（`workspaceExecutionPresets.ts`）          | `64` 工作区           |
+| `MAX_ROLLBACK_SEQUENCE_KEYS`（`workspaceExecutionPresets.ts`）            | `512` 键              |
+| `MAX_WORKSPACES`（`storage/workspaces.rs`）                               | `200`                 |
 
 ### 本地定时任务
 
@@ -51,6 +57,8 @@
 | `MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES` / `MAX_SCHEDULED_TASK_REFERENCES`    | `512 KiB` / `64` 条    |
 | `MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS`                                     | `2,048` 字符           |
 | `SCHEDULED_TASK_GATE_TIMEOUT_MS` / `SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES`   | `60 s` / `8 KiB`       |
+| `MAX_RICH_PROMPT_SCAN_DEPTH`                                                | `32` 层                |
+| `MAX_CACHED_TIMEZONE_CATALOGS`（`scheduleTimezones.ts`）                    | `4` 份                 |
 
 ### 附件与工作区浏览
 
@@ -96,6 +104,8 @@
 | `MAX_SUBAGENT_TRACE_ITEMS` / `MAX_SUBAGENT_TRACE_ITEM_BYTES`                                                        | `128` / `64 KiB`                       |
 | `MAX_SUBAGENT_TRACE_TOTAL_BYTES` / `MAX_OPEN_SUBAGENT_TABS` / `MAX_CAPSULE_SUBAGENT_ENTRIES`                        | `256 KiB` / `8` / `32`                 |
 | `MAX_HYDRATED_SUBAGENT_MESSAGES`（`packages/claude-bridge/src/subagents/bounds.ts`）                                | `100` 条                               |
+| `MAX_PENDING_INTERACTION_REQUESTS`（`packages/claude-bridge/src/state.ts`）                                         | `64` 条                                |
+| `MAX_TRACKED_MODELS_PER_QUERY`（`packages/claude-bridge/src/state.ts`）                                             | `32` 模型                              |
 | `MAX_OPEN_SIDE_CHAT_TABS` / `MAX_SELECTION_QUOTES_PER_TURN`                                                         | `8` / `8`                              |
 | `MAX_OPEN_BROWSER_TABS` / `MAX_BROWSER_LOCAL_ASSET_BYTES`                                                           | `4` / `32 MiB`                         |
 | `MAX_BROWSER_URL_CHARS`                                                                                             | `4,096` 字符                           |

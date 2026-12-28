@@ -9,18 +9,33 @@ use agent_client_protocol::v1::{
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments_async, session, skills::format_invoked_skill_pointers,
-    turn::NativeOutcome,
+    attachments::prepare_prompt_attachments_async,
+    session,
+    skills::format_invoked_skill_pointers,
+    turn::{NativeOutcome, build_compaction_rejection_events},
 };
-use pamu_provider_api::{CompactionTrigger, ProviderEvent, TurnInput, TurnStatus};
+use pamu_provider_api::{ProviderEvent, TurnInput, TurnStatus};
 
 use crate::{
     events::{self, Turn},
     flavor::{ACP_MAX_INLINE_IMAGE_BYTES, ACP_MAX_INLINE_TOTAL_BYTES},
-    session_config::reject_compact_turn,
 };
 
 use super::state::AcpConversation;
+
+/// Emits `[CompactionFailed, TurnFinished(Failed)]` when a compaction request cannot start.
+async fn emit_compaction_rejection(
+    events: &tokio::sync::mpsc::Sender<ProviderEvent>,
+    turn_id: Uuid,
+    message: impl Into<String>,
+) -> Result<bool, agent_client_protocol::Error> {
+    for event in build_compaction_rejection_events(turn_id, message) {
+        session::emit(events, "ACP", event)
+            .await
+            .map_err(|_| agent_client_protocol::Error::internal_error())?;
+    }
+    Ok(true)
+}
 
 impl AcpConversation {
     /// Handles `ProviderCommand::Start`; returns `Ok(false)` when the subprocess is already dead.
@@ -88,7 +103,12 @@ impl AcpConversation {
         custom_instructions: Option<String>,
     ) -> Result<bool, agent_client_protocol::Error> {
         if self.turn.is_some() {
-            return Err(agent_client_protocol::Error::internal_error());
+            return emit_compaction_rejection(
+                &self.events,
+                turn_id,
+                "ACP session already has an active turn; cannot compact context concurrently",
+            )
+            .await;
         }
         if self.dead.load(Ordering::Acquire) {
             return Ok(false);
@@ -103,10 +123,10 @@ impl AcpConversation {
             return Ok(false);
         }
         if !self.negotiated.compact {
-            return reject_compact_turn(
+            return emit_compaction_rejection(
                 &self.events,
                 turn_id,
-                "Current ACP agent does not advertise context compaction support".to_string(),
+                "Current ACP agent does not advertise context compaction support",
             )
             .await;
         }
@@ -120,7 +140,7 @@ impl AcpConversation {
             )
             .await
         {
-            return reject_compact_turn(&self.events, turn_id, error).await;
+            return emit_compaction_rejection(&self.events, turn_id, error).await;
         }
 
         let native_session_id = self
@@ -143,10 +163,9 @@ impl AcpConversation {
         let mut turn = Turn::new_compaction(turn_id);
         let mut startup_events = Vec::new();
         turn.ensure_started(&mut startup_events);
-        startup_events.push(ProviderEvent::CompactionStarted {
-            turn_id,
-            trigger: CompactionTrigger::Manual,
-        });
+        if let Some(ev) = turn.driver.begin_compaction() {
+            startup_events.push(ev);
+        }
         for event in startup_events {
             session::emit(&self.events, "ACP", event)
                 .await
@@ -183,7 +202,6 @@ impl AcpConversation {
                 .await
                 .map_err(|_| agent_client_protocol::Error::internal_error())?;
         }
-        let turn_id = current.driver.id();
         let cost_delta = current.observed_cumulative_cost_usd.and_then(|cum| {
             let delta = (cum - self.last_cumulative_cost_usd).max(0.0);
             if cum > self.last_cumulative_cost_usd {
@@ -214,50 +232,14 @@ impl AcpConversation {
                 (NativeOutcome::Failed(summary), Some(structured))
             }
         };
-        if let Some(usage_report) = current
+        let usage_report = current
             .observed_token_usage
-            .into_report(observed_model, cost_delta)
-        {
-            session::emit(
-                &self.events,
-                "ACP",
-                ProviderEvent::TurnUsageRecorded {
-                    turn_id,
-                    usage: usage_report,
-                },
-            )
-            .await
-            .map_err(|_| agent_client_protocol::Error::internal_error())?;
-        }
-        if current.is_compaction {
-            let turn_id = current.driver.id();
-            let compaction_event = match &outcome {
-                NativeOutcome::Completed => {
-                    let trimmed = current.compaction_summary.trim();
-                    let summary = (!trimmed.is_empty()).then(|| trimmed.to_string());
-                    ProviderEvent::CompactionCompleted {
-                        turn_id,
-                        summary,
-                        usage: None,
-                    }
-                }
-                NativeOutcome::Interrupted => ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: "Context compaction cancelled".into(),
-                },
-                NativeOutcome::Failed(msg) => ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: msg.clone(),
-                },
-            };
-            session::emit(&self.events, "ACP", compaction_event)
+            .into_report(observed_model, cost_delta);
+        for event in current.driver.finish_events(outcome, failure, usage_report) {
+            session::emit(&self.events, "ACP", event)
                 .await
                 .map_err(|_| agent_client_protocol::Error::internal_error())?;
         }
-        let finished = current.driver.finish_with_failure(outcome, failure);
-        session::emit(&self.events, "ACP", finished)
-            .await
-            .map_err(|_| agent_client_protocol::Error::internal_error())?;
         Ok(true)
     }
 }

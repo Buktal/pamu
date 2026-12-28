@@ -5,7 +5,12 @@
  */
 
 import { cn } from "cn";
-import { MessageCirclePlus, Search, SquareTerminal } from "lucide-react";
+import {
+  ChevronRight,
+  MessageCirclePlus,
+  Search,
+  SquareTerminal,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -74,8 +79,15 @@ export interface TitleBarThreadChrome {
   threadMenu?: TitleBarThreadTitleMenuConfig | null;
 }
 
+export interface TitleBarBreadcrumbItem {
+  label: string;
+  onSelect?: () => void;
+  testId?: string;
+}
+
 interface TitleBarProps {
   threadChrome?: TitleBarThreadChrome | null;
+  breadcrumb?: readonly TitleBarBreadcrumbItem[] | null;
   showSidePaneToggle?: boolean;
   showTerminalToggle?: boolean;
   terminalOpen?: boolean;
@@ -84,6 +96,69 @@ interface TitleBarProps {
   hideCollapsedBrandControls?: boolean;
   reservedLeftSlot?: HeaderReservedLeftSlot;
   reservedRightSlot?: HeaderReservedRightSlot;
+}
+
+// Renders a compact top-strip `Parent › Current` breadcrumb trail for push-detail sub-views.
+function TitleBarBreadcrumb({
+  items,
+}: {
+  items: readonly TitleBarBreadcrumbItem[];
+}) {
+  const { t } = useTranslation();
+  if (items.length < 2) return null;
+
+  return (
+    <nav
+      aria-label={t("titlebar.breadcrumbAria")}
+      data-testid="titlebar-breadcrumb"
+      className="flex min-w-0 items-center overflow-hidden"
+    >
+      <ol className="flex min-w-0 items-center gap-0.5 overflow-hidden text-base">
+        {items.map((item, index) => {
+          const current = index === items.length - 1;
+          return (
+            <li
+              key={
+                item.testId ?? `${current ? "current" : "parent"}:${item.label}`
+              }
+              className="flex min-w-0 items-center gap-0.5"
+            >
+              {index > 0 && (
+                <ChevronRight
+                  aria-hidden="true"
+                  data-testid="titlebar-breadcrumb-separator"
+                  className="size-3.5 shrink-0 text-subtle-foreground"
+                />
+              )}
+              {current || !item.onSelect ? (
+                <span
+                  aria-current={current ? "page" : undefined}
+                  data-testid={item.testId}
+                  className={cn(
+                    "max-w-[min(24rem,42cqw)] truncate px-1.5",
+                    current ? "text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {item.label}
+                </span>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="default"
+                  data-testid={item.testId}
+                  onClick={item.onSelect}
+                  className="min-w-0 shrink px-2 font-normal text-muted-foreground hover:bg-hover hover:text-foreground"
+                >
+                  <span className="truncate">{item.label}</span>
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
+  );
 }
 
 // Unified top-left brand emblem / sidebar toggle button that cross-fades on hover/focus on Win/Linux.
@@ -150,6 +225,7 @@ export function BrandSidebarToggleButton({
 // Single canvas-integrated h-12 (48px) top bar unifying window dragging, thread header, utilities, and native-feel controls.
 export function TitleBar({
   threadChrome = null,
+  breadcrumb = null,
   showSidePaneToggle = false,
   showTerminalToggle = false,
   terminalOpen = false,
@@ -261,6 +337,10 @@ export function TitleBar({
           )}
         </AnimatePresence>
 
+        {!threadChrome && breadcrumb && (
+          <TitleBarBreadcrumb items={breadcrumb} />
+        )}
+
         {threadChrome && (
           <>
             <TitleBarThreadTitle
@@ -307,6 +387,10 @@ export function TitleBar({
       <div data-tauri-drag-region className="h-full min-w-8 flex-1" />
 
       <div className="flex shrink-0 items-center gap-0.5">
+        {!threadChrome && breadcrumb && (
+          <TitleBarBreadcrumb items={breadcrumb} />
+        )}
+
         {threadChrome && (
           <div className="mr-1.5 flex items-center gap-1.5">
             <div className="flex shrink-0 items-center @max-[620px]/titlebar:hidden">

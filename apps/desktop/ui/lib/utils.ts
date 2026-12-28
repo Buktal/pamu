@@ -17,13 +17,24 @@ export function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).byteLength;
 }
 
-// Updates an immutable key-ordered LRU record while keeping an optional protected key resident.
+// Returns whether `key` is shielded from LRU eviction by a single key or key set.
+function isProtectedLruKey(
+  key: string,
+  protectedKey: string | ReadonlySet<string> | null,
+): boolean {
+  if (protectedKey === null) return false;
+  return typeof protectedKey === "string"
+    ? key === protectedKey
+    : protectedKey.has(key);
+}
+
+// Updates an immutable key-ordered LRU record while keeping optional protected key(s) resident.
 export function upsertLruRecord<T>(
   record: Readonly<Record<string, T>>,
   order: readonly string[],
   key: string,
   value: NoInfer<T>,
-  protectedKey: string | null,
+  protectedKey: string | ReadonlySet<string> | null,
   maxEntries: number,
 ): { record: Record<string, T>; order: string[] } {
   const nextRecord: Record<string, T> = { ...record, [key]: value };
@@ -31,7 +42,9 @@ export function upsertLruRecord<T>(
   nextOrder.push(key);
 
   while (nextOrder.length > maxEntries) {
-    const victimIndex = nextOrder.findIndex((entry) => entry !== protectedKey);
+    const victimIndex = nextOrder.findIndex(
+      (entry) => !isProtectedLruKey(entry, protectedKey),
+    );
     if (victimIndex === -1) break;
     const [victim] = nextOrder.splice(victimIndex, 1);
     if (victim !== undefined) {
@@ -40,4 +53,27 @@ export function upsertLruRecord<T>(
   }
 
   return { record: nextRecord, order: nextOrder };
+}
+
+// Sets or deletes an entry inside an immutable order-preserving LRU record without caller-side key scans.
+export function setBoundedRecordEntry<T>(
+  record: Readonly<Record<string, T>>,
+  order: readonly string[],
+  key: string,
+  value: NoInfer<T> | undefined,
+  protectedKey: string | ReadonlySet<string> | null,
+  maxEntries: number,
+): { record: Record<string, T>; order: string[] } {
+  if (value === undefined) {
+    if (!(key in record)) {
+      return { record: { ...record }, order: [...order] };
+    }
+    const nextRecord: Record<string, T> = { ...record };
+    delete nextRecord[key];
+    return {
+      record: nextRecord,
+      order: order.filter((entry) => entry !== key),
+    };
+  }
+  return upsertLruRecord(record, order, key, value, protectedKey, maxEntries);
 }

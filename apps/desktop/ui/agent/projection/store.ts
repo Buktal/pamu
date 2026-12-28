@@ -1,7 +1,7 @@
 /**
  * Read-only Zustand projection store for live conversation threads and bounded on-demand item details.
- * Only subscription, snapshot-recovery, and detail-fetch callbacks inside this module write projections;
- * UI components read via selectors.
+ * Maintains bounded multi-lease concurrent stream slots (`MAX_CONCURRENT_PROJECTION_STREAMS`) so the
+ * main stage and right-pane side-chat tabs stream independently without starving or resetting one another.
  */
 
 import type { TurnItemDetail } from "@pamu/contracts";
@@ -27,19 +27,35 @@ import {
   reconcileActiveMutatingExecutionRoots,
 } from "./mutatingRoots";
 import {
+  closeAndDeleteSlot,
+  createProjectionSession,
+  detachAndCloseSlot,
+  ensureStreamSlot,
+  evictOldestNonPrimarySlot,
+  MAX_CONCURRENT_PROJECTION_STREAMS,
+  nextSlotGeneration,
+  PRIMARY_STAGE_LEASE_ID,
+  type ProjectionStoreSession,
+  readThreadGeneration,
+  releaseAllSlots,
+  retireThreadGeneration,
+  type ThreadStreamSlot,
+  touchSlot,
+} from "./slots";
+import {
   commitStreamDeltaBatch,
   fetchAndCommitMonotonicSnapshot,
   flushPendingStreamDeltas,
   handleIncomingStreamMessage,
   loadCachedTurnItemDetail,
-  type ProjectionStoreSession,
   type ProjectionStreamContext,
 } from "./snapshotSync";
 import {
-  createStreamDeltaBatcher,
   defaultStreamFrameScheduler,
   type StreamFrameScheduler,
 } from "./streamBatcher";
+
+export { MAX_CONCURRENT_PROJECTION_STREAMS };
 
 export interface ActivateThreadOptions {
   anchorTurnId?: string | null;
@@ -60,10 +76,14 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
     threadId: string | null,
     options?: ActivateThreadOptions,
   ) => Promise<void>;
+  retainThreadLease: (threadId: string) => () => void;
+  hasActiveStream: (threadId: string) => boolean;
   evictThread: (threadId: string) => Promise<void>;
   clearActiveMutatingRoot: (threadId: string) => void;
   retryActiveSubscription: () => Promise<void>;
+  retryThreadSubscription: (threadId: string) => Promise<void>;
   syncActiveThreadSnapshot: () => Promise<void>;
+  syncThreadSnapshot: (threadId: string) => Promise<void>;
   loadTurnItemDetail: (
     threadId: string,
     turnId: string,
@@ -78,36 +98,27 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
 type ProjectionStoreSet = StoreApi<ThreadProjectionStoreState>["setState"];
 type ProjectionStoreGet = StoreApi<ThreadProjectionStoreState>["getState"];
 
-// Safely closes the currently open runtime subscription if any.
-async function releaseActiveHandle(
-  session: ProjectionStoreSession,
-): Promise<void> {
-  const handle = session.activeHandle;
-  session.activeHandle = null;
-  if (handle) {
-    await handle.unsubscribe();
-  }
-}
-
-// Builds LRU-bounded projection and item-detail writers bound to one store instance.
+// Builds LRU-bounded projection and item-detail writers protecting all active leased stream slots.
 function createProjectionWriters(
+  session: ProjectionStoreSession,
   set: ProjectionStoreSet,
   maxCachedThreads: number,
   maxCachedItemDetailsPerThread: number,
 ) {
-  // Updates one thread projection while enforcing the bounded LRU cache cap.
   const writeProjection = (
     threadId: string,
     updater: (previous: ThreadProjection | undefined) => ThreadProjection,
   ): void => {
     set((state) => {
       const nextEntry = updater(state.projections[threadId]);
+      const protectedKeys = new Set<string>(session.slots.keys());
+      if (state.activeThreadId) protectedKeys.add(state.activeThreadId);
       const { record, order } = upsertLruRecord(
         state.projections,
         state.projectionOrder,
         threadId,
         nextEntry,
-        state.activeThreadId,
+        protectedKeys,
         maxCachedThreads,
       );
       const nextActiveMutatingRoots = reconcileActiveMutatingExecutionRoots(
@@ -127,7 +138,6 @@ function createProjectionWriters(
     });
   };
 
-  // Updates one cached item detail entry inside an already-cached thread projection without resurrecting evicted threads.
   const writeItemDetail = (
     threadId: string,
     detailKey: string,
@@ -160,12 +170,14 @@ function createProjectionWriters(
   return { writeProjection, writeItemDetail };
 }
 
-// Opens a subscription for one thread under the current generation token.
-async function openThreadSubscription(
+// Opens a subscription for one stream slot under its current generation token.
+async function openSlotSubscription(
   ctx: ProjectionStreamContext,
-  threadId: string,
+  slot: ThreadStreamSlot,
   expectedGen: number,
 ): Promise<void> {
+  const { threadId } = slot;
+  slot.connecting = true;
   ctx.writeProjection(threadId, (prev) =>
     buildProjectionEntry(threadId, prev, {
       status: "connecting",
@@ -175,61 +187,105 @@ async function openThreadSubscription(
 
   try {
     const handle = await subscribeThread(threadId, (message) =>
-      handleIncomingStreamMessage(ctx, threadId, expectedGen, message),
+      handleIncomingStreamMessage(ctx, slot, expectedGen, message),
     );
-    if (ctx.session.generation !== expectedGen) {
+    if (
+      ctx.session.slots.get(threadId) !== slot ||
+      slot.generation !== expectedGen
+    ) {
       await handle.unsubscribe();
       return;
     }
-    ctx.session.activeHandle = handle;
+    slot.handle = handle;
   } catch (error) {
-    if (ctx.session.generation !== expectedGen) return;
+    if (
+      ctx.session.slots.get(threadId) !== slot ||
+      slot.generation !== expectedGen
+    ) {
+      return;
+    }
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         status: "error",
         error: extractErrorMessage(error),
       }),
     );
+  } finally {
+    if (
+      ctx.session.slots.get(threadId) === slot &&
+      slot.generation === expectedGen
+    ) {
+      slot.connecting = false;
+    }
   }
 }
 
-// Resets the generation token, closes any prior handle, and opens a fresh subscription when threadId is non-null.
-async function resetAndSubscribeThread(
+// Resets a slot's generation, clears its buffered deltas, closes its stale handle, and resubscribes.
+async function resetAndSubscribeSlot(
   ctx: ProjectionStreamContext,
-  set: ProjectionStoreSet,
-  threadId: string | null,
+  slot: ThreadStreamSlot,
   anchorTurnId: string | null = null,
 ): Promise<void> {
-  ctx.session.generation += 1;
-  const currentGen = ctx.session.generation;
-  ctx.deltaBatcher.clear();
-  ctx.session.recoveringGeneration = null;
-  ctx.session.highestGapSeq = 0;
-  ctx.session.pendingAnchor =
-    threadId !== null && anchorTurnId
-      ? { generation: currentGen, threadId, turnId: anchorTurnId }
-      : null;
-  set({ activeThreadId: threadId });
-  await releaseActiveHandle(ctx.session);
-  if (threadId === null || ctx.session.generation !== currentGen) return;
-  await openThreadSubscription(ctx, threadId, currentGen);
+  slot.generation = nextSlotGeneration(ctx.session);
+  const currentGen = slot.generation;
+  slot.deltaBatcher.clear();
+  slot.recoveringGeneration = null;
+  slot.highestGapSeq = 0;
+  slot.pendingAnchor = anchorTurnId
+    ? { generation: currentGen, turnId: anchorTurnId }
+    : null;
+  slot.connecting = true;
+  const staleHandle = slot.handle;
+  slot.handle = null;
+  if (staleHandle) {
+    try {
+      await staleHandle.unsubscribe();
+    } finally {
+      if (
+        ctx.session.slots.get(slot.threadId) === slot &&
+        slot.generation === currentGen
+      ) {
+        slot.connecting = false;
+      }
+    }
+  }
+  if (
+    ctx.session.slots.get(slot.threadId) !== slot ||
+    slot.generation !== currentGen
+  ) {
+    return;
+  }
+  await openSlotSubscription(ctx, slot, currentGen);
 }
 
-// Releases any active subscription for a deleted thread and purges its cached projection and item details.
+// Closes the slot when its last lease is dropped, leaving other concurrent streams untouched.
+async function releaseLeaseFromSlot(
+  session: ProjectionStoreSession,
+  threadId: string,
+  leaseId: string,
+): Promise<void> {
+  const slot = session.slots.get(threadId);
+  if (!slot) return;
+  slot.leaseIds.delete(leaseId);
+  if (slot.leaseIds.size === 0) {
+    await closeAndDeleteSlot(session, threadId);
+  }
+}
+
+// Releases the slot subscription (if any) and purges cached projection and mutating-root entries.
 async function evictThreadProjection(
-  ctx: ProjectionStreamContext,
+  session: ProjectionStoreSession,
   set: ProjectionStoreSet,
   get: ProjectionStoreGet,
   threadId: string,
 ): Promise<void> {
+  const hadSlot = session.slots.has(threadId);
+  const unsubscribePromise = closeAndDeleteSlot(session, threadId);
+  if (!hadSlot) {
+    retireThreadGeneration(session, threadId);
+  }
   if (get().activeThreadId === threadId) {
-    ctx.session.generation += 1;
-    ctx.deltaBatcher.clear();
-    ctx.session.recoveringGeneration = null;
-    ctx.session.highestGapSeq = 0;
-    ctx.session.pendingAnchor = null;
     set({ activeThreadId: null });
-    await releaseActiveHandle(ctx.session);
   }
   set((state) => {
     if (!(threadId in state.projections)) return state;
@@ -250,6 +306,7 @@ async function evictThreadProjection(
       activeMutatingExecutionRoots: nextActiveMutatingRoots,
     };
   });
+  await unsubscribePromise;
 }
 
 // Removes one thread entry from `activeMutatingExecutionRoots` when present.
@@ -269,27 +326,109 @@ function clearActiveMutatingRootState(
   });
 }
 
-// Bumps session generation, releases active handles, clears transient caches, and resets store slices.
-function resetProjectionStoreState(
-  streamCtx: ProjectionStreamContext,
-  set: ProjectionStoreSet,
-): void {
-  streamCtx.session.generation += 1;
-  streamCtx.deltaBatcher.clear();
-  void releaseActiveHandle(streamCtx.session);
-  streamCtx.session.recoveringGeneration = null;
-  streamCtx.session.highestGapSeq = 0;
-  streamCtx.session.pendingAnchor = null;
-  streamCtx.session.metadataListeners.clear();
-  set(
-    {
-      activeThreadId: null,
-      projections: {},
-      projectionOrder: [],
-      activeMutatingExecutionRoots: {},
+// Creates stream-lease acquisition and stage-activation actions bound to one projection store session.
+function createStreamLeaseActions(params: {
+  session: ProjectionStoreSession;
+  streamCtx: ProjectionStreamContext;
+  frameScheduler: StreamFrameScheduler;
+  set: ProjectionStoreSet;
+  get: ProjectionStoreGet;
+}) {
+  const { session, streamCtx, frameScheduler, set, get } = params;
+  const getOrCreateSlot = (threadId: string): ThreadStreamSlot => {
+    if (!session.slots.has(threadId)) {
+      evictOldestNonPrimarySlot(session, MAX_CONCURRENT_PROJECTION_STREAMS);
+    }
+    return ensureStreamSlot({
+      session,
+      threadId,
+      frameScheduler,
+      onCommitBatch: (id, expectedGen, messages) =>
+        commitStreamDeltaBatch(streamCtx, id, expectedGen, messages),
+    });
+  };
+
+  let activationSeq = 0;
+
+  return {
+    activateThread: async (
+      threadId: string | null,
+      options?: ActivateThreadOptions,
+    ) => {
+      const seq = ++activationSeq;
+      const anchorTurnId = options?.anchorTurnId ?? null;
+      const prevActiveId = get().activeThreadId;
+      set({ activeThreadId: threadId });
+      if (prevActiveId !== null && prevActiveId !== threadId) {
+        await releaseLeaseFromSlot(
+          session,
+          prevActiveId,
+          PRIMARY_STAGE_LEASE_ID,
+        );
+      }
+      if (
+        threadId === null ||
+        seq !== activationSeq ||
+        get().activeThreadId !== threadId
+      ) {
+        return;
+      }
+      const slot = getOrCreateSlot(threadId);
+      slot.leaseIds.add(PRIMARY_STAGE_LEASE_ID);
+      touchSlot(session, slot);
+      const isLiveOrConnecting = slot.handle !== null || slot.connecting;
+      if (
+        isLiveOrConnecting &&
+        get().projections[threadId]?.status !== "error"
+      ) {
+        if (anchorTurnId) {
+          if (slot.connecting && !get().projections[threadId]?.snapshot) {
+            slot.pendingAnchor = {
+              generation: slot.generation,
+              turnId: anchorTurnId,
+            };
+          } else {
+            await get().loadHistoryAroundTurn(threadId, anchorTurnId);
+          }
+        } else {
+          slot.pendingAnchor = null;
+        }
+        return;
+      }
+      await resetAndSubscribeSlot(streamCtx, slot, anchorTurnId);
     },
-    false,
-  );
+
+    retainThreadLease: (threadId: string) => {
+      session.nextLeaseSeq += 1;
+      const leaseId = `lease-${session.nextLeaseSeq}`;
+      const slot = getOrCreateSlot(threadId);
+      slot.leaseIds.add(leaseId);
+      touchSlot(session, slot);
+      if (
+        (!slot.connecting && slot.handle === null) ||
+        get().projections[threadId]?.status === "error"
+      ) {
+        void resetAndSubscribeSlot(streamCtx, slot, null);
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const current = session.slots.get(threadId);
+        if (!current) return;
+        current.leaseIds.delete(leaseId);
+        if (current.leaseIds.size === 0) {
+          detachAndCloseSlot(session, threadId);
+        }
+      };
+    },
+
+    retryThreadSubscription: async (threadId: string) => {
+      const slot = session.slots.get(threadId);
+      if (!slot) return;
+      await resetAndSubscribeSlot(streamCtx, slot, null);
+    },
+  };
 }
 
 // Assembles the Zustand state slice and actions bound to one projection store session.
@@ -310,22 +449,14 @@ function buildProjectionStoreState(params: {
     get,
   } = params;
   const { writeProjection, writeItemDetail } = createProjectionWriters(
+    session,
     set,
     maxCachedThreads,
     maxCachedItemDetailsPerThread,
   );
 
-  let streamCtx: ProjectionStreamContext;
-  const deltaBatcher = createStreamDeltaBatcher({
-    frameScheduler,
-    getGeneration: () => session.generation,
-    onCommitBatch: (threadId, expectedGen, messages) =>
-      commitStreamDeltaBatch(streamCtx, threadId, expectedGen, messages),
-  });
-
-  streamCtx = {
+  const streamCtx: ProjectionStreamContext = {
     session,
-    deltaBatcher,
     getProjection: (threadId) => get().projections[threadId],
     writeProjection,
     writeItemDetail,
@@ -333,15 +464,12 @@ function buildProjectionStoreState(params: {
       get().loadHistoryAroundTurn(threadId, turnId),
   };
 
-  // Pulls an authoritative monotonic snapshot for the active thread (e.g. after a stale interaction rejection).
-  const syncActiveThreadSnapshot = async (): Promise<void> => {
-    const threadId = get().activeThreadId;
-    if (!threadId) return;
+  const syncThreadSnapshot = async (threadId: string): Promise<void> => {
     try {
       await fetchAndCommitMonotonicSnapshot(
         streamCtx,
         threadId,
-        session.generation,
+        readThreadGeneration(session, threadId),
         (prev) =>
           prev?.status === "error" ? "live" : (prev?.status ?? "live"),
       );
@@ -350,28 +478,40 @@ function buildProjectionStoreState(params: {
     }
   };
 
-  const historyActions = createProjectionHistoryActions({
-    getGeneration: () => session.generation,
-    getActiveThreadId: () => get().activeThreadId,
-    getProjection: (threadId) => get().projections[threadId],
-    hasProjection: (threadId) => threadId in get().projections,
-    flushPendingDeltas: (threadId) =>
-      flushPendingStreamDeltas(streamCtx, threadId),
-    writeProjection,
-    syncActiveThreadSnapshot,
-    fetchAndCommitMonotonicSnapshot: (
-      threadId,
-      expectedGen,
-      nextStatus,
-      options,
-    ) =>
-      fetchAndCommitMonotonicSnapshot(
-        streamCtx,
+  const hasActiveStream = (threadId: string): boolean =>
+    session.slots.has(threadId);
+
+  const { resetAnchorSequences, ...historyActions } =
+    createProjectionHistoryActions({
+      getGeneration: (threadId) => readThreadGeneration(session, threadId),
+      hasActiveStream,
+      getProjection: (threadId) => get().projections[threadId],
+      hasProjection: (threadId) => threadId in get().projections,
+      flushPendingDeltas: (threadId) =>
+        flushPendingStreamDeltas(streamCtx, threadId),
+      writeProjection,
+      syncThreadSnapshot,
+      fetchAndCommitMonotonicSnapshot: (
         threadId,
         expectedGen,
         nextStatus,
         options,
-      ),
+      ) =>
+        fetchAndCommitMonotonicSnapshot(
+          streamCtx,
+          threadId,
+          expectedGen,
+          nextStatus,
+          options,
+        ),
+    });
+
+  const leaseActions = createStreamLeaseActions({
+    session,
+    streamCtx,
+    frameScheduler,
+    set,
+    get,
   });
 
   return {
@@ -379,31 +519,23 @@ function buildProjectionStoreState(params: {
     projections: {},
     projectionOrder: [],
     activeMutatingExecutionRoots: {},
-    activateThread: async (threadId, options) => {
-      const anchorTurnId = options?.anchorTurnId ?? null;
-      if (
-        threadId !== null &&
-        get().activeThreadId === threadId &&
-        session.activeHandle !== null &&
-        get().projections[threadId]?.status !== "error"
-      ) {
-        if (anchorTurnId) {
-          await get().loadHistoryAroundTurn(threadId, anchorTurnId);
-        }
-        return;
-      }
-      await resetAndSubscribeThread(streamCtx, set, threadId, anchorTurnId);
-    },
+    ...leaseActions,
+    hasActiveStream,
     evictThread: (threadId) =>
-      evictThreadProjection(streamCtx, set, get, threadId),
+      evictThreadProjection(session, set, get, threadId),
     clearActiveMutatingRoot: (threadId) =>
       clearActiveMutatingRootState(set, threadId),
     retryActiveSubscription: async () => {
       const threadId = get().activeThreadId;
       if (!threadId) return;
-      await resetAndSubscribeThread(streamCtx, set, threadId);
+      await leaseActions.retryThreadSubscription(threadId);
     },
-    syncActiveThreadSnapshot,
+    syncActiveThreadSnapshot: async () => {
+      const threadId = get().activeThreadId;
+      if (!threadId) return;
+      await syncThreadSnapshot(threadId);
+    },
+    syncThreadSnapshot,
     ...historyActions,
     loadTurnItemDetail: (threadId, turnId, itemId) =>
       loadCachedTurnItemDetail(streamCtx, threadId, turnId, itemId),
@@ -413,7 +545,20 @@ function buildProjectionStoreState(params: {
         session.metadataListeners.delete(listener);
       };
     },
-    reset: () => resetProjectionStoreState(streamCtx, set),
+    reset: () => {
+      releaseAllSlots(session);
+      resetAnchorSequences();
+      session.metadataListeners.clear();
+      set(
+        {
+          activeThreadId: null,
+          projections: {},
+          projectionOrder: [],
+          activeMutatingExecutionRoots: {},
+        },
+        false,
+      );
+    },
   };
 }
 
@@ -423,15 +568,7 @@ export function createThreadProjectionStore(
   maxCachedItemDetailsPerThread: number = MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   options?: CreateThreadProjectionStoreOptions,
 ) {
-  const session: ProjectionStoreSession = {
-    generation: 0,
-    activeHandle: null,
-    recoveringGeneration: null,
-    highestGapSeq: 0,
-    pendingAnchor: null,
-    metadataListeners: new Set(),
-  };
-
+  const session = createProjectionSession();
   return createStore<ThreadProjectionStoreState>((set, get) =>
     buildProjectionStoreState({
       session,

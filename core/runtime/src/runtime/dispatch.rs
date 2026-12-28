@@ -532,35 +532,11 @@ impl State {
                 turn_id,
                 native_session_id,
             } if turn_id == turn.id => {
-                self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
-                let bound_session = native_session_id.clone();
-                let continuation_identity = self.weak_inner.upgrade().and_then(|inner| {
-                    let conn = self.connections.get(&thread_id)?;
-                    inner
-                        .providers
-                        .get(conn.provider_launch.spec.provider.as_str())
-                        .and_then(|adapter| adapter.continuation_identity(&conn.provider_launch))
-                });
-                self.enqueue_store_write(move |store| {
-                    store.bind_session(thread_id, &bound_session, continuation_identity.as_deref())
-                });
-                if let Some(meta) = self.thread_meta.get_mut(&thread_id) {
-                    meta.native_session_id = Some(native_session_id);
-                    let change = ThreadChange::ProviderBindingUpdated {
-                        provider: meta.provider.clone(),
-                        instance_id: meta.instance_id.clone(),
-                        instance_display_name: meta.instance_display_name.clone(),
-                        instance_accent_color: meta.instance_accent_color,
-                        instance_deleted: false,
-                        native_session_id: meta.native_session_id.clone(),
-                    };
-                    self.broadcast_change(thread_id, change);
-                }
+                self.on_turn_session_bound(thread_id, turn_id, native_session_id, now_ms);
             }
             ProviderEvent::TurnStarted { turn_id }
                 if turn_id == turn.id && turn.status == TurnStatus::Starting =>
             {
-                self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
                 self.flush_pending_deltas(thread_id);
                 self.set_status(
                     thread_id,
@@ -766,7 +742,13 @@ impl State {
         // Always release the workspace write lease synchronously when a turn settles so subscribers
         // observing terminal `TurnState` never race a lingering lease (post-turn checkpoint `after`
         // capture already ran off-lock in `connection/session.rs` prior to entering `finish`).
-        self.settle_in_flight_handoff_on_finish(thread_id, turn_id, status);
+        self.settle_turn_handoff_and_cursor_on_finish(
+            thread_id,
+            turn_id,
+            status,
+            is_compaction_turn,
+            now_ms,
+        );
         self.release_write_lease_and_promote(thread_id, Some(turn_id));
         self.on_turn_finished_compaction_hooks(thread_id, turn_id);
 

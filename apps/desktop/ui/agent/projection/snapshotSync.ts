@@ -9,11 +9,7 @@ import type {
   TurnItemDetail,
 } from "@pamu/contracts";
 import { delay } from "es-toolkit";
-import {
-  fetchThreadSnapshot,
-  getTurnItemDetail,
-  type ThreadSubscriptionHandle,
-} from "@/agent/client";
+import { fetchThreadSnapshot, getTurnItemDetail } from "@/agent/client";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildProjectionEntry } from "./historyActions";
 import {
@@ -25,28 +21,18 @@ import {
 } from "./historyMerge";
 import { applyStreamMessage, changeAffectsThreadMetadata } from "./reducer";
 import {
+  type ProjectionStoreSession,
+  readThreadGeneration,
+  type ThreadStreamSlot,
+} from "./slots";
+import {
   applyStreamDeltaBatch,
   isBatchableDeltaMessage,
-  type StreamDeltaBatcher,
   type StreamEventMessage,
 } from "./streamBatcher";
 
-export interface ProjectionStoreSession {
-  generation: number;
-  activeHandle: ThreadSubscriptionHandle | null;
-  recoveringGeneration: number | null;
-  highestGapSeq: number;
-  pendingAnchor: {
-    generation: number;
-    threadId: string;
-    turnId: string;
-  } | null;
-  metadataListeners: Set<(threadId: string) => void>;
-}
-
 export interface ProjectionStreamContext {
   session: ProjectionStoreSession;
-  deltaBatcher: StreamDeltaBatcher;
   getProjection: (threadId: string) => ThreadProjection | undefined;
   writeProjection: (
     threadId: string,
@@ -87,6 +73,18 @@ function writeLiveProjectionSnapshot(
   );
 }
 
+// Returns whether `slot` is still the live slot for its thread at `expectedGen`.
+function isSlotCurrent(
+  ctx: ProjectionStreamContext,
+  slot: ThreadStreamSlot,
+  expectedGen: number,
+): boolean {
+  return (
+    ctx.session.slots.get(slot.threadId) === slot &&
+    slot.generation === expectedGen
+  );
+}
+
 // Commits a coalesced batch of contiguous streaming deltas onto `threadId` in one Zustand store write.
 export function commitStreamDeltaBatch(
   ctx: ProjectionStreamContext,
@@ -94,7 +92,8 @@ export function commitStreamDeltaBatch(
   expectedGen: number,
   messages: StreamEventMessage[],
 ): void {
-  if (ctx.session.generation !== expectedGen || messages.length === 0) return;
+  const slot = ctx.session.slots.get(threadId);
+  if (!slot || slot.generation !== expectedGen || messages.length === 0) return;
   const existing = ctx.getProjection(threadId);
   const current = existing?.snapshot ?? null;
   const detachedTail = existing?.hasNewerHistory ?? false;
@@ -110,7 +109,7 @@ export function commitStreamDeltaBatch(
   if (result.kind === "gap-detected") {
     handleStreamGap(
       ctx,
-      threadId,
+      slot,
       expectedGen,
       result.receivedSeq,
       result.appliedSnapshot,
@@ -123,9 +122,11 @@ export function flushPendingStreamDeltas(
   ctx: ProjectionStreamContext,
   threadId: string,
 ): void {
-  const buffered = ctx.deltaBatcher.drainFor(ctx.session.generation, threadId);
+  const slot = ctx.session.slots.get(threadId);
+  if (!slot) return;
+  const buffered = slot.deltaBatcher.drainFor(slot.generation, threadId);
   if (buffered.length > 0) {
-    commitStreamDeltaBatch(ctx, threadId, ctx.session.generation, buffered);
+    commitStreamDeltaBatch(ctx, threadId, slot.generation, buffered);
   }
 }
 
@@ -140,7 +141,7 @@ export async function fetchAndCommitMonotonicSnapshot(
   options?: { resetToLatest?: boolean; shouldCommit?: () => boolean },
 ): Promise<ThreadSnapshot | null> {
   const canCommit = (): boolean =>
-    ctx.session.generation === expectedGen &&
+    readThreadGeneration(ctx.session, threadId) === expectedGen &&
     (options?.shouldCommit?.() ?? true);
 
   let fetched = await fetchThreadSnapshot(threadId);
@@ -178,7 +179,7 @@ export async function fetchAndCommitMonotonicSnapshot(
 
   if (!canCommit()) return null;
   if (authoritative !== current || shouldResetTail) {
-    ctx.deltaBatcher.clear();
+    ctx.session.slots.get(threadId)?.deltaBatcher.clear();
   }
 
   ctx.writeProjection(threadId, (prev) =>
@@ -212,21 +213,22 @@ export async function fetchAndCommitMonotonicSnapshot(
 // Re-fetches an authoritative snapshot on seq gap without guessing, preserving monotonicity across bounded retries.
 async function recoverStreamGap(
   ctx: ProjectionStreamContext,
-  threadId: string,
+  slot: ThreadStreamSlot,
   expectedGen: number,
   observedSeq: number,
 ): Promise<void> {
-  ctx.session.highestGapSeq = Math.max(ctx.session.highestGapSeq, observedSeq);
-  if (ctx.session.recoveringGeneration === expectedGen) return;
-  ctx.session.recoveringGeneration = expectedGen;
+  const { threadId } = slot;
+  slot.highestGapSeq = Math.max(slot.highestGapSeq, observedSeq);
+  if (slot.recoveringGeneration === expectedGen) return;
+  slot.recoveringGeneration = expectedGen;
 
   let lastAuthoritativeSeq = 0;
   try {
     for (let attempt = 1; attempt <= MAX_GAP_RECOVERY_ATTEMPTS; attempt++) {
-      if (ctx.session.generation !== expectedGen) return;
+      if (!isSlotCurrent(ctx, slot, expectedGen)) return;
       if (attempt > 2) {
         await delay(50 * (attempt - 2));
-        if (ctx.session.generation !== expectedGen) return;
+        if (!isSlotCurrent(ctx, slot, expectedGen)) return;
       }
 
       ctx.writeProjection(threadId, (prev) =>
@@ -244,11 +246,11 @@ async function recoverStreamGap(
           expectedGen,
           () => "live",
         );
-        if (!authoritative || ctx.session.generation !== expectedGen) return;
+        if (!authoritative || !isSlotCurrent(ctx, slot, expectedGen)) return;
         lastAuthoritativeSeq = authoritative.seq;
-        if (ctx.session.highestGapSeq <= lastAuthoritativeSeq) return;
+        if (slot.highestGapSeq <= lastAuthoritativeSeq) return;
       } catch (error) {
-        if (ctx.session.generation !== expectedGen) return;
+        if (!isSlotCurrent(ctx, slot, expectedGen)) return;
         ctx.writeProjection(threadId, (prev) =>
           buildProjectionEntry(threadId, prev, {
             status: "error",
@@ -261,8 +263,8 @@ async function recoverStreamGap(
     }
 
     if (
-      ctx.session.generation === expectedGen &&
-      ctx.session.highestGapSeq > lastAuthoritativeSeq
+      isSlotCurrent(ctx, slot, expectedGen) &&
+      slot.highestGapSeq > lastAuthoritativeSeq
     ) {
       ctx.writeProjection(threadId, (prev) =>
         buildProjectionEntry(threadId, prev, {
@@ -273,8 +275,8 @@ async function recoverStreamGap(
       );
     }
   } finally {
-    if (ctx.session.recoveringGeneration === expectedGen) {
-      ctx.session.recoveringGeneration = null;
+    if (slot.recoveringGeneration === expectedGen) {
+      slot.recoveringGeneration = null;
     }
   }
 }
@@ -282,27 +284,28 @@ async function recoverStreamGap(
 // Commits any partial contiguous prefix, clears open delta batch frames, and initiates gap recovery.
 function handleStreamGap(
   ctx: ProjectionStreamContext,
-  threadId: string,
+  slot: ThreadStreamSlot,
   expectedGen: number,
   receivedSeq: number,
   partialSnapshot?: ThreadSnapshot | null,
 ): void {
   if (partialSnapshot) {
-    writeLiveProjectionSnapshot(ctx, threadId, partialSnapshot);
+    writeLiveProjectionSnapshot(ctx, slot.threadId, partialSnapshot);
   }
-  ctx.deltaBatcher.clear();
-  void recoverStreamGap(ctx, threadId, expectedGen, receivedSeq);
+  slot.deltaBatcher.clear();
+  void recoverStreamGap(ctx, slot, expectedGen, receivedSeq);
 }
 
 // Folds any buffered deltas ahead of an immediate non-delta event and applies it atomically.
 function applyImmediateStreamEvent(
   ctx: ProjectionStreamContext,
-  threadId: string,
+  slot: ThreadStreamSlot,
   expectedGen: number,
   message: StreamEventMessage,
 ): void {
+  const { threadId } = slot;
   const nowMs = Date.now();
-  const buffered = ctx.deltaBatcher.drainFor(expectedGen, threadId);
+  const buffered = slot.deltaBatcher.drainFor(expectedGen, threadId);
   const existing = ctx.getProjection(threadId);
   let current = existing?.snapshot ?? null;
   const detachedTail = existing?.hasNewerHistory ?? false;
@@ -318,7 +321,7 @@ function applyImmediateStreamEvent(
     } else if (batchResult.kind === "gap-detected") {
       handleStreamGap(
         ctx,
-        threadId,
+        slot,
         expectedGen,
         Math.max(batchResult.receivedSeq, message.seq),
         batchResult.appliedSnapshot,
@@ -338,7 +341,7 @@ function applyImmediateStreamEvent(
       message.change.type === "turnState" &&
       isTurnStatusTerminal(message.change.status)
     ) {
-      ctx.deltaBatcher.clear();
+      slot.deltaBatcher.clear();
     }
     return;
   }
@@ -353,7 +356,7 @@ function applyImmediateStreamEvent(
   if (result.kind === "gap-detected") {
     handleStreamGap(
       ctx,
-      threadId,
+      slot,
       expectedGen,
       result.receivedSeq,
       flushedPrefix ? current : null,
@@ -361,17 +364,18 @@ function applyImmediateStreamEvent(
   }
 }
 
-// Handles each incoming stream frame strictly for the current subscription generation.
+// Handles each incoming stream frame strictly for the slot's current generation.
 export function handleIncomingStreamMessage(
   ctx: ProjectionStreamContext,
-  threadId: string,
+  slot: ThreadStreamSlot,
   expectedGen: number,
   message: StreamMessage,
 ): void {
-  if (ctx.session.generation !== expectedGen) return;
+  if (!isSlotCurrent(ctx, slot, expectedGen)) return;
+  const { threadId } = slot;
 
   if (message.type === "snapshot") {
-    ctx.deltaBatcher.clear();
+    slot.deltaBatcher.clear();
     const existing = ctx.getProjection(threadId);
     const result = applyStreamMessage(
       existing?.snapshot ?? null,
@@ -380,10 +384,7 @@ export function handleIncomingStreamMessage(
       { detachedTail: existing?.hasNewerHistory ?? false },
     );
     if (result.kind !== "replaced") return;
-    ctx.session.highestGapSeq = Math.max(
-      ctx.session.highestGapSeq,
-      result.snapshot.seq,
-    );
+    slot.highestGapSeq = Math.max(slot.highestGapSeq, result.snapshot.seq);
     ctx.writeProjection(threadId, (prev) =>
       buildProjectionEntry(threadId, prev, {
         snapshot: result.snapshot,
@@ -395,21 +396,17 @@ export function handleIncomingStreamMessage(
         anchoredTurnId: null,
       }),
     );
-    const pendingAnchor = ctx.session.pendingAnchor;
-    if (
-      pendingAnchor &&
-      pendingAnchor.generation === expectedGen &&
-      pendingAnchor.threadId === threadId
-    ) {
+    const pendingAnchor = slot.pendingAnchor;
+    if (pendingAnchor && pendingAnchor.generation === expectedGen) {
       const targetTurnId = pendingAnchor.turnId;
-      ctx.session.pendingAnchor = null;
+      slot.pendingAnchor = null;
       void ctx.loadHistoryAroundTurn(threadId, targetTurnId);
     }
     return;
   }
 
   if (isBatchableDeltaMessage(message)) {
-    const effectiveSeq = ctx.deltaBatcher.getEffectiveSeq(
+    const effectiveSeq = slot.deltaBatcher.getEffectiveSeq(
       expectedGen,
       threadId,
       ctx.getProjection(threadId)?.snapshot?.seq ?? null,
@@ -419,15 +416,15 @@ export function handleIncomingStreamMessage(
     }
     if (effectiveSeq === null || message.seq !== effectiveSeq + 1) {
       flushPendingStreamDeltas(ctx, threadId);
-      ctx.deltaBatcher.clear();
-      void recoverStreamGap(ctx, threadId, expectedGen, message.seq);
+      slot.deltaBatcher.clear();
+      void recoverStreamGap(ctx, slot, expectedGen, message.seq);
       return;
     }
-    ctx.deltaBatcher.enqueue(expectedGen, threadId, message);
+    slot.deltaBatcher.enqueue(expectedGen, threadId, message);
     return;
   }
 
-  applyImmediateStreamEvent(ctx, threadId, expectedGen, message);
+  applyImmediateStreamEvent(ctx, slot, expectedGen, message);
 }
 
 // Fetches and caches the full retained payload of one historical reasoning or tool item on demand.

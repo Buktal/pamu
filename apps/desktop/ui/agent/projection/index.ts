@@ -29,6 +29,7 @@ export {
 } from "./reducer";
 export {
   createThreadProjectionStore,
+  MAX_CONCURRENT_PROJECTION_STREAMS,
   type ThreadProjectionStoreState,
   threadProjectionStore,
   useThreadProjection,

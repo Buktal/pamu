@@ -421,6 +421,9 @@ export interface ShellHorizontalCanvasProps {
   sidePaneReservedRightSlot?: "none" | "toggle" | "window-controls" | "both";
   activeExecutionRoot: ExecutionRootContext | null;
   activeThread?: Thread | null;
+  providerCapabilitiesByInstance?: Readonly<
+    Record<string, ProviderCapabilities | undefined>
+  >;
   gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
   mainSheet: ReactNode;
@@ -432,6 +435,7 @@ function SidePaneCanvasContent({
   sidePaneReservedRightSlot,
   activeExecutionRoot,
   activeThread,
+  providerCapabilitiesByInstance,
   gitStatusByPath,
   sidePaneMarkdownCtx,
   onOpenCodeComment,
@@ -440,6 +444,9 @@ function SidePaneCanvasContent({
   sidePaneReservedRightSlot: "none" | "toggle" | "window-controls" | "both";
   activeExecutionRoot: ExecutionRootContext | null;
   activeThread: Thread | null;
+  providerCapabilitiesByInstance?: Readonly<
+    Record<string, ProviderCapabilities | undefined>
+  >;
   gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
   sidePaneMarkdownCtx: MarkdownWorkspaceContextValue | null;
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
@@ -495,6 +502,9 @@ function SidePaneCanvasContent({
                     key={tab.tabId}
                     tab={tab}
                     parentThread={activeThread}
+                    providerCapabilitiesByInstance={
+                      providerCapabilitiesByInstance
+                    }
                   />
                 </Suspense>
               )}
@@ -518,6 +528,7 @@ export function ShellHorizontalCanvas({
   sidePaneReservedRightSlot = "none",
   activeExecutionRoot,
   activeThread = null,
+  providerCapabilitiesByInstance,
   gitStatusByPath,
   onOpenCodeComment,
   mainSheet,
@@ -679,6 +690,7 @@ export function ShellHorizontalCanvas({
             sidePaneReservedRightSlot={sidePaneReservedRightSlot}
             activeExecutionRoot={activeExecutionRoot}
             activeThread={activeThread}
+            providerCapabilitiesByInstance={providerCapabilitiesByInstance}
             gitStatusByPath={gitStatusByPath}
             sidePaneMarkdownCtx={sidePaneMarkdownCtx}
             onOpenCodeComment={onOpenCodeComment}

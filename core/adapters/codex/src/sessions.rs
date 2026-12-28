@@ -6,7 +6,9 @@ use std::{path::PathBuf, time::Duration};
 
 use serde_json::{Map, Value, json};
 
-use pamu_adapter_support::sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE};
+use pamu_adapter_support::sessions::{
+    self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE, ImportedHistoryCollector,
+};
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, PermissionMode,
@@ -175,23 +177,19 @@ pub(crate) async fn run_read_native_session_history(
                 .and_then(Value::as_array)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            let turns: Vec<ImportedTurnRecord> =
-                raw_turns.iter().filter_map(parse_codex_turn).collect();
+            let mut collector = ImportedHistoryCollector::new();
+            for turn in raw_turns.iter().filter_map(parse_codex_turn) {
+                collector.push_turn(turn);
+            }
             let source_permission_mode = parse_codex_permission_mode(thread_doc);
 
-            Ok(NativeSessionHistory {
-                native_session_id: thread_id,
-                title: title.or_else(|| {
-                    turns
-                        .first()
-                        .and_then(|turn| sessions::compact_preview(&turn.prompt, 96))
-                }),
+            Ok(collector.into_history(
+                thread_id,
+                title,
                 workspace_path,
-                turns,
-                truncated: false,
-                omitted_turns: 0,
                 source_permission_mode,
-            })
+                false,
+            ))
         },
     )
     .await;

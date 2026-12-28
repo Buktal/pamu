@@ -119,6 +119,7 @@ function makeActivityEvent(
   return {
     threadId,
     workspaceId: "ws-1",
+    sideChatParentThreadId: null,
     turnId: `turn-${threadId}`,
     status: "running",
     hasPendingInteraction: false,
@@ -471,5 +472,30 @@ describe("sidebar thread activity store & status dots", () => {
       expect(html).toContain('aria-disabled="true"');
       expect(html).toContain("cursor-not-allowed");
     }
+  });
+
+  test("ignores side-chat thread activity events in the global activity store", () => {
+    const store = useThreadActivityStore.getState();
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("side-1", {
+          sideChatParentThreadId: "parent-1",
+          status: "running",
+        }),
+        "parent-1",
+      ),
+    ).toEqual({ notify: null });
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("side-1", {
+          sideChatParentThreadId: "parent-1",
+          status: "completed",
+        }),
+        "parent-1",
+      ),
+    ).toEqual({ notify: null });
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "side-1"),
+    ).toBe("idle");
   });
 });

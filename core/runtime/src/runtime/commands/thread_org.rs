@@ -2,8 +2,9 @@
 //! execution settings updates, manual rename with title lock, pin/unpin, archive/restore,
 //! and archived thread queries. All SQLite I/O executes strictly outside `Mutex<State>`.
 
-use pamu_provider_api::{PermissionMode, ProviderCommand, SubagentStatus};
-use tokio::sync::{mpsc, watch};
+use std::path::{Path, PathBuf};
+
+use pamu_provider_api::PermissionMode;
 use uuid::Uuid;
 
 use crate::{
@@ -12,32 +13,45 @@ use crate::{
     model::{
         ArchivedThreadsQuery, Thread, ThreadChange, ThreadDraftRecord, UpsertThreadDraftInput,
     },
-    runtime::{
-        AgentRuntime,
-        connection::{settle_drained_connection_subagents, teardown_provider_connection},
-    },
+    runtime::{AgentRuntime, work_status::ThreadSlotGuard},
     storage::{PendingStoreWrite, normalize_and_validate_title},
     support::now_epoch_millis,
 };
 
-type IdleConnectionHandle = Option<(mpsc::Sender<ProviderCommand>, watch::Receiver<()>)>;
-type DrainedSubagents = Vec<(Uuid, String, SubagentStatus)>;
+/// Selects how `prepare_scheduled_task_thread` prepares an idle bound thread.
+pub(crate) enum ScheduledThreadPrepMode {
+    Continue,
+    FreshSession { instance_id: String },
+}
 
-/// Drains non-terminal subagents and detaches any idle provider connection while `state.lock()` is held.
-fn detach_idle_connection(
-    state: &mut crate::runtime::state::State,
-    thread_id: Uuid,
-) -> (IdleConnectionHandle, DrainedSubagents) {
-    let drained = state.drain_connection_subagents(thread_id);
-    let idle = state
-        .connections
-        .remove(&thread_id)
-        .map(|conn| (conn.commands, conn.closed));
-    (idle, drained)
+/// Parameters for atomically guarding, detaching, updating, and optionally rebinding a scheduled thread.
+pub(crate) struct PrepareScheduledThreadRequest {
+    pub thread_id: Uuid,
+    pub mode: ScheduledThreadPrepMode,
+    pub permission_mode: PermissionMode,
+    pub model_id: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub execution_path: PathBuf,
+    pub worktree_path: Option<PathBuf>,
+    pub worktree_branch: Option<String>,
+}
+
+/// Resolved provider launch spec and display metadata for a `FreshSession` scheduled run reset.
+struct FreshResolvedInstance {
+    provider_spec: pamu_provider_api::ProviderLaunchSpec,
+    instance_id: String,
+    display_name: String,
+    accent_color: Option<pamu_provider_api::ProviderAccentColor>,
+}
+
+/// Result of attempting to prepare a bound thread for a scheduled run.
+pub(crate) enum PreparedScheduledThread {
+    Ready(Box<Thread>),
+    Busy,
 }
 
 /// Builds a `ThreadChange::ThreadMetadataUpdated` payload mirroring all live metadata fields of `thread`.
-fn metadata_update_change(thread: &Thread) -> ThreadChange {
+pub(in crate::runtime) fn metadata_update_change(thread: &Thread) -> ThreadChange {
     ThreadChange::ThreadMetadataUpdated {
         title: thread.title.clone(),
         is_title_locked: thread.is_title_locked,
@@ -270,48 +284,34 @@ impl AgentRuntime {
             });
     }
 
-    /// Settles drained subagent summaries and tears down a detached idle provider connection off-lock.
-    async fn teardown_idle_connection(
-        &self,
-        thread_id: Uuid,
-        idle_connection: IdleConnectionHandle,
-        drained_subagents: DrainedSubagents,
-        now_ms: i64,
-    ) {
-        settle_drained_connection_subagents(&self.inner, thread_id, drained_subagents, now_ms)
-            .await;
-        if let Some((commands, closed)) = idle_connection {
-            teardown_provider_connection(None, commands, closed).await;
-        }
-    }
-
     /// Awaits a FIFO-enqueued archive write, then publishes metadata and detaches any idle connection only if archived.
     async fn finalize_archive_write(
         &self,
         thread_id: Uuid,
         archive_write: PendingStoreWrite<Option<Thread>>,
+        mut reconfig_guard: Option<ThreadSlotGuard>,
         now_ms: i64,
     ) -> Result<Option<Thread>, RuntimeError> {
         let Some(mut updated) = archive_write.await? else {
             return Ok(None);
         };
-        let (idle_connection, drained_subagents) = {
+        let detached = {
             let mut state = self.inner.state.lock().await;
-            state.cache_thread_meta(&updated);
-            let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
-            self.inner
-                .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
+            if let Some(guard) = reconfig_guard.as_mut() {
+                guard.release_locked(&mut state);
+            }
+            self.publish_thread_metadata_locked(&mut state, &updated);
             if state.thread_work_status(thread_id).has_any_blocking_work() {
-                (None, Vec::new())
+                None
             } else {
-                detach_idle_connection(&mut state, thread_id)
+                Some(state.detach_connection(thread_id))
             }
         };
-        self.teardown_idle_connection(thread_id, idle_connection, drained_subagents, now_ms)
-            .await;
+        if let Some(detached) = detached {
+            detached
+                .settle_and_teardown(&self.inner, now_ms, false)
+                .await;
+        }
         if let Some(bindings) = self.inner.sibling_bindings.get() {
             bindings.lifecycle_hooks.notify_threads_inactivated();
         }
@@ -322,10 +322,12 @@ impl AgentRuntime {
     /// Archives an idle thread (auto-unpinning it and tearing down any idle provider session)
     /// while rejecting threads that still have an active/queued turn or pending interaction request.
     pub async fn archive_thread(&self, thread_id: Uuid) -> Result<Thread, RuntimeError> {
-        {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(thread_id)?;
-        }
+        let reconfig_guard = self
+            .try_acquire_idle_reconfiguration(
+                thread_id,
+                RuntimeError::Core(crate::error::RuntimeCoreError::ActiveTurnCannotArchive),
+            )
+            .await?;
         let _ = self
             .inner
             .store
@@ -337,18 +339,13 @@ impl AgentRuntime {
         let archive_write = {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
-            if state.thread_work_status(thread_id).has_any_blocking_work() {
-                return Err(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::ActiveTurnCannotArchive,
-                ));
-            }
             // Enqueue under `state.lock()` so SQLite FIFO ordering matches in-memory turn staging.
             self.inner
                 .store
                 .enqueue_write(move |store| store.archive_thread(thread_id, now_ms, 0).map(Some))
         };
 
-        self.finalize_archive_write(thread_id, archive_write, now_ms)
+        self.finalize_archive_write(thread_id, archive_write, Some(reconfig_guard), now_ms)
             .await?
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ThreadNotFound,
@@ -393,21 +390,25 @@ impl AgentRuntime {
             }
             return Err(err);
         }
-        let archive_write = {
-            let state = self.inner.state.lock().await;
+        let (archive_write, reconfig_guard) = {
+            let mut state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
             if state.deleting_threads.contains(&thread_id)
                 || state.thread_work_status(thread_id).has_any_blocking_work()
             {
                 return Ok(None);
             }
+            state.reconfiguring_threads.insert(thread_id);
+            let guard =
+                ThreadSlotGuard::reconfiguring(std::sync::Arc::downgrade(&self.inner), thread_id);
             // Enqueue under `state.lock()` so SQLite FIFO ordering matches in-memory turn staging.
-            self.inner.store.enqueue_write(move |store| {
+            let write = self.inner.store.enqueue_write(move |store| {
                 store.archive_thread_if_inactive(thread_id, cutoff_epoch_ms, now_ms, 0)
-            })
+            });
+            (write, guard)
         };
 
-        self.finalize_archive_write(thread_id, archive_write, now_ms)
+        self.finalize_archive_write(thread_id, archive_write, Some(reconfig_guard), now_ms)
             .await
     }
 
@@ -469,12 +470,6 @@ impl AgentRuntime {
         Ok(threads)
     }
 
-    /// Returns whether `thread_id` currently has any active/queued turn, interaction, or subagent.
-    pub(crate) async fn is_thread_busy(&self, thread_id: Uuid) -> bool {
-        let state = self.inner.state.lock().await;
-        state.thread_work_status(thread_id).has_any_blocking_work()
-    }
-
     /// Resolves and sanitizes a provider instance launch spec for scheduled task validation/dispatch.
     pub(crate) fn resolve_instance_for_scheduled_task(
         &self,
@@ -489,94 +484,164 @@ impl AgentRuntime {
             })
     }
 
-    /// Resets an idle thread's `native_session` and context counters before a `fresh_session` scheduled run.
-    pub(crate) async fn prepare_thread_for_fresh_scheduled_run(
+    /// Atomically reserves an idle scheduled thread under one `reconfiguring_threads` slot, detaches
+    /// any idle connection once, applies `Continue` or `FreshSession` settings plus optional worktree
+    /// rebinding, clears handoff queues on `FreshSession`, and broadcasts monotonic `seq` updates.
+    pub(crate) async fn prepare_scheduled_task_thread(
         &self,
-        thread_id: Uuid,
-        instance_id: &str,
-        permission_mode: PermissionMode,
-        model_id: Option<String>,
-        reasoning_effort: Option<String>,
-    ) -> Result<Thread, RuntimeError> {
+        req: PrepareScheduledThreadRequest,
+    ) -> Result<PreparedScheduledThread, RuntimeError> {
+        let thread_id = req.thread_id;
+        let mut reconfig_guard = match self
+            .try_acquire_idle_reconfiguration(
+                thread_id,
+                RuntimeError::Core(crate::error::RuntimeCoreError::TurnInProgress),
+            )
+            .await
         {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(thread_id)?;
-            if state.thread_work_status(thread_id).has_any_blocking_work() {
-                return Err(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::TurnInProgress,
-                ));
+            Ok(guard) => guard,
+            Err(RuntimeError::Core(crate::error::RuntimeCoreError::TurnInProgress)) => {
+                return Ok(PreparedScheduledThread::Busy);
             }
-        }
-        let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
-        let adapter = self.provider(&resolved.runtime_launch.spec.provider)?;
-        let provider_spec = adapter
-            .normalize_settings(resolved.runtime_launch.spec)
-            .map_err(|err| {
-                RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
-            })?;
+            Err(err) => return Err(err),
+        };
+        let is_fresh = matches!(req.mode, ScheduledThreadPrepMode::FreshSession { .. });
+        let fresh_resolved = match &req.mode {
+            ScheduledThreadPrepMode::FreshSession { instance_id } => {
+                let resolved = self.inner.instance_resolver.resolve_instance(instance_id)?;
+                let adapter = self.provider(&resolved.runtime_launch.spec.provider)?;
+                let provider_spec = adapter
+                    .normalize_settings(resolved.runtime_launch.spec)
+                    .map_err(|err| {
+                        RuntimeError::Core(crate::error::RuntimeCoreError::from_provider_error(err))
+                    })?;
+                Some(FreshResolvedInstance {
+                    provider_spec,
+                    instance_id: resolved.instance_id,
+                    display_name: resolved.display_name,
+                    accent_color: resolved.accent_color,
+                })
+            }
+            ScheduledThreadPrepMode::Continue => None,
+        };
         self.inner.ensure_thread_seq(thread_id).await?;
         let now_ms = now_epoch_millis();
-        let (idle_connection, drained_subagents) = {
+        let detached = {
             let mut state = self.inner.state.lock().await;
-            if state.thread_work_status(thread_id).has_any_blocking_work() {
-                return Err(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::TurnInProgress,
-                ));
+            if is_fresh {
+                state.clear_thread_handoff_queues(thread_id);
+                Some(state.detach_connection(thread_id))
+            } else {
+                let needs_detach = state
+                    .connections
+                    .get(&thread_id)
+                    .is_some_and(|conn| conn.needs_restart || conn.workspace != req.execution_path);
+                needs_detach.then(|| state.detach_connection(thread_id))
             }
-            detach_idle_connection(&mut state, thread_id)
         };
-        self.teardown_idle_connection(thread_id, idle_connection, drained_subagents, now_ms)
-            .await;
+        if let Some(detached) = detached {
+            detached
+                .settle_and_teardown(&self.inner, now_ms, false)
+                .await;
+        }
 
-        let inst_id = resolved.instance_id;
-        let display_name = resolved.display_name;
-        let accent_color = resolved.accent_color;
         let mut updated = self
-            .inner
-            .store
-            .write(move |store| {
-                store.reset_thread_for_fresh_scheduled_run(
-                    thread_id,
-                    &provider_spec,
-                    &inst_id,
-                    Some(display_name.as_str()),
-                    accent_color,
-                    permission_mode,
-                    model_id.as_deref(),
-                    reasoning_effort.as_deref(),
-                    0,
-                )
-            })
+            .persist_prepared_scheduled_thread(thread_id, &req, fresh_resolved)
             .await?;
         {
             let mut state = self.inner.state.lock().await;
-            state.cache_thread_meta(&updated);
-            let _ = state.broadcast_change(
-                thread_id,
-                ThreadChange::ProviderBindingUpdated {
-                    provider: updated.provider.clone(),
-                    instance_id: updated.instance_id.clone(),
-                    instance_display_name: updated.instance_display_name.clone(),
-                    instance_accent_color: updated.instance_accent_color,
-                    instance_deleted: false,
-                    native_session_id: updated.native_session_id.clone(),
-                },
-            );
-            let _ = state.broadcast_change(
-                thread_id,
-                ThreadChange::ContextUsageUpdated {
-                    usage: None,
-                    pending: false,
-                },
-            );
-            let next_seq = state.broadcast_change(thread_id, metadata_update_change(&updated));
-            self.inner
-                .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
+            if is_fresh {
+                state.clear_thread_handoff_queues(thread_id);
+                let _ = state.broadcast_change(
+                    thread_id,
+                    ThreadChange::ProviderBindingUpdated {
+                        provider: updated.provider.clone(),
+                        instance_id: updated.instance_id.clone(),
+                        instance_display_name: updated.instance_display_name.clone(),
+                        instance_accent_color: updated.instance_accent_color,
+                        instance_deleted: false,
+                        native_session_id: updated.native_session_id.clone(),
+                    },
+                );
+                let _ = state.broadcast_change(
+                    thread_id,
+                    ThreadChange::ContextUsageUpdated {
+                        usage: None,
+                        pending: false,
+                    },
+                );
+            }
+            self.publish_thread_metadata_locked(&mut state, &updated);
+            reconfig_guard.release_locked(&mut state);
         }
         self.annotate_thread_instance_status(&mut updated).await;
-        Ok(updated)
+        Ok(PreparedScheduledThread::Ready(Box::new(updated)))
+    }
+
+    /// Persists `FreshSession` or `Continue` execution settings and optional worktree rebinding.
+    async fn persist_prepared_scheduled_thread(
+        &self,
+        thread_id: Uuid,
+        req: &PrepareScheduledThreadRequest,
+        fresh_resolved: Option<FreshResolvedInstance>,
+    ) -> Result<Thread, RuntimeError> {
+        let mode = req.permission_mode;
+        let model_id = req.model_id.clone();
+        let effort = req.reasoning_effort.clone();
+        let exec_path = req.execution_path.clone();
+        let wt_path = req.worktree_path.clone();
+        let wt_branch = req.worktree_branch.clone();
+        self.inner
+            .store
+            .write(move |store| {
+                let mut thread = if let Some(fresh) = fresh_resolved {
+                    store.reset_thread_for_fresh_scheduled_run(
+                        thread_id,
+                        &fresh.provider_spec,
+                        &fresh.instance_id,
+                        Some(fresh.display_name.as_str()),
+                        fresh.accent_color,
+                        mode,
+                        model_id.as_deref(),
+                        effort.as_deref(),
+                        0,
+                    )?
+                } else {
+                    store.update_thread_execution_settings(
+                        thread_id,
+                        mode,
+                        model_id.as_deref(),
+                        effort.as_deref(),
+                        0,
+                    )?
+                };
+                if thread.worktree_path != wt_path {
+                    thread = store.update_thread_worktree(
+                        thread_id,
+                        Path::new(&exec_path),
+                        wt_path.as_deref(),
+                        wt_branch.as_deref(),
+                        0,
+                    )?;
+                }
+                Ok(thread)
+            })
+            .await
+    }
+
+    /// Caches `updated` metadata, broadcasts `metadata_update_change`, and detaches seq persistence.
+    pub(super) fn publish_thread_metadata_locked(
+        &self,
+        state: &mut crate::runtime::state::State,
+        updated: &Thread,
+    ) {
+        let thread_id = updated.id;
+        state.cache_thread_meta(updated);
+        let next_seq = state.broadcast_change(thread_id, metadata_update_change(updated));
+        self.inner
+            .store
+            .enqueue_write_detached("advance thread seq", move |store| {
+                store.advance_thread_seq(thread_id, next_seq)
+            });
     }
 }

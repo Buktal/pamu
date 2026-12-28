@@ -1,22 +1,24 @@
 /**
  * State controller hook managing `SchedulesView` list filters, push create/edit mode,
- * `config | history` detail tabs, template prefill, dirty tracking, validation, and delete dialog.
+ * `config | history` detail tabs, breadcrumb projection, template prefill, dirty tracking,
+ * validation, and delete dialog.
  */
 
 import type { ScheduledTask } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   appToast,
-  buildWorkspaceInstanceScopeKey,
-  clampGlobalSeedPermissionMode,
+  hasRichDraftTokens,
+  resolveWorkspaceExecutionPreset,
   useSettingsStore,
 } from "@/state";
 import {
   buildScheduleFromDraft,
   createBlankEditorDraft,
   filterScheduledTasks,
+  type ScheduleBreadcrumbItem,
   type ScheduleDetailTab,
   type ScheduleEditorDraft,
   type SchedulePromptComposerValue,
@@ -35,6 +37,10 @@ export interface UseSchedulesControllerParams {
   defaultInstanceId: string;
   defaultModelId: string | null;
   defaultReasoningEffort: string | null;
+  resetNonce?: number;
+  onBreadcrumbChange?: (
+    items: readonly ScheduleBreadcrumbItem[] | null,
+  ) => void;
   resolveWorkspaceDefaults?: (workspaceId: string | null) => {
     instanceId: string;
     permissionMode: import("@pamu/contracts").PermissionMode;
@@ -68,7 +74,7 @@ async function buildValidatedPayload(
   }
   const hasPrompt =
     editorDraft.composer.prompt.trim().length > 0 ||
-    (editorDraft.composer.richDraft?.references.length ?? 0) > 0;
+    hasRichDraftTokens(editorDraft.composer.richDraft);
   if (!hasPrompt) {
     return {
       ok: false as const,
@@ -143,23 +149,28 @@ function buildInitialScheduleDraft(
   const wsDefaults = params.resolveWorkspaceDefaults?.(
     params.defaultWorkspaceId,
   );
-  const workspaceEfforts =
-    useSettingsStore.getState().settings.workspaceReasoningEfforts;
-  const instanceId = wsDefaults?.instanceId ?? params.defaultInstanceId;
-  const scopedEffort = params.defaultWorkspaceId
-    ? workspaceEfforts[
-        buildWorkspaceInstanceScopeKey(params.defaultWorkspaceId, instanceId)
-      ]
-    : undefined;
+  const settings = useSettingsStore.getState().settings;
+  const fallbackPreset = wsDefaults
+    ? null
+    : resolveWorkspaceExecutionPreset({
+        workspace: null,
+        fallbackInstanceId: params.defaultInstanceId,
+        enabledInstanceIds: new Set(
+          Object.values(settings.providerInstances)
+            .filter((instance) => instance.enabled)
+            .map((instance) => instance.id),
+        ),
+        settings,
+      });
   return createBlankEditorDraft({
     workspaceId: params.defaultWorkspaceId,
-    instanceId,
-    permissionMode: clampGlobalSeedPermissionMode(wsDefaults?.permissionMode),
+    instanceId: wsDefaults?.instanceId ?? params.defaultInstanceId,
+    permissionMode:
+      wsDefaults?.permissionMode ?? fallbackPreset?.permissionMode ?? "ask",
     modelId: wsDefaults ? wsDefaults.modelId : params.defaultModelId,
-    reasoningEffort:
-      scopedEffort ??
-      wsDefaults?.reasoningEffort ??
-      params.defaultReasoningEffort,
+    reasoningEffort: wsDefaults
+      ? wsDefaults.reasoningEffort
+      : params.defaultReasoningEffort,
     template: template
       ? {
           title: t(template.titleKey),
@@ -272,6 +283,74 @@ function useScheduleEditorState(
   };
 }
 
+// Projects active create/edit detail state to the top window strip breadcrumb and resets on sidebar re-entry.
+function useScheduleBreadcrumbSync(params: {
+  editorDraft: ScheduleEditorDraft | null;
+  activeTask: ScheduledTask | null;
+  resetNonce: number | undefined;
+  closeEditor: () => void;
+  onBreadcrumbChange?: (
+    items: readonly ScheduleBreadcrumbItem[] | null,
+  ) => void;
+  t: TFunction;
+}) {
+  const {
+    editorDraft,
+    activeTask,
+    resetNonce,
+    closeEditor,
+    onBreadcrumbChange,
+    t,
+  } = params;
+  const lastResetNonceRef = useRef(resetNonce);
+  const onBreadcrumbRef = useRef(onBreadcrumbChange);
+  onBreadcrumbRef.current = onBreadcrumbChange;
+
+  useEffect(() => {
+    if (resetNonce !== lastResetNonceRef.current) {
+      lastResetNonceRef.current = resetNonce;
+      closeEditor();
+    }
+  }, [closeEditor, resetNonce]);
+
+  const hasDraft = editorDraft !== null;
+  const draftId = editorDraft?.id ?? null;
+  const draftTitle = editorDraft?.title ?? "";
+  const currentLabel = useMemo(() => {
+    if (!hasDraft) return null;
+    if (!draftId) return t("schedules.breadcrumbNewTask");
+    return (
+      activeTask?.title || draftTitle.trim() || t("schedules.editTaskTitle")
+    );
+  }, [activeTask?.title, draftId, draftTitle, hasDraft, t]);
+
+  useEffect(() => {
+    if (!onBreadcrumbRef.current) return;
+    if (currentLabel === null) {
+      onBreadcrumbRef.current(null);
+      return;
+    }
+    onBreadcrumbRef.current([
+      {
+        label: t("schedules.pageTitle"),
+        onSelect: closeEditor,
+        testId: "schedules-breadcrumb-root",
+      },
+      {
+        label: currentLabel,
+        testId: "schedules-breadcrumb-current",
+      },
+    ]);
+  }, [closeEditor, currentLabel, t]);
+
+  useEffect(
+    () => () => {
+      onBreadcrumbRef.current?.(null);
+    },
+    [],
+  );
+}
+
 // Manages row-level toggle, manual run, delete confirmation, and close-to-tray actions.
 function useScheduleRowActions(
   mutations: ReturnType<typeof useScheduledTaskMutations>,
@@ -378,6 +457,14 @@ export function useSchedulesController(params: UseSchedulesControllerParams) {
         : null,
     [editor.editorDraft?.id, tasks],
   );
+  useScheduleBreadcrumbSync({
+    editorDraft: editor.editorDraft,
+    activeTask,
+    resetNonce: params.resetNonce,
+    closeEditor: editor.closeEditor,
+    onBreadcrumbChange: params.onBreadcrumbChange,
+    t,
+  });
   const runsQuery = useScheduledTaskRunsQuery(
     editor.editorDraft?.id && editor.detailTab === "history"
       ? editor.editorDraft.id

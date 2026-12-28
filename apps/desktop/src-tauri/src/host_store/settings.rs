@@ -177,9 +177,9 @@ pub struct SettingsStore {
 }
 
 impl SettingsStore {
-    /// Serializes multi-step config and vault mutations across external MCP and provider instances.
-    /// Callers must respect lock order: `lock_mutation()` -> `InstanceSecretStore` -> `try_update()`.
-    pub fn lock_mutation(&self) -> std::sync::MutexGuard<'_, ()> {
+    /// Serializes multi-step config and vault mutations across external MCP, settings, and provider instances.
+    /// Callers must acquire locks strictly via `host_store::transaction` helpers.
+    pub(super) fn lock_mutation(&self) -> std::sync::MutexGuard<'_, ()> {
         self.mutation_lock.lock().expect("lock poisoned")
     }
 

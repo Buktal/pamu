@@ -123,14 +123,16 @@ async function readBypassFile(
 
 // Parses Pamu's allowed settingSources env var, defaulting fail-closed to ["user"] only.
 export function resolveBridgeSettingSources(
-  raw: string | undefined = process.env.PAMU_CLAUDE_SETTING_SOURCES,
+  raw?: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
 ): SettingSource[] {
-  if (!raw || raw.trim().length === 0) {
+  const source = raw ?? env.PAMU_CLAUDE_SETTING_SOURCES;
+  if (!source || source.trim().length === 0) {
     return ["user"];
   }
   const allowed = new Set<SettingSource>(["user", "project", "local"]);
   const parsed: SettingSource[] = [];
-  for (const part of raw.split(",")) {
+  for (const part of source.split(",")) {
     const trimmed = part.trim() as SettingSource;
     if (allowed.has(trimmed) && !parsed.includes(trimmed)) {
       parsed.push(trimmed);
@@ -144,12 +146,11 @@ export function resolveBridgeSettingSources(
 // permissions or loading hooks/MCPs, which remain gated by `resolveBridgeSettingSources()`).
 export async function resolveClaudeBypassAvailability(
   cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<ClaudeBypassAvailability> {
-  const envDisable =
-    process.env.PAMU_CLAUDE_DISABLE_BYPASS?.trim().toLowerCase();
+  const envDisable = env.PAMU_CLAUDE_DISABLE_BYPASS?.trim().toLowerCase();
   if (envDisable === "1" || envDisable === "true" || envDisable === "disable") {
-    const envDisableAuto =
-      process.env.PAMU_CLAUDE_DISABLE_AUTO?.trim().toLowerCase();
+    const envDisableAuto = env.PAMU_CLAUDE_DISABLE_AUTO?.trim().toLowerCase();
     return {
       bypassDisabled: true,
       autoDisabled:
@@ -159,7 +160,7 @@ export async function resolveClaudeBypassAvailability(
     };
   }
   const configRoot =
-    process.env.CLAUDE_CONFIG_DIR?.trim() || path.join(homedir(), ".claude");
+    env.CLAUDE_CONFIG_DIR?.trim() || path.join(homedir(), ".claude");
   const candidates = [
     path.join(configRoot, "settings.json"),
     path.join(configRoot, "remote-settings.json"),
@@ -197,6 +198,7 @@ function normalizeClaudeEffort(
 export async function resolveClaudeQueryPolicy(
   input: TurnInput,
   cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<ClaudeQueryPolicy> {
   const mode: PermissionMode = input.permissionMode ?? "ask";
   const modelId = input.modelId?.trim() || undefined;
@@ -219,7 +221,7 @@ export async function resolveClaudeQueryPolicy(
       sdkPermissionMode = "acceptEdits";
       break;
     case "full_access": {
-      const availability = await resolveClaudeBypassAvailability(cwd);
+      const availability = await resolveClaudeBypassAvailability(cwd, env);
       if (availability.bypassDisabled) {
         downgradedFromBypass = true;
         sdkPermissionMode = availability.autoDisabled
@@ -261,8 +263,9 @@ export async function resolveClaudeQueryPolicy(
 
 // Reads the optional temporary restricted settings file path injected by the Rust adapter.
 export function resolveBridgeRestrictedSettingsPath(
-  raw: string | undefined = process.env.PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE,
+  raw?: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
-  const trimmed = raw?.trim();
+  const trimmed = (raw ?? env.PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE)?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
 }

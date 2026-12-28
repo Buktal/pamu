@@ -342,7 +342,6 @@ export function SchedulesListSection(props: SchedulesListSectionProps) {
           <SettingsDashedEmptyState
             testId="schedules-empty-state"
             title={t("schedules.emptyTitle")}
-            description={t("schedules.emptyDescription")}
             action={
               <Button
                 type="button"
@@ -360,20 +359,6 @@ export function SchedulesListSection(props: SchedulesListSectionProps) {
           <div className="flex flex-col gap-3">
             <SettingsResourceGroupHeader
               title={t("schedules.templatesHeading")}
-              actions={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-lg"
-                  aria-label={t("schedules.refresh")}
-                  disabled={props.refreshing}
-                  onClick={props.onRefresh}
-                >
-                  <RefreshCw
-                    className={cn(props.refreshing && "animate-spin")}
-                  />
-                </Button>
-              }
             />
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {SCHEDULE_TEMPLATES.map((tpl) => (

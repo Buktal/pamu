@@ -22,6 +22,7 @@ import {
   type AppToastTone,
   appToast,
   type ThreadNotificationKind,
+  useLayoutStore,
   useNavigationStore,
   useThreadActivityStore,
 } from "@/state";
@@ -142,12 +143,51 @@ function resolveThreadSummary(
   };
 }
 
-// Switches main navigation to the target thread and clears its unread badge immediately.
+// Resolves whether `threadId` belongs to a read-only side chat via event payload, projection, or open tabs.
+function resolveSideChatParentThreadId(
+  threadId: string,
+  explicitParentId?: string | null,
+): string | null {
+  return (
+    explicitParentId ??
+    threadProjectionStore.getState().projections[threadId]?.snapshot?.thread
+      .sideChatParentThreadId ??
+    useLayoutStore
+      .getState()
+      .sideChatTabs.find((tab) => tab.childThreadId === threadId)
+      ?.parentThreadId ??
+    null
+  );
+}
+
+// Switches main navigation to the target thread (or parent thread + side-chat tab) and clears its unread badge.
 function jumpToThread(
   threadId: string,
   workspaceId: string | null | undefined,
   getCachedThreads?: () => readonly Thread[] | undefined,
 ): void {
+  const parentId = resolveSideChatParentThreadId(threadId);
+  if (parentId !== null) {
+    const parentResolved = resolveThreadSummary(
+      parentId,
+      null,
+      getCachedThreads,
+    );
+    useNavigationStore
+      .getState()
+      .selectThread(parentId, parentResolved.workspaceId ?? undefined);
+    const matchingTab = useLayoutStore
+      .getState()
+      .sideChatTabs.find((tab) => tab.childThreadId === threadId);
+    useLayoutStore.getState().openSideChatTab({
+      parentThreadId: parentId,
+      childThreadId: threadId,
+      title:
+        matchingTab?.title ??
+        resolveThreadSummary(threadId, workspaceId, getCachedThreads).title,
+    });
+    return;
+  }
   const resolved = resolveThreadSummary(
     threadId,
     workspaceId,
@@ -238,6 +278,14 @@ function syncProjectionSnapshotTransitions(
     const prevEntry = prev.projections[threadId];
     // Skip unchanged cached snapshots (e.g. `{ status: "connecting" }` carrying a stale snapshot).
     if (!entry.snapshot || entry.snapshot === prevEntry?.snapshot) continue;
+    if (
+      resolveSideChatParentThreadId(
+        threadId,
+        entry.snapshot.thread.sideChatParentThreadId,
+      ) !== null
+    ) {
+      continue;
+    }
     const { notify } = activity.syncProjectionSnapshot(
       threadId,
       entry.snapshot,
@@ -269,6 +317,24 @@ export function startThreadActivityCoordinator(
     attachAsyncSubscription((isSubActive) =>
       subscribeThreadActivity((event) => {
         if (!isSubActive()) return;
+        if (event.status !== "running") {
+          threadProjectionStore
+            .getState()
+            .clearActiveMutatingRoot(event.threadId);
+        }
+        if (
+          resolveSideChatParentThreadId(
+            event.threadId,
+            event.sideChatParentThreadId,
+          ) !== null
+        ) {
+          if (event.status !== "running") {
+            useThreadActivityStore
+              .getState()
+              .clearThreadActivity(event.threadId);
+          }
+          return;
+        }
         const viewedThreadId = getViewedThreadId();
         const focused = isDocumentFocused();
         const { notify } = useThreadActivityStore
@@ -284,11 +350,6 @@ export function startThreadActivityCoordinator(
             isActive,
             getCachedThreads,
           });
-        }
-        if (event.status !== "running") {
-          threadProjectionStore
-            .getState()
-            .clearActiveMutatingRoot(event.threadId);
         }
         if (
           event.status !== "running" &&

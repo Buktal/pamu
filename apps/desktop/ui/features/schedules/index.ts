@@ -5,6 +5,7 @@
 
 export { SchedulesView } from "./SchedulesView";
 export type {
+  ScheduleBreadcrumbItem,
   SchedulePromptComposerProps,
   SchedulePromptComposerValue,
 } from "./schedulesModel";

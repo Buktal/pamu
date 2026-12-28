@@ -320,6 +320,40 @@ fn turn_driver_enforces_stopping_precedence_and_failure_propagation() {
             ..
         }
     ));
+
+    // Duplicate begin_compaction during an active cycle must keep captured post-compaction usage.
+    let mut dup = TurnDriver::<()>::new(Uuid::new_v4());
+    let turn_id = dup.id();
+    assert!(matches!(
+        dup.begin_compaction(),
+        Some(ProviderEvent::CompactionStarted { .. })
+    ));
+    assert!(
+        dup.record_compaction_context_usage(pamu_provider_api::ContextUsage {
+            used_tokens: 4200,
+            max_tokens: Some(128_000),
+        })
+        .is_none()
+    );
+    assert!(dup.begin_compaction().is_none());
+    let settled = dup.complete_compaction(None, None);
+    assert_eq!(settled.len(), 1);
+    assert!(matches!(
+        settled[0],
+        ProviderEvent::CompactionCompleted {
+            turn_id: id,
+            usage: Some(pamu_provider_api::ContextUsage { used_tokens: 4200, .. }),
+            ..
+        } if id == turn_id
+    ));
+
+    // Explicit fail_compaction must still emit CompactionFailed even without an earlier start frame.
+    let mut startless = TurnDriver::<()>::new(Uuid::new_v4());
+    assert!(matches!(
+        startless.fail_compaction("upstream compaction rejected"),
+        Some(ProviderEvent::CompactionFailed { .. })
+    ));
+    assert!(startless.fail_compaction("duplicate failure").is_none());
 }
 
 /// Verifies `session_channels` allocates working command and event channels with standard capacities.

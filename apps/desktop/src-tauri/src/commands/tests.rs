@@ -805,7 +805,7 @@ mod shell_tests {
     }
 
     /// Verifies `commit_desktop_settings_patch` rejects unknown `defaultProviderInstanceId` and
-    /// `providerDefaults` targets under `lock_mutation()` and reports catalog invalidation scope.
+    /// `providerDefaults` targets under the host transaction lock and reports catalog invalidation scope.
     #[test]
     fn commit_settings_patch_validates_provider_targets_and_reports_invalidation() {
         use std::fs;
@@ -866,7 +866,11 @@ mod shell_tests {
             ok_commit.updated.default_provider_instance_id.as_deref(),
             Some("codex")
         );
-        assert_eq!(ok_commit.catalog_invalidation, Some(Some("codex".into())));
+        assert_eq!(
+            ok_commit.effects,
+            crate::host_store::transaction::HostConfigEffects::default()
+                .invalidate_instance("codex")
+        );
     }
 }
 
@@ -1385,22 +1389,22 @@ mod ipc_glue_and_state_injection_tests {
         let dir = tempfile::tempdir().unwrap();
         let settings = SettingsStore::load(dir.path()).unwrap();
 
-        let updated = set_default_instance(&settings, Some("  codex  ".into())).unwrap();
+        let (updated, _) = set_default_instance(&settings, Some("  codex  ".into())).unwrap();
         assert_eq!(
             updated.default_provider_instance_id.as_deref(),
             Some("codex")
         );
 
-        let cleared_blank = set_default_instance(&settings, Some("   ".into())).unwrap();
+        let (cleared_blank, _) = set_default_instance(&settings, Some("   ".into())).unwrap();
         assert_eq!(cleared_blank.default_provider_instance_id, None);
 
-        let updated_agy = set_default_instance(&settings, Some("antigravity".into())).unwrap();
+        let (updated_agy, _) = set_default_instance(&settings, Some("antigravity".into())).unwrap();
         assert_eq!(
             updated_agy.default_provider_instance_id.as_deref(),
             Some("antigravity")
         );
 
-        let cleared_none = set_default_instance(&settings, None).unwrap();
+        let (cleared_none, _) = set_default_instance(&settings, None).unwrap();
         assert_eq!(cleared_none.default_provider_instance_id, None);
 
         let err = set_default_instance(&settings, Some("nonexistent-instance".into())).unwrap_err();

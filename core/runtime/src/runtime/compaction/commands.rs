@@ -253,6 +253,9 @@ fn validate_compact_gates_excluding_starting(
     thread_id: Uuid,
 ) -> Result<(), RuntimeError> {
     state.ensure_thread_mutable(thread_id)?;
+    if state.reconfiguring_threads.contains(&thread_id) {
+        return Err(RuntimeError::Core(RuntimeCoreError::TurnInProgress));
+    }
     if state.compactions.is_any_active(thread_id) {
         return Err(RuntimeError::SessionOps(
             SessionOpsError::CompactionInProgress,

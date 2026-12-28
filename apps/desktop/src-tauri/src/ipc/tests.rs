@@ -996,6 +996,7 @@ fn mock_app_emits_and_receives_all_15_typed_events() {
         RuntimeThreadActivityPushEvent(ThreadActivityEvent {
             thread_id: id,
             workspace_id: None,
+            side_chat_parent_thread_id: None,
             turn_id: None,
             status: ThreadActivityStatus::Completed,
             has_pending_interaction: false,

@@ -89,8 +89,7 @@ fn clear_transient_thread_state_for_delete(state: &mut State, thread_id: Uuid) -
     state.committing_turns.remove(&thread_id);
     state.abort_live_turn_timers(thread_id);
     state.clear_thread_compactions(thread_id);
-    state.pending_handoffs.pop(&thread_id);
-    state.in_flight_handoffs.remove(&thread_id);
+    state.clear_thread_handoff_queues(thread_id);
     if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, None) {
         state.publish_queue_updates(updates);
         true

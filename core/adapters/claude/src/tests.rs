@@ -903,8 +903,9 @@ mod sessions {
         use std::io::Write;
 
         use pamu_adapter_support::sessions::{
-            DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES, imported_turn_utf8_bytes,
+            DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES,
         };
+        use pamu_provider_api::imported_turn_utf8_bytes;
 
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sess-bytes.jsonl");

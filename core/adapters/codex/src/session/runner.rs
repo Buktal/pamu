@@ -16,9 +16,9 @@ use pamu_adapter_support::{
 };
 use pamu_platform::process;
 use pamu_provider_api::{
-    ContextUsage, INLINE_CODE_COMMENT_INSTRUCTIONS, InteractionReply, PermissionMode,
-    ProviderCommand, ProviderError, ProviderEvent, ProviderFailure, ProviderNotice,
-    ProviderSession, SessionContext, TurnInput,
+    INLINE_CODE_COMMENT_INSTRUCTIONS, InteractionReply, PermissionMode, ProviderCommand,
+    ProviderError, ProviderEvent, ProviderFailure, ProviderNotice, ProviderSession, SessionContext,
+    TurnInput,
 };
 
 use crate::{
@@ -42,11 +42,6 @@ pub(crate) struct Turn {
     pub(super) start_request: u64,
     pub(super) native: Option<String>,
     pub(super) interrupt_request: Option<u64>,
-    pub(super) is_compaction: bool,
-    pub(super) compaction_started: bool,
-    pub(super) compaction_settled: bool,
-    pub(super) compaction_active: bool,
-    pub(super) last_context_usage: Option<ContextUsage>,
     pub(super) observed_model_id: Option<String>,
     pub(super) accumulated_usage: events::CodexTokenBreakdown,
     pub(crate) reasoning_channel: LruCache<String, ReasoningChannel>,
@@ -58,7 +53,6 @@ impl Turn {
     pub(crate) fn new(
         driver: TurnDriver<PendingRequest>,
         start_request: u64,
-        is_compaction: bool,
         model_id: Option<String>,
     ) -> Self {
         Self {
@@ -66,11 +60,6 @@ impl Turn {
             start_request,
             native: None,
             interrupt_request: None,
-            is_compaction,
-            compaction_started: false,
-            compaction_settled: false,
-            compaction_active: false,
-            last_context_usage: None,
             observed_model_id: model_id,
             accumulated_usage: events::CodexTokenBreakdown::default(),
             reasoning_channel: LruCache::new(
@@ -345,7 +334,6 @@ impl Session {
         self.turn = Some(Turn::new(
             TurnDriver::new(turn_id),
             start_request,
-            false,
             requested_model,
         ));
         Ok(())
@@ -452,19 +440,9 @@ impl Session {
         };
         let request_id = frame["id"].as_u64();
         if request_id == Some(turn.start_request) {
-            let is_compaction = turn.is_compaction;
-            let turn_id = turn.driver.id();
             match unpack(frame) {
                 Ok(response) => self.started(&response["turn"]).await?,
                 Err(error) => {
-                    if is_compaction {
-                        let _ = self
-                            .emit(ProviderEvent::CompactionFailed {
-                                turn_id,
-                                message: error.clone(),
-                            })
-                            .await;
-                    }
                     let failure = build_provider_failure(None, None, error.clone(), None);
                     self.finish(NativeOutcome::Failed(error), Some(failure))
                         .await?
@@ -531,18 +509,14 @@ impl Session {
         failure: Option<ProviderFailure>,
     ) -> Result<(), String> {
         if let Some(turn) = self.turn.take() {
-            let turn_id = turn.driver.id();
-            if let Some(usage) = turn
+            let usage = turn
                 .accumulated_usage
-                .into_report(turn.observed_model_id.clone())
-            {
-                self.emit(ProviderEvent::TurnUsageRecorded { turn_id, usage })
-                    .await?;
-            }
+                .into_report(turn.observed_model_id.clone());
             self.subagents.clear_turn_interactions();
             self.last_native_turn = turn.native;
-            let event = turn.driver.finish_with_failure(outcome, failure);
-            self.emit(event).await?;
+            for event in turn.driver.finish_events(outcome, failure, usage) {
+                self.emit(event).await?;
+            }
         }
         Ok(())
     }

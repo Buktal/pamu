@@ -32,6 +32,7 @@ use super::find_owner_in_tx;
 /// Parameters for atomically persisting a newly forked child thread and its read-only history.
 pub(crate) struct PersistForkedThreadInput {
     pub child_thread: Thread,
+    pub continuation_identity: Option<String>,
     pub copied_turns: Vec<Turn>,
     pub fork_notice: TurnItem,
 }
@@ -301,6 +302,20 @@ impl Store {
         });
         insert_forked_thread_row(&tx, child, resolved_title.as_deref(), now_ms)?;
         insert_forked_turns_in_tx(&tx, child, &turns_to_insert)?;
+        let max_ord = super::max_non_compaction_ordinal_in_tx(&tx, child.id)?;
+        super::upsert_thread_session_cursor_in_tx(
+            &tx,
+            &super::UpsertThreadSessionCursorInput {
+                thread_id: child.id,
+                active_instance_id: &child.instance_id,
+                instance_id: &child.instance_id,
+                provider_id: &child.provider.provider,
+                continuation_identity: input.continuation_identity.as_deref(),
+                native_session_id,
+                last_seen_turn_ordinal: max_ord,
+                updated_at: now_ms,
+            },
+        )?;
         upsert_title_index(&tx, child.id, resolved_title.as_deref())?;
         let hydrated = tx.query_row(
             &format!("{THREAD_SELECT} WHERE t.id = ?"),

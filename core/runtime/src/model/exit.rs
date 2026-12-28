@@ -16,6 +16,12 @@ pub struct ActiveTurnSummary {
     pub thread_id: Uuid,
     pub thread_title: Option<String>,
     pub provider: String,
+    #[serde(default)]
+    #[specta(optional)]
+    pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub side_chat_parent_thread_id: Option<Uuid>,
     pub turn_id: Uuid,
     pub status: TurnStatus,
     pub pending_requests: usize,

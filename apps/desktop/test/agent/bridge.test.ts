@@ -278,6 +278,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     fake.emit(RUNTIME_THREAD_ACTIVITY_EVENT, {
       threadId: "t-1",
       workspaceId: "ws-1",
+      sideChatParentThreadId: null,
       turnId: "turn-1",
       status: "completed",
       hasPendingInteraction: false,
@@ -295,6 +296,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     fake.emit(RUNTIME_THREAD_ACTIVITY_EVENT, {
       threadId: "t-1",
       workspaceId: "ws-1",
+      sideChatParentThreadId: null,
       turnId: "turn-2",
       status: "running",
       hasPendingInteraction: false,
@@ -309,6 +311,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
       {
         threadId: "t-1",
         workspaceId: "ws-1",
+        sideChatParentThreadId: null,
         turnId: "turn-1",
         status: "completed",
         hasPendingInteraction: false,

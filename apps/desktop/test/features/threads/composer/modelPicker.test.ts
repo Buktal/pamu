@@ -35,11 +35,11 @@ import {
   getNextReasoningEffort,
   matchesDefaultModelOption,
   resolveEffectiveReasoningEffort,
-  resolveProviderSeedExecutionSettings,
 } from "@/features/threads/composer-catalog/modelCatalogUtils";
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import i18n from "@/i18n";
 import { appQueryClient } from "@/lib/queryClient";
+import { resolveProviderSeedExecutionSettings } from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,

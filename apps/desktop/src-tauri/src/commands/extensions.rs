@@ -68,10 +68,13 @@ pub async fn shell_create_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    run_blocking_external_mcp_op("创建外部 MCP 服务失败", move || {
-        create_user_external_mcp_server(&settings, &secrets, input)
-    })
-    .await
+    let (created, effects) =
+        run_blocking_external_mcp_op("创建外部 MCP 服务失败", move || {
+            create_user_external_mcp_server(&settings, &secrets, input)
+        })
+        .await?;
+    effects.apply(services).await;
+    Ok(created)
 }
 
 /// Updates an existing user-level external MCP server with 3-state secret patch semantics
@@ -85,15 +88,12 @@ pub async fn shell_update_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let server_id = input.id.clone();
-    let updated = run_blocking_external_mcp_op("更新外部 MCP 服务失败", move || {
-        update_user_external_mcp_server(&settings, &secrets, input)
-    })
-    .await?;
-    services
-        .runtime
-        .notify_user_external_mcp_changed(&server_id)
-        .await;
+    let (updated, effects) =
+        run_blocking_external_mcp_op("更新外部 MCP 服务失败", move || {
+            update_user_external_mcp_server(&settings, &secrets, input)
+        })
+        .await?;
+    effects.apply(services).await;
     Ok(updated)
 }
 
@@ -108,10 +108,13 @@ pub async fn shell_clone_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    run_blocking_external_mcp_op("克隆外部 MCP 服务失败", move || {
-        clone_user_external_mcp_server(&settings, &secrets, &server_id, new_name)
-    })
-    .await
+    let (cloned, effects) =
+        run_blocking_external_mcp_op("克隆外部 MCP 服务失败", move || {
+            clone_user_external_mcp_server(&settings, &secrets, &server_id, new_name)
+        })
+        .await?;
+    effects.apply(services).await;
+    Ok(cloned)
 }
 
 /// Deletes a user-level external MCP server, cleans up all owned `sec_*` vault entries, and
@@ -125,15 +128,11 @@ pub async fn shell_delete_external_mcp_server(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let target_id = server_id.clone();
-    run_blocking_external_mcp_op("删除外部 MCP 服务失败", move || {
-        delete_user_external_mcp_server(&settings, &secrets, &target_id)
+    let effects = run_blocking_external_mcp_op("删除外部 MCP 服务失败", move || {
+        delete_user_external_mcp_server(&settings, &secrets, &server_id)
     })
     .await?;
-    services
-        .runtime
-        .notify_user_external_mcp_changed(&server_id)
-        .await;
+    effects.apply(services).await;
     Ok(())
 }
 
@@ -154,17 +153,12 @@ pub async fn shell_import_native_mcp_server(
         .map_err(HostCommandError::from)?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let (server, overwritten_existing) =
+    let (server, overwritten_existing, effects) =
         run_blocking_external_mcp_op("导入原生外部 MCP 服务失败", move || {
             import_user_external_mcp_server(&settings, &secrets, prepared_input, conflict_strategy)
         })
         .await?;
-    if overwritten_existing {
-        services
-            .runtime
-            .notify_user_external_mcp_changed(&server.id)
-            .await;
-    }
+    effects.apply(services).await;
     Ok(ImportNativeMcpServerResult {
         server,
         overwritten_existing,

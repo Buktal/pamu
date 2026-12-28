@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use pamu_adapter_support::{failure::build_provider_failure, turn::TurnDriver};
-use pamu_provider_api::{CompactionTrigger, ProviderEvent, TurnStatus};
+use pamu_adapter_support::turn::{TurnDriver, build_compaction_rejection_events};
+use pamu_provider_api::ProviderEvent;
 
 use crate::events;
 
@@ -14,23 +14,12 @@ impl Session {
     /// Starts native context compaction via `thread/compact/start` on the bound Codex thread.
     pub(super) async fn compact(&mut self, turn_id: Uuid) -> Result<(), String> {
         if self.turn.is_some() {
-            let message =
-                "Codex already has an active turn; cannot compact context concurrently".to_string();
-            let failure = build_provider_failure(None, None, message.clone(), None);
-            let _ = self
-                .emit(ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: message.clone(),
-                })
-                .await;
-            let _ = self
-                .emit(ProviderEvent::TurnFinished {
-                    turn_id,
-                    status: TurnStatus::Failed,
-                    error: Some(message),
-                    failure: Some(failure),
-                })
-                .await;
+            for event in build_compaction_rejection_events(
+                turn_id,
+                "Codex already has an active turn; cannot compact context concurrently",
+            ) {
+                let _ = self.emit(event).await;
+            }
             return Ok(());
         }
         self.emit(ProviderEvent::SessionBound {
@@ -46,9 +35,8 @@ impl Session {
             )
             .await?;
         self.turn = Some(Turn::new(
-            TurnDriver::new(turn_id),
+            TurnDriver::new_compaction(turn_id),
             start_request,
-            true,
             None,
         ));
         Ok(())
@@ -86,79 +74,45 @@ impl Session {
         {
             turn.observed_model_id = Some(model.to_string());
         }
-        if self.turn.as_ref().is_some_and(|t| t.compaction_active) {
-            return Ok(());
-        }
         let Some(usage) = events::parse_codex_token_usage(params) else {
             return Ok(());
         };
-        let turn_id = self.turn.as_mut().map(|t| {
-            t.last_context_usage = Some(usage);
-            t.driver.id()
-        });
-        self.emit(ProviderEvent::ContextUsageUpdated { turn_id, usage })
-            .await
+        let event = match self.turn.as_mut() {
+            Some(turn) => turn.driver.record_context_usage(usage),
+            None => Some(ProviderEvent::ContextUsageUpdated {
+                turn_id: None,
+                usage,
+            }),
+        };
+        if let Some(ev) = event {
+            self.emit(ev).await?;
+        }
+        Ok(())
     }
 
     /// Emits `CompactionStarted` when a Codex `contextCompaction` item begins.
     pub(super) async fn start_compaction_item(&mut self) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        turn.compaction_active = true;
-        // Clear any pre-compaction context usage so completion only reports a fresh post-compaction reading.
-        turn.last_context_usage = None;
-        if turn.compaction_started {
-            return Ok(());
+        let event = self
+            .turn
+            .as_mut()
+            .and_then(|turn| turn.driver.begin_compaction());
+        if let Some(ev) = event {
+            self.emit(ev).await?;
         }
-        turn.compaction_started = true;
-        turn.compaction_settled = false;
-        let turn_id = turn.driver.id();
-        let trigger = if turn.is_compaction {
-            CompactionTrigger::Manual
-        } else {
-            CompactionTrigger::Auto
-        };
-        self.emit(ProviderEvent::CompactionStarted { turn_id, trigger })
-            .await
+        Ok(())
     }
 
     /// Emits `CompactionCompleted` once when a Codex `contextCompaction` item or `thread/compacted` settles.
     pub(super) async fn complete_compaction_item(&mut self, item: &Value) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        turn.compaction_active = false;
-        if turn.compaction_settled {
-            return Ok(());
-        }
-        let turn_id = turn.driver.id();
-        let need_start = !turn.compaction_started;
-        let trigger = if turn.is_compaction {
-            CompactionTrigger::Manual
-        } else {
-            CompactionTrigger::Auto
-        };
-        turn.compaction_started = true;
-        turn.compaction_settled = true;
-        // If compaction settled without an earlier start frame, `last_context_usage` is pre-compaction
-        // and must not be re-emitted as fresh post-compaction usage.
-        let usage = if need_start {
-            turn.last_context_usage = None;
-            None
-        } else {
-            turn.last_context_usage
-        };
         let summary = events::extract_compaction_summary(item);
-        if need_start {
-            self.emit(ProviderEvent::CompactionStarted { turn_id, trigger })
-                .await?;
+        let events = self
+            .turn
+            .as_mut()
+            .map(|turn| turn.driver.complete_compaction(summary, None))
+            .unwrap_or_default();
+        for ev in events {
+            self.emit(ev).await?;
         }
-        self.emit(ProviderEvent::CompactionCompleted {
-            turn_id,
-            summary,
-            usage,
-        })
-        .await
+        Ok(())
     }
 }

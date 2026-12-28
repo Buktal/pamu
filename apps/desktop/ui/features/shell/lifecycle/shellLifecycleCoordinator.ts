@@ -15,6 +15,7 @@ import { useComposerAttachmentStore } from "@/features/threads/composer-attachme
 import { useProviderSwitchStore } from "@/features/threads/provider-switch";
 import {
   followupEditAttachmentScope,
+  threadSubmitRegistry,
   useFollowupQueueStore,
 } from "@/features/threads/submission";
 import { clearThreadUiState } from "@/features/threads/threadViewMemory";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/executionRoot";
 import {
   useDraftStore,
+  useLayoutStore,
   useSelectionQuoteStore,
   useThreadActivityStore,
   useWorkbenchSyncStore,
@@ -60,7 +62,35 @@ function cleanupClearedThread(threadId: string): void {
   const orphanedStagedIds = useFollowupQueueStore
     .getState()
     .clearThread(threadId);
-  useSelectionQuoteStore.getState().setQuoteEditMode(threadId, false);
+  const closedSideChatTabs = useLayoutStore
+    .getState()
+    .closeTabsForThread(threadId);
+  const childThreadIds = new Set<string>();
+  const extraQuoteScopes: string[] = [];
+  for (const tab of closedSideChatTabs) {
+    extraQuoteScopes.push(tab.tabId);
+    if (tab.childThreadId) childThreadIds.add(tab.childThreadId);
+  }
+  // Also discover cached side-chat projections whose tabs were already pruned on thread switch.
+  for (const [id, entry] of Object.entries(
+    threadProjectionStore.getState().projections,
+  )) {
+    if (entry?.snapshot?.thread.sideChatParentThreadId === threadId) {
+      childThreadIds.add(id);
+    }
+  }
+  for (const childId of childThreadIds) {
+    extraQuoteScopes.push(childId);
+  }
+  useSelectionQuoteStore
+    .getState()
+    .clearThreadQuoteScopes(threadId, extraQuoteScopes);
+  threadSubmitRegistry.clear(threadId);
+  for (const childId of childThreadIds) {
+    clearThreadUiState(childId);
+    threadSubmitRegistry.clear(childId);
+    void threadProjectionStore.getState().evictThread(childId);
+  }
   for (const stagedId of orphanedStagedIds) {
     if (!cancelledStagedIds.has(stagedId)) {
       cancelledStagedIds.add(stagedId);
@@ -90,8 +120,37 @@ export function bootShellLifecycle(): () => void {
     void openManagedWorktreesDialog(initialManageWorktrees.workspaceId);
   }
 
+  const sideChatLeases = new Map<string, () => void>();
+  const syncSideChatLeases = () => {
+    const activeChildIds = new Set<string>();
+    for (const tab of useLayoutStore.getState().sideChatTabs) {
+      if (tab.childThreadId) activeChildIds.add(tab.childThreadId);
+    }
+    for (const [childId, release] of sideChatLeases) {
+      if (!activeChildIds.has(childId)) {
+        sideChatLeases.delete(childId);
+        release();
+      }
+    }
+    for (const childId of activeChildIds) {
+      if (!sideChatLeases.has(childId)) {
+        sideChatLeases.set(
+          childId,
+          threadProjectionStore.getState().retainThreadLease(childId),
+        );
+      }
+    }
+  };
+  syncSideChatLeases();
+
   const disposers: Array<() => void> = [
     subscribeExecutionRootDeliverySync(),
+
+    useLayoutStore.subscribe((next, prev) => {
+      if (next.sideChatTabs !== prev.sideChatTabs) {
+        syncSideChatLeases();
+      }
+    }),
 
     useUpdaterStore.subscribe((next, prev) => {
       if (
@@ -175,5 +234,7 @@ export function bootShellLifecycle(): () => void {
     if (disposed) return;
     disposed = true;
     for (const dispose of disposers) dispose();
+    for (const release of sideChatLeases.values()) release();
+    sideChatLeases.clear();
   };
 }

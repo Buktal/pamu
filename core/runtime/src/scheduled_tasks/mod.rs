@@ -67,5 +67,8 @@ pub const MAX_SCHEDULED_TASK_RICH_PROMPT_BYTES: usize = 524_288;
 /// Maximum workspace `@` references stored on a single scheduled task.
 pub const MAX_SCHEDULED_TASK_REFERENCES: usize = 64;
 
+/// Maximum JSON recursion depth when scanning scheduled-task Lexical drafts for skill pills.
+pub const MAX_RICH_PROMPT_SCAN_DEPTH: usize = 32;
+
 /// Maximum Unicode scalar characters permitted in a pre-check shell command.
 pub const MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS: usize = 2_048;

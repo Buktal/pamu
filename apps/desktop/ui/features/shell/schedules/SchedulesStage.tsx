@@ -6,12 +6,16 @@
 import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
-import { buildInstanceProviderSettings } from "@/features/providers/providerDescriptorUi";
+import {
+  buildInstanceProviderSettings,
+  resolveInstanceSwitcherLabel,
+} from "@/features/providers/providerDescriptorUi";
 import {
   readinessBadgeSpec,
   useProviderInstances,
 } from "@/features/providers/status";
 import {
+  type ScheduleBreadcrumbItem,
   type SchedulePromptComposerProps,
   type SchedulePromptComposerValue,
   SchedulesView,
@@ -28,8 +32,8 @@ import {
   relocateWorkspaceWithPicker,
 } from "@/features/workspace/workspaceCommands";
 import {
-  buildWorkspaceInstanceScopeKey,
-  clampGlobalSeedPermissionMode,
+  hasRichDraftTokens,
+  resolveWorkspaceExecutionPreset,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
@@ -62,7 +66,16 @@ function ScheduleSharedComposerSlot(
     slotProps.enabledInstances.find(
       (entry) => entry.instance.id === value.instanceId,
     ) ?? slotProps.fallbackInstance;
-  const activeShortName = resolvedEntry.instance.displayName;
+  const settings = useSettingsStore((state) => state.settings);
+  const allEnabled = slotProps.enabledInstances.map((entry) => entry.instance);
+  const enabledInstanceIds = new Set(allEnabled.map((item) => item.id));
+  const activeShortName =
+    resolvedEntry.instance.displayName.trim() ||
+    resolveInstanceSwitcherLabel(
+      resolvedEntry.instance,
+      allEnabled,
+      t(resolvedEntry.meta.shortNameKey),
+    ).label;
   const activeBadge = readinessBadgeSpec(resolvedEntry.readiness.kind);
   const worktreeSelection = worktreeConfigToSelection(value.worktreeConfig);
   const existingWorktreePath =
@@ -71,16 +84,31 @@ function ScheduleSharedComposerSlot(
       : null;
   const providerSwitcher: ProviderInstanceSwitchControl = {
     currentInstanceId: resolvedEntry.instance.id,
-    options: slotProps.enabledInstances.map((entry) => ({
-      instanceId: entry.instance.id,
-      displayName: entry.instance.displayName,
-      provider: t(entry.meta.shortNameKey),
-      providerKind: entry.instance.providerKind,
-      accentColor: entry.instance.accentColor,
-      dotClass: readinessBadgeSpec(entry.readiness.kind).dotClass,
-      defaultModelId: entry.instance.lastModelId,
-      defaultReasoningEffort: entry.instance.lastReasoningEffort,
-    })),
+    options: slotProps.enabledInstances.map((entry) => {
+      const preset = resolveWorkspaceExecutionPreset({
+        workspace: activeWorkspace,
+        fallbackInstanceId: entry.instance.id,
+        enabledInstanceIds,
+        targetInstanceId: entry.instance.id,
+        settings,
+      });
+      return {
+        instanceId: entry.instance.id,
+        displayName:
+          entry.instance.displayName.trim() ||
+          resolveInstanceSwitcherLabel(
+            entry.instance,
+            allEnabled,
+            t(entry.meta.shortNameKey),
+          ).label,
+        provider: t(entry.meta.shortNameKey),
+        providerKind: entry.instance.providerKind,
+        accentColor: entry.instance.accentColor,
+        dotClass: readinessBadgeSpec(entry.readiness.kind).dotClass,
+        defaultModelId: preset.modelId,
+        defaultReasoningEffort: preset.reasoningEffort,
+      };
+    }),
     disabled: slotProps.disabled,
     onSelectInstance: (option) => {
       onChange({
@@ -115,34 +143,20 @@ function ScheduleSharedComposerSlot(
         onSelectWorkspace={(workspaceId) => {
           const targetWs =
             slotProps.workspaces.find((ws) => ws.id === workspaceId) ?? null;
-          const wsInstance = targetWs?.defaultInstanceId
-            ? slotProps.enabledInstances.find(
-                (entry) => entry.instance.id === targetWs.defaultInstanceId,
-              )
-            : undefined;
-          const nextEntry = wsInstance ?? resolvedEntry;
-          const nextInstanceId = nextEntry.instance.id;
-          const workspaceEfforts =
-            useSettingsStore.getState().settings.workspaceReasoningEfforts;
-          const scopedEffort =
-            workspaceEfforts[
-              buildWorkspaceInstanceScopeKey(workspaceId, nextInstanceId)
-            ];
+          const preset = resolveWorkspaceExecutionPreset({
+            workspace: targetWs,
+            fallbackInstanceId: resolvedEntry.instance.id,
+            enabledInstanceIds,
+            settings: useSettingsStore.getState().settings,
+          });
           onChange({
             ...value,
             workspaceId,
             worktreeConfig: { mode: "workspace_root" },
-            instanceId: nextInstanceId,
-            permissionMode: clampGlobalSeedPermissionMode(
-              targetWs?.defaultPermissionMode ??
-                nextEntry.instance.lastPermissionMode,
-            ),
-            modelId:
-              targetWs?.defaultModelId ??
-              nextEntry.instance.lastModelId ??
-              null,
-            reasoningEffort:
-              scopedEffort ?? nextEntry.instance.lastReasoningEffort ?? null,
+            instanceId: preset.instanceId,
+            permissionMode: preset.permissionMode,
+            modelId: preset.modelId,
+            reasoningEffort: preset.reasoningEffort,
           });
         }}
         onOpenWorkspacePicker={() => void openWorkspaceWithPicker()}
@@ -168,12 +182,9 @@ function ScheduleSharedComposerSlot(
         draft={value.prompt}
         richDraft={
           value.richDraft &&
-          (value.richDraft.editorStateJson ||
-            value.richDraft.references.length > 0)
-            ? {
-                editorStateJson: value.richDraft.editorStateJson ?? "",
-                references: value.richDraft.references,
-              }
+          (value.richDraft.editorStateJson.length > 0 ||
+            hasRichDraftTokens(value.richDraft))
+            ? value.richDraft
             : null
         }
         placeholder={slotProps.placeholder}
@@ -198,6 +209,7 @@ function ScheduleSharedComposerSlot(
             richDraft: {
               editorStateJson: change.editorStateJson,
               references: change.references,
+              ...(change.skills.length > 0 ? { skills: change.skills } : {}),
             },
           });
         }}
@@ -222,12 +234,21 @@ function ScheduleSharedComposerSlot(
 }
 
 // Shell stage mounting `SchedulesView` with the shared `HomeView` composer and thread jump navigation.
-export function SchedulesStage() {
+export function SchedulesStage({
+  onBreadcrumbChange,
+}: {
+  onBreadcrumbChange?: (
+    items: readonly ScheduleBreadcrumbItem[] | null,
+  ) => void;
+}) {
   const { t } = useTranslation();
   const { workspaces } = useWorkspacesQuery();
   const { enabledInstances, activeInstance } = useProviderInstances();
   const activeWorkspaceId = useNavigationStore(
     (state) => state.activeWorkspaceId,
+  );
+  const schedulesResetNonce = useNavigationStore(
+    (state) => state.schedulesResetNonce,
   );
   const selectThread = useNavigationStore((state) => state.selectThread);
   const openProviderSettings = useNavigationStore(
@@ -253,27 +274,19 @@ export function SchedulesStage() {
       const ws = workspaceId
         ? (workspaces.find((item) => item.id === workspaceId) ?? null)
         : null;
-      const wsEntry = ws?.defaultInstanceId
-        ? enabledInstances.find(
-            (entry) => entry.instance.id === ws.defaultInstanceId,
-          )
-        : undefined;
-      const targetEntry = wsEntry ?? activeInstance;
-      const workspaceEfforts =
-        useSettingsStore.getState().settings.workspaceReasoningEfforts;
-      const scopedEffort = workspaceId
-        ? workspaceEfforts[
-            buildWorkspaceInstanceScopeKey(workspaceId, targetEntry.instance.id)
-          ]
-        : undefined;
-      return {
-        instanceId: targetEntry.instance.id,
-        permissionMode: clampGlobalSeedPermissionMode(
-          ws?.defaultPermissionMode ?? targetEntry.instance.lastPermissionMode,
+      const preset = resolveWorkspaceExecutionPreset({
+        workspace: ws,
+        fallbackInstanceId: activeInstance.instance.id,
+        enabledInstanceIds: new Set(
+          enabledInstances.map((entry) => entry.instance.id),
         ),
-        modelId: ws?.defaultModelId ?? targetEntry.instance.lastModelId ?? null,
-        reasoningEffort:
-          scopedEffort ?? targetEntry.instance.lastReasoningEffort ?? null,
+        settings: useSettingsStore.getState().settings,
+      });
+      return {
+        instanceId: preset.instanceId,
+        permissionMode: preset.permissionMode,
+        modelId: preset.modelId,
+        reasoningEffort: preset.reasoningEffort,
       };
     },
     [activeInstance, enabledInstances, workspaces],
@@ -288,6 +301,8 @@ export function SchedulesStage() {
       defaultReasoningEffort={
         activeInstance.instance.lastReasoningEffort ?? null
       }
+      resetNonce={schedulesResetNonce}
+      onBreadcrumbChange={onBreadcrumbChange}
       resolveWorkspaceDefaults={resolveWorkspaceDefaults}
       validateComposerBeforeSave={validateComposerBeforeSave}
       onOpenThread={(threadId, workspaceId) =>

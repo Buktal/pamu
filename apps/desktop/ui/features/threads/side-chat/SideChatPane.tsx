@@ -3,17 +3,14 @@
  * Reuses `ConversationTimeline` (with `isSideChat` suppressing nested side-chat creation) and
  * `ComposerTray` locked to `read_only` permission mode so parent write leases are never blocked.
  */
-import type { Thread } from "@pamu/contracts";
+import type { ProviderCapabilities, Thread } from "@pamu/contracts";
 import { ArrowUp, MessageSquareMore, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { AppSelect } from "@/components/FormField";
 import { AppSpinner } from "@/components/Spinner";
-import {
-  ComposerTray,
-  useProviderCapabilitiesMap,
-} from "@/features/threads/composer";
+import { ComposerTray } from "@/features/threads/composer";
 import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
 import { ConversationTimeline } from "@/features/threads/timeline/ConversationTimeline";
 import type { SideChatSidePaneTab } from "@/state";
@@ -22,13 +19,23 @@ import { useSideChatSession } from "./useSideChatSession";
 export interface SideChatPaneProps {
   tab: SideChatSidePaneTab;
   parentThread: Thread | null;
+  providerCapabilitiesByInstance?: Readonly<
+    Record<string, ProviderCapabilities | undefined>
+  >;
 }
 
 // Renders one isolated read-only side-chat session anchored to a parent thread.
-export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
+export function SideChatPane({
+  tab,
+  parentThread,
+  providerCapabilitiesByInstance,
+}: SideChatPaneProps) {
   const { t } = useTranslation();
-  const session = useSideChatSession(tab, parentThread);
-  const driverCapabilitiesMap = useProviderCapabilitiesMap();
+  const session = useSideChatSession(
+    tab,
+    parentThread,
+    providerCapabilitiesByInstance,
+  );
 
   if (!parentThread) {
     return (
@@ -120,14 +127,13 @@ export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
           worktreePath={parentThread.worktreePath}
           workspaceAvailable={parentThread.executionRootAvailable}
           providerSettings={parentThread.provider}
-          providerCapabilities={
-            driverCapabilitiesMap[parentThread.provider.provider] ?? null
-          }
+          providerCapabilities={session.resolvedCapabilities}
           providerLabel={providerLabel}
           permissionMode="read_only"
           modelId={session.modelId}
           reasoningEffort={session.reasoningEffort}
           draft={session.draft}
+          richDraft={session.richDraft}
           placeholder={t("sideChat.composerPlaceholder")}
           ariaLabel={t("sideChat.defaultTabTitle")}
           minRows={2}
@@ -170,11 +176,7 @@ export function SideChatPane({ tab, parentThread }: SideChatPaneProps) {
                 type="button"
                 variant="outline"
                 size="icon-sm"
-                disabled={
-                  session.submitting ||
-                  (session.draft.trim().length === 0 &&
-                    session.quotes.length === 0)
-                }
+                disabled={session.submitting || !session.canSubmitPayload}
                 aria-label={t("thread.sendLabel")}
                 onClick={() => void session.handleSend()}
                 className="size-7 rounded-full"

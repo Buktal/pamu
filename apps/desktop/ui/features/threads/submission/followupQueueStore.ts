@@ -11,8 +11,7 @@ import { create } from "zustand";
 import type { ComposerAttachmentItem } from "@/features/threads/composer-attachments/attachmentModel";
 import type { ComposerRichDraftPayload } from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 import type { SelectionQuoteItem } from "@/lib/selection-quotes";
-import { upsertLruRecord } from "@/lib/utils";
-import { followupEditQuoteScope } from "@/state";
+import { followupEditQuoteScope, useSelectionQuoteStore } from "@/state";
 import {
   type DirectPromptSendExtras,
   isSubmissionPayloadEmpty,
@@ -80,44 +79,6 @@ export interface ThreadFollowupQueueControls {
 }
 
 export const EMPTY_FOLLOWUP_QUEUE: QueuedFollowupItem[] = [];
-
-// Updates one thread-keyed record while pruning cleared (`undefined`) entries and enforcing LRU bounds.
-function setBoundedThreadEntry<T>(
-  current: Readonly<Record<string, T>>,
-  threadId: string,
-  value: NoInfer<T> | undefined,
-  maxThreads: number = MAX_QUEUED_THREADS,
-): Record<string, T> {
-  if (value === undefined) {
-    if (!(threadId in current)) return { ...current };
-    const next: Record<string, T> = { ...current };
-    delete next[threadId];
-    return next;
-  }
-  return upsertLruRecord(
-    current,
-    Object.keys(current),
-    threadId,
-    value,
-    threadId,
-    maxThreads,
-  ).record;
-}
-
-// Updates one thread's follow-up queue, pruning empty entries and enforcing `MAX_QUEUED_THREADS` FIFO eviction.
-export function setThreadFollowupQueue(
-  current: Readonly<Record<string, QueuedFollowupItem[]>>,
-  threadId: string,
-  nextQueue: QueuedFollowupItem[],
-  maxThreads: number = MAX_QUEUED_THREADS,
-): Record<string, QueuedFollowupItem[]> {
-  return setBoundedThreadEntry(
-    current,
-    threadId,
-    nextQueue.length > 0 ? nextQueue : undefined,
-    maxThreads,
-  );
-}
 
 let nextQueueItemSeq = 1;
 
@@ -255,7 +216,7 @@ export function updateQueuedFollowup(
   );
 }
 
-interface FollowupQueueState {
+interface FollowupThreadMaps {
   queuesByThread: Record<string, QueuedFollowupItem[]>;
   editingByThread: Record<string, QueuedFollowupEditSession>;
   pausedOnInvalidRefByThread: Record<string, string>;
@@ -264,6 +225,25 @@ interface FollowupQueueState {
   pendingImmediateOverflowByThread: Record<string, QueuedFollowupItem>;
   wasBusyByThread: Record<string, boolean>;
   dispatchingThreads: Record<string, boolean>;
+}
+
+const THREAD_MAP_KEYS: readonly (keyof FollowupThreadMaps)[] = [
+  "queuesByThread",
+  "editingByThread",
+  "pausedOnInvalidRefByThread",
+  "pauseReasonByThread",
+  "pendingImmediateItemIdByThread",
+  "pendingImmediateOverflowByThread",
+  "wasBusyByThread",
+  "dispatchingThreads",
+];
+
+type FollowupMapPatch = {
+  [K in keyof FollowupThreadMaps]?: FollowupThreadMaps[K][string] | undefined;
+};
+
+interface FollowupQueueState extends FollowupThreadMaps {
+  threadOrder: string[];
   enqueue: (
     threadId: string,
     rawText: string,
@@ -328,15 +308,90 @@ type FollowupStoreSet = (
 ) => void;
 type FollowupStoreGet = () => FollowupQueueState;
 
+// Mutates one thread across any subset of the 8 per-thread maps with strict order-preserving LRU eviction.
+function commitThreadMaps(
+  set: FollowupStoreSet,
+  threadId: string,
+  mapPatch: FollowupMapPatch,
+  touched = true,
+): void {
+  const evictedEditingIds: string[] = [];
+  set((state) => {
+    const next: FollowupThreadMaps = {
+      queuesByThread: state.queuesByThread,
+      editingByThread: state.editingByThread,
+      pausedOnInvalidRefByThread: state.pausedOnInvalidRefByThread,
+      pauseReasonByThread: state.pauseReasonByThread,
+      pendingImmediateItemIdByThread: state.pendingImmediateItemIdByThread,
+      pendingImmediateOverflowByThread: state.pendingImmediateOverflowByThread,
+      wasBusyByThread: state.wasBusyByThread,
+      dispatchingThreads: state.dispatchingThreads,
+    };
+    const cloneKey = <K extends keyof FollowupThreadMaps>(key: K) => {
+      if (next[key] === state[key]) {
+        next[key] = { ...state[key] } as FollowupThreadMaps[K];
+      }
+      return next[key];
+    };
+    for (const key of THREAD_MAP_KEYS) {
+      if (!(key in mapPatch)) continue;
+      const val = mapPatch[key];
+      if (val === undefined) {
+        if (threadId in next[key]) delete cloneKey(key)[threadId];
+      } else {
+        (cloneKey(key) as Record<string, unknown>)[threadId] = val;
+      }
+    }
+    const stillPresent = THREAD_MAP_KEYS.some((key) => threadId in next[key]);
+    let nextOrder = state.threadOrder.filter((id) => id !== threadId);
+    if (stillPresent) {
+      nextOrder = touched ? [...nextOrder, threadId] : state.threadOrder;
+    }
+    if (nextOrder.length > MAX_QUEUED_THREADS) {
+      const protectedIds = new Set<string>(
+        Object.keys(next.dispatchingThreads),
+      );
+      protectedIds.add(threadId);
+      while (nextOrder.length > MAX_QUEUED_THREADS) {
+        const idx = nextOrder.findIndex((id) => !protectedIds.has(id));
+        if (idx === -1) break;
+        const [victim] = nextOrder.splice(idx, 1);
+        if (!victim) continue;
+        if (victim in next.editingByThread) evictedEditingIds.push(victim);
+        for (const key of THREAD_MAP_KEYS) {
+          if (victim in next[key]) delete cloneKey(key)[victim];
+        }
+      }
+    }
+    return { ...next, threadOrder: nextOrder };
+  });
+  for (const id of evictedEditingIds) {
+    useSelectionQuoteStore.getState().setQuoteEditMode(id, false);
+  }
+}
+
+// Updates `queuesByThread[threadId]` and removes the key when empty while updating LRU order.
+function applyQueueWrite(
+  set: FollowupStoreSet,
+  threadId: string,
+  nextQueue: QueuedFollowupItem[],
+  extra?: FollowupMapPatch,
+): void {
+  commitThreadMaps(set, threadId, {
+    queuesByThread: nextQueue.length > 0 ? nextQueue : undefined,
+    ...extra,
+  });
+}
+
 // Clears `pendingImmediateItemIdByThread[threadId]` only when it matches `itemId`.
-function clearMatchingImmediateItem(
+function matchingImmediateClear(
   current: Readonly<Record<string, string>>,
   threadId: string,
   itemId: string,
-): Record<string, string> {
+): FollowupMapPatch {
   return current[threadId] === itemId
-    ? setBoundedThreadEntry(current, threadId, undefined)
-    : { ...current };
+    ? { pendingImmediateItemIdByThread: undefined }
+    : {};
 }
 
 // Clears `pendingImmediateOverflowByThread[threadId]` and matching immediate-send mark, returning the removed item.
@@ -348,18 +403,19 @@ function consumeOverflowSlot(
 ): QueuedFollowupItem | null {
   const item = get().pendingImmediateOverflowByThread[threadId] ?? null;
   if (!item || (expectedId !== null && item.id !== expectedId)) return null;
-  set((state) => ({
-    pendingImmediateOverflowByThread: setBoundedThreadEntry(
-      state.pendingImmediateOverflowByThread,
-      threadId,
-      undefined,
-    ),
-    pendingImmediateItemIdByThread: clearMatchingImmediateItem(
-      state.pendingImmediateItemIdByThread,
-      threadId,
-      item.id,
-    ),
-  }));
+  commitThreadMaps(
+    set,
+    threadId,
+    {
+      pendingImmediateOverflowByThread: undefined,
+      ...matchingImmediateClear(
+        get().pendingImmediateItemIdByThread,
+        threadId,
+        item.id,
+      ),
+    },
+    false,
+  );
   return item;
 }
 
@@ -378,29 +434,21 @@ function dequeueMatchingFollowup(
   if (!current || current.length === 0) return null;
   if (targetId === null) {
     const { next, queue } = dequeueFollowup(current);
-    set((state) => ({
-      queuesByThread: setThreadFollowupQueue(
-        state.queuesByThread,
-        threadId,
-        queue,
-      ),
-    }));
+    applyQueueWrite(set, threadId, queue);
     return next;
   }
   const target = current.find((item) => item.id === targetId) ?? null;
   if (!target) return null;
-  set((state) => ({
-    queuesByThread: setThreadFollowupQueue(
-      state.queuesByThread,
-      threadId,
-      removeQueuedFollowup(current, targetId),
-    ),
-    pendingImmediateItemIdByThread: clearMatchingImmediateItem(
-      state.pendingImmediateItemIdByThread,
+  applyQueueWrite(
+    set,
+    threadId,
+    removeQueuedFollowup(current, targetId),
+    matchingImmediateClear(
+      get().pendingImmediateItemIdByThread,
       threadId,
       targetId,
     ),
-  }));
+  );
   return target;
 }
 
@@ -419,13 +467,7 @@ function stageOverflowFollowup(
   const result = enqueueFollowup([], rawText, 1, references, extras);
   const item = result.queue[0];
   if (!result.added || !item) return { added: false, reason: result.reason };
-  set((state) => ({
-    pendingImmediateOverflowByThread: setBoundedThreadEntry(
-      state.pendingImmediateOverflowByThread,
-      threadId,
-      item,
-    ),
-  }));
+  commitThreadMaps(set, threadId, { pendingImmediateOverflowByThread: item });
   return { added: true, itemId: item.id };
 }
 
@@ -436,52 +478,48 @@ function removeFollowupItem(
   threadId: string,
   id: string,
 ) {
-  const removedItem =
-    get().queuesByThread[threadId]?.find((item) => item.id === id) ?? null;
+  const currentQueue = get().queuesByThread[threadId];
+  const removedItem = currentQueue?.find((item) => item.id === id) ?? null;
   const existingEdit = get().editingByThread[threadId] ?? null;
   const clearedEdit = existingEdit?.editingItemId === id ? existingEdit : null;
   if (!removedItem && !clearedEdit) {
     return { removedItem: null, clearedEdit: null };
   }
-  set((state) => ({
-    queuesByThread: state.queuesByThread[threadId]
-      ? setThreadFollowupQueue(
-          state.queuesByThread,
-          threadId,
-          removeQueuedFollowup(state.queuesByThread[threadId], id),
-        )
-      : state.queuesByThread,
-    editingByThread: clearedEdit
-      ? setBoundedThreadEntry(state.editingByThread, threadId, undefined)
-      : state.editingByThread,
-    pendingImmediateItemIdByThread: clearMatchingImmediateItem(
-      state.pendingImmediateItemIdByThread,
-      threadId,
-      id,
-    ),
-  }));
+  const nextQueue = currentQueue
+    ? removeQueuedFollowup(currentQueue, id)
+    : undefined;
+  commitThreadMaps(
+    set,
+    threadId,
+    {
+      ...(nextQueue !== undefined
+        ? { queuesByThread: nextQueue.length > 0 ? nextQueue : undefined }
+        : {}),
+      ...(clearedEdit ? { editingByThread: undefined } : {}),
+      ...matchingImmediateClear(
+        get().pendingImmediateItemIdByThread,
+        threadId,
+        id,
+      ),
+    },
+    false,
+  );
+  if (clearedEdit) {
+    useSelectionQuoteStore.getState().setQuoteEditMode(threadId, false);
+  }
   return { removedItem, clearedEdit };
 }
 
 // Replaces one thread's follow-up queue via `updater`, returning unchanged state when missing.
 function patchThreadQueue(
   set: FollowupStoreSet,
+  get: FollowupStoreGet,
   threadId: string,
   updater: (current: QueuedFollowupItem[]) => QueuedFollowupItem[] | null,
 ): void {
-  set((state) => {
-    const current = state.queuesByThread[threadId];
-    const next = current ? updater(current) : null;
-    return next
-      ? {
-          queuesByThread: setThreadFollowupQueue(
-            state.queuesByThread,
-            threadId,
-            next,
-          ),
-        }
-      : state;
-  });
+  const current = get().queuesByThread[threadId];
+  const next = current ? updater(current) : null;
+  if (next) applyQueueWrite(set, threadId, next);
 }
 
 // Builds queue mutation actions (enqueue, dequeue, requeue, reorder, update, remove) for the follow-up store.
@@ -511,13 +549,7 @@ function createFollowupQueueItemActions(
         extras,
       );
       if (result.added) {
-        set((state) => ({
-          queuesByThread: setThreadFollowupQueue(
-            state.queuesByThread,
-            threadId,
-            result.queue,
-          ),
-        }));
+        applyQueueWrite(set, threadId, result.queue);
       }
       return {
         added: result.added,
@@ -533,34 +565,24 @@ function createFollowupQueueItemActions(
     dequeueById: (threadId, itemId) =>
       dequeueMatchingFollowup(set, get, threadId, itemId),
     requeueFront(threadId, item) {
-      set((state) => {
-        const current = state.queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
-        if (current.some((existing) => existing.id === item.id)) return state;
-        return current.length >= MAX_QUEUED_FOLLOWUPS
-          ? {
-              pendingImmediateOverflowByThread: setBoundedThreadEntry(
-                state.pendingImmediateOverflowByThread,
-                threadId,
-                item,
-              ),
-            }
-          : {
-              queuesByThread: setThreadFollowupQueue(
-                state.queuesByThread,
-                threadId,
-                [item, ...current],
-              ),
-            };
-      });
+      const current = get().queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
+      if (current.some((existing) => existing.id === item.id)) return;
+      if (current.length >= MAX_QUEUED_FOLLOWUPS) {
+        commitThreadMaps(set, threadId, {
+          pendingImmediateOverflowByThread: item,
+        });
+      } else {
+        applyQueueWrite(set, threadId, [item, ...current]);
+      }
     },
     reorder: (threadId, id, direction) =>
-      patchThreadQueue(set, threadId, (current) =>
+      patchThreadQueue(set, get, threadId, (current) =>
         current.length < 2
           ? null
           : reorderQueuedFollowup(current, id, direction),
       ),
     updateItem: (threadId, id, patch) =>
-      patchThreadQueue(set, threadId, (current) =>
+      patchThreadQueue(set, get, threadId, (current) =>
         updateQueuedFollowup(current, id, patch),
       ),
     remove: (threadId, id) => removeFollowupItem(set, get, threadId, id),
@@ -597,73 +619,44 @@ function createFollowupEditSessionActions(
           ? { invalidValidations: [...invalidValidations] }
           : {}),
       };
-      set((state) => ({
-        editingByThread: setBoundedThreadEntry(
-          state.editingByThread,
-          threadId,
-          nextSession,
-        ),
-      }));
+      commitThreadMaps(set, threadId, { editingByThread: nextSession });
+      useSelectionQuoteStore.getState().setQuoteEditMode(threadId, true);
       return target;
     },
-    updateEditingDraft: (threadId, text, richDraft) =>
-      set((state) => {
-        const existing = state.editingByThread[threadId];
-        return existing
-          ? {
-              editingByThread: setBoundedThreadEntry(
-                state.editingByThread,
-                threadId,
-                { ...existing, draftText: text, draftRichDraft: richDraft },
-              ),
-            }
-          : state;
-      }),
+    updateEditingDraft: (threadId, text, richDraft) => {
+      const existing = get().editingByThread[threadId];
+      if (!existing) return;
+      commitThreadMaps(set, threadId, {
+        editingByThread: {
+          ...existing,
+          draftText: text,
+          draftRichDraft: richDraft,
+        },
+      });
+    },
     finishEditing(threadId, mode, updated) {
       const session = get().editingByThread[threadId] ?? null;
       if (!session) return null;
-      set((state) => {
-        const currentQueue = state.queuesByThread[threadId];
-        const nextQueues =
-          mode === "save" && updated && currentQueue
-            ? setThreadFollowupQueue(
-                state.queuesByThread,
-                threadId,
-                updateQueuedFollowup(
-                  currentQueue,
-                  session.editingItemId,
-                  updated,
-                ),
-              )
-            : state.queuesByThread;
-        return {
-          queuesByThread: nextQueues,
-          editingByThread: setBoundedThreadEntry(
-            state.editingByThread,
-            threadId,
-            undefined,
-          ),
-        };
-      });
+      const currentQueue = get().queuesByThread[threadId];
+      const nextQueue =
+        mode === "save" && updated && currentQueue
+          ? updateQueuedFollowup(currentQueue, session.editingItemId, updated)
+          : undefined;
+      commitThreadMaps(
+        set,
+        threadId,
+        {
+          ...(nextQueue !== undefined
+            ? { queuesByThread: nextQueue.length > 0 ? nextQueue : undefined }
+            : {}),
+          editingByThread: undefined,
+        },
+        false,
+      );
+      useSelectionQuoteStore.getState().setQuoteEditMode(threadId, false);
       return session;
     },
   };
-}
-
-// Updates one bounded thread-keyed field only when its value changes.
-function updateBoundedFlag<K extends keyof FollowupQueueState, V>(
-  set: FollowupStoreSet,
-  key: K,
-  threadId: string,
-  nextValue: V | undefined,
-): void {
-  set((state) => {
-    const current = state[key] as Readonly<Record<string, V>>;
-    if (nextValue === current[threadId]) return state;
-    return {
-      [key]: setBoundedThreadEntry(current, threadId, nextValue),
-    } as Partial<FollowupQueueState>;
-  });
 }
 
 // Builds pause, busy-transition, and single-flight dispatch-lock actions for the follow-up store.
@@ -679,46 +672,34 @@ function createFollowupDispatchActions(
   | "beginDispatch"
   | "endDispatch"
 > {
+  const flag = <K extends keyof FollowupThreadMaps>(
+    key: K,
+    threadId: string,
+    val: FollowupThreadMaps[K][string] | undefined,
+  ) => {
+    if (val === get()[key][threadId]) return;
+    commitThreadMaps(set, threadId, { [key]: val }, val !== undefined);
+  };
   return {
-    markInvalidRefPause: (threadId, itemId) =>
-      updateBoundedFlag(
-        set,
-        "pausedOnInvalidRefByThread",
-        threadId,
-        itemId ?? undefined,
-      ),
-    setPauseReason: (threadId, reason) =>
-      updateBoundedFlag(
-        set,
-        "pauseReasonByThread",
-        threadId,
-        reason ?? undefined,
-      ),
-    setPendingImmediateItem: (threadId, itemId) =>
-      updateBoundedFlag(
-        set,
-        "pendingImmediateItemIdByThread",
-        threadId,
-        itemId ?? undefined,
-      ),
-    setThreadBusy: (threadId, busy) =>
-      updateBoundedFlag(
-        set,
-        "wasBusyByThread",
-        threadId,
-        busy ? true : undefined,
-      ),
-    beginDispatch(threadId) {
-      if (get().dispatchingThreads[threadId]) return false;
-      updateBoundedFlag(set, "dispatchingThreads", threadId, true);
+    markInvalidRefPause: (t, id) =>
+      flag("pausedOnInvalidRefByThread", t, id ?? undefined),
+    setPauseReason: (t, r) => flag("pauseReasonByThread", t, r ?? undefined),
+    setPendingImmediateItem: (t, id) =>
+      flag("pendingImmediateItemIdByThread", t, id ?? undefined),
+    setThreadBusy: (t, busy) =>
+      flag("wasBusyByThread", t, busy ? true : undefined),
+    beginDispatch(t) {
+      if (get().dispatchingThreads[t]) return false;
+      flag("dispatchingThreads", t, true);
       return true;
     },
-    endDispatch: (threadId) =>
-      updateBoundedFlag(set, "dispatchingThreads", threadId, undefined),
+    endDispatch: (t) => flag("dispatchingThreads", t, undefined),
   };
 }
 
-const EMPTY_FOLLOWUP_STORE_DATA = {
+const EMPTY_FOLLOWUP_STORE_DATA: FollowupThreadMaps & {
+  threadOrder: string[];
+} = {
   queuesByThread: {},
   editingByThread: {},
   pausedOnInvalidRefByThread: {},
@@ -727,6 +708,7 @@ const EMPTY_FOLLOWUP_STORE_DATA = {
   pendingImmediateOverflowByThread: {},
   wasBusyByThread: {},
   dispatchingThreads: {},
+  threadOrder: [],
 };
 
 // Collects deduplicated staged attachment IDs held by one thread's queued follow-ups and active edit session.
@@ -759,22 +741,13 @@ export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
       state.editingByThread[threadId],
       state.pendingImmediateOverflowByThread[threadId],
     );
-    const drop = <T>(map: Readonly<Record<string, T>>) =>
-      setBoundedThreadEntry(map, threadId, undefined);
-    set((current) => ({
-      queuesByThread: drop(current.queuesByThread),
-      editingByThread: drop(current.editingByThread),
-      pausedOnInvalidRefByThread: drop(current.pausedOnInvalidRefByThread),
-      pauseReasonByThread: drop(current.pauseReasonByThread),
-      pendingImmediateItemIdByThread: drop(
-        current.pendingImmediateItemIdByThread,
-      ),
-      pendingImmediateOverflowByThread: drop(
-        current.pendingImmediateOverflowByThread,
-      ),
-      wasBusyByThread: drop(current.wasBusyByThread),
-      dispatchingThreads: drop(current.dispatchingThreads),
-    }));
+    commitThreadMaps(
+      set,
+      threadId,
+      Object.fromEntries(THREAD_MAP_KEYS.map((key) => [key, undefined])),
+      false,
+    );
+    useSelectionQuoteStore.getState().setQuoteEditMode(threadId, false);
     return stagedIds;
   },
   reset: () => set(EMPTY_FOLLOWUP_STORE_DATA),

@@ -7,22 +7,17 @@ use tokio::{sync::mpsc, time::Instant};
 use uuid::Uuid;
 
 use pamu_adapter_support::turn::TurnDriver;
-use pamu_provider_api::{ContextUsage, PermissionMode, ProviderEvent};
+use pamu_provider_api::{PermissionMode, ProviderEvent};
 
 use super::{mcp::RemoteMcpLease, reconnect::SseReconnectPolicy};
 use crate::{
     http::Endpoint, interaction::PendingRequest, sse::Sse, subagents::OpenCodeSubagentTracker,
 };
 
-/// Active per-turn state delegating text, bounded reasoning, tool lifecycle, and pending
-/// interaction tracking to `TurnDriver`, plus structured compaction bookkeeping.
+/// Active per-turn state delegating text, bounded reasoning, tool lifecycle, compaction,
+/// context-usage invalidation, and pending interaction tracking to `TurnDriver`.
 pub(super) struct Turn {
     pub(super) driver: TurnDriver<PendingRequest>,
-    pub(super) is_compaction: bool,
-    pub(super) compaction_started: bool,
-    pub(super) compaction_settled: bool,
-    pub(super) compaction_summary: String,
-    pub(super) last_context_usage: Option<ContextUsage>,
     pub(super) usage_accum: pamu_provider_api::TurnUsageReport,
     pub(super) last_retry_reset_at_ms: Option<i64>,
     pub(super) last_retry_after_ms: Option<u64>,
@@ -31,13 +26,13 @@ pub(super) struct Turn {
 impl Turn {
     /// Creates a new OpenCode turn container, optionally marking it as a native compaction turn.
     pub(super) fn new(turn_id: Uuid, is_compaction: bool) -> Self {
+        let driver = if is_compaction {
+            TurnDriver::new_compaction(turn_id)
+        } else {
+            TurnDriver::new(turn_id)
+        };
         Self {
-            driver: TurnDriver::new(turn_id),
-            is_compaction,
-            compaction_started: false,
-            compaction_settled: false,
-            compaction_summary: String::new(),
-            last_context_usage: None,
+            driver,
             usage_accum: pamu_provider_api::TurnUsageReport::default(),
             last_retry_reset_at_ms: None,
             last_retry_after_ms: None,

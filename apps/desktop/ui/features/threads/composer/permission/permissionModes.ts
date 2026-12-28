@@ -1,10 +1,9 @@
 /**
- * Permission mode metadata, 1+3 grouping, keyboard cycling order, and per-provider seed resolution.
+ * Permission mode metadata, 1+3 grouping, and keyboard cycling order.
  * Uses exclusively semantic color tokens defined in `apps/desktop/ui/App.css`.
  */
-import type { DesktopSettings, PermissionMode } from "@pamu/contracts";
+import type { PermissionMode } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
-import { clampGlobalSeedPermissionMode } from "@/state";
 
 export interface PermissionModeSpec {
   id: PermissionMode;
@@ -77,14 +76,4 @@ export function getNextPermissionMode(current: PermissionMode): PermissionMode {
   const nextIndex =
     index === -1 ? 0 : (index + 1) % ORDERED_PERMISSION_SPECS.length;
   return ORDERED_PERMISSION_SPECS[nextIndex]?.id ?? "ask";
-}
-
-// Resolves a provider's persisted permission mode seed for new threads, clamping full_access to ask.
-export function resolveProviderSeedPermissionMode(
-  settings: DesktopSettings,
-  providerId: string,
-): PermissionMode {
-  return clampGlobalSeedPermissionMode(
-    settings.providerInstances[providerId]?.lastPermissionMode,
-  );
 }

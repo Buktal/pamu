@@ -45,15 +45,11 @@ pub async fn shell_create_provider_instance(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let created = run_blocking_provider_op("创建 Provider 实例失败", move || {
+    let (created, effects) = run_blocking_provider_op("创建 Provider 实例失败", move || {
         create_instance(&settings, &secrets, input)
     })
     .await?;
-    services.codex_auth_watcher.refresh_targets();
-    services
-        .runtime
-        .invalidate_provider_catalog(Some(&created.id))
-        .await;
+    effects.apply(services).await;
     Ok(created)
 }
 
@@ -67,15 +63,11 @@ pub async fn shell_update_provider_instance(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let updated = run_blocking_provider_op("更新 Provider 实例失败", move || {
+    let (updated, effects) = run_blocking_provider_op("更新 Provider 实例失败", move || {
         update_instance(&settings, &secrets, input)
     })
     .await?;
-    services.codex_auth_watcher.refresh_targets();
-    services
-        .runtime
-        .invalidate_provider_catalog(Some(&updated.id))
-        .await;
+    effects.apply(services).await;
     Ok(updated)
 }
 
@@ -89,16 +81,11 @@ pub async fn shell_delete_provider_instance(
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
     let secrets = Arc::clone(&services.secrets);
-    let target_id = instance_id.clone();
-    run_blocking_provider_op("删除 Provider 实例失败", move || {
-        delete_instance(&settings, &secrets, &target_id)
+    let effects = run_blocking_provider_op("删除 Provider 实例失败", move || {
+        delete_instance(&settings, &secrets, &instance_id)
     })
     .await?;
-    services.codex_auth_watcher.refresh_targets();
-    services
-        .runtime
-        .invalidate_provider_catalog(Some(&instance_id))
-        .await;
+    effects.apply(services).await;
     Ok(())
 }
 
@@ -111,8 +98,11 @@ pub async fn shell_set_default_provider_instance(
 ) -> HostResult<DesktopSettings> {
     let services = host.require_services()?;
     let settings = Arc::clone(&services.settings);
-    run_blocking_provider_op("设置默认 Provider 实例失败", move || {
-        set_default_instance(&settings, instance_id)
-    })
-    .await
+    let (updated, effects) =
+        run_blocking_provider_op("设置默认 Provider 实例失败", move || {
+            set_default_instance(&settings, instance_id)
+        })
+        .await?;
+    effects.apply(services).await;
+    Ok(updated)
 }

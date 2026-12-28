@@ -48,7 +48,6 @@ import {
   reorderQueuedFollowupInComposer,
   resumePausedFollowupQueue,
   sendQueuedFollowupNow,
-  setThreadFollowupQueue,
   useFollowupQueueStore,
 } from "@/features/threads/submission";
 import { sendComposerFollowupNow } from "@/features/threads/submission/followupQueueOperations";
@@ -200,21 +199,37 @@ describe("daily-driver conversation & composer loop", () => {
   });
 
   test("bounds followup queue map at MAX_QUEUED_THREADS and removes empty thread entries", () => {
-    let map: Record<string, QueuedFollowupItem[]> = {};
+    const store = useFollowupQueueStore.getState();
+    store.reset();
     for (let i = 0; i < MAX_QUEUED_THREADS + 2; i += 1) {
-      map = setThreadFollowupQueue(map, `thread-${i}`, [
-        { id: `f-${i}`, text: `msg ${i}` },
-      ]);
+      store.enqueue(`thread-${i}`, `msg ${i}`);
     }
-    expect(Object.keys(map).length).toBe(MAX_QUEUED_THREADS);
-    expect(map["thread-0"]).toBeUndefined();
-    expect(map["thread-1"]).toBeUndefined();
-    expect(map[`thread-${MAX_QUEUED_THREADS + 1}`]).toBeDefined();
+    expect(
+      Object.keys(useFollowupQueueStore.getState().queuesByThread).length,
+    ).toBe(MAX_QUEUED_THREADS);
+    expect(
+      useFollowupQueueStore.getState().queuesByThread["thread-0"],
+    ).toBeUndefined();
+    expect(
+      useFollowupQueueStore.getState().queuesByThread["thread-1"],
+    ).toBeUndefined();
+    expect(
+      useFollowupQueueStore.getState().queuesByThread[
+        `thread-${MAX_QUEUED_THREADS + 1}`
+      ],
+    ).toBeDefined();
 
     // Clearing a thread's queue drops its key completely.
-    map = setThreadFollowupQueue(map, `thread-${MAX_QUEUED_THREADS + 1}`, []);
-    expect(map[`thread-${MAX_QUEUED_THREADS + 1}`]).toBeUndefined();
-    expect(Object.keys(map).length).toBe(MAX_QUEUED_THREADS - 1);
+    store.clearThread(`thread-${MAX_QUEUED_THREADS + 1}`);
+    expect(
+      useFollowupQueueStore.getState().queuesByThread[
+        `thread-${MAX_QUEUED_THREADS + 1}`
+      ],
+    ).toBeUndefined();
+    expect(
+      Object.keys(useFollowupQueueStore.getState().queuesByThread).length,
+    ).toBe(MAX_QUEUED_THREADS - 1);
+    store.reset();
   });
 
   test("replaceEditorWithPlainText commits synchronously (discrete: true) so readEditorSnapshot immediately reads new text", () => {

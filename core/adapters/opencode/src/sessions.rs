@@ -7,10 +7,12 @@ use std::{path::PathBuf, time::Duration};
 use reqwest::Method;
 use serde_json::Value;
 
-use pamu_adapter_support::sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE};
+use pamu_adapter_support::sessions::{
+    self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE, ImportedHistoryCollector,
+};
 use pamu_provider_api::{
-    ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
+    ImportedToolSummary, NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest,
+    NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 use crate::{
@@ -133,7 +135,7 @@ pub(crate) async fn run_read_native_session_history(
         .await
         .ok();
     let meta_obj = session_meta.as_ref().map(unwrap_data_ref);
-    let mut title = meta_obj
+    let title = meta_obj
         .and_then(|obj| obj.get("title"))
         .and_then(Value::as_str)
         .and_then(|s| sessions::compact_preview(s, 96));
@@ -159,22 +161,12 @@ pub(crate) async fn run_read_native_session_history(
         NativeSessionOpError::Protocol("Invalid OpenCode message list response format".into())
     })?;
 
-    let turns = normalize_opencode_messages(list);
-    if title.is_none() {
-        title = turns
-            .first()
-            .and_then(|turn| sessions::compact_preview(&turn.prompt, 96));
-    }
-
-    Ok(NativeSessionHistory {
-        native_session_id: session_id,
+    Ok(normalize_opencode_messages(
+        session_id,
         title,
         workspace_path,
-        turns,
-        truncated: false,
-        omitted_turns: 0,
-        source_permission_mode: None,
-    })
+        list,
+    ))
 }
 
 /// Reports whether an OpenCode session object references a parent session (subagent child).
@@ -240,9 +232,14 @@ fn parse_opencode_summary(entry: &Value) -> Option<NativeSessionSummary> {
     })
 }
 
-/// Pairs OpenCode `/api/session/{id}/message` records into ordered `ImportedTurnRecord`s.
-fn normalize_opencode_messages(entries: &[Value]) -> Vec<ImportedTurnRecord> {
-    let mut acc = sessions::TurnPairAccumulator::default();
+/// Pairs OpenCode `/api/session/{id}/message` records into a bounded `NativeSessionHistory`.
+fn normalize_opencode_messages(
+    session_id: String,
+    explicit_title: Option<String>,
+    workspace_path: Option<PathBuf>,
+    entries: &[Value],
+) -> NativeSessionHistory {
+    let mut collector = ImportedHistoryCollector::new();
     for entry in entries {
         let info = entry.get("info").unwrap_or(entry);
         let role = info.get("role").and_then(Value::as_str).unwrap_or("");
@@ -260,12 +257,12 @@ fn normalize_opencode_messages(entries: &[Value]) -> Vec<ImportedTurnRecord> {
         let (text, tools) = extract_opencode_parts(entry);
 
         if role.eq_ignore_ascii_case("user") {
-            acc.push_user(text, msg_id, ts);
+            collector.push_user_message(&text, msg_id, ts);
         } else if role.eq_ignore_ascii_case("assistant") {
-            acc.push_assistant(text, tools, msg_id, ts, true);
+            collector.push_assistant_message(&text, tools, msg_id, ts, true);
         }
     }
-    acc.finish()
+    collector.into_history(session_id, explicit_title, workspace_path, None, false)
 }
 
 /// Extracts plain text and compact tool summaries from one OpenCode message object's `parts`.

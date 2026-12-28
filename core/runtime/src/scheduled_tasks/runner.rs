@@ -29,7 +29,6 @@ use crate::{
     },
     storage::{CompleteScheduledTaskRunRow, InsertScheduledTaskRunRow, StoreHandle},
     support::now_epoch_millis,
-    worktrees::ThreadWorktreeStrategy,
 };
 
 /// Shared runtime dependencies passed into each spawned scheduled task execution.
@@ -192,40 +191,30 @@ fn ensure_provider_available(
     }
 }
 
-/// Creates a brand-new thread bound to the scheduled task target and locks its title.
+/// Creates a brand-new thread bound to the scheduled task target with its locked title indexed atomically.
 async fn create_task_thread(
     ctx: &RunnerContext,
     task: &ScheduledTask,
     target: &RunExecutionTarget,
     provider: ProviderLaunchSpec,
 ) -> Result<Thread, RuntimeError> {
-    let worktree_strategy =
-        target
-            .worktree_path
-            .clone()
-            .map(|wt_path| ThreadWorktreeStrategy::ExistingWorktree {
-                worktree_path: wt_path.to_string_lossy().into_owned(),
-            });
-    let thread = ctx
-        .runtime
-        .create_thread(CreateThread {
-            workspace: std::path::PathBuf::from(&target.workspace_path),
-            worktree_path: target.worktree_path.clone(),
-            worktree_branch: target.worktree_branch.clone(),
-            worktree_strategy,
-            provider,
-            instance_id: Some(task.instance_id.clone()),
-            permission_mode: Some(task.permission_mode),
-            model_id: task.model_id.clone(),
-            reasoning_effort: task.reasoning_effort.clone(),
-            side_chat_parent_thread_id: None,
-        })
-        .await?;
-    let _ = ctx
-        .runtime
-        .rename_thread(thread.id, task.title.clone())
-        .await;
-    Ok(thread)
+    ctx.runtime
+        .create_thread_with_locked_title(
+            CreateThread {
+                workspace: std::path::PathBuf::from(&target.workspace_path),
+                worktree_path: target.worktree_path.clone(),
+                worktree_branch: target.worktree_branch.clone(),
+                worktree_strategy: None,
+                provider,
+                instance_id: Some(task.instance_id.clone()),
+                permission_mode: Some(task.permission_mode),
+                model_id: task.model_id.clone(),
+                reasoning_effort: task.reasoning_effort.clone(),
+                side_chat_parent_thread_id: None,
+            },
+            Some(task.title.clone()),
+        )
+        .await
 }
 
 /// Checks whether a candidate bound thread exists, is unarchived, and matches `task` & `target`.
@@ -249,29 +238,6 @@ async fn load_reusable_bound_thread(
     Some(thread)
 }
 
-/// Rebinds a reused scheduled thread to `target`'s worktree when running in an ephemeral worktree.
-async fn rebind_thread_worktree_if_needed(
-    ctx: &RunnerContext,
-    thread: Thread,
-    target: &RunExecutionTarget,
-) -> Result<Thread, FinalizedRunOutcome> {
-    if thread.worktree_path == target.worktree_path {
-        return Ok(thread);
-    }
-    let thread_id = thread.id;
-    ctx.runtime
-        .set_scheduled_thread_worktree(
-            thread_id,
-            &target.execution_root,
-            target.worktree_path.as_deref(),
-            target.worktree_branch.as_deref(),
-        )
-        .await
-        .map_err(|err| {
-            FinalizedRunOutcome::failed(err.summary().to_string(), Some(thread_id), None)
-        })
-}
-
 /// Resolves or creates the target thread honoring `fresh_session`, `new_thread`, or `continue_thread`.
 async fn resolve_target_thread(
     ctx: &RunnerContext,
@@ -285,41 +251,42 @@ async fn resolve_target_thread(
             .map_err(|err| FinalizedRunOutcome::failed(err.summary().to_string(), None, None));
     }
     if let Some(existing) = load_reusable_bound_thread(ctx, task, target).await {
-        if ctx.runtime.is_thread_busy(existing.id).await {
-            return Err(FinalizedRunOutcome::skipped(
+        let mode = match task.destination_mode {
+            ScheduledTaskDestinationMode::ContinueThread => {
+                crate::runtime::ScheduledThreadPrepMode::Continue
+            }
+            ScheduledTaskDestinationMode::FreshSession => {
+                crate::runtime::ScheduledThreadPrepMode::FreshSession {
+                    instance_id: task.instance_id.clone(),
+                }
+            }
+            ScheduledTaskDestinationMode::NewThread => unreachable!(),
+        };
+        let prepared = ctx
+            .runtime
+            .prepare_scheduled_task_thread(crate::runtime::PrepareScheduledThreadRequest {
+                thread_id: existing.id,
+                mode,
+                permission_mode: task.permission_mode,
+                model_id: task.model_id.clone(),
+                reasoning_effort: task.reasoning_effort.clone(),
+                execution_path: target.execution_root.clone(),
+                worktree_path: target.worktree_path.clone(),
+                worktree_branch: target.worktree_branch.clone(),
+            })
+            .await
+            .map_err(|err| {
+                FinalizedRunOutcome::failed(err.summary().to_string(), Some(existing.id), None)
+            })?;
+        return match prepared {
+            crate::runtime::PreparedScheduledThread::Ready(thread) => Ok(*thread),
+            crate::runtime::PreparedScheduledThread::Busy => Err(FinalizedRunOutcome::skipped(
                 ScheduledTaskSkipReason::ThreadBusy,
                 None,
                 None,
                 Some("Bound thread already has an active reply".to_string()),
-            ));
-        }
-        let prepared = match task.destination_mode {
-            ScheduledTaskDestinationMode::ContinueThread => ctx
-                .runtime
-                .set_thread_execution_settings(
-                    existing.id,
-                    Some(task.permission_mode),
-                    Some(task.model_id.clone()),
-                    Some(task.reasoning_effort.clone()),
-                )
-                .await
-                .unwrap_or(existing),
-            ScheduledTaskDestinationMode::FreshSession => ctx
-                .runtime
-                .prepare_thread_for_fresh_scheduled_run(
-                    existing.id,
-                    &task.instance_id,
-                    task.permission_mode,
-                    task.model_id.clone(),
-                    task.reasoning_effort.clone(),
-                )
-                .await
-                .map_err(|err| {
-                    FinalizedRunOutcome::failed(err.summary().to_string(), Some(existing.id), None)
-                })?,
-            ScheduledTaskDestinationMode::NewThread => unreachable!(),
+            )),
         };
-        return rebind_thread_worktree_if_needed(ctx, prepared, target).await;
     }
     let created = create_task_thread(ctx, task, target, provider)
         .await
@@ -653,9 +620,6 @@ async fn run_phases(
     outcome
 }
 
-/// Maximum JSON recursion depth when scanning scheduled-task Lexical drafts for skill pills.
-const MAX_RICH_PROMPT_SCAN_DEPTH: usize = 32;
-
 /// Extracts deduplicated `SkillReference` items from a scheduled task's serialized Lexical JSON.
 pub(crate) fn extract_skills_from_rich_prompt_json(
     rich_prompt_json: Option<&str>,
@@ -679,7 +643,8 @@ fn collect_skill_mentions_bounded(
     seen: &mut std::collections::HashSet<String>,
     out: &mut Vec<pamu_provider_api::SkillReference>,
 ) {
-    if depth > MAX_RICH_PROMPT_SCAN_DEPTH || out.len() >= pamu_provider_api::MAX_TURN_SKILLS {
+    if depth > super::MAX_RICH_PROMPT_SCAN_DEPTH || out.len() >= pamu_provider_api::MAX_TURN_SKILLS
+    {
         return;
     }
     match value {

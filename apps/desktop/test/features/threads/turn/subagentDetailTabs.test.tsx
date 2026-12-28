@@ -165,7 +165,7 @@ describe("Single-source subagent capacity contracts and LRU side-pane tab manage
     );
 
     // Switching to another thread prunes all thread-1 subagent tabs and restores built-in tab.
-    state.pruneSubagentTabsForThread("thread-2");
+    state.pruneDynamicTabsForThread("thread-2");
     state = useLayoutStore.getState();
     expect(state.subagentTabs).toHaveLength(0);
     expect(state.activeSidePaneTabId).toBe("files");

@@ -31,11 +31,14 @@ import {
   getNextPermissionMode,
   MUTATING_PERMISSION_SPECS,
   READ_ONLY_PERMISSION_SPEC,
-  resolveProviderSeedPermissionMode,
 } from "@/features/threads/composer/permission/permissionModes";
 import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import { persistTurnExecutionDefaults } from "@/features/threads/submission/turnSubmission";
-import { clampGlobalSeedPermissionMode, useSettingsStore } from "@/state";
+import {
+  clampGlobalSeedPermissionMode,
+  resolveProviderSeedPermissionMode,
+  useSettingsStore,
+} from "@/state";
 import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,

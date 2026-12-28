@@ -2,6 +2,8 @@
 // task_started/task_progress/task_notification, interaction origin attribution,
 // history hydration, and stopTask cancellation while delegating nested stream projection.
 import type {
+  getSubagentMessages,
+  Query,
   SDKAssistantMessage,
   SDKPartialAssistantMessage,
   SDKTaskNotificationMessage,
@@ -13,9 +15,9 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { SubagentOrigin } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
-import { emit, runtime } from "@/state";
+import type { BridgeEvent } from "@/state";
 import { ClaudeMessageBlockDeduper } from "@/turn/blockDeduper";
-import { markStarted, type Turn } from "@/turn/turns";
+import type { Turn } from "@/turn/turns";
 import { asRecord, compactTitle } from "@/util";
 import {
   MAX_SUBAGENT_ALIASES,
@@ -54,6 +56,16 @@ export function isClaudeSubagentToolName(toolName: string): boolean {
 
 const LIVE_HYDRATION_THROTTLE_MS = 2_000;
 
+/** Host dependencies injected into a `ClaudeSubagentTracker` instance. */
+export interface SubagentTrackerHost {
+  emit: (event: BridgeEvent) => void;
+  markStarted: (turn: Turn) => void;
+  getSessionId: () => string | undefined;
+  getCwd: () => string;
+  getSubagentMessagesFn?: typeof getSubagentMessages;
+  getActiveHandle?: () => Pick<Query, "stopTask"> | undefined;
+}
+
 // Tracks active Claude subagent lifecycles, tool_use_id <-> task_id aliases, and nested stream items.
 export class ClaudeSubagentTracker {
   private readonly subagents = new LRUCache<string, TrackedSubagent>({
@@ -70,15 +82,22 @@ export class ClaudeSubagentTracker {
   });
   private readonly pendingHydrations = new Set<Promise<void>>();
   private turnGeneration = 0;
+  private readonly host: SubagentTrackerHost;
 
   // Stream-projection host adapter binding nested frame helpers to this tracker instance.
-  private readonly streamSink: SubagentStreamSink = {
-    ensureSubagent: (turn, primaryId, parentToolCallId) =>
-      this.ensureSubagent(turn, primaryId, parentToolCallId),
-    emitLifecycle: (turn, entry) => this.emitLifecycle(turn, entry),
-    scheduleLiveHydration: (turn, entry) =>
-      this.scheduleHydration(turn, entry, false),
-  };
+  private readonly streamSink: SubagentStreamSink;
+
+  constructor(host: SubagentTrackerHost) {
+    this.host = host;
+    this.streamSink = {
+      emit: host.emit,
+      ensureSubagent: (turn, primaryId, parentToolCallId) =>
+        this.ensureSubagent(turn, primaryId, parentToolCallId),
+      emitLifecycle: (turn, entry) => this.emitLifecycle(turn, entry),
+      scheduleLiveHydration: (turn, entry) =>
+        this.scheduleHydration(turn, entry, false),
+    };
+  }
 
   // Awaits bounded in-flight subagent history hydrations for the active turn before emitting `turnFinished`.
   async settlePendingHydrations(timeoutMs = 1500): Promise<void> {
@@ -196,7 +215,7 @@ export class ClaudeSubagentTracker {
     ) {
       return true;
     }
-    markStarted(turn);
+    this.host.markStarted(turn);
     if (typed.subtype === "task_started") {
       this.onTaskStarted(turn, typed);
     } else if (typed.subtype === "task_progress") {
@@ -267,7 +286,7 @@ export class ClaudeSubagentTracker {
   async cancelSubagent(nativeSubagentId: string) {
     const entry = this.resolveByAnyId(nativeSubagentId);
     const targetTaskId = entry?.taskId ?? nativeSubagentId;
-    const handle = runtime.current?.handle;
+    const handle = this.host.getActiveHandle?.();
     if (!handle || typeof handle.stopTask !== "function") return;
     await handle.stopTask(targetTaskId);
   }
@@ -419,19 +438,23 @@ export class ClaudeSubagentTracker {
     for (const [toolId, meta] of entry.toolMeta.entries()) {
       if (meta.completed) completedToolIds.add(toolId);
     }
-    const task = hydrateClaudeSubagentHistory(
-      turn.id,
-      entry.nativeSubagentId,
+    const task = hydrateClaudeSubagentHistory({
+      emit: this.host.emit,
+      sessionId: this.host.getSessionId(),
+      cwd: this.host.getCwd(),
+      getSubagentMessagesFn: this.host.getSubagentMessagesFn,
+      turnId: turn.id,
+      nativeSubagentId: entry.nativeSubagentId,
       agentId,
-      () => this.turnGeneration === gen,
-      {
+      isTurnStillActive: () => this.turnGeneration === gen,
+      state: {
         hydratedKeys: entry.hydratedKeys,
         knownToolIds,
         completedToolIds,
         emittedAssistantText: entry.emittedAssistantText,
       },
-      isFinal,
-    )
+      settleOpenTools: isFinal,
+    })
       .then((result) => {
         if (this.turnGeneration !== gen) return;
         let dirty = false;
@@ -454,12 +477,17 @@ export class ClaudeSubagentTracker {
           !entry.hydratedKeys.has("final-summary")
         ) {
           entry.hydratedKeys.set("final-summary", true);
-          emitSubagentItemDelta(turn.id, entry.nativeSubagentId, {
-            itemId: "final-summary",
-            kind: "assistant_text",
-            textDelta: entry.finalResultText,
-            completed: true,
-          });
+          emitSubagentItemDelta(
+            this.host.emit,
+            turn.id,
+            entry.nativeSubagentId,
+            {
+              itemId: "final-summary",
+              kind: "assistant_text",
+              textDelta: entry.finalResultText,
+              completed: true,
+            },
+          );
           entry.emittedAssistantText = true;
           entry.hasDetailedStream = true;
           entry.currentStepSummary = compactTitle(entry.finalResultText);
@@ -564,8 +592,8 @@ export class ClaudeSubagentTracker {
 
   // Emits a `subagentLifecycle` provider event from the current tracked subagent state.
   private emitLifecycle(turn: Turn, entry: TrackedSubagent) {
-    markStarted(turn);
-    emit({
+    this.host.markStarted(turn);
+    this.host.emit({
       type: "subagentLifecycle",
       turnId: turn.id,
       update: {

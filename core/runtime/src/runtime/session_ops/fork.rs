@@ -362,6 +362,7 @@ impl AgentRuntime {
 
         let (negotiated_caps, has_live_turn_work) = check_fork_turn_state(self, request).await?;
         let source_thread_id = request.source_thread_id;
+        self.flush_committing_turns(source_thread_id).await?;
         let full = self
             .inner
             .store
@@ -447,6 +448,7 @@ impl AgentRuntime {
         &self,
         source_thread_id: Uuid,
         child_thread: Thread,
+        continuation_identity: Option<String>,
         mut copied_turns: Vec<Turn>,
         fork_notice: crate::model::TurnItem,
         now_ms: i64,
@@ -484,6 +486,7 @@ impl AgentRuntime {
                         store.persist_forked_thread(
                             PersistForkedThreadInput {
                                 child_thread,
+                                continuation_identity,
                                 copied_turns,
                                 fork_notice,
                             },
@@ -560,10 +563,15 @@ impl AgentRuntime {
             native_result.title.as_deref(),
             now_ms,
         );
+        let continuation_identity = native_result.continuation_identity.or_else(|| {
+            plan.target_adapter
+                .continuation_identity(&plan.target_instance.runtime_launch)
+        });
         let mut persisted = self
             .clone_and_persist_forked_thread(
                 plan.source_thread.id,
                 child_thread,
+                continuation_identity,
                 plan.copied_turns,
                 fork_notice,
                 now_ms,

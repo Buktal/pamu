@@ -37,7 +37,7 @@ impl Session {
         {
             if name == "compact" {
                 if let Some(turn) = self.turn.as_mut() {
-                    turn.is_compaction = true;
+                    turn.driver.set_manual_compaction(true);
                 }
                 match self
                     .api
@@ -58,7 +58,7 @@ impl Session {
                     }
                     Err(err) if err.status == Some(404) => {
                         if let Some(turn) = self.turn.as_mut() {
-                            turn.is_compaction = false;
+                            turn.driver.set_manual_compaction(false);
                         }
                     }
                     Err(err) => return Err(err),
@@ -192,13 +192,6 @@ impl Session {
         Ok(())
     }
 
-    /// Returns whether the active turn is an explicit compaction whose completion has not settled.
-    fn has_unsettled_compaction(&self) -> bool {
-        self.turn
-            .as_ref()
-            .is_some_and(|t| t.is_compaction && !t.compaction_settled)
-    }
-
     /// Handles execution, step, retry, compaction, and token usage events; returns true if matched.
     async fn receive_session_lifecycle_event(
         &mut self,
@@ -208,8 +201,12 @@ impl Session {
         match kind {
             "session.execution.started" => self.started().await?,
             "session.execution.succeeded" => {
-                self.maybe_emit_context_usage(data).await?;
-                if self.has_unsettled_compaction() {
+                self.maybe_emit_context_usage(data, false).await?;
+                if self
+                    .turn
+                    .as_ref()
+                    .is_some_and(|t| t.driver.is_manual_compaction())
+                {
                     self.settle_compaction_completed(data).await?;
                 }
                 self.finish(NativeOutcome::Completed, None).await?;
@@ -222,9 +219,6 @@ impl Session {
                 if let Some(turn) = self.turn.as_ref() {
                     failure.reset_at_ms = failure.reset_at_ms.or(turn.last_retry_reset_at_ms);
                     failure.retry_after_ms = failure.retry_after_ms.or(turn.last_retry_after_ms);
-                }
-                if self.has_unsettled_compaction() {
-                    self.settle_compaction_failed(summary.clone()).await?;
                 }
                 self.finish(NativeOutcome::Failed(summary), Some(failure))
                     .await?;
@@ -242,7 +236,7 @@ impl Session {
                 {
                     turn.add_step_usage(step_usage);
                 }
-                self.maybe_emit_context_usage(data).await?;
+                self.maybe_emit_context_usage(data, false).await?;
             }
             "session.retry.scheduled" => {
                 let (reset_at_ms, retry_after_ms) = events::parse_retry_scheduled_timing(data);
@@ -253,7 +247,11 @@ impl Session {
             }
             "session.compaction.started" | "session.compacting" => {
                 self.started().await?;
-                let trigger = if self.turn.as_ref().is_some_and(|t| t.is_compaction) {
+                let trigger = if self
+                    .turn
+                    .as_ref()
+                    .is_some_and(|t| t.driver.is_manual_compaction())
+                {
                     CompactionTrigger::Manual
                 } else {
                     CompactionTrigger::Auto
@@ -262,7 +260,6 @@ impl Session {
             }
             "session.compaction.completed" | "session.compacted" => {
                 self.started().await?;
-                self.maybe_emit_context_usage(data).await?;
                 self.settle_compaction_completed(data).await?;
             }
             "session.compaction.failed" => {
@@ -270,8 +267,11 @@ impl Session {
                 let (summary, _) = events::parse_execution_failure(data);
                 self.settle_compaction_failed(summary).await?;
             }
-            "session.usage" | "session.tokens.updated" | "session.message.usage" => {
-                self.maybe_emit_context_usage(data).await?;
+            "session.message.usage" => {
+                self.maybe_emit_context_usage(data, false).await?;
+            }
+            "session.usage" | "session.tokens.updated" => {
+                self.maybe_emit_context_usage(data, true).await?;
             }
             _ => return Ok(false),
         }

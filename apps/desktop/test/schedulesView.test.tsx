@@ -1,11 +1,13 @@
 /**
- * IPC coverage, pure model, and SSR/render verification tests for local scheduled tasks.
+ * IPC coverage, pure model, timezone catalog/search bounds, breadcrumb navigation,
+ * and SSR/render verification tests for local scheduled tasks.
  * Exercises all 7 `agent_*` scheduled-task commands and `pamu://scheduled-tasks-changed`
  * through `installFakeTauriBridge` for `CHECK_IPC_COVERAGE=1`.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  MAX_RICH_PROMPT_SCAN_DEPTH,
   SCHEDULED_TASKS_CHANGED_EVENT,
   type ScheduledTask,
   type ScheduledTaskRun,
@@ -27,19 +29,32 @@ import {
 } from "@/agent/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SchedulesView } from "@/features/schedules";
+import { ScheduleEditorSection } from "@/features/schedules/ScheduleEditorSection";
 import { ScheduleRunHistoryCard } from "@/features/schedules/ScheduleRunHistoryCard";
 import { SchedulesListSection } from "@/features/schedules/SchedulesListSection";
 import {
   buildScheduleFromDraft,
-  buildTimezoneSelectOptions,
+  classifyFixedTimeRepeatMode,
   createBlankEditorDraft,
+  extractSkillsFromEditorStateJson,
   filterScheduledTasks,
   formatScheduleSummary,
   previewNextRunMs,
+  resolveOnceEpochMs,
   SCHEDULE_TEMPLATES,
   taskToEditorDraft,
 } from "@/features/schedules/schedulesModel";
+import {
+  buildTimezonePickerOptions,
+  createTimezoneCatalogResolver,
+  filterTimezonePickerOptions,
+  formatTimezoneTriggerLabel,
+  MAX_CACHED_TIMEZONE_CATALOGS,
+  SYSTEM_TIMEZONE_OPTION,
+} from "@/features/schedules/scheduleTimezones";
+import { TitleBar } from "@/features/shell/titlebar/TitleBar";
 import i18n from "@/i18n";
+import { hasRichDraftTokens, useNavigationStore } from "@/state";
 
 const SAMPLE_WORKSPACE: Workspace = {
   id: "ws-1",
@@ -178,7 +193,7 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     ]);
   });
 
-  test("filters tasks, builds schedules, formats summaries, and previews next runs", async () => {
+  test("classifies repeat modes, resolves timezone-aware once timestamps, and previews next runs", async () => {
     await i18n.changeLanguage("zh-CN");
     const paused: ScheduledTask = {
       ...SAMPLE_TASK,
@@ -200,6 +215,10 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
       formatScheduleSummary(SAMPLE_TASK.schedule, "zh-CN", i18n.t),
     ).toContain("09:00");
 
+    expect(classifyFixedTimeRepeatMode([1, 2, 3, 4, 5, 6, 7])).toBe("daily");
+    expect(classifyFixedTimeRepeatMode([1, 2, 3, 4, 5])).toBe("weekdays");
+    expect(classifyFixedTimeRepeatMode([1, 3, 5])).toBe("weekly");
+
     const draft = createBlankEditorDraft({
       workspaceId: "ws-1",
       instanceId: "claude",
@@ -207,11 +226,74 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
       modelId: null,
       reasoningEffort: null,
     });
+    expect(draft.repeatMode).toBe("weekdays");
     const nowMs = new Date(2025, 2, 10, 8, 0, 0).getTime();
     const built = buildScheduleFromDraft(draft, nowMs);
-    expect(built.ok).toBe(true);
+    expect(built).toEqual({
+      ok: true,
+      schedule: {
+        kind: "fixed_time",
+        hour: 9,
+        minute: 0,
+        weekdays: [1, 2, 3, 4, 5],
+        timezone: null,
+      },
+    });
     expect(previewNextRunMs(draft, nowMs)).toBeGreaterThan(nowMs);
     expect(SCHEDULE_TEMPLATES.length).toBe(4);
+
+    // Daily mode maps to all 7 ISO weekdays without manual weekday toggles.
+    const dailyBuilt = buildScheduleFromDraft(
+      { ...draft, repeatMode: "daily", timeOfDay: "18:00" },
+      nowMs,
+    );
+    expect(dailyBuilt).toEqual({
+      ok: true,
+      schedule: {
+        kind: "fixed_time",
+        hour: 18,
+        minute: 0,
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        timezone: null,
+      },
+    });
+
+    // Once mode resolves date + time inside the selected IANA timezone.
+    expect(resolveOnceEpochMs("2026-12-28", "09:30", "UTC")).toBe(
+      Date.UTC(2026, 11, 28, 9, 30, 0, 0),
+    );
+    expect(resolveOnceEpochMs("2026-12-28", "17:30", "Asia/Shanghai")).toBe(
+      Date.UTC(2026, 11, 28, 9, 30, 0, 0),
+    );
+    // Non-existent DST spring-forward wall clock (2026-03-08 02:30 in New York) pushes forward to 03:30 EDT (07:30Z).
+    expect(resolveOnceEpochMs("2026-03-08", "02:30", "America/New_York")).toBe(
+      Date.UTC(2026, 2, 8, 7, 30, 0, 0),
+    );
+    expect(Number.isNaN(resolveOnceEpochMs("2026-02-31", "09:30", "UTC"))).toBe(
+      true,
+    );
+    expect(buildScheduleFromDraft({ ...draft, timeOfDay: "" }, nowMs)).toEqual({
+      ok: false,
+      errorKey: "schedules.validationTimeRequired",
+    });
+
+    const onceBuilt = buildScheduleFromDraft(
+      {
+        ...draft,
+        repeatMode: "once",
+        onceDate: "2026-12-28",
+        onceTime: "17:30",
+        timezone: "Asia/Shanghai",
+      },
+      nowMs,
+    );
+    expect(onceBuilt).toEqual({
+      ok: true,
+      schedule: {
+        kind: "once",
+        runAtMs: Date.UTC(2026, 11, 28, 9, 30, 0, 0),
+      },
+    });
 
     // Locked IANA timezone round-trips through editor draft and next-run preview.
     const nyTask: ScheduledTask = {
@@ -225,6 +307,8 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
       },
     };
     const nyDraft = taskToEditorDraft(nyTask);
+    expect(nyDraft.repeatMode).toBe("weekly");
+    expect(nyDraft.weekdays).toEqual([1, 3, 5]);
     expect(nyDraft.timezone).toBe("America/New_York");
     const nyBuilt = buildScheduleFromDraft(nyDraft, nowMs);
     expect(nyBuilt.ok).toBe(true);
@@ -232,14 +316,72 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
       expect(nyBuilt.schedule.timezone).toBe("America/New_York");
     }
     expect(previewNextRunMs(nyDraft, nowMs)).toBeGreaterThan(nowMs);
-
-    const tzOptions = buildTimezoneSelectOptions("Pacific/Auckland", "System");
-    const values = tzOptions.map((opt) => opt.value);
-    expect(values).toContain("Pacific/Auckland");
-    expect(new Set(values).size).toBe(values.length);
   });
 
-  test("renders empty state templates, populated task rows, run history, and SchedulesView container", async () => {
+  test("builds searchable IANA timezone catalog, preserves custom zones, and bounds LRU cache", () => {
+    const nowMs = Date.UTC(2026, 11, 27, 12, 0, 0);
+    const formatSystem = (base: string) => `${base}（系统）`;
+
+    const sysLabel = formatTimezoneTriggerLabel({
+      timezone: null,
+      locale: "zh-CN",
+      formatSystem,
+      nowMs,
+    });
+    expect(sysLabel).toContain("UTC");
+    expect(sysLabel).toContain("（系统）");
+    expect(
+      formatTimezoneTriggerLabel({
+        timezone: "UTC",
+        locale: "zh-CN",
+        formatSystem,
+        nowMs,
+      }),
+    ).toBe("UTC+00:00");
+
+    const resolver = createTimezoneCatalogResolver();
+    const options = buildTimezonePickerOptions({
+      currentTimezone: "America/Toronto",
+      locale: "zh-CN",
+      formatSystem,
+      nowMs,
+      resolver,
+    });
+    expect(options.pinned.map((p) => p.value)).toEqual([
+      SYSTEM_TIMEZONE_OPTION,
+      "UTC",
+    ]);
+    expect(options.zones.some((z) => z.value === "America/Toronto")).toBe(true);
+    expect(options.zones.some((z) => z.value.startsWith("Etc/"))).toBe(false);
+
+    // Search matches compact UTC offsets, IANA identifiers, and localized city names.
+    const plus8 = filterTimezonePickerOptions(options, "+8");
+    expect(plus8.flat.some((opt) => opt.label.startsWith("UTC+08:00"))).toBe(
+      true,
+    );
+    const tokyo = filterTimezonePickerOptions(options, "Asia/Tokyo");
+    expect(tokyo.zones.some((opt) => opt.value === "Asia/Tokyo")).toBe(true);
+    const beijing = filterTimezonePickerOptions(options, "北京");
+    expect(beijing.zones.some((opt) => opt.value === "Asia/Shanghai")).toBe(
+      true,
+    );
+
+    // Bounded LRU cache holds at most MAX_CACHED_TIMEZONE_CATALOGS (4) buckets and evicts on overflow (5).
+    const bounded = createTimezoneCatalogResolver();
+    for (let i = 0; i < MAX_CACHED_TIMEZONE_CATALOGS; i += 1) {
+      bounded.getCatalog("zh-CN", nowMs + i * 3_600_000);
+    }
+    expect(bounded.size()).toBe(MAX_CACHED_TIMEZONE_CATALOGS);
+    const firstRef = bounded.getCatalog("zh-CN", nowMs);
+    for (let i = 1; i <= MAX_CACHED_TIMEZONE_CATALOGS; i += 1) {
+      bounded.getCatalog("en-US", nowMs + i * 3_600_000);
+    }
+    expect(bounded.size()).toBe(MAX_CACHED_TIMEZONE_CATALOGS);
+    const recomputedFirst = bounded.getCatalog("zh-CN", nowMs);
+    expect(recomputedFirst).not.toBe(firstRef);
+  });
+
+  test("renders clean empty state, breadcrumb TitleBar, row-based schedule editor, and populated list", async () => {
     await i18n.changeLanguage("zh-CN");
     const emptyHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -272,6 +414,9 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
       </I18nextProvider>,
     );
     expect(emptyHtml).toContain("schedules-empty-state");
+    expect(emptyHtml).toContain("还没有定时任务");
+    expect(emptyHtml).not.toContain("按时间自动执行巡检");
+    expect(emptyHtml).not.toContain('aria-label="刷新"');
     expect(emptyHtml).toContain("schedule-template-morning");
     const emptyHeader = emptyHtml.match(/<header[\s\S]*?<\/header>/)?.[0] ?? "";
     expect(emptyHeader).toContain("<h1");
@@ -280,6 +425,77 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
       emptyHtml.match(/<button[^>]*schedules-empty-create-button[^>]*>/)?.[0] ??
       "";
     expect(emptyCreateTag).toContain('data-variant="default"');
+
+    // TitleBar renders `定时任务 › 新建任务` breadcrumb trail for push create/edit views.
+    const breadcrumbHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={0}>
+          <TitleBar
+            breadcrumb={[
+              {
+                label: "定时任务",
+                onSelect: () => {},
+                testId: "schedules-breadcrumb-root",
+              },
+              {
+                label: "新建任务",
+                testId: "schedules-breadcrumb-current",
+              },
+            ]}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(breadcrumbHtml).toContain("titlebar-breadcrumb");
+    expect(breadcrumbHtml).toContain("schedules-breadcrumb-root");
+    expect(breadcrumbHtml).toContain("schedules-breadcrumb-current");
+    expect(breadcrumbHtml).toContain('aria-current="page"');
+
+    // Editor renders row-based repeat/date/time/timezone fields without an in-page back link.
+    const onceDraft = {
+      ...createBlankEditorDraft({
+        workspaceId: "ws-1",
+        instanceId: "claude",
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      }),
+      repeatMode: "once" as const,
+      onceDate: "2026-12-28",
+      onceTime: "22:53",
+    };
+    const editorHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={0}>
+          <ScheduleEditorSection
+            draft={onceDraft}
+            activeTask={null}
+            editorNonce={1}
+            detailTab="config"
+            runs={[]}
+            runsLoading={false}
+            formError={null}
+            isDirty={true}
+            saving={false}
+            running={false}
+            renderPromptComposer={() => <div>shared-composer</div>}
+            onChangeDraft={() => {}}
+            onDismissError={() => {}}
+            onChangeDetailTab={() => {}}
+            onBack={() => {}}
+            onSave={() => {}}
+            onRunNow={() => {}}
+            onOpenThread={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(editorHtml).not.toContain("schedules-back-button");
+    expect(editorHtml).toContain("新建定时任务");
+    expect(editorHtml).toContain("schedule-repeat-select");
+    expect(editorHtml).toContain("schedule-date-input");
+    expect(editorHtml).toContain("schedule-time-input");
+    expect(editorHtml).toContain("schedule-timezone-select");
 
     const listHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -357,6 +573,18 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
     );
     expect(viewHtml).toContain("schedules-view");
 
+    // Re-invoking `openSchedules` while already on `schedules` bumps `schedulesResetNonce`.
+    useNavigationStore.getState().setActiveView("home");
+    const beforeNonce = useNavigationStore.getState().schedulesResetNonce;
+    useNavigationStore.getState().openSchedules();
+    expect(useNavigationStore.getState().activeView).toBe("schedules");
+    expect(useNavigationStore.getState().schedulesResetNonce).toBe(beforeNonce);
+    useNavigationStore.getState().openSchedules();
+    expect(useNavigationStore.getState().schedulesResetNonce).toBe(
+      beforeNonce + 1,
+    );
+    useNavigationStore.getState().setActiveView("home");
+
     // Editing an interval task without changing everyMs preserves its original anchorMs.
     const intervalTask: ScheduledTask = {
       ...SAMPLE_TASK,
@@ -391,5 +619,68 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
         anchorMs: 1_900_000_000_000,
       },
     });
+  });
+
+  test("hydrates skill-only richPromptJson in taskToEditorDraft so hasRichDraftTokens stays true", () => {
+    const richPromptJson = JSON.stringify({
+      root: {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [
+              {
+                type: "skill-mention",
+                name: "review",
+                path: ".claude/skills/review/SKILL.md",
+                userInvocationOnly: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const skillTask: ScheduledTask = {
+      ...SAMPLE_TASK,
+      prompt: "",
+      richPromptJson,
+      references: [],
+    };
+    const draft = taskToEditorDraft(skillTask);
+    expect(draft.composer.richDraft?.skills).toEqual([
+      {
+        name: "review",
+        path: ".claude/skills/review/SKILL.md",
+        userInvocationOnly: true,
+      },
+    ]);
+    expect(hasRichDraftTokens(draft.composer.richDraft)).toBe(true);
+    expect(extractSkillsFromEditorStateJson("{invalid")).toEqual([]);
+
+    // Depth bound mirrors MAX_RICH_PROMPT_SCAN_DEPTH (32): depth 32 extracts, depth 33 stops.
+    const wrapAtDepth = (depth: number): string => {
+      let node: Record<string, unknown> = {
+        type: "skill-mention",
+        name: "$depth-skill",
+      };
+      for (let i = 0; i < depth; i += 1) {
+        node = { root: node };
+      }
+      return JSON.stringify(node);
+    };
+    expect(
+      extractSkillsFromEditorStateJson(wrapAtDepth(MAX_RICH_PROMPT_SCAN_DEPTH)),
+    ).toEqual([
+      {
+        name: "depth-skill",
+        path: null,
+        userInvocationOnly: false,
+      },
+    ]);
+    expect(
+      extractSkillsFromEditorStateJson(
+        wrapAtDepth(MAX_RICH_PROMPT_SCAN_DEPTH + 1),
+      ),
+    ).toEqual([]);
   });
 });

@@ -88,6 +88,8 @@ export interface SubmitComposerTurnParams {
   workspaceId?: string | null;
   worktreePath?: string | null;
   quoteScopeId?: string | null;
+  resolveActiveQuoteScopeId?: (resolvedThreadId: string) => string | null;
+  persistExecutionDefaults?: boolean;
   explicitQuotes?: readonly SelectionQuoteItem[];
   execution: TurnExecutionSettings;
   readSnapshot: () => ComposerSubmissionSnapshot;
@@ -324,7 +326,13 @@ export async function submitComposerTurn(
     const threadId = await params.resolveTargetThreadId();
     if (!threadId) return { status: "thread_not_created" };
 
-    const pendingQuotes = resolveSubmissionQuotes(params);
+    const activeQuoteScopeId = params.resolveActiveQuoteScopeId
+      ? params.resolveActiveQuoteScopeId(threadId)
+      : (params.quoteScopeId ?? null);
+    const pendingQuotes = resolveSubmissionQuotes({
+      explicitQuotes: params.explicitQuotes,
+      quoteScopeId: activeQuoteScopeId,
+    });
     const wirePrompt = serializePromptWithQuotes(
       snapshot.prompt,
       pendingQuotes,
@@ -360,13 +368,15 @@ export async function submitComposerTurn(
       onSuccess: () => {
         if (
           !params.explicitQuotes &&
-          params.quoteScopeId &&
+          activeQuoteScopeId &&
           pendingQuotes.length > 0
         ) {
-          useSelectionQuoteStore.getState().clearQuotes(params.quoteScopeId);
+          useSelectionQuoteStore.getState().clearQuotes(activeQuoteScopeId);
         }
         params.onSuccess(threadId, hasAttachments);
-        void persistTurnExecutionDefaults(params.execution);
+        if (params.persistExecutionDefaults !== false) {
+          void persistTurnExecutionDefaults(params.execution);
+        }
       },
       onFailure: (message, submission) => {
         failureMessage = message;

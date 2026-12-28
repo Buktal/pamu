@@ -65,12 +65,7 @@ pub async fn shell_update_settings(
         crate::lifecycle::tray::refresh_tray_menu_language(main.app_handle(), english);
         crate::lifecycle::window::refresh_macos_menu_language(main.app_handle(), english);
     }
-    if let Some(target) = commit.catalog_invalidation {
-        services
-            .runtime
-            .invalidate_provider_catalog(target.as_deref())
-            .await;
-    }
+    commit.effects.apply(services).await;
     if auto_download_turned_on && let Some(updater) = host.updater() {
         updater.maybe_trigger_auto_download();
     }

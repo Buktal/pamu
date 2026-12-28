@@ -4,9 +4,7 @@
 use serde_json::Value;
 use uuid::Uuid;
 
-use pamu_adapter_support::turn::{
-    MAX_COMPACTION_SUMMARY_BYTES, ToolCallCompletion, ToolCallStart, append_bounded_utf8,
-};
+use pamu_adapter_support::turn::{ToolCallCompletion, ToolCallStart};
 use pamu_provider_api::{CompactionTrigger, Interaction, InteractionRequest, ProviderEvent};
 
 use super::{dispatch::parse_opencode_context_usage, state::Session};
@@ -123,89 +121,73 @@ impl Session {
         &mut self,
         trigger: CompactionTrigger,
     ) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        if turn.compaction_started && !turn.compaction_settled {
-            return Ok(());
+        let event = self
+            .turn
+            .as_mut()
+            .and_then(|turn| turn.driver.begin_compaction_with_trigger(trigger));
+        if let Some(ev) = event {
+            self.emit(ev).await?;
         }
-        turn.compaction_started = true;
-        turn.compaction_settled = false;
-        let turn_id = turn.driver.id();
-        self.emit(ProviderEvent::CompactionStarted { turn_id, trigger })
-            .await
+        Ok(())
     }
 
     /// Emits `CompactionCompleted` once for the active compaction cycle, combining optional summary and usage.
     pub(super) async fn settle_compaction_completed(&mut self, data: &Value) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        if turn.compaction_settled {
-            return Ok(());
-        }
-        let turn_id = turn.driver.id();
-        let need_start = !turn.compaction_started;
-        let trigger = if turn.is_compaction {
-            CompactionTrigger::Manual
-        } else {
-            CompactionTrigger::Auto
-        };
-        turn.compaction_started = true;
-        turn.compaction_settled = true;
         let explicit_summary = data["summary"]
             .as_str()
             .or_else(|| data["text"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| {
-                let mut bounded = String::new();
-                append_bounded_utf8(&mut bounded, s, MAX_COMPACTION_SUMMARY_BYTES);
-                bounded
-            });
-        let summary = explicit_summary.or_else(|| {
-            let trimmed = turn.compaction_summary.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_string())
-        });
-        let usage = parse_opencode_context_usage(data).or(turn.last_context_usage);
-        if need_start {
-            self.emit(ProviderEvent::CompactionStarted { turn_id, trigger })
-                .await?;
+            .map(str::to_string);
+        let explicit_usage = parse_opencode_context_usage(data);
+        let events = self
+            .turn
+            .as_mut()
+            .map(|turn| {
+                turn.driver
+                    .complete_compaction(explicit_summary, explicit_usage)
+            })
+            .unwrap_or_default();
+        for ev in events {
+            self.emit(ev).await?;
         }
-        self.emit(ProviderEvent::CompactionCompleted {
-            turn_id,
-            summary,
-            usage,
-        })
-        .await
+        Ok(())
     }
 
     /// Emits `CompactionFailed` once for the active compaction cycle.
     pub(super) async fn settle_compaction_failed(&mut self, message: String) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        if turn.compaction_settled {
-            return Ok(());
+        let event = self
+            .turn
+            .as_mut()
+            .and_then(|turn| turn.driver.fail_compaction(message));
+        if let Some(ev) = event {
+            self.emit(ev).await?;
         }
-        let turn_id = turn.driver.id();
-        turn.compaction_started = true;
-        turn.compaction_settled = true;
-        self.emit(ProviderEvent::CompactionFailed { turn_id, message })
-            .await
+        Ok(())
     }
 
     /// Parses positive context usage from an OpenCode SSE data object and emits `ContextUsageUpdated`.
-    pub(super) async fn maybe_emit_context_usage(&mut self, data: &Value) -> Result<(), String> {
+    /// Set `allow_during_compaction` only for authoritative session-level post-compaction usage frames.
+    pub(super) async fn maybe_emit_context_usage(
+        &mut self,
+        data: &Value,
+        allow_during_compaction: bool,
+    ) -> Result<(), String> {
         let Some(usage) = parse_opencode_context_usage(data) else {
             return Ok(());
         };
-        let turn_id = self.turn.as_mut().map(|t| {
-            t.last_context_usage = Some(usage);
-            t.driver.id()
-        });
-        self.emit(ProviderEvent::ContextUsageUpdated { turn_id, usage })
-            .await
+        let event = match self.turn.as_mut() {
+            Some(turn) if allow_during_compaction => {
+                turn.driver.record_compaction_context_usage(usage)
+            }
+            Some(turn) => turn.driver.record_context_usage(usage),
+            None => Some(ProviderEvent::ContextUsageUpdated {
+                turn_id: None,
+                usage,
+            }),
+        };
+        if let Some(ev) = event {
+            self.emit(ev).await?;
+        }
+        Ok(())
     }
 
     /// Appends or reconciles an assistant text block and forwards `TextDelta`, or captures summary during compaction.
@@ -219,25 +201,6 @@ impl Session {
             return Ok(());
         }
         self.started().await?;
-        if let Some(turn) = self.turn.as_mut()
-            && turn.is_compaction
-        {
-            if delta {
-                append_bounded_utf8(
-                    &mut turn.compaction_summary,
-                    text,
-                    MAX_COMPACTION_SUMMARY_BYTES,
-                );
-            } else if !text.trim().is_empty() {
-                turn.compaction_summary.clear();
-                append_bounded_utf8(
-                    &mut turn.compaction_summary,
-                    text,
-                    MAX_COMPACTION_SUMMARY_BYTES,
-                );
-            }
-            return Ok(());
-        }
         let event = self
             .turn
             .as_mut()

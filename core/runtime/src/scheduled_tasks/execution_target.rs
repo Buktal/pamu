@@ -83,7 +83,7 @@ pub(super) async fn maybe_reclaim_ephemeral_worktree(
     if let Some(thread_id) = attached_thread_id {
         let _ = ctx
             .runtime
-            .set_scheduled_thread_worktree(thread_id, Path::new(&target.workspace_path), None, None)
+            .detach_idle_scheduled_thread_worktree(thread_id, Path::new(&target.workspace_path))
             .await;
     }
     let _ = ctx

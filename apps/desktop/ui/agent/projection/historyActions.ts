@@ -4,6 +4,7 @@
  */
 
 import type { ThreadSnapshot } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import {
   fetchThreadSnapshot,
   getThreadHistoryAroundTurn,
@@ -89,8 +90,8 @@ export function buildProjectionEntry(
 }
 
 interface HistoryActionContext {
-  getGeneration: () => number;
-  getActiveThreadId: () => string | null;
+  getGeneration: (threadId: string) => number;
+  hasActiveStream: (threadId: string) => boolean;
   getProjection: (threadId: string) => ThreadProjection | undefined;
   hasProjection: (threadId: string) => boolean;
   flushPendingDeltas: (threadId: string) => void;
@@ -98,7 +99,7 @@ interface HistoryActionContext {
     threadId: string,
     updater: (previous: ThreadProjection | undefined) => ThreadProjection,
   ) => void;
-  syncActiveThreadSnapshot: () => Promise<void>;
+  syncThreadSnapshot: (threadId: string) => Promise<void>;
   fetchAndCommitMonotonicSnapshot: (
     threadId: string,
     expectedGen: number,
@@ -109,8 +110,18 @@ interface HistoryActionContext {
   ) => Promise<ThreadSnapshot | null>;
 }
 
-interface AnchorSequenceTracker {
-  current: number;
+/** Explicit upper bound on per-thread history anchor sequence counters retained by the projection store. */
+export const MAX_TRACKED_ANCHOR_SEQUENCES = 64;
+
+type AnchorSequenceMap = LRUCache<string, number>;
+
+let nextGlobalAnchorSeq = 0;
+
+// Assigns a strictly monotonic anchor request sequence number across LRU evictions and store resets.
+function nextAnchorSeq(map: AnchorSequenceMap, threadId: string): number {
+  nextGlobalAnchorSeq += 1;
+  map.set(threadId, nextGlobalAnchorSeq);
+  return nextGlobalAnchorSeq;
 }
 
 // Loads the next older history page via cursor and prepends it ahead of currently loaded turns.
@@ -240,8 +251,8 @@ async function loadNewerHistoryPage(
         historyError: null,
       }),
     );
-    if (!appended.hasNewerHistory && ctx.getActiveThreadId() === threadId) {
-      void ctx.syncActiveThreadSnapshot();
+    if (!appended.hasNewerHistory && ctx.hasActiveStream(threadId)) {
+      void ctx.syncThreadSnapshot(threadId);
     }
     return true;
   } catch (error) {
@@ -261,13 +272,13 @@ async function loadNewerHistoryPage(
 // Loads a contiguous history window centered on turnId (or bumps anchorNonce if already loaded for repeat jumps).
 async function loadHistoryWindowAroundTurn(
   ctx: HistoryActionContext,
-  anchorSeq: AnchorSequenceTracker,
+  anchorSeq: AnchorSequenceMap,
   threadId: string,
   turnId: string,
 ): Promise<boolean> {
   ctx.flushPendingDeltas(threadId);
-  const expectedGen = ctx.getGeneration();
-  const requestSeq = ++anchorSeq.current;
+  const expectedGen = ctx.getGeneration(threadId);
+  const requestSeq = nextAnchorSeq(anchorSeq, threadId);
   const existing = ctx.getProjection(threadId);
   if (existing?.snapshot?.turns.some((turn) => turn.id === turnId)) {
     ctx.writeProjection(threadId, (prev) =>
@@ -295,8 +306,8 @@ async function loadHistoryWindowAroundTurn(
       ctx.getProjection(threadId)?.snapshot ??
       (await fetchThreadSnapshot(threadId));
     if (
-      ctx.getGeneration() !== expectedGen ||
-      requestSeq !== anchorSeq.current
+      ctx.getGeneration(threadId) !== expectedGen ||
+      requestSeq !== anchorSeq.peek(threadId)
     ) {
       return false;
     }
@@ -305,8 +316,8 @@ async function loadHistoryWindowAroundTurn(
       turnId,
     });
     if (
-      ctx.getGeneration() !== expectedGen ||
-      requestSeq !== anchorSeq.current
+      ctx.getGeneration(threadId) !== expectedGen ||
+      requestSeq !== anchorSeq.peek(threadId)
     ) {
       return false;
     }
@@ -332,8 +343,8 @@ async function loadHistoryWindowAroundTurn(
     return true;
   } catch (error) {
     if (
-      ctx.getGeneration() !== expectedGen ||
-      requestSeq !== anchorSeq.current ||
+      ctx.getGeneration(threadId) !== expectedGen ||
+      requestSeq !== anchorSeq.peek(threadId) ||
       !ctx.hasProjection(threadId)
     ) {
       return false;
@@ -353,12 +364,12 @@ async function loadHistoryWindowAroundTurn(
 // Resets an anchored historical window back to the authoritative latest live snapshot.
 async function resetHistoryToLatest(
   ctx: HistoryActionContext,
-  anchorSeq: AnchorSequenceTracker,
+  anchorSeq: AnchorSequenceMap,
   threadId: string,
 ): Promise<void> {
   ctx.flushPendingDeltas(threadId);
-  const expectedGen = ctx.getGeneration();
-  const requestSeq = ++anchorSeq.current;
+  const expectedGen = ctx.getGeneration(threadId);
+  const requestSeq = nextAnchorSeq(anchorSeq, threadId);
   try {
     await ctx.fetchAndCommitMonotonicSnapshot(
       threadId,
@@ -367,14 +378,14 @@ async function resetHistoryToLatest(
       {
         resetToLatest: true,
         shouldCommit: () =>
-          ctx.getGeneration() === expectedGen &&
-          requestSeq === anchorSeq.current,
+          ctx.getGeneration(threadId) === expectedGen &&
+          requestSeq === anchorSeq.peek(threadId),
       },
     );
   } catch (error) {
     if (
-      ctx.getGeneration() !== expectedGen ||
-      requestSeq !== anchorSeq.current ||
+      ctx.getGeneration(threadId) !== expectedGen ||
+      requestSeq !== anchorSeq.peek(threadId) ||
       !ctx.hasProjection(threadId)
     ) {
       return;
@@ -409,8 +420,10 @@ function clearProjectionAnchoredTurn(
 // Creates cursor-pagination, anchor-window, and latest-reset actions bound to a projection store instance.
 export function createProjectionHistoryActions(
   ctx: HistoryActionContext,
-): ProjectionHistoryActions {
-  const anchorSeq: AnchorSequenceTracker = { current: 0 };
+): ProjectionHistoryActions & { resetAnchorSequences: () => void } {
+  const anchorSeq: AnchorSequenceMap = new LRUCache<string, number>({
+    max: MAX_TRACKED_ANCHOR_SEQUENCES,
+  });
 
   return {
     loadOlderHistory: (threadId) => loadOlderHistoryPage(ctx, threadId),
@@ -420,5 +433,6 @@ export function createProjectionHistoryActions(
     jumpToLatestHistory: (threadId) =>
       resetHistoryToLatest(ctx, anchorSeq, threadId),
     clearAnchoredTurn: (threadId) => clearProjectionAnchoredTurn(ctx, threadId),
+    resetAnchorSequences: () => anchorSeq.clear(),
   };
 }

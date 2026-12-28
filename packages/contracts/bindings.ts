@@ -785,6 +785,8 @@ export type ActiveTurnSummary = {
 	threadId: string,
 	threadTitle: string | null,
 	provider: string,
+	workspaceId?: string | null,
+	sideChatParentThreadId?: string | null,
 	turnId: string,
 	status: TurnStatus,
 	pendingRequests: number,
@@ -3081,6 +3083,7 @@ export type Thread = {
 export type ThreadActivityEvent = {
 	threadId: string,
 	workspaceId: string | null,
+	sideChatParentThreadId: string | null,
 	turnId: string | null,
 	status: ThreadActivityStatus,
 	hasPendingInteraction: boolean,

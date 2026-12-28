@@ -13,9 +13,8 @@ use std::{
 use serde_json::Value;
 
 use pamu_adapter_support::sessions::{
-    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_IMPORT_FIELD_MAX_BYTES, DEFAULT_IMPORT_MAX_BYTES,
-    DEFAULT_IMPORT_MAX_TURNS, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
-    DEFAULT_TOTAL_SCAN_TIMEOUT, MAX_LOCAL_HISTORY_LINES, TurnPairAccumulator,
+    self, DEFAULT_FILE_SCAN_TIMEOUT, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES,
+    DEFAULT_TOTAL_SCAN_TIMEOUT, ImportedHistoryCollector, MAX_LOCAL_HISTORY_LINES,
 };
 use pamu_platform::{fs_atomic::read_bounded_regular_file, paths::user_home_dir, process};
 use pamu_provider_api::{
@@ -438,7 +437,7 @@ fn apply_claude_history_record(
     title: &mut Option<String>,
     workspace_path: &mut Option<String>,
     source_permission_mode: &mut Option<PermissionMode>,
-    acc: &mut TurnPairAccumulator,
+    acc: &mut ImportedHistoryCollector,
 ) {
     if record.get("isSidechain").and_then(Value::as_bool) == Some(true)
         || !record.get("parent_tool_use_id").is_none_or(Value::is_null)
@@ -481,12 +480,12 @@ fn apply_claude_history_record(
 
     if record_type == "user" {
         if !is_tool_result_only_content(content) {
-            acc.push_user(extract_claude_content_text(content), uuid, ts);
+            acc.push_user_message(&extract_claude_content_text(content), uuid, ts);
         }
     } else if record_type == "assistant" {
         let text = extract_claude_content_text(content);
         let tools = extract_claude_tool_summaries(content);
-        acc.push_assistant(text, tools, uuid, ts, false);
+        acc.push_assistant_message(&text, tools, uuid, ts, false);
     }
 }
 
@@ -504,7 +503,7 @@ pub(crate) fn parse_local_claude_jsonl_history_with_deadline(
     let mut title: Option<String> = None;
     let mut workspace_path: Option<String> = None;
     let mut source_permission_mode: Option<PermissionMode> = header_permission;
-    let mut acc = TurnPairAccumulator::with_max_response_bytes(DEFAULT_IMPORT_FIELD_MAX_BYTES);
+    let mut acc = ImportedHistoryCollector::new();
 
     for (line_count, line_res) in reader.lines().enumerate() {
         if let Some(limit) = deadline
@@ -537,27 +536,13 @@ pub(crate) fn parse_local_claude_jsonl_history_with_deadline(
         }
     }
 
-    let (all_turns, response_truncated) = acc.finish_with_truncated();
-    if title.is_none() {
-        title = all_turns
-            .first()
-            .and_then(|turn| sessions::compact_preview(&turn.prompt, 96));
-    }
-    let (turns, budget_truncated, omitted_turns) = sessions::apply_history_import_budget(
-        all_turns,
-        DEFAULT_IMPORT_MAX_TURNS,
-        DEFAULT_IMPORT_MAX_BYTES,
-    );
-
-    Ok(NativeSessionHistory {
-        native_session_id: native_session_id.to_string(),
+    Ok(acc.into_history(
+        native_session_id.to_string(),
         title,
-        workspace_path: workspace_path.map(PathBuf::from),
-        turns,
-        truncated: truncated || response_truncated || budget_truncated,
-        omitted_turns,
+        workspace_path.map(PathBuf::from),
         source_permission_mode,
-    })
+        truncated,
+    ))
 }
 
 /// Reports whether a Claude user message content array consists solely of `tool_result` blocks.

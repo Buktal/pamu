@@ -15,7 +15,7 @@ use crate::{
     RuntimeError, model::Thread, support::now_epoch_millis, workspace::normalize_identity_key,
 };
 
-use crate::runtime::{AgentRuntime, connection};
+use crate::runtime::AgentRuntime;
 
 /// Thread-level activity summaries blocking removal of one worktree execution root.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -218,10 +218,12 @@ impl AgentRuntime {
             let _ = self.inner.ensure_thread_seq(id).await;
         }
 
-        {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(thread_id)?;
-        }
+        let mut reconfig_guards = self
+            .try_acquire_idle_reconfigurations(
+                &target_ids,
+                RuntimeError::Core(crate::error::RuntimeCoreError::TurnInProgress),
+            )
+            .await?;
 
         let new_exec = new_execution_path.to_path_buf();
         let new_wt = new_worktree_path.to_path_buf();
@@ -245,37 +247,24 @@ impl AgentRuntime {
             })
             .await?;
 
-        let (stale_connections, drained_subagents) = {
+        let detached_list = {
             let mut state = self.inner.state.lock().await;
-            let mut stale = Vec::new();
-            let mut drained = Vec::new();
+            let mut detached_list = Vec::with_capacity(updated_threads.len());
             for updated in &updated_threads {
-                state.cache_thread_meta(updated);
-                let next_seq = state.current_seq(updated.id) + 1;
-                state.thread_seqs.insert(updated.id, next_seq);
-                let updated_id = updated.id;
-                self.inner
-                    .store
-                    .enqueue_write_detached("advance thread seq", move |store| {
-                        store.advance_thread_seq(updated_id, next_seq)
-                    });
-                let subagents = state.drain_connection_subagents(updated.id);
-                if !subagents.is_empty() {
-                    drained.push((updated.id, subagents));
-                }
-                if let Some(conn) = state.connections.remove(&updated.id) {
-                    stale.push((conn.turn, conn.commands, conn.closed));
-                }
+                self.publish_thread_metadata_locked(&mut state, updated);
+                detached_list.push(state.detach_connection(updated.id));
             }
-            (stale, drained)
+            for guard in &mut reconfig_guards {
+                guard.release_locked(&mut state);
+            }
+            detached_list
         };
 
         let now_ms = now_epoch_millis();
-        for (id, entries) in drained_subagents {
-            connection::settle_drained_connection_subagents(&self.inner, id, entries, now_ms).await;
-        }
-        for (turn, commands, closed) in stale_connections {
-            connection::teardown_provider_connection(turn, commands, closed).await;
+        for detached in detached_list {
+            detached
+                .settle_and_teardown(&self.inner, now_ms, false)
+                .await;
         }
         let mut primary = updated_threads
             .into_iter()
@@ -326,30 +315,22 @@ impl AgentRuntime {
         if matching_ids.is_empty() {
             return;
         }
-        let (idle_connections, drained_subagents) = {
+        let detached_list = {
             let mut state = self.inner.state.lock().await;
-            let mut detached = Vec::with_capacity(matching_ids.len());
-            let mut drained = Vec::new();
+            let mut detached_list = Vec::with_capacity(matching_ids.len());
             for id in matching_ids {
                 if !state.connections.contains_key(&id) || !state.is_connection_idle(id) {
                     continue;
                 }
-                let subagents = state.drain_connection_subagents(id);
-                if !subagents.is_empty() {
-                    drained.push((id, subagents));
-                }
-                if let Some(conn) = state.connections.remove(&id) {
-                    detached.push((conn.turn, conn.commands, conn.closed));
-                }
+                detached_list.push(state.detach_connection(id));
             }
-            (detached, drained)
+            detached_list
         };
         let now_ms = now_epoch_millis();
-        for (id, entries) in drained_subagents {
-            connection::settle_drained_connection_subagents(&self.inner, id, entries, now_ms).await;
-        }
-        for (turn, commands, closed) in idle_connections {
-            connection::teardown_provider_connection(turn, commands, closed).await;
+        for detached in detached_list {
+            detached
+                .settle_and_teardown(&self.inner, now_ms, false)
+                .await;
         }
     }
 
@@ -388,70 +369,36 @@ impl AgentRuntime {
         Ok(threads)
     }
 
-    /// Rebinds one idle scheduled-task thread between workspace root and an ephemeral managed worktree.
-    pub(crate) async fn set_scheduled_thread_worktree(
+    /// Detaches an idle scheduled-task thread from an untouched ephemeral worktree back to `workspace_root`.
+    pub(crate) async fn detach_idle_scheduled_thread_worktree(
         &self,
         thread_id: Uuid,
-        execution_path: &Path,
-        worktree_path: Option<&Path>,
-        worktree_branch: Option<&str>,
-    ) -> Result<Thread, RuntimeError> {
+        workspace_root: &Path,
+    ) -> Result<(), RuntimeError> {
+        let mut reconfig_guard = self
+            .try_acquire_idle_reconfiguration(
+                thread_id,
+                RuntimeError::Core(crate::error::RuntimeCoreError::TurnInProgress),
+            )
+            .await?;
         let _ = self.inner.ensure_thread_seq(thread_id).await;
-        let exec_owned = execution_path.to_path_buf();
-        let wt_owned = worktree_path.map(Path::to_path_buf);
-        let branch_owned = worktree_branch.map(str::to_string);
+        let exec_owned = workspace_root.to_path_buf();
         let updated = self
             .inner
             .store
-            .write(move |store| {
-                store.update_thread_worktree(
-                    thread_id,
-                    &exec_owned,
-                    wt_owned.as_deref(),
-                    branch_owned.as_deref(),
-                    0,
-                )
-            })
+            .write(move |store| store.update_thread_worktree(thread_id, &exec_owned, None, None, 0))
             .await?;
-        let (stale_connection, drained_subagents) = {
+        let detached = {
             let mut state = self.inner.state.lock().await;
-            state.cache_thread_meta(&updated);
-            let next_seq = state.broadcast_change(
-                thread_id,
-                crate::model::ThreadChange::ThreadMetadataUpdated {
-                    title: updated.title.clone(),
-                    is_title_locked: updated.is_title_locked,
-                    pinned_at: updated.pinned_at,
-                    archived_at: updated.archived_at,
-                    permission_mode: updated.permission_mode,
-                    model_id: updated.model_id.clone(),
-                    reasoning_effort: updated.reasoning_effort.clone(),
-                },
-            );
-            self.inner
-                .store
-                .enqueue_write_detached("advance thread seq", move |store| {
-                    store.advance_thread_seq(thread_id, next_seq)
-                });
-            let subagents = state.drain_connection_subagents(thread_id);
-            let conn = state
-                .connections
-                .remove(&thread_id)
-                .map(|c| (c.turn, c.commands, c.closed));
-            (conn, subagents)
+            self.publish_thread_metadata_locked(&mut state, &updated);
+            let detached = state.detach_connection(thread_id);
+            reconfig_guard.release_locked(&mut state);
+            detached
         };
-        let now_ms = now_epoch_millis();
-        connection::settle_drained_connection_subagents(
-            &self.inner,
-            thread_id,
-            drained_subagents,
-            now_ms,
-        )
-        .await;
-        if let Some((turn, commands, closed)) = stale_connection {
-            connection::teardown_provider_connection(turn, commands, closed).await;
-        }
-        Ok(updated)
+        detached
+            .settle_and_teardown(&self.inner, now_epoch_millis(), false)
+            .await;
+        Ok(())
     }
 
     /// Returns whether any active or queued turn targets an execution root matching `execution_root_key`.

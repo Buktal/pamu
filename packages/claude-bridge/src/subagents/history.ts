@@ -5,7 +5,7 @@
  */
 import { getSubagentMessages } from "@anthropic-ai/claude-agent-sdk";
 import { LRUCache } from "lru-cache";
-import { session } from "@/state";
+import type { BridgeEvent } from "@/state";
 import {
   asRecord,
   compactTitle,
@@ -70,6 +70,7 @@ function collectHydratedToolResults(
 
 // Projects one hydrated SDK assistant message onto idempotent `subagentItemDelta` trace events.
 function emitHydratedAssistantBlocks(params: {
+  emit: (event: BridgeEvent) => void;
   turnId: string;
   nativeSubagentId: string;
   messageIndex: number;
@@ -79,6 +80,7 @@ function emitHydratedAssistantBlocks(params: {
   settleOpenTools: boolean;
 }): { emitted: number; emittedText: boolean; latestSummary: string | null } {
   const {
+    emit,
     turnId,
     nativeSubagentId,
     messageIndex,
@@ -102,7 +104,7 @@ function emitHydratedAssistantBlocks(params: {
       const key = `hydrated-thinking:${messageIndex}:${blockIdx}`;
       if (state.hydratedKeys.has(key)) continue;
       state.hydratedKeys.set(key, true);
-      emitSubagentItemDelta(turnId, nativeSubagentId, {
+      emitSubagentItemDelta(emit, turnId, nativeSubagentId, {
         itemId: key,
         kind: "reasoning",
         textDelta: block.thinking,
@@ -118,7 +120,7 @@ function emitHydratedAssistantBlocks(params: {
       const key = `hydrated-text:${messageIndex}:${blockIdx}`;
       if (state.hydratedKeys.has(key)) continue;
       state.hydratedKeys.set(key, true);
-      emitSubagentItemDelta(turnId, nativeSubagentId, {
+      emitSubagentItemDelta(emit, turnId, nativeSubagentId, {
         itemId: key,
         kind: "assistant_text",
         textDelta: block.text,
@@ -146,7 +148,7 @@ function emitHydratedAssistantBlocks(params: {
       state.hydratedKeys.set(key, true);
       const inputRecord = asRecord(block.input) ?? null;
       const title = deriveSubagentToolTitle(block.name, inputRecord);
-      emitSubagentItemDelta(turnId, nativeSubagentId, {
+      emitSubagentItemDelta(emit, turnId, nativeSubagentId, {
         itemId: `tool:${block.id}`,
         kind: "tool_call",
         title,
@@ -168,21 +170,40 @@ function emitHydratedAssistantBlocks(params: {
   return { emitted, emittedText, latestSummary };
 }
 
+export interface HydrateSubagentHistoryOptions {
+  emit: (event: BridgeEvent) => void;
+  sessionId: string | undefined;
+  cwd: string;
+  getSubagentMessagesFn?: typeof getSubagentMessages;
+  turnId: string;
+  nativeSubagentId: string;
+  agentId: string;
+  isTurnStillActive?: () => boolean;
+  state?: SubagentHydrationState;
+  settleOpenTools?: boolean;
+}
+
 // Fetches bounded subagent history from Claude's native session store and projects unseen trace blocks.
 export async function hydrateClaudeSubagentHistory(
-  turnId: string,
-  nativeSubagentId: string,
-  agentId: string,
-  isTurnStillActive: () => boolean = () => true,
-  state?: SubagentHydrationState,
-  settleOpenTools = false,
+  options: HydrateSubagentHistoryOptions,
 ): Promise<SubagentHydrationResult> {
   const empty: SubagentHydrationResult = {
     emittedCount: 0,
     emittedAssistantText: false,
     latestSummary: null,
   };
-  const sessionId = session();
+  const {
+    emit,
+    sessionId,
+    cwd,
+    getSubagentMessagesFn = getSubagentMessages,
+    turnId,
+    nativeSubagentId,
+    agentId,
+    isTurnStillActive = () => true,
+    state,
+    settleOpenTools = false,
+  } = options;
   if (!sessionId || !agentId.trim()) return empty;
   const hydrationState: SubagentHydrationState = state ?? {
     hydratedKeys: new LRUCache<string, true>({
@@ -192,8 +213,8 @@ export async function hydrateClaudeSubagentHistory(
     emittedAssistantText: false,
   };
   try {
-    const messages = await getSubagentMessages(sessionId, agentId, {
-      dir: process.cwd(),
+    const messages = await getSubagentMessagesFn(sessionId, agentId, {
+      dir: cwd,
       limit: MAX_HYDRATED_SUBAGENT_MESSAGES,
     });
     if (!isTurnStillActive()) return empty;
@@ -209,6 +230,7 @@ export async function hydrateClaudeSubagentHistory(
       const inner = asRecord(msg.message);
       if (!inner || !Array.isArray(inner.content)) continue;
       const batch = emitHydratedAssistantBlocks({
+        emit,
         turnId,
         nativeSubagentId,
         messageIndex: i,

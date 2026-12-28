@@ -5,7 +5,7 @@
 mod catalog;
 mod events;
 mod fork;
-pub mod home;
+mod home;
 mod interaction;
 mod probe;
 mod rpc_client;

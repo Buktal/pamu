@@ -5678,3 +5678,744 @@ mod auto_archive {
         assert_eq!(shutdown_signals.load(Ordering::Acquire), 1);
     }
 }
+
+mod session_continuity_and_reconfig_tests {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    use pamu_provider_api::{
+        ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, PermissionMode,
+        ProviderAdapter, ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderError,
+        ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus,
+        ResolvedProviderLaunch, SessionContext, TurnInput, TurnStatus,
+    };
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    use crate::{
+        CommandFailureCode, RuntimeBuilder, RuntimeError,
+        error::RuntimeCoreError,
+        model::{CreateThread, ThreadChange},
+        session_ops::{
+            CommitProviderSwitchRequest, ContextHandoffStatus, ForkThreadRequest, ForkThreadTarget,
+        },
+        storage::ThreadSearchQuery,
+    };
+
+    use super::{new_thread, next_change};
+
+    /// Shared mutable counters and captured handoffs owned by `ControlledAdapter`.
+    struct ControlledState {
+        turn_count: AtomicUsize,
+        fail_after_bind_once: std::sync::atomic::AtomicBool,
+        captured_handoffs: std::sync::Mutex<Vec<Option<String>>>,
+    }
+
+    /// Scripted adapter controlling `SessionBound`, `TurnStarted`, completion, and `fork_native_session`.
+    struct ControlledAdapter {
+        id: &'static str,
+        emit_session_bound_on_first_turn_only: bool,
+        fail_first_turn_after_start_before_bind: bool,
+        state: Arc<ControlledState>,
+        identity: Option<&'static str>,
+    }
+
+    impl ControlledAdapter {
+        fn new(
+            id: &'static str,
+            identity: Option<&'static str>,
+            emit_session_bound_on_first_turn_only: bool,
+            fail_first_turn_after_start_before_bind: bool,
+        ) -> Self {
+            Self {
+                id,
+                emit_session_bound_on_first_turn_only,
+                fail_first_turn_after_start_before_bind,
+                state: Arc::new(ControlledState {
+                    turn_count: AtomicUsize::new(0),
+                    fail_after_bind_once: std::sync::atomic::AtomicBool::new(false),
+                    captured_handoffs: std::sync::Mutex::new(Vec::new()),
+                }),
+                identity,
+            }
+        }
+    }
+
+    impl ProviderAdapter for ControlledAdapter {
+        fn description(&self) -> ProviderDescription {
+            let mut capabilities = ProviderCapabilities::default();
+            capabilities.resume = true;
+            capabilities.fork_session = true;
+            ProviderDescription {
+                id: self.id,
+                name: self.id,
+                supports_server_url: false,
+                capabilities,
+            }
+        }
+
+        fn continuation_identity(&self, _launch: &ResolvedProviderLaunch) -> Option<String> {
+            self.identity.map(str::to_string)
+        }
+
+        fn probe(&self, _launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async { ProviderStatus::unavailable("stub") })
+        }
+
+        fn fork_native_session(
+            &self,
+            _request: ForkNativeSessionRequest,
+            _launch: ResolvedProviderLaunch,
+        ) -> ProviderFuture<Result<ForkNativeSessionResult, NativeSessionOpError>> {
+            Box::pin(async {
+                Ok(ForkNativeSessionResult {
+                    native_session_id: format!("forked-{}", Uuid::new_v4().simple()),
+                    title: None,
+                    continuation_identity: Some("id-alpha".into()),
+                })
+            })
+        }
+
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, ProviderError>> {
+            let emit_once = self.emit_session_bound_on_first_turn_only;
+            let fail_before_bind = self.fail_first_turn_after_start_before_bind;
+            let id = self.id;
+            let shared = Arc::clone(&self.state);
+            Box::pin(async move {
+                let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+                let (ev_tx, ev_rx) = mpsc::channel(32);
+                let native_id = format!("{id}-sess-{}", Uuid::new_v4().simple());
+                tokio::spawn(async move {
+                    let mut bound_once = false;
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            ProviderCommand::Start { turn_id, input } => {
+                                let idx = shared.turn_count.fetch_add(1, Ordering::AcqRel);
+                                shared
+                                    .captured_handoffs
+                                    .lock()
+                                    .expect("lock poisoned")
+                                    .push(input.handoff_context.clone());
+
+                                if fail_before_bind && idx == 0 {
+                                    let _ = ev_tx
+                                        .send(pamu_provider_api::ProviderEvent::TurnStarted {
+                                            turn_id,
+                                        })
+                                        .await;
+                                    let _ = ev_tx
+                                        .send(pamu_provider_api::ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Failed,
+                                            error: Some("failed before bind".into()),
+                                            failure: None,
+                                        })
+                                        .await;
+                                    continue;
+                                }
+
+                                if !emit_once || !bound_once {
+                                    bound_once = true;
+                                    let _ = ev_tx
+                                        .send(pamu_provider_api::ProviderEvent::SessionBound {
+                                            turn_id,
+                                            native_session_id: native_id.clone(),
+                                        })
+                                        .await;
+                                }
+                                let _ = ev_tx
+                                    .send(pamu_provider_api::ProviderEvent::TurnStarted { turn_id })
+                                    .await;
+                                if shared.fail_after_bind_once.swap(false, Ordering::AcqRel) {
+                                    let _ = ev_tx
+                                        .send(pamu_provider_api::ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Failed,
+                                            error: Some("failed after bind".into()),
+                                            failure: None,
+                                        })
+                                        .await;
+                                    continue;
+                                }
+                                let _ = ev_tx
+                                    .send(pamu_provider_api::ProviderEvent::TextDelta {
+                                        turn_id,
+                                        text: "reply".into(),
+                                    })
+                                    .await;
+                                let _ = ev_tx
+                                    .send(pamu_provider_api::ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Completed,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Shutdown => break,
+                            _ => {}
+                        }
+                    }
+                });
+                Ok(ProviderSession {
+                    commands: cmd_tx,
+                    events: ev_rx,
+                })
+            })
+        }
+    }
+
+    fn make_turn_input(prompt: &str) -> TurnInput {
+        TurnInput {
+            prompt: prompt.into(),
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            skills: Vec::new(),
+            handoff_context: None,
+        }
+    }
+
+    /// Verifies `FullSummary` handoffs stay `Pending` if a turn fails after `TurnStarted` but before
+    /// `SessionBound`, re-deliver `handoff_context` on retry, and advance watermarks across reused turns.
+    #[tokio::test]
+    async fn handoff_survives_pre_bind_failure_and_cursor_advances_across_reused_turns() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        let alpha = Arc::new(ControlledAdapter::new(
+            "alpha",
+            Some("id-alpha"),
+            true,
+            false,
+        ));
+        let beta = Arc::new(ControlledAdapter::new("beta", Some("id-beta"), true, true));
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [
+                alpha.clone() as Arc<dyn ProviderAdapter>,
+                beta.clone() as Arc<dyn ProviderAdapter>,
+            ],
+        )
+        .build()
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, &workspace, "alpha").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+
+        // Turn 1 & Turn 2 on `alpha` (SessionBound emitted ONLY on Turn 1).
+        for prompt in ["alpha-1", "alpha-2"] {
+            let tid = Uuid::new_v4();
+            runtime
+                .send_turn(thread_id, tid, make_turn_input(prompt))
+                .await
+                .unwrap();
+            next_change(&mut sub, Duration::from_secs(5), |c| {
+                matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Completed, .. } if *turn_id == tid)
+            })
+            .await;
+        }
+        // Flush any terminal FIFO writes before inspecting cursor ordinal.
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+        let alpha_cursors = runtime
+            .inner
+            .store
+            .read(move |s| s.list_thread_session_cursors(thread_id))
+            .await
+            .unwrap();
+        assert_eq!(alpha_cursors[0].last_seen_turn_ordinal, 2);
+
+        // Switch to `beta` (FullSummary handoff).
+        let switched = runtime
+            .commit_provider_switch(CommitProviderSwitchRequest {
+                thread_id,
+                target_instance_id: "beta".into(),
+                target_model_id: None,
+                target_reasoning_effort: None,
+                carry_context: true,
+            })
+            .await
+            .unwrap();
+        let handoff_id = switched.handoff.unwrap().id;
+        drop(sub);
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+
+        // First attempt on `beta` emits TurnStarted then fails BEFORE SessionBound.
+        let fail_turn = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, fail_turn, make_turn_input("beta-fail"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Failed, .. } if *turn_id == fail_turn)
+        })
+        .await;
+        let mid_handoff = runtime
+            .get_thread_context_handoff(thread_id, handoff_id)
+            .await
+            .unwrap();
+        assert_eq!(mid_handoff.status, ContextHandoffStatus::Pending);
+
+        // Retry turn on `beta` must re-deliver handoff_context and transition to Delivered.
+        let retry_turn = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, retry_turn, make_turn_input("beta-retry"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Completed, .. } if *turn_id == retry_turn)
+        })
+        .await;
+        let delivered = runtime
+            .get_thread_context_handoff(thread_id, handoff_id)
+            .await
+            .unwrap();
+        assert_eq!(delivered.status, ContextHandoffStatus::Delivered);
+        let captured = beta
+            .state
+            .captured_handoffs
+            .lock()
+            .expect("lock poisoned")
+            .clone();
+        assert_eq!(captured.len(), 2);
+        assert!(captured[0].is_some());
+        assert!(captured[1].is_some());
+
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `fork_thread` seeds the child cursor row, `reconfiguring_threads` blocks concurrent
+    /// `send_turn`, and `create_thread_with_locked_title` indexes the title in FTS5 atomically.
+    #[tokio::test]
+    async fn fork_seeds_cursor_reconfig_blocks_send_and_locked_title_is_fts_indexed() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        let alpha = Arc::new(ControlledAdapter::new(
+            "alpha",
+            Some("id-alpha"),
+            true,
+            false,
+        ));
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [alpha as Arc<dyn ProviderAdapter>],
+        )
+        .build()
+        .unwrap();
+
+        let created = runtime
+            .create_thread_with_locked_title(
+                CreateThread {
+                    workspace: workspace.clone(),
+                    worktree_path: None,
+                    worktree_branch: None,
+                    worktree_strategy: None,
+                    provider: ProviderLaunchSpec::new("alpha"),
+                    instance_id: None,
+                    permission_mode: None,
+                    model_id: None,
+                    reasoning_effort: None,
+                    side_chat_parent_thread_id: None,
+                },
+                Some("Nightly Audit Task".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.title.as_deref(), Some("Nightly Audit Task"));
+        assert!(created.is_title_locked);
+
+        let hits = runtime
+            .search_threads(ThreadSearchQuery {
+                query: "Nightly Audit".into(),
+                workspace_id: None,
+                limit: Some(10),
+                include_archived: false,
+            })
+            .await
+            .unwrap();
+        assert!(hits.hits.iter().any(|h| h.thread_id == created.id));
+
+        // Complete one turn so the parent has a bound native session and turn ordinal 1.
+        let mut sub = runtime.subscribe(created.id).await.unwrap();
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send_turn(created.id, turn_id, make_turn_input("seed fork"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id: id, status: TurnStatus::Completed, .. } if *id == turn_id)
+        })
+        .await;
+
+        let forked = runtime
+            .fork_thread(ForkThreadRequest {
+                source_thread_id: created.id,
+                up_to_turn_id: None,
+                target: ForkThreadTarget::CurrentRoot,
+                title: None,
+                worktree_branch_name: None,
+                worktree_start_head: None,
+            })
+            .await
+            .unwrap();
+        let child_cursors = runtime
+            .inner
+            .store
+            .read(move |s| s.list_thread_session_cursors(forked.thread.id))
+            .await
+            .unwrap();
+        assert_eq!(child_cursors.len(), 1);
+        assert_eq!(
+            child_cursors[0].continuation_identity.as_deref(),
+            Some("id-alpha")
+        );
+        assert_eq!(child_cursors[0].last_seen_turn_ordinal, 1);
+
+        // Holding an idle reconfiguration slot must reject concurrent `send_turn` with TurnInProgress.
+        let guard = runtime
+            .try_acquire_idle_reconfiguration(
+                created.id,
+                RuntimeError::Core(RuntimeCoreError::TurnInProgress),
+            )
+            .await
+            .unwrap();
+        let send_err = runtime
+            .send_turn(created.id, Uuid::new_v4(), make_turn_input("blocked"))
+            .await
+            .unwrap_err();
+        assert_eq!(send_err.code(), CommandFailureCode::TurnInProgress);
+        drop(guard);
+
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `DeltaResume` handoffs stay `Pending` if a resumed turn re-emits `SessionBound` and
+    /// `TurnStarted` before failing mid-flight, re-delivering delta context on the retry turn.
+    #[tokio::test]
+    async fn delta_resume_defers_confirmation_until_substantive_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        let alpha = Arc::new(ControlledAdapter::new(
+            "alpha",
+            Some("id-alpha"),
+            false,
+            false,
+        ));
+        let beta = Arc::new(ControlledAdapter::new("beta", Some("id-beta"), true, false));
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [
+                alpha.clone() as Arc<dyn ProviderAdapter>,
+                beta.clone() as Arc<dyn ProviderAdapter>,
+            ],
+        )
+        .build()
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, &workspace, "alpha").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let t1 = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, t1, make_turn_input("alpha-seed"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Completed, .. } if *turn_id == t1)
+        })
+        .await;
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+
+        // Switch to `beta` and finish one substantive turn so returning to `alpha` is `DeltaResume`.
+        runtime
+            .commit_provider_switch(CommitProviderSwitchRequest {
+                thread_id,
+                target_instance_id: "beta".into(),
+                target_model_id: None,
+                target_reasoning_effort: None,
+                carry_context: true,
+            })
+            .await
+            .unwrap();
+        drop(sub);
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let t2 = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, t2, make_turn_input("beta-delta"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Completed, .. } if *turn_id == t2)
+        })
+        .await;
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+
+        let back = runtime
+            .commit_provider_switch(CommitProviderSwitchRequest {
+                thread_id,
+                target_instance_id: "alpha".into(),
+                target_model_id: None,
+                target_reasoning_effort: None,
+                carry_context: true,
+            })
+            .await
+            .unwrap();
+        let delta_handoff_id = back.handoff.unwrap().id;
+        drop(sub);
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+
+        // Fail the first resumed turn on `alpha` AFTER re-emitting SessionBound + TurnStarted.
+        alpha
+            .state
+            .fail_after_bind_once
+            .store(true, Ordering::Release);
+        let t_fail = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, t_fail, make_turn_input("alpha-delta-fail"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Failed, .. } if *turn_id == t_fail)
+        })
+        .await;
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+        let still_pending = runtime
+            .get_thread_context_handoff(thread_id, delta_handoff_id)
+            .await
+            .unwrap();
+        assert_eq!(still_pending.status, ContextHandoffStatus::Pending);
+
+        let alpha_cursors_mid = runtime
+            .inner
+            .store
+            .read(move |s| s.list_thread_session_cursors(thread_id))
+            .await
+            .unwrap();
+        let alpha_ord_mid = alpha_cursors_mid
+            .iter()
+            .find(|c| c.instance_id == "alpha")
+            .unwrap()
+            .last_seen_turn_ordinal;
+        assert_eq!(alpha_ord_mid, 1);
+
+        let t3 = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, t3, make_turn_input("alpha-delta-retry"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Completed, .. } if *turn_id == t3)
+        })
+        .await;
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+        let delivered = runtime
+            .get_thread_context_handoff(thread_id, delta_handoff_id)
+            .await
+            .unwrap();
+        assert_eq!(delivered.status, ContextHandoffStatus::Delivered);
+        let alpha_captured = alpha
+            .state
+            .captured_handoffs
+            .lock()
+            .expect("lock poisoned")
+            .clone();
+        assert!(alpha_captured[1].is_some());
+        assert!(alpha_captured[2].is_some());
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `FullSummary` handoffs remain `Pending` when a turn fails after `SessionBound`,
+    /// `compact_thread` rejects `reconfiguring_threads`, and `Continue` preserves warm connections.
+    #[tokio::test]
+    async fn full_summary_survives_post_bind_failure_reconfig_blocks_compact_and_continue_keeps_warm_conn()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        let alpha = Arc::new(ControlledAdapter::new(
+            "alpha",
+            Some("id-alpha"),
+            true,
+            false,
+        ));
+        let beta = Arc::new(ControlledAdapter::new("beta", Some("id-beta"), true, false));
+        let runtime = RuntimeBuilder::new(
+            dir.path().join("agent.sqlite3"),
+            [
+                alpha.clone() as Arc<dyn ProviderAdapter>,
+                beta.clone() as Arc<dyn ProviderAdapter>,
+            ],
+        )
+        .build()
+        .unwrap();
+
+        let thread_id = new_thread(&runtime, &workspace, "alpha").await;
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        let t1 = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, t1, make_turn_input("alpha-1"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Completed, .. } if *turn_id == t1)
+        })
+        .await;
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+
+        // Warm connection on unchanged execution_path stays attached during ScheduledThreadPrepMode::Continue.
+        let thread = runtime
+            .inner
+            .store
+            .read(move |s| s.thread(thread_id))
+            .await
+            .unwrap();
+        let prep_req = crate::runtime::commands::PrepareScheduledThreadRequest {
+            thread_id,
+            mode: crate::runtime::commands::ScheduledThreadPrepMode::Continue,
+            permission_mode: pamu_provider_api::PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            execution_path: thread.execution_root().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+        };
+        let conn_gen_before = runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .connections
+            .get(&thread_id)
+            .map(|c| c.generation)
+            .expect("warm connection");
+        let _ = runtime
+            .prepare_scheduled_task_thread(prep_req)
+            .await
+            .unwrap();
+        let conn_gen_after = runtime
+            .inner
+            .state
+            .lock()
+            .await
+            .connections
+            .get(&thread_id)
+            .map(|c| c.generation);
+        assert_eq!(conn_gen_after, Some(conn_gen_before));
+
+        // Active reconfiguring_threads entry blocks compact_thread fail-fast.
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.reconfiguring_threads.insert(thread_id);
+        }
+        let compact_err = runtime
+            .compact_thread(crate::session_ops::CompactThreadRequest {
+                thread_id,
+                trigger: pamu_provider_api::CompactionTrigger::Manual,
+                custom_instructions: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            compact_err,
+            RuntimeError::Core(RuntimeCoreError::TurnInProgress)
+        ));
+        {
+            let mut state = runtime.inner.state.lock().await;
+            state.reconfiguring_threads.remove(&thread_id);
+        }
+
+        // Switch to beta (FullSummary) and fail beta's first turn AFTER SessionBound.
+        let switched = runtime
+            .commit_provider_switch(CommitProviderSwitchRequest {
+                thread_id,
+                target_instance_id: "beta".into(),
+                target_model_id: None,
+                target_reasoning_effort: None,
+                carry_context: true,
+            })
+            .await
+            .unwrap();
+        let handoff_id = switched.handoff.unwrap().id;
+        drop(sub);
+        let mut sub = runtime.subscribe(thread_id).await.unwrap();
+        beta.state
+            .fail_after_bind_once
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+
+        let fail_turn = Uuid::new_v4();
+        runtime
+            .send_turn(thread_id, fail_turn, make_turn_input("beta-post-bind-fail"))
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Failed, .. } if *turn_id == fail_turn)
+        })
+        .await;
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+
+        let still_pending = runtime
+            .get_thread_context_handoff(thread_id, handoff_id)
+            .await
+            .unwrap();
+        assert_eq!(still_pending.status, ContextHandoffStatus::Pending);
+        let beta_cursor_ord = runtime
+            .inner
+            .store
+            .read(move |s| s.list_thread_session_cursors(thread_id))
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|c| c.instance_id == "beta")
+            .unwrap()
+            .last_seen_turn_ordinal;
+        assert_eq!(beta_cursor_ord, 0);
+
+        // Retrying after the post-bind failure re-delivers handoff_context and confirms on completion.
+        let retry_turn = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread_id,
+                retry_turn,
+                make_turn_input("beta-post-bind-retry"),
+            )
+            .await
+            .unwrap();
+        next_change(&mut sub, Duration::from_secs(5), |c| {
+            matches!(c, ThreadChange::TurnState { turn_id, status: TurnStatus::Completed, .. } if *turn_id == retry_turn)
+        })
+        .await;
+        runtime.flush_committing_turns(thread_id).await.unwrap();
+
+        let delivered = runtime
+            .get_thread_context_handoff(thread_id, handoff_id)
+            .await
+            .unwrap();
+        assert_eq!(delivered.status, ContextHandoffStatus::Delivered);
+        let beta_captured = beta
+            .state
+            .captured_handoffs
+            .lock()
+            .expect("lock poisoned")
+            .clone();
+        assert_eq!(beta_captured.len(), 2);
+        assert!(beta_captured[0].is_some());
+        assert!(beta_captured[1].is_some());
+
+        runtime.shutdown().await;
+    }
+}

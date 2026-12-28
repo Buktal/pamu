@@ -10,15 +10,18 @@ use pamu_agent_runtime::{
 };
 use pamu_platform::http::{OutboundProxyConfig, configure_outbound_proxy, current_outbound_proxy};
 
-use super::settings::{
-    DesktopSettings, SettingsError, SettingsStore, apply_worktrees_directory_update,
-    validate_settings,
+use super::{
+    settings::{
+        DesktopSettings, SettingsError, SettingsStore, apply_worktrees_directory_update,
+        validate_settings,
+    },
+    transaction::HostConfigEffects,
 };
 
-/// Committed settings update outcome carrying optional provider catalog invalidation scope.
+/// Committed settings update outcome carrying unified post-commit invalidation effects.
 pub(crate) struct SettingsPatchCommit {
     pub updated: DesktopSettings,
-    pub catalog_invalidation: Option<Option<String>>,
+    pub effects: HostConfigEffects,
 }
 
 /// Typed domain failure produced while validating or committing a `DesktopSettingsPatch`.
@@ -44,46 +47,48 @@ pub(crate) fn commit_desktop_settings_patch(
 }
 
 /// Applies, validates, builds any updated outbound proxy client BEFORE atomic disk persistence,
-/// rolls back proxy state on disk-write failure, and commits `patch` under `settings.lock_mutation()`
-/// whenever provider fields are modified.
+/// rolls back proxy state on disk-write failure, and commits `patch` under the host mutation lock.
 pub(crate) fn commit_desktop_settings_patch_with_proxy(
     settings: &SettingsStore,
     patch: DesktopSettingsPatch,
     mut apply_proxy: impl FnMut(OutboundProxyConfig) -> Result<(), String>,
 ) -> Result<SettingsPatchCommit, SettingsPatchError> {
-    let touches_providers =
-        patch.default_provider_instance_id.is_some() || patch.provider_defaults.is_some();
-    let _mutation_guard = touches_providers.then(|| settings.lock_mutation());
-    let catalog_invalidation = resolve_catalog_invalidation(&patch);
-    let proxy_changed = patch.outbound_proxy.is_some();
-    let prev_proxy = proxy_changed.then(current_outbound_proxy);
-    let default_worktrees_base = settings.default_worktrees_base_directory();
-    let mut proxy_applied = false;
+    super::transaction::execute_locked_settings_mutation(settings, || {
+        let catalog_invalidation = resolve_catalog_invalidation(&patch);
+        let proxy_changed = patch.outbound_proxy.is_some();
+        let prev_proxy = proxy_changed.then(current_outbound_proxy);
+        let default_worktrees_base = settings.default_worktrees_base_directory();
+        let mut proxy_applied = false;
 
-    let result = settings.try_update::<(), SettingsPatchError>(|current| {
-        apply_desktop_settings_patch(current, patch, Some(&default_worktrees_base))?;
-        validate_settings(current)?;
-        if proxy_changed {
-            if apply_proxy(current.outbound_proxy.clone().into()).is_err() {
-                return Err(SettingsPatchError::ProxyApplyFailed);
+        let result = settings.try_update::<(), SettingsPatchError>(|current| {
+            apply_desktop_settings_patch(current, patch, Some(&default_worktrees_base))?;
+            validate_settings(current)?;
+            if proxy_changed {
+                if apply_proxy(current.outbound_proxy.clone().into()).is_err() {
+                    return Err(SettingsPatchError::ProxyApplyFailed);
+                }
+                proxy_applied = true;
             }
-            proxy_applied = true;
-        }
-        Ok(())
-    });
+            Ok(())
+        });
 
-    match result {
-        Ok((updated, ())) => Ok(SettingsPatchCommit {
-            updated,
-            catalog_invalidation,
-        }),
-        Err(err) => {
-            if proxy_applied && let Some(prev) = prev_proxy {
-                let _ = apply_proxy(prev);
+        match result {
+            Ok((updated, ())) => {
+                let effects = match catalog_invalidation {
+                    Some(Some(id)) => HostConfigEffects::default().invalidate_instance(id),
+                    Some(None) => HostConfigEffects::default().invalidate_all_catalogs(),
+                    None => HostConfigEffects::default(),
+                };
+                Ok(SettingsPatchCommit { updated, effects })
             }
-            Err(err)
+            Err(err) => {
+                if proxy_applied && let Some(prev) = prev_proxy {
+                    let _ = apply_proxy(prev);
+                }
+                Err(err)
+            }
         }
-    }
+    })
 }
 
 /// Determines which provider catalog cache entry (or all entries) must be invalidated for `patch`.
