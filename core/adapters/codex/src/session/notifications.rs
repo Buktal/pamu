@@ -135,16 +135,7 @@ impl Session {
             }
         }
         match turn["status"].as_str() {
-            Some("completed") => {
-                if self
-                    .turn
-                    .as_ref()
-                    .is_some_and(|t| t.is_compaction && !t.compaction_settled)
-                {
-                    self.complete_compaction_item(&Value::Null).await?;
-                }
-                self.finish(NativeOutcome::Completed, None).await
-            }
+            Some("completed") => self.finish(NativeOutcome::Completed, None).await,
             Some("interrupted") => self.finish(NativeOutcome::Interrupted, None).await,
             _ => {
                 let fallback_failure = self.turn.as_mut().and_then(|t| t.last_failure.take());
@@ -159,21 +150,6 @@ impl Session {
                     build_provider_failure(None, None, "Codex failed to complete this turn", None)
                 };
                 let summary = failure.summary.clone();
-                if let Some((turn_id, should_fail)) = self
-                    .turn
-                    .as_mut()
-                    .map(|t| (t.driver.id(), t.is_compaction && !t.compaction_settled))
-                    && should_fail
-                {
-                    if let Some(active) = self.turn.as_mut() {
-                        active.compaction_settled = true;
-                    }
-                    self.emit(ProviderEvent::CompactionFailed {
-                        turn_id,
-                        message: summary.clone(),
-                    })
-                    .await?;
-                }
                 self.finish(NativeOutcome::Failed(summary), Some(failure))
                     .await
             }
@@ -269,9 +245,6 @@ impl Session {
             return Ok(());
         }
         if item_type == "agentMessage" {
-            if self.turn.as_ref().is_some_and(|t| t.is_compaction) {
-                return Ok(());
-            }
             if let (Some(id), Some(text)) = (item["id"].as_str(), item["text"].as_str()) {
                 self.push(id, text, false).await?;
             }
@@ -385,9 +358,6 @@ impl Session {
 
     /// Appends to or reconciles an assistant text block, forwarding any resulting `TextDelta`.
     async fn push(&mut self, key: &str, text: &str, delta: bool) -> Result<(), String> {
-        if self.turn.as_ref().is_some_and(|t| t.is_compaction) {
-            return Ok(());
-        }
         let event = self
             .turn
             .as_mut()

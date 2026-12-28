@@ -15,12 +15,13 @@ use serde_json::Value;
 use tokio::time::timeout;
 
 use pamu_adapter_support::sessions::{
-    self, DEFAULT_META_MAX_BYTES, DEFAULT_META_MAX_LINES, DEFAULT_SCAN_MAX_TOTAL,
-    DEFAULT_SCAN_PAGE_SIZE,
+    self, DEFAULT_IMPORT_MAX_BYTES, DEFAULT_IMPORT_MAX_TURNS, DEFAULT_META_MAX_BYTES,
+    DEFAULT_META_MAX_LINES, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE,
+    ImportedHistoryCollector,
 };
 use pamu_provider_api::{
-    ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
+    ImportedToolSummary, NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest,
+    NativeSessionOpError, NativeSessionSummary, ResolvedProviderLaunch,
 };
 
 /// Per-file timeout ceiling when pre-reading Pi `.jsonl` metadata headers.
@@ -455,25 +456,36 @@ fn resolve_pi_active_branch_indices(parsed: &ParsedPiTreeFile) -> Vec<usize> {
     chain
 }
 
-/// Projects ordered lightweight Pi nodes into normalized user/assistant `ImportedTurnRecord` pairs.
-fn build_pi_imported_turns(
-    records: &[ParsedPiNode],
+/// Projects ordered lightweight Pi nodes into a bounded `NativeSessionHistory`.
+fn build_pi_imported_history(
+    native_session_id: String,
+    parsed: &ParsedPiTreeFile,
     ordered_indices: &[usize],
-) -> (Vec<ImportedTurnRecord>, bool) {
-    let mut acc = sessions::TurnPairAccumulator::with_max_response_bytes(MAX_PI_FIELD_BYTES);
+) -> NativeSessionHistory {
+    let mut collector = ImportedHistoryCollector::with_limits(
+        DEFAULT_IMPORT_MAX_TURNS,
+        MAX_PI_FIELD_BYTES,
+        DEFAULT_IMPORT_MAX_BYTES,
+    );
     for &idx in ordered_indices {
-        let Some((role, text, tools)) = records[idx].message.as_ref() else {
+        let Some((role, text, tools)) = parsed.records[idx].message.as_ref() else {
             continue;
         };
-        let entry_id = records[idx].entry_id.clone();
-        let ts = records[idx].timestamp_ms;
+        let entry_id = parsed.records[idx].entry_id.clone();
+        let ts = parsed.records[idx].timestamp_ms;
         if role.eq_ignore_ascii_case("user") {
-            acc.push_user(text.clone(), entry_id, ts);
+            collector.push_user_message(text, entry_id, ts);
         } else if role.eq_ignore_ascii_case("assistant") {
-            acc.push_assistant(text.clone(), tools.clone(), entry_id, ts, true);
+            collector.push_assistant_message(text, tools.clone(), entry_id, ts, true);
         }
     }
-    acc.finish_with_truncated()
+    collector.into_history(
+        native_session_id,
+        parsed.title.clone(),
+        parsed.workspace_path.as_ref().map(PathBuf::from),
+        None,
+        parsed.truncated,
+    )
 }
 
 /// Parses a Pi tree-structured `.jsonl` file, walking from the active leaf back to root along `parentId`.
@@ -484,22 +496,11 @@ pub(crate) fn parse_pi_tree_jsonl_history(
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
     let parsed = read_pi_tree_records(path, deadline)?;
     let ordered_indices = resolve_pi_active_branch_indices(&parsed);
-    let (turns, response_truncated) = build_pi_imported_turns(&parsed.records, &ordered_indices);
-    let title = parsed.title.or_else(|| {
-        turns
-            .first()
-            .and_then(|turn| sessions::compact_preview(&turn.prompt, 96))
-    });
-
-    Ok(NativeSessionHistory {
-        native_session_id: native_session_id.to_string(),
-        title,
-        workspace_path: parsed.workspace_path.map(PathBuf::from),
-        turns,
-        truncated: parsed.truncated || response_truncated,
-        omitted_turns: 0,
-        source_permission_mode: None,
-    })
+    Ok(build_pi_imported_history(
+        native_session_id.to_string(),
+        &parsed,
+        &ordered_indices,
+    ))
 }
 
 /// Extracts `(role, text, tool_summaries)` from one Pi JSONL message entry, skipping `toolResult` records.

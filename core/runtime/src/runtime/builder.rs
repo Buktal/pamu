@@ -272,6 +272,7 @@ fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mut
         pre_dispatch_turns: HashMap::new(),
         committing_turns: HashMap::new(),
         starting_send_turns: HashSet::new(),
+        reconfiguring_threads: HashSet::new(),
         write_leases: WriteLeaseRegistry::default(),
         compactions: CompactionRegistry::default(),
         pending_handoffs: lru::LruCache::new(

@@ -4,8 +4,8 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use pamu_provider_api::{
-    PermissionMode, ProviderAdapter, ResolvedProviderLaunch, ResolvedRuntimeContext,
-    SessionContext, WorkspaceSessionTrustPolicy,
+    PermissionMode, ProviderAdapter, ProviderCommand, ResolvedProviderLaunch,
+    ResolvedRuntimeContext, SessionContext, SubagentStatus, WorkspaceSessionTrustPolicy,
 };
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use crate::{
     model::Thread,
     runtime::{
         AgentRuntime,
-        state::{Connection, State},
+        state::{ActiveTurn, Connection, RuntimeInner, State},
     },
     support::now_epoch_millis,
 };
@@ -23,6 +23,70 @@ use super::{
     session::{ConnectionTask, run_connection, teardown_provider_connection},
     subagents::settle_drained_connection_subagents,
 };
+
+/// Detached provider connection handle and drained non-terminal subagents settled outside `Mutex<State>`.
+pub(in crate::runtime) struct DetachedConnection {
+    thread_id: Uuid,
+    connection: Option<(
+        Option<ActiveTurn>,
+        mpsc::Sender<ProviderCommand>,
+        watch::Receiver<()>,
+    )>,
+    drained_subagents: Vec<(Uuid, String, SubagentStatus)>,
+}
+
+impl DetachedConnection {
+    /// Returns whether a live provider connection was actually removed from `State::connections`.
+    pub(in crate::runtime) fn has_connection(&self) -> bool {
+        self.connection.is_some()
+    }
+
+    /// Settles drained subagent summaries and tears down the detached connection either inline or in the background.
+    pub(in crate::runtime) async fn settle_and_teardown(
+        self,
+        inner: &Arc<RuntimeInner>,
+        now_ms: i64,
+        background_teardown: bool,
+    ) {
+        settle_drained_connection_subagents(inner, self.thread_id, self.drained_subagents, now_ms)
+            .await;
+        if let Some((turn, commands, closed)) = self.connection {
+            if background_teardown {
+                let _ = inner.spawn_tracked(teardown_provider_connection(turn, commands, closed));
+            } else {
+                teardown_provider_connection(turn, commands, closed).await;
+            }
+        }
+    }
+}
+
+impl State {
+    /// Drains non-terminal subagents and removes any idle provider connection for `thread_id`.
+    /// Non-idle connections are marked `needs_restart` instead of removed so active turns and
+    /// write leases are never stranded when connection teardown exits.
+    pub(in crate::runtime) fn detach_connection(&mut self, thread_id: Uuid) -> DetachedConnection {
+        if self.connections.contains_key(&thread_id) && !self.is_connection_idle(thread_id) {
+            if let Some(conn) = self.connections.get_mut(&thread_id) {
+                conn.needs_restart = true;
+            }
+            return DetachedConnection {
+                thread_id,
+                connection: None,
+                drained_subagents: Vec::new(),
+            };
+        }
+        let drained_subagents = self.drain_connection_subagents(thread_id);
+        let connection = self
+            .connections
+            .remove(&thread_id)
+            .map(|conn| (conn.turn, conn.commands, conn.closed));
+        DetachedConnection {
+            thread_id,
+            connection,
+            drained_subagents,
+        }
+    }
+}
 
 /// Per-turn execution configuration applied when spawning or updating a provider connection.
 pub(in crate::runtime) struct ConnectionExecution {
@@ -207,9 +271,9 @@ impl AgentRuntime {
                 .collect();
             let mut removed = Vec::with_capacity(candidate_ids.len());
             for thread_id in candidate_ids {
-                let drained = state.drain_connection_subagents(thread_id);
-                if let Some(conn) = state.connections.remove(&thread_id) {
-                    removed.push((thread_id, conn.commands, conn.closed, drained));
+                let detached = state.detach_connection(thread_id);
+                if detached.has_connection() {
+                    removed.push(detached);
                 }
             }
             state.subscriptions.retain(|_, tx| tx.receiver_count() > 0);
@@ -231,11 +295,10 @@ impl AgentRuntime {
         };
         let count = stale.len();
         let now_ms = now_epoch_millis();
-        for (thread_id, commands, closed, drained) in stale {
-            settle_drained_connection_subagents(&self.inner, thread_id, drained, now_ms).await;
-            let _ = self
-                .inner
-                .spawn_tracked(teardown_provider_connection(None, commands, closed));
+        for detached in stale {
+            detached
+                .settle_and_teardown(&self.inner, now_ms, true)
+                .await;
         }
         count
     }

@@ -582,7 +582,12 @@ impl ScheduledTaskService {
         now_ms: i64,
     ) -> Result<InsertScheduledTaskRow, RuntimeError> {
         let title = normalize_and_validate_task_title(&fields.title)?;
-        validate_task_prompt(&fields.prompt, !fields.references.is_empty())?;
+        let has_non_text_tokens = !fields.references.is_empty()
+            || !super::runner::extract_skills_from_rich_prompt_json(
+                fields.rich_prompt_json.as_deref(),
+            )
+            .is_empty();
+        validate_task_prompt(&fields.prompt, has_non_text_tokens)?;
         validate_task_rich_payload(fields.rich_prompt_json.as_deref(), &fields.references)?;
         let gate_command = normalize_and_validate_gate_command(fields.gate_command.as_deref())?;
         let schedule = normalize_and_validate_schedule(&fields.schedule, now_ms, fields.enabled)?;

@@ -26,7 +26,7 @@
     },
     "apps/desktop": {
       "name": "@pamu/desktop",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "dependencies": {
         "@aiden0z/pptx-renderer": "1.4.0",
         "@base-ui/react": "^1.10.0",

@@ -122,18 +122,15 @@ pub async fn probe_local_cli_version(
     builtin: Option<BuiltinProvider>,
     data_dir: Option<&Path>,
 ) -> LocalVersionProbe {
-    if builtin == Some(BuiltinProvider::Antigravity)
-        && let Some(dir) = data_dir
-    {
-        let dir_owned = dir.to_path_buf();
-        let exe_owned = executable.to_path_buf();
-        if let Ok(Some(cached)) = tokio::task::spawn_blocking(move || {
-            pamu_adapters::antigravity::version_cache::lookup_cached_version(&dir_owned, &exe_owned)
-        })
+    if builtin == Some(BuiltinProvider::Antigravity) {
+        return match pamu_adapters::antigravity::probe_antigravity_executable_version(
+            executable, data_dir,
+        )
         .await
         {
-            return classify_version_stdout(&cached);
-        }
+            Ok(ver) => classify_version_stdout(&ver),
+            Err(err) => LocalVersionProbe::InstalledButBroken(err.message),
+        };
     }
 
     let exe_owned = executable.to_path_buf();
@@ -142,6 +139,7 @@ pub async fn probe_local_cli_version(
     })
     .await
     .unwrap_or_else(|_| executable.to_path_buf());
+
     let command = match process::cli_command(&launch_target) {
         Ok(cmd) => cmd,
         Err(err) => return LocalVersionProbe::InstalledButBroken(err),
@@ -156,23 +154,7 @@ pub async fn probe_local_cli_version(
         Ok(output) => output,
         Err(err) => return LocalVersionProbe::InstalledButBroken(err.message),
     };
-    let result = classify_version_stdout(&combined);
-
-    if builtin == Some(BuiltinProvider::Antigravity)
-        && let Some(dir) = data_dir
-        && let LocalVersionProbe::FoundSemver(ref ver) = result
-    {
-        let dir_owned = dir.to_path_buf();
-        let exe_owned = executable.to_path_buf();
-        let ver_owned = ver.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _ = pamu_adapters::antigravity::version_cache::store_cached_version(
-                &dir_owned, &exe_owned, &ver_owned,
-            );
-        })
-        .await;
-    }
-    result
+    classify_version_stdout(&combined)
 }
 
 /// Classifies stdout/stderr from a zero-exit `--version` run into semver or non-semver unknown version.

@@ -21,6 +21,22 @@ export interface ComposerRichDraft {
 
 export type ComposerRichDraftPayload = ComposerRichDraft;
 
+// Returns whether a rich composer draft contains structured `@` workspace references or `$` skills.
+export function hasRichDraftTokens(
+  richDraft:
+    | {
+        references?: readonly WorkspaceReference[];
+        skills?: readonly SkillReference[];
+      }
+    | null
+    | undefined,
+): boolean {
+  return (
+    (richDraft?.references?.length ?? 0) > 0 ||
+    (richDraft?.skills?.length ?? 0) > 0
+  );
+}
+
 export interface DraftTruncationResult {
   text: string;
   truncated: boolean;
@@ -86,9 +102,7 @@ export function upsertBoundedDraft(
   maxBytes: number = MAX_THREAD_DRAFT_BYTES,
   richDraft?: ComposerRichDraft | null,
 ): BoundedDraftState {
-  const hasReferences = Boolean(richDraft && richDraft.references.length > 0);
-  const hasSkills = Boolean(richDraft?.skills && richDraft.skills.length > 0);
-  if (rawDraft.length === 0 && !hasReferences && !hasSkills) {
+  if (rawDraft.length === 0 && !hasRichDraftTokens(richDraft)) {
     return removeBoundedDraft(state, threadId);
   }
 

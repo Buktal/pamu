@@ -9,6 +9,7 @@ use pamu_agent_runtime::{BACKUP_TEMP_PREFIX, CommandFailureCode, CredentialsVaul
 use super::{
     secrets::{InstanceSecretStore, SecretStoreError},
     settings::{SettingsError, SettingsStore},
+    transaction::HostConfigEffects,
 };
 use crate::lifecycle::startup::DATABASE_FILE_NAME;
 
@@ -37,49 +38,55 @@ impl CredentialsVaultResetError {
     }
 }
 
-/// Result of resetting the local credential vault alongside affected external MCP server IDs
-/// whose live router sessions must be invalidated by the desktop host.
+/// Result of resetting the local credential vault alongside unified post-commit invalidation effects.
 #[derive(Debug, PartialEq, Eq)]
 pub struct CredentialsVaultResetOutcome {
     pub result: CredentialsVaultResetResult,
-    pub affected_external_mcp_ids: Vec<String>,
+    pub effects: HostConfigEffects,
 }
 
 /// Clears all `sec_*` references across persisted provider instances and external MCP servers
-/// before removing `secrets.enc` and any stale OS keyring entry under `lock_mutation()`.
+/// before removing `secrets.enc` and any stale OS keyring entry under the host transaction lock.
 pub fn reset_credentials_vault(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
 ) -> Result<CredentialsVaultResetOutcome, CredentialsVaultResetError> {
-    // Hold `mutation_lock` across both steps; clear settings refs first so a settings I/O failure
+    // Hold the mutation lock across both steps; clear settings refs first so a settings I/O failure
     // never destroys the encrypted vault while leaving dangling `sec_*` references behind.
-    let _mutation = settings.lock_mutation();
-    let (_, (cleared_secret_refs, affected_external_mcp_ids)) = settings
-        .try_update::<(usize, Vec<String>), SettingsError>(|cfg| {
-            let mut cleared = 0usize;
-            for instance in cfg.provider_instances.values_mut() {
-                cleared += instance.clear_secret_refs();
-            }
-            let mut affected_mcp_ids = Vec::new();
-            for (server_id, server) in cfg.external_mcp_servers.iter_mut() {
-                let server_cleared = server.clear_secret_refs();
-                if server_cleared > 0 {
-                    cleared += server_cleared;
-                    affected_mcp_ids.push(server_id.clone());
+    super::transaction::execute_locked_settings_mutation(settings, || {
+        let (_, (cleared_secret_refs, affected_external_mcp_ids)) = settings
+            .try_update::<(usize, Vec<String>), SettingsError>(|cfg| {
+                let mut cleared = 0usize;
+                for instance in cfg.provider_instances.values_mut() {
+                    cleared += instance.clear_secret_refs();
                 }
-            }
-            Ok((cleared, affected_mcp_ids))
+                let mut affected_mcp_ids = Vec::new();
+                for (server_id, server) in cfg.external_mcp_servers.iter_mut() {
+                    let server_cleared = server.clear_secret_refs();
+                    if server_cleared > 0 {
+                        cleared += server_cleared;
+                        affected_mcp_ids.push(server_id.clone());
+                    }
+                }
+                Ok((cleared, affected_mcp_ids))
+            })
+            .map_err(CredentialsVaultResetError::Settings)?;
+        let removed_vault_file = secrets
+            .reset_vault()
+            .map_err(CredentialsVaultResetError::SecretStore)?;
+        let mut effects = HostConfigEffects::default()
+            .with_codex_watcher()
+            .invalidate_all_catalogs();
+        for server_id in affected_external_mcp_ids {
+            effects = effects.notify_external_mcp(server_id);
+        }
+        Ok(CredentialsVaultResetOutcome {
+            result: CredentialsVaultResetResult {
+                removed_vault_file,
+                cleared_secret_refs,
+            },
+            effects,
         })
-        .map_err(CredentialsVaultResetError::Settings)?;
-    let removed_vault_file = secrets
-        .reset_vault()
-        .map_err(CredentialsVaultResetError::SecretStore)?;
-    Ok(CredentialsVaultResetOutcome {
-        result: CredentialsVaultResetResult {
-            removed_vault_file,
-            cleared_secret_refs,
-        },
-        affected_external_mcp_ids,
     })
 }
 

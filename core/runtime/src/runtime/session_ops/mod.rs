@@ -3,10 +3,11 @@
 
 pub(in crate::runtime) mod fork;
 pub(crate) mod handoff;
+mod handoff_delivery;
 pub(in crate::runtime) mod import;
 mod provider_switch;
 
 pub use self::fork::ForkPolicy;
 pub(crate) use self::fork::ForkWorktreeDestination;
+pub(in crate::runtime) use self::handoff_delivery::PendingHandoff;
 pub use self::import::ImportPolicy;
-pub(in crate::runtime) use self::provider_switch::PendingHandoff;

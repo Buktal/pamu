@@ -39,6 +39,7 @@ import {
   useLayoutStore,
   useLifecycleStore,
   useNavigationStore,
+  useSelectionQuoteStore,
   useSettingsStore,
   utf8ByteLength,
 } from "@/state";
@@ -866,6 +867,56 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     } finally {
       useDraftStore.getState().reset();
       fakeBridge.restore();
+    }
+  });
+
+  test("moveQuotes preserves siblings at MAX_CACHED_THREADS and 9th side-chat eviction clears quotes", () => {
+    const quotes = useSelectionQuoteStore.getState();
+    quotes.reset();
+    useLayoutStore.getState().pruneDynamicTabsForThread(null);
+    try {
+      for (let i = 0; i < MAX_CACHED_THREADS; i += 1) {
+        quotes.appendQuote(`scope-${i}`, {
+          id: `q-${i}`,
+          sourceKind: "assistant",
+          text: `quote-${i}`,
+        });
+      }
+      expect(
+        Object.keys(useSelectionQuoteStore.getState().quotesByScope),
+      ).toHaveLength(MAX_CACHED_THREADS);
+      useSelectionQuoteStore.getState().moveQuotes("scope-0", "scope-new");
+      const afterMove = useSelectionQuoteStore.getState().quotesByScope;
+      expect(Object.keys(afterMove)).toHaveLength(MAX_CACHED_THREADS);
+      expect(afterMove["scope-0"]).toBeUndefined();
+      expect(afterMove["scope-1"]).toBeDefined();
+      expect(afterMove["scope-new"]?.[0]?.text).toBe("quote-0");
+
+      const firstTabId = useLayoutStore.getState().openSideChatTab({
+        parentThreadId: "parent-evict",
+        childThreadId: null,
+        draftKey: "d-0",
+        title: "Draft 0",
+      });
+      useSelectionQuoteStore.getState().appendQuote(firstTabId, {
+        id: "q-evict",
+        sourceKind: "assistant",
+        text: "evict me",
+      });
+      for (let i = 1; i <= 8; i += 1) {
+        useLayoutStore.getState().openSideChatTab({
+          parentThreadId: "parent-evict",
+          childThreadId: null,
+          draftKey: `d-${i}`,
+          title: `Draft ${i}`,
+        });
+      }
+      expect(
+        useSelectionQuoteStore.getState().quotesByScope[firstTabId],
+      ).toBeUndefined();
+    } finally {
+      useSelectionQuoteStore.getState().reset();
+      useLayoutStore.getState().pruneDynamicTabsForThread(null);
     }
   });
 });

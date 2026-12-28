@@ -16,12 +16,7 @@ use crate::{
     workspace::{canonicalize_local_workspace, identity_key_for_stored_path, inspect_workspace},
 };
 
-use crate::runtime::{
-    AgentRuntime,
-    catalog::effective_config_fingerprint,
-    connection::{settle_drained_connection_subagents, teardown_provider_connection},
-    state::State,
-};
+use crate::runtime::{AgentRuntime, catalog::effective_config_fingerprint, state::State};
 
 impl AgentRuntime {
     /// Lists all registered provider descriptions.
@@ -264,33 +259,24 @@ impl AgentRuntime {
                     }
                 }
             }
-            let matching_ids: Vec<(Uuid, bool)> = state
+            let matching_ids: Vec<Uuid> = state
                 .connections
                 .iter()
                 .filter(|(_, conn)| {
                     identity_key_for_stored_path(&conn.workspace.to_string_lossy()).1 == old_key
                 })
-                .map(|(&thread_id, _)| (thread_id, state.is_connection_idle(thread_id)))
+                .map(|(&thread_id, _)| thread_id)
                 .collect();
-            let mut removed = Vec::new();
-            for (thread_id, is_idle) in matching_ids {
-                if is_idle {
-                    let drained = state.drain_connection_subagents(thread_id);
-                    if let Some(conn) = state.connections.remove(&thread_id) {
-                        removed.push((thread_id, conn.commands, conn.closed, drained));
-                    }
-                } else if let Some(conn) = state.connections.get_mut(&thread_id) {
-                    conn.needs_restart = true;
-                }
-            }
-            removed
+            matching_ids
+                .into_iter()
+                .map(|thread_id| state.detach_connection(thread_id))
+                .collect::<Vec<_>>()
         };
         let now_ms = now_epoch_millis();
-        for (thread_id, commands, closed, drained) in stale_connections {
-            settle_drained_connection_subagents(&self.inner, thread_id, drained, now_ms).await;
-            self.inner
-                .task_tracker
-                .spawn(teardown_provider_connection(None, commands, closed));
+        for detached in stale_connections {
+            detached
+                .settle_and_teardown(&self.inner, now_ms, true)
+                .await;
         }
     }
 

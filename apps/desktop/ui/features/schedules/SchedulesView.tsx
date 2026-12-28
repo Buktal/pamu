@@ -13,6 +13,7 @@ import { SettingsPageContainer } from "@/components/SettingsLayout";
 import { ScheduleEditorSection } from "./ScheduleEditorSection";
 import { SchedulesListSection } from "./SchedulesListSection";
 import type {
+  ScheduleBreadcrumbItem,
   SchedulePromptComposerProps,
   SchedulePromptComposerValue,
 } from "./schedulesModel";
@@ -24,6 +25,10 @@ export interface SchedulesViewProps {
   defaultInstanceId: string;
   defaultModelId: string | null;
   defaultReasoningEffort: string | null;
+  resetNonce?: number;
+  onBreadcrumbChange?: (
+    items: readonly ScheduleBreadcrumbItem[] | null,
+  ) => void;
   resolveWorkspaceDefaults?: (workspaceId: string | null) => {
     instanceId: string;
     permissionMode: import("@pamu/contracts").PermissionMode;
@@ -45,6 +50,8 @@ export function SchedulesView(props: SchedulesViewProps) {
     defaultInstanceId: props.defaultInstanceId,
     defaultModelId: props.defaultModelId,
     defaultReasoningEffort: props.defaultReasoningEffort,
+    resetNonce: props.resetNonce,
+    onBreadcrumbChange: props.onBreadcrumbChange,
     resolveWorkspaceDefaults: props.resolveWorkspaceDefaults,
     validateComposerBeforeSave: props.validateComposerBeforeSave,
   });

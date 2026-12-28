@@ -8,11 +8,11 @@ use uuid::Uuid;
 use pamu_adapter_support::{
     session::NdjsonChannel,
     stdio::JsonProcess,
-    turn::{NativeOutcome, TurnDriver},
+    turn::{NativeOutcome, TurnDriver, build_compaction_rejection_events},
 };
 use pamu_provider_api::{
     CompactionTrigger, InteractionReply, InteractionRequest, ProviderCommand, ProviderEvent,
-    ProviderFailure, SessionContext, TurnInput, TurnStatus,
+    ProviderFailure, SessionContext, TurnInput,
 };
 
 use crate::{
@@ -109,8 +109,9 @@ impl Session {
         {
             let failure = build_pi_failure(None, error.clone(), None);
             let driver = TurnDriver::<Value>::new(turn_id);
-            let event = driver.finish_with_failure(NativeOutcome::Failed(error), Some(failure));
-            self.emit(event).await?;
+            for event in driver.finish_events(NativeOutcome::Failed(error), Some(failure), None) {
+                self.emit(event).await?;
+            }
             return Ok(());
         }
 
@@ -146,23 +147,12 @@ impl Session {
         custom_instructions: Option<String>,
     ) -> Result<(), String> {
         if self.turn.is_some() {
-            let message =
-                "Pi already has an active turn; cannot compact context concurrently".to_string();
-            let failure = build_pi_failure(None, message.clone(), None);
-            let _ = self
-                .emit(ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: message.clone(),
-                })
-                .await;
-            let _ = self
-                .emit(ProviderEvent::TurnFinished {
-                    turn_id,
-                    status: TurnStatus::Failed,
-                    error: Some(message),
-                    failure: Some(failure),
-                })
-                .await;
+            for event in build_compaction_rejection_events(
+                turn_id,
+                "Pi already has an active turn; cannot compact context concurrently",
+            ) {
+                let _ = self.emit(event).await;
+            }
             return Ok(());
         }
         self.emit(ProviderEvent::SessionBound {
@@ -297,18 +287,6 @@ impl Session {
             .is_some_and(|turn| event["id"].as_str() == Some(&turn.prompt_id));
         if matches_prompt && event["success"] != true {
             let error = error_text(event);
-            if let Some(turn_id) = self
-                .turn
-                .as_ref()
-                .filter(|t| t.is_compact)
-                .map(|t| t.driver.id())
-            {
-                self.emit(ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: error.clone(),
-                })
-                .await?;
-            }
             let failure = build_pi_failure(None, error.clone(), None);
             self.finish(NativeOutcome::Failed(error), Some(failure))
                 .await?;
@@ -318,29 +296,33 @@ impl Session {
 
     /// Emits `TurnStarted` (if needed) and structured `CompactionStarted` when Pi begins compaction.
     async fn handle_compaction_start(&mut self, force_auto: bool) -> Result<(), String> {
-        let Some((turn_id, trigger, started)) = self.turn.as_mut().map(|turn| {
-            let trigger = if turn.is_compact && !force_auto {
+        let Some((started, compaction_ev)) = self.turn.as_mut().map(|turn| {
+            let trigger = if turn.driver.is_manual_compaction() && !force_auto {
                 CompactionTrigger::Manual
             } else {
                 CompactionTrigger::Auto
             };
-            (turn.driver.id(), trigger, turn.driver.mark_started())
+            (
+                turn.driver.mark_started(),
+                turn.driver.begin_compaction_with_trigger(trigger),
+            )
         }) else {
             return Ok(());
         };
         if let Some(started) = started {
             self.emit(started).await?;
         }
-        self.emit(ProviderEvent::CompactionStarted { turn_id, trigger })
-            .await
+        if let Some(ev) = compaction_ev {
+            self.emit(ev).await?;
+        }
+        Ok(())
     }
 
     /// Emits structured `CompactionCompleted` / `CompactionFailed` on `compaction_end` / `auto_compaction_end`.
     async fn handle_compaction_end(&mut self, event: &Value) -> Result<(), String> {
-        let Some((turn_id, is_compact, started)) = self.turn.as_mut().map(|turn| {
+        let Some((is_compact, started)) = self.turn.as_mut().map(|turn| {
             (
-                turn.driver.id(),
-                turn.is_compact,
+                turn.driver.is_manual_compaction(),
                 turn.driver.mark_started(),
             )
         }) else {
@@ -352,12 +334,12 @@ impl Session {
         if event["aborted"] == true {
             if is_compact {
                 self.finish(NativeOutcome::Interrupted, None).await?;
-            } else {
-                self.emit(ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: "Pi auto-compaction cancelled".into(),
-                })
-                .await?;
+            } else if let Some(ev) = self
+                .turn
+                .as_mut()
+                .and_then(|turn| turn.driver.fail_compaction("Pi auto-compaction cancelled"))
+            {
+                self.emit(ev).await?;
             }
             return Ok(());
         }
@@ -365,22 +347,23 @@ impl Session {
             let summary = result
                 .get("summary")
                 .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
                 .map(str::to_string);
             let usage = parse_pi_context_usage(result);
-            self.emit(ProviderEvent::CompactionCompleted {
-                turn_id,
-                summary,
-                usage,
-            })
-            .await?;
-            if let Some(usage) = usage {
-                self.emit(ProviderEvent::ContextUsageUpdated {
-                    turn_id: Some(turn_id),
-                    usage,
-                })
-                .await?;
+            let events = self
+                .turn
+                .as_mut()
+                .map(|turn| turn.driver.complete_compaction(summary, usage))
+                .unwrap_or_default();
+            for ev in events {
+                self.emit(ev).await?;
+            }
+            if let Some(usage) = usage
+                && let Some(ev) = self
+                    .turn
+                    .as_mut()
+                    .and_then(|turn| turn.driver.record_context_usage(usage))
+            {
+                self.emit(ev).await?;
             }
             if is_compact {
                 self.finish(NativeOutcome::Completed, None).await?;
@@ -390,15 +373,16 @@ impl Session {
                 .as_str()
                 .unwrap_or("Pi context compaction failed")
                 .to_string();
-            self.emit(ProviderEvent::CompactionFailed {
-                turn_id,
-                message: msg.clone(),
-            })
-            .await?;
             if is_compact {
                 let failure = build_pi_failure(None, msg.clone(), None);
                 self.finish(NativeOutcome::Failed(msg), Some(failure))
                     .await?;
+            } else if let Some(ev) = self
+                .turn
+                .as_mut()
+                .and_then(|turn| turn.driver.fail_compaction(msg))
+            {
+                self.emit(ev).await?;
             }
         }
         Ok(())
@@ -443,13 +427,10 @@ impl Session {
         outcome: NativeOutcome,
         failure: Option<ProviderFailure>,
     ) -> Result<(), String> {
-        if let Some(mut turn) = self.turn.take() {
-            let turn_id = turn.driver.id();
-            if let Some(usage) = turn.take_usage_report(self.applied_model.as_deref()) {
-                self.emit(ProviderEvent::TurnUsageRecorded { turn_id, usage })
-                    .await?;
+        if let Some(turn) = self.turn.take() {
+            for event in turn.finish_events(outcome, failure, self.applied_model.as_deref()) {
+                self.emit(event).await?;
             }
-            self.emit(turn.finish(outcome, failure)).await?;
         }
         Ok(())
     }

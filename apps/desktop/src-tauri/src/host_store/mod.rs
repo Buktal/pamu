@@ -9,6 +9,7 @@ pub(crate) mod secret_patches;
 pub mod secrets;
 pub mod settings;
 pub(crate) mod settings_patch;
+pub(crate) mod transaction;
 
 #[cfg(test)]
 pub(crate) mod tests;

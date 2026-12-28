@@ -26,6 +26,7 @@ export const shellLocale = defineLocaleBundle({
       reloadWindow: "重新加载窗口",
     },
     titlebar: {
+      breadcrumbAria: "页面路径",
       toggleSidebar: "展开或收起侧栏",
       toggleSidePane: "展开或收起右侧面板",
       toggleTerminal: "展开或收起底部终端",
@@ -349,6 +350,7 @@ export const shellLocale = defineLocaleBundle({
       reloadWindow: "Reload window",
     },
     titlebar: {
+      breadcrumbAria: "Breadcrumb",
       toggleSidebar: "Toggle sidebar",
       toggleSidePane: "Toggle right side pane",
       toggleTerminal: "Toggle bottom terminal",

@@ -41,9 +41,23 @@ pub(crate) const MAX_STREAM_SUBSCRIPTIONS: usize = 128;
 /// Upper bound on running thread entries tracked for lag-resync idle reconciliation.
 pub(crate) const MAX_TRACKED_ACTIVE_THREADS: usize = 256;
 
-/// Bounded LRU tracker mapping running `thread_id` values to their optional `workspace_id`.
+/// Workspace and optional side-chat parent metadata tracked for one running thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TrackedThreadContext {
+    pub workspace_id: Option<Uuid>,
+    pub side_chat_parent_thread_id: Option<Uuid>,
+}
+
+/// Stale thread entry drained during lag-resync idle reconciliation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StaleTrackedThread {
+    pub thread_id: Uuid,
+    pub context: TrackedThreadContext,
+}
+
+/// Bounded LRU tracker mapping running `thread_id` values to their `TrackedThreadContext`.
 pub(crate) struct BoundedActiveThreadTracker {
-    entries: LruCache<Uuid, Option<Uuid>>,
+    entries: LruCache<Uuid, TrackedThreadContext>,
 }
 
 impl BoundedActiveThreadTracker {
@@ -56,8 +70,19 @@ impl BoundedActiveThreadTracker {
     }
 
     /// Inserts or refreshes a running thread entry, evicting the oldest entry at capacity.
-    pub(crate) fn mark_running(&mut self, thread_id: Uuid, workspace_id: Option<Uuid>) {
-        self.entries.put(thread_id, workspace_id);
+    pub(crate) fn mark_running(
+        &mut self,
+        thread_id: Uuid,
+        workspace_id: Option<Uuid>,
+        side_chat_parent_thread_id: Option<Uuid>,
+    ) {
+        self.entries.put(
+            thread_id,
+            TrackedThreadContext {
+                workspace_id,
+                side_chat_parent_thread_id,
+            },
+        );
     }
 
     /// Removes a thread entry once it leaves the running state.
@@ -65,21 +90,24 @@ impl BoundedActiveThreadTracker {
         self.entries.pop(thread_id);
     }
 
-    /// Returns the cached workspace ID for a running thread without mutating eviction order.
-    pub(crate) fn workspace_id(&self, thread_id: &Uuid) -> Option<Uuid> {
-        self.entries.peek(thread_id).copied().flatten()
+    /// Returns the full tracked context for a running thread without mutating eviction order.
+    pub(crate) fn context(&self, thread_id: &Uuid) -> TrackedThreadContext {
+        self.entries.peek(thread_id).copied().unwrap_or_default()
     }
 
     /// Removes and returns all tracked entries no longer present in `active_ids`.
-    pub(crate) fn drain_stale(&mut self, active_ids: &HashSet<Uuid>) -> Vec<(Uuid, Option<Uuid>)> {
-        let stale_entries: Vec<(Uuid, Option<Uuid>)> = self
+    pub(crate) fn drain_stale(&mut self, active_ids: &HashSet<Uuid>) -> Vec<StaleTrackedThread> {
+        let stale_entries: Vec<StaleTrackedThread> = self
             .entries
             .iter()
             .filter(|(id, _)| !active_ids.contains(id))
-            .map(|(id, ws)| (*id, *ws))
+            .map(|(id, context)| StaleTrackedThread {
+                thread_id: *id,
+                context: *context,
+            })
             .collect();
-        for (id, _) in &stale_entries {
-            self.entries.pop(id);
+        for entry in &stale_entries {
+            self.entries.pop(&entry.thread_id);
         }
         stale_entries
     }
@@ -497,13 +525,30 @@ async fn resync_thread_activity(
         .expect("thread activity tracker mutex poisoned")
         .drain_stale(&active_ids);
     for turn in summary.active_turns {
-        let workspace_id = tracked
-            .lock()
-            .expect("thread activity tracker mutex poisoned")
-            .workspace_id(&turn.thread_id);
+        let context = {
+            let mut tracker = tracked
+                .lock()
+                .expect("thread activity tracker mutex poisoned");
+            let existing = tracker.context(&turn.thread_id);
+            let workspace_id = existing.workspace_id.or(turn.workspace_id);
+            let side_chat_parent_thread_id = existing
+                .side_chat_parent_thread_id
+                .or(turn.side_chat_parent_thread_id);
+            if existing.workspace_id != workspace_id
+                || existing.side_chat_parent_thread_id != side_chat_parent_thread_id
+                || (workspace_id.is_some() || side_chat_parent_thread_id.is_some())
+            {
+                tracker.mark_running(turn.thread_id, workspace_id, side_chat_parent_thread_id);
+            }
+            TrackedThreadContext {
+                workspace_id,
+                side_chat_parent_thread_id,
+            }
+        };
         let _ = RuntimeThreadActivityPushEvent(ThreadActivityEvent {
             thread_id: turn.thread_id,
-            workspace_id,
+            workspace_id: context.workspace_id,
+            side_chat_parent_thread_id: context.side_chat_parent_thread_id,
             turn_id: Some(turn.turn_id),
             status: ThreadActivityStatus::Running,
             has_pending_interaction: pending_threads.contains(&turn.thread_id),
@@ -511,13 +556,14 @@ async fn resync_thread_activity(
         })
         .emit_to(&host, MAIN_WINDOW);
     }
-    for (thread_id, workspace_id) in stale {
+    for entry in stale {
         let _ = RuntimeThreadActivityPushEvent(ThreadActivityEvent {
-            thread_id,
-            workspace_id,
+            thread_id: entry.thread_id,
+            workspace_id: entry.context.workspace_id,
+            side_chat_parent_thread_id: entry.context.side_chat_parent_thread_id,
             turn_id: None,
             status: ThreadActivityStatus::Idle,
-            has_pending_interaction: pending_threads.contains(&thread_id),
+            has_pending_interaction: pending_threads.contains(&entry.thread_id),
             completed_at: None,
         })
         .emit_to(&host, MAIN_WINDOW);
@@ -544,7 +590,11 @@ fn spawn_thread_activity_forwarder(app: &AppHandle, exit: &ExitCoordinator, runt
                     .lock()
                     .expect("thread activity tracker mutex poisoned");
                 if event.status == ThreadActivityStatus::Running {
-                    tracker.mark_running(event.thread_id, event.workspace_id);
+                    tracker.mark_running(
+                        event.thread_id,
+                        event.workspace_id,
+                        event.side_chat_parent_thread_id,
+                    );
                 } else {
                     tracker.mark_idle(&event.thread_id);
                 }

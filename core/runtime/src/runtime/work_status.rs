@@ -100,6 +100,7 @@ pub(in crate::runtime) struct ThreadWorkStatus {
     pub live_active_turn: bool,
     pub pre_dispatch: bool,
     pub starting_send: bool,
+    pub reconfiguring: bool,
     pub write_lease_queued: bool,
     pub compaction_active: bool,
     pub compaction_starting: bool,
@@ -117,6 +118,7 @@ impl ThreadWorkStatus {
             || self.live_active_turn
             || self.pre_dispatch
             || self.starting_send
+            || self.reconfiguring
             || self.compaction_active
             || self.compaction_starting
             || self.compaction_promoting
@@ -139,6 +141,7 @@ impl ThreadWorkStatus {
             || self.live_active_turn
             || self.pre_dispatch
             || self.starting_send
+            || self.reconfiguring
             || self.write_lease_queued
             || self.compaction_promoting
             || self.post_compaction_queued
@@ -149,6 +152,7 @@ impl ThreadWorkStatus {
         self.connection_turn
             || self.live_active_turn
             || self.pre_dispatch
+            || self.reconfiguring
             || self.write_lease_queued
             || self.compaction_active
             || self.compaction_starting
@@ -176,6 +180,7 @@ impl State {
             live_active_turn,
             pre_dispatch: self.pre_dispatch_turns.contains_key(&thread_id),
             starting_send: self.starting_send_turns.contains(&thread_id),
+            reconfiguring: self.reconfiguring_threads.contains(&thread_id),
             write_lease_queued: self.write_leases.has_queued_turn(thread_id),
             compaction_active: self.compactions.is_any_active(thread_id),
             compaction_starting: self.compactions.is_starting(thread_id),
@@ -194,6 +199,7 @@ impl State {
         ids.extend(self.live_turns.keys().copied());
         ids.extend(self.pre_dispatch_turns.keys().copied());
         ids.extend(self.starting_send_turns.iter().copied());
+        ids.extend(self.reconfiguring_threads.iter().copied());
         for (thread_id, _) in self.write_leases.all_queued() {
             ids.insert(thread_id);
         }
@@ -211,12 +217,65 @@ impl State {
     }
 }
 
+impl super::AgentRuntime {
+    /// Atomically reserves the idle reconfiguration slot for `thread_id`, failing with `busy_error`
+    /// if the thread has any active, queued, interaction, subagent, or concurrent reconfiguration work.
+    pub(in crate::runtime) async fn try_acquire_idle_reconfiguration(
+        &self,
+        thread_id: Uuid,
+        busy_error: crate::RuntimeError,
+    ) -> Result<ThreadSlotGuard, crate::RuntimeError> {
+        let mut state = self.inner.state.lock().await;
+        state.ensure_thread_mutable(thread_id)?;
+        if state.thread_work_status(thread_id).has_any_blocking_work() {
+            return Err(busy_error);
+        }
+        state.reconfiguring_threads.insert(thread_id);
+        Ok(ThreadSlotGuard::reconfiguring(
+            std::sync::Arc::downgrade(&self.inner),
+            thread_id,
+        ))
+    }
+
+    /// Atomically verifies every unique thread in `thread_ids` is idle and mutable under a single
+    /// `State` lock, reserving `reconfiguring_threads` slots for all of them or none.
+    pub(in crate::runtime) async fn try_acquire_idle_reconfigurations(
+        &self,
+        thread_ids: &[Uuid],
+        busy_error: crate::RuntimeError,
+    ) -> Result<Vec<ThreadSlotGuard>, crate::RuntimeError> {
+        let mut unique_ids = Vec::with_capacity(thread_ids.len());
+        for &id in thread_ids {
+            if !unique_ids.contains(&id) {
+                unique_ids.push(id);
+            }
+        }
+        let mut state = self.inner.state.lock().await;
+        for &id in &unique_ids {
+            state.ensure_thread_mutable(id)?;
+            if state.thread_work_status(id).has_any_blocking_work() {
+                return Err(busy_error);
+            }
+        }
+        let mut guards = Vec::with_capacity(unique_ids.len());
+        for id in unique_ids {
+            state.reconfiguring_threads.insert(id);
+            guards.push(ThreadSlotGuard::reconfiguring(
+                std::sync::Arc::downgrade(&self.inner),
+                id,
+            ));
+        }
+        Ok(guards)
+    }
+}
+
 /// Identifies which per-thread reservation slot a `ThreadSlotGuard` owns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ThreadSlotKind {
     StartingSend,
     StartingCompaction,
     CompactionPromotion,
+    Reconfiguring,
 }
 
 /// Removes `thread_id` from the reserved slot and immediately advances any waiting compaction or
@@ -232,13 +291,16 @@ fn clear_slot_and_advance(state: &mut State, kind: ThreadSlotKind, thread_id: Uu
         ThreadSlotKind::CompactionPromotion => {
             state.compactions.promoting.remove(&thread_id);
         }
+        ThreadSlotKind::Reconfiguring => {
+            state.reconfiguring_threads.remove(&thread_id);
+        }
     }
     state.advance_compaction_or_post_queue(thread_id);
 }
 
 /// Cancellation-safe RAII guard releasing a single thread reservation slot (`starting_send_turns`,
-/// `compactions.starting`, or `compactions.promoting`), rolling back any tracked unstarted SQLite
-/// turn row, and advancing queued compaction/post-compaction continuations on early exit or drop.
+/// `compactions.starting`, `compactions.promoting`, or `reconfiguring_threads`), rolling back any
+/// tracked unstarted SQLite turn row, and advancing queued continuations on early exit or drop.
 pub(in crate::runtime) struct ThreadSlotGuard {
     weak_inner: Weak<RuntimeInner>,
     thread_id: Uuid,
@@ -270,6 +332,22 @@ impl ThreadSlotGuard {
         thread_id: Uuid,
     ) -> Self {
         Self::new(weak_inner, thread_id, ThreadSlotKind::CompactionPromotion)
+    }
+
+    /// Arms a `reconfiguring_threads` reservation guard for `thread_id`.
+    pub(in crate::runtime) fn reconfiguring(
+        weak_inner: Weak<RuntimeInner>,
+        thread_id: Uuid,
+    ) -> Self {
+        Self::new(weak_inner, thread_id, ThreadSlotKind::Reconfiguring)
+    }
+
+    /// Explicitly clears this guard's reservation under an already-held `State` lock and disarms drop cleanup.
+    pub(in crate::runtime) fn release_locked(&mut self, state: &mut State) {
+        if self.armed {
+            self.armed = false;
+            clear_slot_and_advance(state, self.kind, self.thread_id);
+        }
     }
 
     fn new(weak_inner: Weak<RuntimeInner>, thread_id: Uuid, kind: ThreadSlotKind) -> Self {

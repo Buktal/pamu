@@ -212,6 +212,37 @@ pub(in crate::storage) fn max_non_compaction_ordinal_in_tx(
     Ok(raw.max(0) as u32)
 }
 
+/// Returns the highest completed non-compaction turn ordinal for `thread_id` (0 if none exist).
+pub(in crate::storage) fn max_completed_non_compaction_ordinal_in_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+) -> Result<u32, rusqlite::Error> {
+    let raw: i64 = tx
+        .prepare_cached(
+            "SELECT COALESCE(MAX(ordinal), 0)
+             FROM turns
+             WHERE thread_id = ? AND kind != 'compaction' AND status = 'completed'",
+        )?
+        .query_row([thread_id], |row| row.get(0))?;
+    Ok(raw.max(0) as u32)
+}
+
+/// Reads any persisted `continuation_identity` for `(thread_id, instance_id)`, if present.
+pub(in crate::storage) fn existing_continuation_identity_in_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+    instance_id: &str,
+) -> Result<Option<String>, rusqlite::Error> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT continuation_identity FROM thread_session_cursors
+             WHERE thread_id = ? AND instance_id = ?",
+        )?
+        .query_row(params![thread_id, instance_id], |row| row.get(0))
+        .optional()?
+        .flatten())
+}
+
 /// Reads the existing parked `last_seen_turn_ordinal` for `(thread_id, instance_id)`, if present.
 pub(in crate::storage) fn existing_cursor_ordinal_in_tx(
     tx: &Transaction<'_>,
@@ -388,14 +419,17 @@ impl Store {
         Ok(rows)
     }
 
-    /// Advances the active instance's cursor watermark after a turn starts or confirms handoff delivery.
-    pub(crate) fn advance_thread_session_cursor_ordinal(
-        &mut self,
+    /// Advances the active instance's cursor watermark inside an open transaction unless an
+    /// undelivered carried handoff still guards the watermark.
+    fn advance_cursor_in_tx(
+        tx: &Transaction<'_>,
         thread_id: Uuid,
         turn_id: Uuid,
         updated_at: i64,
     ) -> Result<(), RuntimeError> {
-        let tx = self.write_tx()?;
+        if has_undelivered_carried_handoff_in_tx(tx, thread_id)? {
+            return Ok(());
+        }
         let active: Option<(String, String, Option<String>)> = tx
             .prepare_cached(
                 "SELECT instance_id, provider_id, native_session_id FROM threads WHERE id = ?",
@@ -419,18 +453,10 @@ impl Store {
         let Some(turn_ord) = turn_ordinal.map(|v| v.max(0) as u32) else {
             return Ok(());
         };
-        let existing_identity: Option<String> = tx
-            .prepare_cached(
-                "SELECT continuation_identity FROM thread_session_cursors
-                 WHERE thread_id = ? AND instance_id = ?",
-            )?
-            .query_row(params![thread_id, &instance_id], |row| row.get(0))
-            .optional()?
-            .flatten();
-        let existing_ord =
-            existing_cursor_ordinal_in_tx(&tx, thread_id, &instance_id)?.unwrap_or(0);
+        let existing_identity = existing_continuation_identity_in_tx(tx, thread_id, &instance_id)?;
+        let existing_ord = existing_cursor_ordinal_in_tx(tx, thread_id, &instance_id)?.unwrap_or(0);
         upsert_thread_session_cursor_in_tx(
-            &tx,
+            tx,
             &UpsertThreadSessionCursorInput {
                 thread_id,
                 active_instance_id: &instance_id,
@@ -442,6 +468,47 @@ impl Store {
                 updated_at,
             },
         )?;
+        Ok(())
+    }
+
+    /// Advances the active instance's cursor watermark after a turn completes or confirms delivery.
+    pub(crate) fn advance_thread_session_cursor_ordinal(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        updated_at: i64,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.write_tx()?;
+        Self::advance_cursor_in_tx(&tx, thread_id, turn_id, updated_at)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Atomically marks `handoff_id` delivered and advances the active session cursor watermark.
+    pub(crate) fn confirm_handoff_and_advance_cursor(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        handoff_id: Uuid,
+        completed_at: i64,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.write_tx()?;
+        let updated = handoffs::mark_handoff_delivered_in_tx(
+            &tx,
+            thread_id,
+            handoff_id,
+            turn_id,
+            completed_at,
+        )?;
+        if updated == 0 {
+            log::warn!(
+                target: "pamu::runtime",
+                "Skipped confirming missing handoff {} for thread {}",
+                handoff_id,
+                thread_id
+            );
+        }
+        Self::advance_cursor_in_tx(&tx, thread_id, turn_id, completed_at)?;
         tx.commit()?;
         Ok(())
     }

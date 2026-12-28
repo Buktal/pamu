@@ -225,20 +225,10 @@ impl AntigravityAuthManager {
         let guarded = async move {
             let refresh_fut = async {
                 let profile_dir = antigravity::resolve_profile_dir(&launch);
-                let auth_launch = launch.clone();
-                let auth_dir = profile_dir.clone();
-                let still_authed = tokio::task::spawn_blocking(move || {
-                    matches!(
-                        antigravity::auth::inspect_auth_status(&auth_launch, &auth_dir),
-                        ProviderAuthStatus::Authenticated { .. }
-                    )
-                })
-                .await
-                .unwrap_or(false);
                 let runtime = refresh_app
                     .try_state::<DesktopHost>()
                     .and_then(|desktop| desktop.services().map(|s| s.runtime.clone()));
-                if still_authed && let Some(runtime) = runtime {
+                if let Some(runtime) = runtime {
                     runtime
                         .invalidate_provider_catalog(Some(&refresh_instance))
                         .await;

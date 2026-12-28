@@ -9,26 +9,21 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { handleBridgeCommand, parseBridgeControlCommand } from "@/commands";
+import { parseBridgeControlCommand } from "@/commands";
 import {
   resolveBridgeRestrictedSettingsPath,
   resolveBridgeSettingSources,
   resolveClaudeBypassAvailability,
   resolveClaudeQueryPolicy,
 } from "@/policy";
-import { requireClaudeExecutable, runtime } from "@/state";
-import { canUseTool } from "@/turn/interactions";
+import { ClaudeBridgeSession } from "@/session";
+import { type BridgeEvent, requireClaudeExecutable } from "@/state";
+import { ClaudeSubagentTracker } from "@/subagents";
+import {
+  createCanUseTool,
+  type InteractionHostContext,
+} from "@/turn/interactions";
 import { createTurn } from "@/turn/turns";
-
-// Reads live runtime settings through a call so assertions are not narrowed by earlier assignments.
-function readRuntimeSettings() {
-  return {
-    permissionMode: runtime.activePermissionMode,
-    modelId: runtime.activeModelId,
-    reasoningEffort: runtime.activeReasoningEffort,
-    mcpServers: runtime.mcpServers,
-  };
-}
 
 describe("Claude bridge untrusted workspace settingSources", () => {
   test("defaults fail-closed to user-only settingSources when env is unset or blank", () => {
@@ -125,16 +120,63 @@ describe("Claude bridge untrusted workspace settingSources", () => {
   });
 
   test("hydrates execution settings and mcpServers via initSession command without touching process.env", async () => {
-    const previousMcp = runtime.mcpServers;
-    const previousMode = runtime.activePermissionMode;
-    const previousModel = runtime.activeModelId;
-    const previousEffort = runtime.activeReasoningEffort;
-    runtime.mcpServers = undefined;
-    runtime.activePermissionMode = "read_only";
-    runtime.activeModelId = null;
-    runtime.activeReasoningEffort = null;
+    const events: BridgeEvent[] = [];
+    let capturedOptions: Record<string, unknown> | undefined;
+    const bridgeSession = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (event) => events.push(event),
+      queryFn: (params) => {
+        capturedOptions = (params.options ?? {}) as Record<string, unknown>;
+        return {
+          setModel: async () => {},
+          stopTask: async () => {},
+          supportedModels: async () => [],
+          supportedCommands: async () => [],
+          async *[Symbol.asyncIterator]() {
+            yield {
+              type: "system",
+              subtype: "init",
+              session_id: "sess-init",
+              apiKeySource: "user",
+              claude_code_version: "1.0.0",
+              cwd: "/tmp",
+              tools: [],
+              mcp_servers: [],
+              model: "claude-opus-4-6",
+              permissionMode: "acceptEdits",
+              slash_commands: [],
+              output_style: "default",
+              skills: [],
+              plugins: [],
+              uuid: "00000000-0000-0000-0000-000000000001",
+            };
+            yield {
+              type: "result",
+              subtype: "success",
+              is_error: false,
+              duration_ms: 1,
+              duration_api_ms: 1,
+              num_turns: 1,
+              result: "ok",
+              total_cost_usd: 0,
+              usage: {
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_read_input_tokens: 0,
+                cache_creation_input_tokens: 0,
+              },
+              modelUsage: {},
+              permission_denials: [],
+              stop_reason: null,
+              session_id: "sess-init",
+              uuid: "00000000-0000-0000-0000-000000000002",
+            } as never;
+          },
+        };
+      },
+    });
     try {
-      await handleBridgeCommand({
+      await bridgeSession.handleCommand({
         type: "initSession",
         permissionMode: "auto_edit",
         modelId: "claude-opus-4-6",
@@ -148,24 +190,34 @@ describe("Claude bridge untrusted workspace settingSources", () => {
           },
         },
       });
-      expect(readRuntimeSettings()).toEqual({
-        permissionMode: "auto_edit",
-        modelId: "claude-opus-4-6",
-        reasoningEffort: "high",
-        mcpServers: {
-          local: {
-            type: "stdio",
-            command: "npx",
-            args: ["demo"],
-            env: { SECRET: "s_123" },
-          },
+      await bridgeSession.handleCommand({
+        type: "start",
+        turnId: "turn-init-1",
+        input: {
+          prompt: "hello",
+          attachments: [],
+          references: [],
+          skills: [],
+          handoffContext: null,
+          permissionMode: "auto_edit",
+          modelId: "claude-opus-4-6",
+          reasoningEffort: "high",
+        },
+      });
+      await bridgeSession.close();
+      expect(capturedOptions?.permissionMode).toBe("acceptEdits");
+      expect(capturedOptions?.model).toBe("claude-opus-4-6");
+      expect(capturedOptions?.effort).toBe("high");
+      expect(capturedOptions?.mcpServers).toEqual({
+        local: {
+          type: "stdio",
+          command: "npx",
+          args: ["demo"],
+          env: { SECRET: "s_123" },
         },
       });
     } finally {
-      runtime.mcpServers = previousMcp;
-      runtime.activePermissionMode = previousMode;
-      runtime.activeModelId = previousModel;
-      runtime.activeReasoningEffort = previousEffort;
+      await bridgeSession.close();
     }
   });
 
@@ -341,66 +393,67 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     expect("allowedTools" in readOnlyPolicy).toBe(false);
     expect("disallowedTools" in readOnlyPolicy).toBe(false);
 
-    const previousTurn = runtime.active;
-    const previousMode = runtime.activePermissionMode;
-    const previousWrite = process.stdout.write.bind(process.stdout);
-    const emitted: string[] = [];
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-      emitted.push(typeof chunk === "string" ? chunk : chunk.toString());
-      return true;
-    }) as typeof process.stdout.write;
-    runtime.active = createTurn("turn-ro-test");
-    runtime.activePermissionMode = "read_only";
+    const events: BridgeEvent[] = [];
+    const emit = (event: BridgeEvent) => events.push(event);
+    const markStarted = (turn: ReturnType<typeof createTurn>) => {
+      if (!turn.started) {
+        turn.started = true;
+        emit({ type: "turnStarted", turnId: turn.id });
+      }
+    };
+    const ctx: InteractionHostContext = {
+      active: createTurn("turn-ro-test"),
+      activePermissionMode: "read_only",
+      closing: false,
+      subagents: new ClaudeSubagentTracker({
+        emit,
+        markStarted,
+        getSessionId: () => undefined,
+        getCwd: () => process.cwd(),
+      }),
+      requests: new Map(),
+      emit,
+      markStarted,
+    };
+    const canUseTool = createCanUseTool(ctx);
     const signal = new AbortController().signal;
     const opts = { signal, toolUseID: "tu-1", requestId: "req-1" };
-    try {
-      const readResult = await canUseTool("Read", { file_path: "a.ts" }, opts);
-      expect(readResult?.behavior).toBe("allow");
-      const lspResult = await canUseTool("LSP", { operation: "hover" }, opts);
-      expect(lspResult?.behavior).toBe("allow");
+    const readResult = await canUseTool("Read", { file_path: "a.ts" }, opts);
+    expect(readResult?.behavior).toBe("allow");
+    const lspResult = await canUseTool("LSP", { operation: "hover" }, opts);
+    expect(lspResult?.behavior).toBe("allow");
 
-      for (const blockedTool of [
-        "Write",
-        "Bash",
-        "ExitPlanMode",
-        "mcp__dbx__create_table",
-      ]) {
-        const result = await canUseTool(
-          blockedTool,
-          { file_path: "a.ts" },
-          opts,
-        );
-        expect(result?.behavior).toBe("deny");
-        if (result?.behavior === "deny") {
-          expect(result.message).toContain("只读权限模式");
-        }
+    for (const blockedTool of [
+      "Write",
+      "Bash",
+      "ExitPlanMode",
+      "mcp__dbx__create_table",
+    ]) {
+      const result = await canUseTool(blockedTool, { file_path: "a.ts" }, opts);
+      expect(result?.behavior).toBe("deny");
+      if (result?.behavior === "deny") {
+        expect(result.message).toContain("只读权限模式");
       }
-      expect(emitted.some((line) => line.includes("interactionOpened"))).toBe(
-        false,
-      );
-
-      // Out-of-workspace `blockedPath` reads must not auto-allow in `read_only` mode.
-      const escapedRead = await canUseTool(
-        "Read",
-        { file_path: "/etc/passwd" },
-        { ...opts, signal: AbortSignal.abort(), blockedPath: "/etc/passwd" },
-      );
-      expect(escapedRead?.behavior).toBe("deny");
-      // External WebFetch must also fall through to interactive approval instead of auto-allow.
-      const webFetch = await canUseTool(
-        "WebFetch",
-        { url: "https://example.com" },
-        { ...opts, signal: AbortSignal.abort() },
-      );
-      expect(webFetch?.behavior).toBe("deny");
-      // Confirm an aborted prompt path denies without silently returning allow.
-      expect(
-        emitted.filter((line) => line.includes("interactionOpened")).length,
-      ).toBe(0);
-    } finally {
-      process.stdout.write = previousWrite;
-      runtime.active = previousTurn;
-      runtime.activePermissionMode = previousMode;
     }
+    expect(events.some((ev) => ev.type === "interactionOpened")).toBe(false);
+
+    // Out-of-workspace `blockedPath` reads must not auto-allow in `read_only` mode.
+    const escapedRead = await canUseTool(
+      "Read",
+      { file_path: "/etc/passwd" },
+      { ...opts, signal: AbortSignal.abort(), blockedPath: "/etc/passwd" },
+    );
+    expect(escapedRead?.behavior).toBe("deny");
+    // External WebFetch must also fall through to interactive approval instead of auto-allow.
+    const webFetch = await canUseTool(
+      "WebFetch",
+      { url: "https://example.com" },
+      { ...opts, signal: AbortSignal.abort() },
+    );
+    expect(webFetch?.behavior).toBe("deny");
+    // Confirm an aborted prompt path denies without silently returning allow.
+    expect(events.filter((ev) => ev.type === "interactionOpened").length).toBe(
+      0,
+    );
   });
 });

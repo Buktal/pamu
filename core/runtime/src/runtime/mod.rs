@@ -32,6 +32,9 @@ use crate::{
 
 pub use self::builder::RuntimeBuilder;
 pub use self::catalog::{CatalogCachePolicy, MAX_CATALOG_PROVIDER_BUCKETS};
+pub(crate) use self::commands::{
+    PrepareScheduledThreadRequest, PreparedScheduledThread, ScheduledThreadPrepMode,
+};
 pub use self::compaction::{CompactionPolicy, MAX_POST_COMPACTION_TURNS_PER_THREAD};
 pub use self::connection::INTERRUPT_DEADLINE;
 pub(crate) use self::hooks::{CheckpointHookFuture, CheckpointLifecycleHook};

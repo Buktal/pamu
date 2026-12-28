@@ -33,6 +33,7 @@ import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import type { ComposerRichDraftPayload } from "@/state";
 import {
   buildInvalidReferenceIssueMap,
   buildWorkspaceReferenceMarkdown,
@@ -47,11 +48,7 @@ import {
   $createSkillMentionNode,
 } from "./SkillMentionNode";
 
-export interface ComposerRichDraftPayload {
-  editorStateJson: string;
-  references: WorkspaceReference[];
-  skills?: SkillReference[];
-}
+export type { ComposerRichDraftPayload };
 
 export interface ComposerEditorChange {
   text: string;
@@ -401,11 +398,7 @@ export function $applyWorkspaceReferenceIssues(
   return invalidCount;
 }
 
-export interface ComposerRichPayloadState {
-  editorStateJson: string;
-  references: WorkspaceReference[];
-  skills?: SkillReference[];
-}
+export type ComposerRichPayloadState = ComposerRichDraftPayload;
 
 export interface ComposerLoadPayload {
   text: string;

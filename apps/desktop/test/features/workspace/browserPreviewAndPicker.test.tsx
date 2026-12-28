@@ -186,7 +186,7 @@ describe("browser tab store slice", () => {
     ).toBe("Five");
 
     // Thread switches must keep workspace browser tabs open and active.
-    store.pruneSubagentTabsForThread("other-thread");
+    store.pruneDynamicTabsForThread("other-thread");
     expect(useLayoutStore.getState().activeSidePaneTabId).toBe(t5);
     expect(useLayoutStore.getState().browserTabs).toHaveLength(
       MAX_OPEN_BROWSER_TABS,

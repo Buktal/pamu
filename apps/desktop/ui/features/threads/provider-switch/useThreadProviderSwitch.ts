@@ -6,6 +6,7 @@
  */
 
 import type {
+  DesktopSettings,
   ProviderInstanceConfig,
   ProviderLaunchSpec,
   Thread,
@@ -19,13 +20,15 @@ import type {
 } from "@/features/threads/composer";
 import {
   buildInstanceProviderSettings,
+  orderProviderInstances,
   providerDisplayLabel,
   resolveAccentDotClass,
+  resolveInstanceSwitcherLabel,
 } from "@/lib/providerDescriptors";
 import { useSafeQueryClient } from "@/lib/queryClient";
 import {
-  buildWorkspaceInstanceScopeKey,
   persistStickyWorkspaceAndProviderPresets,
+  resolveWorkspaceExecutionPreset,
   useSettingsStore,
   useWorkspacesQuery,
 } from "@/state";
@@ -60,38 +63,38 @@ export interface ThreadProviderSwitchBinding {
   runWithCommittedSwitch: (sendAction: () => Promise<void>) => Promise<void>;
 }
 
-// Projects enabled provider instances into switch picker options.
+// Projects enabled provider instances into deterministically ordered, disambiguated switch options.
 function buildProviderSwitchOptions(
-  providerInstancesRecord: Record<string, ProviderInstanceConfig>,
+  settings: DesktopSettings,
   workspace: Workspace | null,
-  workspaceReasoningEfforts: Record<string, string> | undefined,
 ): ProviderInstanceSwitchOption[] {
-  return Object.values(providerInstancesRecord)
-    .filter((instance) => instance.enabled)
-    .map((instance) => {
-      const workspaceMatches = workspace?.defaultInstanceId === instance.id;
-      const scopeKey = workspace
-        ? buildWorkspaceInstanceScopeKey(workspace.id, instance.id)
-        : null;
-      return {
-        instanceId: instance.id,
-        displayName:
-          instance.displayName.trim() ||
-          providerDisplayLabel(instance.providerKind),
-        provider: instance.providerKind,
-        providerKind: instance.providerKind,
-        accentColor: instance.accentColor,
-        dotClass: resolveAccentDotClass(instance.accentColor),
-        defaultModelId:
-          workspaceMatches && workspace.defaultModelId
-            ? workspace.defaultModelId
-            : instance.lastModelId,
-        defaultReasoningEffort:
-          (scopeKey ? workspaceReasoningEfforts?.[scopeKey] : undefined) ??
-          instance.lastReasoningEffort ??
-          null,
-      };
+  const orderedEnabled = orderProviderInstances(
+    Object.values(settings.providerInstances).filter(
+      (instance) => instance.enabled,
+    ),
+  );
+  const enabledInstanceIds = new Set(orderedEnabled.map((item) => item.id));
+  return orderedEnabled.map((instance) => {
+    const preset = resolveWorkspaceExecutionPreset({
+      workspace,
+      fallbackInstanceId: instance.id,
+      enabledInstanceIds,
+      targetInstanceId: instance.id,
+      settings,
     });
+    return {
+      instanceId: instance.id,
+      displayName:
+        instance.displayName.trim() ||
+        resolveInstanceSwitcherLabel(instance, orderedEnabled).label,
+      provider: instance.providerKind,
+      providerKind: instance.providerKind,
+      accentColor: instance.accentColor,
+      dotClass: resolveAccentDotClass(instance.accentColor),
+      defaultModelId: preset.modelId,
+      defaultReasoningEffort: preset.reasoningEffort,
+    };
+  });
 }
 
 // Resolves effective provider settings for the composer while a staged switch draft is active.
@@ -294,12 +297,8 @@ export function useThreadProviderSwitch({
 }: UseThreadProviderSwitchParams): ThreadProviderSwitchBinding {
   const { t } = useTranslation();
   const queryClient = useSafeQueryClient();
-  const providerInstancesRecord = useSettingsStore(
-    (state) => state.settings.providerInstances,
-  );
-  const workspaceReasoningEfforts = useSettingsStore(
-    (state) => state.settings.workspaceReasoningEfforts,
-  );
+  const settings = useSettingsStore((state) => state.settings);
+  const providerInstancesRecord = settings.providerInstances;
   const { workspaces } = useWorkspacesQuery();
   const activeWorkspace = useMemo(
     () =>
@@ -318,13 +317,8 @@ export function useThreadProviderSwitch({
   } = useProviderSwitchStoreBinding(thread.id);
 
   const switchOptions = useMemo(
-    () =>
-      buildProviderSwitchOptions(
-        providerInstancesRecord,
-        activeWorkspace,
-        workspaceReasoningEfforts,
-      ),
-    [activeWorkspace, providerInstancesRecord, workspaceReasoningEfforts],
+    () => buildProviderSwitchOptions(settings, activeWorkspace),
+    [activeWorkspace, settings],
   );
   const currentInstanceId = thread.instanceId ?? thread.provider.provider;
   const effectiveInstanceId = draft?.targetInstanceId ?? currentInstanceId;

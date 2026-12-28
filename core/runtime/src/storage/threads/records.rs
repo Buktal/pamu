@@ -11,12 +11,8 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    error::SessionOpsError,
     model::Thread,
-    storage::{
-        Store, advance_thread_seq_preserving_recency, session_ops::find_owner_in_tx,
-        workspaces::upsert_workspace_in_tx,
-    },
+    storage::{Store, advance_thread_seq_preserving_recency, workspaces::upsert_workspace_in_tx},
     workspace::{CanonicalWorkspace, normalize_identity_key},
 };
 
@@ -108,6 +104,7 @@ impl Store {
             .filter(|s| !s.is_empty());
         let worktree_identity_key = compute_worktree_identity_key(worktree_path_str.map(Path::new));
         let normalized_title = normalize_stored_title(thread.title.as_deref());
+        thread.title = normalized_title.clone();
         let context_used_tokens = thread
             .context_usage
             .as_ref()
@@ -178,6 +175,7 @@ impl Store {
             now_ms,
             thread.updated_at,
         ])?;
+        crate::storage::search::upsert_title_index(&tx, thread.id, normalized_title.as_deref())?;
         tx.commit()?;
         Ok(())
     }
@@ -341,161 +339,6 @@ impl Store {
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ))
-    }
-
-    /// Binds a provider's native session identifier to a thread, rejecting conflicting rebinds
-    /// or sessions already claimed by another thread.
-    pub(crate) fn bind_session(
-        &mut self,
-        thread_id: Uuid,
-        native_session_id: &str,
-        continuation_identity: Option<&str>,
-    ) -> Result<(), RuntimeError> {
-        let trimmed = native_session_id.trim();
-        if trimmed.is_empty() {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::UnexpectedSession,
-            ));
-        }
-        let tx = self.write_tx()?;
-        let row: Option<(Option<String>, String, String)> = tx
-            .query_row(
-                "SELECT native_session_id, instance_id, provider_id FROM threads WHERE id = ?",
-                [thread_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?;
-        let Some((current_session, instance_id, provider_id)) = row else {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::UnexpectedSession,
-            ));
-        };
-        if let Some(existing) = current_session.as_deref()
-            && existing != trimmed
-        {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::UnexpectedSession,
-            ));
-        }
-        if let Some(owner) = find_owner_in_tx(&tx, &instance_id, trimmed)?
-            && owner.thread_id != thread_id
-        {
-            return Err(RuntimeError::SessionOps(
-                SessionOpsError::NativeSessionAlreadyBound {
-                    thread_id: owner.thread_id,
-                },
-            ));
-        }
-        tx.execute(
-            "UPDATE threads SET native_session_id = ? WHERE id = ?",
-            params![trimmed, thread_id],
-        )?;
-        let has_undelivered_handoff =
-            crate::storage::session_ops::has_undelivered_carried_handoff_in_tx(&tx, thread_id)?;
-        let cursor_ordinal = if has_undelivered_handoff {
-            crate::storage::session_ops::existing_cursor_ordinal_in_tx(
-                &tx,
-                thread_id,
-                &instance_id,
-            )?
-            .unwrap_or(0)
-        } else {
-            crate::storage::session_ops::max_non_compaction_ordinal_in_tx(&tx, thread_id)?
-        };
-        crate::storage::session_ops::upsert_thread_session_cursor_in_tx(
-            &tx,
-            &crate::storage::session_ops::UpsertThreadSessionCursorInput {
-                thread_id,
-                active_instance_id: &instance_id,
-                instance_id: &instance_id,
-                provider_id: &provider_id,
-                continuation_identity,
-                native_session_id: trimmed,
-                last_seen_turn_ordinal: cursor_ordinal,
-                updated_at: crate::support::now_epoch_millis(),
-            },
-        )?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Clears `native_session_id` and context-usage counters on an idle thread so a `fresh_session`
-    /// scheduled run starts with a clean provider session while keeping the same thread container.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "fresh scheduled run reset updates binding, display metadata, and execution settings atomically"
-    )]
-    pub(crate) fn reset_thread_for_fresh_scheduled_run(
-        &mut self,
-        thread_id: Uuid,
-        provider: &ProviderLaunchSpec,
-        instance_id: &str,
-        instance_display_name: Option<&str>,
-        instance_accent_color: Option<ProviderAccentColor>,
-        permission_mode: PermissionMode,
-        model_id: Option<&str>,
-        reasoning_effort: Option<&str>,
-        seq: i64,
-    ) -> Result<Thread, RuntimeError> {
-        let tx = self.write_tx()?;
-        let sanitized_snapshot = provider
-            .provider_config
-            .as_ref()
-            .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
-            .transpose()
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let exe_str = provider
-            .executable_path
-            .as_deref()
-            .map(|p| {
-                p.to_str().ok_or(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::InvalidPath,
-                ))
-            })
-            .transpose()?;
-        let updated = tx.execute(
-            "UPDATE threads
-             SET provider_id = ?2,
-                 executable_path = ?3,
-                 server_url = ?4,
-                 instance_id = ?5,
-                 instance_display_name = ?6,
-                 instance_accent_color = ?7,
-                 instance_config_json = ?8,
-                 native_session_id = NULL,
-                 context_used_tokens = NULL,
-                 context_max_tokens = NULL,
-                 is_context_usage_pending = 0,
-                 permission_mode = ?9,
-                 model_id = ?10,
-                 reasoning_effort = ?11
-             WHERE id = ?1",
-            params![
-                thread_id,
-                provider.provider,
-                exe_str,
-                provider.server_url,
-                instance_id,
-                instance_display_name,
-                instance_accent_color.map(ProviderAccentColor::as_str),
-                sanitized_snapshot,
-                permission_mode.as_str(),
-                model_id.map(str::trim).filter(|s| !s.is_empty()),
-                reasoning_effort.map(str::trim).filter(|s| !s.is_empty()),
-            ],
-        )?;
-        if updated == 0 {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::ThreadNotFound,
-            ));
-        }
-        tx.execute(
-            "DELETE FROM thread_session_cursors WHERE thread_id = ?",
-            [thread_id],
-        )?;
-        advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
-        tx.commit()?;
-        self.thread(thread_id)
     }
 }
 

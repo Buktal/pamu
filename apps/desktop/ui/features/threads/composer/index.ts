@@ -16,7 +16,6 @@ export type {
   ProviderInstanceSwitchControl,
   ProviderInstanceSwitchOption,
 } from "@/features/threads/composer-catalog/ModelPickerSections";
-export { resolveProviderSeedExecutionSettings } from "@/features/threads/composer-catalog/modelCatalogUtils";
 export type {
   ComposerEditorChange,
   ComposerEditorHandle,

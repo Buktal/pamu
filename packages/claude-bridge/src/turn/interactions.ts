@@ -7,18 +7,32 @@ import type {
 import type {
   InteractionReply,
   InteractionRequest,
+  PermissionMode,
   Question,
 } from "@pamu/contracts";
 import { z } from "zod";
 import { isClaudeReadOnlyTool } from "@/policy";
-import { emit, requests, runtime } from "@/state";
-import { markStarted } from "./turns";
+import { type BridgeEvent, MAX_PENDING_INTERACTION_REQUESTS } from "@/state";
+import type { ClaudeSubagentTracker } from "@/subagents";
+import type { Turn } from "./turns";
 
 // The approval option ID builds the request and validates the reply; one shared constant keeps the two literals from drifting.
 const ALLOW_OPTION_ID = "allow";
 
-// Reply, interrupt, and shutdown are three racing settle paths; whichever arrives first settles the request, deregistering the callback and broadcasting interactionClosed.
+/** Instance-scoped runtime surface required by the SDK `canUseTool` hook. */
+export interface InteractionHostContext {
+  active: Turn | undefined;
+  activePermissionMode: PermissionMode;
+  closing: boolean;
+  subagents: ClaudeSubagentTracker;
+  requests: Map<string, (reply: InteractionReply) => void>;
+  emit: (event: BridgeEvent) => void;
+  markStarted: (turn: Turn) => void;
+}
+
+// Reply, interrupt, and shutdown are three racing settle paths; whichever arrives first settles the request.
 function collectReply(
+  ctx: InteractionHostContext,
   request: InteractionRequest,
   signal: AbortSignal,
 ): Promise<InteractionReply> {
@@ -29,14 +43,14 @@ function collectReply(
     }
     const dismiss = () => respond({ type: "dismiss" });
     const respond = (reply: InteractionReply) => {
-      requests.delete(request.id);
+      ctx.requests.delete(request.id);
       signal.removeEventListener("abort", dismiss);
-      emit({ type: "interactionClosed", requestId: request.id });
+      ctx.emit({ type: "interactionClosed", requestId: request.id });
       resolve(reply);
     };
-    requests.set(request.id, respond);
+    ctx.requests.set(request.id, respond);
     signal.addEventListener("abort", dismiss, { once: true });
-    emit({ type: "interactionOpened", request });
+    ctx.emit({ type: "interactionOpened", request });
   });
 }
 
@@ -87,108 +101,122 @@ function readQuestions(input: unknown): Question[] {
   });
 }
 
-// Deny result used when an interaction is rejected or closed.
+// Deny result used when an interaction is rejected, capped, or closed.
 function denied(message = "用户拒绝或关闭了这个请求。"): PermissionResult {
   return { behavior: "deny", message };
 }
 
-// SDK permission hook: enforces read-only hard denial, forwards approvals/questions as interaction requests,
-// and maps replies back to SDK permission results.
-export const canUseTool: CanUseTool = async (
-  tool,
-  input,
-  { signal, agentID, blockedPath },
-) => {
-  const turn = runtime.active;
-  if (!turn || turn.stopping || runtime.closing) return denied();
-  markStarted(turn);
-  const id = randomUUID();
-  const subagentOrigin = runtime.subagents.beginInteraction(turn, id, agentID);
-  if (tool === "AskUserQuestion") {
-    const questions = readQuestions(input.questions);
-    if (questions.length === 0) {
-      runtime.subagents.endInteraction(turn, id);
+// Maps a settled `AskUserQuestion` reply back into an SDK permission result.
+function mapQuestionReply(
+  reply: InteractionReply,
+  questions: readonly Question[],
+  input: Record<string, unknown>,
+  blocked: boolean,
+): PermissionResult {
+  if (reply.type !== "answer" || blocked) return denied();
+  const answers: Record<string, string> = Object.create(null);
+  for (const question of questions) {
+    const answer = reply.answers[question.id];
+    if (answer?.type === "text" && answer.text.trim()) {
+      answers[question.prompt] = answer.text;
+    } else if (answer?.type === "choices") {
+      const labels = answer.optionIds.map(
+        (id) => question.options.find((option) => option.id === id)?.label,
+      );
+      if (labels.length === 0 || labels.some((label) => label === undefined)) {
+        return denied();
+      }
+      answers[question.prompt] = labels.join(", ");
+    } else {
       return denied();
     }
+  }
+  return { behavior: "allow", updatedInput: { ...input, answers } };
+}
+
+// Builds an instance-scoped SDK `canUseTool` permission hook enforcing read-only mode and request caps.
+export function createCanUseTool(ctx: InteractionHostContext): CanUseTool {
+  return async (tool, input, { signal, agentID, blockedPath }) => {
+    const turn = ctx.active;
+    if (!turn || turn.stopping || ctx.closing) return denied();
+    if (ctx.requests.size >= MAX_PENDING_INTERACTION_REQUESTS) {
+      return denied("当前待处理的交互请求已达上限，已拒绝新请求。");
+    }
+    ctx.markStarted(turn);
+    const id = randomUUID();
+    const subagentOrigin = ctx.subagents.beginInteraction(turn, id, agentID);
+    if (tool === "AskUserQuestion") {
+      const questions = readQuestions(input.questions);
+      if (questions.length === 0) {
+        ctx.subagents.endInteraction(turn, id);
+        return denied();
+      }
+      let reply: InteractionReply;
+      try {
+        reply = await collectReply(
+          ctx,
+          {
+            id,
+            turnId: turn.id,
+            kind: "question",
+            questions,
+            ...(subagentOrigin ? { subagentOrigin } : {}),
+          },
+          signal,
+        );
+      } finally {
+        ctx.subagents.endInteraction(turn, id);
+      }
+      return mapQuestionReply(
+        reply,
+        questions,
+        input,
+        turn.stopping || ctx.closing,
+      );
+    }
+
+    if (ctx.activePermissionMode === "read_only") {
+      if (!isClaudeReadOnlyTool(tool)) {
+        ctx.subagents.endInteraction(turn, id);
+        return denied(
+          "当前对话处于只读权限模式，无法修改文件或执行命令；如需写入或执行，请提示用户在输入框左下角切换权限模式（如「需确认」或「自动编辑」）。",
+        );
+      }
+      if (!blockedPath && tool !== "WebFetch" && tool !== "WebSearch") {
+        ctx.subagents.endInteraction(turn, id);
+        return { behavior: "allow", updatedInput: input };
+      }
+    }
+
     let reply: InteractionReply;
     try {
       reply = await collectReply(
+        ctx,
         {
           id,
           turnId: turn.id,
-          kind: "question",
-          questions,
+          kind: "approval",
+          title: tool,
+          detail: JSON.stringify(input, null, 2),
+          options: [
+            { id: ALLOW_OPTION_ID, label: "允许一次", description: null },
+            { id: "deny", label: "拒绝", description: null },
+          ],
           ...(subagentOrigin ? { subagentOrigin } : {}),
         },
         signal,
       );
     } finally {
-      runtime.subagents.endInteraction(turn, id);
+      ctx.subagents.endInteraction(turn, id);
     }
-    if (reply.type !== "answer" || turn.stopping || runtime.closing)
+    if (
+      reply.type !== "choose" ||
+      reply.optionId !== ALLOW_OPTION_ID ||
+      turn.stopping ||
+      ctx.closing
+    ) {
       return denied();
-    const answers: Record<string, string> = Object.create(null);
-    for (const question of questions) {
-      const answer = reply.answers[question.id];
-      if (answer?.type === "text" && answer.text.trim()) {
-        answers[question.prompt] = answer.text;
-      } else if (answer?.type === "choices") {
-        const labels = answer.optionIds.map(
-          (id) => question.options.find((option) => option.id === id)?.label,
-        );
-        if (labels.length === 0 || labels.some((label) => label === undefined))
-          return denied();
-        answers[question.prompt] = labels.join(", ");
-      } else {
-        return denied();
-      }
     }
-    return { behavior: "allow", updatedInput: { ...input, answers } };
-  }
-
-  // Hard-deny every non-read-only tool in `read_only` mode without prompting the user.
-  if (runtime.activePermissionMode === "read_only") {
-    if (!isClaudeReadOnlyTool(tool)) {
-      runtime.subagents.endInteraction(turn, id);
-      return denied(
-        "当前对话处于只读权限模式，无法修改文件或执行命令；如需写入或执行，请提示用户在输入框左下角切换权限模式（如「需确认」或「自动编辑」）。",
-      );
-    }
-    // Auto-allow in-workspace read-only tools; out-of-workspace `blockedPath` reads and
-    // external web fetches fall through to interactive user approval.
-    if (!blockedPath && tool !== "WebFetch" && tool !== "WebSearch") {
-      runtime.subagents.endInteraction(turn, id);
-      return { behavior: "allow", updatedInput: input };
-    }
-  }
-
-  let reply: InteractionReply;
-  try {
-    reply = await collectReply(
-      {
-        id,
-        turnId: turn.id,
-        kind: "approval",
-        title: tool,
-        detail: JSON.stringify(input, null, 2),
-        options: [
-          { id: ALLOW_OPTION_ID, label: "允许一次", description: null },
-          { id: "deny", label: "拒绝", description: null },
-        ],
-        ...(subagentOrigin ? { subagentOrigin } : {}),
-      },
-      signal,
-    );
-  } finally {
-    runtime.subagents.endInteraction(turn, id);
-  }
-  if (
-    reply.type !== "choose" ||
-    reply.optionId !== ALLOW_OPTION_ID ||
-    turn.stopping ||
-    runtime.closing
-  ) {
-    return denied();
-  }
-  return { behavior: "allow", updatedInput: input };
-};
+    return { behavior: "allow", updatedInput: input };
+  };
+}

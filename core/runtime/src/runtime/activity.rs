@@ -95,6 +95,10 @@ impl super::state::State {
                 .peek(&thread_id)
                 .and_then(|meta| meta.workspace_id),
         };
+        let side_chat_parent_thread_id = self
+            .thread_meta
+            .peek(&thread_id)
+            .and_then(|meta| meta.side_chat_parent_thread_id);
         let has_pending_interaction = self
             .connections
             .get(&thread_id)
@@ -102,6 +106,7 @@ impl super::state::State {
         let _ = inner.thread_activity_tx.send(ThreadActivityEvent {
             thread_id,
             workspace_id,
+            side_chat_parent_thread_id,
             turn_id,
             status,
             has_pending_interaction,

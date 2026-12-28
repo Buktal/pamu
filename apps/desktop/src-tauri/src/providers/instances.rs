@@ -22,6 +22,9 @@ use crate::host_store::{
     secret_patches::{SecretPatchError, stage_env_patches},
     secrets::{InstanceSecretStore, SecretBatchPatch, SecretHydrator, SecretStoreError},
     settings::{DesktopSettings, SettingsError, SettingsStore},
+    transaction::{
+        HostConfigEffects, execute_locked_settings_mutation, execute_two_store_mutation,
+    },
 };
 
 /// Host implementation of `ProviderInstanceResolver` backed by `SettingsStore` + `InstanceSecretStore`.
@@ -320,81 +323,85 @@ pub fn create_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: CreateProviderInstanceInput,
-) -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    let snapshot = settings.current();
-    if snapshot.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
-        return Err(SettingsError::InstanceLimitReached.into());
-    }
-    if input.config.provider_kind() != input.provider_kind {
-        return Err(ProviderInstanceStoreError::invalid(
-            "Provider 实例配置与驱动类型不匹配",
-        ));
-    }
-    let display_name = input.display_name.trim().to_string();
-    let id = match input
-        .id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        Some(explicit) => {
-            if !is_valid_instance_id(explicit) {
+) -> Result<(ProviderInstanceConfig, HostConfigEffects), ProviderInstanceStoreError> {
+    let (_, saved) = execute_two_store_mutation(
+        settings,
+        secrets,
+        |snapshot| {
+            if snapshot.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
+                return Err(SettingsError::InstanceLimitReached.into());
+            }
+            if input.config.provider_kind() != input.provider_kind {
                 return Err(ProviderInstanceStoreError::invalid(
-                    "Provider 实例 ID 格式无效",
+                    "Provider 实例配置与驱动类型不匹配",
                 ));
             }
-            if snapshot.provider_instances.contains_key(explicit) {
-                return Err(ProviderInstanceStoreError::invalid(format!(
-                    "Provider 实例 ID 已存在：{explicit}"
-                )));
-            }
-            explicit.to_string()
-        }
-        None => generate_instance_id(input.provider_kind.as_str(), &snapshot.provider_instances),
-    };
+            let display_name = input.display_name.trim().to_string();
+            let id = match input
+                .id
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                Some(explicit) => {
+                    if !is_valid_instance_id(explicit) {
+                        return Err(ProviderInstanceStoreError::invalid(
+                            "Provider 实例 ID 格式无效",
+                        ));
+                    }
+                    if snapshot.provider_instances.contains_key(explicit) {
+                        return Err(ProviderInstanceStoreError::invalid(format!(
+                            "Provider 实例 ID 已存在：{explicit}"
+                        )));
+                    }
+                    explicit.to_string()
+                }
+                None => {
+                    generate_instance_id(input.provider_kind.as_str(), &snapshot.provider_instances)
+                }
+            };
 
-    let mut batch = SecretBatchPatch::default();
-    let mut config = input.config.without_secret_refs();
-    stage_provider_secret_patches(
-        &mut config,
-        input.api_key,
-        input.server_password,
-        &mut batch,
-        &mut Vec::new(),
-    )?;
-    let environment = stage_env_patches(&[], input.environment, &mut batch, &mut Vec::new())?;
-    let record = ProviderInstanceConfig {
-        id: id.clone(),
-        provider_kind: input.provider_kind,
-        display_name,
-        accent_color: input
-            .accent_color
-            .or_else(|| Some(input.provider_kind.default_accent_color())),
-        enabled: input.enabled,
-        builtin_default: false,
-        environment,
-        config,
-        hidden_models: input
-            .hidden_models
-            .into_iter()
-            .map(|id| id.trim().to_string())
-            .collect(),
-        favorite_models: input
-            .favorite_models
-            .into_iter()
-            .map(|id| id.trim().to_string())
-            .collect(),
-        last_permission_mode: None,
-        last_model_id: None,
-        last_reasoning_effort: None,
-    };
-    validate_provider_instance_config(&record)
-        .map_err(|err| ProviderInstanceStoreError::invalid(err.to_string()))?;
-
-    let commit = secrets.apply_batch(batch)?;
-    let persist =
-        settings.try_update::<ProviderInstanceConfig, ProviderInstanceStoreError>(|current| {
+            let mut batch = SecretBatchPatch::default();
+            let mut config = input.config.without_secret_refs();
+            stage_provider_secret_patches(
+                &mut config,
+                input.api_key,
+                input.server_password,
+                &mut batch,
+                &mut Vec::new(),
+            )?;
+            let environment =
+                stage_env_patches(&[], input.environment, &mut batch, &mut Vec::new())?;
+            let record = ProviderInstanceConfig {
+                id,
+                provider_kind: input.provider_kind,
+                display_name,
+                accent_color: input
+                    .accent_color
+                    .or_else(|| Some(input.provider_kind.default_accent_color())),
+                enabled: input.enabled,
+                builtin_default: false,
+                environment,
+                config,
+                hidden_models: input
+                    .hidden_models
+                    .into_iter()
+                    .map(|id| id.trim().to_string())
+                    .collect(),
+                favorite_models: input
+                    .favorite_models
+                    .into_iter()
+                    .map(|id| id.trim().to_string())
+                    .collect(),
+                last_permission_mode: None,
+                last_model_id: None,
+                last_reasoning_effort: None,
+            };
+            validate_provider_instance_config(&record)
+                .map_err(|err| ProviderInstanceStoreError::invalid(err.to_string()))?;
+            Ok((batch, Vec::new(), record))
+        },
+        |current, _commit, record| {
             if current.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
                 return Err(SettingsError::InstanceLimitReached.into());
             }
@@ -407,16 +414,13 @@ pub fn create_instance(
             current
                 .provider_instances
                 .insert(record.id.clone(), record.clone());
-            Ok(record.clone())
-        });
-
-    match persist {
-        Ok((_, saved)) => Ok(saved),
-        Err(error) => {
-            let _ = secrets.rollback_minted(&commit);
-            Err(error)
-        }
-    }
+            Ok(record)
+        },
+    )?;
+    let effects = HostConfigEffects::default()
+        .with_codex_watcher()
+        .invalidate_instance(&saved.id);
+    Ok((saved, effects))
 }
 
 /// Updates an existing provider instance with 3-state secret patch semantics (`Keep` / `Set` / `Clear`).
@@ -424,68 +428,69 @@ pub fn update_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: UpdateProviderInstanceInput,
-) -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    let existing = settings
-        .current()
-        .provider_instances
-        .get(&input.id)
-        .cloned()
-        .ok_or_else(|| ProviderInstanceStoreError::not_found(&input.id))?;
+) -> Result<(ProviderInstanceConfig, HostConfigEffects), ProviderInstanceStoreError> {
+    let (_, saved) = execute_two_store_mutation(
+        settings,
+        secrets,
+        |snapshot| {
+            let existing = snapshot
+                .provider_instances
+                .get(&input.id)
+                .cloned()
+                .ok_or_else(|| ProviderInstanceStoreError::not_found(&input.id))?;
 
-    let mut batch = SecretBatchPatch::default();
-    let mut obsolete_refs = Vec::new();
-    let mut updated = existing.clone();
-    if let Some(name) = input.display_name {
-        updated.display_name = name.trim().to_string();
-    }
-    if let Some(accent) = input.accent_color {
-        updated.accent_color = accent;
-    }
-    if let Some(enabled) = input.enabled {
-        updated.enabled = enabled;
-    }
-    if let Some(hidden_models) = input.hidden_models {
-        updated.hidden_models = hidden_models
-            .into_iter()
-            .map(|id| id.trim().to_string())
-            .collect();
-    }
-    if let Some(favorite_models) = input.favorite_models {
-        updated.favorite_models = favorite_models
-            .into_iter()
-            .map(|id| id.trim().to_string())
-            .collect();
-    }
-    if let Some(incoming_config) = input.config {
-        if incoming_config.provider_kind() != existing.provider_kind {
-            return Err(ProviderInstanceStoreError::invalid(
-                "不能更改已有实例的驱动类型",
-            ));
-        }
-        updated.config = preserve_provider_secret_refs(&existing.config, incoming_config);
-    }
-    stage_provider_secret_patches(
-        &mut updated.config,
-        input.api_key,
-        input.server_password,
-        &mut batch,
-        &mut obsolete_refs,
-    )?;
-    if let Some(env_patches) = input.environment {
-        updated.environment = stage_env_patches(
-            &existing.environment,
-            env_patches,
-            &mut batch,
-            &mut obsolete_refs,
-        )?;
-    }
-    validate_provider_instance_config(&updated)
-        .map_err(|err| ProviderInstanceStoreError::invalid(err.to_string()))?;
-
-    let commit = secrets.apply_batch(batch)?;
-    let persist =
-        settings.try_update::<ProviderInstanceConfig, ProviderInstanceStoreError>(|current| {
+            let mut batch = SecretBatchPatch::default();
+            let mut obsolete_refs = Vec::new();
+            let mut updated = existing.clone();
+            if let Some(name) = input.display_name {
+                updated.display_name = name.trim().to_string();
+            }
+            if let Some(accent) = input.accent_color {
+                updated.accent_color = accent;
+            }
+            if let Some(enabled) = input.enabled {
+                updated.enabled = enabled;
+            }
+            if let Some(hidden_models) = input.hidden_models {
+                updated.hidden_models = hidden_models
+                    .into_iter()
+                    .map(|id| id.trim().to_string())
+                    .collect();
+            }
+            if let Some(favorite_models) = input.favorite_models {
+                updated.favorite_models = favorite_models
+                    .into_iter()
+                    .map(|id| id.trim().to_string())
+                    .collect();
+            }
+            if let Some(incoming_config) = input.config {
+                if incoming_config.provider_kind() != existing.provider_kind {
+                    return Err(ProviderInstanceStoreError::invalid(
+                        "不能更改已有实例的驱动类型",
+                    ));
+                }
+                updated.config = preserve_provider_secret_refs(&existing.config, incoming_config);
+            }
+            stage_provider_secret_patches(
+                &mut updated.config,
+                input.api_key,
+                input.server_password,
+                &mut batch,
+                &mut obsolete_refs,
+            )?;
+            if let Some(env_patches) = input.environment {
+                updated.environment = stage_env_patches(
+                    &existing.environment,
+                    env_patches,
+                    &mut batch,
+                    &mut obsolete_refs,
+                )?;
+            }
+            validate_provider_instance_config(&updated)
+                .map_err(|err| ProviderInstanceStoreError::invalid(err.to_string()))?;
+            Ok((batch, obsolete_refs, updated))
+        },
+        |current, _commit, mut updated| {
             let Some(latest) = current.provider_instances.get(&updated.id) else {
                 return Err(ProviderInstanceStoreError::not_found(&updated.id));
             };
@@ -496,20 +501,13 @@ pub fn update_instance(
             current
                 .provider_instances
                 .insert(updated.id.clone(), updated.clone());
-            Ok(updated.clone())
-        });
-
-    match persist {
-        Ok((_, saved)) => {
-            // Only remove replaced/cleared vault entries after settings.json commits cleanly.
-            let _ = secrets.delete_many(&obsolete_refs);
-            Ok(saved)
-        }
-        Err(error) => {
-            let _ = secrets.rollback_minted(&commit);
-            Err(error)
-        }
-    }
+            Ok(updated)
+        },
+    )?;
+    let effects = HostConfigEffects::default()
+        .with_codex_watcher()
+        .invalidate_instance(&saved.id);
+    Ok((saved, effects))
 }
 
 /// Deletes any configured provider instance and removes all `sec_*` vault entries it owned.
@@ -517,41 +515,43 @@ pub fn delete_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     instance_id: &str,
-) -> Result<(), ProviderInstanceStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    let (_, owned_refs) =
-        settings.try_update::<Vec<String>, ProviderInstanceStoreError>(|current| {
-            let Some(existing) = current.provider_instances.get(instance_id) else {
-                return Err(ProviderInstanceStoreError::not_found(instance_id));
-            };
-            let owned = existing.owned_secret_refs();
-            current.provider_instances.remove(instance_id);
-            if current.default_provider_instance_id.as_deref() == Some(instance_id) {
-                current.default_provider_instance_id = current
-                    .provider_instances
-                    .values()
-                    .find(|inst| inst.enabled)
-                    .map(|inst| inst.id.clone());
-            }
-            Ok(owned)
-        })?;
-    let _ = secrets.delete_many(&owned_refs);
-    Ok(())
+) -> Result<HostConfigEffects, ProviderInstanceStoreError> {
+    execute_locked_settings_mutation(settings, || {
+        let (_, owned_refs) =
+            settings.try_update::<Vec<String>, ProviderInstanceStoreError>(|current| {
+                let Some(existing) = current.provider_instances.get(instance_id) else {
+                    return Err(ProviderInstanceStoreError::not_found(instance_id));
+                };
+                let owned = existing.owned_secret_refs();
+                current.provider_instances.remove(instance_id);
+                if current.default_provider_instance_id.as_deref() == Some(instance_id) {
+                    current.default_provider_instance_id = current
+                        .provider_instances
+                        .values()
+                        .find(|inst| inst.enabled)
+                        .map(|inst| inst.id.clone());
+                }
+                Ok(owned)
+            })?;
+        let _ = secrets.delete_many(&owned_refs);
+        Ok(HostConfigEffects::default()
+            .with_codex_watcher()
+            .invalidate_instance(instance_id))
+    })
 }
 
 /// Persists or clears the default active provider instance identifier in `settings.json`.
 pub fn set_default_instance(
     settings: &SettingsStore,
     instance_id: Option<String>,
-) -> Result<DesktopSettings, ProviderInstanceStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    let normalized = instance_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string);
-    settings
-        .try_update::<(), ProviderInstanceStoreError>(|current| {
+) -> Result<(DesktopSettings, HostConfigEffects), ProviderInstanceStoreError> {
+    execute_locked_settings_mutation(settings, || {
+        let normalized = instance_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+        let (updated, ()) = settings.try_update::<(), ProviderInstanceStoreError>(|current| {
             if let Some(ref id) = normalized
                 && !current.provider_instances.contains_key(id)
             {
@@ -559,6 +559,11 @@ pub fn set_default_instance(
             }
             current.default_provider_instance_id = normalized.clone();
             Ok(())
-        })
-        .map(|(updated, ())| updated)
+        })?;
+        let effects = match normalized {
+            Some(id) => HostConfigEffects::default().invalidate_instance(id),
+            None => HostConfigEffects::default().invalidate_all_catalogs(),
+        };
+        Ok((updated, effects))
+    })
 }

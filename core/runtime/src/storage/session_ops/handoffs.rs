@@ -1,14 +1,16 @@
-//! Persistence and audit retrieval for `thread_context_handoffs` storing verbatim carried
-//! context snapshots and single-column delivery status for cross-provider switches.
+//! Persistence and audit retrieval for `thread_context_handoffs`, atomic session-binding cursor
+//! upserts, and clean `fresh_session` scheduled-run resets.
 
+use pamu_provider_api::{PermissionMode, ProviderAccentColor, ProviderLaunchSpec};
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     error::SessionOpsError,
+    model::Thread,
     session_ops::{ContextHandoffStatus, ContextHandoffStrategy, ThreadContextHandoffRecord},
-    storage::Store,
+    storage::{Store, advance_thread_seq_preserving_recency},
 };
 
 /// Input parameters for creating one persisted cross-provider context handoff audit record.
@@ -67,7 +69,7 @@ fn read_handoff(row: &Row<'_>) -> rusqlite::Result<ThreadContextHandoffRecord> {
 }
 
 /// Marks superseded `pending` handoffs on `thread_id` as `failed` inside an active transaction.
-pub(super) fn fail_pending_context_handoffs_in_tx(
+pub(in crate::storage) fn fail_pending_context_handoffs_in_tx(
     tx: &Transaction<'_>,
     thread_id: Uuid,
     completed_at: i64,
@@ -84,6 +86,31 @@ pub(super) fn fail_pending_context_handoffs_in_tx(
         ],
     )?;
     Ok(changed)
+}
+
+/// Marks one handoff record `delivered` inside an open write transaction.
+pub(in crate::storage) fn mark_handoff_delivered_in_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+    handoff_id: Uuid,
+    turn_id: Uuid,
+    completed_at: i64,
+) -> Result<usize, RuntimeError> {
+    let updated = tx.execute(
+        "UPDATE thread_context_handoffs
+         SET status = ?,
+             turn_id = COALESCE(?, turn_id),
+             completed_at = COALESCE(?, completed_at)
+         WHERE thread_id = ? AND id = ?",
+        params![
+            ContextHandoffStatus::Delivered.as_str(),
+            turn_id,
+            completed_at,
+            thread_id,
+            handoff_id,
+        ],
+    )?;
+    Ok(updated)
 }
 
 /// Inserts a context handoff audit record inside an open write transaction and returns it.
@@ -122,41 +149,6 @@ pub(in crate::storage) fn insert_context_handoff_in_tx(
 }
 
 impl Store {
-    /// Updates a context handoff record's status and optional turn/completion metadata.
-    pub(crate) fn update_context_handoff_status(
-        &mut self,
-        thread_id: Uuid,
-        handoff_id: Uuid,
-        status: ContextHandoffStatus,
-        turn_id: Option<Uuid>,
-        completed_at: Option<i64>,
-    ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
-        let tx = self.write_tx()?;
-        let updated = tx.execute(
-            "UPDATE thread_context_handoffs
-             SET status = ?,
-                 turn_id = COALESCE(?, turn_id),
-                 completed_at = COALESCE(?, completed_at)
-             WHERE thread_id = ? AND id = ?",
-            params![
-                status.as_str(),
-                turn_id,
-                completed_at,
-                thread_id,
-                handoff_id,
-            ],
-        )?;
-        if updated == 0 {
-            return Err(RuntimeError::SessionOps(
-                SessionOpsError::ContextHandoffNotFound,
-            ));
-        }
-        let sql = format!("SELECT {HANDOFF_COLUMNS} FROM thread_context_handoffs WHERE id = ?");
-        let record = tx.query_row(&sql, [handoff_id], read_handoff)?;
-        tx.commit()?;
-        Ok(record)
-    }
-
     /// Lists all context handoff records belonging to `thread_id` newest-first.
     pub(crate) fn list_thread_context_handoffs(
         &self,
@@ -211,5 +203,161 @@ impl Store {
             .query_row(&sql, [thread_id], read_handoff)
             .optional()
             .map_err(Into::into)
+    }
+
+    /// Atomically binds `native_session_id` and upserts the active instance's session cursor
+    /// watermark capped at the highest completed non-compaction turn inside one write transaction.
+    pub(crate) fn bind_session_and_upsert_cursor(
+        &mut self,
+        thread_id: Uuid,
+        native_session_id: &str,
+        continuation_identity: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(), RuntimeError> {
+        let trimmed = native_session_id.trim();
+        if trimmed.is_empty() {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::UnexpectedSession,
+            ));
+        }
+        let tx = self.write_tx()?;
+        let row: Option<(Option<String>, String, String)> = tx
+            .query_row(
+                "SELECT native_session_id, instance_id, provider_id FROM threads WHERE id = ?",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((current_session, instance_id, provider_id)) = row else {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::UnexpectedSession,
+            ));
+        };
+        if let Some(existing) = current_session.as_deref()
+            && existing != trimmed
+        {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::UnexpectedSession,
+            ));
+        }
+        if let Some(owner) = super::find_owner_in_tx(&tx, &instance_id, trimmed)?
+            && owner.thread_id != thread_id
+        {
+            return Err(RuntimeError::SessionOps(
+                SessionOpsError::NativeSessionAlreadyBound {
+                    thread_id: owner.thread_id,
+                },
+            ));
+        }
+        tx.execute(
+            "UPDATE threads SET native_session_id = ? WHERE id = ?",
+            params![trimmed, thread_id],
+        )?;
+        let existing_identity =
+            super::existing_continuation_identity_in_tx(&tx, thread_id, &instance_id)?;
+        let resolved_identity = continuation_identity.or(existing_identity.as_deref());
+        let existing_ord =
+            super::existing_cursor_ordinal_in_tx(&tx, thread_id, &instance_id)?.unwrap_or(0);
+        let has_undelivered_handoff = super::has_undelivered_carried_handoff_in_tx(&tx, thread_id)?;
+        let cursor_ordinal = if has_undelivered_handoff {
+            existing_ord
+        } else {
+            super::max_completed_non_compaction_ordinal_in_tx(&tx, thread_id)?.max(existing_ord)
+        };
+        super::upsert_thread_session_cursor_in_tx(
+            &tx,
+            &super::UpsertThreadSessionCursorInput {
+                thread_id,
+                active_instance_id: &instance_id,
+                instance_id: &instance_id,
+                provider_id: &provider_id,
+                continuation_identity: resolved_identity,
+                native_session_id: trimmed,
+                last_seen_turn_ordinal: cursor_ordinal,
+                updated_at: now_ms,
+            },
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Clears `native_session_id`, cursor pool entries, pending handoffs, and context-usage counters
+    /// on an idle thread so a `fresh_session` scheduled run starts with a clean provider session.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "fresh scheduled run reset updates binding, display metadata, and execution settings atomically"
+    )]
+    pub(crate) fn reset_thread_for_fresh_scheduled_run(
+        &mut self,
+        thread_id: Uuid,
+        provider: &ProviderLaunchSpec,
+        instance_id: &str,
+        instance_display_name: Option<&str>,
+        instance_accent_color: Option<ProviderAccentColor>,
+        permission_mode: PermissionMode,
+        model_id: Option<&str>,
+        reasoning_effort: Option<&str>,
+        seq: i64,
+    ) -> Result<Thread, RuntimeError> {
+        let tx = self.write_tx()?;
+        let sanitized_snapshot = provider
+            .provider_config
+            .as_ref()
+            .map(|cfg| serde_json::to_string(&cfg.without_secret_refs()))
+            .transpose()
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let exe_str = provider
+            .executable_path
+            .as_deref()
+            .map(|p| {
+                p.to_str().ok_or(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::InvalidPath,
+                ))
+            })
+            .transpose()?;
+        let updated = tx.execute(
+            "UPDATE threads
+             SET provider_id = ?2,
+                 executable_path = ?3,
+                 server_url = ?4,
+                 instance_id = ?5,
+                 instance_display_name = ?6,
+                 instance_accent_color = ?7,
+                 instance_config_json = ?8,
+                 native_session_id = NULL,
+                 context_used_tokens = NULL,
+                 context_max_tokens = NULL,
+                 is_context_usage_pending = 0,
+                 permission_mode = ?9,
+                 model_id = ?10,
+                 reasoning_effort = ?11
+             WHERE id = ?1",
+            params![
+                thread_id,
+                provider.provider,
+                exe_str,
+                provider.server_url,
+                instance_id,
+                instance_display_name,
+                instance_accent_color.map(ProviderAccentColor::as_str),
+                sanitized_snapshot,
+                permission_mode.as_str(),
+                model_id.map(str::trim).filter(|s| !s.is_empty()),
+                reasoning_effort.map(str::trim).filter(|s| !s.is_empty()),
+            ],
+        )?;
+        if updated == 0 {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ThreadNotFound,
+            ));
+        }
+        tx.execute(
+            "DELETE FROM thread_session_cursors WHERE thread_id = ?",
+            [thread_id],
+        )?;
+        fail_pending_context_handoffs_in_tx(&tx, thread_id, crate::support::now_epoch_millis())?;
+        advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
+        tx.commit()?;
+        self.thread(thread_id)
     }
 }

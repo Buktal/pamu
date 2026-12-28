@@ -230,6 +230,10 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       activeViewedThreadId,
       windowFocused = true,
     ) => {
+      if (event.sideChatParentThreadId) {
+        get().clearThreadActivity(event.threadId);
+        return { notify: null };
+      }
       if (event.status === "idle") {
         get().clearThreadActivity(event.threadId);
         return { notify: null };
@@ -250,6 +254,9 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       activeViewedThreadId,
       windowFocused = true,
     ) => {
+      if (snapshot.thread.sideChatParentThreadId) {
+        return { notify: null };
+      }
       const isRunning = snapshotHasActiveTurn(snapshot);
       const latestTurn = snapshot.turns[snapshot.turns.length - 1];
       const terminalOutcome =

@@ -13,3 +13,7 @@ mod turns;
 mod usage;
 mod workspaces;
 mod worktrees;
+
+pub(crate) use self::thread_org::{
+    PrepareScheduledThreadRequest, PreparedScheduledThread, ScheduledThreadPrepMode,
+};

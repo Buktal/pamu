@@ -167,18 +167,18 @@ export function subscribeThreadsAutoArchivedInvalidation(
       const activityStore = useThreadActivityStore.getState();
       const draftStore = useDraftStore.getState();
       const projectionStore = threadProjectionStore.getState();
-      let shouldSyncActive = false;
+      const toSync: string[] = [];
       for (const threadId of event.threadIds) {
         activityStore.clearThreadActivity(threadId);
         draftStore.clearThreadEphemeralState(threadId);
-        if (threadId === projectionStore.activeThreadId) {
-          shouldSyncActive = true;
+        if (projectionStore.hasActiveStream(threadId)) {
+          toSync.push(threadId);
         } else if (threadId in projectionStore.projections) {
           void projectionStore.evictThread(threadId);
         }
       }
-      if (shouldSyncActive) {
-        void projectionStore.syncActiveThreadSnapshot();
+      for (const threadId of toSync) {
+        void projectionStore.syncThreadSnapshot(threadId);
       }
       void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
       void queryClient.invalidateQueries({

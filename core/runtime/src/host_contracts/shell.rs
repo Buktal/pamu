@@ -39,6 +39,8 @@ pub enum ThreadActivityStatus {
 pub struct ThreadActivityEvent {
     pub thread_id: Uuid,
     pub workspace_id: Option<Uuid>,
+    #[serde(default)]
+    pub side_chat_parent_thread_id: Option<Uuid>,
     pub turn_id: Option<Uuid>,
     pub status: ThreadActivityStatus,
     pub has_pending_interaction: bool,

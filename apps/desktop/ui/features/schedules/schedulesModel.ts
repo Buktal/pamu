@@ -1,9 +1,13 @@
 /**
  * Pure schedule formatting, next-run estimation, filter helpers, form draft conversion,
  * dirty checks, and starter template definitions for `features/schedules`.
+ * `extractSkillsFromEditorStateJson` mirrors `extract_skills_from_rich_prompt_json`
+ * in `core/runtime/src/scheduled_tasks/runner.rs`.
  */
 
 import {
+  MAX_RICH_PROMPT_SCAN_DEPTH,
+  MAX_TURN_SKILLS,
   MIN_SCHEDULE_INTERVAL_MS,
   type PermissionMode,
   type ScheduledTask,
@@ -11,20 +15,90 @@ import {
   type ScheduledTaskRun,
   type ScheduledTaskSkipReason,
   type ScheduledTaskWorktreeConfig,
+  type SkillReference,
   type TaskSchedule,
-  type WorkspaceReference,
 } from "@pamu/contracts";
 import type { TFunction } from "i18next";
+import { z } from "zod";
+import { deduplicateSkillReferences } from "@/lib/skillUtils";
+import type { ComposerRichDraft } from "@/state";
+import {
+  formatDateAndTimeInputs,
+  resolveOnceEpochMs,
+} from "./scheduleTimezones";
+
+export { formatDateAndTimeInputs, resolveOnceEpochMs };
+
+const jsonRecordSchema = z.record(z.string(), z.unknown());
+
+// Extracts bounded, deduplicated `SkillReference` pills from a serialized Lexical editor JSON string.
+export function extractSkillsFromEditorStateJson(
+  rawJson: string | null | undefined,
+): SkillReference[] {
+  if (!rawJson) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return [];
+  }
+  const seen = new Set<string>();
+  const found: SkillReference[] = [];
+  const visit = (node: unknown, depth: number): void => {
+    if (
+      depth > MAX_RICH_PROMPT_SCAN_DEPTH ||
+      found.length >= MAX_TURN_SKILLS ||
+      !node ||
+      typeof node !== "object"
+    ) {
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        visit(item, depth + 1);
+        if (found.length >= MAX_TURN_SKILLS) break;
+      }
+      return;
+    }
+    const parsedRecord = jsonRecordSchema.safeParse(node);
+    if (!parsedRecord.success) return;
+    const record = parsedRecord.data;
+    if (record.type === "skill-mention" && typeof record.name === "string") {
+      const name = record.name.trim().replace(/^\$+/, "");
+      const dedupeKey = name.toLowerCase();
+      if (name.length > 0 && !seen.has(dedupeKey)) {
+        seen.add(dedupeKey);
+        const path =
+          typeof record.path === "string" && record.path.trim().length > 0
+            ? record.path.trim()
+            : null;
+        found.push({
+          name,
+          path,
+          userInvocationOnly: record.userInvocationOnly === true,
+        });
+      }
+    }
+    if ("children" in record) visit(record.children, depth + 1);
+    if ("root" in record) visit(record.root, depth + 1);
+  };
+  visit(parsed, 0);
+  return deduplicateSkillReferences(found);
+}
 
 export type ScheduleStatusFilter = "all" | "active" | "paused";
-export type ScheduleModeTab = "fixed_time" | "interval" | "once";
+export type ScheduleRepeatMode =
+  "once" | "daily" | "weekdays" | "weekly" | "interval";
 export type IntervalUnit = "minutes" | "hours" | "days";
 export type ScheduleDetailTab = "config" | "history";
 
-export interface ScheduleRichDraft {
-  editorStateJson: string | null;
-  references: WorkspaceReference[];
+export interface ScheduleBreadcrumbItem {
+  label: string;
+  onSelect?: () => void;
+  testId?: string;
 }
+
+export type ScheduleRichDraft = ComposerRichDraft;
 
 export interface SchedulePromptComposerValue {
   workspaceId: string | null;
@@ -53,15 +127,16 @@ export interface ScheduleEditorDraft {
   title: string;
   enabled: boolean;
   composer: SchedulePromptComposerValue;
-  mode: ScheduleModeTab;
+  repeatMode: ScheduleRepeatMode;
   timeOfDay: string;
   weekdays: number[];
+  onceDate: string;
+  onceTime: string;
   timezone: string | null;
   intervalValue: number;
   intervalUnit: IntervalUnit;
   initialIntervalEveryMs: number | null;
   initialIntervalAnchorMs: number | null;
-  onceLocal: string;
   destinationMode: ScheduledTaskDestinationMode;
   gateCommand: string;
 }
@@ -88,6 +163,9 @@ export interface ScheduleTemplateSpec {
   gateCommand: string;
 }
 
+export const ALL_ISO_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
+export const WORK_ISO_WEEKDAYS = [1, 2, 3, 4, 5] as const;
+
 export const SCHEDULE_TEMPLATES: readonly ScheduleTemplateSpec[] = [
   {
     id: "morning",
@@ -95,7 +173,7 @@ export const SCHEDULE_TEMPLATES: readonly ScheduleTemplateSpec[] = [
     descKey: "schedules.templateMorningDesc",
     promptKey: "schedules.templateMorningPrompt",
     timeOfDay: "09:00",
-    weekdays: [1, 2, 3, 4, 5],
+    weekdays: [...WORK_ISO_WEEKDAYS],
     gateCommand: "",
   },
   {
@@ -104,7 +182,7 @@ export const SCHEDULE_TEMPLATES: readonly ScheduleTemplateSpec[] = [
     descKey: "schedules.templateRiskDesc",
     promptKey: "schedules.templateRiskPrompt",
     timeOfDay: "18:00",
-    weekdays: [1, 2, 3, 4, 5, 6, 7],
+    weekdays: [...ALL_ISO_WEEKDAYS],
     gateCommand: "",
   },
   {
@@ -146,10 +224,41 @@ function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-// Formats a local `Date` as an HTML `datetime-local` input string (`YYYY-MM-DDTHH:mm`).
-export function formatLocalDateTimeInput(epochMs: number): string {
-  const d = new Date(epochMs);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+// Normalizes an array of ISO weekdays into a sorted, deduplicated `1..7` list.
+export function normalizeIsoWeekdays(days: readonly number[]): number[] {
+  return [...new Set(days)]
+    .filter((day) => day >= 1 && day <= 7)
+    .sort((a, b) => a - b);
+}
+
+// Classifies an ISO weekday set into `daily` (all 7), `weekdays` (Mon–Fri), or `weekly`.
+export function classifyFixedTimeRepeatMode(
+  weekdays: readonly number[],
+): "daily" | "weekdays" | "weekly" {
+  const sorted = normalizeIsoWeekdays(weekdays);
+  if (sorted.length === 7) return "daily";
+  if (sorted.length === 5 && sorted.every((day, idx) => day === idx + 1)) {
+    return "weekdays";
+  }
+  return "weekly";
+}
+
+// Returns the ISO weekday (`1` = Monday through `7` = Sunday) for a local `Date`.
+function isoWeekdayFromLocalDate(date: Date): number {
+  const jsDay = date.getDay();
+  return jsDay === 0 ? 7 : jsDay;
+}
+
+// Parses a strict `HH:mm` (or `HH:mm:ss`) clock input, returning `null` when blank or out of range.
+function parseStrictClockTime(
+  raw: string,
+): { hour: number; minute: number } | null {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(raw.trim());
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return { hour, minute };
 }
 
 // Formats a timestamp in compact locale-aware month/day/clock form.
@@ -193,7 +302,7 @@ export function formatScheduleSummary(
     });
   }
   const time = `${pad2(schedule.hour)}:${pad2(schedule.minute)}`;
-  const sorted = [...schedule.weekdays].sort((a, b) => a - b);
+  const sorted = normalizeIsoWeekdays(schedule.weekdays);
   if (sorted.length === 7) return t("schedules.summaryEveryDay", { time });
   if (sorted.length === 5 && sorted.every((d, i) => d === i + 1)) {
     return t("schedules.summaryWeekdays", { time });
@@ -272,8 +381,15 @@ export function createBlankEditorDraft(defaults: {
     gateCommand: string;
   };
 }): ScheduleEditorDraft {
-  const nowMs = Date.now();
-  const onceDefaultMs = nowMs + HOUR_MS;
+  const now = new Date();
+  const onceParts = formatDateAndTimeInputs(now.getTime() + HOUR_MS, null);
+  const repeatMode: ScheduleRepeatMode = defaults.template
+    ? classifyFixedTimeRepeatMode(defaults.template.weekdays)
+    : "weekdays";
+  const weekdays = defaults.template
+    ? normalizeIsoWeekdays(defaults.template.weekdays)
+    : [isoWeekdayFromLocalDate(now)];
+
   return {
     id: null,
     title: defaults.template?.title ?? "",
@@ -288,17 +404,16 @@ export function createBlankEditorDraft(defaults: {
       prompt: defaults.template?.prompt ?? "",
       richDraft: null,
     },
-    mode: "fixed_time",
+    repeatMode,
     timeOfDay: defaults.template?.timeOfDay ?? "09:00",
-    weekdays: defaults.template
-      ? [...defaults.template.weekdays]
-      : [1, 2, 3, 4, 5],
+    weekdays,
+    onceDate: onceParts.date,
+    onceTime: onceParts.time,
     timezone: null,
     intervalValue: 60,
     intervalUnit: "minutes",
     initialIntervalEveryMs: null,
     initialIntervalAnchorMs: null,
-    onceLocal: formatLocalDateTimeInput(onceDefaultMs),
     destinationMode: "fresh_session",
     gateCommand: defaults.template?.gateCommand ?? "",
   };
@@ -306,23 +421,30 @@ export function createBlankEditorDraft(defaults: {
 
 // Converts an existing persisted `ScheduledTask` into an editable draft state.
 export function taskToEditorDraft(task: ScheduledTask): ScheduleEditorDraft {
-  let mode: ScheduleModeTab = "fixed_time";
+  const now = new Date();
+  let repeatMode: ScheduleRepeatMode = "weekdays";
   let timeOfDay = "09:00";
-  let weekdays = [1, 2, 3, 4, 5];
+  let weekdays = [isoWeekdayFromLocalDate(now)];
   let timezone: string | null = null;
   let intervalValue = 60;
   let intervalUnit: IntervalUnit = "minutes";
   let initialIntervalEveryMs: number | null = null;
   let initialIntervalAnchorMs: number | null = null;
-  let onceLocal = formatLocalDateTimeInput(Date.now() + HOUR_MS);
+  let onceParts = formatDateAndTimeInputs(
+    now.getTime() + HOUR_MS,
+    task.schedule.kind === "fixed_time" ? task.schedule.timezone : null,
+  );
 
   if (task.schedule.kind === "fixed_time") {
-    mode = "fixed_time";
+    repeatMode = classifyFixedTimeRepeatMode(task.schedule.weekdays);
     timeOfDay = `${pad2(task.schedule.hour)}:${pad2(task.schedule.minute)}`;
-    weekdays = [...task.schedule.weekdays];
+    weekdays =
+      repeatMode === "weekly"
+        ? normalizeIsoWeekdays(task.schedule.weekdays)
+        : [isoWeekdayFromLocalDate(now)];
     timezone = task.schedule.timezone;
   } else if (task.schedule.kind === "interval") {
-    mode = "interval";
+    repeatMode = "interval";
     initialIntervalEveryMs = task.schedule.everyMs;
     initialIntervalAnchorMs = task.schedule.anchorMs;
     if (task.schedule.everyMs % DAY_MS === 0) {
@@ -339,10 +461,11 @@ export function taskToEditorDraft(task: ScheduledTask): ScheduleEditorDraft {
       );
     }
   } else {
-    mode = "once";
-    onceLocal = formatLocalDateTimeInput(task.schedule.runAtMs);
+    repeatMode = "once";
+    onceParts = formatDateAndTimeInputs(task.schedule.runAtMs, null);
   }
 
+  const skills = extractSkillsFromEditorStateJson(task.richPromptJson);
   return {
     id: task.id,
     title: task.title,
@@ -355,20 +478,27 @@ export function taskToEditorDraft(task: ScheduledTask): ScheduleEditorDraft {
       modelId: task.modelId,
       reasoningEffort: task.reasoningEffort,
       prompt: task.prompt,
-      richDraft: {
-        editorStateJson: task.richPromptJson,
-        references: task.references,
-      },
+      richDraft:
+        task.richPromptJson !== null ||
+        task.references.length > 0 ||
+        skills.length > 0
+          ? {
+              editorStateJson: task.richPromptJson ?? "",
+              references: task.references,
+              ...(skills.length > 0 ? { skills } : {}),
+            }
+          : null,
     },
-    mode,
+    repeatMode,
     timeOfDay,
     weekdays,
+    onceDate: onceParts.date,
+    onceTime: onceParts.time,
     timezone,
     intervalValue,
     intervalUnit,
     initialIntervalEveryMs,
     initialIntervalAnchorMs,
-    onceLocal,
     destinationMode: task.destinationMode,
     gateCommand: task.gateCommand ?? "",
   };
@@ -383,29 +513,41 @@ export function buildScheduleFromDraft(
   | {
       ok: false;
       errorKey:
+        | "schedules.validationTimeRequired"
         | "schedules.validationWeekdaysRequired"
         | "schedules.validationOnceFuture"
         | "schedules.validationIntervalMin";
     } {
-  if (draft.mode === "fixed_time") {
-    if (draft.weekdays.length === 0) {
+  if (
+    draft.repeatMode === "daily" ||
+    draft.repeatMode === "weekdays" ||
+    draft.repeatMode === "weekly"
+  ) {
+    const resolvedWeekdays =
+      draft.repeatMode === "daily"
+        ? [...ALL_ISO_WEEKDAYS]
+        : draft.repeatMode === "weekdays"
+          ? [...WORK_ISO_WEEKDAYS]
+          : normalizeIsoWeekdays(draft.weekdays);
+    if (resolvedWeekdays.length === 0) {
       return { ok: false, errorKey: "schedules.validationWeekdaysRequired" };
     }
-    const [rawH = "9", rawM = "0"] = draft.timeOfDay.split(":");
-    const hour = Math.max(0, Math.min(23, Number.parseInt(rawH, 10) || 0));
-    const minute = Math.max(0, Math.min(59, Number.parseInt(rawM, 10) || 0));
+    const parsedTime = parseStrictClockTime(draft.timeOfDay);
+    if (!parsedTime) {
+      return { ok: false, errorKey: "schedules.validationTimeRequired" };
+    }
     return {
       ok: true,
       schedule: {
         kind: "fixed_time",
-        hour,
-        minute,
-        weekdays: [...new Set(draft.weekdays)].sort((a, b) => a - b),
+        hour: parsedTime.hour,
+        minute: parsedTime.minute,
+        weekdays: resolvedWeekdays,
         timezone: draft.timezone,
       },
     };
   }
-  if (draft.mode === "interval") {
+  if (draft.repeatMode === "interval") {
     const everyMs = intervalToMs(draft.intervalValue, draft.intervalUnit);
     if (everyMs < MIN_SCHEDULE_INTERVAL_MS) {
       return { ok: false, errorKey: "schedules.validationIntervalMin" };
@@ -424,7 +566,11 @@ export function buildScheduleFromDraft(
       },
     };
   }
-  const parsedMs = new Date(draft.onceLocal).getTime();
+  const parsedMs = resolveOnceEpochMs(
+    draft.onceDate,
+    draft.onceTime,
+    draft.timezone,
+  );
   if (!Number.isFinite(parsedMs) || (draft.enabled && parsedMs <= nowMs)) {
     return { ok: false, errorKey: "schedules.validationOnceFuture" };
   }
@@ -435,44 +581,6 @@ export function buildScheduleFromDraft(
       runAtMs: parsedMs,
     },
   };
-}
-
-export const SYSTEM_TIMEZONE_OPTION = "__local__";
-
-const COMMON_IANA_TIMEZONES = [
-  "UTC",
-  "Asia/Shanghai",
-  "Asia/Tokyo",
-  "Asia/Singapore",
-  "Europe/London",
-  "Europe/Berlin",
-  "America/New_York",
-  "America/Chicago",
-  "America/Los_Angeles",
-] as const;
-
-// Builds deduplicated timezone selector options preserving any locked custom IANA zone.
-export function buildTimezoneSelectOptions(
-  currentTimezone: string | null,
-  systemLabel: string,
-): Array<{ value: string; label: string }> {
-  const seen = new Set<string>();
-  const options: Array<{ value: string; label: string }> = [
-    { value: SYSTEM_TIMEZONE_OPTION, label: systemLabel },
-  ];
-  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const candidates = [
-    ...(localZone ? [localZone] : []),
-    ...COMMON_IANA_TIMEZONES,
-    ...(currentTimezone ? [currentTimezone] : []),
-  ];
-  for (const zone of candidates) {
-    if (!seen.has(zone)) {
-      seen.add(zone);
-      options.push({ value: zone, label: zone });
-    }
-  }
-  return options;
 }
 
 const WEEKDAY_SHORT_TO_ISO: Readonly<Record<string, number>> = {
@@ -567,8 +675,7 @@ export function previewNextRunMs(
       0,
       0,
     );
-    const jsDay = candidate.getDay();
-    const isoDay = jsDay === 0 ? 7 : jsDay;
+    const isoDay = isoWeekdayFromLocalDate(candidate);
     if (s.weekdays.includes(isoDay) && candidate.getTime() > nowMs) {
       return candidate.getTime();
     }

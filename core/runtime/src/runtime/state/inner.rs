@@ -117,6 +117,7 @@ impl RuntimeInner {
 #[derive(Clone, Debug)]
 pub(in crate::runtime) struct CachedThreadMeta {
     pub workspace_id: Option<Uuid>,
+    pub side_chat_parent_thread_id: Option<Uuid>,
     pub title: Option<String>,
     pub instance_id: String,
     pub instance_display_name: Option<String>,
@@ -131,6 +132,7 @@ impl CachedThreadMeta {
     pub(in crate::runtime) fn from_thread(thread: &Thread) -> Self {
         Self {
             workspace_id: thread.workspace_id,
+            side_chat_parent_thread_id: thread.side_chat_parent_thread_id,
             title: thread.title.clone(),
             instance_id: thread.instance_id.clone(),
             instance_display_name: thread.instance_display_name.clone(),
@@ -297,6 +299,7 @@ pub(in crate::runtime) struct State {
     pub pre_dispatch_turns: HashMap<Uuid, PreDispatchState>,
     pub committing_turns: HashMap<Uuid, Vec<CommittingTurnOverlay>>,
     pub starting_send_turns: HashSet<Uuid>,
+    pub reconfiguring_threads: HashSet<Uuid>,
     pub write_leases: WriteLeaseRegistry,
     pub compactions: CompactionRegistry,
     pub pending_handoffs: lru::LruCache<Uuid, PendingHandoff>,

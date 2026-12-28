@@ -180,9 +180,9 @@ export function useAppShellStage() {
       terminalDrawerOpen,
     });
 
-  // Prunes stale subagent tabs only when the active thread itself changes, preserving tabs across Settings visits.
+  // Prunes stale dynamic side-pane tabs only when the active thread itself changes, preserving tabs across Settings visits.
   useEffect(() => {
-    useLayoutStore.getState().pruneSubagentTabsForThread(activeThreadId);
+    useLayoutStore.getState().pruneDynamicTabsForThread(activeThreadId);
   }, [activeThreadId]);
 
   const stageThreadId =

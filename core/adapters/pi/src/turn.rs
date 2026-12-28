@@ -23,7 +23,6 @@ use crate::events::{
 pub(crate) struct Turn {
     pub driver: TurnDriver<Value>,
     pub prompt_id: String,
-    pub is_compact: bool,
     pub message_ordinal: u64,
     pub(crate) tool_output_bytes: LruCache<String, usize>,
     usage_accum: TurnUsageReport,
@@ -34,10 +33,14 @@ pub(crate) struct Turn {
 impl Turn {
     /// Initializes clean per-turn streaming and tool deduplication state.
     pub(crate) fn new(turn_id: Uuid, prompt_id: String, is_compact: bool) -> Self {
+        let driver = if is_compact {
+            TurnDriver::new_compaction(turn_id)
+        } else {
+            TurnDriver::new(turn_id)
+        };
         Self {
-            driver: TurnDriver::new(turn_id),
+            driver,
             prompt_id,
-            is_compact,
             message_ordinal: 0,
             tool_output_bytes: LruCache::new(
                 NonZeroUsize::new(MAX_TRACKED_TOOL_CALLS)
@@ -280,21 +283,22 @@ impl Turn {
         if let Some(usage_report) = parse_pi_message_usage(message) {
             self.add_usage(usage_report);
         }
-        if let Some(usage) = parse_pi_context_usage(&message["usage"]) {
-            out.push(ProviderEvent::ContextUsageUpdated {
-                turn_id: Some(self.driver.id()),
-                usage,
-            });
+        if let Some(usage) = parse_pi_context_usage(&message["usage"])
+            && let Some(ev) = self.driver.record_context_usage(usage)
+        {
+            out.push(ev);
         }
         out
     }
 
-    /// Finishes this turn according to the shared terminal-state rule with optional failure metadata.
-    pub(crate) fn finish(
-        self,
+    /// Finishes this turn with ordered compaction settlement, usage report, and `TurnFinished`.
+    pub(crate) fn finish_events(
+        mut self,
         outcome: NativeOutcome,
         failure: Option<ProviderFailure>,
-    ) -> ProviderEvent {
-        self.driver.finish_with_failure(outcome, failure)
+        fallback_model: Option<&str>,
+    ) -> Vec<ProviderEvent> {
+        let usage = self.take_usage_report(fallback_model);
+        self.driver.finish_events(outcome, failure, usage)
     }
 }

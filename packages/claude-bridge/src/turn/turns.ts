@@ -2,7 +2,7 @@
 // delta deduplication, and per-turn usage/rate-limit extraction.
 import type { QuotaWindowSlot, TurnUsageReport } from "@pamu/contracts";
 import { LRUCache } from "lru-cache";
-import { type BridgeRawFailure, dismissRequests, emit, runtime } from "@/state";
+import type { BridgeRawFailure } from "@/state";
 import { asRecord } from "@/util";
 import { ClaudeMessageBlockDeduper } from "./blockDeduper";
 import type { ClaudeMessageUsageLike } from "./compaction";
@@ -99,53 +99,16 @@ export function createTurn(id: string, isCompaction = false): Turn {
   };
 }
 
-// Emits turnStarted only on the first real output; arrival of the start command does not count as started.
-export function markStarted(turn: Turn) {
-  if (!turn.started) {
-    turn.started = true;
-    emit({ type: "turnStarted", turnId: turn.id });
-  }
-}
-
-// Closes the current turn: settles interactions and emits turnFinished.
-export function finish(outcome: Outcome) {
-  const turn = runtime.active;
-  if (!turn) return;
-  runtime.active = undefined;
-  runtime.compaction.clearTurn();
-  runtime.subagents.clearTurn();
-  dismissRequests();
-  const rawFailure = outcome.status === "failed" ? outcome.failure : null;
-  emit({
-    type: "turnFinished",
-    turnId: turn.id,
-    status: outcome.status,
-    error: outcome.error ?? null,
-    rawErrorCode: rawFailure?.rawErrorCode ?? null,
-    rawErrorMessage: rawFailure?.rawErrorMessage ?? outcome.error ?? null,
-    rawErrorDetail: rawFailure?.rawErrorDetail ?? null,
-    resetAtMs: rawFailure?.resetAtMs ?? null,
-    retryAfterMs: rawFailure?.retryAfterMs ?? null,
-  });
-}
-
-// Emits a text delta on standard turns, or captures summary text on manual compaction turns.
-export function writeText(turn: Turn, text: string) {
-  if (!text) return;
-  markStarted(turn);
-  turn.writing = true;
-  if (turn.isCompaction) {
-    runtime.compaction.appendManualSummary(text);
-    return;
-  }
-  emit({ type: "textDelta", turnId: turn.id, text });
-}
-
-// Accumulates a text block under a 64 KiB prefix cap and emits the newly added part as a delta.
-export function addBlockText(turn: Turn, key: string, text: string) {
+// Accumulates a text block under a 64 KiB prefix cap.
+export function appendTurnBlockText(turn: Turn, key: string, text: string) {
   if (!text) return;
   turn.blocks.set(key, appendBoundedBlockTrack(turn.blocks.get(key), text));
-  writeText(turn, text);
+}
+
+/** Minimal key-value cache shape shared by `Map` and `LRUCache` for per-model usage diffing. */
+export interface ModelUsageSnapshotStore {
+  get(key: string): ClaudeModelUsageSnapshot | undefined;
+  set(key: string, value: ClaudeModelUsageSnapshot): unknown;
 }
 
 /** Cumulative per-model snapshot tracked on a streaming Claude `QueryRun` for per-turn diffing. */
@@ -274,7 +237,7 @@ function diffClaudeModelUsage(
   modelUsageRec: Record<string, unknown>,
   fallbackModelId: string | undefined,
   durationMs: number | null,
-  previousSnapshots: Map<string, ClaudeModelUsageSnapshot>,
+  previousSnapshots: ModelUsageSnapshotStore,
 ): TurnUsageReport | null {
   let inputTokens = 0;
   let outputTokens = 0;
@@ -366,7 +329,7 @@ export function extractClaudeTurnUsage(params: {
   fallbackUsage: unknown;
   durationMs: unknown;
   fallbackModelId?: string;
-  previousSnapshots: Map<string, ClaudeModelUsageSnapshot>;
+  previousSnapshots: ModelUsageSnapshotStore;
 }): TurnUsageReport | null {
   const durationMs = nonNegInt(params.durationMs) || null;
   const modelUsageRec = asRecord(params.modelUsage);

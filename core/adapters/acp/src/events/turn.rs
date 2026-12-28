@@ -4,11 +4,7 @@
 use agent_client_protocol::v1::schema::{ContentBlock, Plan, PlanEntryStatus, SessionUpdate};
 use serde_json::Value;
 
-use pamu_adapter_support::{
-    failure::build_provider_failure_with_hint,
-    tools::format_json_payload,
-    turn::{MAX_COMPACTION_SUMMARY_BYTES, append_bounded_utf8},
-};
+use pamu_adapter_support::{failure::build_provider_failure_with_hint, tools::format_json_payload};
 use pamu_provider_api::{ContextUsage, PlanStep, PlanStepStatus, ProviderEvent, ProviderFailure};
 
 use super::{
@@ -47,17 +43,8 @@ pub(crate) fn translate_update(turn: &mut Turn, update: SessionUpdate) -> Vec<Pr
             {
                 turn.close_active_reasoning(&mut out);
                 turn.ensure_started(&mut out);
-                if turn.is_compaction {
-                    append_bounded_utf8(
-                        &mut turn.compaction_summary,
-                        &text.text,
-                        MAX_COMPACTION_SUMMARY_BYTES,
-                    );
-                } else {
-                    out.push(ProviderEvent::TextDelta {
-                        turn_id: turn.driver.id(),
-                        text: text.text,
-                    });
+                if let Some(ev) = turn.driver.push_text("acp", &text.text, true) {
+                    out.push(ev);
                 }
             }
         }
@@ -77,14 +64,13 @@ pub(crate) fn translate_update(turn: &mut Turn, update: SessionUpdate) -> Vec<Pr
             handle_plan(turn, plan, &mut out);
         }
         SessionUpdate::UsageUpdate(usage_update) => {
-            if usage_update.used > 0 {
-                out.push(ProviderEvent::ContextUsageUpdated {
-                    turn_id: Some(turn.driver.id()),
-                    usage: ContextUsage {
-                        used_tokens: usage_update.used,
-                        max_tokens: (usage_update.size > 0).then_some(usage_update.size),
-                    },
-                });
+            if usage_update.used > 0
+                && let Some(event) = turn.driver.record_context_usage(ContextUsage {
+                    used_tokens: usage_update.used,
+                    max_tokens: (usage_update.size > 0).then_some(usage_update.size),
+                })
+            {
+                out.push(event);
             }
             if let Some(cost) = usage_update.cost
                 && cost.currency.eq_ignore_ascii_case("USD")

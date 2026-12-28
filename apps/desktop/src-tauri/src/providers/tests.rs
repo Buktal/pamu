@@ -66,7 +66,7 @@ mod instances_tests {
             secrets.clone(),
         );
 
-        let created = create_instance(
+        let (created, created_effects) = create_instance(
             &settings,
             &secrets,
             CreateProviderInstanceInput {
@@ -109,6 +109,11 @@ mod instances_tests {
             },
         )
         .unwrap();
+        assert!(created_effects.refresh_codex_auth_watcher);
+        assert_eq!(
+            created_effects.catalog_invalidations,
+            vec![Some("opencode-remote".into())]
+        );
 
         // Serialized IPC DTO & settings.json must NEVER contain plaintext secrets.
         let dto_json = serde_json::to_string(&created).unwrap();
@@ -168,7 +173,7 @@ mod instances_tests {
             InMemoryMasterKeyProvider::new_arc(),
         ));
 
-        let set_res = update_instance(
+        let (set_res, _) = update_instance(
             &settings,
             &secrets,
             UpdateProviderInstanceInput {
@@ -196,7 +201,7 @@ mod instances_tests {
             Some("AIza-first-key-1234567890")
         );
 
-        let kept = update_instance(
+        let (kept, _) = update_instance(
             &settings,
             &secrets,
             UpdateProviderInstanceInput {
@@ -215,7 +220,7 @@ mod instances_tests {
         .unwrap();
         assert_eq!(kept.owned_secret_refs(), vec![first_ref.clone()]);
 
-        let cleared = update_instance(
+        let (cleared, _) = update_instance(
             &settings,
             &secrets,
             UpdateProviderInstanceInput {
@@ -258,7 +263,7 @@ mod instances_tests {
         let pw_secret = "DesktopBoundaryPass445566";
         let env_secret = "DesktopBoundaryEnvTok778899";
 
-        let agy_inst = create_instance(
+        let (agy_inst, _) = create_instance(
             &settings,
             &secrets,
             CreateProviderInstanceInput {
@@ -289,7 +294,7 @@ mod instances_tests {
         )
         .unwrap();
 
-        let oc_inst = create_instance(
+        let (oc_inst, _) = create_instance(
             &settings,
             &secrets,
             CreateProviderInstanceInput {
@@ -435,7 +440,7 @@ mod instances_tests {
             secrets.clone(),
         );
 
-        let oc = create_instance(
+        let (oc, _) = create_instance(
             &settings,
             &secrets,
             CreateProviderInstanceInput {
@@ -463,7 +468,7 @@ mod instances_tests {
         )
         .unwrap();
 
-        let agy = create_instance(
+        let (agy, _) = create_instance(
             &settings,
             &secrets,
             CreateProviderInstanceInput {
@@ -590,7 +595,7 @@ mod instances_tests {
             settings.clone(),
             secrets.clone(),
         ));
-        let oc = create_instance(
+        let (oc, _) = create_instance(
             &settings,
             &secrets,
             CreateProviderInstanceInput {
@@ -767,7 +772,7 @@ mod instances_tests {
             counter.clone() as Arc<dyn MasterKeyProvider>,
         ));
 
-        let created = create_instance(
+        let (created, _) = create_instance(
             &settings,
             &secrets,
             CreateProviderInstanceInput {
@@ -836,7 +841,7 @@ mod instances_tests {
             .expect("api_key secret_ref must exist");
 
         // Renaming `api_key` -> `API_KEY` with `Keep` must preserve the existing `sec_*` ref.
-        let renamed = update_instance(
+        let (renamed, _) = update_instance(
             &settings,
             &secrets,
             UpdateProviderInstanceInput {

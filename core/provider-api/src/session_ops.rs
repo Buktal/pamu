@@ -411,10 +411,14 @@ pub fn apply_history_import_budget(
     let mut used_bytes = 0usize;
     let mut truncated = false;
 
-    for turn in turns.into_iter().rev() {
+    for mut turn in turns.into_iter().rev() {
         if kept_rev.len() >= max_turns {
             truncated = true;
             break;
+        }
+        if turn.tool_summaries.len() > MAX_IMPORTED_TOOLS_PER_TURN {
+            turn.tool_summaries.truncate(MAX_IMPORTED_TOOLS_PER_TURN);
+            truncated = true;
         }
         let cost = imported_turn_utf8_bytes(&turn);
         if used_bytes.saturating_add(cost) > max_bytes {

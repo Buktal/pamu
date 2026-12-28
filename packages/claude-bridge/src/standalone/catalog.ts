@@ -89,7 +89,7 @@ export function mapClaudeSlashCommands(
 
 // Queries an already-initialized SDK Query handle for supported models and slash commands.
 export async function collectCatalogFromQuery(
-  handle: Query,
+  handle: Pick<Query, "supportedModels" | "supportedCommands">,
 ): Promise<ProviderCatalog> {
   const [modelsRes, commandsRes] = await Promise.allSettled([
     handle.supportedModels(),

@@ -905,4 +905,144 @@ mod shared_deep_modules {
         );
         assert!(inter_reg.end_interaction(turn_id, last_req).is_some());
     }
+
+    /// Verifies `ImportedHistoryCollector` enforces field, 64-tool, turn, and total-byte caps across
+    /// whole-message and pre-grouped turn inputs while preserving the earliest title after eviction.
+    #[test]
+    fn imported_history_collector_bounds_messages_and_turns() {
+        use crate::sessions::ImportedHistoryCollector;
+        use pamu_provider_api::{
+            ImportedToolSummary, ImportedTurnRecord, MAX_IMPORTED_TOOLS_PER_TURN,
+        };
+
+        let make_tools = |count: usize| -> Vec<ImportedToolSummary> {
+            (0..count)
+                .map(|idx| ImportedToolSummary {
+                    tool_name: "read".into(),
+                    title: format!("tool-{idx}"),
+                    summary: None,
+                })
+                .collect()
+        };
+
+        let mut msg_col = ImportedHistoryCollector::with_limits(2, 16, 200);
+        msg_col.push_user_message("first-title", Some("u1".into()), Some(1));
+        msg_col.push_assistant_message("reply-1", make_tools(70), Some("a1".into()), Some(2), true);
+        msg_col.push_user_message("second-turn", Some("u2".into()), Some(3));
+        msg_col.push_assistant_message("reply-2", make_tools(1), Some("a2".into()), Some(4), true);
+        msg_col.push_user_message("third-turn-over-field-cap", Some("u3".into()), Some(5));
+        let hist = msg_col.into_history("sid".into(), None, None, None, false);
+        assert!(hist.truncated);
+        assert_eq!(hist.omitted_turns, 1);
+        assert_eq!(hist.title.as_deref(), Some("first-title"));
+        assert_eq!(hist.turns.len(), 2);
+        assert!(hist.turns[1].prompt.len() <= 16);
+
+        let mut turn_col = ImportedHistoryCollector::with_limits(5, 16, 1024);
+        turn_col.push_turn(ImportedTurnRecord {
+            prompt: "0123456789abcdef-extra".into(),
+            response: "ok".into(),
+            tool_summaries: make_tools(MAX_IMPORTED_TOOLS_PER_TURN + 3),
+            native_turn_ref: None,
+            started_at: None,
+            completed_at: None,
+        });
+        let turn_hist = turn_col.into_history("sid-2".into(), None, None, None, false);
+        assert!(turn_hist.truncated);
+        assert_eq!(turn_hist.turns.len(), 1);
+        assert_eq!(turn_hist.turns[0].prompt.len(), 16);
+        assert_eq!(
+            turn_hist.turns[0].tool_summaries.len(),
+            MAX_IMPORTED_TOOLS_PER_TURN
+        );
+    }
+
+    /// Verifies `TurnDriver` separates manual compaction text buffering from mid-turn auto-compaction,
+    /// suppresses stale pre-compaction context usage, and orders terminal settlement events.
+    #[test]
+    fn turn_driver_handles_manual_and_auto_compaction_invariants() {
+        use crate::turn::{NativeOutcome, TurnDriver, build_compaction_rejection_events};
+        use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnStatus};
+
+        let manual_id = Uuid::new_v4();
+        let mut manual: TurnDriver<()> = TurnDriver::new_compaction(manual_id);
+        assert!(manual.push_text("b", "summary part 1 ", true).is_none());
+        assert!(manual.push_text("b", "part 2", true).is_none());
+        assert!(matches!(
+            manual.begin_compaction(),
+            Some(ProviderEvent::CompactionStarted {
+                trigger: CompactionTrigger::Manual,
+                ..
+            })
+        ));
+        let post_usage = ContextUsage {
+            used_tokens: 9_600,
+            max_tokens: Some(128_000),
+        };
+        let ignored_usage = ContextUsage {
+            used_tokens: 80_000,
+            max_tokens: Some(128_000),
+        };
+        // Standard `record_context_usage` stays suppressed while active and must not populate completion usage.
+        assert!(manual.record_context_usage(ignored_usage).is_none());
+        // `record_compaction_context_usage` captures fresh post-compaction usage silently for settlement.
+        assert!(manual.record_compaction_context_usage(post_usage).is_none());
+        assert!(manual.record_context_usage(ignored_usage).is_none());
+        let manual_events = manual.finish_events(NativeOutcome::Completed, None, None);
+        assert!(matches!(
+            &manual_events[0],
+            ProviderEvent::CompactionCompleted {
+                summary: Some(s),
+                usage: Some(u),
+                ..
+            } if s == "summary part 1 part 2" && *u == post_usage
+        ));
+        assert!(matches!(
+            &manual_events[1],
+            ProviderEvent::TurnFinished {
+                status: TurnStatus::Completed,
+                ..
+            }
+        ));
+
+        // Mid-turn auto-compaction without start frame drops stale pre-compaction usage, and prose still streams.
+        let std_id = Uuid::new_v4();
+        let mut std_turn: TurnDriver<()> = TurnDriver::new(std_id);
+        let stale = ContextUsage {
+            used_tokens: 90_000,
+            max_tokens: Some(100_000),
+        };
+        assert!(std_turn.record_context_usage(stale).is_some());
+        let auto_done = std_turn.complete_compaction(None, None);
+        assert_eq!(auto_done.len(), 2);
+        assert!(matches!(
+            auto_done[0],
+            ProviderEvent::CompactionStarted {
+                trigger: CompactionTrigger::Auto,
+                ..
+            }
+        ));
+        assert!(matches!(
+            auto_done[1],
+            ProviderEvent::CompactionCompleted { usage: None, .. }
+        ));
+        assert!(matches!(
+            std_turn.push_text("t", "after auto", true),
+            Some(ProviderEvent::TextDelta { text, .. }) if text == "after auto"
+        ));
+
+        let rejected = build_compaction_rejection_events(Uuid::new_v4(), "busy");
+        assert!(matches!(
+            rejected[0],
+            ProviderEvent::CompactionFailed { .. }
+        ));
+        assert!(matches!(
+            rejected[1],
+            ProviderEvent::TurnFinished {
+                status: TurnStatus::Failed,
+                failure: Some(_),
+                ..
+            }
+        ));
+    }
 }

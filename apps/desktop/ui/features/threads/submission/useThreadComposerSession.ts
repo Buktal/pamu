@@ -11,6 +11,7 @@ import type {
   ComposerEditorChange,
   ComposerEditorHandle,
 } from "@/features/threads/composer-editor/ComposerEditor";
+import { serializePromptWithQuotes } from "@/lib/selection-quotes";
 import { useDraftStore, useSelectionQuoteStore } from "@/state";
 import {
   followupEditAttachmentScope,
@@ -164,7 +165,9 @@ export function useThreadComposerSession(params: {
           .updateEditingDraft(threadId, change.text, nextRichDraft);
       } else {
         draftSlice.setThreadDraft(threadId, change.text, nextRichDraft);
-        onDraftChanged(change.text);
+        const pendingQuotes =
+          useSelectionQuoteStore.getState().quotesByScope[threadId] ?? [];
+        onDraftChanged(serializePromptWithQuotes(change.text, pendingQuotes));
       }
       if (draftSlice.sendError && !change.hasInvalidReferences) {
         draftSlice.setThreadSendError(threadId, null);

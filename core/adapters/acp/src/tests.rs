@@ -545,7 +545,19 @@ mod policy {
                     .all(|ev| !matches!(ev, pamu_provider_api::ProviderEvent::TextDelta { .. }))
             );
         }
-        assert_eq!(turn.compaction_summary.len(), MAX_COMPACTION_SUMMARY_BYTES);
+        let events = turn.driver.finish_events(
+            pamu_adapter_support::turn::NativeOutcome::Completed,
+            None,
+            None,
+        );
+        let summary = events.into_iter().find_map(|ev| match ev {
+            pamu_provider_api::ProviderEvent::CompactionCompleted { summary, .. } => summary,
+            _ => None,
+        });
+        assert_eq!(
+            summary.as_deref().map(str::len),
+            Some(MAX_COMPACTION_SUMMARY_BYTES)
+        );
     }
 
     #[test]
@@ -1217,32 +1229,40 @@ mod replay_history_budget {
         ContentBlock, ContentChunk, SessionUpdate, TextContent, ToolCall, ToolCallId,
     };
 
-    use crate::sessions::ReplayHistoryCollector;
+    use pamu_adapter_support::sessions::ImportedHistoryCollector;
 
-    fn push_turn(collector: &mut ReplayHistoryCollector, prompt: &str, response: &str) {
-        collector.push_update(SessionUpdate::UserMessageChunk(ContentChunk::new(
-            ContentBlock::Text(TextContent::new(prompt)),
-        )));
-        collector.push_update(SessionUpdate::AgentMessageChunk(ContentChunk::new(
-            ContentBlock::Text(TextContent::new(response)),
-        )));
+    use crate::sessions::apply_replay_update;
+
+    fn push_turn(collector: &mut ImportedHistoryCollector, prompt: &str, response: &str) {
+        apply_replay_update(
+            collector,
+            SessionUpdate::UserMessageChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new(prompt),
+            ))),
+        );
+        apply_replay_update(
+            collector,
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new(response),
+            ))),
+        );
     }
 
-    /// Verifies `ReplayHistoryCollector` stays untruncated at exact limit and enforces turn-count,
+    /// Verifies `ImportedHistoryCollector` stays untruncated at exact limit and enforces turn-count,
     /// per-field byte, tool-count, and cumulative byte limits with accurate `omitted_turns`.
     #[test]
     fn enforces_turn_field_tool_and_total_byte_budgets() {
-        let mut at_limit = ReplayHistoryCollector::with_limits(3, 64, 512);
+        let mut at_limit = ImportedHistoryCollector::with_limits(3, 64, 512);
         for idx in 1..=3 {
             push_turn(&mut at_limit, &format!("p{idx}"), &format!("r{idx}"));
         }
-        let ok = at_limit.finish();
+        let ok = at_limit.into_history("s1".into(), None, None, None, false);
         assert!(!ok.truncated);
         assert_eq!(ok.omitted_turns, 0);
         assert_eq!(ok.turns.len(), 3);
 
         // Over turn cap: keeps newest 3 turns and reports exact omitted count + initial title.
-        let mut over_turns = ReplayHistoryCollector::with_limits(3, 64, 4096);
+        let mut over_turns = ImportedHistoryCollector::with_limits(3, 64, 4096);
         for idx in 1..=5 {
             push_turn(
                 &mut over_turns,
@@ -1250,7 +1270,7 @@ mod replay_history_budget {
                 &format!("reply-{idx}"),
             );
         }
-        let trimmed = over_turns.finish();
+        let trimmed = over_turns.into_history("s2".into(), None, None, None, false);
         assert!(trimmed.truncated);
         assert_eq!(trimmed.omitted_turns, 2);
         assert_eq!(trimmed.title.as_deref(), Some("prompt-1"));
@@ -1258,7 +1278,7 @@ mod replay_history_budget {
         assert_eq!(prompts, vec!["prompt-3", "prompt-4", "prompt-5"]);
 
         // Over cumulative byte cap + per-field byte cap + per-turn tool summary cap.
-        let mut over_bytes = ReplayHistoryCollector::with_limits(10, 40, 100);
+        let mut over_bytes = ImportedHistoryCollector::with_limits(10, 40, 100);
         for idx in 1..=4 {
             push_turn(
                 &mut over_bytes,
@@ -1267,12 +1287,15 @@ mod replay_history_budget {
             );
         }
         for idx in 0..70 {
-            over_bytes.push_update(SessionUpdate::ToolCall(ToolCall::new(
-                ToolCallId::new(format!("tc-{idx}")),
-                format!("tool-{idx}"),
-            )));
+            apply_replay_update(
+                &mut over_bytes,
+                SessionUpdate::ToolCall(ToolCall::new(
+                    ToolCallId::new(format!("tc-{idx}")),
+                    format!("tool-{idx}"),
+                )),
+            );
         }
-        let bounded = over_bytes.finish();
+        let bounded = over_bytes.into_history("s3".into(), None, None, None, false);
         assert!(bounded.truncated);
         assert!(bounded.omitted_turns >= 2);
         assert!(bounded.turns.len() <= 2);
@@ -1283,33 +1306,39 @@ mod replay_history_budget {
         }
 
         // Unmasked 70-tool cap test with generous byte budget verifies MAX_IMPORTED_TOOLS_PER_TURN = 64.
-        let mut unmasked_tools = ReplayHistoryCollector::with_limits(10, 1024, 65_536);
+        let mut unmasked_tools = ImportedHistoryCollector::with_limits(10, 1024, 65_536);
         for idx in 0..70 {
-            unmasked_tools.push_update(SessionUpdate::ToolCall(ToolCall::new(
-                ToolCallId::new(format!("u-tc-{idx}")),
-                format!("tool-{idx}"),
-            )));
+            apply_replay_update(
+                &mut unmasked_tools,
+                SessionUpdate::ToolCall(ToolCall::new(
+                    ToolCallId::new(format!("u-tc-{idx}")),
+                    format!("tool-{idx}"),
+                )),
+            );
         }
-        let tool_capped = unmasked_tools.finish();
+        let tool_capped = unmasked_tools.into_history("s4".into(), None, None, None, false);
         assert!(tool_capped.truncated);
         assert_eq!(tool_capped.turns.len(), 1);
         assert_eq!(tool_capped.turns[0].tool_summaries.len(), 64);
 
         // Exact at-limit boundaries (64 tools, exact field bytes, exact total bytes) remain untruncated.
-        let mut exact_tools = ReplayHistoryCollector::with_limits(10, 1024, 65_536);
+        let mut exact_tools = ImportedHistoryCollector::with_limits(10, 1024, 65_536);
         for idx in 0..64 {
-            exact_tools.push_update(SessionUpdate::ToolCall(ToolCall::new(
-                ToolCallId::new(format!("e-tc-{idx}")),
-                format!("t-{idx}"),
-            )));
+            apply_replay_update(
+                &mut exact_tools,
+                SessionUpdate::ToolCall(ToolCall::new(
+                    ToolCallId::new(format!("e-tc-{idx}")),
+                    format!("t-{idx}"),
+                )),
+            );
         }
-        let exact_tool_res = exact_tools.finish();
+        let exact_tool_res = exact_tools.into_history("s5".into(), None, None, None, false);
         assert!(!exact_tool_res.truncated);
         assert_eq!(exact_tool_res.turns[0].tool_summaries.len(), 64);
 
-        let mut exact_bytes = ReplayHistoryCollector::with_limits(10, 5, 10);
+        let mut exact_bytes = ImportedHistoryCollector::with_limits(10, 5, 10);
         push_turn(&mut exact_bytes, "12345", "67890");
-        let exact_byte_res = exact_bytes.finish();
+        let exact_byte_res = exact_bytes.into_history("s6".into(), None, None, None, false);
         assert!(!exact_byte_res.truncated);
         assert_eq!(exact_byte_res.turns.len(), 1);
         assert_eq!(exact_byte_res.turns[0].prompt.len(), 5);

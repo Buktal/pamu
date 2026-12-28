@@ -67,8 +67,6 @@ pub(crate) struct Turn {
     pub driver: TurnDriver<()>,
     pub active_reasoning_id: Option<String>,
     pub reasoning_seq: usize,
-    pub is_compaction: bool,
-    pub compaction_summary: String,
     pub observed_cumulative_cost_usd: Option<f64>,
     pub observed_token_usage: AccumulatedTokenUsage,
 }
@@ -76,12 +74,15 @@ pub(crate) struct Turn {
 impl Turn {
     /// Creates fresh per-turn tracking state with the requested compaction mode.
     fn with_compaction(id: Uuid, is_compaction: bool) -> Self {
+        let driver = if is_compaction {
+            TurnDriver::new_compaction(id)
+        } else {
+            TurnDriver::new(id)
+        };
         Self {
-            driver: TurnDriver::new(id),
+            driver,
             active_reasoning_id: None,
             reasoning_seq: 0,
-            is_compaction,
-            compaction_summary: String::new(),
             observed_cumulative_cost_usd: None,
             observed_token_usage: AccumulatedTokenUsage::default(),
         }

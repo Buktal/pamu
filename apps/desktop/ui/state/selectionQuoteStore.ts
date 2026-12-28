@@ -49,6 +49,10 @@ export interface SelectionQuoteStoreState {
   ) => void;
   moveQuotes: (fromScopeId: string, toScopeId: string) => void;
   clearQuotes: (scopeId: string) => void;
+  clearThreadQuoteScopes: (
+    threadId: string,
+    extraScopeIds?: readonly string[],
+  ) => void;
   setQuoteEditMode: (threadId: string, active: boolean) => void;
   resolveTargetQuoteScope: (scopeId: string) => string;
   requestOpenSideChatWithQuote: (
@@ -79,17 +83,98 @@ export function createSelectionQuoteId(): string {
   return `quote-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// Removes `scopeId` from the quote map and LRU order when empty or cleared.
+// Retains `focusSeqByScope` entries solely for scopes still resident in `retainedOrder`.
+function pruneFocusSeqToOrder(
+  focusSeqByScope: Readonly<Record<string, number>>,
+  retainedOrder: readonly string[],
+  removedKeys?: readonly string[],
+): Record<string, number> {
+  const retained = new Set(retainedOrder);
+  if (removedKeys) {
+    for (const key of removedKeys) retained.delete(key);
+  }
+  let changed = false;
+  const next: Record<string, number> = {};
+  for (const [key, seq] of Object.entries(focusSeqByScope)) {
+    if (retained.has(key)) {
+      next[key] = seq;
+    } else {
+      changed = true;
+    }
+  }
+  return changed ? next : { ...focusSeqByScope };
+}
+
+// Removes `scopeId` from the quote map, LRU order, and focus sequence map when empty or cleared.
 function removeScopeQuotesPatch(
   state: SelectionQuoteStoreState,
   scopeId: string,
 ): Partial<SelectionQuoteStoreState> | SelectionQuoteStoreState {
-  if (!(scopeId in state.quotesByScope)) return state;
-  const next = { ...state.quotesByScope };
-  delete next[scopeId];
+  const hasQuotes = scopeId in state.quotesByScope;
+  const hasFocus = scopeId in state.focusSeqByScope;
+  if (!hasQuotes && !hasFocus) return state;
+  const next = hasQuotes ? { ...state.quotesByScope } : state.quotesByScope;
+  if (hasQuotes) delete next[scopeId];
+  const nextOrder = hasQuotes
+    ? state.scopeOrder.filter((id) => id !== scopeId)
+    : state.scopeOrder;
   return {
     quotesByScope: next,
-    scopeOrder: state.scopeOrder.filter((id) => id !== scopeId),
+    scopeOrder: nextOrder,
+    focusSeqByScope: hasFocus
+      ? pruneFocusSeqToOrder(state.focusSeqByScope, nextOrder, [scopeId])
+      : state.focusSeqByScope,
+  };
+}
+
+// Clears main, follow-up edit, and extra side-chat quote scopes plus edit routing for one thread.
+function clearThreadQuoteScopesPatch(
+  state: SelectionQuoteStoreState,
+  threadId: string,
+  extraScopeIds: readonly string[] = [],
+): Partial<SelectionQuoteStoreState> | SelectionQuoteStoreState {
+  const targets = new Set<string>([
+    threadId,
+    followupEditQuoteScope(threadId),
+    ...extraScopeIds,
+  ]);
+  const nextQuotes = { ...state.quotesByScope };
+  const nextFocus = { ...state.focusSeqByScope };
+  let changed = false;
+  for (const scopeId of targets) {
+    if (scopeId in nextQuotes) {
+      delete nextQuotes[scopeId];
+      changed = true;
+    }
+    if (scopeId in nextFocus) {
+      delete nextFocus[scopeId];
+      changed = true;
+    }
+  }
+  const nextOrder = state.scopeOrder.filter((id) => !targets.has(id));
+  if (nextOrder.length !== state.scopeOrder.length) changed = true;
+  const hasEditMode = threadId in state.editingQuoteThreads;
+  const nextEditing = hasEditMode
+    ? { ...state.editingQuoteThreads }
+    : state.editingQuoteThreads;
+  if (hasEditMode) {
+    delete nextEditing[threadId];
+    changed = true;
+  }
+  const nextEditingOrder = hasEditMode
+    ? state.editingQuoteThreadOrder.filter((id) => id !== threadId)
+    : state.editingQuoteThreadOrder;
+  const clearPendingSideChat =
+    state.pendingSideChatRequest?.parentThreadId === threadId;
+  if (clearPendingSideChat) changed = true;
+  if (!changed) return state;
+  return {
+    quotesByScope: nextQuotes,
+    scopeOrder: nextOrder,
+    focusSeqByScope: nextFocus,
+    editingQuoteThreads: nextEditing,
+    editingQuoteThreadOrder: nextEditingOrder,
+    ...(clearPendingSideChat ? { pendingSideChatRequest: null } : {}),
   };
 }
 
@@ -206,18 +291,17 @@ export const useSelectionQuoteStore = create<SelectionQuoteStoreState>(
           scopeId,
           MAX_CACHED_THREADS,
         );
-        const nextFocus = upsertLruRecord(
-          state.focusSeqByScope,
-          state.scopeOrder,
-          scopeId,
-          (state.focusSeqByScope[scopeId] ?? 0) + 1,
-          scopeId,
-          MAX_CACHED_THREADS,
+        const nextFocus = pruneFocusSeqToOrder(
+          {
+            ...state.focusSeqByScope,
+            [scopeId]: (state.focusSeqByScope[scopeId] ?? 0) + 1,
+          },
+          nextScopes.order,
         );
         return {
           quotesByScope: nextScopes.record,
           scopeOrder: nextScopes.order,
-          focusSeqByScope: nextFocus.record,
+          focusSeqByScope: nextFocus,
         };
       });
       return result;
@@ -254,6 +338,10 @@ export const useSelectionQuoteStore = create<SelectionQuoteStoreState>(
         return {
           quotesByScope: nextScopes.record,
           scopeOrder: nextScopes.order,
+          focusSeqByScope: pruneFocusSeqToOrder(
+            state.focusSeqByScope,
+            nextScopes.order,
+          ),
         };
       }),
 
@@ -263,25 +351,40 @@ export const useSelectionQuoteStore = create<SelectionQuoteStoreState>(
         if (fromScopeId === toScopeId) return state;
         const source = state.quotesByScope[fromScopeId];
         if (!source || source.length === 0) return state;
+        // Remove the source scope before upserting so migrating at capacity never evicts a sibling.
+        const withoutSource = { ...state.quotesByScope };
+        delete withoutSource[fromScopeId];
+        const orderWithoutSource = state.scopeOrder.filter(
+          (id) => id !== fromScopeId,
+        );
         const nextScopes = upsertLruRecord(
-          state.quotesByScope,
-          state.scopeOrder,
+          withoutSource,
+          orderWithoutSource,
           toScopeId,
           source,
           toScopeId,
           MAX_CACHED_THREADS,
         );
-        const cleaned = { ...nextScopes.record };
-        delete cleaned[fromScopeId];
         return {
-          quotesByScope: cleaned,
-          scopeOrder: nextScopes.order.filter((id) => id !== fromScopeId),
+          quotesByScope: nextScopes.record,
+          scopeOrder: nextScopes.order,
+          focusSeqByScope: pruneFocusSeqToOrder(
+            state.focusSeqByScope,
+            nextScopes.order,
+            [fromScopeId],
+          ),
         };
       }),
 
     // Clears all queued quotes attached to `scopeId` after turn submission or thread deletion.
     clearQuotes: (scopeId) =>
       set((state) => removeScopeQuotesPatch(state, scopeId)),
+
+    // Atomically clears main, edit, and associated side-chat quote scopes plus edit-mode routing.
+    clearThreadQuoteScopes: (threadId, extraScopeIds) =>
+      set((state) =>
+        clearThreadQuoteScopesPatch(state, threadId, extraScopeIds),
+      ),
 
     ...createQuoteRoutingActions(set, get),
   }),

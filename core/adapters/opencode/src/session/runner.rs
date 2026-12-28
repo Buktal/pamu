@@ -14,11 +14,10 @@ use uuid::Uuid;
 use pamu_adapter_support::{
     failure::build_provider_failure,
     session,
-    turn::{NativeOutcome, TurnDriver},
+    turn::{NativeOutcome, TurnDriver, build_compaction_rejection_events},
 };
 use pamu_provider_api::{
-    CompactionTrigger, InteractionReply, ProviderCommand, ProviderEvent, ProviderFailure,
-    TurnInput, TurnStatus,
+    CompactionTrigger, InteractionReply, ProviderCommand, ProviderEvent, ProviderFailure, TurnInput,
 };
 
 use super::dispatch::apply_session_model;
@@ -188,10 +187,11 @@ impl Session {
                         None,
                     );
                     let driver = TurnDriver::<PendingRequest>::new(turn_id);
-                    self.emit(
-                        driver.finish_with_failure(NativeOutcome::Failed(error), Some(failure)),
-                    )
-                    .await?;
+                    for event in
+                        driver.finish_events(NativeOutcome::Failed(error), Some(failure), None)
+                    {
+                        self.emit(event).await?;
+                    }
                     return Ok(());
                 }
             };
@@ -203,21 +203,6 @@ impl Session {
 
         if let Err(err) = self.dispatch_turn_input(&input).await {
             let failure = build_provider_failure(None, err.status, err.message.clone(), None);
-            if self
-                .turn
-                .as_ref()
-                .is_some_and(|t| t.is_compaction && !t.compaction_settled)
-            {
-                if let Some(active) = self.turn.as_mut() {
-                    active.compaction_settled = true;
-                }
-                let _ = self
-                    .emit(ProviderEvent::CompactionFailed {
-                        turn_id,
-                        message: err.message.clone(),
-                    })
-                    .await;
-            }
             self.finish(NativeOutcome::Failed(err.message), Some(failure))
                 .await?;
         }
@@ -227,24 +212,12 @@ impl Session {
     /// Triggers native OpenCode 2.x context compaction via `POST /api/session/{id}/compact`.
     async fn compact(&mut self, turn_id: Uuid) -> Result<(), String> {
         if self.turn.is_some() {
-            let message =
-                "OpenCode already has an active turn; cannot compact context concurrently"
-                    .to_string();
-            let failure = build_provider_failure(None, None, message.clone(), None);
-            let _ = self
-                .emit(ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: message.clone(),
-                })
-                .await;
-            let _ = self
-                .emit(ProviderEvent::TurnFinished {
-                    turn_id,
-                    status: TurnStatus::Failed,
-                    error: Some(message),
-                    failure: Some(failure),
-                })
-                .await;
+            for event in build_compaction_rejection_events(
+                turn_id,
+                "OpenCode already has an active turn; cannot compact context concurrently",
+            ) {
+                let _ = self.emit(event).await;
+            }
             return Ok(());
         }
         self.emit(ProviderEvent::SessionBound {
@@ -268,15 +241,6 @@ impl Session {
             )
             .await
         {
-            if let Some(active) = self.turn.as_mut() {
-                active.compaction_settled = true;
-            }
-            let _ = self
-                .emit(ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: err.message.clone(),
-                })
-                .await;
             let failure = build_provider_failure(None, err.status, err.message.clone(), None);
             self.finish(NativeOutcome::Failed(err.message), Some(failure))
                 .await?;
@@ -359,17 +323,11 @@ impl Session {
         failure: Option<ProviderFailure>,
     ) -> Result<(), String> {
         if let Some(turn) = self.turn.take() {
-            let turn_id = turn.driver.id();
-            if !turn.usage_accum.is_empty() {
-                self.emit(ProviderEvent::TurnUsageRecorded {
-                    turn_id,
-                    usage: turn.usage_accum,
-                })
-                .await?;
-            }
+            let usage = (!turn.usage_accum.is_empty()).then_some(turn.usage_accum);
             self.subagents.clear_turn_interactions();
-            let event = turn.driver.finish_with_failure(outcome, failure);
-            self.emit(event).await?;
+            for event in turn.driver.finish_events(outcome, failure, usage) {
+                self.emit(event).await?;
+            }
         }
         Ok(())
     }

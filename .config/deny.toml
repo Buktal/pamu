@@ -5,7 +5,9 @@ all-features = false
 
 [advisories]
 version = 2
-ignore = []
+ignore = [
+  { id = "RUSTSEC-2026-0724", reason = "zbus 6 is upgraded to patched 6.9.0; zbus 5.19.1 has no upstream 5.x patch while pinned by Tauri v2 plugins, keepawake, and keyring, and Pamu does not expose a system-bus D-Bus daemon." },
+]
 
 [licenses]
 version = 2

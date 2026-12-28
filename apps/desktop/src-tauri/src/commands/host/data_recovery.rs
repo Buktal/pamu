@@ -220,15 +220,9 @@ pub async fn shell_reset_credentials_vault(
 ) -> HostResult<CredentialsVaultResetResult> {
     let app = main.app_handle();
     let _action = claim_data_action(app)?;
-    let (settings, secrets, runtime) = {
-        let host = app.state::<DesktopHost>();
-        let services = host.require_services()?;
-        (
-            services.settings.clone(),
-            services.secrets.clone(),
-            services.runtime.clone(),
-        )
-    };
+    let host = app.state::<DesktopHost>();
+    let services = host.require_services()?;
+    let (settings, secrets) = (services.settings.clone(), services.secrets.clone());
 
     let outcome = run_blocking_command(
         CommandFailureCode::IoError,
@@ -241,10 +235,7 @@ pub async fn shell_reset_credentials_vault(
     )
     .await?;
 
-    runtime.invalidate_provider_catalog(None).await;
-    for server_id in &outcome.affected_external_mcp_ids {
-        runtime.notify_user_external_mcp_changed(server_id).await;
-    }
+    outcome.effects.apply(services).await;
     diagnostics::info(stage::STORAGE, "已重置本地凭据库并清理悬空凭据引用");
     Ok(outcome.result)
 }

@@ -1,21 +1,10 @@
 /**
- * Pure model catalog filtering, effort-level resolution, Ctrl+T cycling, display label formatting,
- * and per-provider execution seed helpers shared by ModelPickerPopover, HomeView, and ThreadView.
+ * Pure model catalog filtering, effort-level resolution, Ctrl+T cycling, and display label
+ * formatting shared by ModelPickerPopover, HomeView, and ThreadView.
  */
-import type {
-  DesktopSettings,
-  ModelInfo,
-  PermissionMode,
-} from "@pamu/contracts";
-import { resolveProviderSeedPermissionMode } from "@/features/threads/composer/permission/permissionModes";
+import type { ModelInfo } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
 import { fuzzyFilter, fuzzyMatchText } from "@/lib/fuzzyFilter";
-
-export interface ProviderExecutionSeed {
-  permissionMode: PermissionMode;
-  modelId: string | null;
-  reasoningEffort: string | null;
-}
 
 const EFFORT_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
   low: "composer.effortLevelLow",
@@ -143,17 +132,4 @@ export function effortLevelLabelKey(
 ): TranslationKey | null {
   if (!level) return null;
   return EFFORT_LABEL_KEYS[level.trim().toLowerCase()] ?? null;
-}
-
-// Resolves a provider's persisted seed execution settings (permission, model, effort) for newly created threads.
-export function resolveProviderSeedExecutionSettings(
-  settings: DesktopSettings,
-  providerId: string,
-): ProviderExecutionSeed {
-  const pref = settings.providerInstances[providerId];
-  return {
-    permissionMode: resolveProviderSeedPermissionMode(settings, providerId),
-    modelId: pref?.lastModelId?.trim() || null,
-    reasoningEffort: pref?.lastReasoningEffort?.trim() || null,
-  };
 }

@@ -66,6 +66,7 @@ import {
   type HeaderReservedLeftSlot,
   type HeaderReservedRightSlot,
   TitleBar,
+  type TitleBarBreadcrumbItem,
   type TitleBarThreadChrome,
 } from "./titlebar/TitleBar";
 import type { TitleBarThreadTitleMenuConfig } from "./titlebar/TitleBarThreadTitle";
@@ -339,6 +340,9 @@ export function DesktopShell() {
   const [pendingBannerDelete, setPendingBannerDelete] = useState<Thread | null>(
     null,
   );
+  const [schedulesBreadcrumb, setSchedulesBreadcrumb] = useState<
+    readonly TitleBarBreadcrumbItem[] | null
+  >(null);
   const stage = useAppShellStage();
   const gitStatus = useWorkspaceGitStore((state) => state.status);
   const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
@@ -411,7 +415,7 @@ export function DesktopShell() {
   const workspaceStageContent =
     stage.activeView === "schedules" ? (
       <Suspense fallback={<ThreadStageFallback />}>
-        <SchedulesStage />
+        <SchedulesStage onBreadcrumbChange={setSchedulesBreadcrumb} />
       </Suspense>
     ) : stage.activeThread ? (
       <Suspense fallback={<ThreadStageFallback />}>
@@ -483,6 +487,9 @@ export function DesktopShell() {
     >
       <TitleBar
         threadChrome={titleBarThreadChrome}
+        breadcrumb={
+          stage.activeView === "schedules" ? schedulesBreadcrumb : null
+        }
         showSidePaneToggle={false}
         showTerminalToggle={stage.canShowSidePane}
         terminalOpen={stage.showTerminalDrawer}
@@ -551,6 +558,7 @@ export function DesktopShell() {
           sidePaneReservedRightSlot={reservedRightSlot}
           activeExecutionRoot={stage.activeExecutionRoot}
           activeThread={stage.projectedActiveThread ?? stage.activeThread}
+          providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
           gitStatusByPath={stage.gitStatusByPath}
           onOpenCodeComment={handleOpenCodeComment}
           mainSheet={mainWorkspaceSheet}

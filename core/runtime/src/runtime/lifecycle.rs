@@ -54,6 +54,8 @@ struct RawPendingInteractionEntry {
 struct ThreadExitLabel {
     title: Option<String>,
     provider: String,
+    workspace_id: Option<Uuid>,
+    side_chat_parent_thread_id: Option<Uuid>,
 }
 
 impl AgentRuntime {
@@ -170,6 +172,8 @@ impl AgentRuntime {
                             ThreadExitLabel {
                                 title: record.title,
                                 provider: record.provider.provider,
+                                workspace_id: record.workspace_id,
+                                side_chat_parent_thread_id: record.side_chat_parent_thread_id,
                             },
                         );
                     }
@@ -253,6 +257,8 @@ impl AgentRuntime {
                     thread_id: entry.thread_id,
                     thread_title: label.and_then(|l| l.title.clone()),
                     provider: label.map(|l| l.provider.clone()).unwrap_or_default(),
+                    workspace_id: label.and_then(|l| l.workspace_id),
+                    side_chat_parent_thread_id: label.and_then(|l| l.side_chat_parent_thread_id),
                     turn_id: entry.turn_id,
                     status: entry.status,
                     pending_requests: entry.pending_requests,

@@ -16,12 +16,11 @@ use tokio::{
     sync::mpsc,
     time::{Instant, timeout, timeout_at},
 };
-use uuid::Uuid;
 
 use pamu_adapter_support::session;
 use pamu_provider_api::{
     HydratedExternalMcpTransport, PermissionMode, ProviderCatalog, ProviderEvent, ProviderNotice,
-    TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
+    TurnInput, WorkspaceSessionTrustPolicy,
 };
 
 use crate::{
@@ -502,37 +501,6 @@ pub(crate) fn build_acp_mcp_servers(
         }
     }
     BuiltAcpMcpServers { servers, notices }
-}
-
-/// Emits `CompactionFailed` + `TurnFinished(Failed)` cleanly when pre-compaction checks fail.
-pub(crate) async fn reject_compact_turn(
-    events: &mpsc::Sender<ProviderEvent>,
-    turn_id: Uuid,
-    message: String,
-) -> Result<bool, agent_client_protocol::Error> {
-    session::emit(
-        events,
-        "ACP",
-        ProviderEvent::CompactionFailed {
-            turn_id,
-            message: message.clone(),
-        },
-    )
-    .await
-    .map_err(|_| agent_client_protocol::Error::internal_error())?;
-    session::emit(
-        events,
-        "ACP",
-        ProviderEvent::TurnFinished {
-            turn_id,
-            status: TurnStatus::Failed,
-            error: Some(message),
-            failure: None,
-        },
-    )
-    .await
-    .map_err(|_| agent_client_protocol::Error::internal_error())?;
-    Ok(true)
 }
 
 /// Emits connection-scoped `ProviderNotice` events to the runtime event stream without borrowing `AcpConversation`.

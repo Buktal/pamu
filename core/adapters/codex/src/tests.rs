@@ -731,7 +731,7 @@ mod events {
         use pamu_adapter_support::turn::{MAX_TRACKED_REASONING_ITEMS, TurnDriver};
         use uuid::Uuid;
 
-        let mut turn = Turn::new(TurnDriver::new(Uuid::new_v4()), 1, false, None);
+        let mut turn = Turn::new(TurnDriver::new(Uuid::new_v4()), 1, None);
         assert!(turn.accept_reasoning_channel("r-1", ReasoningChannel::Summary));
         assert!(
             !turn.accept_reasoning_channel("r-1", ReasoningChannel::Content),

@@ -26,6 +26,7 @@ import {
   applyStreamMessage,
   createThreadProjectionStore,
   MAX_CACHED_THREAD_PROJECTIONS,
+  MAX_CONCURRENT_PROJECTION_STREAMS,
   MAX_PENDING_DELTA_BATCH_SIZE,
   prependHistoryPage,
   providerNoticeKey,
@@ -2661,5 +2662,355 @@ describe("Streaming delta batching and frame coalescing", () => {
         transport: "http",
       }),
     ).toBe("external_mcp_transport_unsupported:linear:http");
+  });
+
+  test("retains concurrent parent and side-chat stream leases independently without cross-clearing deltas", async () => {
+    const manual = createManualFrameScheduler();
+    const fake = createFakeTransport();
+    fake.snapshots.set(
+      "parent-1",
+      makeSnapshot("parent-1", 1, [makeTurn("pu1", "Parent", "", "running")]),
+    );
+    fake.snapshots.set(
+      "side-1",
+      makeSnapshot("side-1", 1, [makeTurn("su1", "Side", "", "running")]),
+    );
+
+    const store = createThreadProjectionStore(undefined, undefined, {
+      frameScheduler: manual.scheduler,
+    });
+    await store.getState().activateThread("parent-1");
+    const releaseSide = store.getState().retainThreadLease("side-1");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(store.getState().activeThreadId).toBe("parent-1");
+    expect(store.getState().hasActiveStream("parent-1")).toBe(true);
+    expect(store.getState().hasActiveStream("side-1")).toBe(true);
+
+    // Push leading + buffered delta on parent, then stream on side-chat concurrently.
+    fake.push("parent-1", {
+      type: "event",
+      seq: 2,
+      change: { type: "textDelta", turnId: "pu1", itemId: "pt", text: "P1-" },
+    });
+    fake.push("parent-1", {
+      type: "event",
+      seq: 3,
+      change: { type: "textDelta", turnId: "pu1", itemId: "pt", text: "P2" },
+    });
+    fake.push("side-1", {
+      type: "event",
+      seq: 2,
+      change: { type: "textDelta", turnId: "su1", itemId: "st", text: "S1" },
+    });
+
+    // Releasing side-chat lease unsubscribes only side-1 while parent keeps receiving buffered deltas.
+    releaseSide();
+    expect(store.getState().hasActiveStream("side-1")).toBe(false);
+    expect(store.getState().hasActiveStream("parent-1")).toBe(true);
+    expect(
+      store.getState().projections["side-1"]?.snapshot?.turns[0]?.response,
+    ).toBe("S1");
+
+    manual.flushNextFrame();
+    expect(
+      store.getState().projections["parent-1"]?.snapshot?.turns[0]?.response,
+    ).toBe("P1-P2");
+
+    fake.push("parent-1", {
+      type: "event",
+      seq: 4,
+      change: { type: "textDelta", turnId: "pu1", itemId: "pt", text: "-P3" },
+    });
+    manual.flushNextFrame();
+    expect(
+      store.getState().projections["parent-1"]?.snapshot?.turns[0]?.response,
+    ).toBe("P1-P2-P3");
+
+    // Retaining up to MAX_CONCURRENT_PROJECTION_STREAMS (1 primary + 15 extra) keeps all slots active.
+    const extraDisposers: Array<() => void> = [];
+    for (let i = 0; i < MAX_CONCURRENT_PROJECTION_STREAMS - 1; i += 1) {
+      extraDisposers.push(store.getState().retainThreadLease(`lease-cap-${i}`));
+    }
+    await Promise.resolve();
+    expect(store.getState().hasActiveStream("parent-1")).toBe(true);
+    expect(store.getState().hasActiveStream("lease-cap-0")).toBe(true);
+
+    // Acquiring the 17th concurrent stream evicts the oldest non-primary slot while protecting the primary stage.
+    extraDisposers.push(
+      store
+        .getState()
+        .retainThreadLease(
+          `lease-cap-${MAX_CONCURRENT_PROJECTION_STREAMS - 1}`,
+        ),
+    );
+    await Promise.resolve();
+    expect(store.getState().hasActiveStream("parent-1")).toBe(true);
+    expect(store.getState().hasActiveStream("lease-cap-0")).toBe(false);
+    expect(
+      store
+        .getState()
+        .hasActiveStream(`lease-cap-${MAX_CONCURRENT_PROJECTION_STREAMS - 1}`),
+    ).toBe(true);
+    for (const dispose of extraDisposers) {
+      dispose();
+    }
+  });
+
+  test("preserves retired slot generations across close and re-lease so stale snapshots cannot overwrite fresh state", async () => {
+    let fetchCount = 0;
+    let resolveStaleFetch: ((snap: ThreadSnapshot) => void) | undefined;
+    installTestTransports({
+      agent: {
+        subscribeThread: async (threadId, onMessage) => {
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(threadId, fetchCount === 0 ? 1 : 10, [
+              makeTurn(
+                fetchCount === 0 ? "u-old" : "u-fresh",
+                "q",
+                fetchCount === 0 ? "old" : "fresh",
+                "completed",
+              ),
+            ]),
+          });
+          return {
+            subscriptionId: `sub-${threadId}`,
+            unsubscribe: async () => {},
+          };
+        },
+        fetchThreadSnapshot: async (threadId) => {
+          fetchCount += 1;
+          if (fetchCount === 1) {
+            return new Promise<ThreadSnapshot>((resolve) => {
+              resolveStaleFetch = resolve;
+            });
+          }
+          return makeSnapshot(threadId, 10, [
+            makeTurn("u-fresh", "q", "fresh", "completed"),
+          ]);
+        },
+        getThreadHistoryPage: async () => {
+          throw new Error("unused");
+        },
+        getThreadHistoryAroundTurn: async () => {
+          throw new Error("unused");
+        },
+        getTurnItemDetail: async () => {
+          throw new Error("unused");
+        },
+      },
+    });
+
+    const store = createThreadProjectionStore();
+    const releaseFirst = store.getState().retainThreadLease("aba-1");
+    await Promise.resolve();
+    const staleSync = store.getState().syncThreadSnapshot("aba-1");
+    releaseFirst();
+
+    const releaseSecond = store.getState().retainThreadLease("aba-1");
+    await Promise.resolve();
+    expect(store.getState().projections["aba-1"]?.snapshot?.seq).toBe(10);
+
+    resolveStaleFetch?.(
+      makeSnapshot("aba-1", 2, [makeTurn("u-stale", "q", "stale", "running")]),
+    );
+    await staleSync;
+    expect(store.getState().projections["aba-1"]?.snapshot?.seq).toBe(10);
+    expect(
+      store.getState().projections["aba-1"]?.snapshot?.turns[0]?.response,
+    ).toBe("fresh");
+    releaseSecond();
+  });
+
+  test("bounds retired generation cache and anchor sequence cache without allowing post-reset ABA commits", async () => {
+    const {
+      createProjectionSession,
+      ensureStreamSlot,
+      detachAndCloseSlot,
+      MAX_RETIRED_PROJECTION_GENERATIONS,
+      releaseAllSlots,
+    } = await import("@/agent/projection/slots");
+    const { MAX_TRACKED_ANCHOR_SEQUENCES, createProjectionHistoryActions } =
+      await import("@/agent/projection/historyActions");
+
+    const session = createProjectionSession();
+    const scheduler: StreamFrameScheduler = {
+      schedule: () => () => {},
+    };
+    const openAndClose = (threadId: string) => {
+      ensureStreamSlot({
+        session,
+        threadId,
+        frameScheduler: scheduler,
+        onCommitBatch: () => {},
+      });
+      detachAndCloseSlot(session, threadId);
+    };
+    for (let i = 0; i < MAX_RETIRED_PROJECTION_GENERATIONS; i += 1) {
+      openAndClose(`rg-${i}`);
+    }
+    expect(session.retiredGenerations.size).toBe(
+      MAX_RETIRED_PROJECTION_GENERATIONS,
+    );
+    openAndClose("rg-overflow");
+    expect(session.retiredGenerations.size).toBe(
+      MAX_RETIRED_PROJECTION_GENERATIONS,
+    );
+    expect(session.retiredGenerations.has("rg-0")).toBe(false);
+    expect(session.retiredGenerations.has("rg-overflow")).toBe(true);
+    const beforeResetGen = session.nextGenerationSeq;
+    releaseAllSlots(session);
+    expect(session.retiredGenerations.size).toBe(0);
+    const reopened = ensureStreamSlot({
+      session,
+      threadId: "rg-overflow",
+      frameScheduler: scheduler,
+      onCommitBatch: () => {},
+    });
+    expect(reopened.generation).toBeGreaterThan(beforeResetGen);
+
+    // Racing activateThread(A) -> activateThread(B) must not pin A under PRIMARY_STAGE_LEASE_ID.
+    let resolveFirstSub: (() => void) | undefined;
+    let firstSubStarted = false;
+    const unsubCalls: string[] = [];
+    installTestTransports({
+      agent: {
+        subscribeThread: async (threadId, onMessage) => {
+          onMessage({
+            type: "snapshot",
+            snapshot: makeSnapshot(threadId, 1, []),
+          });
+          return {
+            subscriptionId: `sub-${threadId}`,
+            unsubscribe: () => {
+              unsubCalls.push(threadId);
+              if (threadId === "race-a" && !firstSubStarted) {
+                firstSubStarted = true;
+                return new Promise<void>((resolve) => {
+                  resolveFirstSub = resolve;
+                });
+              }
+              return Promise.resolve();
+            },
+          };
+        },
+        fetchThreadSnapshot: async (threadId) => makeSnapshot(threadId, 1, []),
+        getThreadHistoryPage: async () => {
+          throw new Error("unused");
+        },
+        getThreadHistoryAroundTurn: async () => {
+          throw new Error("unused");
+        },
+        getTurnItemDetail: async () => {
+          throw new Error("unused");
+        },
+      },
+    });
+    const store = createThreadProjectionStore();
+    await store.getState().activateThread("race-a");
+    const switchToB = store.getState().activateThread("race-b");
+    const switchToC = store.getState().activateThread("race-c");
+    resolveFirstSub?.();
+    await Promise.all([switchToB, switchToC]);
+    expect(store.getState().activeThreadId).toBe("race-c");
+    expect(store.getState().hasActiveStream("race-b")).toBe(false);
+    expect(store.getState().hasActiveStream("race-c")).toBe(true);
+    expect(unsubCalls).toContain("race-a");
+
+    // Verify anchor sequence cache enforces MAX_TRACKED_ANCHOR_SEQUENCES with real commit assertions.
+    const resolvers = new Map<string, () => void>();
+    const committed: string[] = [];
+    const historyActions = createProjectionHistoryActions({
+      getGeneration: () => 1,
+      hasActiveStream: () => true,
+      getProjection: () => undefined,
+      hasProjection: () => false,
+      flushPendingDeltas: () => {},
+      writeProjection: () => {},
+      syncThreadSnapshot: async () => {},
+      fetchAndCommitMonotonicSnapshot: async (threadId, _g, _s, options) => {
+        await new Promise<void>((resolve) => {
+          resolvers.set(threadId, resolve);
+        });
+        if (options?.shouldCommit?.() ?? true) {
+          committed.push(threadId);
+        }
+        return null;
+      },
+    });
+    const pendingJumps: Promise<void>[] = [];
+    for (let i = 0; i < MAX_TRACKED_ANCHOR_SEQUENCES; i += 1) {
+      pendingJumps.push(historyActions.jumpToLatestHistory(`anc-${i}`));
+    }
+    // At exact bound, anc-0 is still tracked and commits when resolved.
+    resolvers.get("anc-0")?.();
+    await pendingJumps[0];
+    expect(committed).toContain("anc-0");
+
+    // Push two more jumps: first evicts already-committed anc-0, second evicts in-flight anc-1.
+    const overflowJump1 = historyActions.jumpToLatestHistory("anc-overflow-1");
+    const overflowJump2 = historyActions.jumpToLatestHistory("anc-overflow-2");
+    resolvers.get("anc-1")?.();
+    await pendingJumps[1];
+    expect(committed).not.toContain("anc-1");
+    for (let i = 2; i < MAX_TRACKED_ANCHOR_SEQUENCES; i += 1) {
+      resolvers.get(`anc-${i}`)?.();
+    }
+    resolvers.get("anc-overflow-1")?.();
+    resolvers.get("anc-overflow-2")?.();
+    await Promise.all([...pendingJumps.slice(2), overflowJump1, overflowJump2]);
+    expect(committed).toContain("anc-overflow-1");
+    expect(committed).toContain("anc-overflow-2");
+    historyActions.resetAnchorSequences();
+
+    // Verify unleased evictThread and reset() generation floor block stale in-flight snapshots.
+    let resolveUnleasedFetch: ((snap: ThreadSnapshot) => void) | undefined;
+    let resolvePreResetFetch: ((snap: ThreadSnapshot) => void) | undefined;
+    installTestTransports({
+      agent: {
+        subscribeThread: async () => ({
+          subscriptionId: "unused",
+          unsubscribe: async () => {},
+        }),
+        fetchThreadSnapshot: (threadId) => {
+          if (threadId === "unleased-1") {
+            return new Promise<ThreadSnapshot>((resolve) => {
+              resolveUnleasedFetch = resolve;
+            });
+          }
+          if (threadId === "pre-reset-1") {
+            return new Promise<ThreadSnapshot>((resolve) => {
+              resolvePreResetFetch = resolve;
+            });
+          }
+          return Promise.resolve(makeSnapshot(threadId, 1, []));
+        },
+        getThreadHistoryPage: async () => {
+          throw new Error("unused");
+        },
+        getThreadHistoryAroundTurn: async () => {
+          throw new Error("unused");
+        },
+        getTurnItemDetail: async () => {
+          throw new Error("unused");
+        },
+      },
+    });
+    const floorStore = createThreadProjectionStore();
+    const unleasedSync = floorStore.getState().syncThreadSnapshot("unleased-1");
+    await floorStore.getState().evictThread("unleased-1");
+    resolveUnleasedFetch?.(makeSnapshot("unleased-1", 5, []));
+    await unleasedSync;
+    expect(floorStore.getState().projections["unleased-1"]).toBeUndefined();
+
+    const preResetSync = floorStore
+      .getState()
+      .syncThreadSnapshot("pre-reset-1");
+    floorStore.getState().reset();
+    resolvePreResetFetch?.(makeSnapshot("pre-reset-1", 7, []));
+    await preResetSync;
+    expect(floorStore.getState().projections["pre-reset-1"]).toBeUndefined();
   });
 });

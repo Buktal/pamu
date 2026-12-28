@@ -9,7 +9,11 @@ import { create } from "zustand";
 import { cancelStagedAttachment, stageAttachment } from "@/agent/client";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { extractPathBasename } from "@/lib/executionRoot";
-import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
+import {
+  MAX_CACHED_THREADS,
+  setBoundedRecordEntry,
+  upsertLruRecord,
+} from "@/lib/utils";
 import { HOME_COMPOSER_SCOPE } from "@/state";
 import {
   type ComposerAttachmentItem,
@@ -34,6 +38,7 @@ interface ComposerAttachmentStoreState {
   scopes: Record<string, ComposerAttachmentItem[]>;
   scopeOrder: string[];
   scopeErrors: Record<string, TranslationKey | null>;
+  scopeErrorOrder: string[];
   enqueueLocalPaths: (
     scopeKey: string,
     paths: readonly string[],
@@ -111,6 +116,7 @@ interface ScopeWriteResult {
   scopes: Record<string, ComposerAttachmentItem[]>;
   scopeOrder: string[];
   scopeErrors: Record<string, TranslationKey | null>;
+  scopeErrorOrder: string[];
   evictedItems: EvictedScopeItem[];
 }
 
@@ -144,26 +150,24 @@ function cleanupEvictedItems(evicted: EvictedScopeItem[]): void {
   }
 }
 
-// Sets or deletes a scope error entry while keeping `scopeErrors` bounded to MAX_CACHED_THREADS via `upsertLruRecord`.
+// Sets or deletes a scope error entry while keeping `scopeErrors` strictly LRU-bounded via `scopeErrorOrder`.
 function withBoundedScopeError(
   scopeErrors: Record<string, TranslationKey | null>,
+  scopeErrorOrder: readonly string[],
   scopeKey: string,
   error: TranslationKey | null,
-): Record<string, TranslationKey | null> {
-  if (error === null) {
-    if (!(scopeKey in scopeErrors)) return scopeErrors;
-    const next = { ...scopeErrors };
-    delete next[scopeKey];
-    return next;
-  }
-  return upsertLruRecord(
+): {
+  record: Record<string, TranslationKey | null>;
+  order: string[];
+} {
+  return setBoundedRecordEntry(
     scopeErrors,
-    Object.keys(scopeErrors),
+    scopeErrorOrder,
     scopeKey,
-    error,
+    error ?? undefined,
     scopeKey,
     MAX_CACHED_THREADS,
-  ).record;
+  );
 }
 
 // Purely computes updated scope items, LRU order, scope errors, and any evicted items to clean up post-commit.
@@ -179,6 +183,7 @@ function writeScopeItems(
       scopes: nextScopes,
       scopeOrder: state.scopeOrder.filter((key) => key !== scopeKey),
       scopeErrors: state.scopeErrors,
+      scopeErrorOrder: state.scopeErrorOrder,
       evictedItems: [],
     };
   }
@@ -192,6 +197,7 @@ function writeScopeItems(
   );
   const evictedItems: EvictedScopeItem[] = [];
   let nextErrors = state.scopeErrors;
+  let nextErrorOrder = state.scopeErrorOrder;
   let pruned = false;
   for (const prevKey of Object.keys(state.scopes)) {
     if (prevKey === scopeKey || prevKey in record) continue;
@@ -204,12 +210,14 @@ function writeScopeItems(
         pruned = true;
       }
       delete nextErrors[prevKey];
+      nextErrorOrder = nextErrorOrder.filter((key) => key !== prevKey);
     }
   }
   return {
     scopes: record,
     scopeOrder: order,
     scopeErrors: nextErrors,
+    scopeErrorOrder: nextErrorOrder,
     evictedItems,
   };
 }
@@ -228,18 +236,20 @@ function commitScopeWrite(
     if (!plan) return state;
     const written = writeScopeItems(state, plan.scopeKey, plan.items);
     evicted.push(...written.evictedItems);
-    const scopeErrors =
+    const errorPatch =
       plan.nextError !== undefined
         ? withBoundedScopeError(
             written.scopeErrors,
+            written.scopeErrorOrder,
             plan.scopeKey,
             plan.nextError,
           )
-        : written.scopeErrors;
+        : { record: written.scopeErrors, order: written.scopeErrorOrder };
     return {
       scopes: written.scopes,
       scopeOrder: written.scopeOrder,
-      scopeErrors,
+      scopeErrors: errorPatch.record,
+      scopeErrorOrder: errorPatch.order,
     };
   });
   cleanupEvictedItems(evicted);
@@ -555,14 +565,19 @@ function handoffScopeAction(fromScope: string, toScope: string): void {
       ...sourceItems.filter((item) => !movedIds.has(item.id)),
     ];
     const cleared = writeScopeItems(state, fromScope, []);
-    const clearedErrors = { ...cleared.scopeErrors };
-    delete clearedErrors[fromScope];
+    const clearedErrors = withBoundedScopeError(
+      cleared.scopeErrors,
+      cleared.scopeErrorOrder,
+      fromScope,
+      null,
+    );
     const merged = writeScopeItems(
       {
         ...state,
         scopes: cleared.scopes,
         scopeOrder: cleared.scopeOrder,
-        scopeErrors: clearedErrors,
+        scopeErrors: clearedErrors.record,
+        scopeErrorOrder: clearedErrors.order,
       },
       toScope,
       mergedTarget,
@@ -572,10 +587,44 @@ function handoffScopeAction(fromScope: string, toScope: string): void {
       scopes: merged.scopes,
       scopeOrder: merged.scopeOrder,
       scopeErrors: merged.scopeErrors,
+      scopeErrorOrder: merged.scopeErrorOrder,
     };
   });
   cleanupEvictedItems(evicted);
   pumpScopeQueue(toScope);
+}
+
+// Clears one scope's staged attachments, tracking entries, protected IDs, and bounded error entry.
+function clearScopeAction(
+  scopeKey: string,
+  options?: { cancelRemote?: boolean },
+): void {
+  const existing = useComposerAttachmentStore.getState().scopes[scopeKey] ?? [];
+  protectedStagedIdsByScope.delete(scopeKey);
+  for (const item of existing) {
+    retireItemTracking(
+      item.id,
+      item.status === "staging" || item.status === "queued",
+    );
+    if (options?.cancelRemote) {
+      void cancelStagedAttachment(item.stagedId).catch(() => {});
+    }
+  }
+  useComposerAttachmentStore.setState((state) => {
+    const written = writeScopeItems(state, scopeKey, []);
+    const nextErrors = withBoundedScopeError(
+      written.scopeErrors,
+      written.scopeErrorOrder,
+      scopeKey,
+      null,
+    );
+    return {
+      scopes: written.scopes,
+      scopeOrder: written.scopeOrder,
+      scopeErrors: nextErrors.record,
+      scopeErrorOrder: nextErrors.order,
+    };
+  });
 }
 
 /** Shared pure in-memory store holding staged composer attachments across Home and open threads. */
@@ -584,6 +633,7 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
     scopes: {},
     scopeOrder: [],
     scopeErrors: {},
+    scopeErrorOrder: [],
 
     enqueueLocalPaths: enqueueLocalPathsAction,
 
@@ -655,37 +705,23 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
       pumpScopeQueue(scopeKey);
     },
 
-    clearScope: (scopeKey, options) => {
-      const existing = get().scopes[scopeKey] ?? [];
-      protectedStagedIdsByScope.delete(scopeKey);
-      for (const item of existing) {
-        retireItemTracking(
-          item.id,
-          item.status === "staging" || item.status === "queued",
-        );
-        if (options?.cancelRemote) {
-          void cancelStagedAttachment(item.stagedId).catch(() => {});
-        }
-      }
-      set((state) => {
-        const written = writeScopeItems(state, scopeKey, []);
-        const nextErrors = { ...written.scopeErrors };
-        delete nextErrors[scopeKey];
-        return {
-          scopes: written.scopes,
-          scopeOrder: written.scopeOrder,
-          scopeErrors: nextErrors,
-        };
-      });
-    },
-
+    clearScope: clearScopeAction,
     replaceScopeItems: replaceScopeItemsAction,
     handoffScope: handoffScopeAction,
 
     setScopeError: (scopeKey, error) => {
-      set((state) => ({
-        scopeErrors: withBoundedScopeError(state.scopeErrors, scopeKey, error),
-      }));
+      set((state) => {
+        const next = withBoundedScopeError(
+          state.scopeErrors,
+          state.scopeErrorOrder,
+          scopeKey,
+          error,
+        );
+        return {
+          scopeErrors: next.record,
+          scopeErrorOrder: next.order,
+        };
+      });
     },
 
     resetAll: () => {
@@ -695,7 +731,12 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
       itemScopeMap.clear();
       cancelledItemIds.clear();
       protectedStagedIdsByScope.clear();
-      set({ scopes: {}, scopeOrder: [], scopeErrors: {} });
+      set({
+        scopes: {},
+        scopeOrder: [],
+        scopeErrors: {},
+        scopeErrorOrder: [],
+      });
     },
   }),
 );

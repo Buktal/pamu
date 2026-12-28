@@ -28,6 +28,10 @@ use super::{
         InstanceSecretStore, SecretBatchPatch, SecretHydrator, SecretStoreError, push_unique_secret,
     },
     settings::{SettingsError, SettingsStore},
+    transaction::{
+        HostConfigEffects, MutationLockGuard, execute_locked_settings_mutation,
+        execute_two_store_mutation, execute_two_store_mutation_locked, run_locked_host_mutation,
+    },
 };
 
 /// Controlled failure returned by user-level external MCP persistence operations.
@@ -146,39 +150,46 @@ pub fn create_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: CreateExternalMcpServerInput,
-) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    create_user_external_mcp_server_locked(settings, secrets, input)
+) -> Result<(ExternalMcpServerConfig, HostConfigEffects), ExternalMcpStoreError> {
+    run_locked_host_mutation(settings, |mutation_guard| {
+        create_user_external_mcp_server_locked(mutation_guard, settings, secrets, input)
+    })
 }
 
-/// Inner create helper executed while the caller already holds `settings.lock_mutation()`.
+/// Inner create helper executed while the caller already holds a `MutationLockGuard`.
 fn create_user_external_mcp_server_locked(
+    mutation_guard: &MutationLockGuard<'_>,
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: CreateExternalMcpServerInput,
-) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
-    let snapshot = settings.current();
-    let name = input.name.trim().to_string();
-    let id = resolve_new_server_id(input.id.as_deref(), &name, &snapshot.external_mcp_servers)?;
+) -> Result<(ExternalMcpServerConfig, HostConfigEffects), ExternalMcpStoreError> {
+    let (_, saved) = execute_two_store_mutation_locked(
+        mutation_guard,
+        settings,
+        secrets,
+        |snapshot| {
+            let name = input.name.trim().to_string();
+            let id =
+                resolve_new_server_id(input.id.as_deref(), &name, &snapshot.external_mcp_servers)?;
 
-    let mut batch = SecretBatchPatch::default();
-    let transport = stage_transport_patch(None, input.transport, &mut batch, &mut Vec::new())?;
-    let record = ExternalMcpServerConfig {
-        id,
-        name,
-        enabled: input.enabled,
-        transport,
-    };
-    validate_external_mcp_config(&record).map_err(|err| {
-        ExternalMcpStoreError::new(
-            CommandFailureCode::ExternalMcpInvalidConfig,
-            err.to_string(),
-        )
-    })?;
-
-    let commit = secrets.apply_batch(batch)?;
-    let persist =
-        settings.try_update::<ExternalMcpServerConfig, ExternalMcpStoreError>(|current| {
+            let mut batch = SecretBatchPatch::default();
+            let transport =
+                stage_transport_patch(None, input.transport, &mut batch, &mut Vec::new())?;
+            let record = ExternalMcpServerConfig {
+                id,
+                name,
+                enabled: input.enabled,
+                transport,
+            };
+            validate_external_mcp_config(&record).map_err(|err| {
+                ExternalMcpStoreError::new(
+                    CommandFailureCode::ExternalMcpInvalidConfig,
+                    err.to_string(),
+                )
+            })?;
+            Ok((batch, Vec::new(), record))
+        },
+        |current, _commit, record| {
             if current.external_mcp_servers.len() >= MAX_USER_EXTERNAL_MCP_SERVERS {
                 return Err(SettingsError::ExternalMcpLimitReached.into());
             }
@@ -191,16 +202,11 @@ fn create_user_external_mcp_server_locked(
             current
                 .external_mcp_servers
                 .insert(record.id.clone(), record.clone());
-            Ok(record.clone())
-        });
-
-    match persist {
-        Ok((_, saved)) => Ok(saved),
-        Err(error) => {
-            let _ = secrets.rollback_minted(&commit);
-            Err(error)
-        }
-    }
+            Ok(record)
+        },
+    )?;
+    let effects = HostConfigEffects::default().notify_external_mcp(&saved.id);
+    Ok((saved, effects))
 }
 
 /// Updates an existing user-level external MCP server with 3-state secret patch semantics.
@@ -209,56 +215,61 @@ pub fn update_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: UpdateExternalMcpServerInput,
-) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    update_user_external_mcp_server_locked(settings, secrets, input)
+) -> Result<(ExternalMcpServerConfig, HostConfigEffects), ExternalMcpStoreError> {
+    run_locked_host_mutation(settings, |mutation_guard| {
+        update_user_external_mcp_server_locked(mutation_guard, settings, secrets, input)
+    })
 }
 
-/// Inner update helper executed while the caller already holds `settings.lock_mutation()`.
+/// Inner update helper executed while the caller already holds a `MutationLockGuard`.
 fn update_user_external_mcp_server_locked(
+    mutation_guard: &MutationLockGuard<'_>,
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: UpdateExternalMcpServerInput,
-) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
-    let existing = settings
-        .current()
-        .external_mcp_servers
-        .get(&input.id)
-        .cloned()
-        .ok_or_else(|| {
-            ExternalMcpStoreError::new(
-                CommandFailureCode::ExternalMcpNotFound,
-                format!("找不到外部 MCP 服务：{}", input.id),
-            )
-        })?;
+) -> Result<(ExternalMcpServerConfig, HostConfigEffects), ExternalMcpStoreError> {
+    let (_, saved) = execute_two_store_mutation_locked(
+        mutation_guard,
+        settings,
+        secrets,
+        |snapshot| {
+            let existing = snapshot
+                .external_mcp_servers
+                .get(&input.id)
+                .cloned()
+                .ok_or_else(|| {
+                    ExternalMcpStoreError::new(
+                        CommandFailureCode::ExternalMcpNotFound,
+                        format!("找不到外部 MCP 服务：{}", input.id),
+                    )
+                })?;
 
-    let mut batch = SecretBatchPatch::default();
-    let mut obsolete = Vec::new();
-    let mut updated = existing.clone();
-    if let Some(name) = input.name {
-        updated.name = name.trim().to_string();
-    }
-    if let Some(enabled) = input.enabled {
-        updated.enabled = enabled;
-    }
-    if let Some(transport_input) = input.transport {
-        updated.transport = stage_transport_patch(
-            Some(&existing.transport),
-            transport_input,
-            &mut batch,
-            &mut obsolete,
-        )?;
-    }
-    validate_external_mcp_config(&updated).map_err(|err| {
-        ExternalMcpStoreError::new(
-            CommandFailureCode::ExternalMcpInvalidConfig,
-            err.to_string(),
-        )
-    })?;
-
-    let commit = secrets.apply_batch(batch)?;
-    let persist =
-        settings.try_update::<ExternalMcpServerConfig, ExternalMcpStoreError>(|current| {
+            let mut batch = SecretBatchPatch::default();
+            let mut obsolete = Vec::new();
+            let mut updated = existing.clone();
+            if let Some(name) = input.name {
+                updated.name = name.trim().to_string();
+            }
+            if let Some(enabled) = input.enabled {
+                updated.enabled = enabled;
+            }
+            if let Some(transport_input) = input.transport {
+                updated.transport = stage_transport_patch(
+                    Some(&existing.transport),
+                    transport_input,
+                    &mut batch,
+                    &mut obsolete,
+                )?;
+            }
+            validate_external_mcp_config(&updated).map_err(|err| {
+                ExternalMcpStoreError::new(
+                    CommandFailureCode::ExternalMcpInvalidConfig,
+                    err.to_string(),
+                )
+            })?;
+            Ok((batch, obsolete, updated))
+        },
+        |current, _commit, updated| {
             if !current.external_mcp_servers.contains_key(&updated.id) {
                 return Err(ExternalMcpStoreError::new(
                     CommandFailureCode::ExternalMcpNotFound,
@@ -268,63 +279,62 @@ fn update_user_external_mcp_server_locked(
             current
                 .external_mcp_servers
                 .insert(updated.id.clone(), updated.clone());
-            Ok(updated.clone())
-        });
-
-    match persist {
-        Ok((_, saved)) => {
-            let _ = secrets.delete_many(&obsolete);
-            Ok(saved)
-        }
-        Err(error) => {
-            let _ = secrets.rollback_minted(&commit);
-            Err(error)
-        }
-    }
+            Ok(updated)
+        },
+    )?;
+    let effects = HostConfigEffects::default().notify_external_mcp(&saved.id);
+    Ok((saved, effects))
 }
 
 /// Imports a prepared native MCP server into user-level external MCP storage atomically under
-/// `settings.lock_mutation()`, handling same-name conflicts via `FailOnConflict` or `OverwriteExisting`.
+/// the host transaction lock, handling same-name conflicts via `FailOnConflict` or `OverwriteExisting`.
 pub fn import_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: CreateExternalMcpServerInput,
     conflict_strategy: NativeMcpImportConflictStrategy,
-) -> Result<(ExternalMcpServerConfig, bool), ExternalMcpStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    let target_name = input.name.trim().to_string();
-    let snapshot = settings.current();
-    let existing_same_name = snapshot
-        .external_mcp_servers
-        .values()
-        .find(|srv| srv.name.eq_ignore_ascii_case(&target_name))
-        .cloned();
+) -> Result<(ExternalMcpServerConfig, bool, HostConfigEffects), ExternalMcpStoreError> {
+    run_locked_host_mutation(settings, |mutation_guard| {
+        let target_name = input.name.trim().to_string();
+        let snapshot = settings.current();
+        let existing_same_name = snapshot
+            .external_mcp_servers
+            .values()
+            .find(|srv| srv.name.eq_ignore_ascii_case(&target_name))
+            .cloned();
 
-    match existing_same_name {
-        Some(existing) => match conflict_strategy {
-            NativeMcpImportConflictStrategy::FailOnConflict => Err(ExternalMcpStoreError::new(
-                CommandFailureCode::ExternalMcpInvalidConfig,
-                format!("已存在同名外部 MCP 服务「{target_name}」，请重命名或选择覆盖已有配置"),
-            )),
-            NativeMcpImportConflictStrategy::OverwriteExisting => {
-                let updated = update_user_external_mcp_server_locked(
+        match existing_same_name {
+            Some(existing) => match conflict_strategy {
+                NativeMcpImportConflictStrategy::FailOnConflict => Err(ExternalMcpStoreError::new(
+                    CommandFailureCode::ExternalMcpInvalidConfig,
+                    format!("已存在同名外部 MCP 服务「{target_name}」，请重命名或选择覆盖已有配置"),
+                )),
+                NativeMcpImportConflictStrategy::OverwriteExisting => {
+                    let (updated, effects) = update_user_external_mcp_server_locked(
+                        mutation_guard,
+                        settings,
+                        secrets,
+                        UpdateExternalMcpServerInput {
+                            id: existing.id,
+                            name: Some(target_name),
+                            enabled: Some(input.enabled),
+                            transport: Some(input.transport),
+                        },
+                    )?;
+                    Ok((updated, true, effects))
+                }
+            },
+            None => {
+                let (created, effects) = create_user_external_mcp_server_locked(
+                    mutation_guard,
                     settings,
                     secrets,
-                    UpdateExternalMcpServerInput {
-                        id: existing.id,
-                        name: Some(target_name),
-                        enabled: Some(input.enabled),
-                        transport: Some(input.transport),
-                    },
+                    input,
                 )?;
-                Ok((updated, true))
+                Ok((created, false, effects))
             }
-        },
-        None => {
-            let created = create_user_external_mcp_server_locked(settings, secrets, input)?;
-            Ok((created, false))
         }
-    }
+    })
 }
 
 /// Clones an existing user-level external MCP server into a new entry with fresh 1:1 `sec_*` copies
@@ -334,47 +344,47 @@ pub fn clone_user_external_mcp_server(
     secrets: &InstanceSecretStore,
     server_id: &str,
     new_name: Option<String>,
-) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    let snapshot = settings.current();
-    let source = snapshot
-        .external_mcp_servers
-        .get(server_id)
-        .cloned()
-        .ok_or_else(|| {
-            ExternalMcpStoreError::new(
-                CommandFailureCode::ExternalMcpNotFound,
-                format!("找不到外部 MCP 服务：{server_id}"),
-            )
-        })?;
+) -> Result<(ExternalMcpServerConfig, HostConfigEffects), ExternalMcpStoreError> {
+    let (_, saved) = execute_two_store_mutation(
+        settings,
+        secrets,
+        |snapshot| {
+            let source = snapshot
+                .external_mcp_servers
+                .get(server_id)
+                .cloned()
+                .ok_or_else(|| {
+                    ExternalMcpStoreError::new(
+                        CommandFailureCode::ExternalMcpNotFound,
+                        format!("找不到外部 MCP 服务：{server_id}"),
+                    )
+                })?;
 
-    let cloned_name = new_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("{} Copy", source.name));
-    let cloned_id = generate_server_id(&cloned_name, &snapshot.external_mcp_servers);
+            let cloned_name = new_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{} Copy", source.name));
+            let cloned_id = generate_server_id(&cloned_name, &snapshot.external_mcp_servers);
 
-    let mut batch = SecretBatchPatch::default();
-    let mut record = ExternalMcpServerConfig {
-        id: cloned_id,
-        name: cloned_name,
-        enabled: source.enabled,
-        transport: stage_clone_transport_secrets(&source.transport, &mut batch)?,
-    };
-    validate_external_mcp_config(&record).map_err(|err| {
-        ExternalMcpStoreError::new(
-            CommandFailureCode::ExternalMcpInvalidConfig,
-            err.to_string(),
-        )
-    })?;
-
-    let commit = secrets.apply_batch(batch)?;
-    prune_missing_cloned_refs(&mut record.transport, &commit.missing_clone_dests);
-
-    let persist =
-        settings.try_update::<ExternalMcpServerConfig, ExternalMcpStoreError>(|current| {
+            let mut batch = SecretBatchPatch::default();
+            let record = ExternalMcpServerConfig {
+                id: cloned_id,
+                name: cloned_name,
+                enabled: source.enabled,
+                transport: stage_clone_transport_secrets(&source.transport, &mut batch)?,
+            };
+            validate_external_mcp_config(&record).map_err(|err| {
+                ExternalMcpStoreError::new(
+                    CommandFailureCode::ExternalMcpInvalidConfig,
+                    err.to_string(),
+                )
+            })?;
+            Ok((batch, Vec::new(), record))
+        },
+        |current, commit, mut record| {
+            prune_missing_cloned_refs(&mut record.transport, &commit.missing_clone_dests);
             if current.external_mcp_servers.len() >= MAX_USER_EXTERNAL_MCP_SERVERS {
                 return Err(SettingsError::ExternalMcpLimitReached.into());
             }
@@ -387,16 +397,11 @@ pub fn clone_user_external_mcp_server(
             current
                 .external_mcp_servers
                 .insert(record.id.clone(), record.clone());
-            Ok(record.clone())
-        });
-
-    match persist {
-        Ok((_, saved)) => Ok(saved),
-        Err(error) => {
-            let _ = secrets.rollback_minted(&commit);
-            Err(error)
-        }
-    }
+            Ok(record)
+        },
+    )?;
+    let effects = HostConfigEffects::default().notify_external_mcp(&saved.id);
+    Ok((saved, effects))
 }
 
 /// Deletes a user-level external MCP server and removes all `sec_*` vault entries it owned.
@@ -404,19 +409,21 @@ pub fn delete_user_external_mcp_server(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     server_id: &str,
-) -> Result<(), ExternalMcpStoreError> {
-    let _mutation_guard = settings.lock_mutation();
-    let (_, owned_refs) = settings.try_update::<Vec<String>, ExternalMcpStoreError>(|current| {
-        let Some(existing) = current.external_mcp_servers.remove(server_id) else {
-            return Err(ExternalMcpStoreError::new(
-                CommandFailureCode::ExternalMcpNotFound,
-                format!("找不到外部 MCP 服务：{server_id}"),
-            ));
-        };
-        Ok(existing.owned_secret_refs())
-    })?;
-    let _ = secrets.delete_many(&owned_refs);
-    Ok(())
+) -> Result<HostConfigEffects, ExternalMcpStoreError> {
+    execute_locked_settings_mutation(settings, || {
+        let (_, owned_refs) =
+            settings.try_update::<Vec<String>, ExternalMcpStoreError>(|current| {
+                let Some(existing) = current.external_mcp_servers.remove(server_id) else {
+                    return Err(ExternalMcpStoreError::new(
+                        CommandFailureCode::ExternalMcpNotFound,
+                        format!("找不到外部 MCP 服务：{server_id}"),
+                    ));
+                };
+                Ok(existing.owned_secret_refs())
+            })?;
+        let _ = secrets.delete_many(&owned_refs);
+        Ok(HostConfigEffects::default().notify_external_mcp(server_id))
+    })
 }
 
 /// Hydrates sensitive env/header/auth fields for `config`, failing closed when any `sec_*` ref is missing.

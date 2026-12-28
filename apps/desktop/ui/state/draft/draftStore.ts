@@ -23,6 +23,7 @@ import { appToast, extractPlainErrorMessage } from "@/state/toast";
 import {
   type ComposerRichDraft,
   clearDraftTruncatedNotice,
+  hasRichDraftTokens,
   MAX_THREAD_DRAFT_BYTES,
   removeBoundedDraft,
   upsertBoundedDraft,
@@ -196,8 +197,7 @@ function scheduleDraftPersistence(
   richDraft: ComposerRichDraft | null | undefined,
 ): void {
   if (!isDesktopHost()) return;
-  const hasReferences = Boolean(richDraft && richDraft.references.length > 0);
-  if (text.length === 0 && !hasReferences) {
+  if (text.length === 0 && !hasRichDraftTokens(richDraft)) {
     cancelPendingDraftPersist(threadId);
     void enqueueDraftWrite(threadId, () => persistDeleteDraft(threadId));
     return;

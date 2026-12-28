@@ -792,7 +792,7 @@ fn relocates_and_merges_workspaces_without_losing_threads() {
         .insert_thread_with_workspace(Some(&old_canonical), &mut thread_a, 100)
         .unwrap();
     store
-        .bind_session(thread_a.id, "native-session-a", None)
+        .bind_session_and_upsert_cursor(thread_a.id, "native-session-a", None, 100)
         .unwrap();
     let ws_a_id = thread_a.workspace_id.unwrap();
 
@@ -1860,7 +1860,7 @@ fn threads_enforce_single_native_session_uniqueness_and_reclaim_on_delete() {
         .unwrap();
 
     store
-        .bind_session(thread_a.id, "sess-shared", None)
+        .bind_session_and_upsert_cursor(thread_a.id, "sess-shared", None, 100)
         .unwrap();
     let owner = store
         .find_native_session_owner("claude", "sess-shared")
@@ -1869,7 +1869,7 @@ fn threads_enforce_single_native_session_uniqueness_and_reclaim_on_delete() {
     assert_eq!(owner.thread_id, thread_a.id);
 
     let conflict = store
-        .bind_session(thread_b.id, "sess-shared", None)
+        .bind_session_and_upsert_cursor(thread_b.id, "sess-shared", None, 101)
         .unwrap_err();
     assert!(matches!(
         conflict,
@@ -1886,7 +1886,7 @@ fn threads_enforce_single_native_session_uniqueness_and_reclaim_on_delete() {
     );
 
     store
-        .bind_session(thread_b.id, "sess-shared", None)
+        .bind_session_and_upsert_cursor(thread_b.id, "sess-shared", None, 102)
         .unwrap();
     assert_eq!(
         store
@@ -1972,16 +1972,9 @@ fn context_handoffs_persist_verbatim_text_and_status() {
         completed_at: None,
     };
     store.insert_turn(thread.id, &handoff_turn, 1, 600).unwrap();
-    let updated = store
-        .update_context_handoff_status(
-            thread.id,
-            handoff_id,
-            ContextHandoffStatus::Delivered,
-            Some(turn_id),
-            Some(900),
-        )
+    store
+        .confirm_handoff_and_advance_cursor(thread.id, turn_id, handoff_id, 900)
         .unwrap();
-    assert_eq!(updated.status, ContextHandoffStatus::Delivered);
 
     let loaded = store
         .get_thread_context_handoff(thread.id, handoff_id)
@@ -2722,7 +2715,11 @@ fn enforces_storage_index_plan_and_input_boundaries() {
     );
 
     // Blank native_session_id must be rejected on bind.
-    assert!(store.bind_session(thread.id, "   ", None).is_err());
+    assert!(
+        store
+            .bind_session_and_upsert_cursor(thread.id, "   ", None, 100)
+            .is_err()
+    );
 
     // Some(whitespace) extension_key must fail instead of widening to wildcard revocation.
     assert!(
@@ -3917,7 +3914,7 @@ fn update_thread_worktree_preserves_parked_session_cursors() {
         .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
         .unwrap();
     store
-        .bind_session(thread.id, "claude-session-1", Some("claude:claude-a"))
+        .bind_session_and_upsert_cursor(thread.id, "claude-session-1", Some("claude:claude-a"), 100)
         .unwrap();
 
     store

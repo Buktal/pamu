@@ -1,5 +1,5 @@
 // Shared subagent payload helpers and normalized `subagentItemDelta` emitter for tracker and history hydration.
-import { type BridgeEvent, emit } from "@/state";
+import type { BridgeEvent } from "@/state";
 
 const MAX_PROMPT_PREVIEW_CHARS = 512;
 
@@ -22,8 +22,9 @@ export interface SubagentItemDeltaPatch {
   completed?: boolean;
 }
 
-// Emits a normalized `subagentItemDelta` bridge event with null defaults for omitted fields.
+// Emits a normalized `subagentItemDelta` bridge event through the injected session emitter.
 export function emitSubagentItemDelta(
+  emit: (event: BridgeEvent) => void,
   turnId: string,
   nativeSubagentId: string,
   patch: SubagentItemDeltaPatch,

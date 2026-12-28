@@ -10,7 +10,9 @@ export {
   useModalScope,
 } from "./dialogStore";
 export {
+  type ComposerRichDraft,
   type ComposerRichDraftPayload,
+  hasRichDraftTokens,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
   truncateDraftToUtf8ByteLimit,
@@ -106,10 +108,22 @@ export {
   useSettingsStore,
 } from "./settings/settingsStore";
 export {
+  type BoundedOverrideMap,
+  type BoundedRollbackSequencer,
   buildWorkspaceInstanceScopeKey,
   clampGlobalSeedPermissionMode,
+  createBoundedOverrideMap,
+  createBoundedRollbackSequencer,
+  MAX_ROLLBACK_SEQUENCE_KEYS,
+  MAX_TRACKED_PERSISTED_WORKSPACES,
+  MAX_WORKSPACE_PRESET_MUTEXES,
   persistStickyWorkspaceAndProviderPresets,
   persistWorkspaceDefaultsSerialized,
+  pruneBoundedOverrides,
+  resolveProviderSeedExecutionSettings,
+  resolveProviderSeedPermissionMode,
+  resolveWorkspaceExecutionPreset,
+  setBoundedOverrideEntry,
 } from "./settings/workspaceExecutionPresets";
 export {
   ORDERED_SETTINGS_SECTIONS,

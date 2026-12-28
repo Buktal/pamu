@@ -13,12 +13,23 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import { resetAppStateForTests } from "#test/support/resetAppState";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "#test/support/transportHarness";
 import { SelectionActionFloatingBar } from "@/components/selection-bar";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import {
   formatSelectionQuoteChipPreview,
   SelectionQuotesStrip,
 } from "@/features/threads/selection-quotes";
+import {
+  MAX_QUEUED_THREADS,
+  submitComposerTurn,
+  TurnSubmitGuard,
+  useFollowupQueueStore,
+} from "@/features/threads/submission";
 import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { WorkspaceSidePaneView } from "@/features/workspace/pane/WorkspaceSidePane";
 import {
@@ -28,7 +39,12 @@ import {
   serializePromptWithQuotes,
 } from "@/lib/selection-quotes";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
-import { useLayoutStore, useSelectionQuoteStore } from "@/state";
+import {
+  hasRichDraftTokens,
+  useLayoutStore,
+  useSelectionQuoteStore,
+  useSettingsStore,
+} from "@/state";
 
 beforeEach(() => {
   resetAppStateForTests();
@@ -209,7 +225,7 @@ describe("layoutStore Side Chat tabs", () => {
       );
     }
 
-    layout.pruneSubagentTabsForThread("other-thread");
+    layout.pruneDynamicTabsForThread("other-thread");
     expect(useLayoutStore.getState().sideChatTabs).toEqual([]);
   });
 });
@@ -392,5 +408,261 @@ describe("selection bar, quote strips, user bubble, and side pane view", () => {
     );
     expect(stripHtml).toContain("rounded-full bg-surface");
     expect(stripHtml).not.toContain("border-border-subtle");
+  });
+});
+
+describe("ephemeral cleanup, true LRU order, and unified submission invariants", () => {
+  test("prunes focusSeqByScope on clear, move, and LRU eviction, and cascades closeTabsForThread", () => {
+    const quotes = useSelectionQuoteStore.getState();
+    quotes.appendQuote("parent-a", {
+      id: "qa",
+      text: "Parent quote",
+      sourceKind: "assistant",
+    });
+    expect(useSelectionQuoteStore.getState().focusSeqByScope["parent-a"]).toBe(
+      1,
+    );
+    quotes.clearQuotes("parent-a");
+    expect(
+      useSelectionQuoteStore.getState().focusSeqByScope["parent-a"],
+    ).toBeUndefined();
+
+    for (let i = 0; i < MAX_CACHED_THREADS + 3; i += 1) {
+      quotes.appendQuote(`s-${i}`, {
+        id: `q-${i}`,
+        text: `text-${i}`,
+        sourceKind: "user",
+      });
+    }
+    expect(
+      Object.keys(useSelectionQuoteStore.getState().focusSeqByScope).length,
+    ).toBeLessThanOrEqual(MAX_CACHED_THREADS);
+    expect(
+      useSelectionQuoteStore.getState().focusSeqByScope["s-0"],
+    ).toBeUndefined();
+
+    const layout = useLayoutStore.getState();
+    const sideTabId = layout.openSideChatTab({
+      parentThreadId: "inactive-parent",
+      title: "Side",
+      draftKey: "draft-x",
+    });
+    layout.bindSideChatTabThread(sideTabId, "inactive-child", "Bound");
+    const removed = layout.closeTabsForThread("inactive-parent");
+    expect(removed).toHaveLength(1);
+    expect(useLayoutStore.getState().sideChatTabs).toEqual([]);
+
+    quotes.appendQuote(sideTabId, {
+      id: "q-side",
+      text: "side draft",
+      sourceKind: "assistant",
+    });
+    quotes.clearThreadQuoteScopes("inactive-parent", [
+      sideTabId,
+      "inactive-child",
+    ]);
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope[sideTabId],
+    ).toBeUndefined();
+    expect(
+      useSelectionQuoteStore.getState().focusSeqByScope[sideTabId],
+    ).toBeUndefined();
+  });
+
+  test("preserves true recency LRU order in followup queue and attachment scope errors", () => {
+    const queueStore = useFollowupQueueStore.getState();
+    for (let i = 0; i < MAX_QUEUED_THREADS; i += 1) {
+      queueStore.enqueue(`ft-${i}`, `msg-${i}`);
+    }
+    // Re-touch ft-0 so ft-1 becomes the least-recently-used eviction victim.
+    queueStore.enqueue("ft-0", "msg-0-again");
+    queueStore.enqueue("ft-overflow", "msg-new");
+
+    const queues = useFollowupQueueStore.getState().queuesByThread;
+    expect(queues["ft-0"]).toBeDefined();
+    expect(queues["ft-1"]).toBeUndefined();
+    expect(queues["ft-overflow"]).toBeDefined();
+
+    const attachStore = useComposerAttachmentStore.getState();
+    for (let i = 0; i < MAX_CACHED_THREADS; i += 1) {
+      attachStore.setScopeError(`att-${i}`, "attachments.countLimitExceeded");
+    }
+    attachStore.setScopeError("att-0", "attachments.sizeLimitExceeded");
+    attachStore.setScopeError("att-overflow", "attachments.countLimitExceeded");
+    const errors = useComposerAttachmentStore.getState().scopeErrors;
+    expect(errors["att-0"]).toBe("attachments.sizeLimitExceeded");
+    expect(errors["att-1"]).toBeUndefined();
+    expect(errors["att-overflow"]).toBe("attachments.countLimitExceeded");
+  });
+
+  test("recognizes skill-only rich drafts and routes side-chat submits safely through submitComposerTurn", async () => {
+    expect(
+      hasRichDraftTokens({
+        references: [],
+        skills: [{ name: "review", path: null, userInvocationOnly: false }],
+      }),
+    ).toBe(true);
+    expect(hasRichDraftTokens({ references: [], skills: [] })).toBe(false);
+
+    const prevSettings = useSettingsStore.getState().settings;
+    const sentTurnIds: string[] = [];
+    let failNextSend = true;
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async (input) =>
+          input.references.map((ref) => ({
+            relativePath: ref.relativePath,
+            kind: ref.kind,
+            valid: ref.relativePath !== "missing.ts",
+            issue: ref.relativePath === "missing.ts" ? "missing" : null,
+          })),
+        sendTurn: async (input) => {
+          sentTurnIds.push(input.turnId);
+          if (failNextSend) {
+            failNextSend = false;
+            throw new Error("network hiccup");
+          }
+        },
+      },
+    });
+    try {
+      const guard = new TurnSubmitGuard();
+      const quotes = useSelectionQuoteStore.getState();
+      quotes.appendQuote("side-draft-1", {
+        id: "qs-1",
+        text: "Check edge case",
+        sourceKind: "assistant",
+      });
+
+      // Invalid `@` reference blocks sendTurn completely.
+      const blocked = await submitComposerTurn({
+        canSubmit: true,
+        guard,
+        workspacePath: "/repo",
+        workspaceId: "ws-1",
+        quoteScopeId: "side-draft-1",
+        resolveActiveQuoteScopeId: (id) => id,
+        persistExecutionDefaults: false,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        readSnapshot: () => ({
+          prompt: "Look at @missing.ts",
+          references: [
+            {
+              relativePath: "missing.ts",
+              kind: "file",
+              label: "missing.ts",
+            },
+          ],
+          richDraft: null,
+        }),
+        readReadyAttachments: () => [],
+        applyReferenceValidations: () => 1,
+        resolveTargetThreadId: async () => "side-child-1",
+        onSubmittingChange: () => {},
+        onBeforeSend: () => {},
+        onSuccess: () => {},
+        onInvalidReferences: () => {},
+        onFailure: () => {},
+        fallbackError: "failed",
+      });
+      expect(blocked.status).toBe("invalid_references");
+      expect(sentTurnIds).toHaveLength(0);
+
+      // Failed send after lazy quote migration keeps quotes under childThreadId and reuses turnId on retry.
+      const runSend = () =>
+        submitComposerTurn({
+          canSubmit: true,
+          guard,
+          workspacePath: "/repo",
+          workspaceId: "ws-1",
+          quoteScopeId: "side-draft-1",
+          resolveActiveQuoteScopeId: (id) => id,
+          persistExecutionDefaults: false,
+          execution: {
+            instanceId: "claude",
+            permissionMode: "read_only",
+            modelId: null,
+            reasoningEffort: null,
+          },
+          readSnapshot: () => ({
+            prompt: "Explain quote",
+            references: [],
+            richDraft: null,
+          }),
+          readReadyAttachments: () => [],
+          applyReferenceValidations: () => 0,
+          resolveTargetThreadId: async () => {
+            useSelectionQuoteStore
+              .getState()
+              .moveQuotes("side-draft-1", "side-child-1");
+            return "side-child-1";
+          },
+          onSubmittingChange: () => {},
+          onBeforeSend: () => {},
+          onSuccess: () => {},
+          onInvalidReferences: () => {},
+          onFailure: () => {},
+          fallbackError: "failed",
+        });
+
+      const first = await runSend();
+      expect(first.status).toBe("failed");
+      expect(
+        useSelectionQuoteStore.getState().quotesByScope["side-child-1"],
+      ).toHaveLength(1);
+
+      const retry = await runSend();
+      expect(retry.status).toBe("sent");
+      expect(sentTurnIds).toHaveLength(2);
+      expect(sentTurnIds[0]).toBe(sentTurnIds[1]);
+      expect(
+        useSelectionQuoteStore.getState().quotesByScope["side-child-1"],
+      ).toBeUndefined();
+      expect(
+        useSettingsStore.getState().settings.providerInstances.claude
+          ?.lastPermissionMode,
+      ).toBe(prevSettings.providerInstances.claude?.lastPermissionMode);
+    } finally {
+      resetTestTransports();
+    }
+  });
+
+  test("clears draft side-chat quotes on close or thread-switch pruning", () => {
+    const layout = useLayoutStore.getState();
+    const quotes = useSelectionQuoteStore.getState();
+    const tabA = layout.openSideChatTab({
+      parentThreadId: "parent-prune-a",
+      childThreadId: null,
+      title: "Draft A",
+    });
+    quotes.appendQuote(tabA, {
+      id: "qd-a",
+      text: "alpha",
+      sourceKind: "assistant",
+    });
+    layout.closeSideChatTab(tabA);
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope[tabA],
+    ).toBeUndefined();
+
+    const tabB = layout.openSideChatTab({
+      parentThreadId: "parent-prune-b",
+      childThreadId: null,
+      title: "Draft B",
+    });
+    quotes.appendQuote(tabB, {
+      id: "qd-b",
+      text: "beta",
+      sourceKind: "assistant",
+    });
+    layout.pruneDynamicTabsForThread("other-parent");
+    expect(
+      useSelectionQuoteStore.getState().quotesByScope[tabB],
+    ).toBeUndefined();
   });
 });

@@ -117,7 +117,6 @@ export function beginQueuedFollowupEdit(params: {
 
   const target = store.startEditing(threadId, itemId, invalidValidations);
   if (!target) return false;
-  useSelectionQuoteStore.getState().setQuoteEditMode(threadId, true);
 
   useComposerAttachmentStore
     .getState()
@@ -210,7 +209,6 @@ export function finishQueuedFollowupEditInComposer(params: {
     Boolean(existingSession.invalidValidations?.length);
   const session = store.finishEditing(threadId, mode, updated);
   if (!session) return false;
-  useSelectionQuoteStore.getState().setQuoteEditMode(threadId, false);
 
   if (mode === "save") {
     const keptIds = new Set(editAttachments.map((att) => att.stagedId));
@@ -745,7 +743,6 @@ export function removeQueuedFollowupFromComposer(params: {
   cancelDetachedStagedAttachments(removedAttachments, new Set());
 
   if (clearedEdit) {
-    useSelectionQuoteStore.getState().setQuoteEditMode(threadId, false);
     const editScope = followupEditAttachmentScope(threadId);
     const editItems =
       useComposerAttachmentStore.getState().scopes[editScope] ?? [];

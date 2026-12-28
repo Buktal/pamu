@@ -22,7 +22,6 @@ export {
   type QueuedFollowupItem,
   removeQueuedFollowup,
   reorderQueuedFollowup,
-  setThreadFollowupQueue,
   useFollowupQueueStore,
 } from "./followupQueueStore";
 export {

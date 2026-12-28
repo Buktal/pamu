@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { createBridgeSessionState } from "@/session/context";
 import type { BridgeEvent } from "@/state";
 import { parseClaudeMessageUsage } from "@/turn/compaction";
 import {
   handleAssistantMessage,
   handleStreamEvent,
   handleUserMessage,
+  type StructuredMessageContext,
 } from "@/turn/structured";
 import {
   type ClaudeModelUsageSnapshot,
@@ -13,6 +15,16 @@ import {
   extractClaudeRateLimitTiming,
   extractClaudeTurnUsage,
 } from "@/turn/turns";
+
+// Builds an isolated structured-message context capturing emitted events in memory.
+function createTestStructuredContext(
+  events: BridgeEvent[],
+): StructuredMessageContext {
+  return createBridgeSessionState({
+    executable: "/usr/local/bin/claude",
+    emit: (ev) => events.push(ev),
+  });
+}
 
 describe("Claude bridge usage normalization & rate-limit extraction", () => {
   test("diffs cumulative modelUsage across turns without double counting and ignores unpriced zero cost", () => {
@@ -131,79 +143,65 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
     const fullReasoning = `${longReasoning}${tailSuffix}`;
 
     const emitted: BridgeEvent[] = [];
-    const originalWrite = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-      const text =
-        typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (trimmed) emitted.push(JSON.parse(trimmed) as BridgeEvent);
-      }
-      return true;
-    }) as typeof process.stdout.write;
-
-    try {
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "message_start",
-          message: { id: "msg-r1" },
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_start",
-          index: 0,
-          content_block: { type: "thinking", thinking: "" },
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "thinking_delta", thinking: longReasoning },
-        },
-      } as never);
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-r1",
-          content: [
-            { type: "thinking", thinking: fullReasoning },
-            {
-              type: "tool_use",
-              id: "call-bash-1",
-              name: "Bash",
-              input: { command: "echo hi" },
-            },
-          ],
-        },
-      } as never);
-      handleUserMessage(turn, {
-        type: "user",
-        parent_tool_use_id: null,
-        tool_use_result: { stdout: "hi\n" },
-        message: {
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: "call-bash-1",
-              content: "hi\n",
-              is_error: false,
-            },
-          ],
-        },
-      } as never);
-    } finally {
-      process.stdout.write = originalWrite;
-    }
+    const ctx = createTestStructuredContext(emitted);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: { id: "msg-r1" },
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "thinking", thinking: "" },
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: longReasoning },
+      },
+    } as never);
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-r1",
+        content: [
+          { type: "thinking", thinking: fullReasoning },
+          {
+            type: "tool_use",
+            id: "call-bash-1",
+            name: "Bash",
+            input: { command: "echo hi" },
+          },
+        ],
+      },
+    } as never);
+    handleUserMessage(ctx, turn, {
+      type: "user",
+      parent_tool_use_id: null,
+      tool_use_result: { stdout: "hi\n" },
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "call-bash-1",
+            content: "hi\n",
+            is_error: false,
+          },
+        ],
+      },
+    } as never);
 
     const deltas = emitted.filter(
       (ev): ev is Extract<BridgeEvent, { type: "reasoningDelta" }> =>
@@ -231,126 +229,112 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
   test("matches streamed text and thinking by per-kind ordinal, deduplicates uuid replays, and tracks stream usage", () => {
     const turn = createTurn("turn-dedup");
     const emitted: BridgeEvent[] = [];
-    const originalWrite = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-      const text =
-        typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (trimmed) emitted.push(JSON.parse(trimmed) as BridgeEvent);
-      }
-      return true;
-    }) as typeof process.stdout.write;
-
-    try {
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "message_start",
-          message: {
-            id: "msg-d1",
-            usage: {
-              input_tokens: 4_000,
-              cache_read_input_tokens: 12_000,
-              output_tokens: 1,
-            },
+    const ctx = createTestStructuredContext(emitted);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: {
+          id: "msg-d1",
+          usage: {
+            input_tokens: 4_000,
+            cache_read_input_tokens: 12_000,
+            output_tokens: 1,
           },
         },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_start",
-          index: 0,
-          content_block: { type: "thinking", thinking: "" },
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "thinking_delta", thinking: "Step 1" },
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_start",
-          index: 1,
-          content_block: { type: "text", text: "" },
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_delta",
-          index: 1,
-          delta: { type: "text_delta", text: "Hello " },
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "message_delta",
-          usage: { input_tokens: 0, output_tokens: 42 },
-        },
-      } as never);
-      // Authoritative SDK snapshots arrive one content block per message (local index is always 0).
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-think",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-d1",
-          model: "glm-5.3-flash",
-          usage: { input_tokens: 0, cache_read_input_tokens: 0 },
-          content: [{ type: "thinking", thinking: "Step 1" }],
-        },
-      } as never);
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-text",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-d1",
-          model: "glm-5.3-flash",
-          usage: { input_tokens: 0, cache_read_input_tokens: 0 },
-          content: [{ type: "text", text: "Hello world" }],
-        },
-      } as never);
-      // Exact duplicate uuid replay must be ignored.
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-text",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-d1",
-          model: "glm-5.3-flash",
-          content: [{ type: "text", text: "Hello world plus ignored" }],
-        },
-      } as never);
-      // Synthetic assistant message usage must be ignored.
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-synth",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-synth",
-          model: "<synthetic>",
-          usage: { input_tokens: 999_999 },
-          content: [],
-        },
-      } as never);
-    } finally {
-      process.stdout.write = originalWrite;
-    }
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "thinking", thinking: "" },
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "thinking_delta", thinking: "Step 1" },
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "text", text: "" },
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_delta",
+        index: 1,
+        delta: { type: "text_delta", text: "Hello " },
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_delta",
+        usage: { input_tokens: 0, output_tokens: 42 },
+      },
+    } as never);
+    // Authoritative SDK snapshots arrive one content block per message (local index is always 0).
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-think",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-d1",
+        model: "glm-5.3-flash",
+        usage: { input_tokens: 0, cache_read_input_tokens: 0 },
+        content: [{ type: "thinking", thinking: "Step 1" }],
+      },
+    } as never);
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-text",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-d1",
+        model: "glm-5.3-flash",
+        usage: { input_tokens: 0, cache_read_input_tokens: 0 },
+        content: [{ type: "text", text: "Hello world" }],
+      },
+    } as never);
+    // Exact duplicate uuid replay must be ignored.
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-text",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-d1",
+        model: "glm-5.3-flash",
+        content: [{ type: "text", text: "Hello world plus ignored" }],
+      },
+    } as never);
+    // Synthetic assistant message usage must be ignored.
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-synth",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-synth",
+        model: "<synthetic>",
+        usage: { input_tokens: 999_999 },
+        content: [],
+      },
+    } as never);
 
     const textDeltas = emitted
       .filter(
@@ -395,104 +379,90 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
 
     const turn = createTurn("turn-edge-dedup");
     const emitted: BridgeEvent[] = [];
-    const originalWrite = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-      const text =
-        typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-      for (const line of text.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (trimmed) emitted.push(JSON.parse(trimmed) as BridgeEvent);
-      }
-      return true;
-    }) as typeof process.stdout.write;
-
-    try {
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "message_start",
-          message: { id: "msg-empty", model: "claude-sonnet-4-6" },
-        },
-      } as never);
-      // Empty streamed text block omitted from assistant snapshot must NOT advance ordinals.
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_start",
-          index: 0,
-          content_block: { type: "text", text: "" },
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_stop",
-          index: 0,
-        },
-      } as never);
-      handleStreamEvent(turn, {
-        type: "stream_event",
-        parent_tool_use_id: null,
-        event: {
-          type: "content_block_start",
-          index: 1,
-          content_block: { type: "text", text: "Real answer" },
-        },
-      } as never);
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-real-1",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-empty",
-          model: "claude-sonnet-4-6",
-          content: [{ type: "text", text: "Real answer" }],
-        },
-      } as never);
-      // Synthetic assistant message must not overwrite tracked lastAssistantModel.
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-synth-model",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-synth-2",
-          model: "<synthetic>",
-          content: [],
-        },
-      } as never);
-      // Cumulative multi-block assistant frames with distinct UUIDs under one messageId must not duplicate earlier blocks.
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-cum-1",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-cum",
-          model: "claude-opus-4-6",
-          content: [
-            { type: "text", text: "Part A" },
-            { type: "text", text: "Part B" },
-          ],
-        },
-      } as never);
-      handleAssistantMessage(turn, {
-        type: "assistant",
-        uuid: "u-cum-2",
-        parent_tool_use_id: null,
-        message: {
-          id: "msg-cum",
-          model: "claude-opus-4-6",
-          content: [
-            { type: "text", text: "Part A" },
-            { type: "text", text: "Part B!" },
-          ],
-        },
-      } as never);
-    } finally {
-      process.stdout.write = originalWrite;
-    }
+    const ctx = createTestStructuredContext(emitted);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "message_start",
+        message: { id: "msg-empty", model: "claude-sonnet-4-6" },
+      },
+    } as never);
+    // Empty streamed text block omitted from assistant snapshot must NOT advance ordinals.
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_stop",
+        index: 0,
+      },
+    } as never);
+    handleStreamEvent(ctx, turn, {
+      type: "stream_event",
+      parent_tool_use_id: null,
+      event: {
+        type: "content_block_start",
+        index: 1,
+        content_block: { type: "text", text: "Real answer" },
+      },
+    } as never);
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-real-1",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-empty",
+        model: "claude-sonnet-4-6",
+        content: [{ type: "text", text: "Real answer" }],
+      },
+    } as never);
+    // Synthetic assistant message must not overwrite tracked lastAssistantModel.
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-synth-model",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-synth-2",
+        model: "<synthetic>",
+        content: [],
+      },
+    } as never);
+    // Cumulative multi-block assistant frames with distinct UUIDs under one messageId must not duplicate earlier blocks.
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-cum-1",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-cum",
+        model: "claude-opus-4-6",
+        content: [
+          { type: "text", text: "Part A" },
+          { type: "text", text: "Part B" },
+        ],
+      },
+    } as never);
+    handleAssistantMessage(ctx, turn, {
+      type: "assistant",
+      uuid: "u-cum-2",
+      parent_tool_use_id: null,
+      message: {
+        id: "msg-cum",
+        model: "claude-opus-4-6",
+        content: [
+          { type: "text", text: "Part A" },
+          { type: "text", text: "Part B!" },
+        ],
+      },
+    } as never);
 
     const textDeltas = emitted
       .filter(

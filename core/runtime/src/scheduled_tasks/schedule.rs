@@ -25,9 +25,12 @@ pub fn normalize_and_validate_task_title(raw: &str) -> Result<String, ScheduledT
     Ok(trimmed.to_string())
 }
 
-/// Validates a scheduled task prompt text byte length (must be non-empty when no references exist).
-pub fn validate_task_prompt(prompt: &str, has_references: bool) -> Result<(), ScheduledTaskError> {
-    if prompt.trim().is_empty() && !has_references {
+/// Validates a scheduled task prompt text byte length (must be non-empty when no references or skills exist).
+pub fn validate_task_prompt(
+    prompt: &str,
+    has_non_text_tokens: bool,
+) -> Result<(), ScheduledTaskError> {
+    if prompt.trim().is_empty() && !has_non_text_tokens {
         return Err(ScheduledTaskError::InvalidSchedule);
     }
     if prompt.len() > MAX_SCHEDULED_TASK_PROMPT_BYTES {
