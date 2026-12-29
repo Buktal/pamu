@@ -9,9 +9,9 @@
 ### 同进程子系统与单基线存储
 
 - `ScheduledTaskService` 作为 `RuntimeServices` 第 8 个同级子系统与 `agent.sqlite3` 共存，零独立调度子进程、零第二 SQLite 库。
-- `agent.sqlite3` 新增 `scheduled_tasks`（`workspace_id` 使用 `ON DELETE RESTRICT`，并将 `schedule_kind` 与 `worktree_mode` 提升为显式受约束列，与 `schedule_json`/`worktree_config_json` 并存）与 `scheduled_task_runs` 两张 `STRICT` 表（单一基线共 18 表，含 `thread_session_cursors`）；保存 Lexical 结构化 `rich_prompt_json` 与 `references_json`，完整保留 `/` 命令、`$` 技能与 `@` 工作区引用。
+- `agent.sqlite3` 维护 `scheduled_tasks`（将 `schedule_kind` 与 `worktree_mode` 提升为显式受约束列，与 `schedule_json`/`worktree_config_json` 并存）与 `scheduled_task_runs` 两张 `STRICT` 表（单一基线共 17 表，见 ADR 0003）；保存 Lexical 结构化 `rich_prompt_json` 与 `references_json`，完整保留 `/` 命令、`$` 技能与 `@` 工作区引用。
 - 启动对账将残留 `running` 的 `scheduled_task_runs` 结算为 `interrupted`，同步回填所属任务 `last_run_status`。
-- 绑定工作区迁移/合并时重归属 `scheduled_tasks`；非空检查与空工作区驱逐均保护持有定时任务的工作区。
+- 绑定工作区迁移/合并时重归属 `scheduled_tasks`；空工作区驱逐保护持有定时任务的工作区，但用户显式确认移除非空工作区时支持原子级联清理（先中断在途任务，再级联删除数据库记录与线程附件，绝不触碰本地磁盘源码与受管 Worktree 目录，且 `usage_records` 自动 `SET NULL` 保留用量统计）。
 
 ### 结构化调度与 `jiff` 时区语义
 
@@ -32,16 +32,16 @@
 - `fresh_session`（默认）：固定复用同一条线程展示历史，但每次触发清空 `native_session_id` 与上下文计数并断开空闲连接，保持恒定上下文成本且不刷屏侧栏。
 - `new_thread`：每次运行新建独立线程并锁定任务标题。
 - `continue_thread`：在同一线程内连续追问；若目标线程繁忙则记 `Skipped(ThreadBusy)`；绑定线程归档或硬删时在同一 SQLite 事务内暂停并解绑任务。
-- `NewWorktree` 模式遵循工作区扩展摘要信任门禁（未授权仅跳过 Setup 钩子且不阻塞后台）；轮次结束后自动回收零脏改动且零新提交的临时 Worktree。
+- `NewWorktree` 模式遵循工作区 `auto_run_worktree_setup` 偏好（不再经 SHA-256 摘要门禁）；轮次结束后自动回收零脏改动且零新提交的临时 Worktree。
 
 ### 显式资源上界
 
 - `MAX_SCHEDULED_TASKS = 100`（`BEGIN IMMEDIATE` 事务内校验）。
 - `MAX_RUNS_PER_SCHEDULED_TASK = 100`、`SCHEDULED_TASK_RUN_RETENTION_DAYS = 90`（插入时同事务按数量与保留期裁剪）。
-- `MAX_CONCURRENT_SCHEDULED_DISPATCHES = 3`、`MIN_SCHEDULE_INTERVAL_MS = 60_000`。
+- 移除全局并发派发硬上限信号量（原 `MAX_CONCURRENT_SCHEDULED_DISPATCHES = 3`），避免单工作区等待阻塞其他工作区任务；保留 `MIN_SCHEDULE_INTERVAL_MS = 60_000`。
 - `SCHEDULED_TASK_GATE_TIMEOUT_MS = 60_000`、`SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES = 8_192`。
 - `MAX_SCHEDULED_TASK_TITLE_CHARS = 120`、`MAX_SCHEDULED_TASK_PROMPT_BYTES = 262_144`、`MAX_SCHEDULED_TASK_GATE_COMMAND_CHARS = 2_048`。
-- `KeepAwake` 计入 `active_pre_turn_count()`，覆盖前置检查与 Worktree 准备阶段。
+- `KeepAwake` 仅覆盖真正活跃执行期；`active_scheduled_pre_turns` 不再触发退出或更新确认弹窗。
 
 ## Rejected & Trade-offs
 

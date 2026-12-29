@@ -227,7 +227,6 @@ function resolveArchitecturePath(candidate: string): string | null {
 // Scans tracked and untracked non-ignored production/automation files for PAMU_* env vars.
 function collectWorkspacePamuEnvVars(): string[] {
   const internalVars = new Set([
-    "PAMU_CLAUDE_SETTING_SOURCES",
     "PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE",
     "PAMU_CLAUDE_MCP_SERVERS_JSON",
     "PAMU_PI_WORKSPACE",
