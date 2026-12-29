@@ -42,10 +42,9 @@
   },
   "scripts": {
     "dev": "mise run dev:desktop",
-    "preview": "bun run --cwd apps/desktop preview",
-    "tauri:dev": "bun run --cwd apps/desktop tauri dev",
-    "tauri:build": "bun run --cwd apps/desktop tauri build",
-    "tauri": "bun run --cwd apps/desktop tauri",
+    "tauri:dev": "mise run tauri:dev",
+    "tauri:build": "mise run tauri:build",
+    "tauri": "mise run tauri",
     "build": "mise run build:desktop",
     "build:claude": "mise run build:claude",
     "contracts-build": "mise run contracts-build",

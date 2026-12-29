@@ -58,6 +58,21 @@ run = [
   "bun run --cwd apps/desktop build",
 ]
 
+[tasks.tauri]
+description = "Run Tauri CLI in apps/desktop (forwards extra arguments)."
+dir = "apps/desktop"
+run = "cargo tauri"
+
+[tasks."tauri:dev"]
+description = "Start the full Tauri desktop app in development mode."
+dir = "apps/desktop"
+run = "cargo tauri dev"
+
+[tasks."tauri:build"]
+description = "Build the Tauri desktop app and platform bundles."
+dir = "apps/desktop"
+run = "cargo tauri build"
+
 [tasks.lint]
 description = "Run Biome formatting, linting, and import rules across the workspace."
 tags = ["affected"]
