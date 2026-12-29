@@ -12,6 +12,7 @@ import {
   searchWorkspaceFiles,
   validateWorkspaceReferences,
 } from "@/agent/workspaceClient";
+import { isHtmlWorkspacePath } from "@/lib/browser-preview";
 import { writeClipboardText } from "@/lib/clipboard";
 import {
   extractPathBasename,
@@ -187,6 +188,7 @@ export async function resolveWorkspaceLinkEntry(
 export interface OpenWorkspaceLinkOptions {
   preferExternalEditor?: boolean;
   preferChangesDiff?: boolean;
+  preferSourcePreview?: boolean;
 }
 
 // Routes a clicked workspace file/folder target to the right side pane (`Files`/`Changes`) or external editor.
@@ -239,7 +241,26 @@ export async function openWorkspaceLinkTarget(
     return;
   }
 
-  useLayoutStore.getState().openSidePaneTab("files");
+  if (
+    !options.preferSourcePreview &&
+    target.line === undefined &&
+    isHtmlWorkspacePath(relativePath)
+  ) {
+    openWorkspaceHtmlInBrowser({
+      workspaceId: ctx.workspaceId,
+      relativePath,
+      worktreePath: ctx.worktreePath,
+    });
+    return;
+  }
+
+  useLayoutStore.getState().openFileTab({
+    rootKey: ctx.rootKey,
+    workspaceId: ctx.workspaceId,
+    worktreePath: ctx.worktreePath,
+    relativePath,
+    title: extractPathBasename(relativePath),
+  });
   useWorkbenchSyncStore.getState().requestOpenWorkspaceFile({
     workspaceId: ctx.workspaceId,
     worktreePath: ctx.worktreePath,
@@ -321,6 +342,11 @@ export function openWorkspaceHtmlInBrowser(params: {
       useLayoutStore.getState().openBrowserTab({
         url,
         title: params.title ?? extractPathBasename(params.relativePath),
+        sourceFile: {
+          workspaceId: params.workspaceId,
+          worktreePath: params.worktreePath ?? null,
+          relativePath: params.relativePath,
+        },
       });
     })
     .catch((error) => {

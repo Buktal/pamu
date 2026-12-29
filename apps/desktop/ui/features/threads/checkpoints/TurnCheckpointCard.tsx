@@ -1,20 +1,38 @@
 /**
- * Turn-end workspace checkpoint summary card mounted at the bottom of
- * `AssistantMessageRow`. Defaults to a compact `h-10` collapsible header showing file count,
- * tabular `+X -Y` counts, calm status badge, and ghost `Restore` action with disabled-state
- * tooltips; expands to show changed files and per-file unified `<CodeView>` diff review.
+ * Turn-end workspace checkpoint summary card mounted at the bottom of `AssistantMessageRow`.
+ * Defaults to a compact `h-10` collapsible header showing file count, tabular `+X -Y` counts,
+ * calm status badge, and ghost `Restore` action; expands to show changed files with clickable
+ * source links, right-pane `Review` diff tabs (`D`), and a converged `OpenSplitButton` (`Open ⌄`).
  */
 import type {
   CheckpointFileSummary,
+  HostPlatform,
   TurnCheckpointSummary,
   TurnStatus,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { ChevronRight, Undo2 } from "lucide-react";
+import type { TFunction } from "i18next";
+import {
+  ChevronRight,
+  Code2,
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  Globe,
+  Undo2,
+} from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import {
+  type MarkdownWorkspaceContextValue,
+  openWorkspaceHtmlInBrowser,
+  openWorkspaceLinkTarget,
+  openWorkspaceTargetExternal,
+  revealWorkspaceTargetInFileManager,
+  useMarkdownWorkspaceContext,
+} from "@/components/markdown";
 import {
   Collapsible,
   CollapsibleTrigger,
@@ -25,8 +43,16 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import {
+  OpenSplitButton,
+  type OpenSplitButtonMenuItem,
+} from "@/components/open-split-button";
 import { StatusBadge } from "@/components/StatusBadge";
-import { CheckpointDiffDialog } from "./CheckpointDiffDialog";
+import { isHtmlWorkspacePath } from "@/lib/browser-preview";
+import { writeClipboardText } from "@/lib/clipboard";
+import { resolveRevealInFileManagerKey } from "@/lib/executionRoot";
+import type { WorkspaceMarkdownTarget } from "@/lib/markdown-links";
+import { appToast, useLayoutStore, useSettingsStore } from "@/state";
 import {
   type CheckpointRestoreContext,
   getCheckpointFileKindBadge,
@@ -53,18 +79,103 @@ export interface TurnCheckpointCardProps {
   onRequestRestore?: (checkpoint: TurnCheckpointSummary) => void;
 }
 
-// Renders the trailing kind letter, tabular line counts, and Review button for one changed file row.
+// Builds split-menu actions for opening a changed file's source, HTML preview, editor, or path.
+// Keeps `view-source` ahead of `preview-html` because checkpoint rows inspect changed source by default.
+function buildFileRowOpenItems(params: {
+  file: CheckpointFileSummary;
+  fileName: string;
+  ctx: MarkdownWorkspaceContextValue | null;
+  t: TFunction;
+  platform: HostPlatform;
+}): { primaryAction?: () => void; items: OpenSplitButtonMenuItem[] } {
+  const { file, fileName, ctx, t, platform } = params;
+  const isDeleted = file.kind === "deleted";
+  const target: WorkspaceMarkdownTarget = {
+    relativePath: file.path,
+    basename: fileName,
+    explicitDirectory: false,
+  };
+  const openSource = () => {
+    if (!ctx || isDeleted) return;
+    void openWorkspaceLinkTarget(ctx, target, { preferSourcePreview: true });
+  };
+  const items: OpenSplitButtonMenuItem[] = [];
+  if (ctx && !isDeleted) {
+    items.push({
+      id: "view-source",
+      label: t("markdown.viewSource"),
+      icon: <Code2 />,
+      onSelect: openSource,
+    });
+    if (isHtmlWorkspacePath(file.path)) {
+      items.push({
+        id: "preview-html",
+        label: t("markdown.previewHtmlInBrowser"),
+        icon: <Globe />,
+        onSelect: () =>
+          openWorkspaceHtmlInBrowser({
+            workspaceId: ctx.workspaceId,
+            relativePath: file.path,
+            worktreePath: ctx.worktreePath,
+            title: fileName,
+          }),
+      });
+    }
+    items.push({
+      id: "open-external",
+      label: t("markdown.openInExternalEditor"),
+      icon: <ExternalLink />,
+      separatorBefore: true,
+      onSelect: () => void openWorkspaceTargetExternal(ctx, target),
+    });
+    items.push({
+      id: "reveal",
+      label: t(resolveRevealInFileManagerKey(platform)),
+      icon: <FolderOpen />,
+      onSelect: () => void revealWorkspaceTargetInFileManager(ctx, target),
+    });
+  }
+  items.push({
+    id: "copy-path",
+    label: t("markdown.copyRelativePath"),
+    icon: <Copy />,
+    separatorBefore: items.length > 0,
+    onSelect: () => {
+      void writeClipboardText(file.path).then((ok) => {
+        if (ok) appToast.info(t("markdown.copiedRelativePath"));
+      });
+    },
+  });
+  return {
+    primaryAction: ctx && !isDeleted ? openSource : undefined,
+    items,
+  };
+}
+
+// Renders trailing kind letter, tabular line counts, Review action, and converged Open split menu.
 function CheckpointFileRowActions({
   file,
+  fileName,
   pruned,
+  ctx,
   onReview,
 }: {
   file: CheckpointFileSummary;
+  fileName: string;
   pruned: boolean;
+  ctx: MarkdownWorkspaceContextValue | null;
   onReview: (file: CheckpointFileSummary) => void;
 }) {
   const { t } = useTranslation();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
   const kindBadge = getCheckpointFileKindBadge(file.kind);
+  const { primaryAction, items } = buildFileRowOpenItems({
+    file,
+    fileName,
+    ctx,
+    t,
+    platform,
+  });
 
   const reviewButton = (
     <Button
@@ -127,22 +238,49 @@ function CheckpointFileRowActions({
       ) : (
         reviewButton
       )}
+
+      <OpenSplitButton
+        label={t("previewCards.openAction")}
+        items={items}
+        primaryAction={primaryAction}
+        primaryDisabled={!primaryAction}
+        size="xs"
+        stopPropagation
+        menuTriggerAriaLabel={t("previewCards.moreOpenOptions")}
+        testId={`turn-checkpoint-open-${file.path}`}
+      />
     </div>
   );
 }
 
-// Renders one changed file row inside the expanded checkpoint card with icon, path, diff stats, and Review action.
+// Renders one changed file row inside the expanded checkpoint card with clickable source filename.
 function CheckpointFileRow({
   file,
   pruned,
+  ctx,
   onReview,
 }: {
   file: CheckpointFileSummary;
   pruned: boolean;
+  ctx: MarkdownWorkspaceContextValue | null;
   onReview: (file: CheckpointFileSummary) => void;
 }) {
   const { t } = useTranslation();
   const { fileName, parentDir } = splitCheckpointPath(file.path);
+  const canOpenSource = ctx !== null && file.kind !== "deleted";
+
+  const handleOpenSource = () => {
+    if (!ctx || !canOpenSource) return;
+    void openWorkspaceLinkTarget(
+      ctx,
+      {
+        relativePath: file.path,
+        basename: fileName,
+        explicitDirectory: false,
+      },
+      { preferSourcePreview: true },
+    );
+  };
 
   return (
     <div
@@ -157,9 +295,20 @@ function CheckpointFileRow({
           className="size-4 shrink-0"
         />
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="truncate text-sm font-medium text-foreground">
-            {fileName}
-          </span>
+          {canOpenSource ? (
+            <Pressable
+              type="button"
+              data-testid={`turn-checkpoint-source-${file.path}`}
+              onClick={handleOpenSource}
+              className="truncate rounded-sm text-left text-sm font-medium text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {fileName}
+            </Pressable>
+          ) : (
+            <span className="truncate text-sm font-medium text-foreground">
+              {fileName}
+            </span>
+          )}
           {parentDir && (
             <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
               {parentDir}
@@ -175,7 +324,9 @@ function CheckpointFileRow({
 
       <CheckpointFileRowActions
         file={file}
+        fileName={fileName}
         pruned={pruned}
+        ctx={ctx}
         onReview={onReview}
       />
     </div>
@@ -252,9 +403,11 @@ function CheckpointRestoreAction({
 // Renders the expanded body of a turn checkpoint card: truncation banner, file rows, or capture diagnostic detail.
 function CheckpointExpandedBody({
   checkpoint,
+  ctx,
   onReviewFile,
 }: {
   checkpoint: TurnCheckpointSummary;
+  ctx: MarkdownWorkspaceContextValue | null;
   onReviewFile: (file: CheckpointFileSummary) => void;
 }) {
   const { t } = useTranslation();
@@ -305,6 +458,7 @@ function CheckpointExpandedBody({
             key={file.path}
             file={file}
             pruned={pruned}
+            ctx={ctx}
             onReview={onReviewFile}
           />
         ))}
@@ -388,10 +542,8 @@ export function TurnCheckpointCard({
   onRequestRestore,
 }: TurnCheckpointCardProps) {
   const { t } = useTranslation();
+  const ctx = useMarkdownWorkspaceContext();
   const [open, setOpen] = useState(defaultOpen);
-  const [reviewFile, setReviewFile] = useState<CheckpointFileSummary | null>(
-    null,
-  );
   const storeRestoreInProgress = useCheckpointRestoreDialogStore(
     (state) => state.restoreInProgress,
   );
@@ -419,6 +571,13 @@ export function TurnCheckpointCard({
     });
   }, [checkpoint, onRequestRestore, threadId, turnId]);
 
+  const handleReviewFile = useCallback(
+    (file: CheckpointFileSummary) => {
+      useLayoutStore.getState().openDiffTab({ threadId, turnId, file });
+    },
+    [threadId, turnId],
+  );
+
   if (!isCheckpointCardVisible(turnStatus, checkpoint)) {
     return null;
   }
@@ -432,42 +591,31 @@ export function TurnCheckpointCard({
     : null;
 
   return (
-    <>
-      <Collapsible
-        open={open}
-        onOpenChange={setOpen}
-        data-testid="turn-checkpoint-card"
-        data-checkpoint-status={checkpoint.status}
-        className="overflow-hidden rounded-xl border border-border-subtle bg-panel"
-      >
-        <div className="flex h-10 items-center justify-between gap-3 px-2 transition-colors hover:bg-surface-hover">
-          <CheckpointHeaderTrigger open={open} checkpoint={checkpoint} />
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      data-testid="turn-checkpoint-card"
+      data-checkpoint-status={checkpoint.status}
+      className="overflow-hidden rounded-xl border border-border-subtle bg-panel"
+    >
+      <div className="flex h-10 items-center justify-between gap-3 px-2 transition-colors hover:bg-surface-hover">
+        <CheckpointHeaderTrigger open={open} checkpoint={checkpoint} />
 
-          <CheckpointRestoreAction
-            canRestore={availability.canRestore}
-            disabledReason={availability.disabledReason}
-            tooltipText={disabledTooltip}
-            onRestore={handleRequestRestore}
-          />
-        </div>
+        <CheckpointRestoreAction
+          canRestore={availability.canRestore}
+          disabledReason={availability.disabledReason}
+          tooltipText={disabledTooltip}
+          onRestore={handleRequestRestore}
+        />
+      </div>
 
-        <SmoothCollapsibleContent>
-          <CheckpointExpandedBody
-            checkpoint={checkpoint}
-            onReviewFile={setReviewFile}
-          />
-        </SmoothCollapsibleContent>
-      </Collapsible>
-
-      <CheckpointDiffDialog
-        open={reviewFile !== null}
-        threadId={threadId}
-        turnId={turnId}
-        file={reviewFile}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen) setReviewFile(null);
-        }}
-      />
-    </>
+      <SmoothCollapsibleContent>
+        <CheckpointExpandedBody
+          checkpoint={checkpoint}
+          ctx={ctx}
+          onReviewFile={handleReviewFile}
+        />
+      </SmoothCollapsibleContent>
+    </Collapsible>
   );
 }

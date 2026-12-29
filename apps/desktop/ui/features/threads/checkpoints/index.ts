@@ -1,13 +1,13 @@
 /**
  * Public entry point for the workspace checkpoints UI domain.
- * Exposes the turn-end checkpoint summary card, unified `<CodeView>` turn diff dialog,
- * host-mounted restore preview & conflict dialog, interrupted-restore banner, restore dialog
- * store, workbench synchronization helper, and pure domain models.
+ * Exposes the turn-end checkpoint summary card, unified `<CodeView>` right-pane turn diff viewer,
+ * host-mounted restore preview & conflict dialog, restore dialog store, and pure domain models.
  */
 export {
-  CheckpointDiffDialogBody,
+  CheckpointDiffPane,
+  CheckpointDiffPaneBody,
   fetchTurnCheckpointDiff,
-} from "./CheckpointDiffDialog";
+} from "./CheckpointDiffPane";
 export { CheckpointRestoreDialogBody } from "./CheckpointRestoreDialog";
 export type { CheckpointRestoreContext } from "./checkpointModel";
 export {
