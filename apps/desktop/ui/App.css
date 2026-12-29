@@ -726,11 +726,6 @@ body {
   box-shadow: var(--table-edge-shadow-right);
 }
 
-/* Canonical app badge icon dark-surface edge separation without decorative drop shadow. */
-.dark .pamu-brand-badge {
-  filter: drop-shadow(0 0 0.75px rgb(255 255 255 / 38%));
-}
-
 .pamu-collapsible-panel > .pamu-collapsible-inner {
   --collapsible-panel-height: initial;
 }

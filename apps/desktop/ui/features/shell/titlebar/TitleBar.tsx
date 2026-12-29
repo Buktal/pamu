@@ -202,7 +202,7 @@ export function BrandSidebarToggleButton({
               aria-hidden="true"
               className="flex size-5 items-center justify-center transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-0 group-focus-visible:opacity-0"
             >
-              <BrandBadge />
+              <BrandBadge variant="monochrome" />
             </span>
             <ToggleIcon
               aria-hidden="true"

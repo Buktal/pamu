@@ -502,13 +502,21 @@ describe("components/ composition layer", () => {
       resolve(import.meta.dir, "../../public/pamu.svg"),
       "utf8",
     );
-    const ribbonPath =
-      "M 110,456 A 14,14 0 0 1 96,442 V 208 A 152,152 0 0 1 248,56 H 276 A 152,152 0 0 1 276,360 H 214 A 14,14 0 0 1 200,346 V 294 A 14,14 0 0 1 214,280 H 276 A 72,72 0 0 0 276,136 H 248 A 72,72 0 0 0 176,208 V 442 A 14,14 0 0 1 162,456 Z";
-    expect(svgSource).toContain(ribbonPath);
+    expect(svgSource).toContain('clipPath id="pane-back-clip"');
+    expect(svgSource).toContain("scale(1.6138)");
+    expect(svgSource).toContain('fill="#1e40af"');
 
-    const badgeHtml = renderToStaticMarkup(createElement(BrandBadge));
-    expect(badgeHtml).toContain("pamu-brand-badge");
-    expect(badgeHtml).toContain('src="/pamu.svg"');
+    const colorHtml = renderToStaticMarkup(createElement(BrandBadge));
+    expect(colorHtml).toContain("pamu-brand-badge");
+    expect(colorHtml).toContain('data-brand-variant="color"');
+    expect(colorHtml).toContain('src="/pamu.svg"');
+
+    const monoHtml = renderToStaticMarkup(
+      createElement(BrandBadge, { variant: "monochrome" }),
+    );
+    expect(monoHtml).toContain('data-brand-variant="monochrome"');
+    expect(monoHtml).toContain("text-foreground");
+    expect(monoHtml).toContain("scale(1.6138)");
   });
 
   test("closed Dialog, AlertDialog, and ConfirmDialog keep overlay portals and modal scopes unmounted", () => {
