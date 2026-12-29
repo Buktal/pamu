@@ -10,7 +10,6 @@ import { LRUCache } from "lru-cache";
 import {
   type ClaudeQueryPolicy,
   resolveBridgeRestrictedSettingsPath,
-  resolveBridgeSettingSources,
 } from "@/policy";
 import {
   collectCatalogFromQuery,
@@ -289,7 +288,6 @@ export function openQuery(
 ): QueryRun {
   const prompts = new PassThrough({ objectMode: true });
   const abort = new AbortController();
-  const settingSources = resolveBridgeSettingSources(undefined, ctx.env);
   const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath(
     undefined,
     ctx.env,
@@ -325,7 +323,7 @@ export function openQuery(
         : {}),
       ...(policy.modelId ? { model: policy.modelId } : {}),
       ...(policy.effort ? { effort: policy.effort } : {}),
-      settingSources,
+      settingSources: ["user", "project", "local"],
       ...(restrictedSettingsPath ? { settings: restrictedSettingsPath } : {}),
       ...(ctx.mcpServers ? { mcpServers: ctx.mcpServers } : {}),
       persistSession: true,

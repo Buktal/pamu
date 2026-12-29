@@ -681,7 +681,6 @@ describe("ClaudeBridgeSession", () => {
       executable: "/usr/local/bin/claude",
       env: {
         ...process.env,
-        PAMU_CLAUDE_SETTING_SOURCES: "project,local",
         PAMU_CLAUDE_DISABLE_BYPASS: "1",
         PAMU_CLAUDE_DISABLE_AUTO: "1",
       },
@@ -703,7 +702,11 @@ describe("ClaudeBridgeSession", () => {
       await Promise.all([firstStart, secondStart]);
 
       expect(handles).toHaveLength(1);
-      expect(handles[0]?.options.settingSources).toEqual(["project", "local"]);
+      expect(handles[0]?.options.settingSources).toEqual([
+        "user",
+        "project",
+        "local",
+      ]);
       expect(handles[0]?.options.permissionMode).toBe("default");
       expect(
         events.some(

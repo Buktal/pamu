@@ -186,10 +186,7 @@ impl TurnCompactionState {
                 )
                 .into_iter()
                 .collect(),
-            TurnStatus::Queued
-            | TurnStatus::Starting
-            | TurnStatus::Running
-            | TurnStatus::Stopping => Vec::new(),
+            TurnStatus::Starting | TurnStatus::Running | TurnStatus::Stopping => Vec::new(),
         }
     }
 }

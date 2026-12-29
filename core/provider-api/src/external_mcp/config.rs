@@ -23,9 +23,6 @@ pub const MAX_USER_EXTERNAL_MCP_SERVERS: usize = 64;
 /// Upper bound on external MCP server declarations discovered per workspace (e.g. `.mcp.json`).
 pub const MAX_WORKSPACE_EXTERNAL_MCP_SERVERS: usize = 64;
 
-/// Upper bound on persisted workspace extension trust records per parent workspace.
-pub const MAX_WORKSPACE_EXTENSION_TRUST_RECORDS: usize = 256;
-
 /// Upper bound on discovered project rule files per workspace.
 pub const MAX_WORKSPACE_PROJECT_RULES: usize = 32;
 

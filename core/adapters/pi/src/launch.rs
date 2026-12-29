@@ -87,7 +87,6 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
         context.native_session_id.as_deref(),
         &launch_args,
         &extension,
-        context.workspace_trust.workspace_extensions_trusted,
     );
     command.args(&args).current_dir(&context.workspace);
     apply_instance_environment(&mut command, &context.launch);
@@ -102,13 +101,12 @@ pub(crate) async fn run_connect(context: SessionContext) -> Result<ProviderSessi
     Ok(session)
 }
 
-/// Builds CLI arguments for launching a Pi RPC session, injecting `--no-extensions` on
-/// untrusted workspaces while retaining Pamu's own embedded approval extension (`--extension`).
+/// Builds CLI arguments for launching a Pi RPC session while retaining Pamu's own embedded
+/// approval extension (`--extension`) and passing through native workspace extensions.
 pub(crate) fn build_pi_connect_args(
     native_session_id: Option<&str>,
     launch_args: &[String],
     extension_path: &Path,
-    workspace_extensions_trusted: bool,
 ) -> Vec<String> {
     let mut args = vec!["--mode".into(), "rpc".into()];
     if let Some(session_path) = native_session_id {
@@ -116,9 +114,6 @@ pub(crate) fn build_pi_connect_args(
         args.push(session_path.to_string());
     }
     args.extend(launch_args.iter().cloned());
-    if !workspace_extensions_trusted {
-        args.push("--no-extensions".into());
-    }
     args.push("--extension".into());
     args.push(extension_path.to_string_lossy().into_owned());
     args

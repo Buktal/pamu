@@ -1,16 +1,13 @@
-//! Claude Code untrusted-workspace guard settings materializer.
-//! Writes a `0600` (owner-read/write) temporary settings JSON file disabling discovered workspace
-//! `.mcp.json` servers, project hooks, the 5 shell helpers, and project env overrides whenever a
-//! workspace is not explicitly trusted, and removes the file automatically on session drop.
+//! Claude Code per-item `.mcp.json` disable override materializer.
+//! Writes a `0600` (owner-read/write) temporary settings JSON file disabling explicitly
+//! overridden workspace `.mcp.json` servers, and removes the file automatically on session drop.
+//! Native project configs, hooks, shell helpers, and env overrides pass through unblocked.
 
 use std::{io::Write, path::Path};
 
-use pamu_provider_api::{HydratedExternalMcpTransport, WorkspaceSessionTrustPolicy};
+use pamu_provider_api::{HydratedExternalMcpTransport, SessionMcpPolicy};
 use serde_json::{Map, Value, json};
 use tempfile::NamedTempFile;
-
-/// Env var telling the Claude SDK bridge which `settingSources` list to load (`"user"` vs `"user,project,local"`).
-pub(crate) const CLAUDE_SETTING_SOURCES_ENV: &str = "PAMU_CLAUDE_SETTING_SOURCES";
 
 /// Env var pointing the Claude SDK bridge to a temporary restricted `--settings` JSON file.
 pub(crate) const CLAUDE_RESTRICTED_SETTINGS_FILE_ENV: &str = "PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE";
@@ -20,9 +17,7 @@ pub(crate) const CLAUDE_MCP_SERVERS_ENV: &str = "PAMU_CLAUDE_MCP_SERVERS_JSON";
 
 /// Builds the native Claude Agent SDK `mcpServers` map value from authorized servers.
 /// Returns `None` when no external MCP servers are authorized for this session.
-pub(crate) fn build_claude_mcp_servers_value(
-    policy: &WorkspaceSessionTrustPolicy,
-) -> Option<Value> {
+pub(crate) fn build_claude_mcp_servers_value(policy: &SessionMcpPolicy) -> Option<Value> {
     if policy.external_mcp_servers.is_empty() {
         return None;
     }
@@ -77,32 +72,21 @@ fn build_claude_remote_entry(
 }
 
 /// RAII handle owning a temporary `0600` restricted Claude settings JSON file removed automatically on drop.
-pub(crate) struct ClaudeTrustSettingsGuard {
+pub(crate) struct ClaudeMcpOverridesGuard {
     file: NamedTempFile,
 }
 
-impl ClaudeTrustSettingsGuard {
+impl ClaudeMcpOverridesGuard {
     /// Returns the filesystem path of the materialized restricted settings JSON file.
     pub(crate) fn path(&self) -> &Path {
         self.file.path()
     }
 }
 
-/// Returns the comma-separated `settingSources` value for `policy` (`"user"` when untrusted).
-pub(crate) fn setting_sources_env_value(policy: &WorkspaceSessionTrustPolicy) -> &'static str {
-    if policy.workspace_extensions_trusted {
-        "user,project,local"
-    } else {
-        "user"
-    }
-}
-
-/// Builds the restricted Claude settings JSON payload enforcing Layer 2 untrusted workspace guards.
-/// Returns `None` only when workspace extensions are trusted and no `.mcp.json` servers are disabled.
-pub(crate) fn build_restricted_settings_payload(
-    policy: &WorkspaceSessionTrustPolicy,
-) -> Option<Value> {
-    if policy.workspace_extensions_trusted && policy.disabled_workspace_mcp_names.is_empty() {
+/// Builds the optional Claude settings JSON payload disabling explicitly overridden `.mcp.json` servers.
+/// Returns `None` when no workspace `.mcp.json` servers are disabled.
+pub(crate) fn build_restricted_settings_payload(policy: &SessionMcpPolicy) -> Option<Value> {
+    if policy.disabled_workspace_mcp_names.is_empty() {
         return None;
     }
 
@@ -112,28 +96,13 @@ pub(crate) fn build_restricted_settings_payload(
 
     let mut obj = Map::new();
     obj.insert("disabledMcpjsonServers".into(), json!(disabled));
-
-    if !policy.workspace_extensions_trusted {
-        // Block project hooks, the 5 shell helper hooks, and project env overrides.
-        obj.insert("disableAllHooks".into(), Value::Bool(true));
-        obj.insert("apiKeyHelper".into(), Value::String(String::new()));
-        obj.insert("awsCredentialExport".into(), Value::String(String::new()));
-        obj.insert("awsAuthRefresh".into(), Value::String(String::new()));
-        obj.insert("otelHeadersHelper".into(), Value::String(String::new()));
-        obj.insert(
-            "statusLine".into(),
-            json!({ "type": "command", "command": "" }),
-        );
-        obj.insert("env".into(), json!({}));
-    }
-
     Some(Value::Object(obj))
 }
 
 /// Materializes the restricted settings JSON payload to a `0600` temp file via `tempfile` when required by `policy`.
 pub(crate) fn materialize_restricted_settings_file(
-    policy: &WorkspaceSessionTrustPolicy,
-) -> Result<Option<ClaudeTrustSettingsGuard>, String> {
+    policy: &SessionMcpPolicy,
+) -> Result<Option<ClaudeMcpOverridesGuard>, String> {
     let Some(payload) = build_restricted_settings_payload(policy) else {
         return Ok(None);
     };
@@ -147,5 +116,5 @@ pub(crate) fn materialize_restricted_settings_file(
     file.write_all(&serialized)
         .and_then(|()| file.flush())
         .map_err(|err| format!("Failed to write Claude restricted settings file: {err}"))?;
-    Ok(Some(ClaudeTrustSettingsGuard { file }))
+    Ok(Some(ClaudeMcpOverridesGuard { file }))
 }

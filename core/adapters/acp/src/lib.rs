@@ -22,10 +22,9 @@ use std::{sync::Arc, time::Duration};
 use pamu_adapter_support::{session as support_session, stdio::spawn_piped};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, NativeWorkspaceConfigNoticeRule,
-    ProviderAdapter, ProviderAuthStatus, ProviderCatalog, ProviderDescription, ProviderError,
-    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedProviderLaunch,
-    SessionContext,
+    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
+    ProviderCatalog, ProviderDescription, ProviderError, ProviderFuture, ProviderSession,
+    ProviderStatus, ResolvedProviderLaunch, SessionContext,
 };
 
 pub use flavor::{
@@ -146,14 +145,6 @@ impl ProviderAdapter for AcpAdapter {
             Some(fut) => fut,
             None => Box::pin(async { None }),
         }
-    }
-
-    /// Returns the active ACP flavor's native workspace config notice rules.
-    fn native_workspace_config_notice_rules(
-        &self,
-        _spec: &ProviderLaunchSpec,
-    ) -> &'static [NativeWorkspaceConfigNoticeRule] {
-        self.flavor.native_workspace_config_notice_rules()
     }
 
     fn connect(

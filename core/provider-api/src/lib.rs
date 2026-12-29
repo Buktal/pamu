@@ -19,12 +19,12 @@ pub mod util;
 mod tests;
 
 pub use adapter::{
-    AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, NativeWorkspaceConfigNoticeRule,
-    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog,
-    ProviderCatalogSnapshot, ProviderDescription, ProviderDiagnosticItem,
-    ProviderDiagnosticSeverity, ProviderError, ProviderFuture, ProviderLaunchSpec, ProviderSession,
-    ProviderStatus, ProviderUnavailableKind, ResolvedProviderLaunch, SessionContext,
-    SlashCommandInfo, SlashCommandSource, WorkspaceBinding, WorkspaceSessionTrustPolicy,
+    AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCatalog, ProviderCatalogSnapshot, ProviderDescription,
+    ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError, ProviderFuture,
+    ProviderLaunchSpec, ProviderSession, ProviderStatus, ProviderUnavailableKind,
+    ResolvedProviderLaunch, SessionContext, SessionMcpPolicy, SlashCommandInfo, SlashCommandSource,
+    WorkspaceBinding,
 };
 pub use external_mcp::{
     CreateExternalMcpServerInput, DefaultExternalMcpResolver, EXTERNAL_MCP_PING_TIMEOUT_MS,
@@ -37,8 +37,7 @@ pub use external_mcp::{
     HydratedExternalMcpTransport, MAX_EXTERNAL_MCP_ARGS, MAX_EXTERNAL_MCP_ENV_VARS,
     MAX_EXTERNAL_MCP_HEADER_NAME_LEN, MAX_EXTERNAL_MCP_HEADERS, MAX_EXTERNAL_MCP_ID_LEN,
     MAX_EXTERNAL_MCP_NAME_CHARS, MAX_EXTERNAL_MCP_URL_LEN, MAX_PROJECT_RULE_PREVIEW_BYTES,
-    MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
-    MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
+    MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, ResolvedExternalMcpServer,
     UpdateExternalMcpServerInput, compute_external_mcp_fingerprint, is_valid_external_mcp_id,
     is_valid_header_name, validate_external_mcp_config,

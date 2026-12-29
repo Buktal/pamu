@@ -12,7 +12,6 @@ import { join, resolve } from "node:path";
 import { parseBridgeControlCommand } from "@/commands";
 import {
   resolveBridgeRestrictedSettingsPath,
-  resolveBridgeSettingSources,
   resolveClaudeBypassAvailability,
   resolveClaudeQueryPolicy,
 } from "@/policy";
@@ -25,26 +24,7 @@ import {
 } from "@/turn/interactions";
 import { createTurn } from "@/turn/turns";
 
-describe("Claude bridge untrusted workspace settingSources", () => {
-  test("defaults fail-closed to user-only settingSources when env is unset or blank", () => {
-    expect(resolveBridgeSettingSources(undefined)).toEqual(["user"]);
-    expect(resolveBridgeSettingSources("")).toEqual(["user"]);
-    expect(resolveBridgeSettingSources("invalid")).toEqual(["user"]);
-  });
-
-  test("honors explicit trusted settingSources and ignores unknown entries", () => {
-    expect(resolveBridgeSettingSources("user")).toEqual(["user"]);
-    expect(resolveBridgeSettingSources("user,project,local")).toEqual([
-      "user",
-      "project",
-      "local",
-    ]);
-    expect(resolveBridgeSettingSources("user,unknown,project")).toEqual([
-      "user",
-      "project",
-    ]);
-  });
-
+describe("Claude bridge restricted settings and permissions", () => {
   test("resolves optional restricted settings file path cleanly", () => {
     expect(resolveBridgeRestrictedSettingsPath(undefined)).toBeUndefined();
     expect(resolveBridgeRestrictedSettingsPath("   ")).toBeUndefined();
@@ -266,7 +246,7 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     expect(totalQueryCalls).toBeGreaterThanOrEqual(2);
   });
 
-  test("enforces fail-closed workspace bypass/auto disable flags even when settingSources stays user-only", async () => {
+  test("enforces fail-closed workspace bypass/auto disable flags", async () => {
     const tempRoot = mkdtempSync(join(tmpdir(), "pamu-claude-trust-"));
     const configDir = join(tempRoot, "user-config");
     const workspaceDir = join(tempRoot, "workspace");
@@ -284,14 +264,11 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     );
 
     const prevConfig = process.env.CLAUDE_CONFIG_DIR;
-    const prevSources = process.env.PAMU_CLAUDE_SETTING_SOURCES;
     const prevDisableBypass = process.env.PAMU_CLAUDE_DISABLE_BYPASS;
     process.env.CLAUDE_CONFIG_DIR = configDir;
     delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
-    delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
 
     try {
-      expect(resolveBridgeSettingSources()).toEqual(["user"]);
       expect(await resolveClaudeBypassAvailability(workspaceDir)).toEqual({
         bypassDisabled: true,
         autoDisabled: true,
@@ -299,9 +276,6 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     } finally {
       if (prevConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = prevConfig;
-      if (prevSources === undefined)
-        delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
-      else process.env.PAMU_CLAUDE_SETTING_SOURCES = prevSources;
       if (prevDisableBypass === undefined)
         delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
       else process.env.PAMU_CLAUDE_DISABLE_BYPASS = prevDisableBypass;
@@ -331,11 +305,9 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     );
 
     const prevConfig = process.env.CLAUDE_CONFIG_DIR;
-    const prevSources = process.env.PAMU_CLAUDE_SETTING_SOURCES;
     const prevDisableBypass = process.env.PAMU_CLAUDE_DISABLE_BYPASS;
     process.env.CLAUDE_CONFIG_DIR = configDir;
     delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
-    delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
 
     try {
       expect(await resolveClaudeBypassAvailability(workspaceDir)).toEqual({
@@ -345,9 +317,6 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     } finally {
       if (prevConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = prevConfig;
-      if (prevSources === undefined)
-        delete process.env.PAMU_CLAUDE_SETTING_SOURCES;
-      else process.env.PAMU_CLAUDE_SETTING_SOURCES = prevSources;
       if (prevDisableBypass === undefined)
         delete process.env.PAMU_CLAUDE_DISABLE_BYPASS;
       else process.env.PAMU_CLAUDE_DISABLE_BYPASS = prevDisableBypass;

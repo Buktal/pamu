@@ -31,9 +31,9 @@ use pamu_provider_api::{
     PlanStepStatus, ProviderAccentColor, ProviderAdapter, ProviderCommand, ProviderConfig,
     ProviderDiagnosticSeverity, ProviderEvent, ProviderInstanceResolver, ProviderLaunchSpec,
     ProviderNotice, ProviderStatus, ResolvedExternalMcpServer, ResolvedProviderInstance,
-    ResolvedProviderLaunch, ResolvedRuntimeContext, SessionContext, SlashCommandSource,
-    ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
-    TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
+    ResolvedProviderLaunch, ResolvedRuntimeContext, SessionContext, SessionMcpPolicy,
+    SlashCommandSource, ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta,
+    TurnAttachmentSource, TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{crash_scenarios, next_change, protocol_round_trip, send_complete};
 use tokio::{
@@ -1567,8 +1567,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
-            workspace_trust: WorkspaceSessionTrustPolicy {
-                workspace_extensions_trusted: true,
+            workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github"), make_mcp("broken_srv")],
                 external_mcp_fingerprint: "fp-1".into(),
@@ -1686,8 +1685,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
-            workspace_trust: WorkspaceSessionTrustPolicy {
-                workspace_extensions_trusted: true,
+            workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github")],
                 external_mcp_fingerprint: "fp-a".into(),
@@ -1708,8 +1706,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
-            workspace_trust: WorkspaceSessionTrustPolicy {
-                workspace_extensions_trusted: true,
+            workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github")],
                 external_mcp_fingerprint: "fp-a2".into(),
@@ -1759,8 +1756,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
-            workspace_trust: WorkspaceSessionTrustPolicy {
-                workspace_extensions_trusted: true,
+            workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: Vec::new(),
                 external_mcp_servers: vec![make_mcp("github")],
                 external_mcp_fingerprint: "fp-a3".into(),
@@ -1779,8 +1775,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
-            workspace_trust: WorkspaceSessionTrustPolicy {
-                workspace_extensions_trusted: false,
+            workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: vec!["github".into()],
                 external_mcp_servers: Vec::new(),
                 external_mcp_fingerprint: "fp-b".into(),
@@ -1821,8 +1816,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             permission_mode: PermissionMode::Ask,
             model_id: None,
             reasoning_effort: None,
-            workspace_trust: WorkspaceSessionTrustPolicy {
-                workspace_extensions_trusted: false,
+            workspace_trust: SessionMcpPolicy {
                 disabled_workspace_mcp_names: vec!["github".into()],
                 external_mcp_servers: Vec::new(),
                 external_mcp_fingerprint: "fp-c".into(),

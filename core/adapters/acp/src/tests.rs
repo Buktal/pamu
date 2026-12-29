@@ -331,17 +331,16 @@ mod policy {
     fn acp_passes_authorized_external_mcp_servers_natively() {
         use agent_client_protocol::v1::schema::{AgentCapabilities, McpCapabilities, McpServer};
         use pamu_provider_api::{
-            HydratedExternalMcpTransport, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+            HydratedExternalMcpTransport, ResolvedExternalMcpServer, SessionMcpPolicy,
         };
 
-        let untrusted = WorkspaceSessionTrustPolicy::default();
+        let untrusted = SessionMcpPolicy::default();
         let untrusted_built =
             crate::session_config::build_acp_mcp_servers(&untrusted, &AgentCapabilities::default());
         assert!(untrusted_built.servers.is_empty());
         assert!(untrusted_built.notices.is_empty());
 
-        let authorized = WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: false,
+        let authorized = SessionMcpPolicy {
             disabled_workspace_mcp_names: Vec::new(),
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
@@ -630,11 +629,10 @@ mod policy {
         use agent_client_protocol::v1::schema::{AgentCapabilities, McpCapabilities, McpServer};
         use pamu_provider_api::{
             HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
-            ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+            ResolvedExternalMcpServer, SessionMcpPolicy,
         };
 
-        let policy = WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: true,
+        let policy = SessionMcpPolicy {
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
                     id: "http-1".into(),

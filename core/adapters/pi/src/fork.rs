@@ -157,6 +157,8 @@ async fn execute_pi_fork_rpc(
     if !launch_args.iter().any(|arg| arg == "--offline") {
         command.arg("--offline");
     }
+    // Keep `--no-extensions` strictly for this ephemeral copied-JSONL metadata clone RPC so
+    // workspace extension startup hooks cannot trigger side effects while invoking `fork`.
     if !launch_args.iter().any(|arg| arg == "--no-extensions") {
         command.arg("--no-extensions");
     }

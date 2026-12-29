@@ -130,31 +130,22 @@ fn resolve_private_extension_dir_avoids_shared_temp_root() {
     }
 }
 
-/// Verifies Pi injects `--no-extensions` before Pamu's own `--extension <approval>` on untrusted
-/// workspaces and omits `--no-extensions` once trusted.
+/// Verifies Pi launches without injecting `--no-extensions` while retaining Pamu's own `--extension <approval>`.
 #[test]
-fn injects_no_extensions_for_untrusted_workspace_while_keeping_pamu_approval_extension() {
+fn omits_no_extensions_while_keeping_pamu_approval_extension() {
     use std::path::Path;
 
     let ext = Path::new("/tmp/pamu-pi-approval.js");
-    let untrusted_args =
-        crate::launch::build_pi_connect_args(None, &["--verbose".into()], ext, false);
-    let no_ext_pos = untrusted_args
-        .iter()
-        .position(|a| a == "--no-extensions")
-        .expect("untrusted Pi launch must pass --no-extensions");
-    let pamu_ext_pos = untrusted_args
-        .iter()
-        .position(|a| a == "--extension")
-        .expect("Pi launch must retain Pamu approval --extension");
-    assert!(
-        no_ext_pos < pamu_ext_pos,
-        "--no-extensions must precede Pamu's own --extension flag"
-    );
+    let args = crate::launch::build_pi_connect_args(None, &["--verbose".into()], ext);
+    assert!(!args.iter().any(|a| a == "--no-extensions"));
+    assert!(args.iter().any(|a| a == "--extension"));
+    assert!(args.iter().any(|a| a == "--verbose"));
 
-    let trusted_args = crate::launch::build_pi_connect_args(None, &["--verbose".into()], ext, true);
-    assert!(!trusted_args.iter().any(|a| a == "--no-extensions"));
-    assert!(trusted_args.iter().any(|a| a == "--extension"));
+    let catalog_args = crate::catalog::build_pi_catalog_args(&["--verbose".into()], ext);
+    assert!(!catalog_args.iter().any(|a| a == "--no-extensions"));
+    assert!(catalog_args.iter().any(|a| a == "--offline"));
+    assert!(catalog_args.iter().any(|a| a == "--extension"));
+    assert!(catalog_args.iter().any(|a| a == "--verbose"));
 }
 
 #[test]

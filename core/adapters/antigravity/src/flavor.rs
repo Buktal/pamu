@@ -10,9 +10,8 @@ use std::{
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::process;
 use pamu_provider_api::{
-    NativeWorkspaceConfigNoticeRule, PermissionMode, ProviderCapabilities, ProviderCatalog,
-    ProviderConfig, ProviderError, ProviderFuture, ProviderKind, ProviderLaunchSpec,
-    ProviderStatus, ResolvedProviderLaunch,
+    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderConfig, ProviderError,
+    ProviderFuture, ProviderKind, ProviderLaunchSpec, ProviderStatus, ResolvedProviderLaunch,
 };
 
 use pamu_adapter_acp::{
@@ -39,22 +38,6 @@ const ANTIGRAVITY_USAGE_MAX_BYTES: u64 = 256 * 1024;
 const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities =
     ProviderKind::Antigravity.baseline_capabilities();
 
-/// Honest read-only workspace config notices for Antigravity ACP sessions.
-const ANTIGRAVITY_NATIVE_CONFIG_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] = &[
-    NativeWorkspaceConfigNoticeRule {
-        provider: "antigravity",
-        relative_path: ".gemini/settings.json",
-        summary: "Workspace contains .gemini/settings.json; Antigravity ACP has no protocol switch to block native workspace config auto-loading.",
-        always_emit: false,
-    },
-    NativeWorkspaceConfigNoticeRule {
-        provider: "antigravity",
-        relative_path: ".mcp.json",
-        summary: "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly without a client disable flag.",
-        always_emit: false,
-    },
-];
-
 /// Dedicated ACP flavor for Google Antigravity (`agy acp`).
 pub struct AntigravityFlavor;
 
@@ -77,11 +60,6 @@ impl AcpFlavor for AntigravityFlavor {
     /// Returns the static capability baseline advertised before live ACP negotiation.
     fn baseline_capabilities(&self) -> ProviderCapabilities {
         ANTIGRAVITY_CAPABILITIES
-    }
-
-    /// Returns the provider-specific native workspace config notice rules for Antigravity.
-    fn native_workspace_config_notice_rules(&self) -> &'static [NativeWorkspaceConfigNoticeRule] {
-        ANTIGRAVITY_NATIVE_CONFIG_NOTICE_RULES
     }
 
     /// Neutralizes standalone `/command` tokens in handoff context while keeping paths and closing tags intact.

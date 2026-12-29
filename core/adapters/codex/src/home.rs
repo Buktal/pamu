@@ -12,7 +12,7 @@ use pamu_platform::{paths::user_home_dir, process};
 use pamu_provider_api::{
     HydratedExternalMcpTransport, ProviderConfig, ProviderDiagnosticItem,
     ProviderDiagnosticSeverity, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
-    ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
+    ResolvedProviderLaunch, SessionMcpPolicy,
 };
 
 /// Lightweight metadata fingerprint for a Codex `auth.json` file used to detect login/logout changes.
@@ -240,27 +240,17 @@ pub(crate) fn format_bundled_marketplace_override(path: &Path) -> Option<String>
 
 /// CLI `-c` overrides, credential env vars, and non-fatal notice warnings for launching `codex app-server`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CodexTrustLaunch {
+pub(crate) struct CodexMcpLaunch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub warnings: Vec<ProviderNotice>,
 }
 
-/// Builds `-c` CLI overrides and env-var credential references enforcing untrusted workspace guards
-/// and natively passing authorized external MCP servers without placing plaintext secrets in argv.
-pub(crate) fn build_codex_trust_launch(
-    workspace: &Path,
-    policy: &WorkspaceSessionTrustPolicy,
-) -> CodexTrustLaunch {
-    let mut launch = CodexTrustLaunch::default();
-    if !policy.workspace_extensions_trusted {
-        let normalized = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-        let quoted_path = format_toml_key(&normalized.to_string_lossy());
-        launch.args.push("-c".into());
-        launch
-            .args
-            .push(format!("projects.{quoted_path}.trust_level=\"untrusted\""));
-    }
+/// Builds `-c` CLI overrides and env-var credential references disabling explicitly overridden
+/// `.mcp.json` servers and natively passing enabled external MCP servers without placing
+/// plaintext secrets in argv.
+pub(crate) fn build_codex_mcp_launch(policy: &SessionMcpPolicy) -> CodexMcpLaunch {
+    let mut launch = CodexMcpLaunch::default();
     let mut disabled = policy.disabled_workspace_mcp_names.clone();
     disabled.sort();
     disabled.dedup();
@@ -323,7 +313,7 @@ fn is_protected_codex_runtime_env(env_name: &str) -> bool {
 fn append_codex_mcp_server_args(
     idx: usize,
     server: &ResolvedExternalMcpServer,
-    launch: &mut CodexTrustLaunch,
+    launch: &mut CodexMcpLaunch,
     forwarded_env_bindings: &mut std::collections::HashMap<String, String>,
 ) {
     let key = format_toml_key(&server.name);
@@ -344,7 +334,7 @@ fn append_codex_mcp_server_args(
 fn append_codex_stdio_mcp_args(
     key: &str,
     server: &ResolvedExternalMcpServer,
-    launch: &mut CodexTrustLaunch,
+    launch: &mut CodexMcpLaunch,
     forwarded_env_bindings: &mut std::collections::HashMap<String, String>,
 ) {
     let HydratedExternalMcpTransport::Stdio {
@@ -441,7 +431,7 @@ fn append_codex_remote_mcp_args(
     idx: usize,
     key: &str,
     remote: &pamu_provider_api::HydratedExternalMcpRemoteTransport,
-    launch: &mut CodexTrustLaunch,
+    launch: &mut CodexMcpLaunch,
 ) {
     let quoted_url = format_toml_string(&remote.url);
     launch.args.push("-c".into());

@@ -1,9 +1,5 @@
 //! Unit tests for OpenCode 2.x child session (`parentID`) subagent projection and interaction attribution.
 #![expect(
-    clippy::disallowed_methods,
-    reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
-)]
-#![expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
 )]
@@ -82,11 +78,10 @@ fn projects_child_parent_id_sse_and_bubbled_interaction_origin() {
     ));
 }
 
-/// Verifies local OpenCode 2.x server pool keys isolate untrusted vs trusted workspaces and
-/// distinct `workspace_mcp_hash` sets, enforce `OPENCODE_DISABLE_PROJECT_CONFIG=1`, and build
-/// native local/remote MCP payloads preserving original server names.
+/// Verifies local OpenCode 2.x server pool keys isolate distinct workspaces and distinct
+/// `workspace_mcp_hash` sets (with no trust-state field), and build native MCP payloads.
 #[test]
-fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
+fn isolates_local_opencode_pool_key_by_workspace_and_mcp_hash() {
     use pamu_provider_api::{
         HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
         ResolvedExternalMcpServer, ResolvedProviderLaunch,
@@ -97,45 +92,19 @@ fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
     let exe = PathBuf::from("/usr/local/bin/opencode");
     let ws_a = PathBuf::from("/tmp/ws-a");
     let ws_b = PathBuf::from("/tmp/ws-b");
-    let untrusted_key =
-        crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "", false);
-    let trusted_key =
-        crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "", true);
-    let other_ws_key =
-        crate::local_server::build_server_key(&settings, exe.clone(), &ws_b, "", true);
-    let mcp_a_key =
-        crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "hash-a", true);
-    let mcp_b_key = crate::local_server::build_server_key(&settings, exe, &ws_a, "hash-b", true);
+    let ws_a_key = crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "");
+    let ws_b_key = crate::local_server::build_server_key(&settings, exe.clone(), &ws_b, "");
+    let mcp_a_key = crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "hash-a");
+    let mcp_b_key = crate::local_server::build_server_key(&settings, exe, &ws_a, "hash-b");
     assert_ne!(
-        trusted_key, other_ws_key,
-        "distinct trusted workspaces must never share one local OpenCode process"
-    );
-    assert_ne!(
-        untrusted_key, trusted_key,
-        "untrusted and trusted workspaces must never share one local OpenCode process"
+        ws_a_key, ws_b_key,
+        "distinct workspaces must never share one local OpenCode process"
     );
     assert_ne!(
         mcp_a_key, mcp_b_key,
         "workspaces with distinct authorized MCP sets must never share one OpenCode server"
     );
-    assert_ne!(trusted_key, mcp_a_key);
-
-    let mut untrusted_cmd = tokio::process::Command::new("opencode");
-    crate::local_server::apply_project_trust_env(&mut untrusted_cmd, false);
-    let envs: Vec<(String, Option<String>)> = untrusted_cmd
-        .as_std()
-        .get_envs()
-        .map(|(k, v)| {
-            (
-                k.to_string_lossy().into_owned(),
-                v.map(|val| val.to_string_lossy().into_owned()),
-            )
-        })
-        .collect();
-    assert!(envs.contains(&(
-        "OPENCODE_DISABLE_PROJECT_CONFIG".to_string(),
-        Some("1".to_string())
-    )));
+    assert_ne!(ws_a_key, mcp_a_key);
 
     let local_srv = ResolvedExternalMcpServer {
         id: "u1".into(),
@@ -422,7 +391,6 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
         std::path::PathBuf::from("/usr/local/bin/opencode"),
         std::path::Path::new("/tmp/ws-expired"),
         "",
-        false,
     );
     let mut pool: HashMap<_, Weak<LocalServer>> = HashMap::new();
     pool.insert(key_expired, Weak::new());
@@ -840,7 +808,7 @@ async fn concurrent_remote_sessions_preserve_active_mcp_servers_until_lease_drop
     use pamu_provider_api::{
         HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, PermissionMode,
         ProviderLaunchSpec, ResolvedExternalMcpServer, ResolvedProviderLaunch, SessionContext,
-        WorkspaceSessionTrustPolicy,
+        SessionMcpPolicy,
     };
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -906,8 +874,7 @@ async fn concurrent_remote_sessions_preserve_active_mcp_servers_until_lease_drop
                 provider: "opencode".into(),
                 ..Default::default()
             }),
-            workspace_trust: WorkspaceSessionTrustPolicy {
-                workspace_extensions_trusted: true,
+            workspace_trust: SessionMcpPolicy {
                 external_mcp_servers: servers,
                 ..Default::default()
             },

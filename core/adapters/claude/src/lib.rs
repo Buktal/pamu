@@ -4,10 +4,10 @@
 mod bridge_events;
 mod env;
 mod fork;
+mod mcp_overrides;
 mod probe;
 mod runner;
 mod sessions;
-mod trust;
 
 #[cfg(test)]
 mod tests;

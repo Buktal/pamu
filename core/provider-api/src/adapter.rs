@@ -165,26 +165,6 @@ pub trait ProviderAdapter: Send + Sync {
     fn overrides_native_mcp_by_name(&self) -> bool {
         false
     }
-
-    /// Returns honest read-only workspace config notice rules when this provider protocol cannot
-    /// programmatically block native workspace configuration files for `spec`.
-    fn native_workspace_config_notice_rules(
-        &self,
-        _spec: &ProviderLaunchSpec,
-    ) -> &'static [NativeWorkspaceConfigNoticeRule] {
-        &[]
-    }
-}
-
-/// Static descriptor for a workspace-local native config file that a provider protocol cannot
-/// programmatically block when a workspace is untrusted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NativeWorkspaceConfigNoticeRule {
-    pub provider: &'static str,
-    pub relative_path: &'static str,
-    pub summary: &'static str,
-    /// Emits the notice even when `relative_path` does not exist locally (e.g. remote servers).
-    pub always_emit: bool,
 }
 
 /// Ownership semantics of a thread workspace path after settings normalization.
@@ -194,12 +174,10 @@ pub enum WorkspaceBinding {
     Remote,
 }
 
-/// Workspace untrusted-repo guard policy and authorized external MCP servers resolved by the
-/// runtime before opening a provider session. Defaults to untrusted (`workspace_extensions_trusted
-/// = false`) with no external MCP servers so unknown states fail closed.
+/// Per-session external MCP payload and explicitly disabled workspace `.mcp.json` server names
+/// resolved by the runtime before opening a provider session.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WorkspaceSessionTrustPolicy {
-    pub workspace_extensions_trusted: bool,
+pub struct SessionMcpPolicy {
     pub disabled_workspace_mcp_names: Vec<String>,
     pub external_mcp_servers: Vec<crate::ResolvedExternalMcpServer>,
     pub external_mcp_fingerprint: String,
@@ -207,7 +185,7 @@ pub struct WorkspaceSessionTrustPolicy {
 
 /// Context needed to open a session: workspace, hydrated launch parameters, optional native session ID,
 /// initial execution settings (permission mode, optional model and reasoning effort), and
-/// resolved workspace trust guard policy.
+/// resolved workspace external MCP session policy.
 pub struct SessionContext {
     pub workspace: PathBuf,
     pub launch: ResolvedProviderLaunch,
@@ -215,7 +193,7 @@ pub struct SessionContext {
     pub permission_mode: PermissionMode,
     pub model_id: Option<String>,
     pub reasoning_effort: Option<String>,
-    pub workspace_trust: WorkspaceSessionTrustPolicy,
+    pub workspace_trust: SessionMcpPolicy,
 }
 
 /// An open native session exposing a command sink and an ordered event stream.

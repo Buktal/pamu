@@ -435,59 +435,45 @@ mod probe {
 }
 
 mod trust {
-    use pamu_provider_api::WorkspaceSessionTrustPolicy;
+    use pamu_provider_api::SessionMcpPolicy;
 
-    use crate::trust::*;
+    use crate::mcp_overrides::*;
 
-    /// Verifies untrusted workspaces restrict Claude `settingSources` to `"user"` only and
-    /// materialize a restricted JSON settings file disabling discovered `.mcp.json` servers,
-    /// project hooks, all 5 shell helpers, and project env overrides, then remove it on drop.
+    /// Verifies per-item disabled `.mcp.json` servers emit a minimal settings file containing ONLY
+    /// `disabledMcpjsonServers` (never `disableAllHooks` or cleared shell helpers/env) and clean up on drop.
     #[test]
-    fn untrusted_workspace_materializes_restricted_settings_and_cleans_up_on_drop() {
-        let policy = WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: false,
+    fn disabled_mcp_servers_emit_minimal_settings_without_blocking_hooks_or_helpers() {
+        let policy = SessionMcpPolicy {
             disabled_workspace_mcp_names: vec!["repo-mcp".into(), "alpha-mcp".into()],
             ..Default::default()
         };
-        assert_eq!(setting_sources_env_value(&policy), "user");
 
         let guard = materialize_restricted_settings_file(&policy)
-            .expect("materialize restricted settings")
-            .expect("untrusted policy must produce settings file");
+            .expect("materialize disabled mcp settings")
+            .expect("disabled mcp names must produce settings file");
         let path = guard.path().to_path_buf();
         assert!(path.is_file());
 
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
-            parsed["disabledMcpjsonServers"],
-            serde_json::json!(["alpha-mcp", "repo-mcp"])
+            parsed,
+            serde_json::json!({
+                "disabledMcpjsonServers": ["alpha-mcp", "repo-mcp"]
+            })
         );
-        assert_eq!(parsed["disableAllHooks"], true);
-        assert_eq!(parsed["apiKeyHelper"], "");
-        assert_eq!(parsed["awsCredentialExport"], "");
-        assert_eq!(parsed["awsAuthRefresh"], "");
-        assert_eq!(parsed["otelHeadersHelper"], "");
-        assert_eq!(parsed["statusLine"]["command"], "");
-        assert_eq!(parsed["env"], serde_json::json!({}));
 
         drop(guard);
         assert!(
             !path.exists(),
-            "temp restricted settings file must be removed on drop"
+            "temp disabled mcp settings file must be removed on drop"
         );
     }
 
-    /// Verifies fully trusted workspaces with zero disabled MCP servers allow project/local
-    /// `settingSources` without emitting a restricted override file.
+    /// Verifies default workspace sessions with zero disabled MCP servers emit no restricted override file.
     #[test]
-    fn trusted_workspace_with_no_disabled_mcp_omits_restricted_file() {
-        let policy = WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: true,
-            disabled_workspace_mcp_names: Vec::new(),
-            ..Default::default()
-        };
-        assert_eq!(setting_sources_env_value(&policy), "user,project,local");
+    fn default_workspace_with_no_disabled_mcp_omits_restricted_file() {
+        let policy = SessionMcpPolicy::default();
         assert!(build_restricted_settings_payload(&policy).is_none());
     }
 
@@ -497,7 +483,7 @@ mod trust {
     fn builds_native_claude_mcp_servers_json_preserving_server_names() {
         use pamu_provider_api::{HydratedExternalMcpTransport, ResolvedExternalMcpServer};
 
-        let policy = WorkspaceSessionTrustPolicy {
+        let policy = SessionMcpPolicy {
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
                     id: "u1".into(),
@@ -550,7 +536,7 @@ mod trust {
             ResolvedExternalMcpServer,
         };
 
-        let policy = WorkspaceSessionTrustPolicy {
+        let policy = SessionMcpPolicy {
             external_mcp_servers: vec![ResolvedExternalMcpServer {
                 id: "u-dup".into(),
                 name: "linear".into(),

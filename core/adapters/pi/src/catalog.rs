@@ -3,7 +3,11 @@
 //! or `corp/proxy/google/gemini-2.5-pro`) by matching against `get_available_models` pairs instead
 //! of naively splitting on `/`.
 
-use std::{collections::HashSet, path::PathBuf, time::Duration};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -61,6 +65,19 @@ pub(crate) fn resolve_thinking_reset_target(
     )
 }
 
+/// Builds CLI arguments for an ephemeral Pi RPC catalog probe while preserving native workspace
+/// extensions and attaching Pamu's own embedded approval extension (`--extension`).
+pub(crate) fn build_pi_catalog_args(launch_args: &[String], extension_path: &Path) -> Vec<String> {
+    let mut args = vec!["--mode".into(), "rpc".into(), "--no-session".into()];
+    args.extend(launch_args.iter().cloned());
+    if !launch_args.iter().any(|arg| arg == "--offline") {
+        args.push("--offline".into());
+    }
+    args.push("--extension".into());
+    args.push(extension_path.to_string_lossy().into_owned());
+    args
+}
+
 /// Runs an on-demand ephemeral Pi RPC probe to discover available models and native slash commands.
 pub(crate) async fn run_list_catalog(
     workspace: PathBuf,
@@ -80,16 +97,8 @@ pub(crate) async fn run_list_catalog(
     .map_err(ProviderError::ConnectionFailed)?;
 
     let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
-    command.args(["--mode", "rpc", "--no-session"]);
-    command.args(&launch_args);
-    if !launch_args.iter().any(|arg| arg == "--offline") {
-        command.arg("--offline");
-    }
-    command
-        .arg("--no-extensions")
-        .arg("--extension")
-        .arg(extension)
-        .current_dir(&workspace);
+    let args = build_pi_catalog_args(&launch_args, &extension);
+    command.args(&args).current_dir(&workspace);
     apply_instance_environment(&mut command, &launch);
     command
         .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
