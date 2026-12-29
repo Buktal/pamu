@@ -623,7 +623,7 @@ async fn archives_idle_thread_with_auto_unpin_readonly_guard_and_restore() {
 /// Verifies archived thread query/sort/filter, workspace removal protection while archived threads remain,
 /// batch delete impact preview, and batch hard deletion with SQLite page reclamation.
 #[tokio::test]
-async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_with_reclaim() {
+async fn filters_archived_threads_previews_and_cascades_workspace_removal_with_reclaim() {
     let dir = tempfile::tempdir().unwrap();
     let ws_a = dir.path().join("alpha");
     let ws_b = dir.path().join("beta");
@@ -686,12 +686,11 @@ async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_wit
     let ws_a_id = workspaces.iter().find(|w| w.name == "alpha").unwrap().id;
     let ws_b_id = workspaces.iter().find(|w| w.name == "beta").unwrap().id;
 
-    // Workspace alpha has zero active threads, yet still holds archived threads -> removal MUST fail.
-    let remove_err = runtime.remove_workspace(ws_a_id).await.unwrap_err();
-    assert!(matches!(
-        remove_err,
-        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::WorkspaceHasThreads)
-    ));
+    // Preview for alpha reports archived threads while beta holds one active and one archived thread.
+    let alpha_preview = runtime.preview_workspace_remove(ws_a_id).await.unwrap();
+    assert_eq!(alpha_preview.active_thread_count, 0);
+    assert_eq!(alpha_preview.archived_thread_count, 2);
+    assert_eq!(alpha_preview.scheduled_task_count, 0);
 
     // Default sort (UpdatedAt DESC): t1 was updated most recently via bulk turns.
     let by_updated = runtime
@@ -774,8 +773,26 @@ async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_wit
     assert_eq!(remaining_archived.len(), 1);
     assert_eq!(remaining_archived[0].id, t3);
 
-    // Now workspace alpha has zero threads (active or archived) -> removal succeeds!
+    // Workspace alpha is now empty and can still be removed cleanly.
     runtime.remove_workspace(ws_a_id).await.unwrap();
+
+    // Removing non-empty workspace beta cascades its remaining active and archived threads while keeping disk files intact.
+    let beta_preview = runtime.preview_workspace_remove(ws_b_id).await.unwrap();
+    assert_eq!(beta_preview.active_thread_count, 1);
+    assert_eq!(beta_preview.archived_thread_count, 1);
+    runtime.remove_workspace(ws_b_id).await.unwrap();
+    assert!(runtime.threads().await.unwrap().is_empty());
+    assert!(
+        runtime
+            .list_archived_threads(ArchivedThreadsQuery::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        ws_b.is_dir(),
+        "workspace directory on disk must remain intact"
+    );
 }
 
 /// Verifies auto-archive archives only unpinned idle threads older than the cutoff, skips pinned,
@@ -881,4 +898,192 @@ async fn auto_archive_skips_pinned_recent_and_active_threads_and_respects_restor
             break;
         }
     }
+}
+
+/// Verifies removing a non-empty workspace stops active turns, cascades side chats and archived
+/// threads, cleans attachment directories and hidden checkpoint refs, preserves usage tables,
+/// and never deletes workspace source files or managed worktree directories on disk.
+#[tokio::test]
+async fn cascade_remove_workspace_stops_active_turn_cleans_attachments_and_keeps_disk_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws_dir = dir.path().join("cascade-ws");
+    common::clone_template_git_repo(&ws_dir);
+    let sentinel = ws_dir.join("keep.txt");
+    std::fs::write(&sentinel, "do not delete").unwrap();
+
+    // Create a linked managed worktree directory outside `ws_dir` that must survive removal.
+    let wt_dir = dir.path().join("worktrees").join("wt-1").join("repo");
+    std::fs::create_dir_all(wt_dir.parent().unwrap()).unwrap();
+    common::run_git(
+        &ws_dir,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "pamu/wt-1",
+            wt_dir.to_str().unwrap(),
+        ],
+    );
+    let wt_sentinel = wt_dir.join("wt-keep.txt");
+    std::fs::write(&wt_sentinel, "keep worktree copy").unwrap();
+
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-cascade"));
+    let services = pamu_agent_runtime::RuntimeBuilder::new(db_path.clone(), [adapter])
+        .build_services()
+        .unwrap();
+    let runtime = &services.runtime;
+
+    let ws = runtime.register_workspace(ws_dir.clone()).await.unwrap();
+    let parent_id = new_thread(runtime, &ws_dir, "org-cascade").await;
+    let side_chat = runtime
+        .create_thread(pamu_agent_runtime::model::CreateThread {
+            workspace: ws_dir.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: pamu_provider_api::ProviderLaunchSpec::new("org-cascade"),
+            instance_id: None,
+            permission_mode: Some(pamu_provider_api::PermissionMode::Ask),
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: Some(parent_id),
+        })
+        .await
+        .unwrap();
+    let archived_id = new_thread(runtime, &ws_dir, "org-cascade").await;
+    runtime.archive_thread(archived_id).await.unwrap();
+
+    // Seed a claimed attachment folder under `<data_dir>/attachments/<parent_id>/`.
+    let attachment_dir = dir.path().join("attachments").join(parent_id.to_string());
+    std::fs::create_dir_all(&attachment_dir).unwrap();
+    std::fs::write(attachment_dir.join("note.txt"), "attached").unwrap();
+
+    // Hold an active turn on the parent thread before removing the workspace.
+    let mut sub = runtime.subscribe(parent_id).await.unwrap();
+    let active_turn_id = Uuid::new_v4();
+    runtime
+        .send(parent_id, active_turn_id, "hold-with-approval".into())
+        .await
+        .unwrap();
+    loop {
+        if matches!(
+            recv_event(&mut sub).await.change,
+            ThreadChange::InteractionOpened { .. }
+        ) {
+            break;
+        }
+    }
+
+    // Seed a hidden checkpoint Git ref + DB row and usage records/rollups tied to this workspace.
+    let head_sha = common::run_git(&ws_dir, &["rev-parse", "HEAD"]);
+    let before_ref = pamu_agent_runtime::checkpoints::before_ref_name(parent_id, active_turn_id);
+    common::run_git(&ws_dir, &["update-ref", &before_ref, &head_sha]);
+    let usage_turn_id = Uuid::new_v4();
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let canonical_ws = dunce::canonicalize(&ws_dir).unwrap();
+        let ws_str = canonical_ws.to_string_lossy().into_owned();
+        conn.execute(
+            "INSERT INTO turn_checkpoints (
+                 turn_id, execution_root_path, repo_root_path, status, before_ref,
+                 before_commit, created_at, updated_at
+             ) VALUES (?1, ?2, ?2, 'ready', ?3, ?4, 1000, 1000)
+             ON CONFLICT(turn_id) DO UPDATE SET
+                 execution_root_path = excluded.execution_root_path,
+                 repo_root_path = excluded.repo_root_path,
+                 status = 'ready',
+                 before_ref = excluded.before_ref,
+                 before_commit = excluded.before_commit",
+            rusqlite::params![active_turn_id, ws_str, before_ref, head_sha],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO usage_records (
+                 turn_id, thread_id, workspace_id, provider_id, started_at, completed_at,
+                 input_tokens, output_tokens
+             ) VALUES (?1, ?2, ?3, 'org-cascade', 1000, 2000, 120, 45)",
+            rusqlite::params![usage_turn_id, parent_id, ws.id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO usage_daily_rollups (
+                 local_date, workspace_id, provider_id, instance_id, model_id,
+                 turn_count, input_tokens, output_tokens
+             ) VALUES ('2026-01-15', ?1, 'org-cascade', '', '', 1, 120, 45)",
+            rusqlite::params![ws.id],
+        )
+        .unwrap();
+    }
+
+    let preview = runtime.preview_workspace_remove(ws.id).await.unwrap();
+    assert_eq!(preview.active_thread_count, 1);
+    assert_eq!(preview.archived_thread_count, 1);
+    assert_eq!(preview.scheduled_task_count, 0);
+
+    runtime.remove_workspace(ws.id).await.unwrap();
+    assert!(runtime.workspaces().await.unwrap().is_empty());
+    assert!(runtime.threads().await.unwrap().is_empty());
+    assert!(
+        runtime
+            .list_archived_threads(ArchivedThreadsQuery::default())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        matches!(
+            runtime.snapshot(side_chat.id).await,
+            Err(RuntimeError::Core(
+                pamu_agent_runtime::RuntimeCoreError::ThreadNotFound
+            ))
+        ),
+        "side chat must cascade away with its parent thread"
+    );
+    assert!(
+        !attachment_dir.exists(),
+        "attachment directory owned by deleted workspace thread must be cleaned up"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "do not delete",
+        "workspace source files on disk must never be deleted"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&wt_sentinel).unwrap(),
+        "keep worktree copy",
+        "managed worktree directory on disk must never be deleted"
+    );
+    let remaining_refs = common::run_git_raw(
+        &ws_dir,
+        &["for-each-ref", "--format=%(refname)", &before_ref],
+    );
+    assert!(
+        remaining_refs.trim().is_empty(),
+        "hidden checkpoint ref {before_ref} must be removed on workspace removal"
+    );
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let (ws_id_after, input_tokens): (Option<Uuid>, i64) = conn
+            .query_row(
+                "SELECT workspace_id, input_tokens FROM usage_records WHERE turn_id = ?1",
+                [usage_turn_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            ws_id_after, None,
+            "usage_records.workspace_id must SET NULL"
+        );
+        assert_eq!(input_tokens, 120);
+        let rollup_turns: i64 = conn
+            .query_row(
+                "SELECT turn_count FROM usage_daily_rollups WHERE local_date = '2026-01-15' AND workspace_id = ?1",
+                [ws.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rollup_turns, 1, "usage_daily_rollups must be preserved");
+    }
+    runtime.shutdown().await;
 }

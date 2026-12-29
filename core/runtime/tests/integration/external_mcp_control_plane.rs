@@ -3,7 +3,7 @@
 //! - Real local `stdio` MCP process and real `127.0.0.1` Streamable HTTP MCP server probed via
 //!   official `rmcp` with immediate teardown (zero resident upstream servers)
 //! - Native per-session pass-through preserving original server names, SHA-256 fingerprint changes,
-//!   untrusted workspace blocking, and immediate revocation on new/restarted sessions
+//!   default-trusted workspace `.mcp.json` pass-through, and per-item disable overrides on new/restarted sessions
 //! - Strict same-origin SSE validation preventing cross-origin credential redirection
 //! - Structured failure diagnostics (`CommandNotFound`, `MissingEnvVar`, `HttpUnauthorized`,
 //!   `ProcessExited`) and 4 KiB ANSI-stripped redacted stderr ring-tail
@@ -25,13 +25,12 @@ use std::{
 
 use pamu_agent_runtime::{
     DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
-    DiagnosticSettingsSnapshot, ExtensionsError, RuntimeError,
+    DiagnosticSettingsSnapshot,
     extensions::{
-        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpConflictState,
-        McpFailureKind, McpFailureStage, McpServerSource, McpServerStatus, ProbeExternalMcpRequest,
-        ProviderNativeMcpEntry, RevokeWorkspaceExtensionTrustRequest, StderrRingBuffer,
-        TrustWorkspaceExtensionItem, WorkspaceExtensionKind, fingerprint_user_mcp_config,
-        is_same_origin, reconcile_conflict_states,
+        GetWorkspaceExtensionsRequest, McpConflictState, McpFailureKind, McpFailureStage,
+        McpServerSource, McpServerStatus, ProbeExternalMcpRequest, ProviderNativeMcpEntry,
+        SetWorkspaceExtensionOverrideRequest, StderrRingBuffer, WorkspaceExtensionKind,
+        fingerprint_user_mcp_config, is_same_origin, reconcile_conflict_states,
     },
     model::CreateThread,
 };
@@ -41,8 +40,8 @@ use pamu_provider_api::{
     ExternalMcpTransportKind, HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport,
     PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
     ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
-    ProviderStatus, ResolvedExternalMcpServer, SessionContext, TurnInput, TurnStatus,
-    WorkspaceSessionTrustPolicy,
+    ProviderStatus, ResolvedExternalMcpServer, SessionContext, SessionMcpPolicy, TurnInput,
+    TurnStatus,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -144,13 +143,13 @@ impl ExternalMcpResolver for MemoryMcpResolver {
     }
 }
 
-/// Spy provider adapter capturing every `WorkspaceSessionTrustPolicy` passed into `connect`.
+/// Spy provider adapter capturing every `SessionMcpPolicy` passed into `connect`.
 struct CapturingMcpProvider {
-    captured_policies: Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>,
+    captured_policies: Arc<Mutex<Vec<SessionMcpPolicy>>>,
 }
 
 impl CapturingMcpProvider {
-    fn new() -> (Arc<Self>, Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>) {
+    fn new() -> (Arc<Self>, Arc<Mutex<Vec<SessionMcpPolicy>>>) {
         let policies = Arc::new(Mutex::new(Vec::new()));
         (
             Arc::new(Self {
@@ -420,41 +419,9 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
         .await
         .unwrap();
     assert!(runtime.exit_summary().await.active_turns.is_empty());
-    let ws_item = snap
-        .mcp_servers
-        .iter()
-        .find(|s| s.id == "workspace:ws-calc")
-        .unwrap();
-    let digest = ws_item.declaration_digest.clone().unwrap();
+    assert!(snap.mcp_servers.iter().any(|s| s.id == "workspace:ws-calc"));
 
-    // 2. Probing untrusted workspace server fails closed.
-    let untrusted_err = runtime
-        .probe_external_mcp(ProbeExternalMcpRequest {
-            server_id: "workspace:ws-calc".into(),
-            workspace_id: Some(ws.id),
-            worktree_path: None,
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        untrusted_err,
-        RuntimeError::Extensions(ExtensionsError::Untrusted)
-    ));
-
-    // 3. Grant trust -> official `rmcp` probes both stdio and Streamable HTTP servers cleanly.
-    runtime
-        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
-            workspace_id: ws.id,
-            worktree_path: None,
-            items: vec![TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::McpServer,
-                extension_key: "ws-calc".into(),
-                declaration_digest: digest,
-            }],
-        })
-        .await
-        .unwrap();
-
+    // 2. Default-trusted workspace server and user HTTP server both probe cleanly without prior grant.
     let stdio_probe = runtime
         .probe_external_mcp(ProbeExternalMcpRequest {
             server_id: "workspace:ws-calc".into(),
@@ -539,14 +506,15 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
         policy.external_mcp_fingerprint.clone()
     };
 
-    // 5. Revoking workspace trust changes the fingerprint, restarts the idle session, and removes
-    //    `ws-calc` from the native pass-through list while keeping user-level `remote-http`.
+    // 4. Disabling the workspace MCP item changes the fingerprint, restarts the idle session, and
+    //    removes `ws-calc` from the native pass-through list while keeping user-level `remote-http`.
     runtime
-        .revoke_workspace_extension_trust(RevokeWorkspaceExtensionTrustRequest {
+        .set_workspace_extension_override(SetWorkspaceExtensionOverrideRequest {
             workspace_id: ws.id,
             worktree_path: None,
-            extension_kind: Some(WorkspaceExtensionKind::McpServer),
-            extension_key: Some("ws-calc".into()),
+            extension_kind: WorkspaceExtensionKind::McpServer,
+            extension_key: "ws-calc".into(),
+            is_enabled: false,
         })
         .await
         .unwrap();
@@ -556,7 +524,7 @@ async fn rmcp_on_demand_probe_and_native_passthrough_lifecycle() {
             thread.id,
             Uuid::new_v4(),
             TurnInput {
-                prompt: "after revoke".into(),
+                prompt: "after disable".into(),
                 references: Vec::new(),
                 skills: Vec::new(),
                 handoff_context: None,
@@ -925,9 +893,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 transport_kind: ExternalMcpTransportKind::StreamableHttp,
                 enabled: true,
                 status: McpServerStatus::Disconnected,
-                trust_status: None,
-                declaration_digest: None,
-                redacted_declaration_json: None,
                 conflict_state: McpConflictState::None,
                 tool_count: None,
                 tools: Vec::new(),
@@ -943,9 +908,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 transport_kind: ExternalMcpTransportKind::StreamableHttp,
                 enabled: true,
                 status: McpServerStatus::Disconnected,
-                trust_status: None,
-                declaration_digest: None,
-                redacted_declaration_json: None,
                 conflict_state: McpConflictState::None,
                 tool_count: None,
                 tools: Vec::new(),
@@ -961,9 +923,6 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 transport_kind: ExternalMcpTransportKind::StreamableHttp,
                 enabled: true,
                 status: McpServerStatus::Disconnected,
-                trust_status: None,
-                declaration_digest: None,
-                redacted_declaration_json: None,
                 conflict_state: McpConflictState::None,
                 tool_count: None,
                 tools: Vec::new(),
@@ -1089,7 +1048,7 @@ async fn setup_graded_fail_closed_fixture(
     std::path::PathBuf,
     Arc<MemoryMcpResolver>,
     Arc<CapturingMcpProvider>,
-    Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>,
+    Arc<Mutex<Vec<SessionMcpPolicy>>>,
 ) {
     let ws_dir = root.join("repo");
     fs::create_dir_all(&ws_dir).unwrap();
@@ -1173,33 +1132,6 @@ async fn graded_fail_closed_excludes_broken_mcp_and_surfaces_diagnostic() {
         .build()
         .unwrap();
     let ws = runtime.register_workspace(ws_dir.clone()).await.unwrap();
-
-    let initial_snap = runtime
-        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
-            workspace_id: Some(ws.id),
-            worktree_path: None,
-            provider_instance_id: Some("claude".into()),
-            force_refresh: true,
-        })
-        .await
-        .unwrap();
-    let ws_decl = initial_snap
-        .mcp_servers
-        .iter()
-        .find(|s| s.id == "workspace:ws-missing-env")
-        .unwrap();
-    runtime
-        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
-            workspace_id: ws.id,
-            worktree_path: None,
-            items: vec![TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::McpServer,
-                extension_key: "ws-missing-env".into(),
-                declaration_digest: ws_decl.declaration_digest.clone().unwrap(),
-            }],
-        })
-        .await
-        .unwrap();
 
     let thread = runtime
         .create_thread(CreateThread {

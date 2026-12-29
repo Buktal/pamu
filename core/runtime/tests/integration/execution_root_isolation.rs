@@ -16,8 +16,8 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, ExecutionRoot, MAX_TERMINALS_PER_EXECUTION_ROOT, RuntimeCoreError,
-    RuntimeError, RuntimeServicesOptions, StaticManagedWorktreeRoots, TerminalPolicy,
+    CommandFailureCode, ExecutionRoot, MAX_ACTIVE_TERMINALS_GLOBAL, RuntimeCoreError, RuntimeError,
+    RuntimeServicesOptions, StaticManagedWorktreeRoots,
     git::{GitCommitRequest, GitDiffScope},
     model::CreateThread,
     terminal::CreateTerminalInput,
@@ -31,7 +31,7 @@ use pamu_provider_api::{
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
-use common::{WRITE_TURN_PROMOTION_TIMEOUT, WRITE_TURN_START_TIMEOUT, wait_turn_terminal};
+use common::{WRITE_TURN_START_TIMEOUT, wait_turn_terminal};
 
 /// Initializes a real local Git repository with one initial commit on `main`.
 fn init_git_repo(repo: &Path) {
@@ -230,14 +230,7 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
     fs::write(wt_managed_canonical.join("wt-only.txt"), "worktree only\n").unwrap();
 
     let services = pamu_agent_runtime::RuntimeBuilder::new(dir.path().join("runtime.sqlite3"), [])
-        .services_options(RuntimeServicesOptions {
-            terminal: TerminalPolicy {
-                max_per_execution_root: 2,
-                max_global_active: 8,
-                ..TerminalPolicy::default()
-            },
-            ..RuntimeServicesOptions::default()
-        })
+        .services_options(RuntimeServicesOptions::default())
         .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
             managed_root.clone()
         ])))
@@ -461,65 +454,28 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
     services.workspace_files.clear_watches();
     services.git.watch_execution_root(None).await.unwrap();
 
-    // 3. TerminalManager: independent per-execution-root tab cap (configured to 2 above) & worktree cwd.
-    let t_main_1 = services
-        .terminals
-        .create(
-            CreateTerminalInput {
-                workspace_id: workspace.id,
-                worktree_path: None,
-                cwd: None,
-                shell: None,
-                label: None,
-                cols: None,
-                rows: None,
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    let t_main_2 = services
-        .terminals
-        .create(
-            CreateTerminalInput {
-                workspace_id: workspace.id,
-                worktree_path: None,
-                cwd: None,
-                shell: None,
-                label: None,
-                cols: None,
-                rows: None,
-            },
-            None,
-        )
-        .await
-        .unwrap();
-    assert_eq!(t_main_1.worktree_path, None);
-    assert_eq!(t_main_2.worktree_path, None);
+    // 3. TerminalManager: >4 terminals allowed in a single execution root & isolated per worktree.
+    for idx in 0..5 {
+        let term = services
+            .terminals
+            .create(
+                CreateTerminalInput {
+                    workspace_id: workspace.id,
+                    worktree_path: None,
+                    cwd: None,
+                    shell: None,
+                    label: None,
+                    cols: None,
+                    rows: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(term.worktree_path, None, "main terminal {idx}");
+    }
 
-    // Main execution root is now at its 2-tab cap, so a 3rd main terminal fails...
-    let main_cap_err = services
-        .terminals
-        .create(
-            CreateTerminalInput {
-                workspace_id: workspace.id,
-                worktree_path: None,
-                cwd: None,
-                shell: None,
-                label: None,
-                cols: None,
-                rows: None,
-            },
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(
-        main_cap_err.code(),
-        CommandFailureCode::TerminalExecutionRootLimitReached
-    );
-
-    // ...yet creating a terminal in the managed worktree succeeds in its own execution-root bucket!
+    // Creating a terminal in the managed worktree succeeds in its own execution-root bucket.
     let t_wt = services
         .terminals
         .create(
@@ -567,15 +523,14 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
         .unwrap_err();
     assert_eq!(bad_term.code(), CommandFailureCode::InvalidExecutionRoot);
 
-    assert_eq!(MAX_TERMINALS_PER_EXECUTION_ROOT, 4);
+    assert_eq!(MAX_ACTIVE_TERMINALS_GLOBAL, 64);
     services.runtime.shutdown().await;
 }
 
 /// Verifies two threads in distinct managed worktrees of the SAME workspace run mutating turns
-/// concurrently and allow independent Git writes, while two threads sharing one worktree strictly
-/// serialize FIFO and block local Git writes only on that busy worktree.
+/// concurrently across worktrees and within one worktree without blocking local Git writes.
 #[tokio::test]
-async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_serialize_within_one() {
+async fn turns_and_git_writes_run_concurrently_across_and_within_worktrees() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("concurrent-repo");
     let managed_root = dir.path().join("managed-worktrees");
@@ -715,34 +670,39 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
     assert_eq!(observed.get(&turn_a1), Some(&wt_a_canon));
     assert_eq!(observed.get(&turn_b), Some(&wt_b_canon));
 
-    // A second thread sharing wt_a MUST queue behind thread_a1 (FIFO).
+    // A second thread sharing wt_a runs concurrently alongside thread_a1 without queueing.
     services
         .runtime
-        .send(thread_a2.id, turn_a2, "queued in wt_a".into())
+        .send(thread_a2.id, turn_a2, "concurrent in wt_a".into())
         .await
         .unwrap();
-    let snap_a2 = services.runtime.snapshot(thread_a2.id).await.unwrap();
-    assert_eq!(snap_a2.turns[0].status, TurnStatus::Queued);
+    assert_eq!(
+        tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        turn_a2,
+    );
+    assert_eq!(adapter.max_concurrent.load(Ordering::SeqCst), 3);
 
-    // Release turn_b so wt_b is idle while wt_a still holds its Agent write lease.
+    // Release turn_b so wt_b is idle while wt_a still has active Agent turns.
     adapter.release(turn_b).await;
     assert_eq!(
         wait_turn_terminal(&services.runtime, thread_b.id, turn_b).await,
         TurnStatus::Completed
     );
 
-    // Local Git writes on busy wt_a MUST fail with GitWriteLeaseBusy...
-    let busy_err = services
+    // Local Git writes on busy wt_a and idle wt_b BOTH succeed concurrently without blocking.
+    let staged_a = services
         .git
         .stage_files(
-            ExecutionRoot::worktree(workspace_id, wt_a_str.clone()),
+            ExecutionRoot::worktree(workspace_id, wt_a_str),
             vec!["a.txt".into()],
         )
         .await
-        .unwrap_err();
-    assert_eq!(busy_err.code(), CommandFailureCode::GitWriteLeaseBusy);
+        .unwrap();
+    assert_eq!(staged_a.staged.len(), 1);
 
-    // ...while local Git writes on idle wt_b succeed concurrently!
     let staged_b = services
         .git
         .stage_files(
@@ -753,15 +713,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
         .unwrap();
     assert_eq!(staged_b.staged.len(), 1);
 
-    // Releasing turn_a1 promotes queued turn_a2 in FIFO order.
     adapter.release(turn_a1).await;
-    assert_eq!(
-        tokio::time::timeout(WRITE_TURN_PROMOTION_TIMEOUT, started_rx.recv())
-            .await
-            .unwrap()
-            .unwrap(),
-        turn_a2,
-    );
     adapter.release(turn_a2).await;
     assert_eq!(
         wait_turn_terminal(&services.runtime, thread_a2.id, turn_a2).await,

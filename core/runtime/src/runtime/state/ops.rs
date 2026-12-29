@@ -195,7 +195,7 @@ impl State {
         });
     }
 
-    /// Updates a turn's status, queue summary, and terminal metadata, broadcasting `TurnState` and
+    /// Updates a turn's status and terminal metadata, broadcasting `TurnState` and
     /// enqueuing its atomic SQLite checkpoint onto the FIFO writer lane.
     pub(in crate::runtime) fn set_status(
         &mut self,
@@ -205,7 +205,6 @@ impl State {
     ) {
         let TurnStatusUpdate {
             status,
-            queue,
             error,
             failure,
             completed_at,
@@ -215,20 +214,13 @@ impl State {
             .get(&thread_id)
             .is_some_and(|live| live.turn_id() == turn_id);
         if matches_live && let Some(live) = self.live_turns.get_mut(&thread_id) {
-            live.apply_status(
-                status,
-                queue.clone(),
-                error.clone(),
-                failure.clone(),
-                completed_at,
-            );
+            live.apply_status(status, error.clone(), failure.clone(), completed_at);
         }
         let seq = self.broadcast_change(
             thread_id,
             ThreadChange::TurnState {
                 turn_id,
                 status,
-                queue,
                 error: error.clone(),
                 failure: failure.clone(),
                 completed_at,
@@ -268,7 +260,7 @@ impl State {
             self.abort_live_turn_timers(thread_id);
         }
         if let Some(connection) = self.connections.get_mut(&thread_id) {
-            if status.is_terminal() || status == TurnStatus::Queued {
+            if status.is_terminal() {
                 if connection.turn.is_some_and(|turn| turn.id == turn_id) {
                     connection.turn = None;
                 }

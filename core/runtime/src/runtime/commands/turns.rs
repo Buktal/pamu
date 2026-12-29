@@ -1,5 +1,5 @@
-//! Turn submission with off-lock attachment claiming and FIFO workspace write leases,
-//! pre-dispatch-safe turn interruption, and validated interaction replies.
+//! Turn submission with off-lock attachment claiming, pre-dispatch-safe turn interruption,
+//! and validated interaction replies.
 
 use std::sync::Arc;
 
@@ -135,10 +135,11 @@ impl AgentRuntime {
         let started_at = turn.started_at;
         let next_seq =
             state.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() });
+        let is_post_compaction = matches!(placement, TurnPlacement::PostCompaction);
         self.inner.store.enqueue_write_detached(
             "sync turn status and advance thread seq",
             move |store| {
-                if final_status == TurnStatus::Queued {
+                if is_post_compaction {
                     store.advance_thread_seq(thread_id, next_seq)
                 } else {
                     let checkpoint = TurnFlushBatch {
@@ -174,27 +175,22 @@ impl AgentRuntime {
                     });
                 false
             }
-            TurnPlacement::ImmediateOrQueued { initial_status, .. } => {
+            TurnPlacement::Immediate => {
                 state.live_turns.insert(thread_id, LiveTurnState::new(turn));
-                if initial_status == TurnStatus::Starting {
-                    state.pre_dispatch_turns.insert(
-                        thread_id,
-                        PreDispatchState {
-                            turn_id,
-                            interrupt_requested: false,
-                        },
-                    );
-                    true
-                } else {
-                    false
-                }
+                state.pre_dispatch_turns.insert(
+                    thread_id,
+                    PreDispatchState {
+                        turn_id,
+                        interrupt_requested: false,
+                    },
+                );
+                true
             }
         }
     }
 
-    /// Persists the turn row and commits claimed attachments off-lock BEFORE acquiring any
-    /// write lease or staging queue placement, then atomically acquires/enqueues and publishes
-    /// under a single `State` lock so no lease can leak on cancellation or strand a turn in `Queued`.
+    /// Persists the turn row and commits claimed attachments off-lock before atomically
+    /// publishing into live state or the post-compaction queue under a single `State` lock.
     async fn persist_and_publish_turn(
         &self,
         thread_id: Uuid,
@@ -219,8 +215,7 @@ impl AgentRuntime {
                 fresh_snapshot.next_ordinal,
                 &fresh_snapshot.record,
                 input,
-                TurnStatus::Queued,
-                None,
+                TurnStatus::Starting,
                 now_ms,
             );
             let write = self
@@ -280,7 +275,7 @@ impl AgentRuntime {
             placement,
         );
         // Arm `PreDispatchTurnGuard` before dropping `state` so cancelling `send_turn` while
-        // `commit_claimed_off_lock` awaits still settles the turn and releases any write lease.
+        // `commit_claimed_off_lock` awaits still settles the turn cleanly.
         let pre_dispatch_guard = should_dispatch.then(|| {
             PreDispatchTurnGuard::new(
                 Arc::downgrade(&self.inner),
@@ -309,7 +304,7 @@ impl AgentRuntime {
     }
 
     /// Submits one idempotent structured turn input with off-lock validation, attachment claiming,
-    /// FIFO workspace write leases, and unified off-lock pre-dispatch.
+    /// and unified off-lock pre-dispatch.
     pub async fn send_turn(
         &self,
         thread_id: Uuid,
@@ -328,9 +323,6 @@ impl AgentRuntime {
             return Ok(());
         }
         let record = initial_snapshot.record;
-        if record.side_chat_parent_thread_id.is_some() {
-            input.permission_mode = pamu_provider_api::PermissionMode::ReadOnly;
-        }
         let runtime_launch = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_launch.spec.provider)?;
         let binding = provider.workspace_binding(&runtime_launch.spec);
@@ -352,7 +344,7 @@ impl AgentRuntime {
         let mut starting_guard =
             ThreadSlotGuard::starting_send(Arc::downgrade(&self.inner), thread_id);
 
-        validate_turn_execution_inputs_off_lock(binding, &record, input.references.clone()).await?;
+        validate_turn_execution_inputs_off_lock(binding, &record).await?;
         resolve_turn_skills_off_lock(
             &self.inner.store,
             &self.inner.disabled_user_skills_provider,
@@ -394,7 +386,7 @@ impl AgentRuntime {
                     turn_id,
                     record: fresh_snapshot.record,
                     input,
-                    launch: PreDispatchLaunch::Resolved {
+                    launch: PreDispatchLaunch {
                         runtime_launch: Box::new(runtime_launch),
                         provider,
                     },
@@ -406,40 +398,19 @@ impl AgentRuntime {
         Ok(())
     }
 
-    /// Requests cancellation of an active or queued turn.
-    /// Queued turns dequeue and settle immediately as `Interrupted`. Pre-dispatch `Starting` turns
-    /// running `capture_before` retain their write lease until pre-dispatch finishes cleanup.
+    /// Requests cancellation of an active or post-compaction pending turn.
+    /// Pre-dispatch `Starting` turns running `capture_before` settle once pre-dispatch cleanup finishes.
     pub async fn interrupt(&self, thread_id: Uuid, turn_id: Uuid) -> Result<(), RuntimeError> {
         let _ = self.inner.ensure_thread_seq(thread_id).await;
         let persist = {
             let mut state = self.inner.state.lock().await;
             if state.remove_queued_post_compaction_turn(thread_id, turn_id) {
                 state.take_persist_batch()
-            } else if let Some((_, queue_updates)) =
-                state.write_leases.remove_queued(thread_id, Some(turn_id))
-            {
-                let now_ms = now_epoch_millis();
-                state.set_status(
-                    thread_id,
-                    turn_id,
-                    TurnStatusUpdate {
-                        status: TurnStatus::Interrupted,
-                        queue: None,
-                        error: None,
-                        failure: None,
-                        completed_at: Some(now_ms),
-                    },
-                );
-                state.publish_queue_updates(queue_updates);
-                state.advance_compaction_or_post_queue(thread_id);
-                state.take_persist_batch()
             } else if let Some(entry) = state
                 .pre_dispatch_turns
                 .get_mut(&thread_id)
                 .filter(|entry| entry.turn_id == turn_id)
             {
-                // Defer write-lease release and queue promotion until `dispatch_prepared_turn`
-                // exits `capture_before` and finishes `abort_before` cleanup.
                 if !entry.interrupt_requested {
                     entry.interrupt_requested = true;
                     state.set_status(
@@ -447,7 +418,6 @@ impl AgentRuntime {
                         turn_id,
                         TurnStatusUpdate {
                             status: TurnStatus::Stopping,
-                            queue: None,
                             error: None,
                             failure: None,
                             completed_at: None,
@@ -507,7 +477,6 @@ impl AgentRuntime {
             turn_id,
             TurnStatusUpdate {
                 status: TurnStatus::Stopping,
-                queue: None,
                 error: None,
                 failure: None,
                 completed_at: None,

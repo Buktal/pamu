@@ -23,10 +23,9 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
-    MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
-    RuntimeError, attachments::StageAttachmentInput, model::CreateThread,
-    workspace_files::WorkspaceReferenceIssue,
+    AgentRuntime, MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
+    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, RuntimeError, attachments::StageAttachmentInput,
+    model::CreateThread, workspace_files::WorkspaceReferenceIssue,
 };
 use pamu_provider_api::{
     PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
@@ -757,45 +756,17 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
         issues[1].issue,
         Some(WorkspaceReferenceIssue::OutOfWorkspace)
     );
-    assert_eq!(
-        issues[2].issue,
-        Some(WorkspaceReferenceIssue::OutOfWorkspace)
-    );
+    assert!(issues[2].valid);
+    assert_eq!(issues[2].issue, None);
     if _exclusive_lock.is_some() {
         assert_eq!(issues[3].issue, Some(WorkspaceReferenceIssue::Unreadable));
     }
     if created_escape_link {
-        assert_eq!(
-            issues[4].issue,
-            Some(WorkspaceReferenceIssue::OutOfWorkspace)
-        );
+        assert!(issues[4].valid);
+        assert_eq!(issues[4].issue, None);
     }
 
-    // Submitting while any invalid reference remains must be rejected at the runtime boundary.
-    assert!(matches!(
-        services
-            .runtime
-            .send_turn(
-                thread,
-                Uuid::new_v4(),
-                TurnInput {
-                    prompt: "blocked".into(),
-                    attachments: vec![],
-                    references: vec![valid_file.clone(), invalid_refs[0].clone()],
-                    permission_mode: PermissionMode::ReadOnly,
-                    model_id: None,
-                    reasoning_effort: None,
-                    skills: Vec::new(),
-                    handoff_context: None,
-                },
-            )
-            .await,
-        Err(RuntimeError::WorkspaceFile(
-            pamu_agent_runtime::WorkspaceFileError::InvalidReference
-        ))
-    ));
-
-    // Removing the invalid reference unblocks submit immediately.
+    // Submitting with missing or cross-root references must remain non-blocking and pass originals through.
     let unblocked_turn = Uuid::new_v4();
     services
         .runtime
@@ -803,9 +774,9 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
             thread,
             unblocked_turn,
             TurnInput {
-                prompt: "unblocked".into(),
+                prompt: "non-blocking".into(),
                 attachments: vec![],
-                references: vec![valid_file],
+                references: vec![valid_file, invalid_refs[0].clone()],
                 permission_mode: PermissionMode::ReadOnly,
                 model_id: None,
                 reasoning_effort: None,
@@ -819,17 +790,24 @@ async fn composer_invalid_references_four_class_acceptance_matrix() {
         wait_turn_terminal(&services.runtime, thread, unblocked_turn).await,
         TurnStatus::Completed
     );
+    let snap = services.runtime.snapshot(thread).await.unwrap();
+    let stored_turn = snap.turns.iter().find(|t| t.id == unblocked_turn).unwrap();
+    assert_eq!(stored_turn.references.len(), 2);
+    assert_eq!(
+        stored_turn.references[1].relative_path,
+        invalid_refs[0].relative_path
+    );
 
     drop(_exclusive_lock);
     restore_file_readable(&workspace.join("src/locked.rs"));
     services.runtime.shutdown().await;
 }
 
-/// Same-physical-directory FIFO Write Lease + crash-restart reconciliation matrix:
-/// concurrent `read_only`, FIFO mutating serialization across path alias & case variation,
-/// mid-wait cancel, exit summary / shutdown, and crash-restart reconciliation of persisted `Queued` turns.
+/// Same-physical-directory concurrent write turns + crash-restart reconciliation matrix:
+/// concurrent `read_only` and mutating turns across path alias & case variation,
+/// exit summary / shutdown, and crash-restart reconciliation of persisted `Starting`/`Running` turns.
 #[tokio::test]
-async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
+async fn composer_concurrent_execution_and_crash_restart_reconciliation_matrix() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("MixedCaseRepo");
     let nested = repo.join("sub");
@@ -837,9 +815,9 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
     let alias_repo = nested.join("..");
     // On Windows, lowercase path exercises platform case-insensitive physical identity normalization.
     let case_variant_repo = PathBuf::from(repo.to_string_lossy().to_lowercase());
-    let db_path = dir.path().join("lease-composer.sqlite3");
+    let db_path = dir.path().join("concurrent-composer.sqlite3");
 
-    // Part 1: Concurrent read_only + FIFO write serialization across path alias & case variant + cancel + shutdown.
+    // Part 1: Concurrent mutating turns across path alias & case variant + cancel + shutdown.
     let (adapter1, mut started_rx1) = ComposerFixtureAdapter::new("composer-lease", None, true);
     let runtime1 = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
@@ -848,127 +826,76 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
     .build()
     .unwrap();
 
-    let ro_a =
-        create_bound_thread(&runtime1, &repo, "composer-lease", PermissionMode::ReadOnly).await;
-    let ro_b = create_bound_thread(
-        &runtime1,
-        &alias_repo,
-        "composer-lease",
-        PermissionMode::ReadOnly,
-    )
-    .await;
-    let ro_t1 = Uuid::new_v4();
-    let ro_t2 = Uuid::new_v4();
-    runtime1.send(ro_a, ro_t1, "ro1".into()).await.unwrap();
-    runtime1.send(ro_b, ro_t2, "ro2".into()).await.unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(3), started_rx1.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(3), started_rx1.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(adapter1.max_concurrent.load(Ordering::SeqCst), 2);
-    adapter1.release(ro_t1, "complete").await;
-    adapter1.release(ro_t2, "complete").await;
-    assert_eq!(
-        wait_turn_terminal(&runtime1, ro_a, ro_t1).await,
-        TurnStatus::Completed
-    );
-    assert_eq!(
-        wait_turn_terminal(&runtime1, ro_b, ro_t2).await,
-        TurnStatus::Completed
-    );
-
-    let w_holder =
-        create_bound_thread(&runtime1, &repo, "composer-lease", PermissionMode::Ask).await;
-    let w_cancel = create_bound_thread(
+    let w_a = create_bound_thread(&runtime1, &repo, "composer-lease", PermissionMode::Ask).await;
+    let w_b = create_bound_thread(
         &runtime1,
         &alias_repo,
         "composer-lease",
         PermissionMode::AutoEdit,
     )
     .await;
-    let w_next_path = if cfg!(windows) {
+    let w_c_path = if cfg!(windows) {
         case_variant_repo.as_path()
     } else {
         alias_repo.as_path()
     };
-    let w_next = create_bound_thread(
+    let w_c = create_bound_thread(
         &runtime1,
-        w_next_path,
+        w_c_path,
         "composer-lease",
         PermissionMode::FullAccess,
     )
     .await;
 
-    let t_hold = Uuid::new_v4();
-    let t_cancel = Uuid::new_v4();
-    let t_next = Uuid::new_v4();
-    runtime1
-        .send(w_holder, t_hold, "hold".into())
-        .await
-        .unwrap();
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(3), started_rx1.recv())
+    let t_a = Uuid::new_v4();
+    let t_b = Uuid::new_v4();
+    let t_c = Uuid::new_v4();
+    runtime1.send(w_a, t_a, "write-a".into()).await.unwrap();
+    runtime1.send(w_b, t_b, "write-b".into()).await.unwrap();
+    runtime1.send(w_c, t_c, "write-c".into()).await.unwrap();
+    for _ in 0..3 {
+        let _ = tokio::time::timeout(Duration::from_secs(3), started_rx1.recv())
             .await
             .unwrap()
-            .unwrap(),
-        t_hold
-    );
-    runtime1
-        .send(w_cancel, t_cancel, "queued-cancel".into())
-        .await
-        .unwrap();
-    runtime1
-        .send(w_next, t_next, "queued-next".into())
-        .await
-        .unwrap();
+            .unwrap();
+    }
+    assert_eq!(adapter1.max_concurrent.load(Ordering::SeqCst), 3);
 
-    // Exit summary reflects both active holder and queued waiters.
+    // Exit summary reflects all three active turns without any queued status.
     let summary = runtime1.exit_summary().await;
     assert!(summary.has_pending_work());
     assert!(
         summary
             .active_turns
             .iter()
-            .any(|t| t.turn_id == t_cancel && t.status == TurnStatus::Queued)
+            .any(|t| t.turn_id == t_b && t.status == TurnStatus::Running)
     );
     assert!(
         summary
             .active_turns
             .iter()
-            .any(|t| t.turn_id == t_next && t.status == TurnStatus::Queued)
+            .any(|t| t.turn_id == t_c && t.status == TurnStatus::Running)
     );
 
-    // Mid-wait cancel settles `t_cancel` immediately and advances `t_next` to position 1.
-    runtime1.interrupt(w_cancel, t_cancel).await.unwrap();
+    adapter1.release(t_a, "complete").await;
+    adapter1.release(t_b, "complete").await;
+    adapter1.release(t_c, "complete").await;
     assert_eq!(
-        runtime1.snapshot(w_cancel).await.unwrap().turns[0].status,
-        TurnStatus::Interrupted
+        wait_turn_terminal(&runtime1, w_a, t_a).await,
+        TurnStatus::Completed
     );
     assert_eq!(
-        runtime1.snapshot(w_next).await.unwrap().turns[0]
-            .queue
-            .as_ref()
-            .unwrap()
-            .position,
-        1
+        wait_turn_terminal(&runtime1, w_b, t_b).await,
+        TurnStatus::Completed
     );
-
-    // Graceful shutdown settles queued `t_next` with exit-unstarted reason.
-    let outcome = runtime1.shutdown().await;
-    assert!(outcome.graceful);
-    let snap_next = runtime1.snapshot(w_next).await.unwrap();
-    assert_eq!(snap_next.turns[0].status, TurnStatus::Interrupted);
     assert_eq!(
-        snap_next.turns[0].error.as_deref(),
-        Some(INTERRUPTED_UNSTARTED_BY_EXIT_REASON)
+        wait_turn_terminal(&runtime1, w_c, t_c).await,
+        TurnStatus::Completed
     );
+    assert!(runtime1.shutdown().await.graceful);
     drop(runtime1);
 
-    // Part 2: Crash-restart reconciliation of a persisted `Queued` turn (drop without `shutdown()`).
+    // Part 2: Crash-restart reconciliation of persisted active turns (drop without `shutdown()`).
     let (adapter2, mut started_rx2) = ComposerFixtureAdapter::new("composer-lease", None, true);
     let runtime2 = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
@@ -976,19 +903,11 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
     )
     .build()
     .unwrap();
-    let crash_holder =
+    let crash_thread =
         create_bound_thread(&runtime2, &repo, "composer-lease", PermissionMode::Ask).await;
-    let crash_queued = create_bound_thread(
-        &runtime2,
-        &alias_repo,
-        "composer-lease",
-        PermissionMode::AutoEdit,
-    )
-    .await;
-    let crash_hold_turn = Uuid::new_v4();
-    let crash_queued_turn = Uuid::new_v4();
+    let crash_turn = Uuid::new_v4();
     runtime2
-        .send(crash_holder, crash_hold_turn, "crash-hold".into())
+        .send(crash_thread, crash_turn, "crash-active".into())
         .await
         .unwrap();
     assert_eq!(
@@ -996,20 +915,11 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
             .await
             .unwrap()
             .unwrap(),
-        crash_hold_turn
+        crash_turn
     );
-    runtime2
-        .send(crash_queued, crash_queued_turn, "crash-queued".into())
-        .await
-        .unwrap();
-    assert_eq!(
-        runtime2.snapshot(crash_queued).await.unwrap().turns[0].status,
-        TurnStatus::Queued
-    );
-    // Simulate unexpected crash/kill by dropping runtime without calling `shutdown()`.
     drop(runtime2);
 
-    // Reopen runtime: startup reconciliation must settle the `Queued` turn to Interrupted with restart reason.
+    // Reopen runtime: startup reconciliation must settle the active turn to Interrupted.
     let (adapter3, _started_rx3) = ComposerFixtureAdapter::new("composer-lease", None, false);
     let runtime3 = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
@@ -1017,29 +927,24 @@ async fn composer_write_lease_fifo_and_crash_restart_reconciliation_matrix() {
     )
     .build()
     .unwrap();
-    let reconciled = runtime3.reconciled_turns();
     assert!(
-        reconciled
+        runtime3
+            .reconciled_turns()
             .iter()
-            .any(|item| item.turn_id == crash_queued_turn),
-        "startup reconciliation must report previously Queued turn"
+            .any(|item| item.turn_id == crash_turn),
+        "startup reconciliation must report previously active turn"
     );
-    let queued_after_crash = runtime3.snapshot(crash_queued).await.unwrap();
-    assert_eq!(queued_after_crash.turns[0].status, TurnStatus::Interrupted);
-    assert_eq!(
-        queued_after_crash.turns[0].error.as_deref(),
-        Some(INTERRUPTED_UNSTARTED_BY_RESTART_REASON)
-    );
-    assert_eq!(queued_after_crash.turns[0].queue, None);
+    let after_crash = runtime3.snapshot(crash_thread).await.unwrap();
+    assert_eq!(after_crash.turns[0].status, TurnStatus::Interrupted);
 
-    // New mutating turn on the same directory acquires the write lease immediately after crash recovery.
+    // New mutating turn runs immediately after crash recovery.
     let post_crash_turn = Uuid::new_v4();
     runtime3
-        .send(crash_queued, post_crash_turn, "post-crash write".into())
+        .send(crash_thread, post_crash_turn, "post-crash write".into())
         .await
         .unwrap();
     assert_eq!(
-        wait_turn_terminal(&runtime3, crash_queued, post_crash_turn).await,
+        wait_turn_terminal(&runtime3, crash_thread, post_crash_turn).await,
         TurnStatus::Completed
     );
     runtime3.shutdown().await;

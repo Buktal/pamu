@@ -143,21 +143,23 @@ async fn lazy_directory_listing_works_for_plain_and_git_workspaces_without_recur
     assert!(!lib_entry.ignored);
 }
 
-/// Verifies the unified workspace path boundary rejects `..`, absolute paths, drive prefixes,
-/// `.git` metadata (including NTFS trailing dot/space, ADS `:`, and `GIT~1`), and escaped symlinks
-/// across directory listing, file preview, and controlled path resolution.
+/// Verifies the split read-only workspace path boundary rejects `..`, absolute paths, drive prefixes,
+/// bare `.git` directory access, and obfuscated NTFS `.git` aliases, while allowing explicit
+/// read-only preview of `.git` files and local non-network symlinks/Windows NTFS junctions.
 #[tokio::test]
-async fn workspace_path_boundary_blocks_traversal_absolute_git_variants_and_escaped_links() {
+async fn workspace_path_boundary_splits_readonly_local_links_and_explicit_git_files() {
     let temp = tempfile::tempdir().unwrap();
     let services = open_test_services(temp.path());
     let runtime = &services.runtime;
 
     let ws_root = temp.path().join("repo");
     let outside = temp.path().join("outside");
-    fs::create_dir_all(ws_root.join(".git")).unwrap();
+    fs::create_dir_all(ws_root.join(".git/hooks")).unwrap();
     fs::create_dir_all(ws_root.join("src")).unwrap();
     fs::create_dir_all(&outside).unwrap();
     fs::write(ws_root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    fs::write(ws_root.join(".git/config"), "[core]\n\tbare = false\n").unwrap();
+    fs::write(ws_root.join(".git/hooks/pre-commit"), "#!/bin/sh\nexit 0\n").unwrap();
     fs::write(ws_root.join("src/ok.txt"), "hello").unwrap();
     fs::write(outside.join("secret.txt"), "top-secret").unwrap();
 
@@ -171,15 +173,12 @@ async fn workspace_path_boundary_blocks_traversal_absolute_git_variants_and_esca
         "C:\\Windows\\win.ini",
         "c:relative.txt",
         ".git",
-        ".git/HEAD",
-        ".GIT/HEAD",
         ".git./HEAD",
         ".git /HEAD",
         ".git::$DATA",
         ".git:stream/HEAD",
         "GIT~1",
         "git~1/HEAD",
-        "src/.git/config",
         "src/bad\0name.txt",
     ];
 
@@ -224,6 +223,35 @@ async fn workspace_path_boundary_blocks_traversal_absolute_git_variants_and_esca
         );
     }
 
+    // Explicit read-only preview & entry resolution of readable `.git` files succeed,
+    // while directory listing of `.git` and `.git/config` stays rejected.
+    for git_file in [".git/config", ".git/HEAD", ".git/hooks/pre-commit"] {
+        let preview = services
+            .workspace_files
+            .read_file_preview(ExecutionRoot::main(ws.id), git_file.into())
+            .await
+            .unwrap();
+        assert!(matches!(preview, WorkspaceFilePreview::Text { .. }));
+        let resolved_git = services
+            .workspace_files
+            .resolve_entry_path(ExecutionRoot::main(ws.id), git_file.into())
+            .await
+            .unwrap();
+        assert_eq!(
+            resolved_git,
+            dunce::canonicalize(ws_root.join(git_file)).unwrap()
+        );
+        let dir_err = services
+            .workspace_files
+            .list_directory(ExecutionRoot::main(ws.id), Some(git_file.into()))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            dir_err,
+            RuntimeError::WorkspaceFile(pamu_agent_runtime::WorkspaceFileError::InvalidPath)
+        ));
+    }
+
     // Valid relative path resolves cleanly inside the canonical root.
     let resolved = services
         .workspace_files
@@ -235,7 +263,8 @@ async fn workspace_path_boundary_blocks_traversal_absolute_git_variants_and_esca
         dunce::canonicalize(ws_root.join("src/ok.txt")).unwrap()
     );
 
-    // Escaped symlink / Windows junction pointing outside the workspace is rejected and hidden from listing.
+    // Local non-network symlink / Windows junction pointing outside the workspace is visible,
+    // expandable, previewable, and resolvable in read-only mode.
     let escape_link = ws_root.join("escape_outside");
     let link_ok = create_dir_link(&outside, &escape_link);
     assert!(link_ok, "expected symlink or Windows junction to succeed");
@@ -245,34 +274,58 @@ async fn workspace_path_boundary_blocks_traversal_absolute_git_variants_and_esca
         .list_directory(ExecutionRoot::main(ws.id), None)
         .await
         .unwrap();
+    let link_entry = listing
+        .entries
+        .iter()
+        .find(|e| e.name == "escape_outside")
+        .expect("local external symlink/junction must be visible in directory listing");
+    assert!(link_entry.is_symlink);
+    assert_eq!(link_entry.kind, WorkspaceReferenceKind::Directory);
     assert!(
-        !listing.entries.iter().any(|e| e.name == "escape_outside"),
-        "escaped symlink/junction must be excluded from directory listing"
+        !listing
+            .entries
+            .iter()
+            .any(|e| e.name.eq_ignore_ascii_case(".git")),
+        ".git directory must stay hidden from default directory listing"
     );
-    let escaped_preview = services
+
+    let child_listing = services
+        .workspace_files
+        .list_directory(ExecutionRoot::main(ws.id), Some("escape_outside".into()))
+        .await
+        .unwrap();
+    assert!(
+        child_listing
+            .entries
+            .iter()
+            .any(|e| e.relative_path == "escape_outside/secret.txt")
+    );
+
+    match services
         .workspace_files
         .read_file_preview(
             ExecutionRoot::main(ws.id),
             "escape_outside/secret.txt".into(),
         )
         .await
-        .unwrap_err();
-    assert!(matches!(
-        escaped_preview,
-        RuntimeError::WorkspaceFile(pamu_agent_runtime::WorkspaceFileError::InvalidPath)
-    ));
-    let escaped_resolve = services
+        .unwrap()
+    {
+        WorkspaceFilePreview::Text { content, .. } => assert_eq!(content, "top-secret"),
+        other => panic!("expected Text preview for local external link, got {other:?}"),
+    }
+
+    let resolved_ext = services
         .workspace_files
         .resolve_entry_path(
             ExecutionRoot::main(ws.id),
             "escape_outside/secret.txt".into(),
         )
         .await
-        .unwrap_err();
-    assert!(matches!(
-        escaped_resolve,
-        RuntimeError::WorkspaceFile(pamu_agent_runtime::WorkspaceFileError::InvalidPath)
-    ));
+        .unwrap();
+    assert_eq!(
+        resolved_ext,
+        dunce::canonicalize(outside.join("secret.txt")).unwrap()
+    );
 }
 
 /// Verifies the 8 MiB read-only file preview contract across normal text, exact 8 MiB,

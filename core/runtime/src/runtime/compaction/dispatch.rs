@@ -171,7 +171,6 @@ async fn compaction_timeout_watchdog(
             turn_id,
             TurnStatusUpdate {
                 status: TurnStatus::Stopping,
-                queue: None,
                 error: Some(timeout_msg.clone()),
                 failure: None,
                 completed_at: None,

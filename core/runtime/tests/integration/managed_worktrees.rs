@@ -36,7 +36,7 @@ use pamu_provider_api::{
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
-use common::{WRITE_TURN_PROMOTION_TIMEOUT, WRITE_TURN_START_TIMEOUT, wait_turn_terminal};
+use common::{WRITE_TURN_START_TIMEOUT, wait_turn_terminal};
 
 /// Initializes a real local Git repository with one initial commit on `main`.
 fn init_git_repo(repo: &Path) {
@@ -381,21 +381,13 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
         .send(thread_a2.id, turn_a2_wait, "write:second.txt".into())
         .await
         .unwrap();
-    let snap_a2 = services.runtime.snapshot(thread_a2.id).await.unwrap();
-    assert_eq!(snap_a2.turns.last().unwrap().status, TurnStatus::Queued);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(120), started_rx.recv())
-            .await
-            .is_err(),
-        "second thread sharing wt_a must remain queued while first holds write lease"
-    );
-
-    adapter.release(turn_a_hold).await;
-    let promoted = tokio::time::timeout(WRITE_TURN_PROMOTION_TIMEOUT, started_rx.recv())
+    let started2 = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(promoted, turn_a2_wait);
+    assert_eq!(started2, turn_a2_wait);
+
+    adapter.release(turn_a_hold).await;
     adapter.release(turn_a2_wait).await;
     assert_eq!(
         wait_turn_terminal(&services.runtime, thread_a2.id, turn_a2_wait).await,
@@ -1116,7 +1108,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
         .await
         .unwrap();
 
-    // 1. Active turn + pending interaction + queued turn all block removal even with `force: true`.
+    // 1. Active turns + pending interaction block removal even with `force: true`.
     adapter.set_open_interaction(true);
     let t1_turn = Uuid::new_v4();
     let t2_turn = Uuid::new_v4();
@@ -1130,7 +1122,10 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
         .unwrap();
     services
         .runtime
-        .send(thread2.id, t2_turn, "queued".into())
+        .send(thread2.id, t2_turn, "concurrent".into())
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap();
 
@@ -1151,26 +1146,38 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
     );
     let blocker_kinds: Vec<_> = blocked_turns.blockers.iter().map(|b| b.kind).collect();
     assert!(blocker_kinds.contains(&WorktreeRemovalBlockerKind::ActiveTurn));
-    assert!(blocker_kinds.contains(&WorktreeRemovalBlockerKind::QueuedTurn));
     assert!(blocker_kinds.contains(&WorktreeRemovalBlockerKind::PendingInteraction));
 
     // Settle turns.
     adapter.set_open_interaction(false);
     adapter.release(t1_turn).await;
-    let _ = tokio::time::timeout(WRITE_TURN_PROMOTION_TIMEOUT, started_rx.recv())
-        .await
-        .unwrap();
     adapter.release(t2_turn).await;
     let _ = wait_turn_terminal(&services.runtime, thread1.id, t1_turn).await;
     let _ = wait_turn_terminal(&services.runtime, thread2.id, t2_turn).await;
 
-    // 2. Active terminal blocks removal.
+    // 2. Open terminal does NOT block removal: preview/list report `terminal_count`, and
+    // removal closes bound terminals automatically before deleting the directory.
+    let term_thread = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/term-autoclose".into()),
+            }),
+            PermissionMode::AutoEdit,
+        ))
+        .await
+        .unwrap();
+    let term_wt_path = term_thread.worktree_path.clone().unwrap();
+    let term_wt_str = term_wt_path.to_string_lossy().into_owned();
     let term = services
         .terminals
         .create(
             CreateTerminalInput {
                 workspace_id: ws_id,
-                worktree_path: Some(wt_str.clone()),
+                worktree_path: Some(term_wt_str.clone()),
                 cwd: None,
                 shell: Some(test_shell()),
                 label: Some("wt-term".into()),
@@ -1181,24 +1188,47 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
         )
         .await
         .unwrap();
-    let blocked_term = services
+    let listed = services.worktrees.list(ws_id).await.unwrap();
+    let listed_wt = listed
+        .worktrees
+        .iter()
+        .find(|w| w.path == term_wt_str)
+        .expect("managed worktree entry");
+    assert_eq!(listed_wt.terminal_count, 1);
+    let delete_preview = services
+        .worktrees
+        .preview_thread_delete(term_thread.id)
+        .await
+        .unwrap();
+    let exclusive = delete_preview
+        .exclusive_worktree
+        .expect("exclusive worktree preview");
+    assert_eq!(exclusive.terminal_count, 1);
+    assert!(exclusive.blockers.is_empty());
+    assert!(exclusive.default_remove_checked);
+
+    let removed_with_term = services
         .worktrees
         .remove(RemoveManagedWorktreeRequest {
             workspace_id: ws_id,
-            worktree_path: wt_str.clone(),
-            force: true,
+            worktree_path: term_wt_str.clone(),
+            force: false,
             delete_merged_branch: false,
         })
         .await
         .unwrap();
-    assert_eq!(blocked_term.status, RemoveManagedWorktreeStatus::Blocked);
-    assert!(
-        blocked_term
-            .blockers
-            .iter()
-            .any(|b| b.kind == WorktreeRemovalBlockerKind::ActiveTerminal)
+    assert_eq!(
+        removed_with_term.status,
+        RemoveManagedWorktreeStatus::Removed
     );
-    services.terminals.close(term.terminal_id).await.unwrap();
+    assert!(
+        services
+            .terminals
+            .list_for_execution_root(Some(ws_id), Some(&term_wt_str))
+            .is_empty()
+    );
+    assert!(services.terminals.attach(term.terminal_id).is_err());
+    assert!(!term_wt_path.exists());
 
     // 4. Dirty detection overrides `status.showUntrackedFiles=no`: 1 staged + 1 unstaged + 1 untracked.
     fs::write(wt_path.join("staged.txt"), "staged\n").unwrap();
@@ -1728,53 +1758,29 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         .as_ref()
         .expect("setup hook must be discovered");
     assert_eq!(first_hook.command, "bun install --frozen-lockfile");
-    assert_eq!(first_hook.extension_key, ".pamu/worktree-setup.json");
-    assert_eq!(first_hook.declaration_digest.len(), 64);
-    assert_eq!(
-        first_hook.trust_status,
-        pamu_agent_runtime::extensions::WorkspaceExtensionTrustStatus::Untrusted
-    );
+    assert!(!first_hook.auto_run_enabled);
 
-    // Grant SHA-256 trust for this exact setup command and verify subsequent creation reports Trusted.
-    services
+    // Enable workspace-level `auto_run_worktree_setup` and verify subsequent creation reports auto_run_enabled = true.
+    let updated_ws = services
         .runtime
-        .grant_workspace_extension_trust(
-            pamu_agent_runtime::extensions::GrantWorkspaceExtensionTrustRequest {
-                workspace_id: ws.id,
-                worktree_path: None,
-                items: vec![
-                    pamu_agent_runtime::extensions::TrustWorkspaceExtensionItem {
-                        extension_kind:
-                            pamu_agent_runtime::extensions::WorkspaceExtensionKind::ProjectHook,
-                        extension_key: first_hook.extension_key.clone(),
-                        declaration_digest: first_hook.declaration_digest.clone(),
-                    },
-                ],
-            },
-        )
+        .set_workspace_auto_run_worktree_setup(ws.id, true)
         .await
         .unwrap();
-    let created_trusted = services
+    assert!(updated_ws.auto_run_worktree_setup);
+    let created_auto = services
         .worktrees
         .create(CreateManagedWorktreeRequest {
             workspace_id: ws.id,
             operation_id: None,
             start_ref: None,
-            branch_name: Some("feat/trusted-hook".into()),
+            branch_name: Some("feat/auto-hook".into()),
         })
         .await
         .unwrap();
-    let trusted_hook = created_trusted.setup_hook.as_ref().unwrap();
-    assert_eq!(
-        trusted_hook.trust_status,
-        pamu_agent_runtime::extensions::WorkspaceExtensionTrustStatus::Trusted
-    );
-    assert_eq!(
-        trusted_hook.declaration_digest,
-        first_hook.declaration_digest
-    );
+    let auto_hook = created_auto.setup_hook.as_ref().unwrap();
+    assert!(auto_hook.auto_run_enabled);
 
-    // Mutate `.pamu/worktree-setup.json` and verify digest mismatch falls back fail-closed to StaleDigest.
+    // Mutate `.pamu/worktree-setup.json` and verify `auto_run_enabled` stays true without digest revocation.
     fs::write(
         repo.join(".pamu").join("worktree-setup.json"),
         r#"{"setupCommand":"bun install --force"}"#,
@@ -1782,23 +1788,19 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
     .unwrap();
     run_git(&repo, &["add", ".pamu/worktree-setup.json"]);
     run_git(&repo, &["commit", "-m", "update worktree setup command"]);
-    let created_stale = services
+    let created_updated = services
         .worktrees
         .create(CreateManagedWorktreeRequest {
             workspace_id: ws.id,
             operation_id: None,
             start_ref: None,
-            branch_name: Some("feat/stale-hook".into()),
+            branch_name: Some("feat/updated-hook".into()),
         })
         .await
         .unwrap();
-    let stale_hook = created_stale.setup_hook.as_ref().unwrap();
-    assert_eq!(stale_hook.command, "bun install --force");
-    assert_ne!(stale_hook.declaration_digest, first_hook.declaration_digest);
-    assert_eq!(
-        stale_hook.trust_status,
-        pamu_agent_runtime::extensions::WorkspaceExtensionTrustStatus::StaleDigest
-    );
+    let updated_hook = created_updated.setup_hook.as_ref().unwrap();
+    assert_eq!(updated_hook.command, "bun install --force");
+    assert!(updated_hook.auto_run_enabled);
     let merged_wt_path = std::path::PathBuf::from(&created_merged.worktree.path);
     assert_eq!(
         fs::read_to_string(merged_wt_path.join(".env")).unwrap(),

@@ -1,12 +1,12 @@
 //! Host-independent Git deep-module facade: local `git` CLI runner, status/diff/commit/branch
-//! operations, controlled non-force remote push engine, write-lease mutual exclusion, debounced
+//! operations, controlled non-force remote push engine, per-repo CLI write serialization, debounced
 //! `.git` metadata watching, and `GitService`.
 
 mod branch;
 pub(crate) mod cli;
 mod commit;
 mod diff;
-pub mod lease;
+pub mod locks;
 pub(crate) mod remote;
 pub(crate) mod remote_push;
 pub(crate) mod remote_status;
@@ -20,10 +20,6 @@ mod watcher;
 mod tests;
 
 pub use self::cli::GitBinaryPolicy;
-pub use self::lease::{
-    ExternalLeaseReleaser, ExternalWriteLeaseGuard, GitWriteLeaseGate, LeaseAcquireFuture,
-    LeaseBoolFuture, LeaseCheckFuture, LeaseReleaseFuture,
-};
 pub use self::remote_push::classify_git_push_failure;
 pub use self::service::GitService;
 pub(crate) use self::service::{PushSucceededHook, WorktreeBranchSyncHook};

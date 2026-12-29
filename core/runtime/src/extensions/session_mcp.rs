@@ -1,19 +1,19 @@
-//! Per-session external MCP resolution, env expansion, failure isolation, and Fail-Closed
-//! workspace trust policy assembly with TOCTOU disabled/revoked server filtering.
+//! Per-session external MCP resolution, env expansion, strict workspace `.mcp.json` fault
+//! isolation (so malformed workspace files or override read failures never suppress user-global
+//! MCP servers), and TOCTOU disabled-server filtering.
 
 use std::{collections::BTreeSet, path::PathBuf};
 
 use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportKind, ProviderNotice, ResolvedExternalMcpServer,
-    WorkspaceSessionTrustPolicy, compute_external_mcp_fingerprint,
+    SessionMcpPolicy, compute_external_mcp_fingerprint,
 };
 use uuid::Uuid;
 
 use crate::{
     extensions::{
-        WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord,
-        WorkspaceExtensionTrustStatus, WorkspaceMcpDeclaration,
-        discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
+        WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceMcpDeclaration,
+        discover_workspace_mcp_declarations,
         mcp_probe::probe::{expand_server_for_connect, resolve_server_for_connect},
     },
     model::Thread,
@@ -32,7 +32,6 @@ struct SessionMcpScope<'a> {
 struct WorkspaceSessionMcpInputs<'a> {
     declarations: &'a [WorkspaceMcpDeclaration],
     user_names: &'a BTreeSet<String>,
-    trusts: &'a [WorkspaceExtensionTrustRecord],
     overrides: &'a [WorkspaceExtensionOverride],
 }
 
@@ -53,13 +52,12 @@ pub(crate) struct PreparedSessionMcps {
 }
 
 impl ExtensionsCoordinator {
-    /// Resolves authorized, hydrated, and env-expanded external MCP servers for direct native pass-through.
+    /// Resolves hydrated and env-expanded external MCP servers for direct native pass-through.
+    /// Workspace `.mcp.json` read/parse failures and override lookup errors are isolated from
+    /// user-global MCP servers so a broken workspace never wipes out `UserPamu` tools.
     pub(crate) async fn prepare_session_mcp_servers(&self, record: &Thread) -> PreparedSessionMcps {
         let user_configs = self.external_mcp_resolver.list_configs();
-        let (trusts, overrides) = match self.load_session_mcp_policies(record.workspace_id).await {
-            Some(pair) => pair,
-            None => return PreparedSessionMcps::default(),
-        };
+        let overrides = self.load_session_mcp_overrides(record.workspace_id).await;
 
         let canonical_exec = dunce::canonicalize(record.execution_root())
             .unwrap_or_else(|_| record.execution_root().to_path_buf());
@@ -77,6 +75,16 @@ impl ExtensionsCoordinator {
         };
         let mut servers = Vec::new();
         let mut notices = Vec::new();
+        if !discovered_ws.diagnostics.is_empty() {
+            for diag in &discovered_ws.diagnostics {
+                log::warn!(
+                    target: "pamu::extensions",
+                    "Workspace .mcp.json diagnostic ({}): {}",
+                    diag.code,
+                    diag.message
+                );
+            }
+        }
         let user_names = self
             .resolve_user_session_mcps(scope, &user_configs, &overrides, &mut servers, &mut notices)
             .await;
@@ -85,7 +93,6 @@ impl ExtensionsCoordinator {
             WorkspaceSessionMcpInputs {
                 declarations: &discovered_ws.declarations,
                 user_names: &user_names,
-                trusts: &trusts,
                 overrides: &overrides,
             },
             &mut servers,
@@ -101,25 +108,29 @@ impl ExtensionsCoordinator {
         }
     }
 
-    /// Loads workspace trust and override rows for session assembly, returning `None` on storage error (fail closed).
-    async fn load_session_mcp_policies(
+    /// Loads workspace override rows for session assembly, isolating storage errors by returning
+    /// an empty slice so user-global external MCP servers remain available.
+    async fn load_session_mcp_overrides(
         &self,
         workspace_id: Option<Uuid>,
-    ) -> Option<(
-        Vec<WorkspaceExtensionTrustRecord>,
-        Vec<WorkspaceExtensionOverride>,
-    )> {
+    ) -> Vec<WorkspaceExtensionOverride> {
         let Some(ws_id) = workspace_id else {
-            return Some((Vec::new(), Vec::new()));
+            return Vec::new();
         };
-        self.store
-            .read(move |store| {
-                let trusts = store.list_workspace_extension_trusts(ws_id)?;
-                let overrides = store.list_workspace_extension_overrides(ws_id)?;
-                Ok((trusts, overrides))
-            })
+        match self
+            .store
+            .read(move |store| store.list_workspace_extension_overrides(ws_id))
             .await
-            .ok()
+        {
+            Ok(overrides) => overrides,
+            Err(err) => {
+                log::warn!(
+                    target: "pamu::extensions",
+                    "Failed to load workspace extension overrides for session MCP assembly: {err}"
+                );
+                Vec::new()
+            }
+        }
     }
 
     /// Resolves enabled user-level external MCP configs and returns their lowercase names for conflict shadowing.
@@ -158,7 +169,7 @@ impl ExtensionsCoordinator {
         user_names
     }
 
-    /// Resolves trusted and enabled workspace `.mcp.json` declarations not shadowed by user configs.
+    /// Resolves enabled workspace `.mcp.json` declarations not shadowed by user configs.
     async fn resolve_workspace_session_mcps(
         &self,
         scope: SessionMcpScope<'_>,
@@ -170,12 +181,6 @@ impl ExtensionsCoordinator {
             if inputs.user_names.contains(&decl.name.to_ascii_lowercase()) {
                 continue;
             }
-            let trusted = evaluate_declaration_trust_status(
-                inputs.trusts,
-                WorkspaceExtensionKind::McpServer,
-                &decl.name,
-                &decl.declaration_digest,
-            ) == WorkspaceExtensionTrustStatus::Trusted;
             let enabled = inputs
                 .overrides
                 .iter()
@@ -184,7 +189,7 @@ impl ExtensionsCoordinator {
                         && e.extension_key == decl.name
                 })
                 .is_none_or(|e| e.is_enabled);
-            if !trusted || !enabled {
+            if !enabled {
                 continue;
             }
             let server_id = format!("workspace:{}", decl.name);
@@ -243,41 +248,19 @@ impl ExtensionsCoordinator {
             }
         }
     }
-    /// Resolves Fail-Closed workspace extension trust policy off-lock via the pooled SQLite reader
-    /// and a blocking digest task, filtering pre-prepared workspace MCP servers against fresh
-    /// disabled/revoked names to close TOCTOU gaps.
-    pub(crate) async fn resolve_workspace_trust_policy_with_mcps(
+
+    /// Resolves per-session workspace MCP policy off-lock via the pooled SQLite reader, filtering
+    /// pre-prepared workspace MCP servers against fresh disabled overrides to close TOCTOU gaps.
+    pub(crate) async fn resolve_session_mcp_policy(
         &self,
         workspace_id: Option<Uuid>,
         execution_root: PathBuf,
         mut external_mcp_servers: Vec<ResolvedExternalMcpServer>,
         external_mcp_fingerprint: String,
-    ) -> WorkspaceSessionTrustPolicy {
-        let store_rows = match workspace_id {
-            Some(ws_id) => self
-                .store
-                .read(move |store| {
-                    let trusts = store.list_workspace_extension_trusts(ws_id)?;
-                    let overrides = store.list_workspace_extension_overrides(ws_id)?;
-                    Ok((trusts, overrides))
-                })
-                .await
-                .ok(),
-            None => Some((Vec::new(), Vec::new())),
-        };
-        let mut policy = tokio::task::spawn_blocking(move || match store_rows {
-            Some((trusts, overrides)) => {
-                crate::extensions::evaluate_workspace_session_trust_policy(
-                    &execution_root,
-                    Ok(&trusts),
-                    Ok(&overrides),
-                )
-            }
-            None => crate::extensions::evaluate_workspace_session_trust_policy(
-                &execution_root,
-                Err(()),
-                Err(()),
-            ),
+    ) -> SessionMcpPolicy {
+        let overrides = self.load_session_mcp_overrides(workspace_id).await;
+        let mut policy = tokio::task::spawn_blocking(move || {
+            crate::extensions::evaluate_workspace_session_trust_policy(&execution_root, &overrides)
         })
         .await
         .unwrap_or_default();

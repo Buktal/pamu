@@ -15,11 +15,10 @@ use uuid::Uuid;
 use crate::{
     AgentRuntime, RuntimeError, TerminalManager,
     error::WorktreeError,
-    extensions::{WorkspaceExtensionKind, WorkspaceExtensionTrustStatus},
     git::{
         GitBinaryPolicy,
         cli::{GitCli, run_git_blocking},
-        lease::WeakKeyedLocks,
+        locks::WeakKeyedLocks,
     },
     model::{ExitBlockerSource, RuntimeExitSummary},
     workspace::{normalize_identity_key, verify_linked_git_worktree},
@@ -419,6 +418,7 @@ impl ManagedWorktreeService {
                 dirty: Some(dirty),
                 threads: Vec::new(),
                 active_operation_id: None,
+                terminal_count: 0,
             },
             copied_include_files,
             setup_hook,
@@ -448,8 +448,8 @@ impl ManagedWorktreeService {
     }
 
     /// Persists `pamu-merge-base`, clears the creation crash-lock, verifies ownership,
-    /// copies `.worktreeinclude` ignored files, discovers optional setup hook with SHA-256 trust
-    /// evaluation, and probes dirty state.
+    /// copies `.worktreeinclude` ignored files, discovers optional setup hook with the workspace
+    /// `auto_run_worktree_setup` preference, and probes dirty state.
     async fn finalize_created_worktree(
         &self,
         ctx: &AdmittedCreationContext<'_>,
@@ -485,46 +485,19 @@ impl ManagedWorktreeService {
             .await?;
         let setup_hook = match discovered_hook {
             Some(hook) => {
-                let trust_status = self
-                    .resolve_setup_hook_trust_status(
-                        ctx.workspace_id,
-                        &hook.extension_key,
-                        &hook.declaration_digest,
-                    )
+                let auto_run_enabled = self
+                    .inner
+                    .runtime
+                    .workspace_auto_run_worktree_setup(ctx.workspace_id)
                     .await;
                 Some(WorktreeSetupHookInfo {
-                    extension_key: hook.extension_key,
                     command: hook.command,
-                    declaration_digest: hook.declaration_digest,
-                    trust_status,
+                    auto_run_enabled,
                 })
             }
             None => None,
         };
         Ok((verified, dirty, copied_include_files, setup_hook))
-    }
-
-    /// Evaluates fail-closed SHA-256 trust status for a discovered worktree setup hook.
-    async fn resolve_setup_hook_trust_status(
-        &self,
-        workspace_id: Uuid,
-        extension_key: &str,
-        expected_digest: &str,
-    ) -> WorkspaceExtensionTrustStatus {
-        let Ok(records) = self
-            .inner
-            .runtime
-            .list_workspace_extension_trusts(workspace_id, None)
-            .await
-        else {
-            return WorkspaceExtensionTrustStatus::Untrusted;
-        };
-        crate::extensions::evaluate_declaration_trust_status(
-            &records,
-            WorkspaceExtensionKind::ProjectHook,
-            extension_key,
-            expected_digest,
-        )
     }
 
     /// Resolves `SourceRepo` metadata for `workspace_path` on Tokio's blocking pool.

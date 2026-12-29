@@ -1,6 +1,6 @@
-//! Host-decoupled `TerminalManager` owning interactive PTY session lifecycles, concurrency upper
-//! bounds (4 active PTYs per execution root, 8 active PTYs globally), unified workspace path boundary `cwd`
-//! validation, 64 KiB write validation, and parallel shutdown reclamation.
+//! Host-decoupled `TerminalManager` owning interactive PTY session lifecycles, global active PTY
+//! concurrency upper bound (64 active PTYs globally; no per-execution-root cap), unified workspace
+//! path boundary `cwd` validation, 64 KiB write validation, and parallel shutdown reclamation.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -27,42 +27,11 @@ use super::{
     model::{
         CreateTerminalInput, TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MAX_COLS,
         TERMINAL_MAX_ROWS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS, TerminalPolicy,
-        TerminalSessionInfo, TerminalStatus,
+        TerminalSessionInfo,
     },
     pty_session::{SessionHandle, SessionSpawnSpec},
     shell::{normalize_terminal_shell_input, resolve_terminal_shell},
 };
-use crate::model::{ActiveTerminalSummary, ExitBlockerSource, RuntimeExitSummary};
-
-/// Weak adapter bridging `TerminalManager` into `AgentRuntime` without forming an ownership cycle.
-struct WeakTerminalExitProvider(std::sync::Weak<TerminalManagerInner>);
-
-impl ExitBlockerSource for WeakTerminalExitProvider {
-    /// Appends all running terminal sessions sorted deterministically by creation time and id.
-    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
-        let Some(inner) = self.0.upgrade() else {
-            return;
-        };
-        let mut sessions: Vec<TerminalSessionInfo> = inner
-            .sessions
-            .lock()
-            .expect("lock poisoned")
-            .values()
-            .map(|session| session.info())
-            .filter(|info| info.status == TerminalStatus::Running)
-            .collect();
-        sessions.sort_by_key(|info| (info.created_at, info.terminal_id));
-        summary
-            .active_terminals
-            .extend(sessions.into_iter().map(|info| ActiveTerminalSummary {
-                terminal_id: info.terminal_id,
-                workspace_id: info.workspace_id,
-                workspace_name: None,
-                title: info.label,
-                shell: info.shell,
-            }));
-    }
-}
 
 /// Trims `value` and maps empty strings to `None`.
 fn normalize_trimmed_option(value: Option<&str>) -> Option<String> {
@@ -114,11 +83,6 @@ impl TerminalManager {
         }
     }
 
-    /// Returns a weak exit-blocker source exposing running terminal sessions without retaining a cycle.
-    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
-        Arc::new(WeakTerminalExitProvider(Arc::downgrade(&self.inner)))
-    }
-
     /// Returns a weak async shutdown callback reclaiming all PTY sessions without retaining a strong cycle.
     pub(crate) fn weak_shutdown_callback(
         &self,
@@ -164,8 +128,8 @@ impl TerminalManager {
         spawn_result
     }
 
-    /// Validates `cwd` within the resolved `ExecutionRoot`, enforces concurrency caps
-    /// (4/execution-root, 8/global active), resolves the target shell, and spawns a new PTY session.
+    /// Validates `cwd` within the resolved `ExecutionRoot`, enforces the global active PTY cap
+    /// (64 active globally; exited sessions do not count), resolves the target shell, and spawns a new PTY session.
     pub async fn create(
         &self,
         input: CreateTerminalInput,
@@ -216,13 +180,12 @@ impl TerminalManager {
         let workspace_id = input.workspace_id;
         let requested_label = normalize_trimmed_option(input.label.as_deref());
 
-        // Reserve the execution-root tab and global active PTY slots atomically before spawning OS processes.
+        // Reserve the global active PTY slot atomically before spawning OS processes.
         let (session, evicted_exited) = {
             let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
             let evicted_exited =
                 evict_excess_exited_sessions(&mut sessions, workspace_id, &execution_root_key);
-            self.check_execution_root_cap(&sessions, workspace_id, &execution_root_key)?;
             self.check_global_active_cap(&sessions)?;
 
             let label = requested_label.unwrap_or_else(|| {
@@ -311,23 +274,8 @@ impl TerminalManager {
         items
     }
 
-    /// Returns whether any active (`starting` or `running`) terminal session belongs to `execution_root_key`.
-    pub fn has_active_for_execution_root(
-        &self,
-        workspace_id: Uuid,
-        execution_root_key: &str,
-    ) -> bool {
-        !self
-            .active_terminal_labels_for_execution_root(workspace_id, execution_root_key)
-            .is_empty()
-    }
-
-    /// Returns the tab labels of all active (`starting` or `running`) terminal sessions bound to `execution_root_key`.
-    pub fn active_terminal_labels_for_execution_root(
-        &self,
-        workspace_id: Uuid,
-        execution_root_key: &str,
-    ) -> Vec<String> {
+    /// Counts all open terminal sessions (active or exited) bound to `execution_root_key`.
+    pub fn count_for_execution_root(&self, workspace_id: Uuid, execution_root_key: &str) -> usize {
         let wanted = normalize_identity_key(execution_root_key);
         self.inner
             .sessions
@@ -337,10 +285,71 @@ impl TerminalManager {
             .filter(|session| {
                 session.workspace_id() == workspace_id
                     && normalize_identity_key(session.execution_root_key()) == wanted
-                    && session.is_active_pty()
             })
-            .map(|session| session.info().label)
-            .collect()
+            .count()
+    }
+
+    /// Terminates and removes all open terminal sessions (active or exited) bound to
+    /// `execution_root_key` so subsequent worktree directory removal holds no lingering PTY handles.
+    pub async fn close_for_execution_root(
+        &self,
+        workspace_id: Uuid,
+        execution_root_key: &str,
+    ) -> usize {
+        let wanted = normalize_identity_key(execution_root_key);
+        self.close_sessions_matching(|session| {
+            session.workspace_id() == workspace_id
+                && normalize_identity_key(session.execution_root_key()) == wanted
+        })
+        .await
+    }
+
+    /// Terminates and removes all open terminal sessions (active or exited) belonging to `workspace_id`.
+    pub async fn close_for_workspace(&self, workspace_id: Uuid) -> usize {
+        self.close_sessions_matching(|session| session.workspace_id() == workspace_id)
+            .await
+    }
+
+    /// Returns a weak async workspace-removing callback closing all terminals bound to the workspace.
+    pub(crate) fn weak_workspace_removing_callback(
+        &self,
+    ) -> impl Fn(Uuid) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static {
+        let weak = Arc::downgrade(&self.inner);
+        move |workspace_id| {
+            let weak = weak.clone();
+            Box::pin(async move {
+                if let Some(inner) = weak.upgrade() {
+                    let manager = TerminalManager { inner };
+                    let _ = manager.close_for_workspace(workspace_id).await;
+                }
+            })
+        }
+    }
+
+    /// Removes and closes every session matching `predicate` concurrently outside the registry lock.
+    async fn close_sessions_matching(&self, predicate: impl Fn(&SessionHandle) -> bool) -> usize {
+        let targets: Vec<Arc<SessionHandle>> = {
+            let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
+            let ids: Vec<Uuid> = sessions
+                .iter()
+                .filter(|(_, session)| predicate(session))
+                .map(|(&id, _)| id)
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| sessions.remove(&id))
+                .collect()
+        };
+        let closed_count = targets.len();
+        let mut handles = Vec::with_capacity(closed_count);
+        for session in targets {
+            handles.push(tokio::spawn(async move {
+                session.close().await;
+            }));
+        }
+        for handle in handles {
+            let _ = handle.await;
+        }
+        closed_count
     }
 
     /// Returns the workspace identifier and optional worktree path owning `terminal_id` (used internally on restart).
@@ -450,7 +459,7 @@ impl TerminalManager {
             }
         };
 
-        // Atomically enforce both per-execution-root and global active PTY caps before releasing `sessions`.
+        // Atomically enforce the global active PTY cap before releasing `sessions`.
         {
             let sessions = self.inner.sessions.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
@@ -459,11 +468,6 @@ impl TerminalManager {
                     crate::error::TerminalError::NotFound,
                 ));
             }
-            self.check_execution_root_cap(
-                &sessions,
-                session.workspace_id(),
-                session.execution_root_key(),
-            )?;
             self.check_global_active_cap(&sessions)?;
             session.reserve_restart_slot()?;
         }
@@ -555,30 +559,6 @@ impl TerminalManager {
             .ok_or(RuntimeError::Terminal(
                 crate::error::TerminalError::NotFound,
             ))
-    }
-
-    /// Enforces the per-execution-root active PTY ceiling (`starting | running`) without evicting existing sessions.
-    /// Exited tabs do not count toward this active concurrency cap.
-    fn check_execution_root_cap(
-        &self,
-        sessions: &HashMap<Uuid, Arc<SessionHandle>>,
-        workspace_id: Uuid,
-        execution_root_key: &str,
-    ) -> Result<(), RuntimeError> {
-        let count = sessions
-            .values()
-            .filter(|session| {
-                session.workspace_id() == workspace_id
-                    && session.execution_root_key() == execution_root_key
-                    && session.is_active_pty()
-            })
-            .count();
-        if count >= self.inner.policy.max_per_execution_root {
-            return Err(RuntimeError::Terminal(
-                crate::error::TerminalError::ExecutionRootLimitReached,
-            ));
-        }
-        Ok(())
     }
 
     /// Enforces the global active PTY ceiling (`starting | running`) without evicting existing sessions.

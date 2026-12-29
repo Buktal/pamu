@@ -483,7 +483,7 @@ async fn compaction_queues_max_one_during_active_turn_and_queues_normal_turns_du
     assert_eq!(summary_running_compact.active_compactions.len(), 1);
     assert_eq!(summary_running_compact.active_turns.len(), 0);
 
-    // Send a normal turn while compaction is active -> queues behind compaction cleanly!
+    // Send a normal turn while compaction is active -> waits as Starting behind compaction cleanly.
     let turn_after = Uuid::new_v4();
     runtime
         .send(thread_id, turn_after, "after compact".into())
@@ -496,7 +496,7 @@ async fn compaction_queues_max_one_during_active_turn_and_queues_normal_turns_du
             .iter()
             .find(|t| t.id == turn_after)
             .map(|t| t.status),
-        Some(TurnStatus::Queued)
+        Some(TurnStatus::Starting)
     );
 
     // Release compaction -> compaction completes (with fresh usage 9_500, pending=false), then turn_after runs & completes!

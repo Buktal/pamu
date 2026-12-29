@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    MAX_CONCURRENT_SCHEDULED_DISPATCHES, MAX_RUNS_PER_SCHEDULED_TASK, MAX_SCHEDULED_TASKS,
-    SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES, SCHEDULED_TASK_GATE_TIMEOUT_MS,
-    SCHEDULED_TASK_MISFIRE_GRACE_MS, SCHEDULED_TASK_RUN_RETENTION_DAYS,
+    MAX_RUNS_PER_SCHEDULED_TASK, MAX_SCHEDULED_TASKS, SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
+    SCHEDULED_TASK_GATE_TIMEOUT_MS, SCHEDULED_TASK_MISFIRE_GRACE_MS,
+    SCHEDULED_TASK_RUN_RETENTION_DAYS,
 };
 
 /// Structured trigger specification evaluated via `jiff` without string-based cron parsing.
@@ -368,7 +368,6 @@ pub struct ScheduledTaskPolicy {
     pub max_runs_per_task: usize,
     pub retention_days: i64,
     pub misfire_grace_ms: i64,
-    pub max_concurrent_dispatches: usize,
     pub gate_timeout: Duration,
     pub gate_output_max_bytes: usize,
 }
@@ -381,7 +380,6 @@ impl Default for ScheduledTaskPolicy {
             max_runs_per_task: MAX_RUNS_PER_SCHEDULED_TASK,
             retention_days: SCHEDULED_TASK_RUN_RETENTION_DAYS,
             misfire_grace_ms: SCHEDULED_TASK_MISFIRE_GRACE_MS,
-            max_concurrent_dispatches: MAX_CONCURRENT_SCHEDULED_DISPATCHES,
             gate_timeout: Duration::from_millis(SCHEDULED_TASK_GATE_TIMEOUT_MS),
             gate_output_max_bytes: SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES,
         }

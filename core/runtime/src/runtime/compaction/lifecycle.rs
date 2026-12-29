@@ -62,7 +62,6 @@ impl State {
             ThreadChange::TurnState {
                 turn_id: queued.turn_id,
                 status: TurnStatus::Interrupted,
-                queue: None,
                 error: reason.clone(),
                 failure: None,
                 completed_at: Some(now_ms),
@@ -115,7 +114,6 @@ impl State {
         if self.shutting_down
             || self.deleting_threads.contains(&thread_id)
             || status.has_active_work()
-            || status.write_lease_queued
         {
             return;
         }
@@ -162,7 +160,6 @@ impl State {
             ThreadChange::TurnState {
                 turn_id,
                 status: TurnStatus::Interrupted,
-                queue: None,
                 error: None,
                 failure: None,
                 completed_at: Some(now_ms),
@@ -238,7 +235,6 @@ impl State {
                     entry.turn_id,
                     crate::runtime::state::TurnStatusUpdate {
                         status: TurnStatus::Interrupted,
-                        queue: None,
                         error: Some(INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
                         failure: None,
                         completed_at: Some(now_ms),

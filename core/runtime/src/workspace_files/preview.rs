@@ -15,7 +15,7 @@ use crate::RuntimeError;
 
 use super::{
     WorkspaceDocumentPreviewKind, WorkspaceFilePreview, canonicalize_workspace_root,
-    validate::{issue_to_runtime_error, resolve_workspace_path},
+    validate::{issue_to_runtime_error, resolve_workspace_path_readonly},
 };
 
 /// Hard upper bound (8 MiB) on full text or raster image preview payloads.
@@ -48,8 +48,8 @@ pub(crate) fn read_workspace_file_preview_with_limits(
     truncated_text_bytes: usize,
 ) -> Result<WorkspaceFilePreview, RuntimeError> {
     let canonical_root = canonicalize_workspace_root(workspace_root)?;
-    let resolved =
-        resolve_workspace_path(&canonical_root, relative_path).map_err(issue_to_runtime_error)?;
+    let resolved = resolve_workspace_path_readonly(&canonical_root, relative_path, true)
+        .map_err(issue_to_runtime_error)?;
 
     if !resolved.canonical_path.is_file() {
         return Err(RuntimeError::WorkspaceFile(

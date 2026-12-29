@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use pamu_provider_api::{
     PermissionMode, ProviderAdapter, ProviderCommand, ResolvedProviderLaunch,
-    ResolvedRuntimeContext, SessionContext, SubagentStatus, WorkspaceSessionTrustPolicy,
+    ResolvedRuntimeContext, SessionContext, SessionMcpPolicy, SubagentStatus,
 };
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
@@ -62,8 +62,8 @@ impl DetachedConnection {
 
 impl State {
     /// Drains non-terminal subagents and removes any idle provider connection for `thread_id`.
-    /// Non-idle connections are marked `needs_restart` instead of removed so active turns and
-    /// write leases are never stranded when connection teardown exits.
+    /// Non-idle connections are marked `needs_restart` instead of removed so active turns are
+    /// never stranded when connection teardown exits.
     pub(in crate::runtime) fn detach_connection(&mut self, thread_id: Uuid) -> DetachedConnection {
         if self.connections.contains_key(&thread_id) && !self.is_connection_idle(thread_id) {
             if let Some(conn) = self.connections.get_mut(&thread_id) {
@@ -106,7 +106,7 @@ impl State {
         execution: ConnectionExecution,
         runtime_launch: ResolvedProviderLaunch,
         provider: Arc<dyn ProviderAdapter>,
-        workspace_trust: WorkspaceSessionTrustPolicy,
+        workspace_trust: SessionMcpPolicy,
     ) -> &mut Connection {
         let weak_inner = self.weak_inner.clone();
         let capabilities = provider.description().capabilities;
@@ -199,7 +199,7 @@ impl State {
     pub(in crate::runtime) fn should_restart_connection(
         conn: &Connection,
         runtime_launch: &ResolvedProviderLaunch,
-        workspace_trust: &WorkspaceSessionTrustPolicy,
+        workspace_trust: &SessionMcpPolicy,
         execution: &ConnectionExecution,
     ) -> bool {
         let fingerprint_changed = conn.provider_launch.runtime.config_fingerprint
@@ -229,7 +229,7 @@ impl State {
         execution: ConnectionExecution,
         runtime_launch: ResolvedProviderLaunch,
         provider: Arc<dyn ProviderAdapter>,
-        workspace_trust: WorkspaceSessionTrustPolicy,
+        workspace_trust: SessionMcpPolicy,
     ) -> &mut Connection {
         let should_restart = !self.has_active_subagents(thread_id)
             && self.connections.get(&thread_id).is_some_and(|conn| {

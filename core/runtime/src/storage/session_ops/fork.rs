@@ -146,7 +146,6 @@ fn prepare_forked_turn_copies(
             } else {
                 (idx + 1) as u32
             };
-            turn.queue = None;
             turn.checkpoint = None;
             turn.items.retain(is_fork_copyable_item);
             turn
@@ -170,7 +169,6 @@ fn prepare_forked_turn_copies(
             attachments: Vec::new(),
             references: Vec::new(),
             skills: Vec::new(),
-            queue: None,
             error: None,
             items: vec![fork_notice],
             failure: None,

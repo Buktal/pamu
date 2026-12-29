@@ -98,6 +98,9 @@ fn build_runtime_lifecycle_hooks(
     lifecycle_hooks.push_shutdown(Arc::new(delivery_registry.weak_shutdown_callback()));
     lifecycle_hooks.push_shutdown(Arc::new(git.weak_shutdown_callback()));
     lifecycle_hooks.push_shutdown(Arc::new(terminals.weak_shutdown_callback()));
+    lifecycle_hooks
+        .push_workspace_removing(Arc::new(scheduled_tasks.weak_workspace_removing_callback()));
+    lifecycle_hooks.push_workspace_removing(Arc::new(terminals.weak_workspace_removing_callback()));
     lifecycle_hooks.push_workspace_removed(Arc::new(git.weak_workspace_removed_callback()));
     lifecycle_hooks
         .push_workspace_removed(Arc::new(workspace_files.weak_workspace_removed_callback()));
@@ -126,7 +129,6 @@ pub(super) fn assemble_runtime_services(
     let git = GitService::with_shared_dependencies(
         Arc::clone(&shared_git_cli),
         workspace_roots.clone(),
-        runtime.git_write_lease_gate(),
         Arc::clone(&removal_gate),
         Arc::clone(&delivery_registry),
         GitPushBounds::default(),
@@ -142,7 +144,6 @@ pub(super) fn assemble_runtime_services(
         options.checkpoint,
         Arc::clone(&shared_git_cli),
         runtime.clone(),
-        runtime.git_write_lease_gate(),
         Arc::clone(&removal_gate),
     );
     let watcher_control: Arc<dyn ExecutionRootWatcherControl> =
@@ -183,9 +184,6 @@ pub(super) fn assemble_runtime_services(
         worktrees.weak_exit_blocker_source(),
         checkpoints.weak_exit_blocker_source(),
         pull_requests.weak_exit_blocker_source(),
-        git.weak_exit_blocker_source(),
-        terminals.weak_exit_blocker_source(),
-        scheduled_tasks.weak_exit_blocker_source(),
     ];
     exit_blocker_sources.append(&mut extra_exit_blockers);
 

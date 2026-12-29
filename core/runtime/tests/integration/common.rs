@@ -11,8 +11,8 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS,
-    ManagedWorktreeRootsProvider, StaticManagedWorktreeRoots, ThreadSubscription,
+    AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, ManagedWorktreeRootsProvider,
+    StaticManagedWorktreeRoots, ThreadSubscription,
     model::{CreateThread, ThreadChange, Turn, TurnItem},
 };
 use pamu_provider_api::ProviderCapabilities;
@@ -40,10 +40,6 @@ impl ProviderCapabilitiesTestExt for ProviderCapabilities {
 /// Allows the public baseline-capture budget and dispatch margin before provider entry.
 pub const WRITE_TURN_START_TIMEOUT: Duration =
     Duration::from_millis(CHECKPOINT_BASELINE_TIMEOUT_MS + 1_000);
-
-/// Allows post-turn capture and the next baseline before a queued writer enters its provider.
-pub const WRITE_TURN_PROMOTION_TIMEOUT: Duration =
-    Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS + CHECKPOINT_BASELINE_TIMEOUT_MS + 1_000);
 
 /// Lists published snapshot fixture files in descending modification order.
 pub fn database_snapshots(data_dir: &Path) -> Vec<PathBuf> {

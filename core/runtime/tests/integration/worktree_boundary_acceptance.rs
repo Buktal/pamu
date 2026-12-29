@@ -309,19 +309,19 @@ async fn parallel_worktree_writes_and_concurrent_local_git_commits_without_block
         turn_a
     );
 
-    // Worktree A rejects local Git writes while holding its Write Lease.
-    let busy_stage = services
+    // Worktree A permits local Git writes concurrently while its Agent turn runs.
+    let staged_a = services
         .git
         .stage_files(root_a.clone(), vec!["a_local.txt".into()])
         .await
-        .unwrap_err();
-    assert_eq!(busy_stage.code(), CommandFailureCode::GitWriteLeaseBusy);
-    let busy_branch = services
+        .unwrap();
+    assert_eq!(staged_a.staged.len(), 1);
+    let branch_a = services
         .git
-        .create_branch(root_a.clone(), "feat/blocked-on-a".into(), None)
+        .create_branch(root_a.clone(), "feat/concurrent-on-a".into(), None)
         .await
-        .unwrap_err();
-    assert_eq!(busy_branch.code(), CommandFailureCode::GitWriteLeaseBusy);
+        .unwrap();
+    assert!(branch_a.ok);
 
     // Worktree B executes full local Git writes (stage -> commit -> create branch) concurrently without blocking!
     let staged_b = services

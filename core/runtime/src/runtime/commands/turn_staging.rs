@@ -1,7 +1,7 @@
 //! Off-lock turn snapshot loading, input/reference validation, attachment commit/rollback,
-//! and write-lease / post-compaction queue staging.
+//! and post-compaction queue staging.
 
-use pamu_provider_api::{TurnInput, TurnStatus, WorkspaceBinding, WorkspaceReference};
+use pamu_provider_api::{TurnInput, TurnStatus, WorkspaceBinding};
 use uuid::Uuid;
 
 use crate::{
@@ -11,11 +11,6 @@ use crate::{
     runtime::{
         compaction::MAX_POST_COMPACTION_TURNS_PER_THREAD,
         state::{RuntimeInner, State},
-        write_lease::{LeaseAcquisition, lease_key_for_thread},
-    },
-    workspace_files::{
-        validate_remote_workspace_references,
-        validate_workspace_references as validate_workspace_references_sync,
     },
 };
 
@@ -70,11 +65,11 @@ pub(super) fn check_snapshot_idempotency(
     Ok(true)
 }
 
-/// Validates local worktree root availability and file references off-lock before claiming attachments.
+/// Validates local worktree root availability off-lock before claiming attachments.
+/// Workspace `@` references remain non-blocking and are passed through verbatim to the agent.
 pub(super) async fn validate_turn_execution_inputs_off_lock(
     binding: WorkspaceBinding,
     record: &Thread,
-    references: Vec<WorkspaceReference>,
 ) -> Result<(), RuntimeError> {
     let has_worktree = record.worktree_path.is_some();
     let execution_root = record.execution_root().to_path_buf();
@@ -83,21 +78,6 @@ pub(super) async fn validate_turn_execution_inputs_off_lock(
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::WorktreeRootUnavailable,
             ));
-        }
-        if !references.is_empty() {
-            match binding {
-                WorkspaceBinding::Local => {
-                    let results = validate_workspace_references_sync(&execution_root, &references)?;
-                    if results.iter().any(|item| !item.valid) {
-                        return Err(RuntimeError::WorkspaceFile(
-                            crate::error::WorkspaceFileError::InvalidReference,
-                        ));
-                    }
-                }
-                WorkspaceBinding::Remote => {
-                    validate_remote_workspace_references(&references)?;
-                }
-            }
         }
         Ok(())
     })
@@ -128,11 +108,11 @@ pub(super) async fn commit_claimed_off_lock(inner: &RuntimeInner, batch: Claimed
 /// Placement chosen under `State` lock right before live publication.
 pub(super) enum TurnPlacement {
     PostCompaction,
-    ImmediateOrQueued { initial_status: TurnStatus },
+    Immediate,
 }
 
 /// Validates under `State` lock that `thread_id` is mutable and eligible to accept a new turn,
-/// without mutating `write_leases` or `compactions` before off-lock SQLite persistence succeeds.
+/// without mutating `compactions` before off-lock SQLite persistence succeeds.
 pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<(), RuntimeError> {
     state.ensure_thread_mutable(thread_id)?;
     let status = state.thread_work_status(thread_id);
@@ -141,8 +121,7 @@ pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<
             crate::error::RuntimeCoreError::TurnInProgress,
         ));
     }
-    let queue_behind_compaction =
-        state.compactions.is_dedicated_compaction_active(thread_id) && !status.write_lease_queued;
+    let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id);
     if status.has_other_work_excluding_send_starting() && !queue_behind_compaction {
         return Err(RuntimeError::Core(
             crate::error::RuntimeCoreError::TurnInProgress,
@@ -162,8 +141,8 @@ pub(super) fn validate_turn_can_stage(state: &State, thread_id: Uuid) -> Result<
     Ok(())
 }
 
-/// Stages lease/queue placement and builds the published `Turn` row under the same `State` lock
-/// that immediately inserts `live_turns` / `post_compaction_turns` and broadcasts `TurnAdded`.
+/// Stages turn placement under the same `State` lock that immediately inserts `live_turns` or
+/// `post_compaction_turns` and broadcasts `TurnAdded`.
 pub(super) fn stage_turn_placement(
     state: &mut State,
     thread_id: Uuid,
@@ -174,48 +153,21 @@ pub(super) fn stage_turn_placement(
     now_ms: i64,
 ) -> Result<(Turn, TurnPlacement), RuntimeError> {
     validate_turn_can_stage(state, thread_id)?;
-    let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id)
-        && !state.write_leases.has_queued_turn(thread_id);
-    if queue_behind_compaction {
-        let turn = build_standard_turn(
-            turn_id,
-            next_ordinal,
-            record,
-            input,
-            TurnStatus::Queued,
-            None,
-            now_ms,
-        );
-        return Ok((turn, TurnPlacement::PostCompaction));
-    }
-
-    let lease_result = if input.permission_mode.requires_write_lease() {
-        let identity_key = lease_key_for_thread(record);
-        Some(
-            state
-                .write_leases
-                .acquire_or_enqueue(identity_key, thread_id, turn_id, input.clone()),
-        )
-    } else {
-        None
-    };
-    let (initial_status, queue_summary) = match lease_result {
-        Some(LeaseAcquisition::Queued { position, blocker }) => (
-            TurnStatus::Queued,
-            Some(state.build_queue_summary(position, blocker)),
-        ),
-        _ => (TurnStatus::Starting, None),
-    };
+    let queue_behind_compaction = state.compactions.is_dedicated_compaction_active(thread_id);
     let turn = build_standard_turn(
         turn_id,
         next_ordinal,
         record,
         input,
-        initial_status,
-        queue_summary,
+        TurnStatus::Starting,
         now_ms,
     );
-    Ok((turn, TurnPlacement::ImmediateOrQueued { initial_status }))
+    let placement = if queue_behind_compaction {
+        TurnPlacement::PostCompaction
+    } else {
+        TurnPlacement::Immediate
+    };
+    Ok((turn, placement))
 }
 
 /// Constructs a `TurnKind::Standard` row prior to SQLite insertion or live publication.
@@ -225,7 +177,6 @@ pub(super) fn build_standard_turn(
     record: &Thread,
     input: &TurnInput,
     status: TurnStatus,
-    queue: Option<crate::model::TurnQueueSummary>,
     started_at: i64,
 ) -> Turn {
     Turn {
@@ -242,7 +193,6 @@ pub(super) fn build_standard_turn(
         attachments: input.attachments.clone(),
         references: input.references.clone(),
         skills: input.skills.clone(),
-        queue,
         error: None,
         items: Vec::new(),
         failure: None,

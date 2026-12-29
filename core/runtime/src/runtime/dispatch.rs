@@ -543,7 +543,6 @@ impl State {
                     turn_id,
                     TurnStatusUpdate {
                         status: TurnStatus::Running,
-                        queue: None,
                         error: None,
                         failure: None,
                         completed_at: None,
@@ -680,7 +679,7 @@ impl State {
     }
 
     /// Flushes queued deltas, settles open items, builds redacted failure detail when failed,
-    /// enqueues terminal persistence, releases write leases, and triggers compaction hooks.
+    /// enqueues terminal persistence, and triggers compaction hooks.
     pub(super) fn finish(
         &mut self,
         thread_id: Uuid,
@@ -732,16 +731,12 @@ impl State {
             turn_id,
             TurnStatusUpdate {
                 status,
-                queue: None,
                 error,
                 failure: failure_detail,
                 completed_at: Some(now_ms),
             },
         );
 
-        // Always release the workspace write lease synchronously when a turn settles so subscribers
-        // observing terminal `TurnState` never race a lingering lease (post-turn checkpoint `after`
-        // capture already ran off-lock in `connection/session.rs` prior to entering `finish`).
         self.settle_turn_handoff_and_cursor_on_finish(
             thread_id,
             turn_id,
@@ -749,10 +744,9 @@ impl State {
             is_compaction_turn,
             now_ms,
         );
-        self.release_write_lease_and_promote(thread_id, Some(turn_id));
         self.on_turn_finished_compaction_hooks(thread_id, turn_id);
 
-        // Clean up any orphaned `capturing` baseline ref off-lock without retaining the write lease.
+        // Clean up any orphaned `capturing` baseline ref off-lock.
         self.spawn_orphaned_before_checkpoint_cleanup(thread_id, turn_id);
     }
 }

@@ -149,16 +149,7 @@ impl AgentRuntime {
                 crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
             ));
         }
-        let next_mode = if existing.side_chat_parent_thread_id.is_some() {
-            if permission_mode.is_some_and(|mode| mode != PermissionMode::ReadOnly) {
-                return Err(RuntimeError::Core(
-                    crate::error::RuntimeCoreError::CommandConflict,
-                ));
-            }
-            PermissionMode::ReadOnly
-        } else {
-            permission_mode.unwrap_or(existing.permission_mode)
-        };
+        let next_mode = permission_mode.unwrap_or(existing.permission_mode);
         let next_model = match model_id {
             Some(value) => value
                 .as_deref()

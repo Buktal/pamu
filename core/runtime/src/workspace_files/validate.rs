@@ -1,26 +1,27 @@
-//! Unified `realpath`-bounded workspace path boundary shared across `@` reference validation,
-//! single-level lazy directory listing, search, read-only file preview, and controlled external open/reveal.
-//! Rejects path traversal, drive/absolute paths, `.git` metadata segments (including NTFS trailing
-//! dots/spaces, ADS `:`, and `GIT~1`), out-of-workspace symlinks, broken/cyclic symlinks, and unreadable entries.
+//! Split workspace path boundary distinguishing read-only browsing/preview/reference resolution
+//! from strictly contained file serving and destructive operations.
+//! Read-only resolution follows symlinks and Windows NTFS junctions targeting local non-network
+//! paths, bounds hop chains against cycles, blocks SMB/UNC network paths, rejects traversal,
+//! drive/absolute paths, NUL bytes, and obfuscated NTFS `.git` aliases, and permits explicit
+//! read-only file access inside `.git/` (e.g. `.git/config`, `.git/hooks/*`).
 
 use std::{
-    collections::HashSet,
     fs,
     io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
 
-use pamu_platform::paths::is_within_canonical_root;
+use pamu_platform::paths::{
+    LocalPathError, is_within_canonical_root, resolve_local_canonical_path,
+    resolve_local_canonical_path_from_base,
+};
 use pamu_provider_api::{WorkspaceReference, WorkspaceReferenceKind};
 
 use crate::RuntimeError;
 
 use super::{WorkspaceReferenceIssue, WorkspaceReferenceValidation};
 
-/// Maximum symlink indirection hops inspected when diagnosing a broken or cyclic symlink.
-const MAX_SYMLINK_DIAGNOSTIC_HOPS: usize = 40;
-
-/// Canonical filesystem path proven to reside strictly inside one workspace root without touching `.git` metadata.
+/// Resolved path returned by the read-only workspace path boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ResolvedWorkspacePath {
     pub(crate) canonical_path: PathBuf,
@@ -28,51 +29,41 @@ pub(crate) struct ResolvedWorkspacePath {
     pub(crate) is_symlink: bool,
 }
 
-/// Validates and resolves one non-empty workspace-relative path against an already-canonicalized workspace root.
-pub(crate) fn resolve_workspace_path(
+/// Validates and resolves one workspace-relative path under the read-only policy:
+/// allows local non-network symlinks/Windows NTFS junctions, blocks traversal and UNC/network
+/// targets, and allows explicit readable files under `.git/` only when `allow_git_files` is true.
+pub(crate) fn resolve_workspace_path_readonly(
     canonical_root: &Path,
     raw_relative_path: &str,
+    allow_git_files: bool,
 ) -> Result<ResolvedWorkspacePath, WorkspaceReferenceIssue> {
-    let Some(rel_path) = parse_safe_relative_path(raw_relative_path) else {
-        return Err(WorkspaceReferenceIssue::OutOfWorkspace);
-    };
+    let rel_path = if allow_git_files {
+        parse_safe_relative_path_allowing_git(raw_relative_path)
+    } else {
+        parse_safe_relative_path(raw_relative_path)
+    }
+    .ok_or(WorkspaceReferenceIssue::OutOfWorkspace)?;
 
-    let candidate = canonical_root.join(&rel_path);
-    let metadata = match fs::symlink_metadata(&candidate) {
-        Ok(meta) => meta,
-        Err(error) => {
-            let issue = match error.kind() {
-                ErrorKind::NotFound => WorkspaceReferenceIssue::Missing,
-                _ => WorkspaceReferenceIssue::Unreadable,
-            };
-            return Err(issue);
-        }
-    };
+    let (resolved, is_symlink) = resolve_local_canonical_path_from_base(canonical_root, &rel_path)
+        .map_err(local_path_error_to_issue)?;
 
-    let resolved = match dunce::canonicalize(&candidate) {
-        Ok(path) => path,
-        Err(error) => {
-            let issue =
-                classify_canonicalize_failure(canonical_root, &candidate, &metadata, &error);
-            return Err(issue);
-        }
-    };
-
-    if !is_within_canonical_root(canonical_root, &resolved)
-        || contains_git_metadata_relative(canonical_root, &resolved)
-    {
+    let targets_git_path = path_has_exact_git_segment(&rel_path)
+        || (is_within_canonical_root(canonical_root, &resolved)
+            && contains_git_metadata_relative(canonical_root, &resolved));
+    if targets_git_path && (!allow_git_files || !resolved.is_file()) {
         return Err(WorkspaceReferenceIssue::OutOfWorkspace);
     }
 
     Ok(ResolvedWorkspacePath {
         canonical_path: resolved,
         relative_path: format_posix_relative(&rel_path),
-        is_symlink: metadata.file_type().is_symlink(),
+        is_symlink,
     })
 }
 
 /// Resolves an optional workspace-relative directory (`None`, `""`, `"."`, or `"./"` maps to root)
-/// through the unified workspace path boundary and verifies the canonical target is a directory.
+/// through the read-only directory boundary (allowing local non-network junctions/symlinks while
+/// keeping `.git` directories blocked) and verifies the target is a directory.
 pub(crate) fn resolve_workspace_directory_path(
     canonical_root: &Path,
     relative_dir: Option<&str>,
@@ -86,8 +77,8 @@ pub(crate) fn resolve_workspace_directory_path(
         });
     }
 
-    let resolved =
-        resolve_workspace_path(canonical_root, trimmed).map_err(issue_to_runtime_error)?;
+    let resolved = resolve_workspace_path_readonly(canonical_root, trimmed, false)
+        .map_err(issue_to_runtime_error)?;
     if !resolved.canonical_path.is_dir() {
         return Err(RuntimeError::WorkspaceFile(
             crate::error::WorkspaceFileError::PathNotDirectory,
@@ -97,7 +88,8 @@ pub(crate) fn resolve_workspace_directory_path(
 }
 
 /// Resolves a workspace file or directory path for controlled host operations (`open_path` / `reveal_item_in_dir`).
-/// Allows empty or `"."` to resolve the workspace root itself while enforcing the unified boundary on all other inputs.
+/// Allows empty or `"."` to resolve the root, follows local non-network symlinks/junctions, and
+/// permits explicit readable `.git/*` files.
 pub(crate) fn resolve_workspace_entry(
     workspace_root: &Path,
     relative_path: &str,
@@ -111,7 +103,7 @@ pub(crate) fn resolve_workspace_entry(
             is_symlink: false,
         });
     }
-    resolve_workspace_path(&canonical_root, trimmed).map_err(issue_to_runtime_error)
+    resolve_workspace_path_readonly(&canonical_root, trimmed, true).map_err(issue_to_runtime_error)
 }
 
 /// Maps a low-level path boundary validation issue to the corresponding public `RuntimeError`.
@@ -129,12 +121,12 @@ pub(crate) fn issue_to_runtime_error(issue: WorkspaceReferenceIssue) -> RuntimeE
     }
 }
 
-/// Validates one structured workspace reference against an already-canonicalized workspace root.
+/// Validates one structured workspace reference against the read-only workspace path boundary.
 pub(super) fn validate_single_reference(
     canonical_root: &Path,
     reference: &WorkspaceReference,
 ) -> WorkspaceReferenceValidation {
-    match resolve_workspace_path(canonical_root, &reference.relative_path) {
+    match resolve_workspace_path_readonly(canonical_root, &reference.relative_path, true) {
         Ok(resolved) => verify_readability(reference, &resolved.canonical_path),
         Err(issue) => invalid_reference(reference, issue),
     }
@@ -211,72 +203,53 @@ fn io_error_to_issue(error: &std::io::Error) -> WorkspaceReferenceIssue {
     }
 }
 
-/// Classifies why `dunce::canonicalize` failed for an existing path (detecting escaped symlinks, `.git` targets, cycles, or dangling links).
-fn classify_canonicalize_failure(
-    canonical_root: &Path,
-    candidate: &Path,
-    metadata: &fs::Metadata,
-    error: &std::io::Error,
-) -> WorkspaceReferenceIssue {
-    if metadata.file_type().is_symlink() {
-        let mut current = candidate.to_path_buf();
-        let mut seen = HashSet::new();
-        for _ in 0..MAX_SYMLINK_DIAGNOSTIC_HOPS {
-            if !seen.insert(current.clone()) {
-                return WorkspaceReferenceIssue::Unreadable;
-            }
-            let Ok(target) = fs::read_link(&current) else {
-                break;
-            };
-            let next = if target.is_absolute() {
-                target
-            } else {
-                current
-                    .parent()
-                    .map(|parent| parent.join(&target))
-                    .unwrap_or(target)
-            };
-            let normalized = normalize_lexical_path(&next);
-            if !is_within_canonical_root(canonical_root, &normalized)
-                || contains_git_metadata_relative(canonical_root, &normalized)
-            {
-                return WorkspaceReferenceIssue::OutOfWorkspace;
-            }
-            match fs::symlink_metadata(&normalized) {
-                Ok(meta) if meta.file_type().is_symlink() => {
-                    current = normalized;
-                }
-                Ok(_) => break,
-                Err(err) if err.kind() == ErrorKind::NotFound => {
-                    return WorkspaceReferenceIssue::Missing;
-                }
-                Err(_) => return WorkspaceReferenceIssue::Unreadable,
-            }
+/// Maps a `LocalPathError` into the corresponding `WorkspaceReferenceIssue`.
+pub(crate) fn local_path_error_to_issue(error: LocalPathError) -> WorkspaceReferenceIssue {
+    match error {
+        LocalPathError::NetworkPath | LocalPathError::AboveRoot => {
+            WorkspaceReferenceIssue::OutOfWorkspace
         }
-        return WorkspaceReferenceIssue::Unreadable;
+        LocalPathError::TooManyHops => WorkspaceReferenceIssue::Unreadable,
+        LocalPathError::Io(err) => io_error_to_issue(&err),
     }
-
-    io_error_to_issue(error)
-}
-
-/// Normalizes `.` and `..` lexically for diagnosing broken symlink targets that do not exist on disk.
-fn normalize_lexical_path(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
 }
 
 /// Parses and validates a clean workspace-relative path, rejecting absolute paths, drive prefixes,
 /// `..` traversal segments, NUL bytes, and `.git` metadata segments.
 pub(crate) fn parse_safe_relative_path(raw: &str) -> Option<PathBuf> {
+    parse_relative_path_inner(raw, false)
+}
+
+/// Parses a workspace-relative path permitting exact case-insensitive `.git` segments only when
+/// addressing nested files (e.g. `.git/config`, `.git/hooks/*`), while still rejecting traversal,
+/// drive/absolute paths, NUL bytes, ADS `:`, and obfuscated NTFS `.git` aliases.
+pub(crate) fn parse_safe_relative_path_allowing_git(raw: &str) -> Option<PathBuf> {
+    let clean = parse_relative_path_inner(raw, true)?;
+    let segments: Vec<&str> = clean
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect();
+    if segments.len() == 1 && segments[0].eq_ignore_ascii_case(".git") {
+        return None;
+    }
+    Some(clean)
+}
+
+/// Returns whether any normal component of `path` is an exact case-insensitive `.git` segment.
+fn path_has_exact_git_segment(path: &Path) -> bool {
+    path.components().any(|component| match component {
+        Component::Normal(part) => part
+            .to_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(".git")),
+        _ => false,
+    })
+}
+
+/// Shared parser enforcing traversal, absolute, drive-letter, NUL, ADS, and `.git` alias rules.
+fn parse_relative_path_inner(raw: &str, allow_exact_git: bool) -> Option<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
@@ -304,7 +277,12 @@ pub(crate) fn parse_safe_relative_path(raw: &str) -> Option<PathBuf> {
         if segment.is_empty() || segment == "." {
             continue;
         }
-        if segment == ".." || is_git_metadata_name(segment) {
+        if segment == ".." {
+            return None;
+        }
+        if is_git_metadata_name(segment)
+            && !(allow_exact_git && segment.eq_ignore_ascii_case(".git"))
+        {
             return None;
         }
         #[cfg(windows)]
@@ -367,13 +345,21 @@ pub(crate) fn contains_git_metadata_relative(canonical_root: &Path, resolved: &P
         .any(is_git_metadata_name)
 }
 
-/// Canonicalizes a registered local workspace directory before filesystem access.
+/// Canonicalizes a registered local workspace directory under the non-network path boundary.
 pub(crate) fn canonicalize_workspace_root(root: &Path) -> Result<PathBuf, RuntimeError> {
-    let canonical = dunce::canonicalize(root).map_err(|error| match error.kind() {
-        ErrorKind::NotFound | ErrorKind::NotADirectory => {
-            RuntimeError::Core(crate::error::RuntimeCoreError::WorkspaceNotFound)
+    let (canonical, _) = resolve_local_canonical_path(root).map_err(|error| match error {
+        LocalPathError::NetworkPath | LocalPathError::AboveRoot => {
+            RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidPath)
         }
-        _ => RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable),
+        LocalPathError::TooManyHops => {
+            RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)
+        }
+        LocalPathError::Io(io_err) => match io_err.kind() {
+            ErrorKind::NotFound | ErrorKind::NotADirectory => {
+                RuntimeError::Core(crate::error::RuntimeCoreError::WorkspaceNotFound)
+            }
+            _ => RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable),
+        },
     })?;
     if !canonical.is_dir() {
         return Err(RuntimeError::Core(
@@ -395,32 +381,24 @@ pub(crate) fn validate_workspace_references(
         .collect())
 }
 
-/// Validates relative reference syntax for remote workspaces without local filesystem access.
-pub(crate) fn validate_remote_workspace_references(
-    references: &[WorkspaceReference],
-) -> Result<(), RuntimeError> {
-    for reference in references {
-        if parse_safe_relative_path(&reference.relative_path).is_none() {
-            return Err(RuntimeError::WorkspaceFile(
-                crate::error::WorkspaceFileError::InvalidReference,
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Resolves a workspace-relative regular file through the unified `.git`-shielded path boundary.
+/// Strictly resolves a workspace-relative regular file confined inside `canonical_root` without
+/// touching `.git` metadata or external symlink/junction targets (used by loopback HTTP preview).
 pub fn resolve_contained_workspace_file(
     canonical_root: &Path,
     raw_relative_path: &str,
 ) -> Result<PathBuf, WorkspaceReferenceIssue> {
-    let resolved = resolve_workspace_path(canonical_root, raw_relative_path)?;
-    let meta = fs::metadata(&resolved.canonical_path).map_err(|error| match error.kind() {
-        ErrorKind::NotFound => WorkspaceReferenceIssue::Missing,
-        _ => WorkspaceReferenceIssue::Unreadable,
-    })?;
+    let rel_path = parse_safe_relative_path(raw_relative_path)
+        .ok_or(WorkspaceReferenceIssue::OutOfWorkspace)?;
+    let (resolved, _) = resolve_local_canonical_path_from_base(canonical_root, &rel_path)
+        .map_err(local_path_error_to_issue)?;
+    if !is_within_canonical_root(canonical_root, &resolved)
+        || contains_git_metadata_relative(canonical_root, &resolved)
+    {
+        return Err(WorkspaceReferenceIssue::OutOfWorkspace);
+    }
+    let meta = fs::metadata(&resolved).map_err(|error| io_error_to_issue(&error))?;
     if !meta.is_file() {
         return Err(WorkspaceReferenceIssue::OutOfWorkspace);
     }
-    Ok(resolved.canonical_path)
+    Ok(resolved)
 }

@@ -85,7 +85,6 @@ fn build_compaction_turn(staging: &CompactionTurnStaging<'_>) -> Turn {
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: vec![staging.item.clone()],
         failure: None,
@@ -170,7 +169,7 @@ fn enqueue_compaction_turn(
             turn_id,
             next_ordinal: fresh.next_ordinal,
             record: &fresh.record,
-            status: TurnStatus::Queued,
+            status: TurnStatus::Starting,
             item,
             now_ms,
         },
@@ -321,7 +320,7 @@ struct CompactionFinalization {
     fresh: CompactStoreSnapshot,
     runtime_launch: pamu_provider_api::ResolvedProviderLaunch,
     provider: Arc<dyn pamu_provider_api::ProviderAdapter>,
-    workspace_trust: pamu_provider_api::WorkspaceSessionTrustPolicy,
+    workspace_trust: pamu_provider_api::SessionMcpPolicy,
     notices: Vec<pamu_provider_api::ProviderNotice>,
 }
 
@@ -394,7 +393,7 @@ impl AgentRuntime {
                 .context_usage
                 .and_then(|u| u32::try_from(u.used_tokens).ok());
             let (initial_status, initial_compaction_status) = if has_busy_turn {
-                (TurnStatus::Queued, CompactionStatus::Queued)
+                (TurnStatus::Starting, CompactionStatus::Queued)
             } else {
                 (TurnStatus::Starting, CompactionStatus::Running)
             };
@@ -551,7 +550,7 @@ impl AgentRuntime {
         let workspace_trust = self
             .inner
             .extensions
-            .resolve_workspace_trust_policy_with_mcps(
+            .resolve_session_mcp_policy(
                 record.workspace_id,
                 record.execution_root().to_path_buf(),
                 servers,

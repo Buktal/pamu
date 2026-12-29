@@ -4,7 +4,6 @@
 
 use std::{collections::HashSet, future::Future, sync::Weak};
 
-use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
 
 use super::state::{RuntimeInner, State};
@@ -101,7 +100,6 @@ pub(in crate::runtime) struct ThreadWorkStatus {
     pub pre_dispatch: bool,
     pub starting_send: bool,
     pub reconfiguring: bool,
-    pub write_lease_queued: bool,
     pub compaction_active: bool,
     pub compaction_starting: bool,
     pub compaction_queued: bool,
@@ -124,9 +122,9 @@ impl ThreadWorkStatus {
             || self.compaction_promoting
     }
 
-    /// Returns whether the thread has any queued write-lease, compaction, or post-compaction work.
+    /// Returns whether the thread has any queued compaction or post-compaction work.
     pub(in crate::runtime) fn has_queued_work(self) -> bool {
-        self.write_lease_queued || self.compaction_queued || self.post_compaction_queued
+        self.compaction_queued || self.post_compaction_queued
     }
 
     /// Returns whether the thread has any active or queued turn or compaction work.
@@ -142,7 +140,6 @@ impl ThreadWorkStatus {
             || self.pre_dispatch
             || self.starting_send
             || self.reconfiguring
-            || self.write_lease_queued
             || self.compaction_promoting
             || self.post_compaction_queued
     }
@@ -153,7 +150,6 @@ impl ThreadWorkStatus {
             || self.live_active_turn
             || self.pre_dispatch
             || self.reconfiguring
-            || self.write_lease_queued
             || self.compaction_active
             || self.compaction_starting
             || self.compaction_queued
@@ -172,16 +168,16 @@ impl State {
     /// Computes the canonical `ThreadWorkStatus` truth table for `thread_id` without I/O.
     pub(in crate::runtime) fn thread_work_status(&self, thread_id: Uuid) -> ThreadWorkStatus {
         let conn = self.connections.get(&thread_id);
-        let live_active_turn = self.live_turns.get(&thread_id).is_some_and(|live| {
-            !live.status().is_terminal() && live.status() != TurnStatus::Queued
-        });
+        let live_active_turn = self
+            .live_turns
+            .get(&thread_id)
+            .is_some_and(|live| !live.status().is_terminal());
         ThreadWorkStatus {
             connection_turn: conn.is_some_and(|c| c.turn.is_some()),
             live_active_turn,
             pre_dispatch: self.pre_dispatch_turns.contains_key(&thread_id),
             starting_send: self.starting_send_turns.contains(&thread_id),
             reconfiguring: self.reconfiguring_threads.contains(&thread_id),
-            write_lease_queued: self.write_leases.has_queued_turn(thread_id),
             compaction_active: self.compactions.is_any_active(thread_id),
             compaction_starting: self.compactions.is_starting(thread_id),
             compaction_queued: self.compactions.has_queued(thread_id),
@@ -200,9 +196,6 @@ impl State {
         ids.extend(self.pre_dispatch_turns.keys().copied());
         ids.extend(self.starting_send_turns.iter().copied());
         ids.extend(self.reconfiguring_threads.iter().copied());
-        for (thread_id, _) in self.write_leases.all_queued() {
-            ids.insert(thread_id);
-        }
         ids.extend(self.compactions.active.keys().copied());
         ids.extend(self.compactions.queued.keys().copied());
         ids.extend(self.compactions.starting.iter().copied());

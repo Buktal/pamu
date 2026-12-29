@@ -17,7 +17,6 @@ use serde_json::Value;
 
 use crate::extensions::{
     McpConflictState, McpServerSource, McpServerState, McpServerStatus, WorkspaceMcpDeclaration,
-    compute_declaration_digest,
 };
 
 use super::native_import::build_native_import_preview;
@@ -153,7 +152,7 @@ pub fn fingerprint_user_mcp_config(config: &ExternalMcpServerConfig) -> String {
             "url": redact_url(&remote.url, UrlRedactionPolicy::ExtensionDeclaration),
         }),
     };
-    compute_declaration_digest(payload.to_string().as_bytes())
+    pamu_provider_api::util::sha256_hex(payload.to_string().as_bytes())
 }
 
 /// Computes a stable conflict-comparison fingerprint for a workspace `.mcp.json` declaration.
@@ -180,7 +179,7 @@ pub fn fingerprint_workspace_mcp(decl: &WorkspaceMcpDeclaration) -> String {
                 .map(|url| redact_url(url, UrlRedactionPolicy::ExtensionDeclaration)),
         }),
     };
-    compute_declaration_digest(payload.to_string().as_bytes())
+    pamu_provider_api::util::sha256_hex(payload.to_string().as_bytes())
 }
 
 /// Applies honest conflict classification across User Pamu, Workspace `.mcp.json`, and
@@ -221,7 +220,7 @@ pub fn reconcile_conflict_states(
             state.conflict_state = McpConflictState::ShadowedByUser;
             continue;
         }
-        let is_pamu_active = state.enabled && state.status != McpServerStatus::Untrusted;
+        let is_pamu_active = state.enabled;
         let fp = pamu_fingerprints
             .get(&state.id)
             .cloned()
@@ -263,9 +262,6 @@ pub fn reconcile_conflict_states(
             transport_kind: native.transport_kind,
             enabled: native_enabled,
             status: McpServerStatus::Disconnected,
-            trust_status: None,
-            declaration_digest: None,
-            redacted_declaration_json: None,
             conflict_state,
             tool_count: None,
             tools: Vec::new(),
@@ -444,7 +440,7 @@ fn parse_json_mcp_entry(
         url,
         env,
         headers,
-        fingerprint: compute_declaration_digest(fp_payload.to_string().as_bytes()),
+        fingerprint: pamu_provider_api::util::sha256_hex(fp_payload.to_string().as_bytes()),
     })
 }
 
@@ -612,7 +608,7 @@ fn parse_codex_toml_mcp_entry(
         url,
         env,
         headers,
-        fingerprint: compute_declaration_digest(payload.to_string().as_bytes()),
+        fingerprint: pamu_provider_api::util::sha256_hex(payload.to_string().as_bytes()),
     })
 }
 

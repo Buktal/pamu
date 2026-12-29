@@ -15,7 +15,6 @@ use crate::{
         },
         state::{PreDispatchState, RuntimeInner, State, TurnStatusUpdate},
         work_status::ThreadSlotGuard,
-        write_lease::{LeaseAcquisition, lease_key_for_thread},
     },
     support::now_epoch_millis,
     turn::live::LiveTurnState,
@@ -74,7 +73,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
             let fingerprint = std::mem::take(&mut mcps.fingerprint);
             let trust = inner
                 .extensions
-                .resolve_workspace_trust_policy_with_mcps(
+                .resolve_session_mcp_policy(
                     rec.workspace_id,
                     rec.execution_root().to_path_buf(),
                     servers,
@@ -85,7 +84,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
         }
         _ => (
             crate::extensions::PreparedSessionMcps::default(),
-            pamu_provider_api::WorkspaceSessionTrustPolicy::default(),
+            pamu_provider_api::SessionMcpPolicy::default(),
         ),
     };
     let queued_turn_id = queued.turn_id;
@@ -144,7 +143,7 @@ struct PromotedCompactionInputs {
     resolved: Option<Result<ResolvedProviderLaunch, crate::RuntimeError>>,
     store_state: Option<PromotedCompactionStoreState>,
     notices: Vec<pamu_provider_api::ProviderNotice>,
-    workspace_trust: pamu_provider_api::WorkspaceSessionTrustPolicy,
+    workspace_trust: pamu_provider_api::SessionMcpPolicy,
 }
 
 /// Validates pre-loaded compaction inputs and dispatches under `State` lock with zero blocking I/O.
@@ -224,7 +223,6 @@ fn dispatch_promoted_compaction_locked(
         queued.turn_id,
         TurnStatusUpdate {
             status: TurnStatus::Starting,
-            queue: None,
             error: None,
             failure: None,
             completed_at: None,
@@ -260,7 +258,6 @@ fn fail_promoted_post_compaction_turn(
         turn_id,
         TurnStatusUpdate {
             status: TurnStatus::Failed,
-            queue: None,
             error: Some(message),
             failure: None,
             completed_at: Some(now_epoch_millis()),
@@ -269,8 +266,8 @@ fn fail_promoted_post_compaction_turn(
     state.advance_compaction_or_post_queue(thread_id);
 }
 
-/// Promotes a normal user turn queued behind a completed compaction turn, acquiring its write
-/// lease (if needed) and delegating off-lock pre-dispatch to `dispatch_prepared_turn`.
+/// Promotes a normal user turn queued behind a completed compaction turn and delegates
+/// off-lock pre-dispatch to `dispatch_prepared_turn`.
 pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
     weak_inner: Weak<RuntimeInner>,
     thread_id: Uuid,
@@ -293,7 +290,6 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
                 next.turn_id,
                 TurnStatusUpdate {
                     status: TurnStatus::Interrupted,
-                    queue: None,
                     error: None,
                     failure: None,
                     completed_at: Some(now_ms),
@@ -312,7 +308,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
         .await
         .ok()
         .flatten()
-        .filter(|turn| turn.status == TurnStatus::Queued);
+        .filter(|turn| turn.status == TurnStatus::Starting);
     let resolved = inner.instance_resolver.resolve_for_turn(&record);
     let (_removal_guard, resolved) = match resolved {
         Ok(launch) => match enter_local_worktree_guard(&inner, &record, &launch) {
@@ -337,7 +333,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
             resolved,
         );
         // Arm `PreDispatchTurnGuard` before dropping `state` so cancellation during
-        // `persist.finish` still settles `Starting` and releases any acquired write lease.
+        // `persist.finish` still settles `Starting`.
         let guard = ready.is_some().then(|| {
             PreDispatchTurnGuard::new(
                 Arc::downgrade(&inner),
@@ -360,7 +356,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
                 turn_id: next_turn_id,
                 record,
                 input,
-                launch: PreDispatchLaunch::Resolved {
+                launch: PreDispatchLaunch {
                     runtime_launch: Box::new(runtime_launch),
                     provider,
                 },
@@ -371,8 +367,8 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
     }
 }
 
-/// Validates thread liveness, acquires any required write lease, and registers `pre_dispatch_turns`
-/// for a promoted post-compaction normal turn under `Mutex<State>`.
+/// Validates thread liveness and registers `pre_dispatch_turns` for a promoted post-compaction
+/// normal turn under `Mutex<State>`.
 pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
     state: &mut State,
     inner: &RuntimeInner,
@@ -391,7 +387,6 @@ pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
             next.turn_id,
             TurnStatusUpdate {
                 status: TurnStatus::Interrupted,
-                queue: None,
                 error: Some(crate::storage::INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
                 failure: None,
                 completed_at: Some(now_epoch_millis()),
@@ -400,7 +395,7 @@ pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
         return None;
     }
     let status = state.thread_work_status(thread_id);
-    if status.has_active_work() || status.write_lease_queued {
+    if status.has_active_work() {
         // Re-queue at the front so a racing active execution never drops or orphans this turn.
         state
             .compactions
@@ -435,33 +430,11 @@ pub(in crate::runtime) fn stage_promoted_post_compaction_turn(
     state
         .live_turns
         .insert(thread_id, LiveTurnState::new(&persisted_turn));
-    if next.input.permission_mode.requires_write_lease() {
-        let key = lease_key_for_thread(record);
-        if let LeaseAcquisition::Queued { position, blocker } = state
-            .write_leases
-            .acquire_or_enqueue(key, thread_id, next.turn_id, next.input.clone())
-        {
-            let summary = state.build_queue_summary(position, blocker);
-            state.set_status(
-                thread_id,
-                next.turn_id,
-                TurnStatusUpdate {
-                    status: TurnStatus::Queued,
-                    queue: Some(summary),
-                    error: None,
-                    failure: None,
-                    completed_at: None,
-                },
-            );
-            return None;
-        }
-    }
     state.set_status(
         thread_id,
         next.turn_id,
         TurnStatusUpdate {
             status: TurnStatus::Starting,
-            queue: None,
             error: None,
             failure: None,
             completed_at: None,

@@ -222,42 +222,239 @@ fn discovers_rules_across_plain_dir_git_subdirs_and_attributes_by_provider() {
     assert_eq!(plain_res.rules[0].display_path, "CLAUDE.md");
 }
 
-/// Verifies symlink/NTFS junction escape is blocked cleanly and produces an explicit diagnostic.
+/// Verifies local non-network symlinks/NTFS junctions in rules and skills are discovered,
+/// resolved cleanly for invocation, and cyclic rule directory links do not duplicate entries.
 #[test]
-fn blocks_symlink_and_junction_escapes_in_rules_and_skills() {
+fn allows_local_external_symlinks_and_junctions_in_rules_and_skills() {
     let tmp = tempfile::tempdir().unwrap();
-    let outside = tmp.path().join("outside-secret");
-    fs::create_dir_all(outside.join("escaped-skill")).unwrap();
-    fs::write(outside.join("secret-rule.md"), "TOP_SECRET_OUTSIDE_RULE").unwrap();
+    let outside = tmp.path().join("outside-shared");
+    fs::create_dir_all(outside.join("shared-skill")).unwrap();
+    fs::write(outside.join("shared-rule.md"), "# Shared Outside Rule").unwrap();
     fs::write(
-        outside.join("escaped-skill/SKILL.md"),
-        "---\nname: escaped\ndescription: outside secret skill\n---\n",
+        outside.join("shared-skill/SKILL.md"),
+        "---\nname: shared-skill\ndescription: outside shared skill\n---\n",
     )
     .unwrap();
 
     let ws = tmp.path().join("workspace");
+    let nested = ws.join("packages/app");
     fs::create_dir_all(ws.join(".claude")).unwrap();
+    fs::create_dir_all(nested.join(".claude")).unwrap();
     fs::create_dir_all(ws.join(".agents")).unwrap();
     create_dir_link(&ws.join(".claude").join("rules"), &outside);
+    create_dir_link(&nested.join(".claude").join("rules"), &outside);
     create_dir_link(&ws.join(".agents").join("skills"), &outside);
 
-    let rules_res = discover_project_rules(Some(Uuid::new_v4()), Some(&ws), Some("claude"), None);
-    assert!(rules_res.rules.is_empty());
+    let rules_res =
+        discover_project_rules(Some(Uuid::new_v4()), Some(&nested), Some("claude"), None);
+    assert_eq!(rules_res.rules.len(), 1);
+    assert_eq!(rules_res.rules[0].title, "shared-rule.md");
+    assert_eq!(
+        rules_res.rules[0].relative_path.as_deref(),
+        Some(".claude/rules/shared-rule.md")
+    );
     assert!(
-        rules_res
+        !rules_res
             .diagnostics
             .iter()
             .any(|d| d.code == "symlink_escape")
     );
 
     let skills_res = discover_skills(Some(Uuid::new_v4()), Some(&ws), None, &[], Some("codex"));
-    assert!(skills_res.skills.is_empty());
+    assert_eq!(skills_res.skills.len(), 1);
+    assert_eq!(skills_res.skills[0].name, "shared-skill");
+    assert_eq!(
+        skills_res.skills[0].relative_path.as_deref(),
+        Some(".agents/skills/shared-skill/SKILL.md")
+    );
     assert!(
-        skills_res
+        !skills_res
             .diagnostics
             .iter()
             .any(|d| d.code == "symlink_escape")
     );
+
+    let verified = pamu_agent_runtime::extensions::resolve_verified_skill_path(
+        Some(&ws),
+        None,
+        ".agents/skills/shared-skill/SKILL.md",
+        Some("codex"),
+    );
+    assert_eq!(
+        verified,
+        Some(dunce::canonicalize(outside.join("shared-skill/SKILL.md")).unwrap())
+    );
+}
+
+/// Verifies user-global symlinked/junctioned skills resolve consistently with discovery and that
+/// UNC/network execution roots emit `symlink_escape` without probing the network.
+#[test]
+fn user_global_external_skill_and_unc_rule_root_respect_readonly_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().join("shared-user-skills");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(
+        outside.join("SKILL.md"),
+        "---\nname: shared-user-skill\ndescription: global linked skill\n---\n",
+    )
+    .unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join(".claude/skills")).unwrap();
+    create_dir_link(&home.join(".claude/skills/shared-user-skill"), &outside);
+
+    let skills_res = discover_skills(None, None, Some(&home), &[], Some("claude"));
+    assert_eq!(skills_res.skills.len(), 1);
+    assert_eq!(skills_res.skills[0].name, "shared-user-skill");
+    let verified = pamu_agent_runtime::extensions::resolve_verified_skill_path(
+        None,
+        Some(&home),
+        "~/.claude/skills/shared-user-skill/SKILL.md",
+        Some("claude"),
+    );
+    assert_eq!(
+        verified,
+        Some(dunce::canonicalize(outside.join("SKILL.md")).unwrap())
+    );
+
+    let unc_root = Path::new(r"\\nonexistent.invalid\share");
+    let rules_unc =
+        discover_project_rules(Some(Uuid::new_v4()), Some(unc_root), Some("claude"), None);
+    assert!(
+        rules_unc
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "symlink_escape")
+    );
+    let skills_unc = discover_skills(
+        Some(Uuid::new_v4()),
+        Some(unc_root),
+        None,
+        &[],
+        Some("codex"),
+    );
+    assert!(
+        skills_unc
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "symlink_escape")
+    );
+}
+
+/// Verifies a symlinked `SKILL.md` pointing to a differently named local markdown file is
+/// discovered and accepted by `resolve_verified_skill_path`.
+#[test]
+fn allows_skill_md_symlink_targeting_non_skill_md_filename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().join("outside-prompts");
+    fs::create_dir_all(&outside).unwrap();
+    let target = outside.join("shared-prompt.md");
+    fs::write(
+        &target,
+        "---\nname: aliased-skill\ndescription: symlinked with alternate target filename\n---\n",
+    )
+    .unwrap();
+
+    let ws = tmp.path().join("workspace");
+    let skill_dir = ws.join(".agents/skills/aliased-skill");
+    fs::create_dir_all(&skill_dir).unwrap();
+    let link_path = skill_dir.join("SKILL.md");
+
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link_path).unwrap();
+    #[cfg(windows)]
+    if let Err(err) = std::os::windows::fs::symlink_file(&target, &link_path) {
+        if err.kind() == std::io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(1314) {
+            return;
+        }
+        panic!("failed to create file symlink: {err}");
+    }
+
+    let skills_res = discover_skills(Some(Uuid::new_v4()), Some(&ws), None, &[], Some("codex"));
+    assert_eq!(skills_res.skills.len(), 1);
+    assert_eq!(skills_res.skills[0].name, "aliased-skill");
+    assert_eq!(
+        skills_res.skills[0].relative_path.as_deref(),
+        Some(".agents/skills/aliased-skill/SKILL.md")
+    );
+    assert!(
+        !skills_res
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "symlink_escape")
+    );
+
+    let verified = pamu_agent_runtime::extensions::resolve_verified_skill_path(
+        Some(&ws),
+        None,
+        ".agents/skills/aliased-skill/SKILL.md",
+        Some("codex"),
+    );
+    assert_eq!(verified, Some(dunce::canonicalize(&target).unwrap()));
+}
+
+/// Verifies cyclic directory links emit explicit unreadable cycle diagnostics and intermediate
+/// network/UNC symlink targets emit `symlink_escape` instead of failing silently.
+#[test]
+fn intermediate_symlink_cycle_and_unc_target_emit_diagnostics() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    fs::create_dir_all(ws.join(".claude")).unwrap();
+    fs::create_dir_all(ws.join(".agents")).unwrap();
+
+    let cycle_a = tmp.path().join("cycle-a");
+    let cycle_b = tmp.path().join("cycle-b");
+    create_dir_link(&cycle_a, &cycle_b);
+    create_dir_link(&cycle_b, &cycle_a);
+    create_dir_link(&ws.join(".claude/rules"), &cycle_a);
+    create_dir_link(&ws.join(".agents/skills"), &cycle_a);
+
+    let rules_cycle = discover_project_rules(Some(Uuid::new_v4()), Some(&ws), Some("claude"), None);
+    assert!(
+        rules_cycle
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "rule_unreadable" && d.message.contains("Cyclic symlink")),
+        "expected cycle rule_unreadable diagnostic for cyclic rules dir, got {:?}",
+        rules_cycle.diagnostics
+    );
+
+    let skills_cycle = discover_skills(Some(Uuid::new_v4()), Some(&ws), None, &[], Some("codex"));
+    assert!(
+        skills_cycle
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "skill_root_unreadable" && d.message.contains("Cyclic symlink")),
+        "expected cycle skill_root_unreadable diagnostic for cyclic skills dir, got {:?}",
+        skills_cycle.diagnostics
+    );
+
+    let unc_ws = tmp.path().join("unc-workspace");
+    fs::create_dir_all(unc_ws.join(".claude")).unwrap();
+    let unc_link = unc_ws.join(".claude/rules");
+    #[cfg(windows)]
+    let link_res =
+        std::os::windows::fs::symlink_dir(Path::new(r"\\nonexistent.invalid\share"), &unc_link);
+    #[cfg(unix)]
+    let link_res = std::os::unix::fs::symlink(Path::new("//nonexistent.invalid/share"), &unc_link);
+    match link_res {
+        Ok(()) => {
+            let unc_rules =
+                discover_project_rules(Some(Uuid::new_v4()), Some(&unc_ws), Some("claude"), None);
+            assert!(
+                unc_rules
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "symlink_escape"),
+                "expected symlink_escape diagnostic for UNC rules symlink, got {:?}",
+                unc_rules.diagnostics
+            );
+        }
+        #[cfg(windows)]
+        Err(err)
+            if err.kind() == std::io::ErrorKind::PermissionDenied
+                || err.raw_os_error() == Some(1314) => {}
+        Err(err) => panic!("failed to create UNC symlink: {err}"),
+    }
 }
 
 /// Verifies unreadable rule targets (e.g. broken junction/EACCES) emit explicit `rule_unreadable`

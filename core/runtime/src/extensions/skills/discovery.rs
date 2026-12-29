@@ -1,6 +1,7 @@
 //! Read-only skill discovery across standard workspace and user-global `SKILL.md` directories,
 //! provider-native skill merging, workspace-over-user shadowing attribution, isolated Frontmatter
-//! parsing diagnostics, symlink/junction boundary enforcement, and 128-skill / 250-char bounds.
+//! parsing diagnostics, local non-network symlink/junction traversal with network/UNC blocking,
+//! and 128-skill / 250-char bounds.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -9,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pamu_platform::paths::{
+    LocalPathError, resolve_local_canonical_path, resolve_local_canonical_path_from_base,
+};
 use pamu_provider_api::{
     MAX_SKILL_DESCRIPTION_CHARS, MAX_WORKSPACE_SKILLS, SlashCommandInfo, SlashCommandSource,
 };
@@ -16,7 +20,7 @@ use uuid::Uuid;
 
 use crate::extensions::{
     ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
-    SkillEntry, SkillScope,
+    SkillEntry, SkillScope, diagnostics::local_path_error_diagnostic,
 };
 
 /// Builds a typed skill discovery diagnostic entry.
@@ -289,14 +293,26 @@ fn scan_workspace_skill_roots(
     let Some(exec_root) = execution_root else {
         return;
     };
-    let Ok(canonical_exec) = dunce::canonicalize(exec_root) else {
-        diagnostics.push(skill_diagnostic(
-            "skill_root_unreadable",
-            ExtensionDiagnosticSeverity::Error,
-            Some(exec_root.to_string_lossy().into_owned()),
-            "Unable to resolve execution root for skill discovery",
-        ));
-        return;
+    let canonical_exec = match resolve_local_canonical_path(exec_root) {
+        Ok((path, _)) => path,
+        Err(LocalPathError::NetworkPath) => {
+            diagnostics.push(skill_diagnostic(
+                "symlink_escape",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(exec_root.to_string_lossy().into_owned()),
+                "Blocked skill discovery for network/UNC execution root",
+            ));
+            return;
+        }
+        Err(_) => {
+            diagnostics.push(skill_diagnostic(
+                "skill_root_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(exec_root.to_string_lossy().into_owned()),
+                "Unable to resolve execution root for skill discovery",
+            ));
+            return;
+        }
     };
     let mut seen_files = HashSet::new();
     for spec in WORKSPACE_SKILL_ROOTS {
@@ -326,7 +342,19 @@ fn scan_user_skill_roots(
     let Some(home) = home_dir else {
         return;
     };
-    let canonical_home = dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let canonical_home = match resolve_local_canonical_path(home) {
+        Ok((path, _)) => path,
+        Err(LocalPathError::NetworkPath) => {
+            diagnostics.push(skill_diagnostic(
+                "symlink_escape",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(home.to_string_lossy().into_owned()),
+                "Blocked user-global skill discovery for network/UNC home directory",
+            ));
+            return;
+        }
+        Err(_) => home.to_path_buf(),
+    };
     let mut seen_files = HashSet::new();
     for spec in USER_SKILL_ROOTS {
         if acc.truncated {
@@ -385,10 +413,10 @@ fn annotate_skill_shadowing(ws_dedup: &mut [SkillEntry], user_dedup: &mut [Skill
     }
 }
 
-/// Resolves and canonicalizes a client-supplied skill path strictly within allowlisted
-/// workspace or user-global `SKILL.md` roots matching `active_provider`.
-/// Workspace-relative paths delegate `.git`, symlink-escape, and NTFS checks to the unified
-/// `resolve_contained_workspace_file` boundary.
+/// Resolves and canonicalizes a client-supplied skill path within allowlisted workspace or
+/// user-global `SKILL.md` roots matching `active_provider`.
+/// Workspace-relative paths follow local non-network symlinks/junctions while blocking traversal,
+/// `.git` paths, and network/UNC targets via `resolve_workspace_path_readonly`.
 pub fn resolve_verified_skill_path(
     execution_root: Option<&Path>,
     home_dir: Option<&Path>,
@@ -411,32 +439,38 @@ pub fn resolve_verified_skill_path(
     {
         return None;
     }
-    let matching_spec = allowed_specs.iter().find(|spec| {
+    if !allowed_specs.iter().any(|spec| {
         rel.strip_prefix(spec.relative_dir)
             .is_some_and(|rest| rest.starts_with('/'))
             && active_provider.is_none_or(|provider| {
                 spec.recognized_by.is_empty() || spec.recognized_by.contains(&provider)
             })
-    })?;
+    }) {
+        return None;
+    }
     if Path::new(rel).file_name() != Some(std::ffi::OsStr::new("SKILL.md")) {
         return None;
     }
-    let canonical_base = dunce::canonicalize(base_dir).ok()?;
-    let canonical_root = dunce::canonicalize(base_dir.join(matching_spec.relative_dir)).ok()?;
+    let (canonical_base, _) = resolve_local_canonical_path(base_dir).ok()?;
     let canonical_target = if is_user_global {
-        let target = dunce::canonicalize(base_dir.join(rel)).ok()?;
+        let (target, _) =
+            resolve_local_canonical_path_from_base(&canonical_base, Path::new(rel)).ok()?;
         if !target.is_file() {
             return None;
         }
         target
     } else {
-        crate::workspace_files::resolve_contained_workspace_file(&canonical_base, rel).ok()?
+        let resolved = crate::workspace_files::validate::resolve_workspace_path_readonly(
+            &canonical_base,
+            rel,
+            false,
+        )
+        .ok()?;
+        if !resolved.canonical_path.is_file() {
+            return None;
+        }
+        resolved.canonical_path
     };
-    if canonical_target.file_name() != Some(std::ffi::OsStr::new("SKILL.md"))
-        || !pamu_platform::paths::is_within_canonical_root(&canonical_root, &canonical_target)
-    {
-        return None;
-    }
     Some(canonical_target)
 }
 
@@ -494,8 +528,8 @@ fn append_provider_native_skills(
     overflowed
 }
 
-/// Scans single-level `<skill_root>/<folder>/SKILL.md` directories with boundary validation,
-/// truncating immediately once `acc` reaches its skill budget without parsing remaining YAML files.
+/// Scans single-level `<skill_root>/<folder>/SKILL.md` directories, allowing local non-network
+/// symlinks/junctions while blocking UNC/network targets and truncating immediately at capacity.
 fn scan_skill_root(
     skill_root: &Path,
     ctx: &SkillRootScanContext<'_>,
@@ -503,30 +537,31 @@ fn scan_skill_root(
     seen_files: &mut HashSet<PathBuf>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) {
-    if fs::symlink_metadata(skill_root).is_err() {
-        return;
-    }
-    let canonical_root = match dunce::canonicalize(skill_root) {
-        Ok(path) => path,
+    let resolved_root = match ctx.workspace_boundary.and_then(|boundary| {
+        skill_root
+            .strip_prefix(boundary)
+            .ok()
+            .map(|rel| (boundary, rel))
+    }) {
+        Some((boundary, rel)) => resolve_local_canonical_path_from_base(boundary, rel),
+        None => resolve_local_canonical_path(skill_root),
+    };
+    let canonical_root = match resolved_root {
+        Ok((path, _)) => path,
+        Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => return,
         Err(err) => {
-            diagnostics.push(skill_diagnostic(
+            diagnostics.push(local_path_error_diagnostic(
+                ExtensionDiagnosticDomain::Skill,
+                Some(ctx.spec.source_label.to_string()),
+                &err,
                 "skill_root_unreadable",
                 ExtensionDiagnosticSeverity::Error,
-                Some(ctx.spec.source_label.to_string()),
-                format!("Cannot access skill directory: {}", classify_io_err(&err)),
+                "skill directory",
             ));
             return;
         }
     };
-    if let Some(boundary) = ctx.workspace_boundary
-        && !pamu_platform::paths::is_within_canonical_root(boundary, &canonical_root)
-    {
-        diagnostics.push(skill_diagnostic(
-            "symlink_escape",
-            ExtensionDiagnosticSeverity::Warning,
-            Some(ctx.spec.source_label.to_string()),
-            "Blocked skill root symlink/junction pointing outside workspace boundary",
-        ));
+    if !canonical_root.is_dir() {
         return;
     }
 
@@ -561,7 +596,10 @@ fn scan_skill_root(
 
     for folder in subdirs {
         if acc.is_at_capacity() {
-            if fs::symlink_metadata(folder.join("SKILL.md")).is_ok() {
+            if matches!(
+                resolve_local_canonical_path_from_base(&folder, Path::new("SKILL.md")),
+                Ok((target, _)) if target.is_file()
+            ) {
                 acc.truncated = true;
                 return;
             }
@@ -581,45 +619,37 @@ fn scan_skill_root(
     }
 }
 
-/// Resolves and verifies `<folder>/SKILL.md` stays within `workspace_boundary` and is unseen.
+/// Resolves `<folder>/SKILL.md` allowing local non-network symlinks/junctions while blocking
+/// UNC/network targets and deduplicating canonical file paths.
 fn resolve_contained_skill_file(
-    skill_file: &Path,
+    folder: &Path,
     display_rel: &str,
-    workspace_boundary: Option<&Path>,
     seen_files: &mut HashSet<PathBuf>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<PathBuf> {
-    if fs::symlink_metadata(skill_file).is_err() {
-        return None;
-    }
-    let canonical_file = match dunce::canonicalize(skill_file) {
-        Ok(path) => path,
+    let canonical_file = match resolve_local_canonical_path_from_base(folder, Path::new("SKILL.md"))
+    {
+        Ok((path, _)) => path,
+        Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => {
+            return None;
+        }
         Err(err) => {
-            diagnostics.push(skill_diagnostic(
+            diagnostics.push(local_path_error_diagnostic(
+                ExtensionDiagnosticDomain::Skill,
+                Some(display_rel.to_string()),
+                &err,
                 "skill_unreadable",
                 ExtensionDiagnosticSeverity::Error,
-                Some(display_rel.to_string()),
-                format!("Cannot access SKILL.md: {}", classify_io_err(&err)),
+                "SKILL.md",
             ));
             return None;
         }
     };
-    if let Some(boundary) = workspace_boundary
-        && !pamu_platform::paths::is_within_canonical_root(boundary, &canonical_file)
-    {
-        diagnostics.push(skill_diagnostic(
-            "symlink_escape",
-            ExtensionDiagnosticSeverity::Warning,
-            Some(display_rel.to_string()),
-            "Blocked SKILL.md symlink/junction pointing outside workspace boundary",
-        ));
-        return None;
-    }
     (canonical_file.is_file() && seen_files.insert(canonical_file.clone()))
         .then_some(canonical_file)
 }
 
-/// Validates and parses `<folder>/SKILL.md`, enforcing workspace boundary containment and deduplication.
+/// Validates and parses `<folder>/SKILL.md`, enforcing local non-network resolution and deduplication.
 fn load_skill_folder_entry(
     folder: &Path,
     workspace_boundary: Option<&Path>,
@@ -629,20 +659,14 @@ fn load_skill_folder_entry(
     seen_files: &mut HashSet<PathBuf>,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<SkillEntry> {
-    let skill_file = folder.join("SKILL.md");
     let folder_name = folder
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("skill")
         .to_string();
     let display_rel = format!("{}/{}/SKILL.md", spec.source_label, folder_name);
-    let canonical_file = resolve_contained_skill_file(
-        &skill_file,
-        &display_rel,
-        workspace_boundary,
-        seen_files,
-        diagnostics,
-    )?;
+    let canonical_file =
+        resolve_contained_skill_file(folder, &display_rel, seen_files, diagnostics)?;
 
     let content = match read_skill_file(&canonical_file) {
         Ok(text) => text,
@@ -670,9 +694,13 @@ fn load_skill_folder_entry(
     };
 
     let (description, description_truncated) = truncate_skill_description(&parsed.description);
-    let relative_path = workspace_boundary
-        .and_then(|boundary| canonical_file.strip_prefix(boundary).ok())
-        .map(|rel| rel.to_string_lossy().replace('\\', "/"));
+    let relative_path = if scope == SkillScope::Workspace && workspace_boundary.is_some() {
+        Some(display_rel.clone())
+    } else {
+        workspace_boundary
+            .and_then(|boundary| canonical_file.strip_prefix(boundary).ok())
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+    };
     let scope_prefix = match scope {
         SkillScope::Workspace => "workspace",
         SkillScope::UserGlobal => "user",

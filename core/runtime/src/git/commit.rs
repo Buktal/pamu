@@ -75,7 +75,7 @@ pub(crate) fn stage_workspace_files(
             }
         }
     }
-    collect_status_for_resolved(cli, workspace_id, &repo, false)
+    collect_status_for_resolved(cli, workspace_id, &repo)
 }
 
 /// Unstages one or more validated paths via `git restore --staged`, falling back to `git rm --cached` on unborn repos.
@@ -110,7 +110,7 @@ pub(crate) fn unstage_workspace_files(
             }
         }
     }
-    collect_status_for_resolved(cli, workspace_id, &repo, false)
+    collect_status_for_resolved(cli, workspace_id, &repo)
 }
 
 /// Creates a local Git commit with explicit `include_unstaged` vs `stagedOnly` semantics and optional path scoping.
@@ -133,7 +133,7 @@ pub(crate) fn commit_workspace_changes(
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
 
-    let pre_status = collect_status_for_resolved(cli, workspace_id, &repo, false)?;
+    let pre_status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     if pre_status.summary.conflicted_count > 0 {
         return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
             "仓库存在未解决的合并冲突，请先解决冲突后再提交".into(),
@@ -166,7 +166,7 @@ pub(crate) fn commit_workspace_changes(
         commit_staged_subset_via_temp_index(cli, &repo, trimmed_message, &repo_paths)?
     };
 
-    let post_status = collect_status_for_resolved(cli, workspace_id, &repo, false)?;
+    let post_status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     Ok(GitCommitResult {
         commit_oid,
         branch: post_status.summary.current_branch.clone(),
@@ -637,7 +637,7 @@ pub(crate) fn discard_workspace_files(
             }
         }
     }
-    collect_status_for_resolved(cli, workspace_id, &repo, false)
+    collect_status_for_resolved(cli, workspace_id, &repo)
 }
 
 /// Saves local working-tree modifications onto the Git stash stack and returns fresh repository status.
@@ -663,7 +663,7 @@ pub(crate) fn stash_push_workspace_changes(
     if !out.succeeded() {
         return Err(map_git_command_error("git stash push", &out));
     }
-    collect_status_for_resolved(cli, workspace_id, &repo, false)
+    collect_status_for_resolved(cli, workspace_id, &repo)
 }
 
 /// Restores and drops the latest Git stash entry onto the working tree and returns fresh repository status.
@@ -683,7 +683,7 @@ pub(crate) fn stash_pop_workspace_changes(
     if !out.succeeded() {
         return Err(map_git_command_error("git stash pop", &out));
     }
-    collect_status_for_resolved(cli, workspace_id, &repo, false)
+    collect_status_for_resolved(cli, workspace_id, &repo)
 }
 
 /// Fetches remote refs with `--prune` under a bounded timeout and returns refreshed repository status.
@@ -707,7 +707,7 @@ pub(crate) fn fetch_workspace_remote(
     if !out.succeeded() {
         return Err(map_git_command_error("git fetch --prune", &out));
     }
-    collect_status_for_resolved(cli, workspace_id, &repo, false)
+    collect_status_for_resolved(cli, workspace_id, &repo)
 }
 
 /// Fast-forward pulls the current branch (`git pull --ff-only`) under a bounded timeout and returns refreshed status.
@@ -731,5 +731,5 @@ pub(crate) fn pull_workspace_remote(
     if !out.succeeded() {
         return Err(map_git_command_error("git pull --ff-only", &out));
     }
-    collect_status_for_resolved(cli, workspace_id, &repo, false)
+    collect_status_for_resolved(cli, workspace_id, &repo)
 }

@@ -1,6 +1,6 @@
 //! Black-box integration tests for Pamu's local Git CLI service, 8 MiB diff cap,
-//! mixed staged/unstaged commit semantics, branch conflict diagnostics, Write Lease
-//! mutual exclusion, and debounced `.git` metadata watcher.
+//! mixed staged/unstaged commit semantics, branch conflict diagnostics, concurrent Git
+//! execution alongside active Agent turns, and debounced `.git` metadata watcher.
 #![expect(
     clippy::disallowed_methods,
     reason = "test fixtures and platform command wrappers invoke std::process::Command directly"
@@ -755,9 +755,9 @@ async fn branch_operations_cover_switch_create_and_conflict_diagnostics() {
     fs::remove_dir_all(&rebase_dir).unwrap();
 }
 
-/// Verifies an active Agent Write Lease immediately rejects Git writes while allowing Git reads.
+/// Verifies an active Agent turn never blocks local Git reads or writes.
 #[tokio::test]
-async fn active_agent_write_lease_blocks_git_writes_while_allowing_reads() {
+async fn active_agent_turn_allows_concurrent_git_reads_and_writes() {
     let db_dir = tempfile::tempdir().unwrap();
     let repo_dir = tempfile::tempdir().unwrap();
     init_repo(repo_dir.path());
@@ -807,21 +807,13 @@ async fn active_agent_write_lease_blocks_git_writes_while_allowing_reads() {
         .unwrap();
     assert_eq!(started_id, turn_id);
 
-    // Reads must succeed while lease is held, and report `write_lease_busy: true`.
-    assert!(
-        services
-            .git
-            .is_write_lease_busy(ExecutionRoot::main(ws.id))
-            .await
-            .unwrap()
-    );
+    // Reads and local Git writes all succeed concurrently while an Agent turn is running.
     let status = services
         .git
         .status(ExecutionRoot::main(ws.id))
         .await
         .unwrap();
     assert!(status.summary.available);
-    assert!(status.summary.write_lease_busy);
 
     let diff = services
         .git
@@ -841,77 +833,46 @@ async fn active_agent_write_lease_blocks_git_writes_while_allowing_reads() {
         .unwrap();
     assert!(branches.available);
 
-    // All Git writes must immediately fail with `RuntimeError::Git(pamu_agent_runtime::GitError::WriteLeaseBusy)`.
-    assert!(matches!(
-        services
-            .git
-            .stage_files(ExecutionRoot::main(ws.id), vec!["file.txt".into()])
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .unstage_files(ExecutionRoot::main(ws.id), vec!["file.txt".into()])
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .commit(GitCommitRequest {
-                workspace_id: ws.id,
-                worktree_path: None,
-                message: "blocked".into(),
-                include_unstaged: true,
-                paths: None,
-            })
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .switch_branch(ExecutionRoot::main(ws.id), "main".into())
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .create_branch(ExecutionRoot::main(ws.id), "blocked-branch".into(), None)
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-
-    // Releasing the turn frees the lease and restores Git writes.
-    adapter.release(turn_id).await;
-    let terminal = common::wait_turn_terminal(&services.runtime, thread.id, turn_id).await;
-    assert_eq!(terminal, pamu_provider_api::TurnStatus::Completed);
-    assert!(
-        !services
-            .git
-            .is_write_lease_busy(ExecutionRoot::main(ws.id))
-            .await
-            .unwrap()
-    );
-
     let staged = services
         .git
         .stage_files(ExecutionRoot::main(ws.id), vec!["file.txt".into()])
         .await
         .unwrap();
     assert_eq!(staged.staged.len(), 1);
+    let unstaged = services
+        .git
+        .unstage_files(ExecutionRoot::main(ws.id), vec!["file.txt".into()])
+        .await
+        .unwrap();
+    assert!(unstaged.staged.is_empty());
+    let created = services
+        .git
+        .create_branch(ExecutionRoot::main(ws.id), "concurrent-branch".into(), None)
+        .await
+        .unwrap();
+    assert!(created.ok);
+    let switched = services
+        .git
+        .switch_branch(ExecutionRoot::main(ws.id), "main".into())
+        .await
+        .unwrap();
+    assert!(switched.ok);
+    let committed = services
+        .git
+        .commit(GitCommitRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            message: "concurrent".into(),
+            include_unstaged: true,
+            paths: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(committed.branch.as_deref(), Some("main"));
+
+    adapter.release(turn_id).await;
+    let terminal = common::wait_turn_terminal(&services.runtime, thread.id, turn_id).await;
+    assert_eq!(terminal, pamu_provider_api::TurnStatus::Completed);
 }
 
 /// Verifies external `git switch` triggers a debounced `GitChangedEvent` with the new branch name.
@@ -1155,10 +1116,10 @@ async fn staged_rename_commits_cleanly_in_staged_only_subset() {
     );
 }
 
-/// Verifies an active Agent write lease in one subdirectory workspace blocks Git writes and reports
-/// `write_lease_busy` across sibling subdirectory workspaces and the repo root sharing `repo_root`.
+/// Verifies an active Agent turn in one subdirectory workspace never blocks Git writes across
+/// sibling subdirectory workspaces or the repo root sharing `repo_root`.
 #[tokio::test]
-async fn active_agent_write_lease_blocks_git_writes_across_sibling_repo_workspaces() {
+async fn active_agent_turn_allows_git_writes_across_sibling_repo_workspaces() {
     let db_dir = tempfile::tempdir().unwrap();
     let repo_dir = tempfile::tempdir().unwrap();
     let app_dir = repo_dir.path().join("packages").join("app");
@@ -1219,50 +1180,20 @@ async fn active_agent_write_lease_blocks_git_writes_across_sibling_repo_workspac
         .unwrap();
     assert_eq!(started_id, turn_id);
 
-    // Sibling workspace `packages/lib` and repo root must both see `write_lease_busy: true` and reject Git writes.
-    assert!(
-        services
-            .git
-            .is_write_lease_busy(ExecutionRoot::main(lib_ws.id))
-            .await
-            .unwrap()
-    );
-    assert!(
-        services
-            .git
-            .is_write_lease_busy(ExecutionRoot::main(root_ws.id))
-            .await
-            .unwrap()
-    );
-    assert!(
-        services
-            .git
-            .status(ExecutionRoot::main(lib_ws.id))
-            .await
-            .unwrap()
-            .summary
-            .write_lease_busy
-    );
-    assert!(matches!(
-        services
-            .git
-            .stage_files(ExecutionRoot::main(lib_ws.id), vec!["lib.txt".into()])
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .switch_branch(ExecutionRoot::main(root_ws.id), "main".into())
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
+    // Sibling workspace `packages/lib` and repo root must allow Git writes while `packages/app` runs.
+    let staged = services
+        .git
+        .stage_files(ExecutionRoot::main(lib_ws.id), vec!["lib.txt".into()])
+        .await
+        .unwrap();
+    assert_eq!(staged.staged.len(), 1);
+    let switched = services
+        .git
+        .switch_branch(ExecutionRoot::main(root_ws.id), "main".into())
+        .await
+        .unwrap();
+    assert!(switched.ok);
 
-    // Releasing the sibling Agent turn unblocks Git writes on `packages/lib`.
     adapter.release(turn_id).await;
     let terminal = tokio::time::timeout(
         Duration::from_secs(10),
@@ -1271,18 +1202,4 @@ async fn active_agent_write_lease_blocks_git_writes_across_sibling_repo_workspac
     .await
     .unwrap();
     assert_eq!(terminal, pamu_provider_api::TurnStatus::Completed);
-    assert!(
-        !services
-            .git
-            .is_write_lease_busy(ExecutionRoot::main(lib_ws.id))
-            .await
-            .unwrap()
-    );
-
-    let staged = services
-        .git
-        .stage_files(ExecutionRoot::main(lib_ws.id), vec!["lib.txt".into()])
-        .await
-        .unwrap();
-    assert_eq!(staged.staged.len(), 1);
 }

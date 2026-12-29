@@ -81,7 +81,7 @@ pub(crate) fn switch_workspace_branch(
     let repo = cli
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
-    let status = collect_status_for_resolved(cli, workspace_id, &repo, false)?;
+    let status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     let trimmed = branch_name.trim();
 
     if trimmed.is_empty() {
@@ -129,7 +129,7 @@ pub(crate) fn switch_workspace_branch(
         ));
     }
 
-    let next_status = collect_status_for_resolved(cli, workspace_id, &repo, false)?;
+    let next_status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     Ok(GitBranchMutationResult {
         ok: true,
         kind: GitBranchMutationKind::Ok,
@@ -154,7 +154,7 @@ pub(crate) fn create_workspace_branch(
     let repo = cli
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
-    let status = collect_status_for_resolved(cli, workspace_id, &repo, false)?;
+    let status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     let trimmed = branch_name.trim();
 
     if trimmed.is_empty() {
@@ -195,7 +195,7 @@ pub(crate) fn create_workspace_branch(
         ));
     }
 
-    let next_status = collect_status_for_resolved(cli, workspace_id, &repo, false)?;
+    let next_status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     Ok(GitBranchMutationResult {
         ok: true,
         kind: GitBranchMutationKind::Ok,
@@ -454,12 +454,10 @@ fn mutation_failure(
 }
 
 impl super::service::GitService {
-    /// Executes a branch mutation under the repo write lease and syncs worktree branch state on change.
+    /// Executes a branch mutation under the per-repo write lock and syncs worktree branch state on change.
     async fn run_branch_write<F>(
         &self,
         target: crate::workspace::ExecutionRoot,
-        kind: crate::model::LocalGitWriteKind,
-        branch_name: String,
         task_label: &'static str,
         operation: F,
     ) -> Result<GitBranchMutationResult, RuntimeError>
@@ -470,13 +468,9 @@ impl super::service::GitService {
     {
         let wt_path = target.worktree_path.clone();
         let result = self
-            .run_write(
-                target,
-                kind,
-                Some(branch_name),
-                task_label,
-                move |cli, root| operation(&cli, root.workspace_id, &root.execution_path),
-            )
+            .run_write(target, task_label, move |cli, root| {
+                operation(&cli, root.workspace_id, &root.execution_path)
+            })
             .await?;
         if result.ok
             && result.did_change
@@ -492,7 +486,7 @@ impl super::service::GitService {
         Ok(result)
     }
 
-    /// Switches branches in `target`, serialized per physical repository and guarded by a transient write lease.
+    /// Switches branches in `target`, serialized per physical repository.
     pub async fn switch_branch(
         &self,
         target: crate::workspace::ExecutionRoot,
@@ -501,15 +495,13 @@ impl super::service::GitService {
         let name_for_op = branch_name.clone();
         self.run_branch_write(
             target,
-            crate::model::LocalGitWriteKind::SwitchBranch,
-            branch_name,
             "git switch branch task failed",
             move |cli, id, root| switch_workspace_branch(cli, id, root, &name_for_op),
         )
         .await
     }
 
-    /// Creates and switches to a local branch in `target`, serialized per repo and guarded by a transient write lease.
+    /// Creates and switches to a local branch in `target`, serialized per physical repository.
     pub async fn create_branch(
         &self,
         target: crate::workspace::ExecutionRoot,
@@ -519,8 +511,6 @@ impl super::service::GitService {
         let name_for_op = branch_name.clone();
         self.run_branch_write(
             target,
-            crate::model::LocalGitWriteKind::CreateBranch,
-            branch_name,
             "git create branch task failed",
             move |cli, id, root| {
                 create_workspace_branch(cli, id, root, &name_for_op, start_point.as_deref())

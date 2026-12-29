@@ -55,7 +55,6 @@ impl State {
                 turn.id,
                 TurnStatusUpdate {
                     status: TurnStatus::Running,
-                    queue: None,
                     error: None,
                     failure: None,
                     completed_at: None,

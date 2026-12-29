@@ -246,9 +246,7 @@ async fn refresh_summary_blocking(
     repo: ResolvedRepository,
 ) -> Result<GitStatusSummary, RuntimeError> {
     tokio::task::spawn_blocking(move || {
-        Ok::<_, RuntimeError>(
-            collect_status_for_resolved(&cli, workspace_id, &repo, false)?.summary,
-        )
+        Ok::<_, RuntimeError>(collect_status_for_resolved(&cli, workspace_id, &repo)?.summary)
     })
     .await
     .map_err(|_| {

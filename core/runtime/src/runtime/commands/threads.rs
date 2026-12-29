@@ -158,17 +158,12 @@ struct CreateThreadRootResolution {
 /// Assembles the initial persisted `Thread` record from validated creation inputs.
 fn build_initial_thread_record(
     input: &CreateThread,
-    is_side_chat: bool,
     provider: ProviderLaunchSpec,
     resolved: ResolvedThreadInstance,
     root: &CreateThreadRootResolution,
     now_ms: i64,
 ) -> Thread {
-    let default_permission = if is_side_chat {
-        pamu_provider_api::PermissionMode::ReadOnly
-    } else {
-        pamu_provider_api::PermissionMode::default()
-    };
+    let default_permission = pamu_provider_api::PermissionMode::default();
     Thread {
         id: Uuid::new_v4(),
         workspace_id: None,
@@ -274,13 +269,13 @@ impl AgentRuntime {
         }
     }
 
-    /// Validates and normalizes `CreateThread` input for a read-only side-chat anchored to its parent.
+    /// Validates and normalizes `CreateThread` input for a side-chat anchored to its parent.
     async fn prepare_side_chat_create_input(
         &self,
         input: &mut CreateThread,
-    ) -> Result<Option<Thread>, RuntimeError> {
+    ) -> Result<(), RuntimeError> {
         let Some(parent_id) = input.side_chat_parent_thread_id else {
-            return Ok(None);
+            return Ok(());
         };
         {
             let state = self.inner.state.lock().await;
@@ -301,15 +296,17 @@ impl AgentRuntime {
                 crate::error::RuntimeCoreError::CommandConflict,
             ));
         }
-        // Side chats always inherit the parent thread's execution root and provider instance
-        // and remain locked to `ReadOnly` regardless of caller overrides.
+        // Side chats inherit the parent thread's execution root, provider instance, and initial
+        // permission mode (unless explicitly overridden by the caller).
         input.workspace = parent.workspace.clone();
         input.worktree_path = parent.worktree_path.clone();
         input.worktree_branch = parent.worktree_branch.clone();
         input.provider = parent.provider.clone();
         input.instance_id = Some(parent.instance_id.clone());
-        input.permission_mode = Some(pamu_provider_api::PermissionMode::ReadOnly);
-        Ok(Some(parent))
+        if input.permission_mode.is_none() {
+            input.permission_mode = Some(parent.permission_mode);
+        }
+        Ok(())
     }
 
     /// Creates and persists a new thread bound to a workspace and provider instance.
@@ -328,8 +325,7 @@ impl AgentRuntime {
             .map(crate::storage::normalize_and_validate_title)
             .transpose()?;
         let mut effective_input = input;
-        let parent_thread = self
-            .prepare_side_chat_create_input(&mut effective_input)
+        self.prepare_side_chat_create_input(&mut effective_input)
             .await?;
 
         let requested_instance_id =
@@ -365,7 +361,6 @@ impl AgentRuntime {
         let now_ms = now_epoch_millis();
         let mut thread = build_initial_thread_record(
             &effective_input,
-            parent_thread.is_some(),
             provider,
             resolved_instance,
             &root_resolution,
@@ -415,7 +410,7 @@ impl AgentRuntime {
         Ok(threads)
     }
 
-    /// Lists all persisted read-only side-chat threads belonging to `parent_thread_id`.
+    /// Lists all persisted side-chat threads belonging to `parent_thread_id`.
     pub async fn list_side_chats(
         &self,
         parent_thread_id: Uuid,

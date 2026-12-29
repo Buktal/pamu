@@ -296,21 +296,26 @@ impl Store {
         )?;
         collect_refs_from_rows(stmt.query_map([thread_id], read_ref_tuple)?)
     }
+}
 
-    /// Collects all hidden Git refs owned by any thread belonging to `workspace_id`.
-    pub fn collect_workspace_checkpoint_refs(
-        &self,
-        workspace_id: Uuid,
-    ) -> Result<Vec<StoredCheckpointRef>, RuntimeError> {
-        let mut stmt = self.connection.prepare_cached(
-            "SELECT tc.repo_root_path, tc.before_ref, tc.after_ref
-             FROM threads t
-             JOIN turns tu ON tu.thread_id = t.id
-             JOIN turn_checkpoints tc ON tc.turn_id = tu.id
-             WHERE t.workspace_id = ?1 AND tc.repo_root_path IS NOT NULL",
-        )?;
-        collect_refs_from_rows(stmt.query_map([workspace_id], read_ref_tuple)?)
+/// Collects all hidden Git refs (`before_ref`, `after_ref`) owned by `thread_ids` within an open transaction.
+pub(in crate::storage) fn collect_threads_checkpoint_refs_tx(
+    tx: &rusqlite::Transaction<'_>,
+    thread_ids: &[Uuid],
+) -> Result<Vec<StoredCheckpointRef>, RuntimeError> {
+    let mut refs = Vec::new();
+    let mut stmt = tx.prepare_cached(
+        "SELECT tc.repo_root_path, tc.before_ref, tc.after_ref
+         FROM turns tu
+         JOIN turn_checkpoints tc ON tc.turn_id = tu.id
+         WHERE tu.thread_id = ?1 AND tc.repo_root_path IS NOT NULL",
+    )?;
+    for &thread_id in thread_ids {
+        refs.extend(collect_refs_from_rows(
+            stmt.query_map([thread_id], read_ref_tuple)?,
+        )?);
     }
+    Ok(refs)
 }
 
 /// Decodes a `(repo_root_path, before_ref, after_ref)` tuple row.

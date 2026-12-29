@@ -11,9 +11,9 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
-    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_EXECUTION_ROOT,
-    RuntimeError, RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer,
-    TERMINAL_MAX_WRITE_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_LINES,
+    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, RuntimeError, RuntimeServices,
+    RuntimeServicesOptions, ScrollbackBuffer, TERMINAL_MAX_WRITE_BYTES,
+    TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_LINES,
     TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy, TerminalSubscription,
     terminal::{CreateTerminalInput, TerminalStatus, TerminalStreamEvent},
 };
@@ -425,26 +425,32 @@ async fn rejects_invalid_cwd_out_of_boundary_paths_and_oversized_writes() {
     ));
 }
 
-/// Verifies strict 4-per-workspace and 8-global-active concurrency caps without evicting existing terminals.
+/// Verifies >4 terminals succeed in a single execution root and global active cap rejects overflow
+/// without evicting existing running terminals.
 #[tokio::test]
-async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_existing() {
+async fn allows_more_than_four_per_root_and_enforces_global_active_cap() {
+    assert_eq!(MAX_ACTIVE_TERMINALS_GLOBAL, 64);
     let db_dir = tempfile::tempdir().unwrap();
     let ws_root = tempfile::tempdir().unwrap();
     let dir1 = ws_root.path().join("ws1");
     let dir2 = ws_root.path().join("ws2");
-    let dir3 = ws_root.path().join("ws3");
     fs::create_dir_all(&dir1).unwrap();
     fs::create_dir_all(&dir2).unwrap();
-    fs::create_dir_all(&dir3).unwrap();
 
-    let services = open_services(db_dir.path(), TerminalPolicy::default());
+    let test_cap = 8;
+    let services = open_services(
+        db_dir.path(),
+        TerminalPolicy {
+            max_global_active: test_cap,
+            ..TerminalPolicy::default()
+        },
+    );
     let ws1 = services.runtime.register_workspace(dir1).await.unwrap();
     let ws2 = services.runtime.register_workspace(dir2).await.unwrap();
-    let ws3 = services.runtime.register_workspace(dir3).await.unwrap();
 
-    // Workspace 1: 4 succeed, 5th rejected without killing any existing tab.
+    // Workspace 1: 6 terminals (>4) succeed in a single execution root.
     let mut ws1_ids = Vec::new();
-    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
+    for _ in 0..6 {
         let info = services
             .terminals
             .create(
@@ -463,30 +469,6 @@ async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_exis
             .unwrap();
         ws1_ids.push(info.terminal_id);
     }
-    let ws1_over = services
-        .terminals
-        .create(
-            CreateTerminalInput {
-                workspace_id: ws1.id,
-                worktree_path: None,
-                cwd: None,
-                shell: Some(test_shell()),
-                label: None,
-                cols: None,
-                rows: None,
-            },
-            None,
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        ws1_over,
-        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::ExecutionRootLimitReached)
-    ));
-    assert_eq!(
-        ws1_over.code(),
-        CommandFailureCode::TerminalExecutionRootLimitReached
-    );
     assert_eq!(
         services
             .terminals
@@ -494,11 +476,11 @@ async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_exis
             .iter()
             .filter(|s| s.status == TerminalStatus::Running)
             .count(),
-        MAX_TERMINALS_PER_EXECUTION_ROOT
+        6
     );
 
-    // Workspace 2: 4 more succeed (reaching global cap of 8 active PTYs).
-    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
+    // Fill the remaining slots up to `test_cap`.
+    for _ in 6..test_cap {
         let _ = services
             .terminals
             .create(
@@ -516,17 +498,14 @@ async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_exis
             .await
             .unwrap();
     }
-    assert_eq!(
-        services.terminals.list(None).len(),
-        MAX_ACTIVE_TERMINALS_GLOBAL
-    );
+    assert_eq!(services.terminals.list(None).len(), test_cap);
 
-    // Workspace 3: 9th global active PTY rejected without disturbing the 8 running PTYs.
+    // Next global active PTY rejected without disturbing the running PTYs.
     let global_over = services
         .terminals
         .create(
             CreateTerminalInput {
-                workspace_id: ws3.id,
+                workspace_id: ws2.id,
                 worktree_path: None,
                 cwd: None,
                 shell: Some(test_shell()),
@@ -553,16 +532,16 @@ async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_exis
             .iter()
             .filter(|s| s.status == TerminalStatus::Running)
             .count(),
-        MAX_ACTIVE_TERMINALS_GLOBAL
+        test_cap
     );
 
-    // Closing one terminal frees both its workspace and global slot immediately.
+    // Closing one terminal frees a global slot immediately.
     services.terminals.close(ws1_ids[0]).await.unwrap();
     let replacement = services
         .terminals
         .create(
             CreateTerminalInput {
-                workspace_id: ws3.id,
+                workspace_id: ws2.id,
                 worktree_path: None,
                 cwd: None,
                 shell: Some(test_shell()),
@@ -914,9 +893,9 @@ impl pamu_provider_api::ProviderAdapter for BlockingLeaseProvider {
     }
 }
 
-/// Verifies manual terminal sessions are NEVER blocked while an Agent write lease is held in the same workspace.
+/// Verifies manual terminal sessions are NEVER blocked while an Agent turn is active in the same workspace.
 #[tokio::test]
-async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
+async fn terminal_operations_are_not_blocked_by_active_agent_turn() {
     let db_dir = tempfile::tempdir().unwrap();
     let ws_dir = tempfile::tempdir().unwrap();
     let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -937,7 +916,7 @@ async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
         .await
         .unwrap();
 
-    // Start a mutating Agent turn that holds the workspace write lease.
+    // Start a mutating Agent turn in the same workspace.
     let thread = services
         .runtime
         .create_thread(pamu_agent_runtime::model::CreateThread {
@@ -956,22 +935,15 @@ async fn terminal_operations_are_not_blocked_by_active_agent_write_lease() {
         .unwrap();
     services
         .runtime
-        .send(thread.id, Uuid::new_v4(), "hold write lease".into())
+        .send(thread.id, Uuid::new_v4(), "active agent turn".into())
         .await
         .unwrap();
     let _ = tokio::time::timeout(Duration::from_secs(5), started_rx.recv())
         .await
         .unwrap()
         .unwrap();
-    assert!(
-        services
-            .git
-            .is_write_lease_busy(pamu_agent_runtime::ExecutionRoot::main(workspace.id))
-            .await
-            .unwrap()
-    );
 
-    // Manual terminal creation + command execution succeeds immediately without waiting on the write lease.
+    // Manual terminal creation + command execution succeeds immediately without waiting on the Agent turn.
     let session = services
         .terminals
         .create(

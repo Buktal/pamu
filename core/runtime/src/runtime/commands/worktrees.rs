@@ -21,16 +21,12 @@ use crate::runtime::AgentRuntime;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ExecutionRootThreadBlockers {
     pub active_turns: Vec<String>,
-    pub queued_turns: Vec<String>,
     pub pending_interactions: Vec<String>,
 }
 
 /// Raw in-memory activity snapshot captured under `State` lock before off-lock SQLite lookup.
 struct RawExecutionRootActivity {
     conn_entries: Vec<(Uuid, bool, usize)>,
-    queued_ids: Vec<Uuid>,
-    has_overlapping_agent_holder: bool,
-    has_overlapping_external_lease: bool,
 }
 
 /// Resolves thread display label for worktree blocker reporting.
@@ -51,30 +47,17 @@ fn build_execution_root_blockers(
         normalize_identity_key(&thread.execution_root().to_string_lossy()) == wanted_key
     };
     let mut out = ExecutionRootThreadBlockers::default();
-    let mut active_ids = HashSet::new();
     for (thread_id, has_turn, request_count) in raw.conn_entries {
         let Some(thread) = threads.get(&thread_id).filter(|t| matches_root(t)) else {
             continue;
         };
         let label = thread_blocker_label(thread);
         if has_turn {
-            active_ids.insert(thread_id);
             out.active_turns.push(label.clone());
         }
         for _ in 0..request_count {
             out.pending_interactions.push(label.clone());
         }
-    }
-    for thread_id in raw.queued_ids {
-        if let Some(thread) = threads.get(&thread_id).filter(|t| matches_root(t)) {
-            out.queued_turns.push(thread_blocker_label(thread));
-        }
-    }
-    if active_ids.is_empty() && raw.has_overlapping_agent_holder {
-        out.active_turns.push("active write turn".to_string());
-    }
-    if raw.has_overlapping_external_lease {
-        out.active_turns.push("active git write".to_string());
     }
     out
 }
@@ -108,7 +91,6 @@ impl AgentRuntime {
         let raw = {
             let state = self.inner.state.lock().await;
             let mut conn_entries = Vec::new();
-            let mut queued_ids = Vec::new();
             for thread_id in state.occupied_thread_ids() {
                 if exclude_thread_id == Some(thread_id) {
                     continue;
@@ -118,32 +100,18 @@ impl AgentRuntime {
                     .connections
                     .get(&thread_id)
                     .map_or(0, |conn| conn.requests.len());
-                let is_active = status.has_active_work() || status.active_subagents;
+                let is_active = status.has_active_or_queued_turn() || status.active_subagents;
                 if is_active || request_count > 0 {
                     conn_entries.push((thread_id, is_active, request_count));
                 }
-                if status.has_queued_work() {
-                    queued_ids.push(thread_id);
-                }
             }
-            let has_overlapping_agent_holder = exclude_thread_id.is_none()
-                && state.write_leases.has_overlapping_agent_holder(&wanted_key);
-            let has_overlapping_external_lease = state
-                .write_leases
-                .has_overlapping_external_lease(&wanted_key);
-            RawExecutionRootActivity {
-                conn_entries,
-                queued_ids,
-                has_overlapping_agent_holder,
-                has_overlapping_external_lease,
-            }
+            RawExecutionRootActivity { conn_entries }
         };
 
         let ids_vec: Vec<Uuid> = raw
             .conn_entries
             .iter()
             .map(|&(id, _, _)| id)
-            .chain(raw.queued_ids.iter().copied())
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
@@ -334,7 +302,7 @@ impl AgentRuntime {
         }
     }
 
-    /// Summarizes active turns, queued turns, and pending interactions blocking removal of `execution_root_key`,
+    /// Summarizes active turns and pending interactions blocking removal of `execution_root_key`,
     /// optionally excluding `exclude_thread_id` (used when previewing single-thread deletion).
     pub(crate) async fn blocking_thread_activity_for_execution_root(
         &self,
@@ -409,6 +377,6 @@ impl AgentRuntime {
         let activity = self
             .collect_execution_root_thread_activity(execution_root_key, None)
             .await;
-        !activity.active_turns.is_empty() || !activity.queued_turns.is_empty()
+        !activity.active_turns.is_empty()
     }
 }

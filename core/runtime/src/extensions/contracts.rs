@@ -7,7 +7,7 @@ use pamu_provider_api::{ExternalMcpServerConfig, ExternalMcpTransportKind};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Kind of workspace-declared extension tracked in `workspace_extension_trusts` and overrides.
+/// Kind of workspace-declared extension tracked in `workspace_extension_overrides`.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize, Serialize, specta::Type,
 )]
@@ -43,28 +43,6 @@ impl WorkspaceExtensionKind {
             _ => None,
         }
     }
-}
-
-/// Effective trust status computed for a discovered workspace extension declaration.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkspaceExtensionTrustStatus {
-    Untrusted,
-    Trusted,
-    StaleDigest,
-    Revoked,
-}
-
-/// Persisted trust grant anchored to a parent workspace and SHA-256 declaration digest.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceExtensionTrustRecord {
-    pub workspace_id: Uuid,
-    pub extension_kind: WorkspaceExtensionKind,
-    pub extension_key: String,
-    pub declaration_digest: String,
-    pub granted_at: i64,
-    pub updated_at: i64,
 }
 
 /// Persisted workspace-level enable/disable override for an external MCP or extension item.
@@ -194,7 +172,6 @@ pub enum McpServerSource {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum McpServerStatus {
-    Untrusted,
     Disabled,
     Disconnected,
     Connecting,
@@ -216,7 +193,6 @@ pub enum McpFailureKind {
     NetworkUnreachable,
     HttpUnauthorized,
     ProcessExited,
-    Revoked,
     InternalError,
 }
 
@@ -370,9 +346,6 @@ pub struct McpServerState {
     pub transport_kind: ExternalMcpTransportKind,
     pub enabled: bool,
     pub status: McpServerStatus,
-    pub trust_status: Option<WorkspaceExtensionTrustStatus>,
-    pub declaration_digest: Option<String>,
-    pub redacted_declaration_json: Option<String>,
     pub conflict_state: McpConflictState,
     pub tool_count: Option<usize>,
     pub tools: Vec<McpToolSummary>,
@@ -393,16 +366,6 @@ pub struct McpProbeResult {
     pub diagnostic: Option<McpFailureDiagnostic>,
 }
 
-/// Read-only risk notice emitted when a workspace holds native provider config files that
-/// the underlying protocol cannot block programmatically when untrusted.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceNativeConfigNotice {
-    pub provider: String,
-    pub relative_path: String,
-    pub summary: String,
-}
-
 /// Unified read-only snapshot of project rules, skills, external MCP servers, and diagnostics
 /// for either User Global scope (`workspace_id == None`) or a registered workspace / worktree.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
@@ -421,11 +384,8 @@ pub struct WorkspaceExtensionsSnapshot {
     pub skills_truncated: bool,
     pub mcp_servers: Vec<McpServerState>,
     pub workspace_mcp_truncated: bool,
-    pub native_config_notices: Vec<WorkspaceNativeConfigNotice>,
     pub diagnostics: Vec<ExtensionDiscoveryDiagnostic>,
-    pub untrusted_count: usize,
     pub failed_mcp_count: usize,
-    pub untrusted_digest: String,
 }
 
 /// Request payload for `agent_get_workspace_extensions`.
@@ -440,38 +400,6 @@ pub struct GetWorkspaceExtensionsRequest {
     pub provider_instance_id: Option<String>,
     #[serde(default)]
     pub force_refresh: bool,
-}
-
-/// Single item payload inside `GrantWorkspaceExtensionTrustRequest`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct TrustWorkspaceExtensionItem {
-    pub extension_kind: WorkspaceExtensionKind,
-    pub extension_key: String,
-    pub declaration_digest: String,
-}
-
-/// Request payload for granting single or batch digest-anchored trust on a workspace (or its worktree).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GrantWorkspaceExtensionTrustRequest {
-    pub workspace_id: Uuid,
-    #[serde(default)]
-    pub worktree_path: Option<String>,
-    pub items: Vec<TrustWorkspaceExtensionItem>,
-}
-
-/// Request payload for revoking one extension item or all extensions (`extension_key == None`) in a workspace.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RevokeWorkspaceExtensionTrustRequest {
-    pub workspace_id: Uuid,
-    #[serde(default)]
-    pub worktree_path: Option<String>,
-    #[serde(default)]
-    pub extension_kind: Option<WorkspaceExtensionKind>,
-    #[serde(default)]
-    pub extension_key: Option<String>,
 }
 
 /// Request payload for toggling a workspace-level external MCP / extension enable override.

@@ -9,7 +9,6 @@ use std::{
 use pamu_provider_api::WorkspaceReference;
 
 use crate::{
-    extensions::WorkspaceExtensionTrustStatus,
     git::cli::GitCli,
     scheduled_tasks::{
         ScheduledTask, ScheduledTaskSkipReason, ScheduledTaskWorktreeConfig,
@@ -101,6 +100,7 @@ pub(super) async fn maybe_reclaim_ephemeral_worktree(
 pub(super) async fn resolve_run_execution_target(
     ctx: &RunnerContext,
     task: &ScheduledTask,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<RunExecutionTarget, FinalizedRunOutcome> {
     let ws_path = PathBuf::from(&task.workspace_path);
     let ws_exists = tokio::task::spawn_blocking({
@@ -153,16 +153,20 @@ pub(super) async fn resolve_run_execution_target(
         ScheduledTaskWorktreeConfig::NewWorktree {
             start_ref,
             branch_name,
-        } => provision_ephemeral_worktree(ctx, task, start_ref.clone(), branch_name.clone()).await,
+        } => {
+            provision_ephemeral_worktree(ctx, task, start_ref.clone(), branch_name.clone(), cancel)
+                .await
+        }
     }
 }
 
-/// Provisions an ephemeral managed worktree and runs any trusted workspace setup hook.
+/// Provisions an ephemeral managed worktree and runs any setup hook when auto-run is enabled.
 async fn provision_ephemeral_worktree(
     ctx: &RunnerContext,
     task: &ScheduledTask,
     start_ref: Option<String>,
     branch_name: Option<String>,
+    cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<RunExecutionTarget, FinalizedRunOutcome> {
     let created = ctx
         .worktrees
@@ -184,18 +188,20 @@ async fn provision_ephemeral_worktree(
         ephemeral_head_oid: created.worktree.head_oid,
     };
     if let Some(hook) = created.setup_hook.as_ref()
-        && hook.trust_status == WorkspaceExtensionTrustStatus::Trusted
+        && hook.auto_run_enabled
     {
         let hook_res = run_gate_command(
             &hook.command,
             &target.execution_root,
             ctx.policy.gate_timeout,
             ctx.policy.gate_output_max_bytes,
-            &ctx.shutdown,
+            cancel,
         )
         .await;
         if hook_res.interrupted {
-            maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            if !cancel.is_cancelled() {
+                maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            }
             return Err(FinalizedRunOutcome::interrupted(
                 crate::INTERRUPTED_BY_EXIT_REASON.to_string(),
                 None,
@@ -203,7 +209,9 @@ async fn provision_ephemeral_worktree(
             ));
         }
         if hook_res.failure_message.is_some() || !hook_res.passed {
-            maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            if !cancel.is_cancelled() {
+                maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            }
             let message = hook_res
                 .failure_message
                 .unwrap_or_else(|| "Worktree setup hook exited with non-zero status".to_string());

@@ -510,23 +510,17 @@ async fn soak_concurrent_worktrees_terminals_and_restart_reconciliation() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        services.runtime.exit_summary().await.active_terminals.len(),
-        2
-    );
+    // Idle terminals do not block exit and are reclaimed on shutdown.
+    let term_summary = services.runtime.exit_summary().await;
+    assert!(!term_summary.has_pending_work());
+    assert_eq!(services.terminals.list(None).len(), 2);
 
     services.terminals.close(term1.terminal_id).await.unwrap();
-    assert_eq!(
-        services.runtime.exit_summary().await.active_terminals.len(),
-        1
-    );
+    assert_eq!(services.terminals.list(None).len(), 1);
 
     let _ = services.runtime.shutdown().await;
     services.terminals.shutdown_all().await;
-    assert_eq!(
-        services.runtime.exit_summary().await.active_terminals.len(),
-        0
-    );
+    assert!(services.terminals.list(None).is_empty());
     assert_ne!(term2.terminal_id, term1.terminal_id);
     drop(services);
 

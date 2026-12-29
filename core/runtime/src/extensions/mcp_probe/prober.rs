@@ -88,28 +88,6 @@ impl ExternalMcpProber {
         Arc::clone(&self.resolver)
     }
 
-    /// Clears cached probe results for revoked workspace MCP declarations inside `workspace_id`.
-    pub async fn revoke_workspace_servers(&self, workspace_id: Uuid, extension_key: Option<&str>) {
-        let target_id = extension_key.map(|key| format!("workspace:{key}"));
-        let mut cache = self.cache.lock().await;
-        let doomed: Vec<ProbeCacheKey> = cache
-            .iter()
-            .filter_map(|(k, entry)| {
-                if entry.workspace_id != Some(workspace_id) {
-                    return None;
-                }
-                let matches = match target_id.as_deref() {
-                    Some(id) => k.server_id == id,
-                    None => k.server_id.starts_with("workspace:"),
-                };
-                matches.then(|| k.clone())
-            })
-            .collect();
-        for key in doomed {
-            cache.pop(&key);
-        }
-    }
-
     /// Clears cached probe results for a disabled external MCP server within `workspace_id` (or globally if `None`).
     pub async fn disable_server(&self, workspace_id: Option<Uuid>, server_id: &str) {
         let workspace_prefixed = format!("workspace:{server_id}");
@@ -217,7 +195,7 @@ impl ExternalMcpProber {
     }
 
     /// Overlays cached probe statuses, discovered tools, and failure diagnostics onto passive
-    /// `McpServerState` rows without ever spawning disconnected, untrusted, or disabled servers.
+    /// `McpServerState` rows without ever spawning disconnected or disabled servers.
     pub async fn overlay_live_states(
         &self,
         execution_root_key: &str,
@@ -225,9 +203,7 @@ impl ExternalMcpProber {
     ) {
         let mut cache = self.cache.lock().await;
         for state in states.iter_mut() {
-            if state.status == McpServerStatus::Untrusted
-                || state.status == McpServerStatus::Disabled
-            {
+            if state.status == McpServerStatus::Disabled {
                 continue;
             }
             let key = ProbeCacheKey {

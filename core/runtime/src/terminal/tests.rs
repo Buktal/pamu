@@ -318,10 +318,11 @@ mod manager {
         }
     }
 
-    /// Verifies concurrent `restart()` + `create()` at 7 active PTYs never exceeds the global 8-PTY cap,
+    /// Verifies concurrent `restart()` + `create()` at `cap - 1` active PTYs never exceeds the global cap,
     /// and concurrent `restart()` calls on the same session serialize cleanly without leaking PTYs.
     #[tokio::test]
     async fn concurrent_restart_and_create_enforce_global_cap_and_serialize_same_session() {
+        assert_eq!(MAX_ACTIVE_TERMINALS_GLOBAL, 64);
         let root = tempfile::tempdir().unwrap();
         let ws1_dir = root.path().join("ws1");
         let ws2_dir = root.path().join("ws2");
@@ -338,7 +339,14 @@ mod manager {
             (ws2, ws2_dir.clone()),
             (ws3, ws3_dir.clone()),
         ]);
-        let manager = TerminalManager::new(TerminalPolicy::default(), roots);
+        let test_cap = 8;
+        let manager = TerminalManager::new(
+            TerminalPolicy {
+                max_global_active: test_cap,
+                ..TerminalPolicy::default()
+            },
+            roots,
+        );
 
         // Spawn 8 active PTYs across 2 workspaces, then stop 1 so exactly 7 are active and 1 is Exited.
         let mut ws1_ids = Vec::new();
@@ -402,8 +410,8 @@ mod manager {
             .filter(|info| info.status.is_active_pty())
             .count();
         assert_eq!(
-            active_count, MAX_ACTIVE_TERMINALS_GLOBAL,
-            "active PTYs must never exceed global cap of 8"
+            active_count, test_cap,
+            "active PTYs must never exceed configured global cap"
         );
         assert_eq!(
             usize::from(restart_res.is_ok()) + usize::from(create_res.is_ok()),

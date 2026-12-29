@@ -1,5 +1,5 @@
 //! Integration tests for `AgentRuntime` workspace file search, zero-hit forced rescan,
-//! batch reference validation, and runtime-level blocking of invalid structured references during `send_turn`.
+//! batch reference validation, and non-blocking structured reference forwarding during `send_turn`.
 
 use crate::common;
 use crate::common::ProviderCapabilitiesTestExt;
@@ -10,8 +10,7 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    ExecutionRoot, RuntimeError, WorkspaceFilesService, WorkspaceRoots,
-    workspace_files::WorkspaceReferenceIssue,
+    ExecutionRoot, WorkspaceFilesService, WorkspaceRoots, workspace_files::WorkspaceReferenceIssue,
 };
 use pamu_provider_api::{
     PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand, ProviderDescription,
@@ -181,7 +180,7 @@ async fn runtime_search_workspace_files_excludes_ignored_and_rescans_on_zero_hit
 
 /// Verifies `AgentRuntime::send_turn` persists valid structured references and blocks invalid ones at the runtime boundary.
 #[tokio::test]
-async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
+async fn runtime_send_turn_passes_missing_and_escaping_references_non_blocking() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("repo");
     fs::create_dir_all(workspace.join("src")).unwrap();
@@ -197,11 +196,12 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
     let runtime = &services.runtime;
     let thread_id = new_thread(runtime, &workspace, "fake").await;
 
-    // Submitting a turn with a deleted or escaping structured reference must be blocked before creating a turn.
-    let invalid_err = runtime
+    // Missing and escaping structured references remain non-blocking and are preserved verbatim.
+    let missing_turn_id = Uuid::new_v4();
+    runtime
         .send_turn(
             thread_id,
-            Uuid::new_v4(),
+            missing_turn_id,
             TurnInput {
                 prompt: "Inspect [missing.rs](./src/missing.rs)".into(),
                 attachments: vec![],
@@ -218,16 +218,17 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
             },
         )
         .await
-        .unwrap_err();
-    assert!(matches!(
-        invalid_err,
-        RuntimeError::WorkspaceFile(pamu_agent_runtime::WorkspaceFileError::InvalidReference)
-    ));
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(runtime, thread_id, missing_turn_id).await,
+        TurnStatus::Completed
+    );
 
-    let escape_err = runtime
+    let escape_turn_id = Uuid::new_v4();
+    runtime
         .send_turn(
             thread_id,
-            Uuid::new_v4(),
+            escape_turn_id,
             TurnInput {
                 prompt: "Inspect outside".into(),
                 attachments: vec![],
@@ -244,11 +245,14 @@ async fn runtime_send_turn_blocks_invalid_references_and_persists_valid_ones() {
             },
         )
         .await
-        .unwrap_err();
-    assert!(matches!(
-        escape_err,
-        RuntimeError::WorkspaceFile(pamu_agent_runtime::WorkspaceFileError::InvalidReference)
-    ));
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(runtime, thread_id, escape_turn_id).await,
+        TurnStatus::Completed
+    );
+    let snap = runtime.snapshot(thread_id).await.unwrap();
+    let escape_turn = snap.turns.iter().find(|t| t.id == escape_turn_id).unwrap();
+    assert_eq!(escape_turn.references[0].relative_path, "../outside.txt");
 
     // Plain-text `@everyone` and emails with an empty `references` list are never treated as structured references.
     let plain_turn_id = Uuid::new_v4();

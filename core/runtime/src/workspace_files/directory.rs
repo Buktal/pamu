@@ -1,12 +1,15 @@
-//! Single-level lazy directory listing under the unified workspace path boundary.
-//! Returns only direct children of the requested directory (never recursing), excludes `.git`
-//! metadata and out-of-workspace/dangling/cyclic symlinks, evaluates ignore dimming hints via
+//! Single-level lazy directory listing under the read-only workspace path boundary.
+//! Returns only direct children of the requested directory (never recursing), hides `.git`
+//! metadata noise, follows local non-network symlinks and Windows NTFS junctions while skipping
+//! network/UNC, dangling, and cyclic links, evaluates ignore dimming hints via
 //! `ignore::gitignore::Gitignore`, enforces `WORKSPACE_DIR_MAX_ENTRIES`, and sorts dirs before files.
 
 use std::{cmp::Ordering, collections::BinaryHeap, fs, path::Path};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use pamu_platform::paths::is_within_canonical_root;
+use pamu_platform::paths::{
+    is_symlink_or_reparse_point, is_within_canonical_root, resolve_local_canonical_path_from_base,
+};
 use pamu_provider_api::WorkspaceReferenceKind;
 
 use crate::RuntimeError;
@@ -75,6 +78,7 @@ pub(crate) fn list_workspace_directory_with_limit(
     for child_result in read_dir {
         let Some(entry_item) = build_directory_entry(
             &canonical_root,
+            &target.canonical_path,
             &target.relative_path,
             &gitignores,
             child_result,
@@ -111,6 +115,7 @@ pub(crate) fn list_workspace_directory_with_limit(
 /// Validates and maps one raw `read_dir` child entry into a `WorkspaceDirectoryEntry`.
 fn build_directory_entry(
     canonical_root: &Path,
+    target_dir_canonical: &Path,
     target_relative_path: &str,
     gitignores: &[Gitignore],
     child_result: std::io::Result<fs::DirEntry>,
@@ -121,13 +126,14 @@ fn build_directory_entry(
     if is_git_metadata_name(name) {
         return None;
     }
-    let file_type = child.file_type().ok()?;
 
     let child_path = child.path();
-    let (kind, size_bytes, is_symlink) = if file_type.is_symlink() {
-        let resolved_child = dunce::canonicalize(&child_path).ok()?;
-        if !is_within_canonical_root(canonical_root, &resolved_child)
-            || contains_git_metadata_relative(canonical_root, &resolved_child)
+    let symlink_meta = fs::symlink_metadata(&child_path).ok()?;
+    let (kind, size_bytes, is_symlink) = if is_symlink_or_reparse_point(&symlink_meta) {
+        let (resolved_child, _) =
+            resolve_local_canonical_path_from_base(target_dir_canonical, Path::new(name)).ok()?;
+        if is_within_canonical_root(canonical_root, &resolved_child)
+            && contains_git_metadata_relative(canonical_root, &resolved_child)
         {
             return None;
         }
@@ -139,11 +145,14 @@ fn build_directory_entry(
         } else {
             return None;
         }
-    } else if file_type.is_dir() {
+    } else if symlink_meta.is_dir() {
         (WorkspaceReferenceKind::Directory, None, false)
-    } else if file_type.is_file() {
-        let len = child.metadata().ok().map(|meta| meta.len());
-        (WorkspaceReferenceKind::File, len, false)
+    } else if symlink_meta.is_file() {
+        (
+            WorkspaceReferenceKind::File,
+            Some(symlink_meta.len()),
+            false,
+        )
     } else {
         return None;
     };
@@ -183,7 +192,11 @@ fn compare_directory_entries(
 }
 
 /// Evaluates per-directory `.gitignore` matchers from deepest to shallowest using relative paths.
-fn is_ignored_by_chain(gitignores: &[Gitignore], child_path: &Path, is_dir: bool) -> bool {
+pub(super) fn is_ignored_by_chain(
+    gitignores: &[Gitignore],
+    child_path: &Path,
+    is_dir: bool,
+) -> bool {
     for matcher in gitignores {
         let Ok(relative) = child_path.strip_prefix(matcher.path()) else {
             continue;
@@ -220,7 +233,10 @@ fn resolve_git_info_exclude(canonical_root: &Path) -> Option<std::path::PathBuf>
 
 /// Loads per-directory ancestor `.gitignore` files (anchored to their owning directory) and
 /// `<git_common_dir>/info/exclude`, ordered deepest-to-shallowest for proper override precedence.
-fn build_ancestor_gitignores(canonical_root: &Path, target_dir: &Path) -> Vec<Gitignore> {
+pub(super) fn build_ancestor_gitignores(
+    canonical_root: &Path,
+    target_dir: &Path,
+) -> Vec<Gitignore> {
     let mut matchers = Vec::new();
     let mut current = Some(target_dir);
     while let Some(dir) = current {

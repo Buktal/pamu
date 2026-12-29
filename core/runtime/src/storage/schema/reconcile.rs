@@ -29,7 +29,7 @@ pub const INTERRUPTED_UNSTARTED_BY_EXIT_REASON: &str = "Pamu 退出时该消息�
 
 /// SQL `IN (...)` tuple matching every non-terminal `TurnStatus` reconciled on startup.
 pub(in crate::storage) const ACTIVE_TURN_STATUS_SQL_LIST: &str =
-    "('queued', 'starting', 'running', 'stopping')";
+    "('starting', 'running', 'stopping')";
 
 /// Serializes an interruption summary inside `turns.failure_json` when no provider `FailureDetail` exists.
 pub(in crate::storage) fn interrupted_failure_detail_json(
@@ -221,7 +221,7 @@ fn reconcile_interrupted_turns(
          SET status = 'interrupted',
              failure_json = COALESCE(
                  failure_json,
-                 CASE WHEN status IN ('queued', 'starting') THEN ?1 ELSE ?2 END
+                 CASE WHEN status = 'starting' THEN ?1 ELSE ?2 END
              ),
              completed_at = COALESCE(completed_at, ?3)
          WHERE status IN {ACTIVE_TURN_STATUS_SQL_LIST}"

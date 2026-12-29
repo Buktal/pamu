@@ -216,10 +216,10 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
     }
 }
 
-/// Verifies fresh 1.0 databases initialize all 18 baseline tables (`STRICT` / `WITHOUT ROWID`),
+/// Verifies fresh 1.0 databases initialize all 17 baseline tables (`STRICT` / `WITHOUT ROWID`),
 /// configure WAL/busy_timeout/synchronous/foreign_keys/trusted_schema PRAGMAs, and set `user_version = 1`.
 #[test]
-fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
+fn baseline_v1_initializes_17_tables_strict_without_rowid_and_pragmas() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
     let (store, reconciled) = Store::open(&path).unwrap();
@@ -304,7 +304,6 @@ fn baseline_v1_initializes_18_tables_strict_without_rowid_and_pragmas() {
         "usage_daily_rollups",
         "usage_records",
         "workspace_extension_overrides",
-        "workspace_extension_trusts",
         "workspaces",
     ];
     expected.sort_unstable();
@@ -442,7 +441,6 @@ fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -542,7 +540,6 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -881,9 +878,9 @@ fn enforces_max_workspaces_at_exact_cap_and_overflow() {
     ));
 }
 
-/// Verifies removing a workspace succeeds when empty and fails while threads remain bound.
+/// Verifies workspace remove preview counts and atomic cascade deletion preserving usage records and rollups.
 #[test]
-fn removes_only_empty_workspaces() {
+fn previews_and_cascade_removes_non_empty_workspace_preserving_usage() {
     let dir = tempfile::tempdir().unwrap();
     let ws_dir = dir.path().join("Removable");
     std::fs::create_dir_all(&ws_dir).unwrap();
@@ -891,20 +888,116 @@ fn removes_only_empty_workspaces() {
 
     let (mut store, _) = Store::open(&dir.path().join("agent.sqlite3")).unwrap();
     let empty_ws = store.upsert_workspace(&canonical, 100).unwrap();
+    let empty_preview = store.preview_workspace_remove(empty_ws.id).unwrap();
+    assert_eq!(empty_preview.active_thread_count, 0);
+    assert_eq!(empty_preview.archived_thread_count, 0);
+    assert_eq!(empty_preview.scheduled_task_count, 0);
     store.remove_workspace(empty_ws.id).unwrap();
     assert!(store.list_workspaces().unwrap().is_empty());
 
-    let mut thread = sample_thread(canonical.path.clone(), "codex");
+    let mut active = sample_thread(canonical.path.clone(), "codex");
     store
-        .insert_thread_with_workspace(Some(&canonical), &mut thread, 200)
+        .insert_thread_with_workspace(Some(&canonical), &mut active, 200)
         .unwrap();
-    let error = store
-        .remove_workspace(thread.workspace_id.unwrap())
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        RuntimeError::Core(crate::error::RuntimeCoreError::WorkspaceHasThreads)
-    ));
+    let ws_id = active.workspace_id.unwrap();
+
+    let mut archived = sample_thread(canonical.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&canonical), &mut archived, 210)
+        .unwrap();
+    store.archive_thread(archived.id, 250, 1).unwrap();
+
+    let mut side_chat = sample_thread(canonical.path.clone(), "codex");
+    side_chat.side_chat_parent_thread_id = Some(active.id);
+    store
+        .insert_thread_with_workspace(Some(&canonical), &mut side_chat, 220)
+        .unwrap();
+
+    store
+        .insert_scheduled_task(
+            &crate::storage::InsertScheduledTaskRow {
+                id: Uuid::new_v4(),
+                workspace_id: ws_id,
+                title: "Daily check".into(),
+                prompt: "check".into(),
+                rich_prompt_json: None,
+                references: Vec::new(),
+                enabled: false,
+                lifecycle_status: crate::scheduled_tasks::ScheduledTaskLifecycleStatus::Paused,
+                schedule: crate::scheduled_tasks::TaskSchedule::Interval {
+                    every_ms: 60_000,
+                    anchor_ms: 1_000,
+                },
+                destination_mode:
+                    crate::scheduled_tasks::ScheduledTaskDestinationMode::FreshSession,
+                bound_thread_id: Some(active.id),
+                worktree_config: crate::scheduled_tasks::ScheduledTaskWorktreeConfig::WorkspaceRoot,
+                provider: "codex".into(),
+                instance_id: "codex-default".into(),
+                model_id: None,
+                reasoning_effort: None,
+                permission_mode: pamu_provider_api::PermissionMode::ReadOnly,
+                gate_command: None,
+                next_run_at: None,
+                now_ms: 300,
+            },
+            crate::scheduled_tasks::ScheduledTaskPolicy::default(),
+        )
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    store
+        .connection
+        .execute(
+            "INSERT INTO usage_records (turn_id, thread_id, workspace_id, provider_id, started_at, completed_at)
+             VALUES (?1, ?2, ?3, 'codex', 100, 200)",
+            rusqlite::params![turn_id, active.id, ws_id],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "INSERT INTO usage_daily_rollups (local_date, workspace_id, provider_id, turn_count)
+             VALUES ('2026-12-29', ?1, 'codex', 1)",
+            [ws_id],
+        )
+        .unwrap();
+
+    let preview = store.preview_workspace_remove(ws_id).unwrap();
+    assert_eq!(preview.active_thread_count, 1);
+    assert_eq!(preview.archived_thread_count, 1);
+    assert_eq!(preview.scheduled_task_count, 1);
+
+    let removed = store.remove_workspace(ws_id).unwrap();
+    assert_eq!(removed.deleted_thread_ids.len(), 3);
+    assert!(store.list_workspaces().unwrap().is_empty());
+    assert!(store.list_threads().unwrap().is_empty());
+    assert!(store.list_scheduled_tasks(None).unwrap().is_empty());
+    assert!(
+        ws_dir.is_dir(),
+        "workspace disk directory must remain intact"
+    );
+
+    let (kept_thread_id, kept_ws_id): (Option<Uuid>, Option<Uuid>) = store
+        .connection
+        .query_row(
+            "SELECT thread_id, workspace_id FROM usage_records WHERE turn_id = ?1",
+            [turn_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept_thread_id, None);
+    assert_eq!(kept_ws_id, None);
+
+    let rollup_count: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM usage_daily_rollups WHERE workspace_id = ?1",
+            [ws_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rollup_count, 1);
 }
 
 /// Verifies unfinished `queued` and `running` turns are reconciled to `Interrupted` on restart
@@ -921,7 +1014,7 @@ fn reconciles_unfinished_turns_and_preserves_interrupted_reason_on_startup() {
     };
     let thread_id;
     let completed_turn = Uuid::new_v4();
-    let queued_turn = Uuid::new_v4();
+    let starting_turn = Uuid::new_v4();
     {
         let (mut store, _) = Store::open(&path).unwrap();
         let mut thread = sample_thread(ws.path.clone(), "claude");
@@ -931,7 +1024,7 @@ fn reconciles_unfinished_turns_and_preserves_interrupted_reason_on_startup() {
         thread_id = thread.id;
         for (idx, (id, status, started_at, completed_at)) in [
             (completed_turn, TurnStatus::Completed, 110, Some(150)),
-            (queued_turn, TurnStatus::Queued, 180, None),
+            (starting_turn, TurnStatus::Starting, 180, None),
         ]
         .into_iter()
         .enumerate()
@@ -950,7 +1043,6 @@ fn reconciles_unfinished_turns_and_preserves_interrupted_reason_on_startup() {
                 attachments: Vec::new(),
                 references: Vec::new(),
                 skills: Vec::new(),
-                queue: None,
                 error: None,
                 items: Vec::new(),
                 failure: None,
@@ -965,8 +1057,8 @@ fn reconciles_unfinished_turns_and_preserves_interrupted_reason_on_startup() {
     let (store, reconciled) = Store::open(&path).unwrap();
     assert_eq!(reconciled.len(), 1);
     assert_eq!(reconciled[0].thread_id, thread_id);
-    assert_eq!(reconciled[0].turn_id, queued_turn);
-    assert_eq!(reconciled[0].previous_status, TurnStatus::Queued);
+    assert_eq!(reconciled[0].turn_id, starting_turn);
+    assert_eq!(reconciled[0].previous_status, TurnStatus::Starting);
 
     let snapshot = snapshot_default(&store, thread_id, Vec::new()).unwrap();
     assert_eq!(snapshot.turns.len(), 2);
@@ -976,14 +1068,12 @@ fn reconciles_unfinished_turns_and_preserves_interrupted_reason_on_startup() {
         Some(INTERRUPTED_UNSTARTED_BY_RESTART_REASON)
     );
     assert_eq!(snapshot.turns[1].failure, None);
-    assert_eq!(snapshot.turns[1].queue, None);
 }
 
 /// Verifies `ACTIVE_TURN_STATUS_SQL_LIST` matches every non-terminal `TurnStatus` variant 1:1.
 #[test]
 fn active_turn_status_sql_list_matches_all_non_terminal_variants() {
     let all_variants = [
-        TurnStatus::Queued,
         TurnStatus::Starting,
         TurnStatus::Running,
         TurnStatus::Stopping,
@@ -995,10 +1085,7 @@ fn active_turn_status_sql_list_matches_all_non_terminal_variants() {
     // Exhaustive match guarantees adding a new `TurnStatus` variant requires auditing this test.
     for status in all_variants {
         let expected_non_terminal = match status {
-            TurnStatus::Queued
-            | TurnStatus::Starting
-            | TurnStatus::Running
-            | TurnStatus::Stopping => true,
+            TurnStatus::Starting | TurnStatus::Running | TurnStatus::Stopping => true,
             TurnStatus::Completed | TurnStatus::Interrupted | TurnStatus::Failed => false,
         };
         assert_eq!(!status.is_terminal(), expected_non_terminal);
@@ -1535,7 +1622,6 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
                 attachments: Vec::new(),
                 references: Vec::new(),
                 skills: Vec::new(),
-                queue: None,
                 error: None,
                 items: Vec::new(),
                 failure: None,
@@ -1603,11 +1689,17 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
         };
         store.upsert_turn_checkpoint(&capturing_cp).unwrap();
 
-        // Thread and workspace ref collection returns all before/after refs.
+        // Thread and workspace cascade ref collection returns all before/after refs.
         let thread_refs = store.collect_thread_checkpoint_refs(thread_id).unwrap();
         assert_eq!(thread_refs.len(), 3);
-        let ws_refs = store.collect_workspace_checkpoint_refs(ws_id).unwrap();
+        let cascade_ids = store.list_workspace_cascade_thread_ids(ws_id).unwrap();
+        assert_eq!(cascade_ids, vec![thread_id]);
+        let tx = store.write_tx().unwrap();
+        let ws_refs =
+            crate::storage::checkpoints::collect_threads_checkpoint_refs_tx(&tx, &cascade_ids)
+                .unwrap();
         assert_eq!(ws_refs.len(), 3);
+        tx.rollback().unwrap();
     }
 
     // Reopen Store to simulate crash restart reconciliation.
@@ -1958,12 +2050,11 @@ fn context_handoffs_persist_verbatim_text_and_status() {
         model_id: Some("gpt-5".into()),
         prompt: "handoff delivery".into(),
         response: String::new(),
-        status: TurnStatus::Queued,
+        status: TurnStatus::Starting,
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -2039,7 +2130,6 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
             attachments: Vec::new(),
             references: Vec::new(),
             skills: Vec::new(),
-            queue: None,
             error: None,
             items: Vec::new(),
             failure: None,
@@ -2202,7 +2292,6 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -2500,7 +2589,6 @@ fn snapshot_page_skips_stale_live_turn_when_db_advanced_or_terminal() {
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -2608,7 +2696,6 @@ fn search_assistant_bodies_isolated_by_thread_id() {
             attachments: Vec::new(),
             references: Vec::new(),
             skills: Vec::new(),
-            queue: None,
             error: None,
             items: Vec::new(),
             failure: None,
@@ -2690,7 +2777,6 @@ fn enforces_storage_index_plan_and_input_boundaries() {
     store
         .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
         .unwrap();
-    let workspace_id = thread.workspace_id.unwrap();
 
     // Partial unique index must be selected for native session ownership lookups.
     let plan: String = store
@@ -2718,13 +2804,6 @@ fn enforces_storage_index_plan_and_input_boundaries() {
     assert!(
         store
             .bind_session_and_upsert_cursor(thread.id, "   ", None, 100)
-            .is_err()
-    );
-
-    // Some(whitespace) extension_key must fail instead of widening to wildcard revocation.
-    assert!(
-        store
-            .revoke_workspace_extension_trust(workspace_id, None, Some("   "))
             .is_err()
     );
 
@@ -2828,7 +2907,6 @@ fn persist_turn_checkpoint_skips_fts5_rewrite_without_assistant_text_delta() {
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -3047,7 +3125,6 @@ fn short_scan_batches_256_rows_and_exits_early_without_reading_older_turn_items(
                 attachments: Vec::new(),
                 references: Vec::new(),
                 skills: Vec::new(),
-                queue: None,
                 error: None,
                 items: Vec::new(),
                 failure: None,
@@ -3152,11 +3229,11 @@ fn short_scan_batches_256_rows_and_exits_early_without_reading_older_turn_items(
     );
 }
 
-/// Verifies merging two workspaces in `relocate_workspace` preserves extension trusts and
-/// overrides from both workspaces and resolves key conflicts by newest `updated_at`.
+/// Verifies merging two workspaces in `relocate_workspace` preserves `auto_run_worktree_setup`
+/// and extension overrides from both workspaces, resolving key conflicts by newest `updated_at`.
 #[test]
-fn relocate_workspace_merge_preserves_extension_trusts_and_overrides_by_latest_updated_at() {
-    use crate::extensions::{TrustWorkspaceExtensionItem, WorkspaceExtensionKind};
+fn relocate_workspace_merge_preserves_overrides_and_auto_run_setup() {
+    use crate::extensions::WorkspaceExtensionKind;
 
     let dir = tempfile::tempdir().unwrap();
     let (mut store, _) = Store::open(&dir.path().join("relocate-merge.sqlite3")).unwrap();
@@ -3174,63 +3251,13 @@ fn relocate_workspace_merge_preserves_extension_trusts_and_overrides_by_latest_u
     };
     let src_id = store.upsert_workspace(&src_ws, 100).unwrap().id;
     let dst_id = store.upsert_workspace(&dst_ws, 100).unwrap().id;
-
-    let digest_old = "a".repeat(64);
-    let digest_new = "b".repeat(64);
-    let digest_only_src = "c".repeat(64);
-
-    // Non-overlapping source trust + source newer conflict + target newer conflict.
-    store
-        .grant_workspace_extension_trusts(
-            src_id,
-            &[
-                TrustWorkspaceExtensionItem {
-                    extension_kind: WorkspaceExtensionKind::McpServer,
-                    extension_key: "only-src".into(),
-                    declaration_digest: digest_only_src.clone(),
-                },
-                TrustWorkspaceExtensionItem {
-                    extension_kind: WorkspaceExtensionKind::McpServer,
-                    extension_key: "conflict-src-wins".into(),
-                    declaration_digest: digest_new.clone(),
-                },
-            ],
-            500,
-        )
-        .unwrap();
-    store
-        .grant_workspace_extension_trusts(
-            src_id,
-            &[TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::McpServer,
-                extension_key: "conflict-dst-wins".into(),
-                declaration_digest: digest_old.clone(),
-            }],
-            200,
-        )
-        .unwrap();
-    store
-        .grant_workspace_extension_trusts(
-            dst_id,
-            &[TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::McpServer,
-                extension_key: "conflict-src-wins".into(),
-                declaration_digest: digest_old.clone(),
-            }],
-            300,
-        )
-        .unwrap();
-    store
-        .grant_workspace_extension_trusts(
-            dst_id,
-            &[TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::McpServer,
-                extension_key: "conflict-dst-wins".into(),
-                declaration_digest: digest_new.clone(),
-            }],
-            600,
-        )
-        .unwrap();
+    assert!(!store.workspace(src_id).unwrap().auto_run_worktree_setup);
+    assert!(
+        store
+            .update_workspace_auto_run_worktree_setup(src_id, true)
+            .unwrap()
+            .auto_run_worktree_setup
+    );
 
     // Overrides: non-overlapping + both conflict directions.
     store
@@ -3281,17 +3308,7 @@ fn relocate_workspace_merge_preserves_extension_trusts_and_overrides_by_latest_u
 
     let relocated = store.relocate_workspace(src_id, &dst_ws, 900).unwrap();
     assert_eq!(relocated.id, dst_id);
-
-    let trusts = store.list_workspace_extension_trusts(dst_id).unwrap();
-    let trust_digest = |key: &str| {
-        trusts
-            .iter()
-            .find(|r| r.extension_key == key)
-            .map(|r| r.declaration_digest.as_str())
-    };
-    assert_eq!(trust_digest("only-src"), Some(digest_only_src.as_str()));
-    assert_eq!(trust_digest("conflict-src-wins"), Some(digest_new.as_str()));
-    assert_eq!(trust_digest("conflict-dst-wins"), Some(digest_new.as_str()));
+    assert!(relocated.auto_run_worktree_setup);
 
     let overrides = store.list_workspace_extension_overrides(dst_id).unwrap();
     let override_enabled = |key: &str| {
@@ -3352,23 +3369,22 @@ fn worktree_lookup_matches_symlink_or_junction_alias_via_canonicalize() {
     );
 }
 
-/// Verifies `list_workspace_extension_trusts` maps malformed enum/column decode to
-/// `TrustStoreCorrupt` while propagating SQLite query failures as `RuntimeError::Storage`.
+/// Verifies `list_workspace_extension_overrides` maps malformed enum/column decode to
+/// `InvalidConfig` while propagating SQLite query failures as `RuntimeError::Storage`.
 #[test]
-fn list_workspace_extension_trusts_distinguishes_corrupt_rows_from_sqlite_errors() {
+fn list_workspace_extension_overrides_distinguishes_corrupt_rows_from_sqlite_errors() {
     use crate::ExtensionsError;
 
     let dir = tempfile::tempdir().unwrap();
-    let (mut store, _) = Store::open(&dir.path().join("trust-errors.sqlite3")).unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("override-errors.sqlite3")).unwrap();
     let ws = CanonicalWorkspace {
-        path: PathBuf::from("/virtual/trust-err"),
-        path_str: "/virtual/trust-err".into(),
-        identity_key: "/virtual/trust-err".into(),
-        name: "trust-err".into(),
+        path: PathBuf::from("/virtual/override-err"),
+        path_str: "/virtual/override-err".into(),
+        identity_key: "/virtual/override-err".into(),
+        name: "override-err".into(),
     };
     let ws_id = store.upsert_workspace(&ws, 100).unwrap().id;
 
-    // 1. Invalid `extension_kind` string inside a live row -> TrustStoreCorrupt.
     store
         .connection
         .execute_batch("PRAGMA ignore_check_constraints = ON;")
@@ -3376,10 +3392,10 @@ fn list_workspace_extension_trusts_distinguishes_corrupt_rows_from_sqlite_errors
     store
         .connection
         .execute(
-            "INSERT INTO workspace_extension_trusts
-             (workspace_id, extension_kind, extension_key, declaration_digest, granted_at, updated_at)
-             VALUES (?, 'bogus_kind', 'srv', ?, 100, 100)",
-            rusqlite::params![ws_id, "a".repeat(64)],
+            "INSERT INTO workspace_extension_overrides
+             (workspace_id, extension_kind, extension_key, is_enabled, updated_at)
+             VALUES (?, 'bogus_kind', 'srv', 1, 100)",
+            rusqlite::params![ws_id],
         )
         .unwrap();
     store
@@ -3387,20 +3403,19 @@ fn list_workspace_extension_trusts_distinguishes_corrupt_rows_from_sqlite_errors
         .execute_batch("PRAGMA ignore_check_constraints = OFF;")
         .unwrap();
     let corrupt_err = store
-        .list_workspace_extension_trusts(ws_id)
-        .expect_err("bogus kind must fail as TrustStoreCorrupt");
+        .list_workspace_extension_overrides(ws_id)
+        .expect_err("bogus kind must fail as InvalidConfig");
     assert!(matches!(
         corrupt_err,
-        crate::RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt)
+        crate::RuntimeError::Extensions(ExtensionsError::InvalidConfig(_))
     ));
 
-    // 2. SQLite schema/operational failure -> RuntimeError::Storage (never misclassified as corrupt).
     store
         .connection
-        .execute_batch("DROP TABLE workspace_extension_trusts;")
+        .execute_batch("DROP TABLE workspace_extension_overrides;")
         .unwrap();
     let storage_err = store
-        .list_workspace_extension_trusts(ws_id)
+        .list_workspace_extension_overrides(ws_id)
         .expect_err("missing table must fail as RuntimeError::Storage");
     assert!(matches!(storage_err, crate::RuntimeError::Storage(_)));
 }
@@ -3550,12 +3565,11 @@ fn auto_archive_candidate_query_and_conditional_archive_enforce_bounds_and_guard
         model_id: None,
         prompt: "late turn".into(),
         response: String::new(),
-        status: TurnStatus::Queued,
+        status: TurnStatus::Starting,
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -3681,7 +3695,7 @@ fn query_plans_use_partial_indexes_and_deletes_cascade_fts_via_trigger() {
 
     assert!(
         explain(
-            "SELECT id, thread_id FROM turns WHERE status IN ('queued', 'starting', 'running', 'stopping')"
+            "SELECT id, thread_id FROM turns WHERE status IN ('starting', 'running', 'stopping')"
         )
         .contains("idx_turns_active_status")
     );
@@ -3725,12 +3739,11 @@ fn query_plans_use_partial_indexes_and_deletes_cascade_fts_via_trigger() {
         model_id: None,
         prompt: "cascade_turn_fts_needle_xyz".into(),
         response: String::new(),
-        status: TurnStatus::Queued,
+        status: TurnStatus::Starting,
         permission_mode: PermissionMode::ReadOnly,
         attachments: Vec::new(),
         references: Vec::new(),
         skills: Vec::new(),
-        queue: None,
         error: None,
         items: Vec::new(),
         failure: None,
@@ -3942,4 +3955,56 @@ fn update_thread_worktree_preserves_parked_session_cursors() {
         )
         .unwrap();
     assert_eq!(cursor_count, 2);
+}
+
+/// Verifies legacy 18-table databases/snapshots containing `workspace_extension_trusts`
+/// and missing `workspaces.auto_run_worktree_setup` are rejected fail-closed.
+#[test]
+fn rejects_legacy_18_table_db_and_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_path = dir.path().join("legacy.sqlite3");
+    {
+        let (store, _) = Store::open(&legacy_path).unwrap();
+        store
+            .connection
+            .execute_batch(
+                "CREATE TABLE workspace_extension_trusts (
+                    workspace_id BLOB NOT NULL,
+                    extension_kind TEXT NOT NULL,
+                    extension_key TEXT NOT NULL,
+                    declaration_digest TEXT NOT NULL,
+                    granted_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (workspace_id, extension_kind, extension_key)
+                ) WITHOUT ROWID, STRICT;",
+            )
+            .unwrap();
+    }
+    let err = Store::open(&legacy_path)
+        .err()
+        .expect("legacy 18-table DB must be rejected");
+    assert!(matches!(
+        err,
+        RuntimeError::Storage(crate::error::StorageError::InvalidBackup(
+            crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables
+        )) | RuntimeError::Storage(crate::error::StorageError::OpenFailed(_))
+    ));
+
+    let missing_col_path = dir.path().join("missing-col.sqlite3");
+    {
+        let (store, _) = Store::open(&missing_col_path).unwrap();
+        store
+            .connection
+            .execute_batch("ALTER TABLE workspaces DROP COLUMN auto_run_worktree_setup;")
+            .unwrap();
+    }
+    let col_err = Store::open(&missing_col_path)
+        .err()
+        .expect("DB missing auto_run_worktree_setup must be rejected");
+    assert!(matches!(
+        col_err,
+        RuntimeError::Storage(crate::error::StorageError::InvalidBackup(
+            crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables
+        )) | RuntimeError::Storage(crate::error::StorageError::OpenFailed(_))
+    ));
 }

@@ -10,11 +10,8 @@ use std::{
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError,
-    error::{CheckpointError, GitError},
-    git::ExternalWriteLeaseGuard,
-    support::now_epoch_millis,
-    workspace::{identity_key_for_stored_path, normalize_identity_key},
+    RuntimeError, error::CheckpointError, support::now_epoch_millis,
+    workspace::normalize_identity_key,
 };
 
 use super::{
@@ -73,57 +70,44 @@ impl CheckpointService {
         }
         let exec_str = execution_root.to_string_lossy().into_owned();
         let tx_id = Uuid::new_v4();
-        let (_active_guard, lease_guard) = self
-            .acquire_restore_guards(
-                &execution_root,
-                ActiveRestoreEntry {
-                    tx_id,
-                    thread_id: request.thread_id,
-                    target_turn_id: request.turn_id,
-                    execution_root: exec_str.clone(),
-                    execution_root_key: normalize_identity_key(&exec_str),
-                    selected_file_count: selected_normalized.len() as u32,
-                },
-            )
-            .await?;
-
-        let result = self
-            .execute_restore_under_lease(
+        let _active_guard = self.acquire_restore_guards(
+            &execution_root,
+            ActiveRestoreEntry {
                 tx_id,
-                &request,
-                &selected_normalized,
-                &execution_root,
-                post_apply,
-            )
-            .await;
-        lease_guard.release().await;
-        result
+                thread_id: request.thread_id,
+                target_turn_id: request.turn_id,
+                execution_root: exec_str.clone(),
+                execution_root_key: normalize_identity_key(&exec_str),
+                selected_file_count: selected_normalized.len() as u32,
+            },
+        )?;
+
+        self.execute_restore_under_guard(
+            tx_id,
+            &request,
+            &selected_normalized,
+            &execution_root,
+            post_apply,
+        )
+        .await
     }
 
-    /// Acquires `WorktreeRemovalGate` transiently, registers the active restore barrier, and
-    /// acquires the exclusive external write lease on `execution_root` in canonical lock order.
-    async fn acquire_restore_guards(
+    /// Acquires `WorktreeRemovalGate` transiently and registers the short per-execution-root
+    /// atomic checkpoint restore lock without blocking unrelated Agent turns or Git operations.
+    fn acquire_restore_guards(
         &self,
         execution_root: &Path,
         entry: ActiveRestoreEntry,
-    ) -> Result<(ActiveRestoreGuard, ExternalWriteLeaseGuard), RuntimeError> {
-        let (_, lease_key, _) = identity_key_for_stored_path(&entry.execution_root);
-        // Enter synchronous WorktreeRemovalGate BEFORE registering active restore and write lease.
+    ) -> Result<ActiveRestoreGuard, RuntimeError> {
         let removal_guard = self.inner.removal_gate.enter_operation(execution_root)?;
         let active_guard = self.inner.active_restores.try_begin(entry)?;
-        let lease_guard = self
-            .inner
-            .write_lease_gate
-            .try_acquire(lease_key)
-            .await
-            .map_err(map_write_lease_error)?;
         drop(removal_guard);
-        Ok((active_guard, lease_guard))
+        Ok(active_guard)
     }
 
     /// Runs TOCTOU verification, `pre-restore` capture, file writes, verification, and commit/rollback
-    /// while holding the execution root's exclusive external write lease.
-    async fn execute_restore_under_lease<F>(
+    /// while holding the execution root's atomic restore lock.
+    async fn execute_restore_under_guard<F>(
         &self,
         tx_id: Uuid,
         request: &RestoreCheckpointRequest,
@@ -139,7 +123,7 @@ impl CheckpointService {
             .runtime
             .inspect_thread_checkpoint_guards(request.thread_id)
             .await?;
-        if guards.has_active_turn || guards.has_queued_turn || guards.has_pending_interaction {
+        if guards.has_active_turn || guards.has_pending_interaction {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
         }
 
@@ -391,16 +375,6 @@ fn normalize_selected_paths(raw_paths: &[String]) -> Result<Vec<String>, Runtime
         return Err(RuntimeError::Checkpoint(CheckpointError::SelectionEmpty));
     }
     Ok(out)
-}
-
-/// Maps write-lease busy errors from `GitWriteLeaseGate` to `CheckpointError::RestoreBlocked`.
-fn map_write_lease_error(err: RuntimeError) -> RuntimeError {
-    match err {
-        RuntimeError::Git(GitError::WriteLeaseBusy) => {
-            RuntimeError::Checkpoint(CheckpointError::RestoreBlocked)
-        }
-        other => other,
-    }
 }
 
 /// Enforces TOCTOU conflict rules and splits selected preview entries into restore vs safe-delete operations.
