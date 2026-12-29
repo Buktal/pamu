@@ -376,42 +376,39 @@ mod subagents_tests {
         ));
     }
 
-    /// Verifies Codex passes `trust_level="untrusted"`, disables unauthorized `.mcp.json` servers,
-    /// and passes authorized external MCP servers natively using env-var references for all secrets.
+    /// Verifies Codex never emits `trust_level="untrusted"`, still disables explicitly overridden
+    /// `.mcp.json` servers, and passes enabled external MCP servers natively using env-var references.
     #[test]
-    fn builds_codex_untrusted_workspace_cli_overrides() {
+    fn builds_codex_workspace_cli_overrides_without_untrusted_gate() {
         use pamu_provider_api::{
-            HydratedExternalMcpTransport, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+            HydratedExternalMcpTransport, ResolvedExternalMcpServer, SessionMcpPolicy,
         };
-        let dir = tempfile::tempdir().unwrap();
-        let untrusted = WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: false,
+        let disabled_override = SessionMcpPolicy {
             disabled_workspace_mcp_names: vec!["repo-db".into(), "custom.server".into()],
             ..Default::default()
         };
-        let untrusted_launch = crate::home::build_codex_trust_launch(dir.path(), &untrusted);
+        let override_launch = crate::home::build_codex_mcp_launch(&disabled_override);
         assert!(
-            untrusted_launch
+            !override_launch
                 .args
                 .iter()
-                .any(|arg| arg.contains("trust_level=\"untrusted\"")),
-            "expected untrusted project override in {:?}",
-            untrusted_launch.args
+                .any(|arg| arg.contains("trust_level")),
+            "must never inject trust_level override in {:?}",
+            override_launch.args
         );
         assert!(
-            untrusted_launch
+            override_launch
                 .args
                 .contains(&"mcp_servers.repo-db.enabled=false".to_string())
         );
         assert!(
-            untrusted_launch
+            override_launch
                 .args
                 .contains(&"mcp_servers.\"custom.server\".enabled=false".to_string())
         );
-        assert!(untrusted_launch.env.is_empty());
+        assert!(override_launch.env.is_empty());
 
-        let trusted = WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: true,
+        let enabled = SessionMcpPolicy {
             disabled_workspace_mcp_names: Vec::new(),
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
@@ -445,7 +442,8 @@ mod subagents_tests {
             ],
             external_mcp_fingerprint: "fp-codex".into(),
         };
-        let launch = crate::home::build_codex_trust_launch(dir.path(), &trusted);
+        let launch = crate::home::build_codex_mcp_launch(&enabled);
+        assert!(!launch.args.iter().any(|arg| arg.contains("trust_level")));
         assert!(
             launch
                 .args
@@ -563,10 +561,9 @@ mod subagents_tests {
     #[test]
     fn codex_mcp_launch_blocks_protected_env_hijack_and_cross_server_collision() {
         use pamu_provider_api::{
-            HydratedExternalMcpTransport, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+            HydratedExternalMcpTransport, ResolvedExternalMcpServer, SessionMcpPolicy,
         };
-        let policy = WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: true,
+        let policy = SessionMcpPolicy {
             disabled_workspace_mcp_names: vec![],
             external_mcp_servers: vec![
                 ResolvedExternalMcpServer {
@@ -604,10 +601,10 @@ mod subagents_tests {
                     secret_values: vec!["secret-beta".into()],
                 },
             ],
-            ..WorkspaceSessionTrustPolicy::default()
+            ..SessionMcpPolicy::default()
         };
 
-        let launch = crate::home::build_codex_trust_launch(std::path::Path::new("."), &policy);
+        let launch = crate::home::build_codex_mcp_launch(&policy);
         // Protected runtime env vars must never be injected into `codex app-server`.
         assert!(!launch.env.iter().any(|(k, _)| k == "CODEX_HOME"));
         assert!(!launch.env.iter().any(|(k, _)| k == "OPENAI_API_KEY"));

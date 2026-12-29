@@ -20,7 +20,7 @@ use tokio::{
 use pamu_adapter_support::session;
 use pamu_provider_api::{
     HydratedExternalMcpTransport, PermissionMode, ProviderCatalog, ProviderEvent, ProviderNotice,
-    TurnInput, WorkspaceSessionTrustPolicy,
+    SessionMcpPolicy, TurnInput,
 };
 
 use crate::{
@@ -445,7 +445,7 @@ impl AcpConversation {
 /// Translates Pamu's authorized external MCP servers into native ACP `McpServer` entries and records
 /// visible `ExternalMcpTransportUnsupported` notices when HTTP/SSE capabilities are absent on the peer.
 pub(crate) fn build_acp_mcp_servers(
-    policy: &WorkspaceSessionTrustPolicy,
+    policy: &SessionMcpPolicy,
     capabilities: &AgentCapabilities,
 ) -> BuiltAcpMcpServers {
     let mut servers = Vec::new();

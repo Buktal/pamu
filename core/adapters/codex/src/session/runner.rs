@@ -103,7 +103,7 @@ pub(crate) async fn connect(context: SessionContext) -> Result<ProviderSession, 
             .map_err(|err| {
                 ProviderError::ConnectionFailed(format!("prepare codex home task failed: {err}"))
             })?;
-    let trust_launch = home::build_codex_trust_launch(&context.workspace, &context.workspace_trust);
+    let trust_launch = home::build_codex_mcp_launch(&context.workspace_trust);
     let mut command = process::cli_command(&path).map_err(ProviderError::ConnectionFailed)?;
     command
         .args(&resolved_home.extra_args)

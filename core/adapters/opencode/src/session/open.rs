@@ -44,7 +44,6 @@ pub(crate) async fn open(
             &context.launch,
             &context.workspace,
             &context.workspace_trust.external_mcp_fingerprint,
-            context.workspace_trust.workspace_extensions_trusted,
         )
         .await
         .map_err(|error| error.message)?;

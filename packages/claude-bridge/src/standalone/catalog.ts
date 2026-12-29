@@ -15,10 +15,7 @@ import type {
   ProviderCatalog,
   SlashCommandInfo,
 } from "@pamu/contracts";
-import {
-  resolveBridgeRestrictedSettingsPath,
-  resolveBridgeSettingSources,
-} from "@/policy";
+import { resolveBridgeRestrictedSettingsPath } from "@/policy";
 import { requireClaudeExecutable } from "@/state";
 
 const STANDALONE_CATALOG_TIMEOUT_MS = 10_000;
@@ -113,7 +110,6 @@ export async function probeStandaloneClaudeCatalog(
 ): Promise<ProviderCatalog> {
   const prompts = new PassThrough({ objectMode: true });
   const abort = new AbortController();
-  const settingSources = resolveBridgeSettingSources();
   const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath();
   const resolvedExecutable = requireClaudeExecutable(claudeExecutable);
   const handle = query({
@@ -124,7 +120,7 @@ export async function probeStandaloneClaudeCatalog(
       executable: "node",
       pathToClaudeCodeExecutable: resolvedExecutable,
       permissionMode: "default",
-      settingSources,
+      settingSources: ["user", "project", "local"],
       ...(restrictedSettingsPath ? { settings: restrictedSettingsPath } : {}),
       persistSession: false,
       env: { ...process.env, DISABLE_AUTOUPDATER: "1", MISE_OFFLINE: "1" },

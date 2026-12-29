@@ -152,7 +152,7 @@ pub(crate) fn prune_expired_servers(pool: &mut HashMap<ServerKey, Weak<LocalServ
 }
 
 /// Composite pool key isolating local OpenCode 2.x servers by instance, binary, canonical workspace
-/// path, custom env, authorized external MCP fingerprint (`workspace_mcp_hash`), and trust state.
+/// path, custom env, and authorized external MCP fingerprint (`workspace_mcp_hash`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ServerKey {
     instance_id: String,
@@ -160,16 +160,14 @@ pub(crate) struct ServerKey {
     workspace: PathBuf,
     env_fingerprint: String,
     workspace_mcp_hash: String,
-    project_trusted: bool,
 }
 
-/// Builds the deterministic local server pool key isolating distinct workspaces, MCP sets, and trust states.
+/// Builds the deterministic local server pool key isolating distinct workspaces and MCP sets.
 pub(crate) fn build_server_key(
     launch: &ResolvedProviderLaunch,
     executable: PathBuf,
     workspace: &Path,
     workspace_mcp_hash: &str,
-    project_trusted: bool,
 ) -> ServerKey {
     let canonical_workspace =
         dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
@@ -179,7 +177,6 @@ pub(crate) fn build_server_key(
         workspace: canonical_workspace,
         env_fingerprint: compute_env_fingerprint(&launch.runtime.environment),
         workspace_mcp_hash: workspace_mcp_hash.to_string(),
-        project_trusted,
     }
 }
 
@@ -248,23 +245,16 @@ pub(crate) async fn probe_local_cli(
     Ok((path, validated))
 }
 
-/// Acquires a shared local OpenCode 2.x server isolated by `(launch, workspace_mcp_hash,
-/// project_trusted)`, using a per-key singleflight lock so cold startups never block other keys.
+/// Acquires a shared local OpenCode 2.x server isolated by `(launch, workspace_mcp_hash)`,
+/// using a per-key singleflight lock so cold startups never block other keys.
 pub(crate) async fn acquire_local_server(
     servers: &LocalServers,
     launch: &ResolvedProviderLaunch,
     workspace: &Path,
     workspace_mcp_hash: &str,
-    project_trusted: bool,
 ) -> Result<Arc<LocalServer>, ProbeError> {
     let path = locate(&launch.spec).map_err(ProbeError::message)?;
-    let key = build_server_key(
-        launch,
-        path.clone(),
-        workspace,
-        workspace_mcp_hash,
-        project_trusted,
-    );
+    let key = build_server_key(launch, path.clone(), workspace, workspace_mcp_hash);
 
     let flight_lock = loop {
         match servers.lookup_or_flight_lock(&key) {
@@ -286,8 +276,7 @@ pub(crate) async fn acquire_local_server(
         servers.remove_exited(&key, &existing);
     }
 
-    let (endpoint, child, stderr) =
-        launch_local_v2_server(&path, workspace, launch, project_trusted).await?;
+    let (endpoint, child, stderr) = launch_local_v2_server(&path, workspace, launch).await?;
     let server = Arc::new(LocalServer {
         endpoint,
         child: Mutex::new(child),
@@ -330,7 +319,7 @@ pub(crate) async fn acquire_auxiliary_endpoint(
         }
     }
 
-    let server = acquire_local_server(servers, launch, workspace, "", false).await?;
+    let server = acquire_local_server(servers, launch, workspace, "").await?;
     Ok((server.endpoint.clone(), Some(server)))
 }
 
@@ -339,7 +328,6 @@ async fn launch_local_v2_server(
     executable: &Path,
     workspace: &Path,
     launch: &ResolvedProviderLaunch,
-    project_trusted: bool,
 ) -> Result<(Endpoint, ManagedChild, StderrCapture), ProbeError> {
     let mut version_cmd = process::cli_command(executable).map_err(ProbeError::message)?;
     apply_instance_env(&mut version_cmd, &launch.runtime.environment);
@@ -375,7 +363,6 @@ async fn launch_local_v2_server(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    apply_project_trust_env(&mut command, project_trusted);
 
     drop(listener);
     let mut child = ManagedChild::spawn(command)
@@ -440,16 +427,6 @@ async fn startup_timeout_error(
 /// Generates a random 32-byte lowercase hex password for a locally managed OpenCode 2.x server.
 fn generate_local_password() -> String {
     format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-}
-
-/// Enforces `OPENCODE_DISABLE_PROJECT_CONFIG=1` on untrusted local OpenCode 2.x servers.
-pub(crate) fn apply_project_trust_env(
-    command: &mut tokio::process::Command,
-    project_trusted: bool,
-) {
-    if !project_trusted {
-        command.env("OPENCODE_DISABLE_PROJECT_CONFIG", "1");
-    }
 }
 
 /// Applies custom instance environment entries while refusing to reintroduce legacy password vars.

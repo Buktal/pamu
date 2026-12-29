@@ -13,9 +13,9 @@ use pamu_agent_runtime::{
 use pamu_provider_api::{
     CompactionTrigger, FailureCategory, Interaction, InteractionReply, PermissionMode,
     PlanStepStatus, ProviderAdapter, ProviderCommand, ProviderEvent, ProviderLaunchSpec,
-    ProviderNotice, ResolvedProviderLaunch, SessionContext, SubagentStatus, ToolCallStatus,
-    ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput,
-    TurnStatus, WorkspaceSessionTrustPolicy,
+    ProviderNotice, ResolvedProviderLaunch, SessionContext, SessionMcpPolicy, SubagentStatus,
+    ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
+    TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{new_thread, protocol_round_trip, reopen_runtime, send_complete};
 use tokio::time::timeout;
@@ -1199,7 +1199,7 @@ async fn claude_cold_start_compact_uses_session_execution_settings_and_emits_dow
             permission_mode: PermissionMode::FullAccess,
             model_id: Some("claude-opus-4-6".into()),
             reasoning_effort: Some("high".into()),
-            workspace_trust: WorkspaceSessionTrustPolicy::default(),
+            workspace_trust: SessionMcpPolicy::default(),
         })
         .await
         .expect("cold-start connect should succeed");

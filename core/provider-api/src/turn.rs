@@ -38,9 +38,8 @@ impl PermissionMode {
         }
     }
 
-    /// Returns whether turns executing under this permission mode may mutate workspace files
-    /// and therefore require an exclusive per-directory write lease.
-    pub fn requires_write_lease(self) -> bool {
+    /// Returns whether turns executing under this permission mode may mutate workspace files.
+    pub fn allows_writes(self) -> bool {
         !matches!(self, Self::ReadOnly)
     }
 }
@@ -144,11 +143,10 @@ pub struct TurnInput {
     pub reasoning_effort: Option<String>,
 }
 
-// Lifecycle state of a single conversation turn across queueing, execution, and settlement.
+/// Lifecycle state of a single conversation turn across execution and settlement.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum TurnStatus {
-    Queued,
     Starting,
     Running,
     Stopping,
@@ -166,7 +164,6 @@ impl TurnStatus {
     /// Returns the persisted lowercase identifier shared by SQLite storage and the wire protocol.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Queued => "queued",
             Self::Starting => "starting",
             Self::Running => "running",
             Self::Stopping => "stopping",
@@ -179,7 +176,6 @@ impl TurnStatus {
     /// Restores a turn status from its persisted string representation.
     pub fn parse(value: &str) -> Option<Self> {
         match value {
-            "queued" => Some(Self::Queued),
             "starting" => Some(Self::Starting),
             "running" => Some(Self::Running),
             "stopping" => Some(Self::Stopping),

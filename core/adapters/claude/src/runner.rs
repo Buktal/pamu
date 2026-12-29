@@ -15,10 +15,10 @@ use pamu_adapter_support::{failure::CliProbeError, session, stdio::JsonProcess};
 use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
     ProviderCatalog, ProviderCommand, ProviderError, ProviderEvent, ProviderSession,
-    ResolvedProviderLaunch, SessionContext, WorkspaceSessionTrustPolicy,
+    ResolvedProviderLaunch, SessionContext,
 };
 
-use crate::{bridge_events, env, sessions, trust};
+use crate::{bridge_events, env, mcp_overrides, sessions};
 
 /// Resolved system Node.js and Claude CLI paths required to spawn the SDK bridge.
 pub(crate) struct Paths {
@@ -35,7 +35,7 @@ pub(crate) async fn connect_bridge(
     context: SessionContext,
 ) -> Result<ProviderSession, ProviderError> {
     let paths = locate(&bridge, &context.launch).await?;
-    let trust_guard = trust::materialize_restricted_settings_file(&context.workspace_trust)
+    let trust_guard = mcp_overrides::materialize_restricted_settings_file(&context.workspace_trust)
         .map_err(ProviderError::InvalidConfig)?;
     let mut command = process::command(&paths.node);
     command
@@ -43,16 +43,15 @@ pub(crate) async fn connect_bridge(
         .arg(paths.claude)
         .current_dir(context.workspace);
     env::apply_claude_env(&mut command, &context.launch);
-    command.env(
-        trust::CLAUDE_SETTING_SOURCES_ENV,
-        trust::setting_sources_env_value(&context.workspace_trust),
-    );
     if let Some(ref guard) = trust_guard {
-        command.env(trust::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV, guard.path());
+        command.env(
+            mcp_overrides::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV,
+            guard.path(),
+        );
     } else {
-        command.env_remove(trust::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV);
+        command.env_remove(mcp_overrides::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV);
     }
-    command.env_remove(trust::CLAUDE_MCP_SERVERS_ENV);
+    command.env_remove(mcp_overrides::CLAUDE_MCP_SERVERS_ENV);
     if let Some(session) = context.native_session_id {
         command.arg(session);
     }
@@ -65,7 +64,9 @@ pub(crate) async fn connect_bridge(
         "modelId": context.model_id,
         "reasoningEffort": context.reasoning_effort,
     });
-    if let Some(mcp_servers) = trust::build_claude_mcp_servers_value(&context.workspace_trust) {
+    if let Some(mcp_servers) =
+        mcp_overrides::build_claude_mcp_servers_value(&context.workspace_trust)
+    {
         init_frame["mcpServers"] = mcp_servers;
     }
     if let Err(err) = bridge.send(&init_frame).await {
@@ -83,20 +84,9 @@ pub(crate) async fn run_catalog_probe(
     workspace: PathBuf,
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {
-    let untrusted_policy = WorkspaceSessionTrustPolicy::default();
-    let trust_guard = trust::materialize_restricted_settings_file(&untrusted_policy)
-        .map_err(ProviderError::InvalidConfig)?;
-    let mut command =
-        sessions::build_bridge_command(bridge, "--catalog", Some(&workspace), &launch)
-            .await
-            .map_err(|err| ProviderError::ConnectionFailed(err.to_string()))?;
-    command.env(
-        trust::CLAUDE_SETTING_SOURCES_ENV,
-        trust::setting_sources_env_value(&untrusted_policy),
-    );
-    if let Some(ref guard) = trust_guard {
-        command.env(trust::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV, guard.path());
-    }
+    let command = sessions::build_bridge_command(bridge, "--catalog", Some(&workspace), &launch)
+        .await
+        .map_err(|err| ProviderError::ConnectionFailed(err.to_string()))?;
     let parsed = sessions::run_bridge_json_command_with_timeout(
         command,
         None,
@@ -212,7 +202,7 @@ async fn run_bridge(
     mut bridge: JsonProcess,
     mut commands: mpsc::Receiver<ProviderCommand>,
     events: mpsc::Sender<ProviderEvent>,
-    _trust_guard: Option<trust::ClaudeTrustSettingsGuard>,
+    _trust_guard: Option<mcp_overrides::ClaudeMcpOverridesGuard>,
 ) {
     let mut closing = false;
     let mut deadline = Instant::now();

@@ -13,8 +13,8 @@ use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportConfig, FailureCategory,
     HydratedExternalMcpTransport, PermissionMode, PlanStepStatus, ProviderAdapter, ProviderCommand,
     ProviderEvent, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
-    ResolvedProviderLaunch, SessionContext, ToolCallStatus, ToolKind, TurnAttachmentDelivery,
-    TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
+    ResolvedProviderLaunch, SessionContext, SessionMcpPolicy, ToolCallStatus, ToolKind,
+    TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
 };
 use pamu_runtime_testing::{protocol_round_trip, send_complete};
 use uuid::Uuid;
@@ -781,8 +781,7 @@ async fn codex_resumes_session_when_explicit_model_or_effort_resets_to_none() {
 async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets() {
     let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
     let workspace = tempfile::tempdir().unwrap();
-    let trust = WorkspaceSessionTrustPolicy {
-        workspace_extensions_trusted: true,
+    let trust = SessionMcpPolicy {
         external_mcp_servers: vec![
             ResolvedExternalMcpServer {
                 id: "srv-a".into(),
@@ -812,7 +811,7 @@ async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets(
                 secret_values: vec!["secret-beta".into()],
             },
         ],
-        ..WorkspaceSessionTrustPolicy::default()
+        ..SessionMcpPolicy::default()
     };
 
     let mut session = CodexAdapter

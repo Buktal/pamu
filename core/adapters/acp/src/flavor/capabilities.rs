@@ -13,9 +13,8 @@ use agent_client_protocol::{
 
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_provider_api::{
-    NativeWorkspaceConfigNoticeRule, PermissionMode, ProviderCapabilities, ProviderCatalog,
-    ProviderError, ProviderFuture, ProviderKind, ProviderStatus, ResolvedProviderLaunch,
-    SlashCommandInfo,
+    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderError, ProviderFuture,
+    ProviderKind, ProviderStatus, ResolvedProviderLaunch, SlashCommandInfo,
 };
 
 /// Inline image caps advertised when an ACP peer negotiates `promptCapabilities.image = true`.
@@ -25,16 +24,6 @@ pub const ACP_MAX_INLINE_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 /// Conservative baseline capabilities for generic ACP local instances prior to `initialize` handshake.
 pub const GENERIC_ACP_BASELINE_CAPABILITIES: ProviderCapabilities =
     ProviderKind::Acp.baseline_capabilities();
-
-/// Default read-only workspace config notice rules for generic ACP peers.
-pub const GENERIC_ACP_NATIVE_CONFIG_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] = &[
-    NativeWorkspaceConfigNoticeRule {
-        provider: "acp",
-        relative_path: ".mcp.json",
-        summary: "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly without a client disable flag.",
-        always_emit: false,
-    },
-];
 
 /// Concrete executable, literal argument vector, and environment mutations for spawning an ACP subprocess.
 /// Carries an optional RAII `temp_guard` dropped after the subprocess exits (used by Antigravity run-temp cleanup).
@@ -124,12 +113,6 @@ pub trait AcpFlavor: Send + Sync {
         _launch: ResolvedProviderLaunch,
     ) -> Option<ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>>> {
         None
-    }
-
-    /// Returns read-only workspace config notice rules when this ACP flavor cannot programmatically
-    /// block native workspace config files on untrusted workspaces.
-    fn native_workspace_config_notice_rules(&self) -> &'static [NativeWorkspaceConfigNoticeRule] {
-        GENERIC_ACP_NATIVE_CONFIG_NOTICE_RULES
     }
 
     /// Escapes flavor-specific inline trigger tokens strictly inside transferred handoff context
