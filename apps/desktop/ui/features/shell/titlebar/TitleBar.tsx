@@ -222,6 +222,30 @@ export function BrandSidebarToggleButton({
   );
 }
 
+// Renders the compact return chip inside TitleBar when Full View is focused on the conversation surface.
+function ReturnToSidePaneButton() {
+  const { t } = useTranslation();
+  const showReturnToSidePane = useLayoutStore(
+    (state) =>
+      state.sidePaneOpen &&
+      state.sidePaneFullView &&
+      state.fullViewSurface === "conversation",
+  );
+  if (!showReturnToSidePane) return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="xs"
+      data-testid="shell-return-to-side-pane"
+      onClick={() => useLayoutStore.getState().setFullViewSurface("side-pane")}
+      className="h-7 shrink-0 rounded-lg px-2 text-sm"
+    >
+      {t("sidePane.returnToSidePane")}
+    </Button>
+  );
+}
+
 // Single canvas-integrated h-12 (48px) top bar unifying window dragging, thread header, utilities, and native-feel controls.
 export function TitleBar({
   threadChrome = null,
@@ -446,6 +470,8 @@ export function TitleBar({
         <UpdateStatusButton />
 
         <TitleBarHelpMenu />
+
+        <ReturnToSidePaneButton />
 
         {showTerminalToggle && onToggleTerminal && (
           <Tooltip>

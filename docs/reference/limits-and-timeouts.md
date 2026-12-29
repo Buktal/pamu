@@ -62,17 +62,20 @@
 
 ### 附件与工作区浏览
 
-| 常量                                                                             | 值                           |
-| -------------------------------------------------------------------------------- | ---------------------------- |
-| `MAX_TURN_ATTACHMENTS` / `MAX_TURN_ATTACHMENTS_TOTAL_BYTES`                      | `8` 个 / `50 MiB`            |
-| `MAX_IMAGE_ANNOTATIONS` / `MAX_IMAGE_ANNOTATION_HISTORY`                         | `200` 条 / `64` 步           |
-| `MAX_IMAGE_ANNOTATION_EXPORT_PIXELS` / `MAX_IMAGE_ANNOTATION_TEXT_CHARS`         | `32,000,000` px / `200` 字符 |
-| `MAX_IMAGE_ANNOTATION_PEN_POINTS`                                                | `2,048` 点                   |
-| `OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES` / `MAX_STAGING_CONCURRENCY_PER_SCOPE`     | `15 KiB` / `2`               |
-| `WORKSPACE_DIR_MAX_ENTRIES` / `WORKSPACE_PREVIEW_MAX_BYTES` / `MAX_WATCHED_DIRS` | `2,000` / `8 MiB` / `64`     |
-| `WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES`                                           | `25 MiB`                     |
-| `MAX_DOCUMENT_ATTACHMENT_CACHE_ENTRIES` / `MAX_DOCUMENT_ATTACHMENT_CACHE_BYTES`  | `16` 条 / `64 MiB`           |
-| `MAX_LINK_RESOLUTION_CACHE` / `LINK_RESOLUTION_TTL_MS`                           | `512` 条 / `15 s`            |
+| 常量                                                                                                               | 值                           |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `MAX_TURN_ATTACHMENTS` / `MAX_TURN_ATTACHMENTS_TOTAL_BYTES`                                                        | `8` 个 / `50 MiB`            |
+| `MAX_IMAGE_ANNOTATIONS` / `MAX_IMAGE_ANNOTATION_HISTORY`                                                           | `200` 条 / `64` 步           |
+| `MAX_IMAGE_ANNOTATION_EXPORT_PIXELS` / `MAX_IMAGE_ANNOTATION_TEXT_CHARS`                                           | `32,000,000` px / `200` 字符 |
+| `MAX_IMAGE_ANNOTATION_PEN_POINTS`                                                                                  | `2,048` 点                   |
+| `OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES` / `MAX_STAGING_CONCURRENCY_PER_SCOPE`                                       | `15 KiB` / `2`               |
+| `WORKSPACE_DIR_MAX_ENTRIES` / `WORKSPACE_PREVIEW_MAX_BYTES` / `MAX_WATCHED_DIRS`                                   | `2,000` / `8 MiB` / `64`     |
+| `WORKSPACE_DOCUMENT_PREVIEW_MAX_BYTES`                                                                             | `25 MiB`                     |
+| `MAX_DOCUMENT_ATTACHMENT_CACHE_ENTRIES` / `MAX_DOCUMENT_ATTACHMENT_CACHE_BYTES`                                    | `16` 条 / `64 MiB`           |
+| `MAX_LINK_RESOLUTION_CACHE` / `LINK_RESOLUTION_TTL_MS`                                                             | `512` 条 / `15 s`            |
+| `MAX_OPEN_FILE_TABS` / `MAX_OPEN_DIFF_TABS` / `MAX_RECENT_CLOSED_SIDE_PANE_TABS`（`ui/state/side-pane/recent.ts`） | `16` / `16` / `16`           |
+| `MAX_PREVIEW_CARD_CANDIDATES` / `MAX_VISIBLE_PREVIEW_CARDS`（`assistantPreviewCardModel.ts`）                      | `15` / `8`                   |
+| `MAX_PREVIEW_VALIDATION_CACHE` / `PREVIEW_VALIDATION_TTL_MS`（`useAssistantPreviewCards.ts`）                      | `128` 条 / `30 s`            |
 
 ### 受管 Worktree、检查点与远端交付
 

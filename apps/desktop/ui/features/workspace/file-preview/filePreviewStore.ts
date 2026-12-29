@@ -8,8 +8,13 @@ import { create } from "zustand";
 import { readWorkspaceFilePreview } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
-import type { ExecutionRootTarget } from "@/lib/executionRoot";
+import {
+  type ExecutionRootContext,
+  type ExecutionRootTarget,
+  extractPathBasename,
+} from "@/lib/executionRoot";
 import { utf8ByteLength } from "@/lib/utils";
+import { useLayoutStore } from "@/state";
 import {
   type PreviewViewMode,
   sanitizePreviewErrorMessage,
@@ -48,7 +53,6 @@ export interface WorkspaceFilePreviewRoot extends WorkspaceFilePreviewSlice {
 export interface WorkspaceFilePreviewStoreState {
   byRoot: Record<string, WorkspaceFilePreviewRoot>;
   activeRootKey: string | null;
-  fileTreeCollapsed: boolean;
   openFileTab: (
     target: ExecutionRootTarget & {
       relativePath: string;
@@ -73,7 +77,6 @@ export interface WorkspaceFilePreviewStoreState {
     mode: PreviewViewMode,
   ) => void;
   toggleTabWrapLines: (rootKey: string, relativePath: string) => void;
-  setFileTreeCollapsed: (collapsed: boolean) => void;
   reset: () => void;
 }
 
@@ -414,7 +417,6 @@ class FilePreviewActions {
     this.store.set({
       byRoot: {},
       activeRootKey: null,
-      fileTreeCollapsed: false,
     });
   };
 
@@ -477,7 +479,6 @@ export function createWorkspaceFilePreviewStore() {
     return {
       byRoot: {},
       activeRootKey: null,
-      fileTreeCollapsed: false,
       openFileTab: actions.openFileTab,
       selectFileTab: actions.selectFileTab,
       closeFileTab: actions.closeFileTab,
@@ -512,10 +513,47 @@ export function createWorkspaceFilePreviewStore() {
             targetLine: null,
           })),
         }),
-      setFileTreeCollapsed: (fileTreeCollapsed) => set({ fileTreeCollapsed }),
       reset: actions.reset,
     };
   });
 }
 
 export const useWorkspaceFilePreviewStore = createWorkspaceFilePreviewStore();
+
+// Opens a workspace file in both the top-level right-pane tab strip and the read-only preview store.
+export function openWorkspaceFileTabInSidePane(
+  executionRoot: ExecutionRootContext,
+  relativePath: string,
+  options?: {
+    targetLine?: number;
+    targetEndLine?: number;
+    reviewComment?: CodeReviewCommentTarget | null;
+  },
+): void {
+  useLayoutStore.getState().openFileTab({
+    rootKey: executionRoot.rootKey,
+    workspaceId: executionRoot.workspaceId,
+    worktreePath: executionRoot.worktreePath,
+    relativePath,
+    title: extractPathBasename(relativePath),
+  });
+  void useWorkspaceFilePreviewStore.getState().openFileTab({
+    workspaceId: executionRoot.workspaceId,
+    worktreePath: executionRoot.worktreePath,
+    rootKey: executionRoot.rootKey,
+    executionRootKey: executionRoot.executionRootKey,
+    workspaceName: executionRoot.workspaceName,
+    workspacePath: executionRoot.workspacePath,
+    executionPath: executionRoot.executionPath,
+    relativePath,
+    ...(options?.targetLine !== undefined
+      ? { targetLine: options.targetLine }
+      : {}),
+    ...(options?.targetEndLine !== undefined
+      ? { targetEndLine: options.targetEndLine }
+      : {}),
+    ...(options?.reviewComment !== undefined
+      ? { reviewComment: options.reviewComment }
+      : {}),
+  });
+}

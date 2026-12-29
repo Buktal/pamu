@@ -1,12 +1,11 @@
 /**
- * Execution-root read-only file tabs with code, Markdown, SVG, and image previews.
- * Shares bounded preview state with filesystem synchronization while retaining local image dimensions.
+ * Execution-root read-only file preview pane for top-level side-pane tabs.
+ * Supports code, Markdown, SVG, image, and document previews without a nested tab bar.
  */
 import { FileCode2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { EmptyState } from "@/components/EmptyState";
-import { openWorkspaceHtmlInBrowser } from "@/components/markdown/links/workspaceLinkOpener";
-import { FileTreeToggleButton } from "@/features/workspace/file-tree/FileTreeToggleButton";
+import { openWorkspaceHtmlInBrowser } from "@/components/markdown";
 import { isHtmlWorkspacePath } from "@/lib/browser-preview";
 import {
   type ActivePreviewPaneModel,
@@ -16,27 +15,17 @@ import {
 } from "./useWorkspaceFilePreviewPane";
 import { WorkspaceFilePreviewBody } from "./WorkspaceFilePreviewBody";
 import { WorkspaceFilePreviewHeader } from "./WorkspaceFilePreviewHeader";
-import { WorkspaceFileTabBar } from "./WorkspaceFileTabBar";
 
 export type { WorkspaceFilePreviewPaneProps };
 
-// Renders the empty preview selection with its file-tree control.
-function EmptyFilePreview({
-  collapsed,
-  onToggle,
-}: {
-  collapsed: boolean;
-  onToggle: () => void;
-}) {
+// Renders the empty preview placeholder when no file tab payload is active.
+function EmptyFilePreview() {
   const { t } = useTranslation();
   return (
     <section
       data-testid="workspace-file-preview-empty"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <header className="flex h-9 shrink-0 items-center border-b border-border-subtle px-2.5">
-        <FileTreeToggleButton collapsed={collapsed} onToggle={onToggle} />
-      </header>
       <EmptyState
         compact
         icon={<FileCode2 className="size-4" />}
@@ -48,7 +37,7 @@ function EmptyFilePreview({
   );
 }
 
-// Renders the active tab's read-only controls and body with file-scoped copy feedback.
+// Renders the active file tab's breadcrumb header and read-only body with copy feedback.
 function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
   const { t } = useTranslation();
   const { tab, display } = model.active;
@@ -73,14 +62,6 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
       aria-label={t("files.previewAriaLabel", { path: activePath })}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <WorkspaceFileTabBar
-        tabs={model.slice.tabs}
-        activeTabPath={activePath}
-        fileTreeCollapsed={model.fileTreeCollapsed}
-        onToggleFileTree={model.toggleTree}
-        onSelectTab={(path) => void actions.selectFileTab(rootKey, path)}
-        onCloseTab={(path) => actions.closeFileTab(rootKey, path)}
-      />
       <WorkspaceFilePreviewHeader
         fileName={display.fileName}
         segments={display.segments}
@@ -126,16 +107,10 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
   );
 }
 
-// Mounts one execution root's persistent tab strip and active read-only preview.
+// Mounts one top-level read-only file preview tab inside the right side pane.
 export function WorkspaceFilePreviewPane(props: WorkspaceFilePreviewPaneProps) {
   const model = usePreviewPaneModel(props);
-  if (!model.active)
-    return (
-      <EmptyFilePreview
-        collapsed={model.fileTreeCollapsed}
-        onToggle={model.toggleTree}
-      />
-    );
+  if (!model.active) return <EmptyFilePreview />;
   return (
     <ActiveFilePreview
       key={`${model.rootKey}:${model.active.tab.relativePath}`}

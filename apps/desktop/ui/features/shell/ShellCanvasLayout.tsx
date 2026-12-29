@@ -14,10 +14,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  MarkdownWorkspaceContext,
-  type MarkdownWorkspaceContextValue,
-} from "@/components/markdown";
+import type { MarkdownWorkspaceContextValue } from "@/components/markdown";
 import { useAnimatedResizablePanel } from "@/components/motion";
 import { AppSpinner } from "@/components/Spinner";
 import { notifySelectionQuoteLimit } from "@/components/selection-bar";
@@ -31,7 +28,6 @@ import {
   MAX_TERMINAL_DRAWER_SIZE,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { SubagentSidePaneTabIcon } from "@/features/threads/turn/SubagentSummaryRow";
 import { useBrowserTabsLifecycle } from "@/features/workspace/browser/useBrowserTabsLifecycle";
 import type { useWorkspaceGitSync } from "@/features/workspace/git";
 import {
@@ -53,6 +49,8 @@ import {
   useWorkspacesQuery,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
+import { SidePaneCanvasContent } from "./ShellSidePaneContent";
+import { useSidePaneFileRequests } from "./useSidePaneFileRequests";
 
 const RESIZABLE_HANDLE_BASE_CLASS =
   "group relative bg-transparent outline-none hover:bg-transparent focus-visible:ring-0 after:pointer-events-none after:absolute after:rounded-full after:bg-border-hover after:opacity-0 after:transition-opacity after:content-[''] hover:after:opacity-100 data-[separator=active]:after:bg-ring data-[separator=active]:after:opacity-100 focus-visible:after:bg-ring focus-visible:after:opacity-100";
@@ -95,46 +93,6 @@ const OnboardingView = lazy(() =>
 const TerminalDrawer = lazy(() =>
   import("@/features/terminal/TerminalDrawer").then((m) => ({
     default: m.TerminalDrawer,
-  })),
-);
-const WorkspaceSidePane = lazy(() =>
-  import("@/features/workspace/pane/WorkspaceSidePane").then((m) => ({
-    default: m.WorkspaceSidePane,
-  })),
-);
-const WorkspaceFilesPane = lazy(() =>
-  import("@/features/workspace/pane/WorkspaceFilesPane").then((m) => ({
-    default: m.WorkspaceFilesPane,
-  })),
-);
-const WorkspaceChangesPane = lazy(() =>
-  import("@/features/workspace/changes/WorkspaceChangesPane").then((m) => ({
-    default: m.WorkspaceChangesPane,
-  })),
-);
-const DiffWorkerPoolProvider = lazy(() =>
-  import("@/components/code-view/DiffWorkerPoolProvider").then((m) => ({
-    default: m.DiffWorkerPoolProvider,
-  })),
-);
-const SubagentDetailPane = lazy(() =>
-  import("@/features/threads/turn/SubagentDetailPane").then((m) => ({
-    default: m.SubagentDetailPane,
-  })),
-);
-const SubagentDirectoryPane = lazy(() =>
-  import("@/features/threads/subagents").then((m) => ({
-    default: m.SubagentDirectoryPane,
-  })),
-);
-const SideChatPane = lazy(() =>
-  import("@/features/threads/side-chat").then((m) => ({
-    default: m.SideChatPane,
-  })),
-);
-const BrowserPreviewPane = lazy(() =>
-  import("@/features/workspace/browser/BrowserPreviewPane").then((m) => ({
-    default: m.BrowserPreviewPane,
   })),
 );
 
@@ -429,98 +387,6 @@ export interface ShellHorizontalCanvasProps {
   mainSheet: ReactNode;
 }
 
-// Renders the mounted right sibling side pane wired to lazy domain tab views.
-function SidePaneCanvasContent({
-  showRightSidePane,
-  sidePaneReservedRightSlot,
-  activeExecutionRoot,
-  activeThread,
-  providerCapabilitiesByInstance,
-  gitStatusByPath,
-  sidePaneMarkdownCtx,
-  onOpenCodeComment,
-}: {
-  showRightSidePane: boolean;
-  sidePaneReservedRightSlot: "none" | "toggle" | "window-controls" | "both";
-  activeExecutionRoot: ExecutionRootContext | null;
-  activeThread: Thread | null;
-  providerCapabilitiesByInstance?: Readonly<
-    Record<string, ProviderCapabilities | undefined>
-  >;
-  gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
-  sidePaneMarkdownCtx: MarkdownWorkspaceContextValue | null;
-  onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
-}) {
-  return (
-    <div
-      aria-hidden={!showRightSidePane}
-      inert={!showRightSidePane || undefined}
-      className="flex h-full min-h-0 w-full min-w-0 flex-1"
-    >
-      <Suspense fallback={<ShellPaneFallback />}>
-        <DiffWorkerPoolProvider>
-          <MarkdownWorkspaceContext.Provider value={sidePaneMarkdownCtx}>
-            <WorkspaceSidePane
-              executionRoot={activeExecutionRoot}
-              showCloseButton={false}
-              showWindowControls={false}
-              reservedRightSlot={sidePaneReservedRightSlot}
-              filesSlot={
-                <Suspense fallback={<ShellPaneFallback />}>
-                  <WorkspaceFilesPane
-                    executionRoot={activeExecutionRoot}
-                    gitStatusByPath={gitStatusByPath}
-                  />
-                </Suspense>
-              }
-              changesSlot={
-                <Suspense fallback={<ShellPaneFallback />}>
-                  <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
-                </Suspense>
-              }
-              renderSubagentTabIcon={(tab) => (
-                <SubagentSidePaneTabIcon tab={tab} />
-              )}
-              renderSubagentDetailPane={(tab) => (
-                <Suspense fallback={<ShellPaneFallback />}>
-                  <SubagentDetailPane
-                    key={tab.tabId}
-                    tab={tab}
-                    executionPath={activeExecutionRoot?.executionPath ?? null}
-                    onOpenCodeComment={onOpenCodeComment}
-                  />
-                </Suspense>
-              )}
-              renderSubagentDirectoryPane={(threadId) => (
-                <Suspense fallback={<ShellPaneFallback />}>
-                  <SubagentDirectoryPane threadId={threadId} />
-                </Suspense>
-              )}
-              renderSideChatPane={(tab) => (
-                <Suspense fallback={<ShellPaneFallback />}>
-                  <SideChatPane
-                    key={tab.tabId}
-                    tab={tab}
-                    parentThread={activeThread}
-                    providerCapabilitiesByInstance={
-                      providerCapabilitiesByInstance
-                    }
-                  />
-                </Suspense>
-              )}
-              renderBrowserPane={(tab) => (
-                <Suspense fallback={<ShellPaneFallback />}>
-                  <BrowserPreviewPane key={tab.tabId} tab={tab} />
-                </Suspense>
-              )}
-            />
-          </MarkdownWorkspaceContext.Provider>
-        </DiffWorkerPoolProvider>
-      </Suspense>
-    </div>
-  );
-}
-
 // Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane with 200ms smooth open/close.
 export function ShellHorizontalCanvas({
   showRightSidePane,
@@ -535,6 +401,8 @@ export function ShellHorizontalCanvas({
 }: ShellHorizontalCanvasProps) {
   const { t } = useTranslation();
   const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
+  const sidePaneFullView = useLayoutStore((state) => state.sidePaneFullView);
+  const fullViewSurface = useLayoutStore((state) => state.fullViewSurface);
   const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
   const setSidePaneOpen = useLayoutStore((state) => state.setSidePaneOpen);
   const setSidePaneResizing = useLayoutStore(
@@ -546,6 +414,7 @@ export function ShellHorizontalCanvas({
   const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
     useState(false);
 
+  useSidePaneFileRequests(activeExecutionRoot);
   useBrowserTabsLifecycle({
     showRightSidePane,
     activeThreadId: activeThread?.id ?? null,
@@ -598,11 +467,21 @@ export function ShellHorizontalCanvas({
     );
   }, [isDraggingSidePaneResize]);
 
+  const showFullViewOverlay =
+    showRightSidePane && sidePaneFullView && fullViewSurface === "side-pane";
+  const showFullViewConversation =
+    showRightSidePane && sidePaneFullView && fullViewSurface === "conversation";
+  const showSplitSidePane = showRightSidePane && !sidePaneFullView;
+  const showSidePaneVisible = showSplitSidePane || showFullViewOverlay;
+
   const sidePaneAnimated = useAnimatedResizablePanel({
-    open: showRightSidePane,
+    open: showSplitSidePane,
     expandedSize: `${sidePaneSize}%`,
     orientation: "horizontal",
-    animate: !isDraggingSidePaneResize && !suppressSidePaneAnimation,
+    animate:
+      !isDraggingSidePaneResize &&
+      !suppressSidePaneAnimation &&
+      !sidePaneFullView,
   });
 
   const sidePaneResizingActive =
@@ -626,77 +505,94 @@ export function ShellHorizontalCanvas({
     [activeExecutionRoot],
   );
 
-  // Unmounts side-pane watchers/workers only after animated close settles (immediately when suppressed for Settings).
+  // Keeps the side pane mounted at a single tree slot across Split and Full View toggles.
   const sidePaneMounted =
     showRightSidePane ||
     (!suppressSidePaneAnimation && sidePaneAnimated.isAnimating);
 
   return (
-    <ResizablePanelGroup
-      orientation="horizontal"
-      defaultLayout={{
-        "workspace-main": showRightSidePane ? 100 - sidePaneSize : 100,
-        "workspace-side-pane": showRightSidePane ? sidePaneSize : 0,
-      }}
-      onLayoutChanged={(layout, meta) => {
-        const next = layout["workspace-side-pane"];
-        if (!meta.isUserInteraction || typeof next !== "number") return;
-        if (next <= 0) {
-          setSidePaneOpen(false);
-        } else {
-          setSidePaneSize(next);
-        }
-      }}
-      className="min-h-0 min-w-0 flex-1"
-    >
-      <ResizablePanel
-        id="workspace-main"
-        defaultSize={showRightSidePane ? `${100 - sidePaneSize}%` : "100%"}
-        minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minMainWidth}
-        className="flex min-h-0 min-w-0"
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+      <ResizablePanelGroup
+        orientation="horizontal"
+        defaultLayout={{
+          "workspace-main": showSplitSidePane ? 100 - sidePaneSize : 100,
+          "workspace-side-pane": showSplitSidePane ? sidePaneSize : 0,
+        }}
+        onLayoutChanged={(layout, meta) => {
+          const next = layout["workspace-side-pane"];
+          if (!meta.isUserInteraction || typeof next !== "number") return;
+          if (next <= 0) {
+            setSidePaneOpen(false);
+          } else {
+            setSidePaneSize(next);
+          }
+        }}
+        className="min-h-0 min-w-0 flex-1"
       >
-        {mainSheet}
-      </ResizablePanel>
+        <ResizablePanel
+          id="workspace-main"
+          defaultSize={showSplitSidePane ? `${100 - sidePaneSize}%` : "100%"}
+          minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minMainWidth}
+          className="flex min-h-0 min-w-0"
+        >
+          {mainSheet}
+        </ResizablePanel>
 
-      {showRightSidePane && (
-        <ResizableHandle
-          aria-label={t("sidePane.resizeHandleLabel")}
-          onPointerDown={() => setIsDraggingSidePaneResize(true)}
-          className={cn(
-            RESIZABLE_HANDLE_BASE_CLASS,
-            "h-full w-1 after:inset-y-3 after:left-1/2 after:w-0.5 after:-translate-x-1/2",
-          )}
-        />
-      )}
-
-      <ResizablePanel
-        id="workspace-side-pane"
-        panelRef={sidePaneAnimated.panelRef}
-        elementRef={sidePaneAnimated.elementRef}
-        collapsible={!showRightSidePane}
-        disabled={!showRightSidePane}
-        collapsedSize={0}
-        defaultSize={showRightSidePane ? `${sidePaneSize}%` : "0%"}
-        minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth}
-        maxSize="65%"
-        className={cn(
-          "flex min-h-0 min-w-0 overflow-hidden",
-          !showRightSidePane && "pointer-events-none",
-        )}
-      >
-        {sidePaneMounted && (
-          <SidePaneCanvasContent
-            showRightSidePane={showRightSidePane}
-            sidePaneReservedRightSlot={sidePaneReservedRightSlot}
-            activeExecutionRoot={activeExecutionRoot}
-            activeThread={activeThread}
-            providerCapabilitiesByInstance={providerCapabilitiesByInstance}
-            gitStatusByPath={gitStatusByPath}
-            sidePaneMarkdownCtx={sidePaneMarkdownCtx}
-            onOpenCodeComment={onOpenCodeComment}
+        {showSplitSidePane && (
+          <ResizableHandle
+            aria-label={t("sidePane.resizeHandleLabel")}
+            onPointerDown={() => setIsDraggingSidePaneResize(true)}
+            className={cn(
+              RESIZABLE_HANDLE_BASE_CLASS,
+              "h-full w-1 after:inset-y-3 after:left-1/2 after:w-0.5 after:-translate-x-1/2",
+            )}
           />
         )}
-      </ResizablePanel>
-    </ResizablePanelGroup>
+
+        <ResizablePanel
+          id="workspace-side-pane"
+          panelRef={sidePaneAnimated.panelRef}
+          elementRef={sidePaneAnimated.elementRef}
+          collapsible={!showSplitSidePane}
+          disabled={!showSplitSidePane}
+          collapsedSize={0}
+          defaultSize={showSplitSidePane ? `${sidePaneSize}%` : "0%"}
+          minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth}
+          maxSize="65%"
+          style={showFullViewOverlay ? { overflow: "visible" } : undefined}
+          className={cn(
+            "flex min-h-0 min-w-0",
+            showFullViewOverlay ? "overflow-visible" : "overflow-hidden",
+            !showSidePaneVisible && "pointer-events-none",
+          )}
+        >
+          {sidePaneMounted && (
+            <div
+              data-testid={
+                showFullViewOverlay ? "side-pane-full-view-overlay" : undefined
+              }
+              className={
+                showFullViewOverlay
+                  ? "absolute inset-0 z-20 flex min-h-0 min-w-0 bg-canvas [--pamu-pane-locked-width:100%]"
+                  : showFullViewConversation
+                    ? "hidden"
+                    : "flex min-h-0 min-w-0 flex-1"
+              }
+            >
+              <SidePaneCanvasContent
+                showRightSidePane={showSidePaneVisible}
+                sidePaneReservedRightSlot={sidePaneReservedRightSlot}
+                activeExecutionRoot={activeExecutionRoot}
+                activeThread={activeThread}
+                providerCapabilitiesByInstance={providerCapabilitiesByInstance}
+                gitStatusByPath={gitStatusByPath}
+                sidePaneMarkdownCtx={sidePaneMarkdownCtx}
+                onOpenCodeComment={onOpenCodeComment}
+              />
+            </div>
+          )}
+        </ResizablePanel>
+      </ResizablePanelGroup>
+    </div>
   );
 }

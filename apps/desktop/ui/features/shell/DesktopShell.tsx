@@ -22,9 +22,10 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { BrandBadge, WindowControls } from "@/components/shell-chrome";
 import { SettingsSidebar } from "@/features/settings/SettingsSidebar";
+import { useCompactSettingsRail } from "@/features/settings/useCompactSettingsRail";
 import { ThreadExportMenu } from "@/features/threads/export";
 import { useActiveBranchPullRequest } from "@/features/workspace/delivery/executionRootDelivery";
-import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
+import { openWorkspaceFileTabInSidePane } from "@/features/workspace/file-preview";
 import {
   ComposerGitChangesPill,
   GitBranchSwitcher,
@@ -113,6 +114,7 @@ function resolveHeaderRightSlot(
 function ShellTopLeftChrome({
   platform,
   isSettingsView,
+  settingsCompact,
   showOnboarding,
   sidebarOpen,
   effectiveSidebarOpen,
@@ -121,6 +123,7 @@ function ShellTopLeftChrome({
 }: {
   platform: HostPlatform;
   isSettingsView: boolean;
+  settingsCompact: boolean;
   showOnboarding: boolean;
   sidebarOpen: boolean;
   effectiveSidebarOpen: boolean;
@@ -130,7 +133,8 @@ function ShellTopLeftChrome({
   const { t } = useTranslation();
   const isMac = platform === "macos";
   const isWindows = platform === "windows";
-  const showStaticBadge = isSettingsView || showOnboarding;
+  const showStaticBadge = showOnboarding;
+  const sidebarToggleExpanded = isSettingsView ? !settingsCompact : sidebarOpen;
   const sidebarShortcutLabel = formatShortcutLabel(
     TOGGLE_SIDEBAR_SPEC,
     platform,
@@ -145,7 +149,7 @@ function ShellTopLeftChrome({
         "pointer-events-auto absolute z-30 flex h-12 items-center gap-0.5 select-none",
         isWindows ? "top-1.5" : "top-1",
         isMac ? "left-20" : "left-3",
-        isSettingsView && !isMac && "max-lg:left-5",
+        isSettingsView && settingsCompact && !isMac && "left-5",
       )}
     >
       {showStaticBadge ? (
@@ -155,12 +159,12 @@ function ShellTopLeftChrome({
       ) : (
         <>
           <BrandSidebarToggleButton
-            sidebarOpen={sidebarOpen}
+            sidebarOpen={sidebarToggleExpanded}
             shortcutLabel={sidebarShortcutLabel}
             isMac={isMac}
             onToggle={onToggleSidebar}
           />
-          {!effectiveSidebarOpen && (
+          {!isSettingsView && !effectiveSidebarOpen && (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -330,6 +334,79 @@ function buildTitleBarThreadChrome(params: {
   };
 }
 
+// Opens an inline code-review comment target in both layout tab state and the preview store.
+function openCodeReviewComment(
+  root: ExecutionRootContext | null,
+  activeRootKey: string | null,
+  comment: CodeReviewCommentTarget,
+): void {
+  if (!root || !activeRootKey) return;
+  openWorkspaceFileTabInSidePane(root, comment.relativePath, {
+    targetLine: comment.startLine,
+    targetEndLine: comment.endLine,
+    reviewComment: comment,
+  });
+}
+
+// Routes between the schedules stage, active thread chat/trace view, and the Home draft composer.
+function DesktopStageContent({
+  stage,
+  composerGitSlot,
+  onBreadcrumbChange,
+  onRequestDeleteThread,
+  onOpenCodeComment,
+}: {
+  stage: ReturnType<typeof useAppShellStage>;
+  composerGitSlot: React.ReactNode;
+  onBreadcrumbChange: (value: readonly TitleBarBreadcrumbItem[] | null) => void;
+  onRequestDeleteThread: (thread: Thread) => void;
+  onOpenCodeComment: (comment: CodeReviewCommentTarget) => void;
+}) {
+  if (stage.activeView === "schedules") {
+    return (
+      <Suspense fallback={<ThreadStageFallback />}>
+        <SchedulesStage onBreadcrumbChange={onBreadcrumbChange} />
+      </Suspense>
+    );
+  }
+  if (!stage.activeThread) {
+    return <HomeView />;
+  }
+  return (
+    <Suspense fallback={<ThreadStageFallback />}>
+      {stage.threadStageMode === "trace" ? (
+        <ThreadTraceView
+          key={`trace:${stage.activeThread.id}`}
+          thread={stage.projectedActiveThread ?? stage.activeThread}
+        />
+      ) : (
+        <ThreadView
+          key={stage.activeThread.id}
+          thread={stage.activeThread}
+          workspace={stage.activeThreadWorkspace}
+          providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
+          onRelocateWorkspace={relocateWorkspaceWithPicker}
+          onRestoreThread={restoreWorkspaceThread}
+          onRequestDeleteThread={onRequestDeleteThread}
+          composerGitSlot={composerGitSlot}
+          threadPullRequestsSlot={
+            <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
+          }
+          onRebuildWorktree={rebuildMissingThreadWorktree}
+          onOpenCodeComment={onOpenCodeComment}
+          archivedBannerExtraActions={
+            <ThreadExportMenu
+              thread={stage.projectedActiveThread ?? stage.activeThread}
+              buttonVariant="outline"
+              testId="archived-banner-export"
+            />
+          }
+        />
+      )}
+    </Suspense>
+  );
+}
+
 // Composes the full-height sidebar, floating workspace canvas, thread/home stage, and global dialogs.
 export function DesktopShell() {
   const { t } = useTranslation();
@@ -343,8 +420,17 @@ export function DesktopShell() {
   const gitStatus = useWorkspaceGitStore((state) => state.status);
   const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
-  const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
+  const isConversationFullView = useLayoutStore(
+    (state) =>
+      state.sidePaneOpen &&
+      state.sidePaneFullView &&
+      state.fullViewSurface === "conversation",
+  );
+  const toggleSidebarForView = useLayoutStore(
+    (state) => state.toggleSidebarForView,
+  );
   const toggleSidePane = useLayoutStore((state) => state.toggleSidePane);
+  const settingsCompact = useCompactSettingsRail();
   const startNewThread = useNavigationStore((state) => state.startNewThread);
   const activeBranchPullRequest = useActiveBranchPullRequest();
   const activeRootKey = stage.activeExecutionRoot
@@ -353,24 +439,8 @@ export function DesktopShell() {
         stage.activeExecutionRoot.worktreePath,
       )
     : null;
-  const handleOpenCodeComment = (comment: CodeReviewCommentTarget) => {
-    const root = stage.activeExecutionRoot;
-    if (!root || !activeRootKey) return;
-    useLayoutStore.getState().openSidePaneTab("files");
-    void useWorkspaceFilePreviewStore.getState().openFileTab({
-      rootKey: activeRootKey,
-      executionRootKey: root.executionRootKey,
-      workspaceId: root.workspaceId,
-      workspaceName: root.workspaceName,
-      workspacePath: root.workspacePath,
-      worktreePath: root.worktreePath,
-      executionPath: root.executionPath,
-      relativePath: comment.relativePath,
-      targetLine: comment.startLine,
-      targetEndLine: comment.endLine,
-      reviewComment: comment,
-    });
-  };
+  const handleOpenCodeComment = (comment: CodeReviewCommentTarget) =>
+    openCodeReviewComment(stage.activeExecutionRoot, activeRootKey, comment);
   const composerGitSlot =
     activeRootKey !== null &&
     gitRootKey === activeRootKey &&
@@ -407,48 +477,15 @@ export function DesktopShell() {
     t,
   });
 
-  const workspaceStageContent =
-    stage.activeView === "schedules" ? (
-      <Suspense fallback={<ThreadStageFallback />}>
-        <SchedulesStage onBreadcrumbChange={setSchedulesBreadcrumb} />
-      </Suspense>
-    ) : stage.activeThread ? (
-      <Suspense fallback={<ThreadStageFallback />}>
-        {stage.threadStageMode === "trace" ? (
-          <ThreadTraceView
-            key={`trace:${stage.activeThread.id}`}
-            thread={stage.projectedActiveThread ?? stage.activeThread}
-          />
-        ) : (
-          <ThreadView
-            key={stage.activeThread.id}
-            thread={stage.activeThread}
-            workspace={stage.activeThreadWorkspace}
-            providerCapabilitiesByInstance={
-              stage.providerCapabilitiesByInstance
-            }
-            onRelocateWorkspace={relocateWorkspaceWithPicker}
-            onRestoreThread={restoreWorkspaceThread}
-            onRequestDeleteThread={setPendingBannerDelete}
-            composerGitSlot={composerGitSlot}
-            threadPullRequestsSlot={
-              <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
-            }
-            onRebuildWorktree={rebuildMissingThreadWorktree}
-            onOpenCodeComment={handleOpenCodeComment}
-            archivedBannerExtraActions={
-              <ThreadExportMenu
-                thread={stage.projectedActiveThread ?? stage.activeThread}
-                buttonVariant="outline"
-                testId="archived-banner-export"
-              />
-            }
-          />
-        )}
-      </Suspense>
-    ) : (
-      <HomeView />
-    );
+  const workspaceStageContent = (
+    <DesktopStageContent
+      stage={stage}
+      composerGitSlot={composerGitSlot}
+      onBreadcrumbChange={setSchedulesBreadcrumb}
+      onRequestDeleteThread={setPendingBannerDelete}
+      onOpenCodeComment={handleOpenCodeComment}
+    />
+  );
 
   const shellChrome = resolvePlatformShellChrome(stage.platform);
   const isSettingsView = stage.activeView === "settings";
@@ -488,7 +525,11 @@ export function DesktopShell() {
         hideWindowControls
         hideCollapsedBrandControls
         reservedLeftSlot={reservedLeftSlot}
-        reservedRightSlot={stage.showRightSidePane ? "none" : reservedRightSlot}
+        reservedRightSlot={
+          stage.showRightSidePane && !isConversationFullView
+            ? "none"
+            : reservedRightSlot
+        }
       />
       <UncleanExitRecoveryBanner />
       <ShellWorkspaceBody
@@ -509,10 +550,11 @@ export function DesktopShell() {
       <ShellTopLeftChrome
         platform={stage.platform}
         isSettingsView={isSettingsView}
+        settingsCompact={settingsCompact}
         showOnboarding={stage.showOnboarding}
         sidebarOpen={stage.sidebarOpen}
         effectiveSidebarOpen={effectiveSidebarOpen}
-        onToggleSidebar={toggleSidebar}
+        onToggleSidebar={() => toggleSidebarForView(stage.activeView)}
         onStartNewThread={() => startNewThread()}
       />
 
@@ -526,11 +568,11 @@ export function DesktopShell() {
       <ResizableSidebarFrame
         open={effectiveSidebarOpen}
         resizable={!isSettingsView}
-        compactBelowLg={isSettingsView}
+        compact={isSettingsView && settingsCompact}
         platform={stage.platform}
       >
         {isSettingsView ? (
-          <SettingsSidebar hideBrandBadge />
+          <SettingsSidebar hideBrandBadge compact={settingsCompact} />
         ) : (
           <Sidebar showHeaderToggle={false} />
         )}

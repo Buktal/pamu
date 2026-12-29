@@ -1,37 +1,31 @@
 /**
- * Complete Files workbench view mounted in the right sibling sheet's `filesSlot`.
- * Combines execution-root path search, virtualized collapsible lazy file tree,
- * expanded-directory watching, and persistent per-execution-root multi-tab preview & read-only preview.
+ * Execution-root file explorer mounted in the right side pane's `filesSlot`.
+ * Combines path search, cross-file grep, virtualized lazy file tree, and folder-reveal sync;
+ * clicking any file opens a top-level preview tab directly in `WorkspaceSidePane`.
  */
-
 import type {
   WorkspaceDirectoryEntry,
   WorkspaceFileEntry,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { FolderOpen, RefreshCw, Search, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
-import { openWorkspaceHtmlInBrowser } from "@/components/markdown/links/workspaceLinkOpener";
+import { openWorkspaceHtmlInBrowser } from "@/components/markdown";
 import {
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
 import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable";
-import {
   getExecutionRootFilePreviewSlice,
+  openWorkspaceFileTabInSidePane,
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
-} from "@/features/workspace/file-preview/filePreviewStore";
-import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
+} from "@/features/workspace/file-preview";
 import { useWorkspaceFileTree } from "@/features/workspace/file-tree/useWorkspaceFileTree";
 import { WorkspaceFileSearchBar } from "@/features/workspace/file-tree/WorkspaceFileSearchBar";
 import { WorkspaceFileTree } from "@/features/workspace/file-tree/WorkspaceFileTree";
@@ -41,7 +35,6 @@ import type {
   GitFileStatusKind,
 } from "@/lib/executionRoot";
 import { appToast, useDraftStore, useWorkbenchSyncStore } from "@/state";
-import { useWideSplitPane } from "./useWideSplitPane";
 import { useWorkspacePathActions } from "./useWorkspacePathActions";
 
 export interface WorkspaceFilesPaneProps {
@@ -131,80 +124,7 @@ function FilesTreeHeader({
   );
 }
 
-// Renders collapsed preview, horizontal split, vertical stack, or tree-only layout.
-function FilesSplitLayout({
-  fileTreeCollapsed,
-  isWideLayout,
-  hasOpenTabs,
-  treeSection,
-  previewSection,
-}: {
-  fileTreeCollapsed: boolean;
-  isWideLayout: boolean;
-  hasOpenTabs: boolean;
-  treeSection: ReactNode;
-  previewSection: ReactNode;
-}) {
-  if (fileTreeCollapsed) return previewSection;
-  if (isWideLayout) {
-    return (
-      <ResizablePanelGroup
-        key="files-horizontal"
-        orientation="horizontal"
-        className="min-h-0 min-w-0 flex-1"
-      >
-        <ResizablePanel
-          id="files-tree"
-          defaultSize="38%"
-          minSize={180}
-          maxSize="60%"
-          className="flex min-h-0 min-w-0"
-        >
-          {treeSection}
-        </ResizablePanel>
-        <ResizableHandle className="w-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
-        <ResizablePanel
-          id="files-preview"
-          defaultSize="62%"
-          minSize={240}
-          className="flex min-h-0 min-w-0"
-        >
-          {previewSection}
-        </ResizablePanel>
-      </ResizablePanelGroup>
-    );
-  }
-  if (hasOpenTabs) {
-    return (
-      <ResizablePanelGroup
-        key="files-vertical"
-        orientation="vertical"
-        className="min-h-0 min-w-0 flex-1"
-      >
-        <ResizablePanel
-          id="files-tree-stack"
-          defaultSize="42%"
-          minSize={120}
-          className="flex min-h-0 min-w-0"
-        >
-          {treeSection}
-        </ResizablePanel>
-        <ResizableHandle className="h-px bg-border-subtle hover:bg-border-hover focus-visible:ring-1 focus-visible:ring-ring" />
-        <ResizablePanel
-          id="files-preview-stack"
-          defaultSize="58%"
-          minSize={160}
-          className="flex min-h-0 min-w-0"
-        >
-          {previewSection}
-        </ResizablePanel>
-      </ResizablePanelGroup>
-    );
-  }
-  return treeSection;
-}
-
-// Mounts the execution-root file explorer + multi-tab preview split inside the right sibling sheet.
+// Mounts the execution-root file explorer opening selected files as top-level side-pane tabs.
 export function WorkspaceFilesPane({
   executionRoot,
   previewStore = useWorkspaceFilePreviewStore,
@@ -213,11 +133,9 @@ export function WorkspaceFilesPane({
   const { t } = useTranslation();
   const [grepOpen, setGrepOpen] = useState(false);
 
-  const fileTreeCollapsed = previewStore((state) => state.fileTreeCollapsed);
   const byRoot = previewStore((state) => state.byRoot);
   const openFileTab = previewStore((state) => state.openFileTab);
 
-  const { containerRef, isWideLayout } = useWideSplitPane();
   const pathActions = useWorkspacePathActions({
     executionRoot,
     onNotice: appToast.info,
@@ -228,12 +146,18 @@ export function WorkspaceFilesPane({
     byRoot,
     executionRoot?.rootKey ?? null,
   );
-  const hasOpenTabs = previewSlice.tabs.length > 0;
 
-  // Opens or focuses a clicked file (optionally targeting a source line range) inside the persistent multi-file tab store.
+  // Opens or focuses a clicked file as both a top-level layout tab and a preview-store entry.
   const handleSelectFile = useCallback(
     (relativePath: string, lineNumber?: number, endLineNumber?: number) => {
       if (!executionRoot) return;
+      if (previewStore === useWorkspaceFilePreviewStore) {
+        openWorkspaceFileTabInSidePane(executionRoot, relativePath, {
+          targetLine: lineNumber,
+          targetEndLine: endLineNumber,
+        });
+        return;
+      }
       void openFileTab({
         workspaceId: executionRoot.workspaceId,
         worktreePath: executionRoot.worktreePath,
@@ -247,7 +171,7 @@ export function WorkspaceFilesPane({
         targetEndLine: endLineNumber,
       });
     },
-    [executionRoot, openFileTab],
+    [executionRoot, openFileTab, previewStore],
   );
 
   const tree = useWorkspaceFileTree({
@@ -256,26 +180,9 @@ export function WorkspaceFilesPane({
     onSelectFile: handleSelectFile,
   });
 
-  const pendingFileOpen = useWorkbenchSyncStore(
-    (state) => state.pendingFileOpen,
-  );
   const pendingFolderReveal = useWorkbenchSyncStore(
     (state) => state.pendingFolderReveal,
   );
-
-  // Consumes cross-domain file open requests (such as clicked message/terminal path links) for this execution root.
-  useEffect(() => {
-    if (!executionRoot || !pendingFileOpen) return;
-    if (pendingFileOpen.rootKey !== executionRoot.rootKey) return;
-    useWorkbenchSyncStore
-      .getState()
-      .consumePendingFileOpen(pendingFileOpen.seq);
-    handleSelectFile(
-      pendingFileOpen.relativePath,
-      pendingFileOpen.line,
-      pendingFileOpen.endLine,
-    );
-  }, [executionRoot, handleSelectFile, pendingFileOpen]);
 
   // Consumes cross-domain file/folder reveal requests triggered from Changes, palette, links, and `@` chips.
   useEffect(() => {
@@ -284,9 +191,6 @@ export function WorkspaceFilesPane({
     useWorkbenchSyncStore
       .getState()
       .consumePendingFolderReveal(pendingFolderReveal.seq);
-    if (previewStore.getState().fileTreeCollapsed) {
-      previewStore.getState().setFileTreeCollapsed(false);
-    }
     if (!pendingFolderReveal.relativePath) return;
     const leafName =
       pendingFolderReveal.relativePath.split("/").pop() ??
@@ -296,37 +200,32 @@ export function WorkspaceFilesPane({
       label: leafName,
       kind: pendingFolderReveal.kind ?? "directory",
     });
-  }, [executionRoot, pendingFolderReveal, previewStore, tree.revealMatch]);
+  }, [executionRoot, pendingFolderReveal, tree.revealMatch]);
 
-  // Copies a POSIX relative path from the tree context menu.
   const handleCopyRelativePath = useCallback(
     (entry: WorkspaceDirectoryEntry) =>
       pathActions.copyRelativePath(entry.relativePath),
     [pathActions],
   );
 
-  // Copies the execution-root entry's native absolute path from the tree context menu.
   const handleCopyAbsolutePath = useCallback(
     (entry: WorkspaceDirectoryEntry) =>
       pathActions.copyAbsolutePath(entry.relativePath),
     [pathActions],
   );
 
-  // Reveals a file or folder in the OS file manager through the host boundary command.
   const handleRevealInFileManager = useCallback(
     (entry: WorkspaceDirectoryEntry) =>
       pathActions.revealPathInFileManager(entry.relativePath),
     [pathActions],
   );
 
-  // Opens a file or folder with the OS default application through the host boundary command.
   const handleOpenExternal = useCallback(
     (entry: WorkspaceDirectoryEntry) =>
       pathActions.openPathExternal(entry.relativePath),
     [pathActions],
   );
 
-  // Inserts a structured `@` workspace reference into whichever Lexical composer is active.
   const handleInsertMention = useCallback(
     (entry: WorkspaceDirectoryEntry) => {
       const inserted = useDraftStore.getState().enqueueComposerInsert({
@@ -361,8 +260,11 @@ export function WorkspaceFilesPane({
     );
   }
 
-  const treeSection = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+  return (
+    <div
+      data-testid="workspace-files-pane"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
       <FilesTreeHeader
         executionRoot={executionRoot}
         grepOpen={grepOpen}
@@ -411,32 +313,6 @@ export function WorkspaceFilesPane({
           onRetryRoot={() => void tree.refreshAll()}
         />
       )}
-    </div>
-  );
-
-  const previewSection = (
-    <WorkspaceFilePreviewPane
-      executionRoot={executionRoot}
-      previewStore={previewStore}
-      onNotice={appToast.info}
-      onError={appToast.error}
-    />
-  );
-
-  return (
-    <div
-      ref={containerRef}
-      data-testid="workspace-files-pane"
-      data-tree-collapsed={fileTreeCollapsed ? "true" : "false"}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-    >
-      <FilesSplitLayout
-        fileTreeCollapsed={fileTreeCollapsed}
-        isWideLayout={isWideLayout}
-        hasOpenTabs={hasOpenTabs}
-        treeSection={treeSection}
-        previewSection={previewSection}
-      />
     </div>
   );
 }
