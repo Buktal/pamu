@@ -75,8 +75,6 @@ interface ThreadViewProps {
   onRequestDeleteThread?: (thread: Thread) => void;
   /** Optional extra action slot rendered in the archived read-only banner (such as thread export controls). */
   archivedBannerExtraActions?: ReactNode;
-  /** Whether an exclusive workspace write lease (such as a Git mutation) currently blocks checkpoint restore. */
-  writeLeaseBusy?: boolean;
   /** Optional composer-adjacent Git changes pill rendered inside the execution-plan dock. */
   composerGitSlot?: ReactNode;
   /** Optional forward-linked pull requests panel rendered in the thread detail view. */
@@ -451,7 +449,6 @@ function ThreadViewBottomDock(params: {
           />
         ) : null
       }
-      activeTurn={summary.activeTurn}
       composerProps={buildThreadComposerProps({
         summary,
         resolvedCapabilities: params.resolvedCapabilities,
@@ -476,7 +473,6 @@ function ThreadViewBottomDock(params: {
 function buildCheckpointRestoreContext(
   summary: ReturnType<typeof useThreadProjectionState>["summary"],
   hasPendingInteraction: boolean,
-  writeLeaseBusy: boolean,
 ): CheckpointRestoreContext {
   return {
     isArchived: summary.isArchived,
@@ -484,7 +480,6 @@ function buildCheckpointRestoreContext(
     worktreeMissing: summary.worktreeMissing,
     hasPendingInteraction,
     activeTurnStatus: summary.anyActiveTurn?.status ?? null,
-    writeLeaseBusy,
   };
 }
 
@@ -539,7 +534,7 @@ function ThreadLiveStatusRegion({
 
 // Renders one active conversation thread with streaming projection, virtualized timeline, Mod+F search, and idempotent composer.
 export function ThreadView(props: ThreadViewProps) {
-  const { thread, workspace, writeLeaseBusy = false } = props;
+  const { thread, workspace } = props;
   const { t } = useTranslation();
   const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
   const openProviderSettings = useNavigationStore(
@@ -638,13 +633,8 @@ export function ThreadView(props: ThreadViewProps) {
     },
   });
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
-    () =>
-      buildCheckpointRestoreContext(
-        summary,
-        hasPendingInteraction,
-        writeLeaseBusy,
-      ),
-    [hasPendingInteraction, summary, writeLeaseBusy],
+    () => buildCheckpointRestoreContext(summary, hasPendingInteraction),
+    [hasPendingInteraction, summary],
   );
   const threadSubagents = useMemo(() => collectThreadSubagents(turns), [turns]);
   const dailyDriver = useThreadDailyDriver({

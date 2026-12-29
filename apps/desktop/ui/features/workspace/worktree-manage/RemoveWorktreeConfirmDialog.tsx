@@ -205,6 +205,13 @@ function RemoveWorktreeConfirmDetails({
               : t("worktreeManage.confirm.impactBranchPreservedGeneric")}
         </li>
         <li>{t("worktreeManage.confirm.impactThreadsReadOnly")}</li>
+        {(target.worktree.terminalCount ?? 0) > 0 && (
+          <li data-testid="remove-worktree-auto-close-terminals">
+            {t("worktreeManage.confirm.impactCloseTerminals", {
+              count: target.worktree.terminalCount,
+            })}
+          </li>
+        )}
       </ul>
 
       {branch && onDeleteMergedBranchChange && (

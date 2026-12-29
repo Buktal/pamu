@@ -23,11 +23,6 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
-import {
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -42,7 +37,6 @@ import {
 import { createImeCompositionGuard, isSubmitEnterBlocked } from "@/lib/ime";
 import { isImeComposing } from "@/lib/shortcuts";
 import { useWorkspaceGitStore } from "./workspaceGitStore";
-import { useWriteLeaseBusy } from "./writeLeaseStore";
 
 export interface GitBranchListPanelProps {
   onSelectComplete?: () => void;
@@ -63,7 +57,6 @@ export function GitBranchListPanel({
   const imeGuardRef = useRef(createImeCompositionGuard());
 
   const status = useWorkspaceGitStore((state) => state.status);
-  const writeLeaseBusy = useWriteLeaseBusy();
   const branchesResult = useGitWorkflowStore((state) => state.branchesResult);
   const loadingBranches = useGitWorkflowStore((state) => state.loadingBranches);
   const branchesError = useGitWorkflowStore((state) => state.branchesError);
@@ -107,7 +100,7 @@ export function GitBranchListPanel({
       : Math.min(activeIndex, filteredBranches.length - 1);
   const activeBranch =
     clampedActiveIndex >= 0 ? filteredBranches[clampedActiveIndex] : null;
-  const actionsDisabled = writeLeaseBusy || mutationPending;
+  const actionsDisabled = mutationPending;
 
   // Handles selecting a local branch to switch HEAD.
   const handleSelectBranch = (branchName: string) => {
@@ -309,45 +302,18 @@ export function GitBranchListPanel({
 
       {/* Footer create-branch CTA */}
       <div className="p-1">
-        {writeLeaseBusy ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span className="block w-full">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled
-                    data-testid="git-branch-create-trigger"
-                    className="w-full justify-start gap-2 rounded-lg px-2.5 text-sm text-muted-foreground"
-                  >
-                    <Plus />
-                    <span>{t("git.createBranchAction")}</span>
-                  </Button>
-                </span>
-              }
-            />
-            <AppTooltipContent side="top">
-              <span className="text-sm">
-                {t("git.writeLeaseBlockedTooltip")}
-              </span>
-            </AppTooltipContent>
-          </Tooltip>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={mutationPending}
-            data-testid="git-branch-create-trigger"
-            onClick={handleOpenCreateBranch}
-            className="w-full justify-start gap-2 rounded-lg px-2.5 text-sm text-foreground"
-          >
-            <Plus className="text-muted-foreground" />
-            <span>{t("git.createBranchAction")}</span>
-          </Button>
-        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={mutationPending}
+          data-testid="git-branch-create-trigger"
+          onClick={handleOpenCreateBranch}
+          className="w-full justify-start gap-2 rounded-lg px-2.5 text-sm text-foreground"
+        >
+          <Plus className="text-muted-foreground" />
+          <span>{t("git.createBranchAction")}</span>
+        </Button>
       </div>
     </div>
   );

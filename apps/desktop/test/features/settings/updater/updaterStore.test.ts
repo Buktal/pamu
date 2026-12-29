@@ -75,8 +75,6 @@ function makeBusyExitSummary(): RuntimeExitSummary {
 
     activeWorktreeCreations: [],
     activeCheckpointRestores: [],
-    activeTerminals: [],
-    activeLocalGitWrites: [],
   };
 }
 
@@ -345,8 +343,6 @@ describe("updaterFormat helpers", () => {
 
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
-      activeTerminals: [],
-      activeLocalGitWrites: [],
     });
     await useLifecycleStore.getState().cancelExit();
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();

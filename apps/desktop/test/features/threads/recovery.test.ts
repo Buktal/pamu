@@ -29,7 +29,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     permissionMode: "read_only",
     attachments: [],
     references: [],
-    queue: null,
     error: INTERRUPTED_BY_RESTART_REASON,
     items: [],
     failure: null,

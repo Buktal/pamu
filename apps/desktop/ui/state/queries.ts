@@ -22,6 +22,7 @@ import { useSafeQueryClient } from "@/lib/queryClient";
 export const WORKSPACES_QUERY_KEY = ["workspaces"] as const;
 export const THREADS_QUERY_KEY = ["threads"] as const;
 export const ARCHIVED_THREADS_QUERY_KEY = ["archived-threads"] as const;
+export const SCHEDULED_TASKS_QUERY_KEY = ["scheduled-tasks"] as const;
 export const PROVIDER_CATALOG_QUERY_PREFIX = ["provider-catalog"] as const;
 export const PROVIDER_DESCRIPTIONS_QUERY_KEY = [
   "agent-provider-descriptions",

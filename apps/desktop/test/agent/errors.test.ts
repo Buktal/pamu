@@ -23,9 +23,9 @@ describe("CommandFailure single-point decoder and type guards", () => {
 
   test("decodes structured CommandFailureEnvelope objects and JSON strings once without mutation", () => {
     const rawEnvelope = {
-      code: "git_write_lease_busy",
+      code: "git_index_locked",
       errorId: "550e8400-e29b-41d4-a716-446655440000",
-      message: "当前工作区有正在执行的 Agent 写入轮次，暂不可执行 Git 写操作",
+      message: "Git 索引被锁定",
     };
 
     expect(isCommandFailureCode(rawEnvelope.code)).toBe(true);
@@ -42,7 +42,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     const decoded = decodeCommandFailure(rawEnvelope);
     expect(isCommandFailure(decoded)).toBe(true);
     expect(decoded).toBeInstanceOf(Error);
-    expect(decoded.code).toBe("git_write_lease_busy");
+    expect(decoded.code).toBe("git_index_locked");
     expect(decoded.errorId).toBe("550e8400-e29b-41d4-a716-446655440000");
     expect(decoded.message).toBe(rawEnvelope.message);
 
@@ -51,14 +51,14 @@ describe("CommandFailure single-point decoder and type guards", () => {
 
     // JSON-serialized envelope string also decodes cleanly.
     const fromJson = decodeCommandFailure(JSON.stringify(rawEnvelope));
-    expect(fromJson.code).toBe("git_write_lease_busy");
+    expect(fromJson.code).toBe("git_index_locked");
     expect(fromJson.errorId).toBe("550e8400-e29b-41d4-a716-446655440000");
 
-    expect(getCommandFailureCode(decoded)).toBe("git_write_lease_busy");
+    expect(getCommandFailureCode(decoded)).toBe("git_index_locked");
     expect(getCommandFailureErrorId(decoded)).toBe(
       "550e8400-e29b-41d4-a716-446655440000",
     );
-    expect(hasCommandFailureCode(decoded, "git_write_lease_busy")).toBe(true);
+    expect(hasCommandFailureCode(decoded, "git_index_locked")).toBe(true);
     expect(hasCommandFailureCode(decoded, "disk_full")).toBe(false);
   });
 
@@ -130,21 +130,18 @@ describe("CommandFailure single-point decoder and type guards", () => {
     const localizedCodes = [
       "disk_full",
       "credential_vault_unreadable",
-      "git_write_lease_busy",
-      "terminal_execution_root_limit_reached",
+      "git_index_locked",
       "terminal_global_limit_reached",
       "terminal_write_too_large",
       "terminal_not_found",
       "workspace_entry_not_found",
       "workspace_path_not_file",
-      "invalid_workspace_reference",
       "attachment_count_limit_exceeded",
       "attachment_size_limit_exceeded",
       "archived_thread_read_only",
       "active_turn_cannot_archive",
       "request_closed",
       "turn_not_active",
-      "workspace_has_threads",
       "provider_instance_deleted",
       "provider_instance_disabled",
       "worktree_not_managed",

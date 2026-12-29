@@ -66,6 +66,7 @@ const SAMPLE_WORKSPACE: Workspace = {
   defaultInstanceId: "claude",
   defaultModelId: null,
   defaultPermissionMode: "read_only",
+  autoRunWorktreeSetup: false,
   lastOpenedAt: 1_700_000_000_000,
 };
 

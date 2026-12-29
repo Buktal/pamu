@@ -44,12 +44,15 @@ function deriveThreadProjectionSummary(
         item.kind === "compaction" &&
         (item.status === "running" || item.status === "queued"),
     ) ?? false;
-  const compactionState: ComposerCompactionState =
-    activeCompactionTurn?.status === "queued"
-      ? "queued"
-      : activeCompactionTurn !== null || hasInlineRunningCompaction
-        ? "running"
-        : "idle";
+  const hasQueuedCompactionItem =
+    activeCompactionTurn?.items.some(
+      (item) => item.kind === "compaction" && item.status === "queued",
+    ) ?? false;
+  const compactionState: ComposerCompactionState = hasQueuedCompactionItem
+    ? "queued"
+    : activeCompactionTurn !== null || hasInlineRunningCompaction
+      ? "running"
+      : "idle";
   const workspaceMissing = workspace !== null && !workspace.available;
   const worktreeMissing =
     !workspaceMissing && isThreadWorktreeMissing(projectedThread);

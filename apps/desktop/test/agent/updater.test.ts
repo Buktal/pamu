@@ -103,8 +103,6 @@ describe("updater transport seam", () => {
 
                 activeWorktreeCreations: [],
                 activeCheckpointRestores: [],
-                activeTerminals: [],
-                activeLocalGitWrites: [],
               },
             };
           }

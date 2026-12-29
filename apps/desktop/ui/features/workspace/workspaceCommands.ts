@@ -45,6 +45,7 @@ import {
   appToast,
   type NoticeErrorKey,
   resolveWorkspaceExecutionPreset,
+  SCHEDULED_TASKS_QUERY_KEY,
   THREADS_QUERY_KEY,
   useDraftStore,
   useNavigationStore,
@@ -211,8 +212,8 @@ export async function relocateWorkspaceWithPicker(
   });
 }
 
-// Removes an empty workspace from the recent list, closes its previews, and clears active selection.
-export async function removeEmptyWorkspace(
+// Removes a workspace from Pamu, evicting its cached threads, closing previews, and clearing active selection.
+export async function removeWorkspaceFromList(
   workspaceId: string,
   deps?: WorkspaceCommandOptions,
 ): Promise<boolean> {
@@ -220,15 +221,47 @@ export async function removeEmptyWorkspace(
   const result = await runWorkspaceCommand(
     "errors.removeWorkspaceFailed",
     async () => {
+      const activeThreads =
+        queryClient.getQueryData<Thread[]>(THREADS_QUERY_KEY) ?? [];
+      const archivedThreads =
+        queryClient.getQueryData<Thread[]>(ARCHIVED_THREADS_QUERY_KEY) ?? [];
+      const ownedThreadIds = [...activeThreads, ...archivedThreads]
+        .filter((thread) => thread.workspaceId === workspaceId)
+        .map((thread) => thread.id);
+      const ownedIdSet = new Set(ownedThreadIds);
+      // Include cached side-chat projections belonging to the workspace or cascaded parents.
+      for (const projection of Object.values(
+        threadProjectionStore.getState().projections,
+      )) {
+        const thread = projection.snapshot?.thread;
+        if (!thread) continue;
+        const parentId = thread.sideChatParentThreadId ?? null;
+        if (
+          thread.workspaceId === workspaceId ||
+          (parentId !== null && ownedIdSet.has(parentId))
+        ) {
+          ownedIdSet.add(thread.id);
+        }
+      }
+
       await removeWorkspace(workspaceId);
+      for (const threadId of ownedIdSet) {
+        await purgeThreadRendererState(threadId);
+      }
       useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs(workspaceId);
       useWorkbenchSyncStore
         .getState()
         .notifyExecutionRootRemoved({ workspaceId, worktreePath: null });
-      await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+      await Promise.all([
+        invalidateWorkspaceThreadQueries(queryClient),
+        queryClient.invalidateQueries({ queryKey: SCHEDULED_TASKS_QUERY_KEY }),
+      ]);
       const nav = useNavigationStore.getState();
-      if (nav.activeWorkspaceId === workspaceId) {
-        nav.selectWorkspace(null);
+      if (
+        nav.activeWorkspaceId === workspaceId ||
+        (nav.activeThreadId !== null && ownedIdSet.has(nav.activeThreadId))
+      ) {
+        nav.startNewThread(null);
       }
       return true;
     },

@@ -9,7 +9,6 @@ import type {
   SkillReference,
   TurnAttachmentMeta,
   WorkspaceReference,
-  WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import {
   type ComposerAttachmentItem,
@@ -39,11 +38,6 @@ import type { TurnSubmitGuard } from "./turnSubmitGuard";
 export type DirectPromptSendOutcome =
   | { status: "sent" }
   | { status: "blocked" }
-  | {
-      status: "invalid_references";
-      invalidCount: number;
-      validations: WorkspaceReferenceValidation[];
-    }
   | { status: "failed"; message: string };
 
 export interface DirectPromptSendExtras {
@@ -64,7 +58,6 @@ export interface BaseThreadTurnSubmissionParams {
   pendingRecoveryTurnId: string | null;
   onSubmittingChange: (submitting: boolean) => void;
   onDismissRecovery: (turnId: string) => void;
-  invalidReferencesMessage: (count: number) => string;
   formatToastMessage: (errorMessage: string) => string;
   copyActionLabel: string;
   formatAttachmentsLabel?: (names: string) => string;
@@ -347,12 +340,6 @@ export async function submitDirectFollowupTurn(
         params.onDismissRecovery(params.pendingRecoveryTurnId);
       }
     },
-    onInvalidReferences: (invalidCount) => {
-      drafts.setThreadSendError(
-        params.threadId,
-        params.invalidReferencesMessage(invalidCount),
-      );
-    },
     onFailure: (message) => {
       recoverFailedTurnSubmission({
         threadId: params.threadId,
@@ -375,13 +362,6 @@ export async function submitDirectFollowupTurn(
   });
 
   if (result.status === "sent") return { status: "sent" };
-  if (result.status === "invalid_references") {
-    return {
-      status: "invalid_references",
-      invalidCount: result.invalidCount,
-      validations: result.validations,
-    };
-  }
   if (result.status === "failed") {
     return { status: "failed", message: result.message };
   }
@@ -433,12 +413,6 @@ export async function submitThreadComposerTurn(
       if (params.pendingRecoveryTurnId) {
         params.onDismissRecovery(params.pendingRecoveryTurnId);
       }
-    },
-    onInvalidReferences: (invalidCount) => {
-      drafts.setThreadSendError(
-        params.threadId,
-        params.invalidReferencesMessage(invalidCount),
-      );
     },
     onFailure: (message) => {
       recoverFailedTurnSubmission({

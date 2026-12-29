@@ -79,6 +79,7 @@ function makeWorktree(
       },
     ],
     activeOperationId: null,
+    terminalCount: 0,
     ...overrides,
   };
 }
@@ -107,6 +108,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -447,7 +449,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       errorMessage: null,
       blockers: [
         { kind: "active_turn", count: 1, labels: ["Refactor"] },
-        { kind: "active_terminal", count: 1, labels: ["pwsh"] },
+        { kind: "pending_interaction", count: 1, labels: ["Approve"] },
       ],
       dirty: dirty.dirty,
       locked: false,
@@ -763,7 +765,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
   });
 
   test("RemoveWorktreeConfirmDialogBody renders clean confirm, dirty force checkbox gating, blockers, and branch preservation notice", async () => {
-    const clean = makeWorktree({ bucket: "clean123" });
+    const clean = makeWorktree({ bucket: "clean123", terminalCount: 2 });
     const cleanHtml = await renderInLocale(
       "en-US",
       createElement(RemoveWorktreeConfirmDialogBody, {
@@ -791,6 +793,10 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
     expect(cleanHtml).toContain("pamu/clean123");
     expect(cleanHtml).toContain("Preserves the local Git branch");
     expect(cleanHtml).toContain("read-only history");
+    expect(cleanHtml).toContain(
+      'data-testid="remove-worktree-auto-close-terminals"',
+    );
+    expect(cleanHtml).toContain("2 terminal session(s)");
 
     const dirty = makeWorktree({
       bucket: "dirty456",
@@ -814,7 +820,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
           serverRequiresForce: false,
           forceConfirmed: false,
           deleteMergedBranch: false,
-          blockers: [{ kind: "active_terminal", count: 1, labels: ["pwsh"] }],
+          blockers: [{ kind: "active_turn", count: 1, labels: ["Refactor"] }],
           errorMessage: null,
         },
         removing: false,
@@ -826,13 +832,13 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
     expect(dirtyHtml).toContain('data-testid="remove-worktree-dirty-warning"');
     expect(dirtyHtml).toContain('data-testid="remove-worktree-force-checkbox"');
     expect(dirtyHtml).toContain('data-testid="remove-worktree-blockers-alert"');
-    expect(dirtyHtml).toContain("pwsh");
+    expect(dirtyHtml).toContain("Refactor");
     expect(dirtyHtml).toContain("disabled");
   });
 });
 
 describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", () => {
-  test("renders workspace overflow menu trigger for available Git workspaces and hides it for non-Git non-empty workspaces", async () => {
+  test("renders workspace overflow menu trigger on both Git and non-Git workspaces", async () => {
     const baseProps = {
       threads: [
         {
@@ -876,7 +882,6 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
       activeThreadId: null,
       isSelectedWorkspace: false,
       isCollapsed: false,
-      hasArchivedThreads: false,
       locale: "zh-CN",
       hostActionsAvailable: true,
       onToggleCollapse: () => {},
@@ -885,7 +890,7 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
       onQuickNewThread: () => {},
       onManageWorktrees: () => {},
       onRelocate: () => {},
-      onRemoveEmpty: () => {},
+      onRequestRemove: () => {},
       onRenameThread: async () => true,
       onTogglePinThread: async () => {},
       onArchiveThread: async () => {},
@@ -908,7 +913,7 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
         workspace: makeWorkspace({ isGitRepo: false, available: true }),
       }),
     );
-    expect(nonGitHtml).not.toContain('data-testid="workspace-more-actions"');
+    expect(nonGitHtml).toContain('data-testid="workspace-more-actions"');
   });
 
   test("queues and consumes cross-feature worktree handoffs via useWorkbenchSyncStore", () => {

@@ -1,7 +1,7 @@
 /**
  * Canonical frontend `ExecutionRoot` context derivation, deterministic bucket-key construction,
  * physical path normalization, and backend watcher event matching shared across Files, Editor,
- * Local Git, Write Lease, Terminal, Workspace Path actions, and Composer `@` references.
+ * Local Git, Terminal, Workspace Path actions, and Composer `@` references.
  */
 
 import type { Thread, Workspace } from "@pamu/contracts";

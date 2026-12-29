@@ -19,6 +19,7 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
+import { annotateReferencesBeforeSubmit } from "@/features/threads/composer-editor/annotateReferencesBeforeSubmit";
 import { ComposerTokenPopover } from "@/features/threads/composer-editor/ComposerTokenPopover";
 import {
   buildInvalidReferenceIssueMap,
@@ -36,7 +37,6 @@ import {
   shouldFreezeTriggerWhileComposing,
   shouldSubmitComposerEnter,
 } from "@/features/threads/composer-editor/tokenTriggers";
-import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import {
   $applyWorkspaceReferenceIssues,
   $collectWorkspaceReferenceNodes,
@@ -385,17 +385,15 @@ describe("WorkspaceReferenceNode, workspace drag-drop, and pre-submit invalid-re
       return count;
     };
 
-    const blocked = await validateReferencesBeforeSubmit({
+    const checked = await annotateReferencesBeforeSubmit({
       workspaceId: "ws-editor-test",
       references: collectRefs(),
       applyValidations,
     });
-    expect(blocked.ok).toBe(false);
-    if (!blocked.ok) {
-      expect(blocked.invalidCount).toBe(2);
-    }
+    expect(checked.warningCount).toBe(2);
+    expect(checked.references).toHaveLength(3);
 
-    // Verify exact per-node invalid issues were applied in-place inside Lexical.
+    // Verify exact per-node warning issues were applied in-place inside Lexical without blocking.
     editor.getEditorState().read(() => {
       const nodes = $collectWorkspaceReferenceNodes();
       expect(nodes[0]?.getInvalidIssue()).toBeNull();
@@ -403,7 +401,7 @@ describe("WorkspaceReferenceNode, workspace drag-drop, and pre-submit invalid-re
       expect(nodes[2]?.getInvalidIssue()).toBe("unreadable");
     });
 
-    // Simulate clicking the one-click `×` remove button on the two invalid reference chips.
+    // Removing the warned reference chips keeps the valid reference cleanly with zero warnings.
     editor.update(
       () => {
         for (const node of $collectWorkspaceReferenceNodes()) {
@@ -415,25 +413,27 @@ describe("WorkspaceReferenceNode, workspace drag-drop, and pre-submit invalid-re
       { discrete: true },
     );
 
-    const unblocked = await validateReferencesBeforeSubmit({
+    const unblocked = await annotateReferencesBeforeSubmit({
       workspaceId: "ws-editor-test",
       references: collectRefs(),
       applyValidations,
     });
-    expect(unblocked.ok).toBe(true);
-    if (unblocked.ok) {
-      expect(unblocked.references).toEqual([
-        { relativePath: "src/valid.ts", label: "valid.ts", kind: "file" },
-      ]);
-    }
+    expect(unblocked.warningCount).toBe(0);
+    expect(unblocked.references).toEqual([
+      { relativePath: "src/valid.ts", label: "valid.ts", kind: "file" },
+    ]);
 
     // Plain-text `@everyone`, emails, and `@decorator` have no structured references and never block submit.
-    const plainOnly = await validateReferencesBeforeSubmit({
+    const plainOnly = await annotateReferencesBeforeSubmit({
       workspaceId: "ws-editor-test",
       references: [],
       applyValidations,
     });
-    expect(plainOnly).toEqual({ ok: true, references: [] });
+    expect(plainOnly).toEqual({
+      references: [],
+      warningCount: 0,
+      validations: [],
+    });
 
     expect(workspaceReferenceIssueMessageKey("missing")).toBe(
       "composer.refIssueMissing",
@@ -687,7 +687,6 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
         references: [
           { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
         ],
-        queue: null,
         error: null,
         items: [],
         failure: null,

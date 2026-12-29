@@ -1,6 +1,5 @@
 /**
  * Behavior-driven TDD tests verifying ExecutionRoot isolation across:
- * - `hasActiveMutatingTurnForExecutionRoot` & `createWorkspaceWriteLeaseStore`
  * - `createWorkspaceGitStore` (status, diff cache, stage/unstage, watcher/snapshot filtering)
  * - `createWorkspaceGitSyncController` (`watchWorkspaceGit` + `onGitChanged` root scoping)
  * - `createGitWorkflowStore` (branches, switch, create, commit forwarding `worktreePath`)
@@ -14,123 +13,16 @@ import type {
   GitCommitResult,
   GitDiffResult,
   GitStatusSnapshot,
-  Thread,
-  Turn,
 } from "@pamu/contracts";
 import {
   createEventChannel,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import {
-  deriveAllActiveMutatingExecutionRoots,
-  type ThreadProjection,
-} from "@/agent/projection";
-import { hasActiveMutatingTurnForExecutionRoot } from "@/features/workspace/git/gitModel";
 import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-
-function makeThread(overrides: Partial<Thread> = {}): Thread {
-  return {
-    id: "thread-main",
-    workspaceId: "ws-1",
-    workspace: "/repos/pamu",
-    worktreePath: null,
-    worktreeBranch: null,
-    executionRootAvailable: true,
-    provider: {
-      provider: "claude",
-      instanceId: "claude",
-      executablePath: null,
-      serverUrl: null,
-      providerConfig: null,
-    },
-    instanceId: "claude",
-    instanceDisplayName: null,
-    instanceAccentColor: null,
-    instanceDeleted: false,
-    title: "Thread",
-    isTitleLocked: false,
-    nativeSessionId: null,
-    forkedFromThreadId: null,
-    forkedFromTurnId: null,
-    forkedFromTurnOrdinal: null,
-    importSourceProviderId: null,
-    isImportHistoryTruncated: false,
-    importedAt: null,
-    contextUsage: null,
-    isContextUsagePending: false,
-    permissionMode: "auto_edit",
-    modelId: null,
-    reasoningEffort: null,
-    pinnedAt: null,
-    archivedAt: null,
-    createdAt: 1000,
-    updatedAt: 1000,
-    ...overrides,
-  };
-}
-
-function makeRunningTurn(id = "turn-1"): Turn {
-  return {
-    id,
-    kind: "standard",
-    ordinal: 1,
-    instanceId: null,
-    provider: null,
-    modelId: null,
-    prompt: "Edit file",
-    response: "",
-    status: "running",
-    permissionMode: "auto_edit",
-    attachments: [],
-    references: [],
-    queue: null,
-    error: null,
-    items: [],
-    failure: null,
-    checkpoint: null,
-    startedAt: 1000,
-    completedAt: null,
-    skills: [],
-  };
-}
-
-function makeProjection(
-  thread: Thread,
-  turns: Turn[] = [makeRunningTurn()],
-): ThreadProjection {
-  return {
-    threadId: thread.id,
-    status: "live",
-    error: null,
-    gapRecoveries: 0,
-    itemDetails: {},
-    itemDetailOrder: [],
-    hasNewerHistory: false,
-    newerCursor: null,
-    loadingOlder: false,
-    loadingNewer: false,
-    historyError: null,
-    anchoredTurnId: null,
-    anchorNonce: 0,
-    snapshot: {
-      thread,
-      seq: 1,
-      turns,
-      requests: [],
-      plan: null,
-      capabilities: null,
-      notices: [],
-      olderCursor: null,
-      hasMoreHistory: false,
-      totalTurnCount: turns.length,
-    },
-  };
-}
 
 function makeSnapshot(
   workspaceId: string,
@@ -165,7 +57,6 @@ function makeSnapshot(
       userName: "Dev",
       userEmail: "dev@example.com",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     unstaged: [
       {
@@ -189,62 +80,7 @@ afterEach(() => {
   resetTestTransports();
 });
 
-describe("ExecutionRoot Git & Write Lease isolation", () => {
-  test("write lease isolates mutating turns strictly by physical execution root within the same workspace", () => {
-    const mainRoot = createExecutionRootTarget({
-      workspaceId: "ws-1",
-      workspacePath: "/repos/pamu",
-      worktreePath: null,
-    });
-    const wtRootA = createExecutionRootTarget({
-      workspaceId: "ws-1",
-      workspacePath: "/repos/pamu",
-      worktreePath: "/wt/a/pamu",
-    });
-    const wtRootB = createExecutionRootTarget({
-      workspaceId: "ws-1",
-      workspacePath: "/repos/pamu",
-      worktreePath: "/wt/b/pamu",
-    });
-
-    const projections: Record<string, ThreadProjection> = {
-      "thread-wt-a": makeProjection(
-        makeThread({
-          id: "thread-wt-a",
-          worktreePath: "/wt/a/pamu",
-          worktreeBranch: "pamu/a",
-        }),
-      ),
-    };
-
-    // Active mutating turn in Worktree A blocks ONLY Worktree A, NOT main root or Worktree B.
-    expect(hasActiveMutatingTurnForExecutionRoot(projections, wtRootA)).toBe(
-      true,
-    );
-    expect(hasActiveMutatingTurnForExecutionRoot(projections, mainRoot)).toBe(
-      false,
-    );
-    expect(hasActiveMutatingTurnForExecutionRoot(projections, wtRootB)).toBe(
-      false,
-    );
-
-    const activeRoots = deriveAllActiveMutatingExecutionRoots(projections);
-    const leaseStore = createWorkspaceWriteLeaseStore();
-    leaseStore.getState().bindExecutionRoot(wtRootA);
-    leaseStore.getState().syncActiveMutatingRoots(activeRoots);
-    expect(leaseStore.getState().writeLeaseBusy).toBe(true);
-
-    // Switching to Worktree B in the SAME workspace immediately unlocks Git write operations.
-    leaseStore.getState().bindExecutionRoot(wtRootB);
-    leaseStore.getState().syncActiveMutatingRoots(activeRoots);
-    expect(leaseStore.getState().writeLeaseBusy).toBe(false);
-
-    // Switching to Main root also remains unlocked.
-    leaseStore.getState().bindExecutionRoot(mainRoot);
-    leaseStore.getState().syncActiveMutatingRoots(activeRoots);
-    expect(leaseStore.getState().writeLeaseBusy).toBe(false);
-  });
-
+describe("ExecutionRoot Git isolation", () => {
   test("workspaceGitStore forwards worktreePath on status/diff/stage/unstage and ignores sibling worktree watcher events", async () => {
     const mainRoot = createExecutionRootTarget({
       workspaceId: "ws-1",

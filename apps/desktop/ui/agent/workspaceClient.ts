@@ -47,6 +47,23 @@ export const updateWorkspaceDefaults = bindCommand(
     ),
 );
 
+export const setWorkspaceAutoRunWorktreeSetup = bindCommand(
+  "setWorkspaceAutoRunWorktreeSetup",
+  (params) =>
+    unwrapCommand(() =>
+      ipcCommands.agentSetWorkspaceAutoRunWorktreeSetup(
+        params.workspaceId,
+        params.autoRunWorktreeSetup,
+      ),
+    ),
+);
+
+export const previewWorkspaceRemove = bindCommand(
+  "previewWorkspaceRemove",
+  (workspaceId) =>
+    unwrapCommand(() => ipcCommands.agentPreviewWorkspaceRemove(workspaceId)),
+);
+
 export const removeWorkspace = bindCommand("removeWorkspace", (workspaceId) =>
   unwrapVoidCommand(() => ipcCommands.agentRemoveWorkspace(workspaceId)),
 );

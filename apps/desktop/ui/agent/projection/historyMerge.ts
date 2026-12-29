@@ -44,12 +44,7 @@ export interface ThreadProjection {
 
 // Checks whether a turn status is still in progress and has not reached a terminal state.
 export function isTurnStatusActive(status: TurnStatus): boolean {
-  return (
-    status === "queued" ||
-    status === "starting" ||
-    status === "running" ||
-    status === "stopping"
-  );
+  return status === "starting" || status === "running" || status === "stopping";
 }
 
 // Checks whether a turn status is terminal (completed, interrupted, or failed).

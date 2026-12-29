@@ -13,8 +13,6 @@ export function createExitSummary(
     activeCheckpointRestores: [],
     activeGitDeliveries: [],
     activeCompactions: [],
-    activeTerminals: [],
-    activeLocalGitWrites: [],
     ...overrides,
   };
 }

@@ -1,6 +1,6 @@
 /**
  * Stateful Settings -> Extensions -> External MCP container wiring IPC CRUD, one-click native MCP
- * import, probing, redacted trust review & revocation, and live snapshot refresh.
+ * import, probing, per-item enable/disable overrides, and live snapshot refresh.
  */
 import type {
   CreateExternalMcpServerInput,
@@ -19,11 +19,9 @@ import {
   cloneExternalMcpServer,
   createExternalMcpServer,
   deleteExternalMcpServer,
-  grantWorkspaceExtensionTrust,
   importNativeMcpServer,
   listExternalMcpServers,
   probeExternalMcp,
-  revokeWorkspaceExtensionTrust,
   setWorkspaceExtensionOverride,
   updateExternalMcpServer,
 } from "@/agent/extensions";
@@ -39,9 +37,8 @@ import { ExternalMcpFormDialog } from "./ExternalMcpFormDialog";
 import { ExternalMcpSectionBody } from "./ExternalMcpSectionBody";
 import { runMcpBusyMutation } from "./mcpHelpers";
 import { NativeMcpImportDialog } from "./NativeMcpImportDialog";
-import { WorkspaceTrustReviewDialog } from "./WorkspaceTrustReviewDialog";
 
-// Resolves the workspace override/trust item key for a workspace-declared MCP server.
+// Resolves the workspace override item key for a workspace-declared MCP server.
 function resolveWorkspaceMcpItemKey(server: McpServerState): string {
   return server.id.startsWith("workspace:")
     ? server.id.slice("workspace:".length)
@@ -78,7 +75,6 @@ interface ExternalMcpDialogsProps {
   formOpen: boolean;
   editingConfig: ExternalMcpServerConfig | null;
   importingServer: McpServerState | null;
-  reviewServers: McpServerState[] | null;
   deletingServer: McpServerState | null;
   userServers: readonly ExternalMcpServerConfig[];
   snapshot: WorkspaceExtensionsSnapshot;
@@ -88,20 +84,15 @@ interface ExternalMcpDialogsProps {
   onCloseForm: () => void;
   onSubmitImport: (request: ImportNativeMcpServerRequest) => Promise<void>;
   onCloseImport: () => void;
-  onApproveServers: (servers: readonly McpServerState[]) => void;
-  onRevokeServer: (server: McpServerState) => void;
-  onRevokeAll: () => void;
-  onCloseReview: () => void;
   onConfirmDelete: () => void;
   onCloseDelete: () => void;
 }
 
-// Renders the modal dialog suite (create/edit, native import, trust review, and delete confirmation).
+// Renders the modal dialog suite (create/edit, native import, and delete confirmation).
 function ExternalMcpDialogs({
   formOpen,
   editingConfig,
   importingServer,
-  reviewServers,
   deletingServer,
   userServers,
   snapshot,
@@ -111,10 +102,6 @@ function ExternalMcpDialogs({
   onCloseForm,
   onSubmitImport,
   onCloseImport,
-  onApproveServers,
-  onRevokeServer,
-  onRevokeAll,
-  onCloseReview,
   onConfirmDelete,
   onCloseDelete,
 }: ExternalMcpDialogsProps) {
@@ -141,19 +128,6 @@ function ExternalMcpDialogs({
         submitting={busy}
         onSubmitImport={onSubmitImport}
         onClose={onCloseImport}
-      />
-
-      <WorkspaceTrustReviewDialog
-        open={Boolean(reviewServers && reviewServers.length > 0)}
-        servers={reviewServers ?? []}
-        isManagedWorktree={snapshot.isManagedWorktree}
-        nativeConfigNotices={snapshot.nativeConfigNotices}
-        submitting={busy}
-        onApproveServer={(srv) => onApproveServers([srv])}
-        onApproveAll={onApproveServers}
-        onRevokeServer={onRevokeServer}
-        onRevokeAll={onRevokeAll}
-        onClose={onCloseReview}
       />
 
       <ConfirmDialog
@@ -202,7 +176,7 @@ export interface ExternalMcpSectionProps {
   >;
 }
 
-// Stateful container wiring IPC CRUD, native import, probing, redacted trust review, and live refresh.
+// Stateful container wiring IPC CRUD, native import, probing, overrides, and live refresh.
 export function ExternalMcpSection({
   providerCapabilitiesByInstance,
 }: ExternalMcpSectionProps) {
@@ -229,9 +203,6 @@ export function ExternalMcpSection({
   const [formOpen, setFormOpen] = useState(false);
   const [editingConfig, setEditingConfig] =
     useState<ExternalMcpServerConfig | null>(null);
-  const [reviewServers, setReviewServers] = useState<McpServerState[] | null>(
-    null,
-  );
   const [deletingServer, setDeletingServer] = useState<McpServerState | null>(
     null,
   );
@@ -346,52 +317,6 @@ export function ExternalMcpSection({
     }
   };
 
-  const handleApproveServers = async (servers: readonly McpServerState[]) => {
-    if (!validWorkspaceId) return;
-    const items = servers
-      .filter((srv) => Boolean(srv.declarationDigest))
-      .map((srv) => ({
-        extensionKind: "mcp_server" as const,
-        extensionKey: resolveWorkspaceMcpItemKey(srv),
-        declarationDigest: srv.declarationDigest as string,
-      }));
-    if (items.length === 0) return;
-    await runBusyMutation(async () => {
-      await grantWorkspaceExtensionTrust({
-        workspaceId: validWorkspaceId,
-        items,
-      });
-      setReviewServers(null);
-      await refresh();
-    });
-  };
-
-  const handleRevokeServer = async (server: McpServerState) => {
-    if (!validWorkspaceId) return;
-    await runBusyMutation(async () => {
-      await revokeWorkspaceExtensionTrust({
-        workspaceId: validWorkspaceId,
-        extensionKind: "mcp_server",
-        extensionKey: resolveWorkspaceMcpItemKey(server),
-      });
-      setReviewServers(null);
-      await refresh();
-    });
-  };
-
-  const handleRevokeAll = async () => {
-    if (!validWorkspaceId) return;
-    await runBusyMutation(async () => {
-      await revokeWorkspaceExtensionTrust({
-        workspaceId: validWorkspaceId,
-        extensionKind: "mcp_server",
-        extensionKey: null,
-      });
-      setReviewServers(null);
-      await refresh();
-    });
-  };
-
   return (
     <>
       <ExternalMcpSectionBody
@@ -424,9 +349,6 @@ export function ExternalMcpSection({
         onDeleteServer={setDeletingServer}
         onToggleServer={(srv, next) => void handleToggle(srv, next)}
         onProbeServer={(srv) => void handleProbe(srv)}
-        onOpenReview={(list) => setReviewServers([...list])}
-        onRevokeServer={(srv) => void handleRevokeServer(srv)}
-        onRevokeAllWorkspace={() => void handleRevokeAll()}
         onImportNativeServer={setImportingServer}
       />
 
@@ -434,7 +356,6 @@ export function ExternalMcpSection({
         formOpen={formOpen}
         editingConfig={editingConfig}
         importingServer={importingServer}
-        reviewServers={reviewServers}
         deletingServer={deletingServer}
         userServers={userConfigsQuery.data ?? []}
         snapshot={snapshot}
@@ -447,10 +368,6 @@ export function ExternalMcpSection({
         }}
         onSubmitImport={handleConfirmImport}
         onCloseImport={() => setImportingServer(null)}
-        onApproveServers={(list) => void handleApproveServers(list)}
-        onRevokeServer={(srv) => void handleRevokeServer(srv)}
-        onRevokeAll={() => void handleRevokeAll()}
-        onCloseReview={() => setReviewServers(null)}
         onConfirmDelete={() => void handleConfirmDelete()}
         onCloseDelete={() => setDeletingServer(null)}
       />

@@ -1,5 +1,5 @@
 /**
- * Bilingual copy for the composer, attachments, permission mode selector, and write-lease notices.
+ * Bilingual copy for the composer, attachments, and permission mode selector.
  * Owned alongside `features/composer` and assembled by `i18n/index.ts`.
  */
 import { defineLocaleBundle } from "@/i18n/bundle";
@@ -16,31 +16,7 @@ export const composerLocale = defineLocaleBundle({
       modeAutoEditDescription: "自动修改工作区文件，运行命令前先确认",
       modeFullAccessTitle: "完全访问",
       modeFullAccessDescription: "自动修改文件与运行命令，减少确认",
-      fullAccessDialogTitle: "启用完全访问？",
-      fullAccessDialogDescription:
-        "启用后，当前对话可直接执行以下操作，无需逐项确认：",
-      fullAccessFilesTitle: "文件读写",
-      fullAccessRiskWrites: "创建、修改或删除工作区内的本地文件",
-      fullAccessCommandsTitle: "终端命令",
-      fullAccessRiskCommands: "直接运行本地命令与脚本",
-      fullAccessScopeTitle: "作用范围",
-      fullAccessRiskScope: "对当前工作区目录生效，并发写入仍自动安全排队",
-      fullAccessAckCheckbox: "我已了解风险，允许智能体自动执行上述操作",
-      fullAccessCancel: "取消",
-      fullAccessConfirm: "确认启用",
       updateFailed: "更新当前对话权限模式失败，请重试。",
-    },
-    writeLease: {
-      queuedTitle: "排队等待文件修改",
-      queuedPosition: "第 {{position}} 位",
-      queuedWaitingForNamed:
-        "「{{holder}}」正在修改当前文件夹，完成后自动开始。",
-      queuedWaitingGeneric:
-        "当前文件夹有其他修改任务正在进行，完成后自动开始。",
-      queuedWaitingCompactionTitle: "排队等待上下文压缩完成",
-      queuedWaitingCompactionDescription:
-        "当前对话正在压缩上下文，完成后将按顺序自动发送你的消息。",
-      cancelQueuedAction: "取消排队",
     },
     attachments: {
       addAction: "添加附件",
@@ -73,9 +49,7 @@ export const composerLocale = defineLocaleBundle({
       refIssueMissing: "文件已删除或移动",
       refIssueOutOfWorkspace: "超出工作区边界",
       refIssueUnreadable: "目标不可读",
-      removeInvalidReference: "移除无效引用 {{label}}",
-      invalidReferencesBlocked:
-        "包含 {{count}} 项无效的工作区引用，请先点击红色令牌上的移除按钮或恢复原文件后再发送。",
+      removeInvalidReference: "移除引用 {{label}}",
       modelPickerTriggerLabel: "选择模型与思考强度",
       modelPickerDefaultTrigger: "默认模型",
       modelPickerHeading: "模型",
@@ -151,34 +125,7 @@ export const composerLocale = defineLocaleBundle({
       modeAutoEditDescription: "Auto-approve file edits; ask before commands",
       modeFullAccessTitle: "Full access",
       modeFullAccessDescription: "Auto-approve file edits and commands",
-      fullAccessDialogTitle: "Enable Full access?",
-      fullAccessDialogDescription:
-        "In this chat, the agent can perform these actions without asking first:",
-      fullAccessFilesTitle: "File edits",
-      fullAccessRiskWrites:
-        "Create, modify, or delete local files in the workspace",
-      fullAccessCommandsTitle: "Terminal commands",
-      fullAccessRiskCommands: "Run local commands and scripts directly",
-      fullAccessScopeTitle: "Workspace scope",
-      fullAccessRiskScope:
-        "Applies to this workspace folder; concurrent writes still queue safely",
-      fullAccessAckCheckbox:
-        "I understand the risks and allow automatic execution",
-      fullAccessCancel: "Cancel",
-      fullAccessConfirm: "Enable",
       updateFailed: "Could not update chat permission mode. Please try again.",
-    },
-    writeLease: {
-      queuedTitle: "Waiting for file edits",
-      queuedPosition: "#{{position}} in queue",
-      queuedWaitingForNamed:
-        '"{{holder}}" is editing this folder — your task will start automatically next.',
-      queuedWaitingGeneric:
-        "Another task is editing this folder — yours will start automatically next.",
-      queuedWaitingCompactionTitle: "Waiting for context compaction",
-      queuedWaitingCompactionDescription:
-        "Context compaction is running on this chat. Your message will be sent automatically once it finishes.",
-      cancelQueuedAction: "Cancel queue",
     },
     attachments: {
       addAction: "Add attachments",
@@ -214,9 +161,7 @@ export const composerLocale = defineLocaleBundle({
       refIssueMissing: "Missing or moved",
       refIssueOutOfWorkspace: "Outside workspace",
       refIssueUnreadable: "Unreadable",
-      removeInvalidReference: "Remove invalid reference {{label}}",
-      invalidReferencesBlocked:
-        "{{count}} workspace reference(s) are invalid. Remove the red token(s) or restore the file(s) before sending.",
+      removeInvalidReference: "Remove reference {{label}}",
       modelPickerTriggerLabel: "Select model and reasoning effort",
       modelPickerDefaultTrigger: "Default model",
       modelPickerHeading: "Model",

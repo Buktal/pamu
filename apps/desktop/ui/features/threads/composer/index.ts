@@ -39,4 +39,3 @@ export {
 } from "./context/ContextUsageButton";
 export { getPermissionModeSpec } from "./permission/permissionModes";
 export { QueuedFollowupsStrip } from "./QueuedFollowupsStrip";
-export { QueuedTurnBanner } from "./QueuedTurnBanner";

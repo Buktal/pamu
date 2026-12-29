@@ -1,7 +1,7 @@
 /**
- * Right-pane read-only Side Chat view hosted inside `WorkspaceSidePane`.
+ * Right-pane Side Chat view hosted inside `WorkspaceSidePane`.
  * Reuses `ConversationTimeline` (with `isSideChat` suppressing nested side-chat creation) and
- * `ComposerTray` locked to `read_only` permission mode so parent write leases are never blocked.
+ * `ComposerTray` inheriting the parent thread's initial permission mode with independent switching.
  */
 import type { ProviderCapabilities, Thread } from "@pamu/contracts";
 import { ArrowUp, MessageSquareMore, Plus, Square } from "lucide-react";
@@ -24,7 +24,7 @@ export interface SideChatPaneProps {
   >;
 }
 
-// Renders one isolated read-only side-chat session anchored to a parent thread.
+// Renders one isolated side-chat session anchored to a parent thread.
 export function SideChatPane({
   tab,
   parentThread,
@@ -129,7 +129,7 @@ export function SideChatPane({
           providerSettings={parentThread.provider}
           providerCapabilities={session.resolvedCapabilities}
           providerLabel={providerLabel}
-          permissionMode="read_only"
+          permissionMode={session.permissionMode}
           modelId={session.modelId}
           reasoningEffort={session.reasoningEffort}
           draft={session.draft}
@@ -139,7 +139,6 @@ export function SideChatPane({
           minRows={2}
           submitOnEnter={!isRunning}
           referenceInserterEnabled={false}
-          permissionDisabled
           plusDisabled
           shortcutsEnabled={false}
           hasQuotes={session.quotes.length > 0}
@@ -153,7 +152,9 @@ export function SideChatPane({
           onDismissError={() => session.setSendError(null)}
           onDraftChange={session.handleDraftChange}
           onSubmit={() => void session.handleSend()}
-          onPermissionModeChange={() => {}}
+          onPermissionModeChange={(mode) =>
+            void session.handlePermissionModeChange(mode)
+          }
           onExecutionSettingsChange={(next) => {
             session.setModelId(next.modelId);
             session.setReasoningEffort(next.reasoningEffort);

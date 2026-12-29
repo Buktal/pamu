@@ -52,6 +52,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -113,7 +114,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     permissionMode: "ask",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items: [
       {

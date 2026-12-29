@@ -1,6 +1,6 @@
 /**
  * Unit and static-render tests for permission selector, Full Access confirmation dialog,
- * per-thread permission isolation, provider default seed inheritance, and Queued write-lease banner.
+ * per-thread permission isolation, and provider default seed inheritance.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
@@ -22,17 +22,12 @@ import {
   isTurnStatusTerminal,
 } from "@/agent/projection/historyMerge";
 import { applyStreamMessage } from "@/agent/projection/reducer";
-import {
-  FullAccessConfirmDialog,
-  FullAccessConfirmDialogBody,
-} from "@/features/threads/composer/permission/FullAccessConfirmDialog";
 import { PermissionModeSelector } from "@/features/threads/composer/permission/PermissionModeSelector";
 import {
   getNextPermissionMode,
   MUTATING_PERMISSION_SPECS,
   READ_ONLY_PERMISSION_SPEC,
 } from "@/features/threads/composer/permission/permissionModes";
-import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import { persistTurnExecutionDefaults } from "@/features/threads/submission/turnSubmission";
 import {
   clampGlobalSeedPermissionMode,
@@ -59,18 +54,10 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     modelId: null,
     prompt: "Edit src/main.rs",
     response: "",
-    status: "queued",
+    status: "starting",
     permissionMode: "auto_edit",
     attachments: [],
     references: [],
-    queue: {
-      position: 2,
-      blocker: {
-        kind: "thread",
-        threadId: "holder-thread-1",
-        threadTitle: "Refactor auth",
-      },
-    },
     error: null,
     items: [],
     failure: null,
@@ -184,13 +171,13 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
   });
 });
 
-describe("queued turn status, projection, and per-thread permission isolation", () => {
-  test("treats queued as active in reducer", () => {
-    expect(isTurnStatusActive("queued")).toBe(true);
-    expect(isTurnStatusTerminal("queued")).toBe(false);
+describe("starting turn status, projection, and per-thread permission isolation", () => {
+  test("treats starting as active in reducer", () => {
+    expect(isTurnStatusActive("starting")).toBe(true);
+    expect(isTurnStatusTerminal("starting")).toBe(false);
   });
 
-  test("applies queued turnAdded, turnState wakeup clearing queue, and threadMetadataUpdated permissionMode", () => {
+  test("applies starting turnAdded, turnState transition, and threadMetadataUpdated permissionMode", () => {
     const initial: ThreadSnapshot = {
       thread: {
         id: "t-1",
@@ -254,37 +241,34 @@ describe("queued turn status, projection, and per-thread permission isolation", 
     expect(metaUpdated.snapshot.thread.modelId).toBe("gpt-5");
     expect(metaUpdated.snapshot.thread.reasoningEffort).toBe("high");
 
-    const queuedTurn = makeTurn();
+    const startingTurn = makeTurn();
     const added = applyStreamMessage(metaUpdated.snapshot, {
       type: "event",
       seq: 3,
-      change: { type: "turnAdded", turn: queuedTurn },
+      change: { type: "turnAdded", turn: startingTurn },
     });
     expect(added.kind).toBe("applied");
     if (added.kind !== "applied") return;
-    expect(added.snapshot.turns[0]?.status).toBe("queued");
-    expect(added.snapshot.turns[0]?.queue?.position).toBe(2);
+    expect(added.snapshot.turns[0]?.status).toBe("starting");
 
-    const woken = applyStreamMessage(added.snapshot, {
+    const running = applyStreamMessage(added.snapshot, {
       type: "event",
       seq: 4,
       change: {
         type: "turnState",
-        turnId: queuedTurn.id,
-        status: "starting",
+        turnId: startingTurn.id,
+        status: "running",
         error: null,
         failure: null,
         completedAt: null,
-        queue: null,
       },
     });
-    expect(woken.kind).toBe("applied");
-    if (woken.kind !== "applied") return;
-    expect(woken.snapshot.turns[0]?.status).toBe("starting");
-    expect(woken.snapshot.turns[0]?.queue).toBeNull();
+    expect(running.kind).toBe("applied");
+    if (running.kind !== "applied") return;
+    expect(running.snapshot.turns[0]?.status).toBe("running");
   });
 
-  test("isolates permission updates per thread and settles interrupted queued turns immediately", async () => {
+  test("isolates permission updates per thread and settles interrupted starting turns immediately", async () => {
     const snapshots = new Map<string, ThreadSnapshot>();
     let seqId = 0;
 
@@ -371,7 +355,6 @@ describe("queued turn status, projection, and per-thread permission isolation", 
               error: null,
               failure: null,
               completedAt: 2_000,
-              queue: null,
             },
           });
           if (next.kind === "applied") {
@@ -408,29 +391,28 @@ describe("queued turn status, projection, and per-thread permission isolation", 
       "read_only",
     );
 
-    const queuedTurn = makeTurn({ id: "queued-1" });
+    const startingTurn = makeTurn({ id: "starting-1" });
     const currentA = await fetchThreadSnapshot(threadA.id);
     const addedA = applyStreamMessage(currentA, {
       type: "event",
       seq: currentA.seq + 1,
-      change: { type: "turnAdded", turn: queuedTurn },
+      change: { type: "turnAdded", turn: startingTurn },
     });
     expect(addedA.kind).toBe("applied");
     if (addedA.kind === "applied") {
       snapshots.set(threadA.id, addedA.snapshot);
     }
     expect((await fetchThreadSnapshot(threadA.id)).turns[0]?.status).toBe(
-      "queued",
+      "starting",
     );
 
-    await interruptTurn({ threadId: threadA.id, turnId: queuedTurn.id });
+    await interruptTurn({ threadId: threadA.id, turnId: startingTurn.id });
     const afterCancel = (await fetchThreadSnapshot(threadA.id)).turns[0];
     expect(afterCancel?.status).toBe("interrupted");
-    expect(afterCancel?.queue).toBeNull();
   });
 });
 
-describe("PermissionModeSelector, FullAccessConfirmDialog, and QueuedTurnBanner rendering", () => {
+describe("PermissionModeSelector rendering", () => {
   test("renders PermissionModeSelector trigger reflecting the active mode", () => {
     const html = renderToStaticMarkup(
       createElement(PermissionModeSelector, {
@@ -440,66 +422,37 @@ describe("PermissionModeSelector, FullAccessConfirmDialog, and QueuedTurnBanner 
     );
     expect(html).toContain('data-testid="permission-mode-trigger"');
     expect(html).toContain('data-permission-mode="auto_edit"');
+    expect(html).not.toContain('data-full-access-active="true"');
   });
 
-  test("renders QueuedTurnBanner with holder title, queue position badge, and cancel button", () => {
+  test("renders persistent high-contrast full_access indicator without any confirm dialog", () => {
     const html = renderToStaticMarkup(
-      createElement(QueuedTurnBanner, {
-        turn: makeTurn(),
-        cancelling: false,
-        disabled: false,
-        onCancel: () => {},
+      createElement(PermissionModeSelector, {
+        value: "full_access",
+        onChange: () => {},
       }),
     );
-    expect(html).toContain('data-testid="queued-turn-banner"');
-    expect(html).toContain('data-testid="queued-turn-position"');
-    expect(html).toContain("Refactor auth");
-    expect(html).toContain('data-testid="queued-turn-cancel-button"');
-
-    const localGitHtml = renderToStaticMarkup(
-      createElement(QueuedTurnBanner, {
-        turn: makeTurn({
-          queue: {
-            position: 1,
-            blocker: { kind: "local_git" },
-          },
-        }),
-        cancelling: false,
-        disabled: false,
-        onCancel: () => {},
-      }),
-    );
-    expect(localGitHtml).toContain('data-testid="queued-turn-banner"');
-    expect(localGitHtml).toContain('data-testid="queued-turn-position"');
-    expect(localGitHtml).not.toContain("Refactor auth");
+    expect(html).toContain('data-permission-mode="full_access"');
+    expect(html).toContain('data-full-access-active="true"');
+    expect(html).toContain("bg-destructive-surface");
+    expect(html).toContain("border-destructive/40");
+    expect(html).not.toContain('data-testid="full-access-confirm-dialog"');
   });
 
-  test("keeps FullAccessConfirmDialog confirm button disabled before checkbox acknowledgement", () => {
-    const closedHtml = renderToStaticMarkup(
-      createElement(FullAccessConfirmDialog, {
-        open: false,
-        onCancel: () => {},
-        onConfirm: () => {},
-      }),
+  test("switches auto_edit to full_access immediately via direct selection and shortcut cycling", async () => {
+    const { applyPermissionModeChange, cyclePermissionMode } = await import(
+      "@/features/threads/composer/permission/permissionModes"
     );
-    expect(closedHtml).not.toContain(
-      'data-testid="full-access-confirm-dialog"',
-    );
-  });
+    const changes: string[] = [];
 
-  test("renders FullAccessConfirmDialogBody with neutral capability list and inline checkbox", () => {
-    const html = renderToStaticMarkup(
-      createElement(FullAccessConfirmDialogBody, {
-        checkboxId: "full-access-ack",
-        acknowledged: false,
-        onAcknowledgedChange: () => {},
-        onBlockEnterKeyDown: () => {},
-      }),
-    );
-    expect(html).toContain('data-testid="full-access-risk-checkbox"');
-    expect(html).toContain("bg-surface");
-    expect(html).toContain("divide-y");
-    expect(html).not.toContain("border-border-subtle");
-    expect(html).not.toContain('role="alert"');
+    expect(
+      applyPermissionModeChange("full_access", "auto_edit", false, [], (mode) =>
+        changes.push(mode),
+      ),
+    ).toBe(true);
+    expect(
+      cyclePermissionMode("auto_edit", false, [], (mode) => changes.push(mode)),
+    ).toBe(true);
+    expect(changes).toEqual(["full_access", "full_access"]);
   });
 });

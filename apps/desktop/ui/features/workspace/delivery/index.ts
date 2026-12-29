@@ -1,5 +1,5 @@
 /**
- * Narrow public facade for the `ExecutionRootDelivery` coordinator unifying write-lease,
+ * Narrow public facade for the `ExecutionRootDelivery` coordinator unifying
  * local Git status, Git workflow, and Pull Request delivery flows.
  */
 

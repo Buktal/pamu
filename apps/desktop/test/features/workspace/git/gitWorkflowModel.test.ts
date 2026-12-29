@@ -52,7 +52,6 @@ function makeSummary(
     userName: "Pamu Dev",
     userEmail: "dev@pamu.local",
     operationInProgress: null,
-    writeLeaseBusy: false,
     ...overrides,
   };
 }
@@ -273,7 +272,6 @@ describe("gitWorkflowModel", () => {
       isSwitchAssistOverwriteKind("untracked_changes_would_be_overwritten"),
     ).toBe(true);
     expect(isSwitchAssistOverwriteKind("conflicts_present")).toBe(false);
-    expect(isSwitchAssistOverwriteKind("write_lease_busy")).toBe(false);
 
     const status = makeSnapshot({
       summary: {
@@ -344,9 +342,6 @@ describe("gitWorkflowModel", () => {
     );
     expect(resolveBranchMutationErrorKey("branch_in_other_worktree")).toBe(
       "git.errorBranchInOtherWorktree",
-    );
-    expect(resolveBranchMutationErrorKey("write_lease_busy")).toBe(
-      "git.errorWriteLeaseBusy",
     );
     expect(resolveBranchMutationErrorKey("invalid_branch_name")).toBe(
       "git.errorInvalidBranchName",
@@ -429,7 +424,6 @@ describe("gitWorkflowModel", () => {
         status: validStatus,
         includeUnstaged: false,
         message: "feat: commit staged file",
-        writeLeaseBusy: false,
         pending: false,
       }),
     ).toEqual({ canSubmit: true, blockReason: null });
@@ -440,7 +434,6 @@ describe("gitWorkflowModel", () => {
         status: validStatus,
         includeUnstaged: false,
         message: "   \n  ",
-        writeLeaseBusy: false,
         pending: false,
       }),
     ).toEqual({ canSubmit: false, blockReason: "empty_message" });
@@ -454,7 +447,6 @@ describe("gitWorkflowModel", () => {
         status: unstagedOnly,
         includeUnstaged: false,
         message: "feat: msg",
-        writeLeaseBusy: false,
         pending: false,
       }),
     ).toEqual({ canSubmit: false, blockReason: "no_changes" });
@@ -470,7 +462,6 @@ describe("gitWorkflowModel", () => {
         status: missingIdentity,
         includeUnstaged: false,
         message: "feat: msg",
-        writeLeaseBusy: false,
         pending: false,
       }),
     ).toEqual({ canSubmit: false, blockReason: "missing_identity" });
@@ -484,20 +475,8 @@ describe("gitWorkflowModel", () => {
         status: conflicted,
         includeUnstaged: true,
         message: "feat: msg",
-        writeLeaseBusy: false,
         pending: false,
       }),
     ).toEqual({ canSubmit: false, blockReason: "conflicts_present" });
-
-    // Active Write Lease blocked.
-    expect(
-      evaluateCommitSubmitGuard({
-        status: validStatus,
-        includeUnstaged: false,
-        message: "feat: msg",
-        writeLeaseBusy: true,
-        pending: false,
-      }),
-    ).toEqual({ canSubmit: false, blockReason: "write_lease_busy" });
   });
 });

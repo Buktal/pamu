@@ -23,7 +23,6 @@ export type ThreadNotificationKind = "approval" | ThreadUnreadOutcome;
 export const MAX_UNREAD_THREADS = 128;
 
 const ACTIVE_TURN_STATUSES: ReadonlySet<TurnStatus> = new Set([
-  "queued",
   "starting",
   "running",
   "stopping",
@@ -69,7 +68,7 @@ export function resolveThreadLiveStatus(
   return "idle";
 }
 
-// Returns whether any turn inside a snapshot is currently queued, starting, running, or stopping.
+// Returns whether any turn inside a snapshot is currently starting, running, or stopping.
 export function snapshotHasActiveTurn(snapshot: ThreadSnapshot): boolean {
   return snapshot.turns.some((turn) => ACTIVE_TURN_STATUSES.has(turn.status));
 }

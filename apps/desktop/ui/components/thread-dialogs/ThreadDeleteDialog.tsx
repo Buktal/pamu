@@ -31,9 +31,7 @@ const BLOCKER_TRANSLATION_KEYS: Record<
 > = {
   creating: "worktreeManage.blockers.creating",
   active_turn: "worktreeManage.blockers.active_turn",
-  queued_turn: "worktreeManage.blockers.queued_turn",
   pending_interaction: "worktreeManage.blockers.pending_interaction",
-  active_terminal: "worktreeManage.blockers.active_terminal",
   removing: "worktreeManage.blockers.removing",
 };
 
@@ -303,6 +301,16 @@ function ExclusiveWorktreeDeleteSection({
           <p className="text-xs text-muted-foreground">
             {t("deleteThreadDialog.worktreePreservesBranch")}
           </p>
+          {(exclusiveWorktree.terminalCount ?? 0) > 0 && (
+            <p
+              data-testid="delete-thread-worktree-auto-close-terminals"
+              className="text-xs text-muted-foreground"
+            >
+              {t("deleteThreadDialog.worktreeAutoCloseTerminals", {
+                count: exclusiveWorktree.terminalCount,
+              })}
+            </p>
+          )}
         </div>
       </div>
 

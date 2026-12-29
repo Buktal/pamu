@@ -1,19 +1,12 @@
 /** Projects the complete native exit summary into localized, ordered task rows. */
-import type {
-  LocalGitWriteKind,
-  RuntimeExitSummary,
-  TurnStatus,
-} from "@pamu/contracts";
+import type { RuntimeExitSummary, TurnStatus } from "@pamu/contracts";
 import type { TFunction } from "i18next";
 import {
-  Clock,
   CloudUpload,
   FolderGit2,
-  GitBranch,
   type LucideIcon,
   Minimize2,
   ShieldAlert,
-  Terminal,
   Undo2,
 } from "lucide-react";
 import type { TranslationKey } from "@/i18n";
@@ -39,21 +32,8 @@ export interface WorkSection {
   testId?: string;
 }
 
-const LOCAL_GIT_LABELS: Record<LocalGitWriteKind, TranslationKey> = {
-  stage: "exit.localGitWriteStage",
-  unstage: "exit.localGitWriteUnstage",
-  commit: "exit.localGitWriteCommit",
-  switch_branch: "exit.localGitWriteSwitchBranch",
-  create_branch: "exit.localGitWriteCreateBranch",
-  discard: "exit.localGitWriteDiscard",
-  stash: "exit.localGitWriteStash",
-  fetch: "exit.localGitWriteFetch",
-  pull: "exit.localGitWritePull",
-};
-
 // Selects the active turn's localized lifecycle status.
 function turnStatusKey(status: TurnStatus): TranslationKey {
-  if (status === "queued") return "thread.statusQueued";
   if (status === "starting") return "thread.statusStarting";
   if (status === "stopping") return "thread.statusStopping";
   return "thread.statusRunning";
@@ -202,69 +182,6 @@ function workspaceSections(
   ];
 }
 
-// Projects running services and their active operations into task rows.
-function serviceSections(
-  summary: RuntimeExitSummary,
-  t: TFunction,
-): WorkSection[] {
-  return [
-    {
-      id: "terminals",
-      heading: "exit.activeTerminalsHeading",
-      icon: Terminal,
-      tone: "warning",
-      testId: "exit-terminals-section",
-      rows: summary.activeTerminals.map(
-        (item): WorkRow => ({
-          id: item.terminalId,
-          title: item.title,
-          detail: item.workspaceName ?? item.workspaceId,
-          status: t("exit.terminalStatusRunning"),
-          tone: "warning",
-          mono: true,
-          testId: `exit-terminal-${item.terminalId}`,
-        }),
-      ),
-    },
-    {
-      id: "git-writes",
-      heading: "exit.activeLocalGitWritesHeading",
-      icon: GitBranch,
-      tone: "warning",
-      testId: "exit-local-git-writes-section",
-      rows: summary.activeLocalGitWrites.map(
-        (item): WorkRow => ({
-          id: item.operationId,
-          title: item.detail
-            ? `${t(LOCAL_GIT_LABELS[item.kind])}: ${item.detail}`
-            : t(LOCAL_GIT_LABELS[item.kind]),
-          detail: item.workspaceName ?? item.workspaceId,
-          status: t("exit.localGitWriteStatus"),
-          tone: "warning",
-          testId: `exit-local-git-write-${item.operationId}`,
-        }),
-      ),
-    },
-    {
-      id: "scheduled-pre-turns",
-      heading: "exit.activeScheduledPreTurnsHeading",
-      icon: Clock,
-      tone: "warning",
-      testId: "exit-scheduled-pre-turns-section",
-      rows: (summary.activeScheduledPreTurns ?? []).map(
-        (item): WorkRow => ({
-          id: item.runId,
-          title: item.taskTitle,
-          detail: item.workspaceId,
-          status: t("exit.scheduledPreTurnStatus"),
-          tone: "warning",
-          testId: `exit-scheduled-pre-turn-${item.runId}`,
-        }),
-      ),
-    },
-  ];
-}
-
 // Builds populated sections in the stable exit-barrier display order.
 export function buildWorkSections(
   summary: RuntimeExitSummary,
@@ -276,6 +193,5 @@ export function buildWorkSections(
     interactions,
     ...workspaceSections(summary, t),
     compactions,
-    ...serviceSections(summary, t),
   ].filter((section) => section.rows.length > 0);
 }

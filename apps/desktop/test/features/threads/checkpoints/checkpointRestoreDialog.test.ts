@@ -115,6 +115,7 @@ function makeFullPreview(
     unavailableCount: 1,
     canApply: true,
     blockedReason: null,
+    otherActiveThreadCount: 0,
     ...overrides,
   };
 }
@@ -335,13 +336,32 @@ describe("CheckpointRestoreDialogBody", () => {
       /<button[^>]*disabled=""[^>]*data-testid="checkpoint-restore-submit-button"|<button[^>]*data-testid="checkpoint-restore-submit-button"[^>]*\sdisabled(?:=""|\s|>)/,
     );
 
+    // Non-blocking warning when other threads are active in the same execution root.
+    const siblingWarnHtml = await renderBody(
+      "en-US",
+      makeBaseProps({
+        preview: makeFullPreview({
+          canApply: true,
+          blockedReason: null,
+          otherActiveThreadCount: 2,
+        }),
+      }),
+    );
+    expect(siblingWarnHtml).toContain(
+      'data-testid="checkpoint-restore-other-active-warning"',
+    );
+    expect(siblingWarnHtml).toContain("2 other task(s) are active");
+    expect(siblingWarnHtml).not.toMatch(
+      /<button[^>]*disabled=""[^>]*data-testid="checkpoint-restore-submit-button"|<button[^>]*data-testid="checkpoint-restore-submit-button"[^>]*\sdisabled(?:=""|\s|>)/,
+    );
+
     // Blocked reason + TOCTOU notice + submit error with Pamu Error ID.
     const alertHtml = await renderBody(
       "en-US",
       makeBaseProps({
         preview: makeFullPreview({
           canApply: false,
-          blockedReason: "write_lease_busy",
+          blockedReason: "turn_active",
         }),
         toctouRefreshed: true,
         submitError: {

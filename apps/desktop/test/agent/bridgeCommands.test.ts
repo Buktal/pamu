@@ -49,6 +49,7 @@ import {
   respondInteraction,
   searchWorkspaceFiles,
   setThreadPinned,
+  setWorkspaceAutoRunWorktreeSetup,
   updateWorkspaceDefaults,
   watchWorkspaceGit,
 } from "@/agent/client";
@@ -379,6 +380,7 @@ describe("In-memory desktop bridge command wrappers", () => {
       handlers: {
         agent_relocate_workspace: () => ws,
         agent_update_workspace_defaults: () => ws,
+        agent_set_workspace_auto_run_worktree_setup: () => ws,
         agent_search_workspace_files: () => searchResp,
         agent_grep_workspace_files: () => grepResp,
         agent_read_workspace_file_preview: () => previewResp,
@@ -395,6 +397,12 @@ describe("In-memory desktop bridge command wrappers", () => {
         defaultInstanceId: "codex",
         defaultModelId: null,
         defaultPermissionMode: "auto_edit",
+      }),
+    ).toEqual(ws);
+    expect(
+      await setWorkspaceAutoRunWorktreeSetup({
+        workspaceId: "ws-1",
+        autoRunWorktreeSetup: true,
       }),
     ).toEqual(ws);
     expect(
@@ -443,6 +451,13 @@ describe("In-memory desktop bridge command wrappers", () => {
           defaultInstanceId: "codex",
           defaultModelId: null,
           defaultPermissionMode: "auto_edit",
+        },
+      },
+      {
+        command: "agent_set_workspace_auto_run_worktree_setup",
+        args: {
+          workspaceId: "ws-1",
+          autoRunWorktreeSetup: true,
         },
       },
       {

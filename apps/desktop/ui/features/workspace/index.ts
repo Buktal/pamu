@@ -19,7 +19,7 @@ export {
   archiveWorkspaceThread,
   deleteWorkspaceThread,
   openWorkspaceWithPicker,
-  removeEmptyWorkspace,
+  removeWorkspaceFromList,
   THREADS_QUERY_KEY,
 } from "./workspaceCommands";
 export { useWorkspaceTrustStore } from "./workspaceTrustStore";

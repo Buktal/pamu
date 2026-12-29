@@ -40,9 +40,7 @@ export type CheckpointRestoreDisabledReason =
   | "worktree_unavailable"
   | "restore_in_progress"
   | "pending_interaction"
-  | "turn_queued"
-  | "turn_active"
-  | "write_lease_busy";
+  | "turn_active";
 
 export interface CheckpointRestoreContext {
   isArchived?: boolean;
@@ -50,7 +48,6 @@ export interface CheckpointRestoreContext {
   worktreeMissing?: boolean;
   hasPendingInteraction?: boolean;
   activeTurnStatus?: TurnStatus | null;
-  writeLeaseBusy?: boolean;
   restoreInProgress?: boolean;
 }
 
@@ -119,9 +116,7 @@ const DISABLED_TOOLTIP_KEYS: Readonly<
   worktree_unavailable: "checkpoints.disabledWorktreeUnavailable",
   restore_in_progress: "checkpoints.disabledRestoreInProgress",
   pending_interaction: "checkpoints.disabledPendingInteraction",
-  turn_queued: "checkpoints.disabledTurnQueued",
   turn_active: "checkpoints.disabledTurnActive",
-  write_lease_busy: "checkpoints.disabledWriteLeaseBusy",
 };
 
 const CAPTURE_ERROR_CODE_KEYS: Readonly<Record<string, TranslationKey>> = {
@@ -237,16 +232,12 @@ export function resolveCheckpointRestoreAvailability(
   if (context.hasPendingInteraction) {
     return blockedAvailability("pending_interaction");
   }
-  if (context.activeTurnStatus === "queued") {
-    return blockedAvailability("turn_queued");
-  }
   if (
     context.activeTurnStatus != null &&
     isTurnStatusActive(context.activeTurnStatus)
   ) {
     return blockedAvailability("turn_active");
   }
-  if (context.writeLeaseBusy) return blockedAvailability("write_lease_busy");
 
   return {
     canRestore: true,

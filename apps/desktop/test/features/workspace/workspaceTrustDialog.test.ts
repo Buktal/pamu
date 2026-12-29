@@ -30,6 +30,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -109,10 +110,9 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
     expect(confirmPrevented).toBe(false);
   });
 
-  test("cancelling the modal never registers the workspace or grants any extension trust", async () => {
+  test("cancelling the modal never registers the workspace", async () => {
     const queryClient = new QueryClient();
     let registerCalls = 0;
-    let grantTrustCalls = 0;
     const pickedPath = "D:/stranger/repo-cancel";
 
     installTestTransports({
@@ -123,10 +123,6 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
         registerWorkspace: async (path) => {
           registerCalls += 1;
           return makeWorkspace({ path });
-        },
-        grantWorkspaceExtensionTrust: async () => {
-          grantTrustCalls += 1;
-          return [];
         },
       },
     });
@@ -142,14 +138,12 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
     const result = await openPromise;
     expect(result).toBeNull();
     expect(registerCalls).toBe(0);
-    expect(grantTrustCalls).toBe(0);
     expect(useWorkspaceTrustStore.getState().pending).toBeNull();
   });
 
-  test("confirming registers the workspace once without persisting trust or granting extension trust", async () => {
+  test("confirming registers the workspace once without persisting trust prompt dismissal", async () => {
     const queryClient = new QueryClient();
     const registeredPaths: string[] = [];
-    let grantTrustCalls = 0;
     const pickedPath = "D:/stranger/repo-confirm";
 
     installTestTransports({
@@ -160,10 +154,6 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
         registerWorkspace: async (path) => {
           registeredPaths.push(path);
           return makeWorkspace({ id: "ws-confirmed", path });
-        },
-        grantWorkspaceExtensionTrust: async () => {
-          grantTrustCalls += 1;
-          return [];
         },
       },
     });
@@ -176,7 +166,6 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
     const first = await firstPromise;
     expect(first?.id).toBe("ws-confirmed");
     expect(registeredPaths).toEqual([pickedPath]);
-    expect(grantTrustCalls).toBe(0);
 
     // Adding the same folder again MUST still prompt (confirmation is never persisted).
     const secondPromise = openWorkspaceWithPicker({ queryClient });
@@ -186,6 +175,5 @@ describe("WorkspaceTrustDialog (Layer 1 untrusted workspace confirmation)", () =
     const second = await secondPromise;
     expect(second).toBeNull();
     expect(registeredPaths).toEqual([pickedPath]);
-    expect(grantTrustCalls).toBe(0);
   });
 });

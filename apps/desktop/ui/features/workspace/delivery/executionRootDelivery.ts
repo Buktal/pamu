@@ -1,12 +1,11 @@
 /**
- * Deep `ExecutionRootDelivery` coordinator unifying the four delivery stores (`workspaceWriteLeaseStore`,
- * `workspaceGitStore`, `gitWorkflowStore`, and `pullRequestStore`) under a single `ExecutionRoot` binding
+ * Deep `ExecutionRootDelivery` coordinator unifying the three delivery stores (`workspaceGitStore`,
+ * `gitWorkflowStore`, and `pullRequestStore`) under a single `ExecutionRoot` binding
  * and direct typed coordination methods across commit, push, and pull-request flows.
  */
 
 import type { PullRequestSnapshot } from "@pamu/contracts";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import {
   type GitPushFailureState,
   isOpenPullRequest,
@@ -103,12 +102,11 @@ export function syncDeliveryFromGitSnapshot(
   });
 }
 
-// Binds all four delivery stores to one `ExecutionRootTarget` and optional active `threadId`.
+// Binds all delivery stores to one `ExecutionRootTarget` and optional active `threadId`.
 export async function bindExecutionRootDelivery(
   executionRoot: ExecutionRootTarget | null,
   threadId: string | null = null,
 ): Promise<void> {
-  workspaceWriteLeaseStore.getState().bindExecutionRoot(executionRoot);
   await workspaceGitStore.getState().bindExecutionRoot(executionRoot);
   syncDeliveryFromGitSnapshot(threadId, { refreshPullRequest: false });
 }

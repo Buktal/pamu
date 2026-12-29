@@ -1,6 +1,6 @@
 /**
  * Four-class frontend acceptance matrix for integrated terminal:
- * verifies concurrency limits (4/workspace & 8/global) + post-close recovery, 64 KiB write limit,
+ * verifies global active concurrency cap (64, no per-root cap) + post-close recovery, 64 KiB write limit,
  * high-volume resyncRequired recovery with CJK/ANSI integrity while Agent thread projection remains
  * unblocked, interrupted/exited/error states, bilingual (zh-CN & en-US) rendering & i18n parity,
  * Light/Dark semantic terminal token completeness, and 800x560 narrow-window orthogonal layout bounds.
@@ -10,7 +10,6 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type StreamMessage,
   TERMINAL_MAX_WRITE_BYTES,
   TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES,
@@ -69,6 +68,7 @@ const WS_ALPHA: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 const WS_BETA: Workspace = {
@@ -82,6 +82,7 @@ const WS_BETA: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 const WS_GAMMA: Workspace = {
@@ -95,6 +96,7 @@ const WS_GAMMA: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 function requireMainRoot(workspace: Workspace) {
@@ -247,12 +249,6 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
           const wsSessions = sessions.filter(
             (s) => s.workspaceId === input.workspaceId,
           );
-          if (wsSessions.length >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
-            throw createCommandFailure(
-              "terminal_execution_root_limit_reached",
-              "Workspace terminal limit reached",
-            );
-          }
           if (sessions.length >= MAX_ACTIVE_TERMINALS_GLOBAL) {
             throw createCommandFailure(
               "terminal_global_limit_reached",
@@ -295,9 +291,9 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
 
     const store = useTerminalStore;
 
-    // Fill Alpha to exact per-workspace limit (4).
+    // Open 6 tabs in Alpha (>4 allowed in one execution root) with stable sequential labels.
     const alphaTabs: TerminalSessionInfo[] = [];
-    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
+    for (let i = 0; i < 6; i += 1) {
       const created = await store.getState().createTab(ROOT_ALPHA);
       expect(created).not.toBeNull();
       if (created) alphaTabs.push(created);
@@ -307,27 +303,20 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
       "Alpha 2",
       "Alpha 3",
       "Alpha 4",
+      "Alpha 5",
+      "Alpha 6",
     ]);
 
-    // Over-limit 5th tab in Alpha rejected with `executionRootLimit` notice without killing existing 4 tabs.
-    expect(await store.getState().createTab(ROOT_ALPHA)).toBeNull();
-    const alphaOver = getExecutionRootTerminalState(
-      store.getState().byRoot,
-      ROOT_ALPHA.rootKey,
-    );
-    expect(alphaOver.notice?.kind).toBe("executionRootLimit");
-    expect(alphaOver.tabs).toHaveLength(MAX_TERMINALS_PER_EXECUTION_ROOT);
-
-    // Fill Beta to exact 4 -> global reaches exact 8 active PTYs.
+    // Fill Beta with remaining slots to reach exact global 64 active PTYs.
     const betaTabs: TerminalSessionInfo[] = [];
-    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
+    for (let i = 0; i < MAX_ACTIVE_TERMINALS_GLOBAL - 6; i += 1) {
       const created = await store.getState().createTab(ROOT_BETA);
       expect(created).not.toBeNull();
       if (created) betaTabs.push(created);
     }
     expect(await listTerminals()).toHaveLength(MAX_ACTIVE_TERMINALS_GLOBAL);
 
-    // Over-limit 9th global tab in Gamma rejected with `globalLimit` notice without killing existing 8 tabs.
+    // Over-limit 65th global tab in Gamma rejected with `globalLimit` notice without killing existing 64 tabs.
     expect(await store.getState().createTab(ROOT_GAMMA)).toBeNull();
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, ROOT_GAMMA.rootKey)
@@ -582,7 +571,6 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
           permissionMode: "read_only",
           attachments: [],
           references: [],
-          queue: null,
           response: "",
           items: [],
           error: null,
@@ -611,7 +599,6 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
         type: "turnState",
         turnId: "turn-iso-1",
         status: "completed",
-        queue: null,
         error: null,
         failure: null,
         completedAt: 1_700_000_002_000,

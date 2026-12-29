@@ -57,17 +57,18 @@ export const worktreeManageLocale = defineLocaleBundle({
           "同时安全删除已合并回基准分支的本地分支「{{branch}}」",
         copiedIncludeFilesNotice:
           "已按 .worktreeinclude 复制 {{count}} 个本地文件到新工作副本。",
-        setupHookReadyNotice: "检测到已信任的仓库 Setup 脚本：{{command}}",
-        setupHookUntrustedNotice:
-          "检测到未信任的仓库 Setup 脚本（需确认信任后才可运行）：{{command}}",
-        setupHookStaleNotice:
-          "仓库 Setup 脚本内容已变更（文件指纹变化，需重新确认信任）：{{command}}",
-        setupHookRunAction: "在内置终端运行",
-        setupHookTrustAndRunAction: "信任并运行",
-        setupHookTrustError: "保存 Setup 脚本信任状态失败，未执行命令。",
+        setupHookConfirmTitle: "运行 Worktree Setup 脚本？",
+        setupHookConfirmDescription:
+          "新建工作副本检测到 .pamu/worktree-setup.json，是否要在内置终端运行以下命令？",
+        setupHookAutoRunCheckbox: "为「{{workspace}}」自动运行 Setup",
+        setupHookSkipAction: "跳过",
+        setupHookRunAction: "运行",
+        setupHookAutoRunError: "保存自动运行 Setup 偏好失败，未执行命令。",
         setupHookTerminalTitle: "Worktree Setup",
         impactThreadsReadOnly:
           "原关联对话将保留为只读历史记录，后续可随时从原分支重建工作副本恢复。",
+        impactCloseTerminals:
+          "将自动关闭 {{count}} 个绑定到此工作副本的终端会话。",
         dirtyWarningTitle: "检测到未提交改动或特殊保护状态",
         dirtyWarningCounts:
           "共 {{total}} 处未提交改动（已暂存 {{staged}}、未暂存 {{unstaged}}、未跟踪 {{untracked}}）。",
@@ -87,9 +88,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       blockers: {
         creating: "正在创建中",
         active_turn: "{{count}} 个运行中的任务",
-        queued_turn: "{{count}} 个排队中的任务",
         pending_interaction: "{{count}} 条待处理确认请求",
-        active_terminal: "{{count}} 个活跃终端",
         removing: "该工作副本正在移除中",
       },
     },
@@ -148,19 +147,19 @@ export const worktreeManageLocale = defineLocaleBundle({
           'Also safely delete local branch "{{branch}}" if merged into its base branch',
         copiedIncludeFilesNotice:
           "Copied {{count}} local file(s) from .worktreeinclude into the new worktree.",
-        setupHookReadyNotice:
-          "Trusted worktree setup command ready: {{command}}",
-        setupHookUntrustedNotice:
-          "Untrusted worktree setup command detected (explicit trust required): {{command}}",
-        setupHookStaleNotice:
-          "Worktree setup command changed since last trust (file fingerprint changed, re-trust required): {{command}}",
-        setupHookRunAction: "Run in Terminal",
-        setupHookTrustAndRunAction: "Trust & Run",
-        setupHookTrustError:
-          "Failed to persist setup hook trust; command was not executed.",
+        setupHookConfirmTitle: "Run worktree setup script?",
+        setupHookConfirmDescription:
+          "This new worktree copy defines .pamu/worktree-setup.json. Run this command in the integrated terminal?",
+        setupHookAutoRunCheckbox: 'Auto-run Setup for "{{workspace}}"',
+        setupHookSkipAction: "Skip",
+        setupHookRunAction: "Run",
+        setupHookAutoRunError:
+          "Failed to save the auto-run Setup preference; command was not executed.",
         setupHookTerminalTitle: "Worktree Setup",
         impactThreadsReadOnly:
           "Linked chats remain readable as read-only history and can be rebuilt from the preserved branch anytime.",
+        impactCloseTerminals:
+          "Automatically closes {{count}} terminal session(s) bound to this worktree copy.",
         dirtyWarningTitle: "Uncommitted changes or protection detected",
         dirtyWarningCounts:
           "{{total}} uncommitted change(s): {{staged}} staged, {{unstaged}} unstaged, {{untracked}} untracked.",
@@ -182,9 +181,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       blockers: {
         creating: "Worktree creation in progress",
         active_turn: "{{count}} active task(s)",
-        queued_turn: "{{count}} queued task(s)",
         pending_interaction: "{{count}} pending prompt(s)",
-        active_terminal: "{{count}} active terminal(s)",
         removing: "Removal already in progress",
       },
     },

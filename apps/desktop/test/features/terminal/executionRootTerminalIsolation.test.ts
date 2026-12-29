@@ -2,14 +2,13 @@
  * Behavior-driven TDD tests verifying ExecutionRoot isolation for the integrated terminal store:
  * - Independent tab groups per `rootKey` within the same workspace
  * - Forwarding `worktreePath` on `createTerminal` and `listTerminals`
- * - Enforcing 4 tabs per execution root and 8 active PTYs globally without closing existing PTYs
+ * - Allowing >4 tabs per execution root and enforcing the global active PTY cap (64) without closing existing PTYs
  * - Routing live `applySessionUpdate` events to the exact execution root bucket
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   type CreateTerminalInput,
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type TerminalSessionInfo,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
@@ -28,7 +27,7 @@ import {
 } from "@/features/terminal/terminalStore";
 import {
   deleteWorkspaceThread,
-  removeEmptyWorkspace,
+  removeWorkspaceFromList,
 } from "@/features/workspace";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
@@ -71,15 +70,6 @@ describe("ExecutionRoot integrated terminal isolation", () => {
         createTerminal: async (input) => {
           createdInputs.push({ ...input });
           const rootKey = input.worktreePath ?? "/repos/pamu";
-          const activeInRoot = [...sessions.values()].filter(
-            (s) =>
-              s.workspaceId === input.workspaceId &&
-              s.executionRootKey === rootKey &&
-              (s.status === "running" || s.status === "starting"),
-          ).length;
-          if (activeInRoot >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
-            throw createCommandFailure("terminal_execution_root_limit_reached");
-          }
           const activeGlobal = [...sessions.values()].filter(
             (s) => s.status === "running" || s.status === "starting",
           ).length;
@@ -148,35 +138,28 @@ describe("ExecutionRoot integrated terminal isolation", () => {
     });
     const store = createTerminalStore();
 
-    // Open drawer for main root -> spawns 1 tab in main root; create 3 more (reaches 4-tab root cap).
+    // Open drawer for main root -> spawns 1 tab in main root; create 4 more (5 > old per-root cap of 4).
     await store.getState().openDrawerForRoot(mainRoot);
+    await store.getState().createTab(mainRoot);
     await store.getState().createTab(mainRoot);
     await store.getState().createTab(mainRoot);
     await store.getState().createTab(mainRoot);
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, mainRoot.rootKey)
         .tabs,
-    ).toHaveLength(4);
+    ).toHaveLength(5);
 
-    // 5th tab in main root hits per-execution-root 4-tab limit.
-    const main5 = await store.getState().createTab(mainRoot);
-    expect(main5).toBeNull();
-    expect(
-      getExecutionRootTerminalState(store.getState().byRoot, mainRoot.rootKey)
-        .notice?.kind,
-    ).toBe("executionRootLimit");
-
-    // Worktree A in the SAME workspace still has its own 4-tab quota (bringing global total to 8).
-    for (let i = 0; i < 4; i += 1) {
+    // Worktree A in the SAME workspace keeps an independent bucket up to global cap (64).
+    for (let i = 0; i < MAX_ACTIVE_TERMINALS_GLOBAL - 5; i += 1) {
       const created = await store.getState().createTab(wtRootA);
       expect(created?.worktreePath).toBe("/wt/a/pamu");
     }
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, wtRootA.rootKey)
         .tabs,
-    ).toHaveLength(4);
+    ).toHaveLength(MAX_ACTIVE_TERMINALS_GLOBAL - 5);
 
-    // Worktree B hits the global 8-PTY cap without closing any existing PTYs.
+    // Worktree B hits the global 64-PTY cap without closing any existing PTYs.
     const wtB1 = await store.getState().createTab(wtRootB);
     expect(wtB1).toBeNull();
     expect(
@@ -190,11 +173,11 @@ describe("ExecutionRoot integrated terminal isolation", () => {
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, wtRootA.rootKey)
         .tabs,
-    ).toHaveLength(4);
+    ).toHaveLength(MAX_ACTIVE_TERMINALS_GLOBAL - 5);
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, mainRoot.rootKey)
         .tabs,
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(listCalls).toContainEqual({
       workspaceId: "ws-1",
       worktreePath: "/wt/a/pamu",
@@ -222,7 +205,7 @@ describe("ExecutionRoot integrated terminal isolation", () => {
 
     expect(
       createdInputs.filter((i) => i.worktreePath === "/wt/a/pamu"),
-    ).toHaveLength(4);
+    ).toHaveLength(MAX_ACTIVE_TERMINALS_GLOBAL - 5);
   });
 
   test("defensively filters out worktree terminals when syncing the workspace main execution root", async () => {
@@ -445,7 +428,7 @@ describe("ExecutionRoot integrated terminal isolation", () => {
     ).toBeDefined();
 
     // 2. Removing the workspace prunes all remaining slices for that workspace while preserving siblings.
-    await removeEmptyWorkspace("ws-clean", { queryClient });
+    await removeWorkspaceFromList("ws-clean", { queryClient });
     expect(
       useTerminalStore.getState().byRoot[mainClean.rootKey],
     ).toBeUndefined();

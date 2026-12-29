@@ -42,9 +42,7 @@ const BLOCKED_REASON_KEYS: Readonly<
   Record<CheckpointRestoreBlockedReason, TranslationKey>
 > = {
   turn_active: "checkpoints.disabledTurnActive",
-  turn_queued: "checkpoints.disabledTurnQueued",
   pending_interaction: "checkpoints.disabledPendingInteraction",
-  write_lease_busy: "checkpoints.disabledWriteLeaseBusy",
   restore_in_progress: "checkpoints.disabledRestoreInProgress",
   worktree_unavailable: "checkpoints.disabledWorktreeUnavailable",
   checkpoint_unavailable: "checkpoints.disabledCheckpointUnavailable",

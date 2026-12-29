@@ -26,7 +26,6 @@ function makeTurn(status: Turn["status"]): Turn {
     error: null,
     failure: null,
     checkpoint: null,
-    queue: null,
     startedAt: 1_000,
     completedAt: null,
     attachments: [],
@@ -72,7 +71,6 @@ describe("deriveThreadActivity", () => {
     expect(state.retryDisabled).toBe(false);
     expect(state.canInterrupt).toBe(false);
     expect(state.showInteractionDock).toBe(true);
-    expect(state.showQueuedBanner).toBe(false);
     expect(state.showRecoveryBanner).toBe(false);
   });
 
@@ -97,14 +95,13 @@ describe("deriveThreadActivity", () => {
     expect(state.sendDisabled).toBe(true);
   });
 
-  test("derives streaming, queued, and stopping phases with accurate interrupt/composer gates", () => {
-    const queued = deriveThreadActivity(
-      makeInput({ activeTurn: makeTurn("queued") }),
+  test("derives streaming and stopping phases with accurate interrupt/composer gates", () => {
+    const starting = deriveThreadActivity(
+      makeInput({ activeTurn: makeTurn("starting") }),
     );
-    expect(queued.phase).toBe("queued");
-    expect(queued.showQueuedBanner).toBe(true);
-    expect(queued.canInterrupt).toBe(true);
-    expect(queued.canAcceptTurnSubmission).toBe(false);
+    expect(starting.phase).toBe("streaming");
+    expect(starting.canInterrupt).toBe(true);
+    expect(starting.canAcceptTurnSubmission).toBe(false);
 
     const streaming = deriveThreadActivity(
       makeInput({ activeTurn: makeTurn("running") }),
@@ -128,13 +125,12 @@ describe("deriveThreadActivity", () => {
         isArchived: true,
         hasPendingInteraction: true,
         hasPendingRecovery: true,
-        activeTurn: makeTurn("queued"),
+        activeTurn: makeTurn("starting"),
       }),
     );
     expect(archived.phase).toBe("archived");
     expect(archived.composerMode).toBe("archived");
     expect(archived.showInteractionDock).toBe(false);
-    expect(archived.showQueuedBanner).toBe(false);
     expect(archived.showRecoveryBanner).toBe(false);
 
     const awaiting = deriveThreadActivity(

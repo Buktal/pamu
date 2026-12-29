@@ -5,7 +5,6 @@
 
 import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_EXECUTION_ROOT,
   TERMINAL_MAX_WRITE_BYTES,
   type TerminalSessionInfo,
 } from "@pamu/contracts";
@@ -57,16 +56,11 @@ export function getTerminalStatusTokens(
   };
 }
 
-// Formats the localized inline notice message for capacity limits, write-size limits, or action errors.
+// Formats the localized inline notice message for global capacity limit, write-size limit, or action errors.
 export function formatTerminalNoticeText(
   notice: TerminalInlineNotice,
   t: TFunction,
 ): string {
-  if (notice.kind === "executionRootLimit") {
-    return t("terminal.executionRootLimitNotice", {
-      limit: MAX_TERMINALS_PER_EXECUTION_ROOT,
-    });
-  }
   if (notice.kind === "globalLimit") {
     return t("terminal.globalLimitNotice", {
       limit: MAX_ACTIVE_TERMINALS_GLOBAL,

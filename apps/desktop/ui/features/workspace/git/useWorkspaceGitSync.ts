@@ -1,7 +1,6 @@
 /**
- * Synchronizes `workspaceGitStore` and the single-source `workspaceWriteLeaseStore` with the active
- * `ExecutionRoot`, serialized backend `.git` watcher (`es-toolkit` `Mutex` + monotonic `watchSeq`),
- * and unified external-change signals (window focus, Agent turn metadata).
+ * Synchronizes `workspaceGitStore` with the active `ExecutionRoot`, serialized backend `.git` watcher
+ * (`es-toolkit` `Mutex` + monotonic `watchSeq`), and unified external-change signals.
  * Exposes a headless controller keyed strictly on `ExecutionRoot` for deterministic unit testing plus a thin React hook.
  */
 
@@ -32,7 +31,6 @@ import {
   type WorkspaceGitStoreState,
   workspaceGitStore,
 } from "./workspaceGitStore";
-import { workspaceWriteLeaseStore } from "./writeLeaseStore";
 
 export type GitWatchTarget = {
   workspaceId: string;
@@ -195,7 +193,7 @@ export function createWorkspaceGitSyncController(
   };
 }
 
-// Binds the active `ExecutionRoot` to `workspaceGitStore`, `workspaceWriteLeaseStore`, and unified external-change signals.
+// Binds the active `ExecutionRoot` to `workspaceGitStore` and unified external-change signals.
 export function useWorkspaceGitSync(
   executionRoot: ExecutionRootContext | null,
 ): UseWorkspaceGitSyncResult {
@@ -205,11 +203,6 @@ export function useWorkspaceGitSync(
   const rootKey = executionRoot?.rootKey ?? null;
   const executionRootKey = executionRoot?.executionRootKey ?? "";
   const status = useWorkspaceGitStore((state) => state.status);
-
-  // Keeps write-lease execution-root metadata synced without resetting `workspaceGitStore` on unrelated query refetches.
-  useEffect(() => {
-    workspaceWriteLeaseStore.getState().bindExecutionRoot(executionRoot);
-  }, [executionRoot]);
 
   // Syncs Git status, serialized OS `.git` watcher, and external refresh triggers strictly when execution root identity changes.
   useEffect(() => {

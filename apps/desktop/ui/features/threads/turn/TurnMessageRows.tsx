@@ -589,11 +589,9 @@ export function AssistantMessageRow({
   const activeHint =
     turn.status === "stopping"
       ? t("thread.stoppingTurnNotice")
-      : turn.status === "queued"
-        ? t("thread.statusQueuedHint")
-        : turn.status === "starting"
-          ? t("thread.statusStartingHint")
-          : t("thread.statusRunningHint");
+      : turn.status === "starting"
+        ? t("thread.statusStartingHint")
+        : t("thread.statusRunningHint");
 
   const presentation = useMemo(
     () =>

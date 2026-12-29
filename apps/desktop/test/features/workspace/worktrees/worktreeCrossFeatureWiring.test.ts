@@ -62,6 +62,7 @@ function makeWorktree(
     },
     threads: [],
     activeOperationId: null,
+    terminalCount: 0,
     ...overrides,
   };
 }

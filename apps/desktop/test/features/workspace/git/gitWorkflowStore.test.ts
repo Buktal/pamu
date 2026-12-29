@@ -58,7 +58,6 @@ function makeSnapshot(
     staged?: GitChangeEntry[];
     unstaged?: GitChangeEntry[];
     operationInProgress?: "merge" | "rebase" | "cherry_pick" | "revert" | null;
-    writeLeaseBusy?: boolean;
     userName?: string | null;
     userEmail?: string | null;
   },
@@ -101,7 +100,6 @@ function makeSnapshot(
           ? overrides.userEmail
           : "tester@pamu.local",
       operationInProgress: overrides?.operationInProgress ?? null,
-      writeLeaseBusy: overrides?.writeLeaseBusy ?? false,
     },
     staged,
     unstaged,
@@ -589,62 +587,12 @@ describe("gitWorkflowStore", () => {
     expect(workflowStore.getState().commitError).toBeNull();
   });
 
-  test("blocks write mutations under active write lease and resets dialog state on workspace switch", async () => {
-    const toast = createToastCapture();
-    const busySnapshot: GitStatusSnapshot = {
-      ...makeSnapshot("main", {
-        writeLeaseBusy: true,
-        staged: [
-          makeEntry({ path: "src/a.ts", kind: "modified", staged: true }),
-        ],
-      }),
-      workspaceId: "ws-busy",
-    };
-    installTestTransports({
-      agent: {
-        getGitStatus: async () => busySnapshot,
-        getGitDiff: async ({ path, scope }) => ({
-          path,
-          scope,
-          patch: "",
-          oldContent: null,
-          newContent: null,
-          isBinary: false,
-          truncated: false,
-          byteLength: 0,
-          limitBytes: 8 * 1024 * 1024,
-        }),
-      },
-    });
-    const gitStore = createWorkspaceGitStore();
-    await gitStore.getState().bindExecutionRoot(mainRoot("ws-busy"));
-
-    const workflowStore = createGitWorkflowStore(gitStore);
-    try {
-      expect(
-        await workflowStore.getState().requestSwitchBranch("feat/next"),
-      ).toBe(false);
-      expect(toast.latestError()).toBe(i18n.t("git.errorWriteLeaseBusy"));
-    } finally {
-      toast.dispose();
-    }
-
+  test("resets dialog state on workspace switch", async () => {
+    const workflowStore = createGitWorkflowStore(createWorkspaceGitStore());
     workflowStore.getState().openCreateBranchDialog();
     workflowStore.getState().setCreateBranchName("feat/new");
-    expect(await workflowStore.getState().submitCreateBranch()).toBe(false);
-    expect(workflowStore.getState().createBranchErrorKey).toBe(
-      "git.errorWriteLeaseBusy",
-    );
-
     workflowStore.getState().openCommitDialog();
-    workflowStore.getState().setCommitMessage("feat: blocked by lease");
-    expect(await workflowStore.getState().submitCommit()).toBe(false);
-    expect(workflowStore.getState().commitErrorKey).toBe(
-      "git.errorWriteLeaseBusy",
-    );
-    expect(workflowStore.getState().commitMessageDraft).toBe(
-      "feat: blocked by lease",
-    );
+    workflowStore.getState().setCommitMessage("feat: draft");
 
     // Switching active workspace resets open dialogs and drafts cleanly.
     workflowStore.getState().syncWorkspaceGitSnapshot({

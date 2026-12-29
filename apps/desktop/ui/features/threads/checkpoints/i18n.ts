@@ -50,11 +50,11 @@ export const checkpointsLocale = defineLocaleBundle({
         "该对话关联的工作副本（Worktree）缺失，请先重建或定位后再恢复。",
       disabledRestoreInProgress: "正在执行检查点恢复，请等待当前恢复完成。",
       disabledPendingInteraction: "当前对话有待审批或待回复的确认，请先处理。",
-      disabledTurnQueued: "当前对话有排队等待执行的任务，暂不可恢复。",
       disabledTurnActive:
         "当前对话有正在执行的任务，请等待完成或停止后再恢复。",
-      disabledWriteLeaseBusy:
-        "当前目录正被其他文件修改任务占用，请等待完成后再恢复。",
+      restoreOtherActiveTitle: "当前目录另有 {{count}} 个进行中的任务",
+      restoreOtherActiveDescription:
+        "恢复不会中断其他任务；若对方正在编辑相同文件，磁盘改动可能会相互覆盖。",
       diffDialogTitle: "变更审查",
       diffDialogDescription:
         "对比本次修改前（before）与修改后（after）的快照差异。",
@@ -190,12 +190,12 @@ export const checkpointsLocale = defineLocaleBundle({
         "A checkpoint restore is already in progress. Wait for it to finish.",
       disabledPendingInteraction:
         "Resolve the pending approval or question in this chat before restoring.",
-      disabledTurnQueued:
-        "A task is queued in this chat. Wait for it to finish or cancel it before restoring.",
       disabledTurnActive:
         "A task is currently running in this chat. Wait for it to finish or stop it before restoring.",
-      disabledWriteLeaseBusy:
-        "Another active task is currently editing files in this folder.",
+      restoreOtherActiveTitle:
+        "{{count}} other task(s) are active in this folder",
+      restoreOtherActiveDescription:
+        "Restoring will not stop them; if they are editing the same files, changes on disk may overlap.",
       diffDialogTitle: "Checkpoint diff",
       diffDialogDescription:
         "Comparing this reply's before and after workspace checkpoint snapshots.",

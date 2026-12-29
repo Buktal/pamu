@@ -134,7 +134,6 @@ function makeGitStatus(overrides?: {
       userName: "Pamu Dev",
       userEmail: "dev@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     staged,
     unstaged,
@@ -419,7 +418,6 @@ describe("Git remote delivery cross-feature wiring", () => {
           hasRemotes: true,
           detachedHead: false,
           branchPullRequest: null,
-          writeLeaseBusy: false,
           mutating: false,
           refreshing: false,
           displayedMutationError: null,
@@ -458,7 +456,6 @@ describe("Git remote delivery cross-feature wiring", () => {
           platform: "windows",
           includeUnstaged: false,
           message: gitWorkflowStore.getState().commitMessageDraft,
-          writeLeaseBusy: false,
           mutationPending: false,
           pushing: false,
           errorKey: null,
@@ -500,7 +497,6 @@ describe("Git remote delivery cross-feature wiring", () => {
         createElement(ComposerGitChangesPopoverBody, {
           status: currentGitStatus,
           activeBranchPullRequest: null,
-          writeLeaseBusy: false,
           onOpenFileDiff: NOOP,
           onViewAllChanges: NOOP,
           onOpenBranchView: NOOP,
@@ -693,7 +689,6 @@ describe("Git remote delivery cross-feature wiring", () => {
         previewErrorId: null,
         selectedRemote: "origin",
         confirmDefaultBranch: false,
-        writeLeaseBusy: false,
         pushing: false,
         cancellingPush: false,
         pushResult: null,
@@ -751,7 +746,6 @@ describe("Git remote delivery cross-feature wiring", () => {
         previewErrorId: null,
         selectedRemote: "origin",
         confirmDefaultBranch: false,
-        writeLeaseBusy: false,
         pushing: false,
         cancellingPush: false,
         pushResult: null,
@@ -781,7 +775,6 @@ describe("Git remote delivery cross-feature wiring", () => {
         previewErrorId: null,
         selectedRemote: "origin",
         confirmDefaultBranch: false,
-        writeLeaseBusy: false,
         pushing: false,
         cancellingPush: false,
         pushResult: gitWorkflowStore.getState().pushResult,
@@ -891,7 +884,6 @@ describe("Git remote delivery cross-feature wiring", () => {
         hasRemotes: true,
         detachedHead: false,
         branchPullRequest: prSlice.status?.pullRequest ?? null,
-        writeLeaseBusy: false,
         mutating: false,
         refreshing: false,
         displayedMutationError: null,
@@ -979,9 +971,6 @@ describe("Git remote delivery cross-feature wiring", () => {
       activeCheckpointRestores: [],
       activeGitDeliveries: activeDeliveries,
       activeCompactions: [],
-
-      activeTerminals: [],
-      activeLocalGitWrites: [],
     };
 
     expect(

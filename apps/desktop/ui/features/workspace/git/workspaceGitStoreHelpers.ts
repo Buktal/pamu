@@ -64,15 +64,10 @@ export interface WorkspaceGitStoreState extends WorkspaceGitDataState {
   unstageAll: () => Promise<boolean>;
   setDiffStyle: (style: GitDiffViewStyle) => void;
   toggleWrapLines: () => void;
-  isWriteLeaseBusy: () => boolean;
-  markWriteLeaseBlocked: (blocked: boolean) => void;
   dismissMutationError: () => void;
   applyExternalSnapshot: (snapshot: GitStatusSnapshot) => Promise<void>;
   reset: () => void;
 }
-
-export const DEFAULT_WRITE_LEASE_BLOCKED_MESSAGE =
-  "An active Agent turn is currently writing to this workspace.";
 
 export const INITIAL_WORKSPACE_GIT_STATE: WorkspaceGitDataState = {
   workspaceId: null,

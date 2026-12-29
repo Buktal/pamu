@@ -143,7 +143,7 @@ function resolveThreadSummary(
   };
 }
 
-// Resolves whether `threadId` belongs to a read-only side chat via event payload, projection, or open tabs.
+// Resolves whether `threadId` belongs to a side chat via event payload, projection, or open tabs.
 function resolveSideChatParentThreadId(
   threadId: string,
   explicitParentId?: string | null,
@@ -317,11 +317,6 @@ export function startThreadActivityCoordinator(
     attachAsyncSubscription((isSubActive) =>
       subscribeThreadActivity((event) => {
         if (!isSubActive()) return;
-        if (event.status !== "running") {
-          threadProjectionStore
-            .getState()
-            .clearActiveMutatingRoot(event.threadId);
-        }
         if (
           resolveSideChatParentThreadId(
             event.threadId,

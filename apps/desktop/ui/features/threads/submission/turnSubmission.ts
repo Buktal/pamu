@@ -19,7 +19,7 @@ import {
   homeAttachmentScope,
   useComposerAttachmentStore,
 } from "@/features/threads/composer-attachments/composerAttachmentStore";
-import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
+import { annotateReferencesBeforeSubmit } from "@/features/threads/composer-editor/annotateReferencesBeforeSubmit";
 import type {
   ComposerEditorHandle,
   ComposerRichDraftPayload,
@@ -72,11 +72,6 @@ export type SubmitComposerTurnResult =
   | { status: "blocked" }
   | { status: "empty" }
   | { status: "in_flight" }
-  | {
-      status: "invalid_references";
-      invalidCount: number;
-      validations: WorkspaceReferenceValidation[];
-    }
   | { status: "thread_not_created" }
   | { status: "sent"; threadId: string }
   | { status: "failed"; message: string };
@@ -101,10 +96,6 @@ export interface SubmitComposerTurnParams {
   onSubmittingChange: (submitting: boolean) => void;
   onBeforeSend: (threadId: string) => void;
   onSuccess: (threadId: string, hasAttachments: boolean) => void;
-  onInvalidReferences: (
-    invalidCount: number,
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => void;
   onFailure: (
     message: string,
     context: {
@@ -230,34 +221,19 @@ async function sendTurnOnLatestTail(params: {
   await sendTurn(params);
 }
 
-// Validates structured `@` workspace references when present, notifying the caller on invalid items.
+// Checks structured `@` references for non-blocking pill cues and always returns normalized originals.
 async function validateSubmissionReferences(
   params: SubmitComposerTurnParams,
   references: WorkspaceReference[],
-): Promise<
-  | { ok: true; references: WorkspaceReference[] }
-  | {
-      ok: false;
-      invalidCount: number;
-      validations: WorkspaceReferenceValidation[];
-    }
-> {
-  if (references.length === 0) return { ok: true, references: [] };
-  const validation = await validateReferencesBeforeSubmit({
+): Promise<WorkspaceReference[]> {
+  if (references.length === 0) return [];
+  const validation = await annotateReferencesBeforeSubmit({
     workspaceId: params.workspaceId ?? null,
     worktreePath: params.worktreePath ?? null,
     references,
     applyValidations: params.applyReferenceValidations,
   });
-  if (!validation.ok) {
-    params.onInvalidReferences(validation.invalidCount, validation.validations);
-    return {
-      ok: false,
-      invalidCount: validation.invalidCount,
-      validations: validation.validations,
-    };
-  }
-  return { ok: true, references: validation.references };
+  return validation.references;
 }
 
 // Runs optional post-send refresh without letting refresh failures misreport an already-dispatched turn.
@@ -311,17 +287,10 @@ export async function submitComposerTurn(
 
   params.onSubmittingChange(true);
   try {
-    const validated = await validateSubmissionReferences(
+    const references = await validateSubmissionReferences(
       params,
       snapshot.references,
     );
-    if (!validated.ok) {
-      return {
-        status: "invalid_references",
-        invalidCount: validated.invalidCount,
-        validations: validated.validations,
-      };
-    }
 
     const threadId = await params.resolveTargetThreadId();
     if (!threadId) return { status: "thread_not_created" };
@@ -345,7 +314,7 @@ export async function submitComposerTurn(
       readDraft: () => wirePrompt,
       allowEmptyPrompt:
         hasAttachments ||
-        validated.references.length > 0 ||
+        references.length > 0 ||
         skills.length > 0 ||
         pendingQuotes.length > 0,
       fromPreparation: true,
@@ -356,7 +325,7 @@ export async function submitComposerTurn(
           input: {
             prompt: sendParams.prompt,
             attachments,
-            references: validated.references,
+            references,
             skills,
             permissionMode: params.execution.permissionMode,
             modelId: params.execution.modelId,

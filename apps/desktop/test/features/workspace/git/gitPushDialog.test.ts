@@ -77,7 +77,6 @@ function makeProps(
     previewErrorId: null,
     selectedRemote: "origin",
     confirmDefaultBranch: false,
-    writeLeaseBusy: false,
     pushing: false,
     cancellingPush: false,
     pushResult: null,
@@ -328,7 +327,6 @@ describe("GitPushDialogBody", () => {
         userName: "Pamu Dev",
         userEmail: "dev@pamu.local",
         operationInProgress: null,
-        writeLeaseBusy: false,
       },
     };
 

@@ -1,5 +1,5 @@
 /**
- * Workspace extensions, digest-anchored trust grants, and user-level external MCP commands
+ * Workspace extensions, enable/disable overrides, and user-level external MCP commands
  * bound directly to the generated `tauri-specta` IPC bindings.
  */
 import { commands as ipcCommands } from "@pamu/contracts";
@@ -50,20 +50,6 @@ export const getWorkspaceExtensions = bindCommand(
   "getWorkspaceExtensions",
   (request = {}) =>
     unwrapCommand(() => ipcCommands.agentGetWorkspaceExtensions(request)),
-);
-
-export const grantWorkspaceExtensionTrust = bindCommand(
-  "grantWorkspaceExtensionTrust",
-  (request) =>
-    unwrapCommand(() => ipcCommands.agentGrantWorkspaceExtensionTrust(request)),
-);
-
-export const revokeWorkspaceExtensionTrust = bindCommand(
-  "revokeWorkspaceExtensionTrust",
-  (request) =>
-    unwrapVoidCommand(() =>
-      ipcCommands.agentRevokeWorkspaceExtensionTrust(request),
-    ),
 );
 
 export const setWorkspaceExtensionOverride = bindCommand(

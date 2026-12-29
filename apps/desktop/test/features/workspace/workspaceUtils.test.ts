@@ -4,8 +4,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Thread, Workspace } from "@pamu/contracts";
 import {
-  canRemoveWorkspace,
-  collectArchivedWorkspaceIds,
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   groupThreadsByWorkspace,
   selectNextActiveThreadAfterRemoval,
@@ -27,6 +25,7 @@ const WS_PAMU: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 const WS_NOTES: Workspace = {
@@ -40,6 +39,7 @@ const WS_NOTES: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 const THREAD_A: Thread = {
@@ -315,42 +315,5 @@ describe("thread organization helpers", () => {
       ok: true,
       title: "First line Second line",
     });
-  });
-
-  test("prevents removing archive-only workspaces by tracking archived thread ownership", () => {
-    const archivedById = makeThread({
-      id: "arch-1",
-      workspaceId: "ws-pamu",
-      archivedAt: 5000,
-    });
-    const archivedByPath = makeThread({
-      id: "arch-2",
-      workspaceId: null,
-      workspace: "d:\\docs\\plainnotes\\",
-      archivedAt: 6000,
-    });
-    const activeOnly = makeThread({
-      id: "act-1",
-      workspaceId: "ws-empty",
-      archivedAt: null,
-    });
-    const wsEmpty: Workspace = {
-      ...WS_PAMU,
-      id: "ws-empty",
-      path: "D:\\Project\\Empty",
-      name: "Empty",
-    };
-
-    const owned = collectArchivedWorkspaceIds(
-      [WS_PAMU, WS_NOTES, wsEmpty],
-      [archivedById, archivedByPath, activeOnly],
-    );
-    expect(owned.has("ws-pamu")).toBe(true);
-    expect(owned.has("ws-notes")).toBe(true);
-    expect(owned.has("ws-empty")).toBe(false);
-
-    expect(canRemoveWorkspace(0, true)).toBe(false);
-    expect(canRemoveWorkspace(1, false)).toBe(false);
-    expect(canRemoveWorkspace(0, false)).toBe(true);
   });
 });

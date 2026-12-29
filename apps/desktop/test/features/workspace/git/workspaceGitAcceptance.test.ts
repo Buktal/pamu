@@ -20,7 +20,6 @@ import type {
   WorkspaceDirectoryListing,
   WorkspaceFilePreview,
 } from "@pamu/contracts";
-import { createToastCapture } from "#test/support/toastCapture";
 import {
   installTestTransports,
   resetTestTransports,
@@ -48,10 +47,7 @@ import {
 } from "@/features/workspace/file-tree/fileTreeModel";
 import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { isGitWorkflowAvailable } from "@/features/workspace/git-workflow/gitWorkflowModel";
-import { createGitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
-import i18n from "@/i18n";
 import {
   buildExecutionRootKey,
   createExecutionRootTarget,
@@ -101,7 +97,6 @@ function makeStatusSnapshot(params: {
   branch?: string;
   unstaged?: GitChangeEntry[];
   staged?: GitChangeEntry[];
-  writeLeaseBusy?: boolean;
 }): GitStatusSnapshot {
   const unstaged = params.unstaged ?? [];
   const staged = params.staged ?? [];
@@ -137,7 +132,6 @@ function makeStatusSnapshot(params: {
       userName: "Pamu Tester",
       userEmail: "tester@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy: params.writeLeaseBusy ?? false,
     },
     unstaged,
     staged,
@@ -644,81 +638,6 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
       expect(loadedPreview(notesTab)?.kind).toBe("text");
       expect(previewError(notesTab)).toBeNull();
     }
-  });
-
-  test("active Write Lease blocks Git writes in both stores while allowing status, diff, and file preview", async () => {
-    const leaseSnapshot = makeStatusSnapshot({
-      workspaceId: "ws-lease",
-      branch: "main",
-      writeLeaseBusy: true,
-      staged: [makeEntry({ path: "src/a.ts", kind: "modified", staged: true })],
-      unstaged: [makeEntry({ path: "src/b.ts", kind: "modified" })],
-    });
-    installTestTransports({
-      agent: {
-        getGitStatus: async () => leaseSnapshot,
-        getGitDiff: async ({ path, scope }) => makeDiffResult(path, scope),
-        listGitBranches: async () => ({
-          available: true,
-          reason: null,
-          currentBranch: "main",
-          detachedHead: false,
-          branches: [],
-        }),
-        switchGitBranch: async () => {
-          throw new Error("must not invoke switch while write lease is busy");
-        },
-        createGitBranch: async () => {
-          throw new Error("must not invoke create while write lease is busy");
-        },
-        commitGitChanges: async () => {
-          throw new Error("must not invoke commit while write lease is busy");
-        },
-      },
-    });
-
-    const writeLease = createWorkspaceWriteLeaseStore();
-    const gitStore = createWorkspaceGitStore(48, writeLease);
-    await gitStore.getState().bindExecutionRoot(mainRoot("ws-lease"));
-
-    // Reads remain available.
-    expect(gitStore.getState().status?.summary.writeLeaseBusy).toBe(true);
-    expect(gitStore.getState().isWriteLeaseBusy()).toBe(true);
-    expect(gitStore.getState().activeDiff?.path).toBe("src/b.ts");
-
-    // Staging / unstaging are blocked via the single-source write lease without manual flags.
-    expect(await gitStore.getState().stageFiles(["src/b.ts"])).toBe(false);
-    expect(gitStore.getState().mutationError).toBeTruthy();
-    expect(await gitStore.getState().unstageFiles(["src/a.ts"])).toBe(false);
-
-    // Branch switch, branch creation, and local commit are blocked.
-    const toast = createToastCapture();
-    const workflowStore = createGitWorkflowStore(gitStore);
-    try {
-      expect(
-        await workflowStore.getState().requestSwitchBranch("feat/next"),
-      ).toBe(false);
-      expect(toast.latestError()).toBe(i18n.t("git.errorWriteLeaseBusy"));
-    } finally {
-      toast.dispose();
-    }
-
-    workflowStore.getState().openCreateBranchDialog();
-    workflowStore.getState().setCreateBranchName("feat/new");
-    expect(await workflowStore.getState().submitCreateBranch()).toBe(false);
-    expect(workflowStore.getState().createBranchErrorKey).toBe(
-      "git.errorWriteLeaseBusy",
-    );
-
-    workflowStore.getState().openCommitDialog();
-    workflowStore.getState().setCommitMessage("feat: wait for lease");
-    expect(await workflowStore.getState().submitCommit()).toBe(false);
-    expect(workflowStore.getState().commitErrorKey).toBe(
-      "git.errorWriteLeaseBusy",
-    );
-    expect(workflowStore.getState().commitMessageDraft).toBe(
-      "feat: wait for lease",
-    );
   });
 });
 

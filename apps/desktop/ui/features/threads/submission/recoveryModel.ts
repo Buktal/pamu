@@ -88,7 +88,6 @@ export function findPendingThreadRecovery(params: {
   }
 
   const unstarted =
-    reconciled?.previousStatus === "queued" ||
     reconciled?.previousStatus === "starting" ||
     isUnstartedInterruption(latestTurn.error);
   const previousStatus: TurnStatus =

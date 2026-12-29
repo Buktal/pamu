@@ -21,7 +21,6 @@ import { getUpdaterMessageCodeKey } from "@/features/settings/updater/updaterFor
 import i18n, {
   DOMAIN_LOCALE_BUNDLES,
   isTranslationKey,
-  localizeBackendNotice,
   localizeCliBrokenReason,
   localizeElicitationOption,
   resolveLocale,
@@ -212,28 +211,6 @@ describe("i18n domain locality, parity, and terminology", () => {
     ).toBe("同时运行的后台工具数量已达上限，请稍后再试。");
     expect(localizeCliBrokenReason("Some custom tool error", tZh)).toBe(
       "Some custom tool error",
-    );
-
-    expect(
-      localizeBackendNotice(
-        "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly without a client disable flag.",
-        tZh,
-      ),
-    ).toContain(".mcp.json");
-    expect(
-      localizeBackendNotice(
-        "Workspace contains .gemini/settings.json; Antigravity ACP has no protocol switch to block native workspace config auto-loading.",
-        tEn,
-      ),
-    ).toContain(".gemini/settings.json");
-    expect(
-      localizeBackendNotice(
-        "Remote OpenCode server controls project config loading; Pamu cannot enforce local OPENCODE_DISABLE_PROJECT_CONFIG on remote instances.",
-        tZh,
-      ),
-    ).toContain("OpenCode");
-    expect(localizeBackendNotice("Unknown future notice", tZh)).toBe(
-      "Unknown future notice",
     );
 
     expect(localizeElicitationOption("Yes", tZh)).toBe("是");

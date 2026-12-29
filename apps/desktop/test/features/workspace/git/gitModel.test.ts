@@ -1,6 +1,6 @@
 /**
  * Unit tests for pure Git workspace state projection, virtualized change grouping,
- * write-lease busy detection, and `<CodeView>` diff routing (normal, context-expanded,
+ * and `<CodeView>` diff routing (normal, context-expanded,
  * high-line plain-text, unparseable raw fallback, >8 MiB truncated, and binary).
  */
 import { describe, expect, test } from "bun:test";
@@ -8,23 +8,16 @@ import type {
   GitChangeEntry,
   GitDiffResult,
   GitStatusSnapshot,
-  PermissionMode,
-  TurnStatus,
-  Workspace,
 } from "@pamu/contracts";
-import { CommandFailure } from "@/agent/errors";
-import type { ThreadProjection } from "@/agent/projection";
 import { classifyGitDiffView } from "@/features/workspace/git/gitDiffClassifier";
 import {
+  buildGitDiffCacheKey,
   buildStagedChangeRows,
   buildUnstagedChangeRows,
   getGitChangeBadgeMeta,
-  hasActiveMutatingTurnForExecutionRoot,
-  isWriteLeaseBusyError,
   projectGitStatusByPath,
   splitChangePath,
 } from "@/features/workspace/git/gitModel";
-import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 // Creates a minimal GitChangeEntry fixture for unit tests.
 function makeEntry(
@@ -73,130 +66,10 @@ function makeSnapshot(
       userName: "Tester",
       userEmail: "tester@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     unstaged: [],
     staged: [],
     ...overrides,
-  };
-}
-
-// Creates a minimal ThreadProjection fixture to test workspace write-lease detection.
-function makeProjection(params: {
-  threadId: string;
-  workspaceId: string | null;
-  workspacePath: string;
-  permissionMode: PermissionMode;
-  turnStatus: TurnStatus;
-}): ThreadProjection {
-  return {
-    threadId: params.threadId,
-    status: "live",
-    error: null,
-    gapRecoveries: 0,
-    itemDetails: {},
-    itemDetailOrder: [],
-    hasNewerHistory: false,
-    newerCursor: null,
-    loadingOlder: false,
-    loadingNewer: false,
-    historyError: null,
-    anchoredTurnId: null,
-    anchorNonce: 0,
-    snapshot: {
-      seq: 1,
-      thread: {
-        id: params.threadId,
-        workspaceId: params.workspaceId,
-        workspace: params.workspacePath,
-        worktreePath: null,
-        worktreeBranch: null,
-        executionRootAvailable: true,
-        provider: {
-          provider: "claude",
-          executablePath: null,
-          serverUrl: null,
-        },
-        instanceId: "claude",
-        instanceDisplayName: "Claude",
-        instanceAccentColor: null,
-        instanceDeleted: false,
-        title: "Test Session",
-        isTitleLocked: false,
-        nativeSessionId: null,
-        forkedFromThreadId: null,
-        forkedFromTurnId: null,
-        forkedFromTurnOrdinal: null,
-        importSourceProviderId: null,
-        isImportHistoryTruncated: false,
-        importedAt: null,
-        contextUsage: null,
-        isContextUsagePending: false,
-        permissionMode: params.permissionMode,
-        modelId: null,
-        reasoningEffort: null,
-        pinnedAt: null,
-        archivedAt: null,
-        createdAt: 1,
-        updatedAt: 1,
-      },
-      turns: [
-        {
-          id: "turn-1",
-          kind: "standard",
-          ordinal: 1,
-          instanceId: null,
-          provider: null,
-          modelId: null,
-          prompt: "Edit files",
-          response: "",
-          status: params.turnStatus,
-          permissionMode: params.permissionMode,
-          error: null,
-          failure: null,
-          checkpoint: null,
-          startedAt: 1,
-          completedAt: null,
-          items: [],
-          attachments: [],
-          references: [],
-          queue: null,
-          skills: [],
-        },
-      ],
-      requests: [],
-      plan: null,
-      capabilities: {
-        textStreaming: true,
-        toolProgress: true,
-        interrupt: true,
-        approval: true,
-        question: true,
-        resume: true,
-        imageInline: false,
-        pdfInline: false,
-        maxInlineAttachmentBytes: null,
-        maxInlineTotalBytes: null,
-        modelCatalog: false,
-        slashCommands: false,
-        hotSwitchModel: false,
-        hotSwitchPermission: false,
-        compact: false,
-        compactCustomInstructions: false,
-        forkSession: false,
-        forkAtTurn: false,
-        listNativeSessions: false,
-        subagents: false,
-        subagentCancel: false,
-        contextUsage: false,
-        externalMcp: true,
-        dynamicCapabilities: false,
-      },
-      notices: [],
-      olderCursor: null,
-      hasMoreHistory: false,
-      totalTurnCount: 1,
-    },
   };
 }
 
@@ -485,86 +358,14 @@ describe("gitModel", () => {
     });
   });
 
-  test("detects active mutating turns holding a workspace write lease and backend write-lease errors", () => {
-    const workspace: Workspace = {
-      id: "ws-1",
-      name: "Pamu",
-      path: "D:\\Project\\Pamu",
-      available: true,
-      isGitRepo: true,
-      gitBranch: "main",
-      lastOpenedAt: 1,
-      defaultInstanceId: null,
-      defaultModelId: null,
-      defaultPermissionMode: null,
-    };
-
-    const root = createExecutionRootTarget({
-      workspaceId: workspace.id,
-      workspacePath: workspace.path,
-    });
-
-    const readOnlyRunning = {
-      t1: makeProjection({
-        threadId: "t1",
-        workspaceId: "ws-1",
-        workspacePath: "D:\\Project\\Pamu",
-        permissionMode: "read_only",
-        turnStatus: "running",
-      }),
-    };
-    expect(hasActiveMutatingTurnForExecutionRoot(readOnlyRunning, root)).toBe(
-      false,
-    );
-
-    const completedMutating = {
-      t2: makeProjection({
-        threadId: "t2",
-        workspaceId: "ws-1",
-        workspacePath: "D:\\Project\\Pamu",
-        permissionMode: "auto_edit",
-        turnStatus: "completed",
-      }),
-    };
-    expect(hasActiveMutatingTurnForExecutionRoot(completedMutating, root)).toBe(
-      false,
-    );
-
-    const activeMutating = {
-      t3: makeProjection({
-        threadId: "t3",
-        workspaceId: "ws-1",
-        workspacePath: "D:\\Project\\Pamu",
-        permissionMode: "ask",
-        turnStatus: "running",
-      }),
-    };
-    expect(hasActiveMutatingTurnForExecutionRoot(activeMutating, root)).toBe(
-      true,
-    );
-
+  test("builds deterministic Git diff cache keys scoped by root, revision, scope, and path", () => {
     expect(
-      isWriteLeaseBusyError(
-        new CommandFailure({
-          code: "git_write_lease_busy",
-          message: "Workspace write lease is currently busy",
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      isWriteLeaseBusyError(
-        new Error(
-          "当前工作区有正在执行的 Agent 写入轮次，请等待完成或停止后再执行 Git 写操作",
-        ),
-      ),
-    ).toBe(false);
-    expect(
-      isWriteLeaseBusyError(
-        new CommandFailure({
-          code: "git_index_locked",
-          message: "index.lock busy",
-        }),
-      ),
-    ).toBe(false);
+      buildGitDiffCacheKey({
+        rootKey: "ws-1",
+        revision: 1,
+        scope: "unstaged",
+        path: "a.ts",
+      }),
+    ).toBe("ws-1:1:unstaged:a.ts");
   });
 });

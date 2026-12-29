@@ -35,7 +35,6 @@ import {
 import { GitBranchListPanel } from "./GitBranchListPanel";
 import { useClosePopoverOnWorkflowDialog } from "./useComposerGitChangesPill";
 import { useWorkspaceGitStore, workspaceGitStore } from "./workspaceGitStore";
-import { useWriteLeaseBusy } from "./writeLeaseStore";
 
 export { ComposerGitChangesPopoverBody };
 
@@ -213,7 +212,6 @@ export function ComposerGitChangesPill() {
   const [view, setView] = useState<PillPopoverView>("summary");
 
   const status = useWorkspaceGitStore((state) => state.status);
-  const writeLeaseBusy = useWriteLeaseBusy();
   const activeBranchPullRequest = useActiveBranchPullRequest();
 
   useClosePopoverOnWorkflowDialog(setOpen);
@@ -254,7 +252,6 @@ export function ComposerGitChangesPill() {
           <ComposerGitChangesPopoverBody
             status={status}
             activeBranchPullRequest={activeBranchPullRequest}
-            writeLeaseBusy={writeLeaseBusy}
             onOpenFileDiff={(path, preferredScope) => {
               setOpen(false);
               useLayoutStore.getState().openSidePaneTab("changes");

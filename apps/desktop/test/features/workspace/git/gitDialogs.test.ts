@@ -62,7 +62,6 @@ function makeStatus(overrides?: {
           ? overrides.userEmail
           : "dev@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     staged:
       stagedCount > 0
@@ -143,39 +142,12 @@ afterEach(async () => {
 describe("Git workflow dialog bodies", () => {
   test("GitCreateBranchDialogBody toggles submit disabled state on write lease and renders localized errors", async () => {
     await i18n.changeLanguage("en-US");
-    const busyHtml = renderToStaticMarkup(
-      createElement(
-        Dialog,
-        { open: true },
-        createElement(GitCreateBranchDialogBody, {
-          branchName: "feat/new",
-          writeLeaseBusy: true,
-          mutationPending: false,
-          errorKey: "git.errorBranchAlreadyExists",
-          errorDetail: null,
-          onBranchNameChange: NOOP,
-          onSubmit: NOOP,
-          onCancel: NOOP,
-        }),
-      ),
-    );
-
-    expect(extractButtonTag(busyHtml, "git-create-branch-submit")).toContain(
-      'disabled=""',
-    );
-    expect(decodeHtml(busyHtml)).toContain(i18n.t("git.errorWriteLeaseBusy"));
-    expect(busyHtml).toContain('data-testid="git-create-branch-error"');
-    expect(decodeHtml(busyHtml)).toContain(
-      i18n.t("git.errorBranchAlreadyExists", { branch: "feat/new" }),
-    );
-
     const readyHtml = renderToStaticMarkup(
       createElement(
         Dialog,
         { open: true },
         createElement(GitCreateBranchDialogBody, {
           branchName: "feat/ready",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -188,9 +160,6 @@ describe("Git workflow dialog bodies", () => {
     expect(
       extractButtonTag(readyHtml, "git-create-branch-submit"),
     ).not.toContain('disabled=""');
-    expect(decodeHtml(readyHtml)).not.toContain(
-      i18n.t("git.errorWriteLeaseBusy"),
-    );
     expect(readyHtml).not.toContain('data-testid="git-create-branch-error"');
   });
 
@@ -209,7 +178,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "macos",
           includeUnstaged: true,
           message: "feat: update",
-          writeLeaseBusy: true,
           mutationPending: false,
           errorKey: null,
           errorDetail: "hook failed",
@@ -225,7 +193,6 @@ describe("Git workflow dialog bodies", () => {
     expect(blockedHtml).toContain("+12");
     expect(blockedHtml).toContain("-3");
     expect(blockedHtml).toContain("⌘+Enter");
-    expect(blockedHtml).toContain(i18n.t("git.errorWriteLeaseBusy"));
     expect(blockedHtml).toContain(i18n.t("git.commitIdentityMissing"));
     expect(blockedHtml).toContain(i18n.t("git.errorConflictsPresent"));
     expect(blockedHtml).toContain("hook failed");
@@ -242,7 +209,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "windows",
           includeUnstaged: true,
           message: "feat: ready to commit",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -269,7 +235,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "windows",
           includeUnstaged: true,
           message: "feat: commit and push",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -294,7 +259,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "windows",
           includeUnstaged: true,
           message: "feat: detached",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -326,7 +290,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "windows",
           includeUnstaged: false,
           message: "",
-          writeLeaseBusy: false,
           mutationPending: false,
           pushing: false,
           errorKey: null,
@@ -383,7 +346,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "windows",
           includeUnstaged: true,
           message: "feat: commit and push",
-          writeLeaseBusy: false,
           mutationPending: true,
           pushing: true,
           cancellingPush: false,
@@ -412,7 +374,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "windows",
           includeUnstaged: true,
           message: "feat: commit and push",
-          writeLeaseBusy: false,
           mutationPending: true,
           pushing: true,
           cancellingPush: true,
@@ -445,7 +406,6 @@ describe("Git workflow dialog bodies", () => {
           platform: "windows",
           includeUnstaged: false,
           message: "",
-          writeLeaseBusy: false,
           mutationPending: true,
           pushing: true,
           cancellingPush: false,
@@ -493,7 +453,6 @@ describe("Git workflow dialog bodies", () => {
           status,
           platform: "windows",
           commitDraft: "",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -522,7 +481,6 @@ describe("Git workflow dialog bodies", () => {
           status,
           platform: "windows",
           commitDraft: "wip: save before switch",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -550,7 +508,6 @@ describe("Git workflow dialog bodies", () => {
           status: makeStatus({ conflictedCount: 1 }),
           platform: "windows",
           commitDraft: "wip: save before switch",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -585,7 +542,6 @@ describe("Git workflow dialog bodies", () => {
           status: null,
           platform: "windows",
           commitDraft: "wip: save before switch",
-          writeLeaseBusy: false,
           mutationPending: false,
           errorKey: null,
           errorDetail: null,
@@ -612,9 +568,8 @@ describe("Git workflow dialog bodies", () => {
           status,
           platform: "windows",
           commitDraft: "",
-          writeLeaseBusy: true,
-          mutationPending: false,
-          errorKey: "git.errorWriteLeaseBusy",
+          mutationPending: true,
+          errorKey: "git.errorOperationInProgress",
           errorDetail: null,
           onProceedToCommit: NOOP,
           onBackToBlocked: NOOP,
@@ -628,6 +583,8 @@ describe("Git workflow dialog bodies", () => {
     expect(
       extractButtonTag(retryHtml, "git-switch-assist-retry-switch"),
     ).toContain('disabled=""');
-    expect(decodeHtml(retryHtml)).toContain(i18n.t("git.errorWriteLeaseBusy"));
+    expect(decodeHtml(retryHtml)).toContain(
+      i18n.t("git.errorOperationInProgress"),
+    );
   });
 });

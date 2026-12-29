@@ -23,14 +23,19 @@ import {
   deleteWorkspaceThread,
   openWorkspaceWithPicker,
   reconcileActiveWorkspaceSelection,
-  removeEmptyWorkspace,
+  removeWorkspaceFromList,
   restoreWorkspaceThread,
   THREADS_QUERY_KEY,
   useWorkspaceCommandStore,
   WORKSPACES_QUERY_KEY,
 } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
-import { useDraftStore, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  SCHEDULED_TASKS_QUERY_KEY,
+  useDraftStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 
 // Creates a minimal Workspace fixture for headless command tests.
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
@@ -45,6 +50,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -306,8 +312,227 @@ describe("workspaceCommands", () => {
     expect(opened?.id).toBe("ws-3");
     expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-3");
 
-    const removed = await removeEmptyWorkspace("ws-3", { queryClient });
+    const removed = await removeWorkspaceFromList("ws-3", { queryClient });
     expect(removed).toBe(true);
     expect(useNavigationStore.getState().activeWorkspaceId).toBeNull();
+  });
+
+  test("removeWorkspaceFromList evicts owned active and archived threads, drafts, and invalidates scheduled tasks", async () => {
+    const queryClient = new QueryClient();
+    const ownedActive = makeThread({ id: "t-act", workspaceId: "ws-drop" });
+    const ownedArchived = makeThread({
+      id: "t-arch",
+      workspaceId: "ws-drop",
+      archivedAt: 1_500,
+    });
+    const siblingActive = makeThread({ id: "t-keep", workspaceId: "ws-keep" });
+    queryClient.setQueryData(THREADS_QUERY_KEY, [ownedActive, siblingActive]);
+    queryClient.setQueryData(ARCHIVED_THREADS_QUERY_KEY, [ownedArchived]);
+    queryClient.setQueryData(SCHEDULED_TASKS_QUERY_KEY, []);
+
+    const invalidated: string[] = [];
+    const origInvalidate = queryClient.invalidateQueries.bind(queryClient);
+    queryClient.invalidateQueries = async (filters, options) => {
+      if (Array.isArray(filters?.queryKey) && filters.queryKey[0]) {
+        invalidated.push(String(filters.queryKey[0]));
+      }
+      return origInvalidate(filters, options);
+    };
+
+    useDraftStore.getState().setThreadDraft("t-act", "unsent draft");
+    useDraftStore.getState().setThreadDraft("t-keep", "keep draft");
+    useNavigationStore.getState().selectThread("t-act", "ws-drop");
+
+    installTestTransports({
+      agent: {
+        removeWorkspace: async () => {},
+      },
+    });
+
+    const removed = await removeWorkspaceFromList("ws-drop", { queryClient });
+    expect(removed).toBe(true);
+    expect(useDraftStore.getState().threadDrafts["t-act"]).toBeUndefined();
+    expect(useDraftStore.getState().threadDrafts["t-keep"]).toBe("keep draft");
+    expect(useNavigationStore.getState().activeWorkspaceId).toBeNull();
+    expect(useNavigationStore.getState().activeThreadId).toBeNull();
+    expect(invalidated).toContain("workspaces");
+    expect(invalidated).toContain("threads");
+    expect(invalidated).toContain("archived-threads");
+    expect(invalidated).toContain("scheduled-tasks");
+  });
+
+  test("removeWorkspaceFromList also purges cached side-chat projections belonging to the workspace", async () => {
+    const queryClient = new QueryClient();
+    const { threadProjectionStore } = await import("@/agent/projection");
+    const parent = makeThread({ id: "t-parent", workspaceId: "ws-side" });
+    const sideChat = makeThread({
+      id: "t-side",
+      workspaceId: "ws-side",
+      sideChatParentThreadId: "t-parent",
+    });
+    queryClient.setQueryData(THREADS_QUERY_KEY, [parent]);
+    queryClient.setQueryData(ARCHIVED_THREADS_QUERY_KEY, []);
+
+    threadProjectionStore.setState((state) => ({
+      projections: {
+        ...state.projections,
+        "t-side": {
+          threadId: "t-side",
+          snapshot: {
+            seq: 1,
+            thread: sideChat,
+            turns: [],
+            requests: [],
+            plan: null,
+            capabilities: null,
+            notices: [],
+            olderCursor: null,
+            hasMoreHistory: false,
+            totalTurnCount: 0,
+          },
+          status: "idle",
+          error: null,
+          gapRecoveries: 0,
+          itemDetails: {},
+          itemDetailOrder: [],
+          hasNewerHistory: false,
+          newerCursor: null,
+          loadingOlder: false,
+          loadingNewer: false,
+          historyError: null,
+          anchoredTurnId: null,
+          anchorNonce: 0,
+        },
+      },
+      projectionOrder: [...state.projectionOrder, "t-side"],
+    }));
+    useDraftStore.getState().setThreadDraft("t-side", "side draft");
+
+    installTestTransports({
+      agent: {
+        removeWorkspace: async () => {},
+      },
+    });
+
+    const removed = await removeWorkspaceFromList("ws-side", { queryClient });
+    expect(removed).toBe(true);
+    expect(useDraftStore.getState().threadDrafts["t-side"]).toBeUndefined();
+    expect(
+      threadProjectionStore.getState().projections["t-side"],
+    ).toBeUndefined();
+  });
+
+  test("WorkspaceRemoveDialogBody renders counts and Layer B copy and confirm helper keeps dialog open on failure", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { I18nextProvider } = await import("react-i18next");
+    const { default: i18n } = await import("@/i18n");
+    const { WorkspaceRemoveDialogBody, executeWorkspaceRemoveConfirm } =
+      await import("@/features/workspace/WorkspaceRemoveDialog");
+
+    const ws = makeWorkspace({ id: "ws-rm", name: "demo-repo" });
+    const preview = {
+      workspaceId: "ws-rm",
+      activeThreadCount: 3,
+      archivedThreadCount: 2,
+      scheduledTaskCount: 1,
+    };
+
+    const prevLng = i18n.language;
+    try {
+      await i18n.changeLanguage("zh-CN");
+      const zhDesc = i18n.t("workspaceRemove.description");
+      expect(zhDesc).toContain("工作副本（Worktree）目录");
+      expect(zhDesc).not.toContain("受管 Worktree");
+      const zhHtml = renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(WorkspaceRemoveDialogBody, { preview }),
+        ),
+      );
+      expect(zhHtml).toContain('data-testid="workspace-remove-active-count"');
+      expect(zhHtml).toContain(">3<");
+      expect(zhHtml).toContain(">2<");
+      expect(zhHtml).toContain(">1<");
+
+      await i18n.changeLanguage("en-US");
+      const enDesc = i18n.t("workspaceRemove.description");
+      expect(enDesc).toContain("worktree copy directories");
+      expect(enDesc).not.toContain("managed Worktree");
+    } finally {
+      await i18n.changeLanguage(prevLng);
+    }
+
+    let closedCount = 0;
+    const failedResult = await executeWorkspaceRemoveConfirm(
+      ws,
+      async () => false,
+      () => {
+        closedCount += 1;
+      },
+    );
+    expect(failedResult).toBe(false);
+    expect(closedCount).toBe(0);
+
+    const okResult = await executeWorkspaceRemoveConfirm(
+      ws,
+      async () => true,
+      () => {
+        closedCount += 1;
+      },
+    );
+    expect(okResult).toBe(true);
+    expect(closedCount).toBe(1);
+  });
+
+  test("requestRemoveWorkspace removes empty workspaces immediately and stages confirmation when non-empty", async () => {
+    const { requestRemoveWorkspace } = await import(
+      "@/features/shell/sidebar/Sidebar"
+    );
+    const emptyWs = makeWorkspace({ id: "ws-empty", name: "empty" });
+    const fullWs = makeWorkspace({ id: "ws-full", name: "full" });
+    const removedIds: string[] = [];
+    const staged: Array<{ workspaceId: string; active: number }> = [];
+
+    installTestTransports({
+      agent: {
+        previewWorkspaceRemove: async (workspaceId) =>
+          workspaceId === "ws-empty"
+            ? {
+                workspaceId,
+                activeThreadCount: 0,
+                archivedThreadCount: 0,
+                scheduledTaskCount: 0,
+              }
+            : {
+                workspaceId,
+                activeThreadCount: 2,
+                archivedThreadCount: 1,
+                scheduledTaskCount: 0,
+              },
+        removeWorkspace: async (workspaceId) => {
+          removedIds.push(workspaceId);
+        },
+      },
+    });
+
+    await requestRemoveWorkspace(emptyWs, (target) => {
+      staged.push({
+        workspaceId: target.workspace.id,
+        active: target.preview.activeThreadCount,
+      });
+    });
+    expect(removedIds).toEqual(["ws-empty"]);
+    expect(staged).toEqual([]);
+
+    await requestRemoveWorkspace(fullWs, (target) => {
+      staged.push({
+        workspaceId: target.workspace.id,
+        active: target.preview.activeThreadCount,
+      });
+    });
+    expect(removedIds).toEqual(["ws-empty"]);
+    expect(staged).toEqual([{ workspaceId: "ws-full", active: 2 }]);
   });
 });

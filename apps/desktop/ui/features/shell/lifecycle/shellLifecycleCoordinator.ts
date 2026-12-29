@@ -20,7 +20,6 @@ import {
 } from "@/features/threads/submission";
 import { clearThreadUiState } from "@/features/threads/threadViewMemory";
 import { subscribeExecutionRootDeliverySync } from "@/features/workspace/delivery/executionRootDelivery";
-import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane/checkpointWorkbenchSync";
 import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import {
@@ -105,11 +104,6 @@ function cleanupClearedThread(threadId: string): void {
 // Wires all cross-store desktop lifecycle subscriptions and returns a single idempotent disposer.
 export function bootShellLifecycle(): () => void {
   syncUpdaterHostMetadata();
-  workspaceWriteLeaseStore
-    .getState()
-    .syncActiveMutatingRoots(
-      threadProjectionStore.getState().activeMutatingExecutionRoots,
-    );
 
   const initialManageWorktrees =
     useWorkbenchSyncStore.getState().pendingOpenManageWorktrees;
@@ -205,26 +199,6 @@ export function bootShellLifecycle(): () => void {
         state.lastClearedThread !== prev.lastClearedThread
       ) {
         cleanupClearedThread(state.lastClearedThread.threadId);
-      }
-    }),
-
-    threadProjectionStore.subscribe((next, prev) => {
-      if (
-        next.activeMutatingExecutionRoots !== prev.activeMutatingExecutionRoots
-      ) {
-        workspaceWriteLeaseStore
-          .getState()
-          .syncActiveMutatingRoots(next.activeMutatingExecutionRoots);
-      }
-    }),
-
-    useThreadActivityStore.subscribe((next, prev) => {
-      if (next.runningThreadIds === prev.runningThreadIds) return;
-      const projectionState = threadProjectionStore.getState();
-      for (const threadId of Object.keys(prev.runningThreadIds)) {
-        if (!(threadId in next.runningThreadIds)) {
-          projectionState.clearActiveMutatingRoot(threadId);
-        }
       }
     }),
   ];

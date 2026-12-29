@@ -9,7 +9,7 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { routeComposerDrop } from "@/features/threads/composer/composerDropRouter";
-import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
+import { annotateReferencesBeforeSubmit } from "@/features/threads/composer-editor/annotateReferencesBeforeSubmit";
 import { submitComposerTurn } from "@/features/threads/submission/turnSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
 import {
@@ -22,14 +22,14 @@ afterEach(() => {
 });
 
 describe("ExecutionRoot composer @ reference & drop forwarding", () => {
-  test("validateReferencesBeforeSubmit forwards workspaceId and worktreePath", async () => {
+  test("annotateReferencesBeforeSubmit forwards workspaceId and worktreePath", async () => {
     const calls: Array<{
       workspaceId: string;
       worktreePath?: string | null;
       references: WorkspaceReference[];
     }> = [];
 
-    const result = await validateReferencesBeforeSubmit({
+    const result = await annotateReferencesBeforeSubmit({
       workspaceId: "ws-1",
       worktreePath: "/wt/a/pamu",
       references: [{ relativePath: "src/wt.ts", label: "wt.ts", kind: "file" }],
@@ -42,7 +42,7 @@ describe("ExecutionRoot composer @ reference & drop forwarding", () => {
       },
     });
 
-    expect(result.ok).toBe(true);
+    expect(result.warningCount).toBe(0);
     expect(calls).toEqual([
       {
         workspaceId: "ws-1",
@@ -158,7 +158,6 @@ describe("ExecutionRoot composer @ reference & drop forwarding", () => {
       onSubmittingChange: () => {},
       onBeforeSend: () => {},
       onSuccess: () => {},
-      onInvalidReferences: () => {},
       onFailure: () => {},
       fallbackError: "send failed",
     });

@@ -42,7 +42,6 @@ export interface GitDiffViewerPaneProps {
   error: string | null;
   diffStyle: GitDiffViewStyle;
   wrapLines: boolean;
-  writeLeaseBusy: boolean;
   mutating: boolean;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
@@ -62,7 +61,6 @@ export function GitDiffViewerPane({
   error,
   diffStyle,
   wrapLines,
-  writeLeaseBusy,
   mutating,
   onDiffStyleChange,
   onToggleWrapLines,
@@ -137,7 +135,6 @@ export function GitDiffViewerPane({
         canOpenWorkspaceFile={canOpenWorkspaceFile}
         diffStyle={diffStyle}
         wrapLines={wrapLines}
-        writeLeaseBusy={writeLeaseBusy}
         mutating={mutating}
         onDiffStyleChange={onDiffStyleChange}
         onToggleWrapLines={onToggleWrapLines}

@@ -108,12 +108,7 @@ describe("checkpoint visibility and status badge rules", () => {
     expect(isCheckpointCardVisible("completed", null)).toBe(false);
     expect(isCheckpointCardVisible("completed", undefined)).toBe(false);
 
-    const activeStatuses: TurnStatus[] = [
-      "queued",
-      "starting",
-      "running",
-      "stopping",
-    ];
+    const activeStatuses: TurnStatus[] = ["starting", "running", "stopping"];
     for (const turnStatus of activeStatuses) {
       expect(
         isCheckpointCardVisible(
@@ -231,22 +226,10 @@ describe("resolveCheckpointRestoreAvailability", () => {
         expectedReason: "pending_interaction",
       },
       {
-        name: "queued turn",
-        checkpoint: makeCheckpoint(),
-        context: { activeTurnStatus: "queued" as const },
-        expectedReason: "turn_queued",
-      },
-      {
         name: "running turn",
         checkpoint: makeCheckpoint(),
         context: { activeTurnStatus: "running" as const },
         expectedReason: "turn_active",
-      },
-      {
-        name: "write lease busy",
-        checkpoint: makeCheckpoint(),
-        context: { writeLeaseBusy: true },
-        expectedReason: "write_lease_busy",
       },
     ] as const;
 

@@ -30,7 +30,6 @@ import {
   GitBranchSwitcher,
   shouldShowComposerGitPill,
   useWorkspaceGitStore,
-  useWriteLeaseBusy,
 } from "@/features/workspace/git";
 import { ThreadPullRequestsPanel } from "@/features/workspace/pull-requests";
 import {
@@ -351,7 +350,6 @@ export function DesktopShell() {
   const toggleSidePane = useLayoutStore((state) => state.toggleSidePane);
   const startNewThread = useNavigationStore((state) => state.startNewThread);
   const activeBranchPullRequest = useActiveBranchPullRequest();
-  const writeLeaseBusy = useWriteLeaseBusy();
   const activeRootKey = stage.activeExecutionRoot
     ? buildExecutionRootKey(
         stage.activeExecutionRoot.workspaceId,
@@ -435,7 +433,6 @@ export function DesktopShell() {
             onRelocateWorkspace={relocateWorkspaceWithPicker}
             onRestoreThread={restoreWorkspaceThread}
             onRequestDeleteThread={setPendingBannerDelete}
-            writeLeaseBusy={writeLeaseBusy}
             composerGitSlot={composerGitSlot}
             threadPullRequestsSlot={
               <ThreadPullRequestsPanel threadId={stage.activeThread.id} />

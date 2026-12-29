@@ -3,7 +3,7 @@
  * Validates non-empty branch names and surfaces localized backend errors without losing user input.
  * Exports a pure `GitCreateBranchDialogBody` for direct static-markup tests alongside the modal wrapper.
  */
-import { AlertCircle, GitBranch, Lock } from "lucide-react";
+import { AlertCircle, GitBranch } from "lucide-react";
 import type { FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -22,13 +22,11 @@ import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import type { TranslationKey } from "@/i18n";
 import { gitWorkflowStore, useGitWorkflowStore } from "./gitWorkflowStore";
 
 export interface GitCreateBranchDialogBodyProps {
   branchName: string;
-  writeLeaseBusy: boolean;
   mutationPending: boolean;
   errorKey: TranslationKey | null;
   errorDetail: string | null;
@@ -40,7 +38,6 @@ export interface GitCreateBranchDialogBodyProps {
 // Pure dialog body shared between the portal modal and static-markup tests across locales.
 export function GitCreateBranchDialogBody({
   branchName,
-  writeLeaseBusy,
   mutationPending,
   errorKey,
   errorDetail,
@@ -49,8 +46,7 @@ export function GitCreateBranchDialogBody({
   onCancel,
 }: GitCreateBranchDialogBodyProps) {
   const { t } = useTranslation();
-  const canSubmit =
-    !mutationPending && !writeLeaseBusy && branchName.trim().length > 0;
+  const canSubmit = !mutationPending && branchName.trim().length > 0;
   const localizedError = errorKey
     ? t(errorKey, { branch: branchName.trim() })
     : errorDetail;
@@ -76,15 +72,6 @@ export function GitCreateBranchDialogBody({
 
       <form onSubmit={handleSubmit} className="flex flex-col">
         <div className="flex flex-col gap-4 px-6 pb-5">
-          {writeLeaseBusy && (
-            <StatusAlert
-              tone="warning"
-              icon={<Lock />}
-              description={t("git.errorWriteLeaseBusy")}
-              className="rounded-xl py-2.5"
-            />
-          )}
-
           <FormField>
             <FormFieldLabel
               htmlFor="git-create-branch-name"
@@ -150,7 +137,6 @@ export function GitCreateBranchDialog() {
     (state) => state.createBranchErrorDetail,
   );
   const mutationPending = useGitWorkflowStore((state) => state.mutationPending);
-  const writeLeaseBusy = useWriteLeaseBusy();
 
   return (
     <Dialog
@@ -167,7 +153,6 @@ export function GitCreateBranchDialog() {
       >
         <GitCreateBranchDialogBody
           branchName={branchName}
-          writeLeaseBusy={writeLeaseBusy}
           mutationPending={mutationPending}
           errorKey={errorKey}
           errorDetail={errorDetail}

@@ -2,7 +2,7 @@
  * Unit tests for the shared workspace Git Zustand store (`workspaceGitStore`).
  * Covers source switching, lazy diff loading with stale-generation cancellation,
  * bounded LRU diff caching & `onGitChanged` invalidation, file/batch stage & unstage,
- * write-lease busy read-only protection, and non-Git / git-unavailable states.
+ * and non-Git / git-unavailable states.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type {
@@ -12,13 +12,10 @@ import type {
   GitStatusSnapshot,
 } from "@pamu/contracts";
 import {
-  createCommandFailure,
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 // Creates a main execution-root target fixture for Git store tests.
@@ -108,7 +105,6 @@ function buildGitSnapshot(
       userName: "Tester",
       userEmail: "tester@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy: false,
       ...options?.summary,
     },
     unstaged,
@@ -239,7 +235,6 @@ describe("workspaceGitStore", () => {
         userName: "Tester",
         userEmail: "tester@pamu.local",
         operationInProgress: null,
-        writeLeaseBusy: false,
       },
       unstaged: [
         makeEntry({ path: "src/slow.ts", kind: "modified" }),
@@ -339,7 +334,6 @@ describe("workspaceGitStore", () => {
         userName: null,
         userEmail: null,
         operationInProgress: null,
-        writeLeaseBusy: false,
       },
       unstaged: entries,
       staged: [],
@@ -361,49 +355,6 @@ describe("workspaceGitStore", () => {
     }
     expect(store.getState().diffCacheOrder.length).toBe(3);
     expect(Object.keys(store.getState().diffCache).length).toBe(3);
-  });
-
-  test("allows read-only status & diff inspection while blocking stage/unstage under active write lease", async () => {
-    const busySnapshot = buildGitSnapshot("ws-busy", {
-      summary: { writeLeaseBusy: true },
-      unstaged: [makeEntry({ path: "src/app.ts", kind: "modified" })],
-    });
-    installTestTransports({
-      agent: {
-        getGitStatus: async () => busySnapshot,
-        getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
-        stageGitFiles: async () => {
-          throw createCommandFailure(
-            "git_write_lease_busy",
-            "Active agent turn holds workspace write lease",
-          );
-        },
-      },
-    });
-
-    const writeLease = createWorkspaceWriteLeaseStore();
-    const store = createWorkspaceGitStore(MAX_CACHED_GIT_DIFFS, writeLease);
-    await store.getState().bindExecutionRoot(mainRoot("ws-busy"));
-
-    // Read-only status and diff remain fully functional.
-    expect(store.getState().status?.summary.writeLeaseBusy).toBe(true);
-    expect(store.getState().isWriteLeaseBusy()).toBe(true);
-    expect(store.getState().activeDiff?.path).toBe("src/app.ts");
-
-    // Pre-flight stage is blocked without latching `mutationWriteLeaseBlocked` or losing diff.
-    const ok = await store.getState().stageFiles(["src/app.ts"]);
-    expect(ok).toBe(false);
-    expect(writeLease.getState().mutationWriteLeaseBlocked).toBe(false);
-    expect(store.getState().mutationError).toBeTruthy();
-    expect(store.getState().status?.unstaged.length).toBe(1);
-
-    // When host rejects a write with `git_write_lease_busy`, `mutationWriteLeaseBlocked` latches cleanly.
-    writeLease.getState().syncFromSnapshot(false);
-    expect(store.getState().isWriteLeaseBusy()).toBe(false);
-    const hostRejected = await store.getState().stageFiles(["src/app.ts"]);
-    expect(hostRejected).toBe(false);
-    expect(writeLease.getState().mutationWriteLeaseBlocked).toBe(true);
-    expect(store.getState().isWriteLeaseBusy()).toBe(true);
   });
 
   test("handles non-Git repository and git_unavailable statuses cleanly without diff fetches", async () => {

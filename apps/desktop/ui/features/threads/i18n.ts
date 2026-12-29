@@ -348,7 +348,7 @@ export const threadsLocale = defineLocaleBundle({
       historyPlaceholder: "历史侧聊",
       emptyTitle: "围绕选段发起侧聊",
       emptyDescription:
-        "默认只读模式，不会修改主对话进度或阻塞当前目录的写操作。",
+        "继承主对话的初始权限模式，可独立切换且不修改主对话进度。",
       composerPlaceholder: "输入追问内容…",
       closeTabAria: "关闭侧聊页签：{{title}}",
       parentUnavailable: "未找到关联的主对话。",
@@ -722,7 +722,7 @@ export const threadsLocale = defineLocaleBundle({
       historyPlaceholder: "Previous side chats",
       emptyTitle: "Ask about this selection",
       emptyDescription:
-        "Runs in read-only mode without affecting the main chat or blocking workspace writes.",
+        "Inherits the parent chat's permission mode and can be switched independently without affecting the main chat.",
       composerPlaceholder: "Ask a follow-up question…",
       closeTabAria: "Close side chat tab: {{title}}",
       parentUnavailable: "Parent chat unavailable.",

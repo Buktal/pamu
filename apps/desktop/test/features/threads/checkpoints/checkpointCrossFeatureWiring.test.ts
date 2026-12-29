@@ -212,7 +212,6 @@ function makeSnapshot(
         permissionMode: "auto_edit",
         attachments: [],
         references: [],
-        queue: null,
         error: null,
         items: [],
         failure: null,
@@ -260,7 +259,6 @@ function makeGitStatus(unstagedPaths: string[]): GitStatusSnapshot {
       userName: "Pamu",
       userEmail: "pamu@local",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     unstaged: unstagedPaths.map((path) => ({
       path,
@@ -475,6 +473,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
             unavailableCount: 0,
             canApply: true,
             blockedReason: null,
+            otherActiveThreadCount: 0,
           };
           return preview;
         },
@@ -580,7 +579,6 @@ describe("Cross-feature Checkpoint UI wiring", () => {
           restoreContext: {
             activeTurnStatus: null,
             hasPendingInteraction: false,
-            writeLeaseBusy: false,
             workspaceMissing: false,
             worktreeMissing: false,
           },

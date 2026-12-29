@@ -203,10 +203,9 @@ export function finishQueuedFollowupEditInComposer(params: {
     };
   }
 
-  const wasPausedForItem =
-    store.pausedOnInvalidRefByThread[threadId] ===
-      existingSession.editingItemId ||
-    Boolean(existingSession.invalidValidations?.length);
+  const hadInvalidAnnotations = Boolean(
+    existingSession.invalidValidations?.length,
+  );
   const session = store.finishEditing(threadId, mode, updated);
   if (!session) return false;
 
@@ -227,9 +226,8 @@ export function finishQueuedFollowupEditInComposer(params: {
   reloadPersistedDraftIntoEditor(threadId, editorHandle);
   drafts.setThreadSendError(threadId, null);
 
-  if (mode === "save" && wasPausedForItem) {
+  if (mode === "save" && hadInvalidAnnotations) {
     const nextStore = useFollowupQueueStore.getState();
-    nextStore.markInvalidRefPause(threadId, null);
     if (
       resumeIdleAfterInvalidSave &&
       (nextStore.queuesByThread[threadId]?.length ?? 0) > 0
@@ -256,11 +254,6 @@ export interface FollowupDispatchContext {
   attachmentsNotReadyMessage?: string;
   onInterrupt?: FollowupInterruptHandler;
   onSendDirectPrompt: DirectFollowupSender;
-  onInvalidQueuedItem?: (
-    item: QueuedFollowupItem,
-    invalidCount: number,
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => void;
 }
 
 // Validates and enqueues a composer snapshot (including attachments and quotes) or saves an active edit.
@@ -357,18 +350,13 @@ export function enqueueComposerFollowup(params: {
   return null;
 }
 
-// Dispatches one dequeued follow-up item under the single-flight dispatch lock with rollback on block/invalid refs.
+// Dispatches one dequeued follow-up item under the single-flight dispatch lock with rollback on block.
 function dispatchDequeuedFollowupItem(params: {
   threadId: string;
   item: QueuedFollowupItem;
   onSendDirectPrompt: DirectFollowupSender;
-  onInvalidQueuedItem?: (
-    item: QueuedFollowupItem,
-    invalidCount: number,
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => void;
 }): void {
-  const { threadId, item, onSendDirectPrompt, onInvalidQueuedItem } = params;
+  const { threadId, item, onSendDirectPrompt } = params;
   void onSendDirectPrompt(item.text, item.references ?? [], {
     richDraft: item.richDraft ?? null,
     attachments: item.attachments ?? [],
@@ -380,16 +368,6 @@ function dispatchDequeuedFollowupItem(params: {
         if (outcome.status === "blocked") {
           nextStore.requeueFront(threadId, item);
           nextStore.setPauseReason(threadId, "stopped");
-        } else if (outcome.status === "invalid_references") {
-          nextStore.requeueFront(threadId, item);
-          nextStore.markInvalidRefPause(threadId, item.id);
-          onInvalidQueuedItem?.(
-            item,
-            outcome.invalidCount,
-            outcome.validations,
-          );
-        } else if (nextStore.pausedOnInvalidRefByThread[threadId] === item.id) {
-          nextStore.markInvalidRefPause(threadId, null);
         }
       },
       () => {
@@ -415,11 +393,6 @@ export function flushQueuedFollowupOnTransition(params: {
   hasPendingProviderSwitch: boolean;
   queuedCount: number;
   onSendDirectPrompt: DirectFollowupSender;
-  onInvalidQueuedItem?: (
-    item: QueuedFollowupItem,
-    invalidCount: number,
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => void;
 }): void {
   const {
     threadId,
@@ -432,7 +405,6 @@ export function flushQueuedFollowupOnTransition(params: {
     hasPendingProviderSwitch,
     queuedCount,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   } = params;
   if (!snapshotHydrated) return;
   const store = useFollowupQueueStore.getState();
@@ -489,7 +461,6 @@ export function flushQueuedFollowupOnTransition(params: {
     threadId,
     item: next,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   });
 }
 
@@ -591,7 +562,6 @@ export function sendQueuedFollowupNow(
     attachmentsNotReadyMessage,
     onInterrupt,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   } = params;
   const resolvedEditor = getEditorHandle?.() ?? editorHandle;
   if (
@@ -617,7 +587,6 @@ export function sendQueuedFollowupNow(
   }
   const latestStore = useFollowupQueueStore.getState();
   latestStore.setPauseReason(threadId, null);
-  latestStore.markInvalidRefPause(threadId, null);
   if (activeTurnRunning) {
     latestStore.setPendingImmediateItem(threadId, itemId);
     latestStore.setThreadBusy(threadId, true);
@@ -647,7 +616,6 @@ export function sendQueuedFollowupNow(
     threadId,
     item,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   });
 }
 
@@ -679,7 +647,6 @@ export function resumePausedFollowupQueue(
 ): void {
   const store = useFollowupQueueStore.getState();
   store.setPauseReason(params.threadId, null);
-  store.markInvalidRefPause(params.threadId, null);
   if (params.activeTurnRunning) return;
   const headId =
     store.pendingImmediateOverflowByThread[params.threadId]?.id ??
@@ -696,11 +663,6 @@ export function flushFollowupFromProjectionSnapshot(params: {
   exitSettling: boolean;
   hasPendingProviderSwitch: boolean;
   onSendDirectPrompt: DirectFollowupSender;
-  onInvalidQueuedItem?: (
-    item: QueuedFollowupItem,
-    invalidCount: number,
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => void;
 }): void {
   const {
     threadId,
@@ -709,7 +671,6 @@ export function flushFollowupFromProjectionSnapshot(params: {
     exitSettling,
     hasPendingProviderSwitch,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   } = params;
   const queuedCount =
     useFollowupQueueStore.getState().queuesByThread[threadId]?.length ?? 0;
@@ -724,7 +685,6 @@ export function flushFollowupFromProjectionSnapshot(params: {
     hasPendingProviderSwitch,
     queuedCount,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   });
 }
 
@@ -735,9 +695,8 @@ export function removeQueuedFollowupFromComposer(params: {
   editorHandle?: ComposerEditorHandle | null;
   resumeIdleIfPaused?: boolean;
 }): void {
-  const { threadId, itemId, editorHandle, resumeIdleIfPaused = false } = params;
+  const { threadId, itemId, editorHandle } = params;
   const store = useFollowupQueueStore.getState();
-  const wasPaused = store.pausedOnInvalidRefByThread[threadId] === itemId;
   const { removedItem, clearedEdit } = store.remove(threadId, itemId);
   const removedAttachments = removedItem?.attachments ?? [];
   cancelDetachedStagedAttachments(removedAttachments, new Set());
@@ -757,40 +716,15 @@ export function removeQueuedFollowupFromComposer(params: {
     reloadPersistedDraftIntoEditor(threadId, editorHandle);
     useDraftStore.getState().setThreadSendError(threadId, null);
   }
-
-  if (wasPaused) {
-    const nextStore = useFollowupQueueStore.getState();
-    nextStore.markInvalidRefPause(threadId, null);
-    if (
-      resumeIdleIfPaused &&
-      (nextStore.queuesByThread[threadId]?.length ?? 0) > 0
-    ) {
-      nextStore.setThreadBusy(threadId, true);
-    }
-  }
 }
 
-// Reorders a queued follow-up item and resumes an idle paused queue when a different item moves to the head.
+// Reorders a queued follow-up item within the thread's pending queue.
 export function reorderQueuedFollowupInComposer(params: {
   threadId: string;
   itemId: string;
   direction: "up" | "down";
   resumeIdleIfPaused?: boolean;
 }): void {
-  const { threadId, itemId, direction, resumeIdleIfPaused = false } = params;
-  const store = useFollowupQueueStore.getState();
-  store.reorder(threadId, itemId, direction);
-  if (!resumeIdleIfPaused) return;
-  const nextStore = useFollowupQueueStore.getState();
-  const pausedId = nextStore.pausedOnInvalidRefByThread[threadId];
-  const nextHead = nextStore.queuesByThread[threadId]?.[0];
-  if (
-    pausedId &&
-    nextHead &&
-    nextHead.id !== pausedId &&
-    !nextStore.editingByThread[threadId]
-  ) {
-    nextStore.markInvalidRefPause(threadId, null);
-    nextStore.setThreadBusy(threadId, true);
-  }
+  const { threadId, itemId, direction } = params;
+  useFollowupQueueStore.getState().reorder(threadId, itemId, direction);
 }

@@ -40,6 +40,7 @@ const WS_ONE: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 const WS_TWO: Workspace = {
@@ -53,6 +54,7 @@ const WS_TWO: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 // Creates a minimal archived thread fixture for static markup checks.

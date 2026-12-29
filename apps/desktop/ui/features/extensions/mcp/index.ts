@@ -1,6 +1,5 @@
 /**
- * Narrow public facade for External MCP management settings, redacted trust review modal,
- * and failure diagnostic popover.
+ * Narrow public facade for External MCP management settings and failure diagnostic popover.
  */
 export { ExternalMcpFormDialogBody } from "./ExternalMcpFormDialog";
 export { McpToolsListPanel } from "./ExternalMcpRow";
@@ -24,4 +23,3 @@ export {
   NativeMcpImportDialogBody,
   suggestUniqueNativeImportName,
 } from "./NativeMcpImportDialog";
-export { WorkspaceTrustReviewDialogBody } from "./WorkspaceTrustReviewDialog";

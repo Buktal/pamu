@@ -18,7 +18,7 @@ import {
   toTurnAttachmentMetas,
   useComposerAttachmentStore,
 } from "@/features/threads/composer";
-import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
+import { annotateReferencesBeforeSubmit } from "@/features/threads/composer-editor/annotateReferencesBeforeSubmit";
 import {
   handoffFailedHomeSubmission,
   readComposerSubmissionSnapshot,
@@ -86,9 +86,8 @@ export interface ExecuteHomeNewWorktreeSubmissionParams {
     customBranchReserved: string;
     customBranchTooLong: string;
     customBranchInvalidChars: string;
-    invalidReferencesBlocked: (count: number) => string;
   };
-  validateReferences?: typeof validateReferencesBeforeSubmit;
+  validateReferences?: typeof annotateReferencesBeforeSubmit;
 }
 
 // Guards and validates a new-worktree Home submission across async `@` reference checks.
@@ -111,7 +110,7 @@ export async function executeHomeNewWorktreeSubmission(
     setComposerError,
     setIsSubmitting,
     messages,
-    validateReferences = validateReferencesBeforeSubmit,
+    validateReferences = annotateReferencesBeforeSubmit,
   } = params;
   if (!guard.tryEnterPreparation()) return false;
   setIsSubmitting(true);
@@ -151,12 +150,6 @@ export async function executeHomeNewWorktreeSubmission(
         applyValidations: (validations) =>
           editorHandle?.applyReferenceValidations(validations) ?? 0,
       });
-      if (!refCheck.ok) {
-        setComposerError(
-          messages.invalidReferencesBlocked(refCheck.invalidCount),
-        );
-        return false;
-      }
       validatedReferences = refCheck.references;
     }
 
@@ -303,11 +296,6 @@ async function submitHomeDraftTurn(
         clearSubmittedAttachments();
       }
     },
-    onInvalidReferences: (invalidCount) => {
-      setComposerError(
-        t("composer.invalidReferencesBlocked", { count: invalidCount }),
-      );
-    },
     onFailure: (message, ctx) => {
       if (ctx.threadId && ctx.submission) {
         handoffFailedHomeSubmission({
@@ -389,8 +377,6 @@ async function executeHomeSubmission(
         customBranchReserved: t("worktreeFlow.customBranchReserved"),
         customBranchTooLong: t("worktreeFlow.customBranchTooLong"),
         customBranchInvalidChars: t("worktreeFlow.customBranchInvalidChars"),
-        invalidReferencesBlocked: (count) =>
-          t("composer.invalidReferencesBlocked", { count }),
       },
     });
     return;

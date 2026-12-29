@@ -13,7 +13,6 @@ import {
   MAX_PROJECT_RULE_PREVIEW_BYTES,
   MAX_SKILL_DESCRIPTION_CHARS,
   MAX_USER_EXTERNAL_MCP_SERVERS,
-  MAX_WORKSPACE_EXTENSION_TRUST_RECORDS,
   MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
   MAX_WORKSPACE_PROJECT_RULES,
   MAX_WORKSPACE_SKILLS,
@@ -32,10 +31,8 @@ import {
   createExternalMcpServer,
   deleteExternalMcpServer,
   getWorkspaceExtensions,
-  grantWorkspaceExtensionTrust,
   listExternalMcpServers,
   probeExternalMcp,
-  revokeWorkspaceExtensionTrust,
   setWorkspaceExtensionOverride,
   updateExternalMcpServer,
 } from "@/agent/extensions";
@@ -50,7 +47,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
     expect(CURRENT_SETTINGS_VERSION).toBe(1);
     expect(MAX_USER_EXTERNAL_MCP_SERVERS).toBe(64);
     expect(MAX_WORKSPACE_EXTERNAL_MCP_SERVERS).toBe(64);
-    expect(MAX_WORKSPACE_EXTENSION_TRUST_RECORDS).toBe(256);
     expect(MAX_WORKSPACE_PROJECT_RULES).toBe(32);
     expect(MAX_PROJECT_RULE_PREVIEW_BYTES).toBe(100 * 1024);
     expect(MAX_WORKSPACE_SKILLS).toBe(128);
@@ -64,12 +60,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       "external_mcp_limit_reached",
       "external_mcp_not_found",
       "external_mcp_invalid_config",
-      "external_mcp_untrusted",
       "external_mcp_disabled",
       "external_mcp_probe_failed",
       "external_mcp_probe_timeout",
-      "workspace_extension_trust_limit_reached",
-      "workspace_extension_trust_corrupt",
       "workspace_extension_not_ready",
     ] as const) {
       expect(COMMAND_FAILURE_CODES).toContain(code);
@@ -82,6 +75,14 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       expect(decoded.code).toBe(code);
       expect(decoded.errorId).toBe("err-ext-1");
     }
+
+    for (const removed of [
+      "external_mcp_untrusted",
+      "workspace_extension_trust_limit_reached",
+      "workspace_extension_trust_corrupt",
+    ]) {
+      expect(COMMAND_FAILURE_CODES).not.toContain(removed as never);
+    }
   });
 
   test("maps all host external MCP and runtime extension commands onto exact Tauri IPC names", async () => {
@@ -93,8 +94,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         shell_clone_external_mcp_server: () => ({}),
         shell_delete_external_mcp_server: () => undefined,
         agent_get_workspace_extensions: () => ({}),
-        agent_grant_workspace_extension_trust: () => [],
-        agent_revoke_workspace_extension_trust: () => undefined,
         agent_set_workspace_extension_override: () => ({}),
         agent_probe_external_mcp: () => ({}),
       },
@@ -126,19 +125,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       workspaceId: "ws-1",
       forceRefresh: true,
     });
-    await grantWorkspaceExtensionTrust({
-      workspaceId: "ws-1",
-      items: [
-        {
-          extensionKind: "mcp_server",
-          extensionKey: "repo-mcp",
-          declarationDigest: "a".repeat(64),
-        },
-      ],
-    });
-    await revokeWorkspaceExtensionTrust({
-      workspaceId: "ws-1",
-    });
     await setWorkspaceExtensionOverride({
       workspaceId: "ws-1",
       extensionKind: "mcp_server",
@@ -157,8 +143,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
       "shell_clone_external_mcp_server",
       "shell_delete_external_mcp_server",
       "agent_get_workspace_extensions",
-      "agent_grant_workspace_extension_trust",
-      "agent_revoke_workspace_extension_trust",
       "agent_set_workspace_extension_override",
       "agent_probe_external_mcp",
     ]);
@@ -220,22 +204,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
           skillsTruncated: false,
           mcpServers: [],
           workspaceMcpTruncated: false,
-          nativeConfigNotices: [],
           diagnostics: [],
-          untrustedCount: 0,
           failedMcpCount: 0,
-          untrustedDigest: "",
         }),
-        grantWorkspaceExtensionTrust: async (req) =>
-          req.items.map((item) => ({
-            workspaceId: req.workspaceId,
-            extensionKind: item.extensionKind,
-            extensionKey: item.extensionKey,
-            declarationDigest: item.declarationDigest,
-            grantedAt: 1000,
-            updatedAt: 1000,
-          })),
-        revokeWorkspaceExtensionTrust: async () => {},
         setWorkspaceExtensionOverride: async (req) => ({
           workspaceId: req.workspaceId,
           extensionKind: req.extensionKind,
@@ -277,18 +248,6 @@ describe("workspace extensions and external MCP transport and contracts", () => 
 
     const snap = await getWorkspaceExtensions({ workspaceId: "ws-1" });
     expect(snap.workspaceId).toBe("ws-1");
-    const trusts = await grantWorkspaceExtensionTrust({
-      workspaceId: "ws-1",
-      items: [
-        {
-          extensionKind: "mcp_server",
-          extensionKey: "repo-mcp",
-          declarationDigest: "b".repeat(64),
-        },
-      ],
-    });
-    expect(trusts).toHaveLength(1);
-    await revokeWorkspaceExtensionTrust({ workspaceId: "ws-1" });
     const override = await setWorkspaceExtensionOverride({
       workspaceId: "ws-1",
       extensionKind: "mcp_server",

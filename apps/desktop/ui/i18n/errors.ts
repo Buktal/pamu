@@ -43,8 +43,6 @@ const zhErrorCodes = {
   subscription_state_unavailable: "无法建立对话实时更新，请重试。",
   host_command_failed: "操作执行失败，请查看错误详情或日志。",
   unknown_failure: "发生未预期错误，请保留 Pamu 错误编号以便排查。",
-  git_write_lease_busy:
-    "当前工作区有正在执行的智能体回复，请等待完成或停止后再执行 Git 写操作。",
   git_unavailable: "当前环境未检测到可用的本机 git 命令。",
   git_not_repository: "当前工作区不在 Git 仓库内。",
   git_empty_commit_message: "提交说明不能为空。",
@@ -90,9 +88,7 @@ const zhErrorCodes = {
     "当前对话或工作目录正在执行其他操作，暂时无法恢复检查点。",
   checkpoint_restore_failed:
     "执行检查点恢复时发生错误，已尝试回退到恢复前状态。",
-  terminal_execution_root_limit_reached:
-    "当前目录活跃终端会话数量已达上限（最多 4 个），请先停止或关闭不再使用的终端。",
-  terminal_global_limit_reached: "全部活跃终端会话数量已达上限（最多 8 个）。",
+  terminal_global_limit_reached: "全部活跃终端会话数量已达上限（最多 64 个）。",
   terminal_write_too_large: "单次终端输入不能超过 64 KB。",
   terminal_not_found: "终端会话不存在。",
   terminal_not_running: "终端会话当前未在运行。",
@@ -103,8 +99,6 @@ const zhErrorCodes = {
   workspace_path_not_directory: "目标路径不是目录。",
   workspace_entry_unreadable: "无法读取指定的工作区文件或目录。",
   invalid_workspace_path: "工作区路径越界或包含不允许访问的路径。",
-  invalid_workspace_reference:
-    "包含无效的工作区引用，请移除或恢复目标文件后重试。",
   attachment_count_limit_exceeded: "单次发送最多可附带 8 个附件。",
   attachment_size_limit_exceeded: "单次发送附件合计体积不能超过 50 MB。",
   attachment_not_found: "待发送附件不存在或已过期，请重新添加。",
@@ -137,7 +131,6 @@ const zhErrorCodes = {
   scheduled_task_already_running: "该定时任务当前正在运行，请稍后重试。",
   command_conflict: "该操作编号已用于其他消息。",
   workspace_not_found: "请选择有效的工作区目录。",
-  workspace_has_threads: "该工作区仍有对话，无法直接移除。",
   workspace_limit_reached: "已登记的工作区数量已达上限。",
   invalid_worktree_directory:
     "工作副本目录无效，请选择非磁盘或文件系统根目录的完整路径。",
@@ -158,7 +151,8 @@ const zhErrorCodes = {
     "创建工作副本超时（超过 120 秒），已自动终止并回滚。",
   worktree_create_cancelled: "已取消创建工作副本，临时目录已清理。",
   worktree_removing: "该工作副本正在移除中，暂不可发起新操作。",
-  worktree_busy: "该工作副本正被运行中的回复或终端占用，请先结束占用后重试。",
+  worktree_busy:
+    "该工作副本正被运行中的回复或创建任务占用，请先结束占用后重试。",
   worktree_dirty:
     "该工作副本存在未提交或未跟踪改动，需要勾选强制移除确认后再操作。",
   worktree_locked: "该工作副本处于锁定状态，需要勾选强制移除确认后再操作。",
@@ -227,18 +221,12 @@ const zhErrorCodes = {
   external_mcp_not_found: "找不到指定的外部 MCP 服务。",
   external_mcp_invalid_config:
     "外部 MCP 或扩展配置无效，请检查命令、地址及请求头格式后重试。",
-  external_mcp_untrusted:
-    "该工作区外部 MCP 尚未授权，请先在设置页审查并授权后再连接或测试。",
   external_mcp_disabled:
     "该外部 MCP 服务当前已禁用，请先开启启用开关后再测试连接。",
   external_mcp_probe_failed:
     "外部 MCP 测试连接失败，请展开诊断详情查看失败阶段与日志。",
   external_mcp_probe_timeout:
     "外部 MCP 测试连接超时，请检查目标命令或网络连通性后重试。",
-  workspace_extension_trust_limit_reached:
-    "当前工作区的扩展授权记录已达上限（最多 256 条），请先撤销不再使用的授权后重试。",
-  workspace_extension_trust_corrupt:
-    "工作区扩展授权记录校验失败，出于安全考虑已阻止启用这些扩展。",
   workspace_extension_not_ready: "当前暂不支持该工作区扩展或外部 MCP 操作。",
 } satisfies Record<CommandFailureCode, string>;
 
@@ -302,8 +290,6 @@ const enErrorCodes = {
     "The snapshot database failed SQLite integrity verification.",
   backup_missing_baseline_tables:
     "The snapshot database is missing required tables.",
-  git_write_lease_busy:
-    "An agent reply is still running in this workspace. Wait for it to finish or stop it before running Git write operations.",
   git_unavailable: "No usable local git CLI was detected on this machine.",
   git_not_repository: "This workspace is not inside a Git repository.",
   git_empty_commit_message: "Commit message cannot be empty.",
@@ -355,10 +341,8 @@ const enErrorCodes = {
     "Checkpoint restore is currently blocked by an active operation in this chat or working folder.",
   checkpoint_restore_failed:
     "Checkpoint restore failed. Pamu attempted to roll back to the pre-restore state.",
-  terminal_execution_root_limit_reached:
-    "This folder has reached the maximum of 4 active terminal sessions. Stop or close an unused terminal first.",
   terminal_global_limit_reached:
-    "The limit of 8 active terminal sessions has been reached.",
+    "The limit of 64 active terminal sessions has been reached.",
   terminal_write_too_large:
     "A single terminal input write cannot exceed 64 KB.",
   terminal_not_found: "The terminal session no longer exists.",
@@ -374,8 +358,6 @@ const enErrorCodes = {
     "Unable to read the requested workspace file or directory.",
   invalid_workspace_path:
     "The workspace path is outside the allowed workspace boundary.",
-  invalid_workspace_reference:
-    "One or more workspace references are invalid. Remove or restore the target files and try again.",
   attachment_count_limit_exceeded:
     "A single message can include at most 8 attachments.",
   attachment_size_limit_exceeded:
@@ -419,8 +401,6 @@ const enErrorCodes = {
     "This scheduled task is already running. Try again after it finishes.",
   command_conflict: "This action ID was already used for another message.",
   workspace_not_found: "Please choose a valid workspace folder.",
-  workspace_has_threads:
-    "This workspace still has chats and cannot be removed directly.",
   workspace_limit_reached:
     "The maximum number of registered workspaces has been reached.",
   invalid_worktree_directory:
@@ -449,7 +429,8 @@ const enErrorCodes = {
     "Worktree copy creation was cancelled and temporary files were cleaned up.",
   worktree_removing:
     "This worktree copy is currently being removed and cannot accept new actions.",
-  worktree_busy: "This worktree copy is busy with an active reply or terminal.",
+  worktree_busy:
+    "This worktree copy is busy with an active reply or creation task.",
   worktree_dirty:
     "This worktree copy has uncommitted or untracked changes. Confirm force removal to discard them.",
   worktree_locked:
@@ -537,18 +518,12 @@ const enErrorCodes = {
     "The specified external MCP server could not be found.",
   external_mcp_invalid_config:
     "The external MCP or extension configuration is invalid. Check the command, URL, and header format.",
-  external_mcp_untrusted:
-    "This workspace external MCP server has not been authorized yet. Review and authorize it in Settings first.",
   external_mcp_disabled:
     "This external MCP server is currently disabled. Enable it before testing the connection.",
   external_mcp_probe_failed:
     "External MCP connection test failed. Open diagnostics to inspect the failure stage and scrubbed error output.",
   external_mcp_probe_timeout:
     "External MCP connection test timed out. Check the server command or network reachability and retry.",
-  workspace_extension_trust_limit_reached:
-    "This workspace has reached the limit of 256 extension trust records. Revoke unused grants and try again.",
-  workspace_extension_trust_corrupt:
-    "Workspace extension trust records failed verification. Pamu blocked these workspace extensions for safety.",
   workspace_extension_not_ready:
     "This workspace extension or external MCP action is not currently available.",
 } satisfies Record<CommandFailureCode, string>;
@@ -600,12 +575,6 @@ export const errorsLocale = defineLocaleBundle({
         cliMissingNode: "未在 PATH 中找到 Node.js，请先安装 Node.js。",
         cliMissingStream: "无法读取命令行工具的输出。",
         cliSubprocessLimit: "同时运行的后台工具数量已达上限，请稍后再试。",
-        noticeAcpMcpJson:
-          "Pamu 不会注入未授权的 .mcp.json 服务，但部分 ACP 智能体可能会直接读取工作区中的 .mcp.json 文件。",
-        noticeAntigravityGeminiSettings:
-          "当前工作区包含 .gemini/settings.json；Antigravity 暂不支持在未授权时阻止其自动读取该文件。",
-        noticeRemoteOpenCodeConfig:
-          "远端 OpenCode 服务会自行决定是否加载项目配置，Pamu 无法在远端关闭该行为。",
         elicitationYes: "是",
         elicitationNo: "否",
       },
@@ -674,12 +643,6 @@ export const errorsLocale = defineLocaleBundle({
         cliMissingStream: "Could not read output from the CLI tool.",
         cliSubprocessLimit:
           "Too many background tools are running at once. Try again shortly.",
-        noticeAcpMcpJson:
-          "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly.",
-        noticeAntigravityGeminiSettings:
-          "This workspace contains .gemini/settings.json; Antigravity does not currently provide a switch to block loading it automatically.",
-        noticeRemoteOpenCodeConfig:
-          "The remote OpenCode server controls project config loading; Pamu cannot disable it on remote servers.",
         elicitationYes: "Yes",
         elicitationNo: "No",
       },

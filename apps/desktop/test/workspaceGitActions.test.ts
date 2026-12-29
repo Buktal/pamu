@@ -10,7 +10,6 @@ import {
   resetTestTransports,
 } from "#test/support/transportHarness";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 
 afterEach(() => {
   resetTestTransports();
@@ -45,7 +44,6 @@ function makeSnapshot(
       userName: "Test User",
       userEmail: "test@example.com",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     unstaged: [],
     staged: [],
@@ -97,7 +95,7 @@ describe("local Git discard/stash/fetch/pull store actions", () => {
       },
     });
 
-    const store = createWorkspaceGitStore(16, createWorkspaceWriteLeaseStore());
+    const store = createWorkspaceGitStore(16);
     await store.getState().bindExecutionRoot({
       workspaceId: "ws-1",
       worktreePath: null,
@@ -121,36 +119,5 @@ describe("local Git discard/stash/fetch/pull store actions", () => {
       "fetch",
       "pull",
     ]);
-  });
-
-  test("blocks discard/fetch/pull/stash mutations when write lease is busy", async () => {
-    const writeLease = createWorkspaceWriteLeaseStore();
-    writeLease.getState().syncFromSnapshot(true);
-
-    installTestTransports({
-      agent: {
-        getGitStatus: async () => makeSnapshot(),
-        getGitDiff: async () => {
-          throw new Error("unused");
-        },
-        stageGitFiles: async () => makeSnapshot(),
-        unstageGitFiles: async () => makeSnapshot(),
-        discardGitFiles: async () => {
-          throw new Error("must not run while write lease is busy");
-        },
-      },
-    });
-
-    const store = createWorkspaceGitStore(16, writeLease);
-    await store.getState().bindExecutionRoot({
-      workspaceId: "ws-1",
-      worktreePath: null,
-      rootKey: "ws-1",
-      executionRootKey: "ws-1",
-    });
-    writeLease.getState().syncFromSnapshot(true);
-
-    expect(await store.getState().discardFiles(["README.md"])).toBe(false);
-    expect(store.getState().mutationError).not.toBeNull();
   });
 });
