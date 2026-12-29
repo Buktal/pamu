@@ -110,6 +110,7 @@ export interface UpdateDialogViewModel {
   footerMode: "confirm_active_work" | "standard";
   secondaryActionLabelKey:
     | "updater.backgroundDownloadAction"
+    | "updater.closeAction"
     | "updater.laterAction";
   primaryAction: UpdateDialogPrimaryActionModel;
   settlingStatusKey: "updater.statusPreparing" | "updater.statusInstalling";
@@ -292,10 +293,25 @@ function resolveUpdateDialogCopyKeys(
         titleKey: "updater.dialogTitleAvailable",
         descriptionKey: "updater.dialogDescriptionAvailable",
       };
-    default:
+    case "up-to-date":
       return {
         titleKey: "updater.dialogTitleIdle",
         descriptionKey: "updater.statusUpToDate",
+      };
+    case "checking":
+      return {
+        titleKey: "updater.dialogTitleIdle",
+        descriptionKey: "updater.statusChecking",
+      };
+    case "disabled":
+      return {
+        titleKey: "updater.dialogTitleIdle",
+        descriptionKey: "updater.statusDisabledDesktop",
+      };
+    default:
+      return {
+        titleKey: "updater.dialogTitleIdle",
+        descriptionKey: "updater.statusIdle",
       };
   }
 }
@@ -397,7 +413,9 @@ export function deriveUpdateDialogViewModel(params: {
     secondaryActionLabelKey:
       state.status === "downloading"
         ? "updater.backgroundDownloadAction"
-        : "updater.laterAction",
+        : state.status === "available" || state.status === "downloaded"
+          ? "updater.laterAction"
+          : "updater.closeAction",
     primaryAction: deriveUpdateDialogPrimaryAction(
       state,
       showManualDownloadBanner,

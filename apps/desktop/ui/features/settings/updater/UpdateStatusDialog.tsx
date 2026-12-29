@@ -320,10 +320,10 @@ function UpdateDialogMainContent({
         <section
           data-testid="update-dialog-progress"
           aria-live="polite"
-          className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-card px-4 py-3"
+          className="flex flex-col gap-2 rounded-lg bg-surface-recessed px-4 py-3"
         >
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium text-card-foreground">
+            <span className="text-sm font-medium text-foreground">
               {t("updater.downloadProgressLabel")}
             </span>
             {detailLabel && (
@@ -332,28 +332,35 @@ function UpdateDialogMainContent({
               </span>
             )}
           </div>
-          <Progress value={percent} className="w-full" />
+          <Progress value={percent} className="h-1.5 w-full" />
         </section>
       ) : (
-        <section className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-muted-foreground">
-            {t("updater.releaseNotesHeading")}
-          </span>
-          <div className="max-h-56 overflow-y-auto rounded-xl border border-border-subtle bg-card px-4 py-3 [scrollbar-gutter:stable]">
-            {(() => {
-              const dialogNotes = extractUpdateDialogReleaseNotes(
-                state.releaseNotes,
-              );
-              return dialogNotes.length > 0 ? (
-                <MarkdownContent content={dialogNotes} className="text-sm" />
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  {t("updater.releaseNotesEmpty")}
-                </p>
-              );
-            })()}
-          </div>
-        </section>
+        (() => {
+          const dialogNotes = extractUpdateDialogReleaseNotes(
+            state.releaseNotes,
+          );
+          const showNotes =
+            state.status === "available" ||
+            state.status === "downloaded" ||
+            dialogNotes.length > 0;
+          if (!showNotes) return null;
+          return (
+            <section className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                {t("updater.releaseNotesHeading")}
+              </span>
+              <div className="max-h-56 overflow-y-auto rounded-lg bg-surface-recessed px-4 py-3">
+                {dialogNotes.length > 0 ? (
+                  <MarkdownContent content={dialogNotes} className="text-sm" />
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {t("updater.releaseNotesEmpty")}
+                  </p>
+                )}
+              </div>
+            </section>
+          );
+        })()
       )}
     </div>
   );
@@ -400,7 +407,7 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
       {viewModel.bodyMode === "settling" ? (
         <div
           data-testid="update-dialog-settling"
-          className="flex items-center gap-2.5 rounded-xl border border-border-subtle bg-card px-4 py-3 text-sm text-card-foreground"
+          className="flex items-center gap-2.5 rounded-lg bg-surface-recessed px-4 py-3 text-sm text-foreground"
         >
           <AppSpinner className="size-4 shrink-0" />
           <span>{t(viewModel.settlingStatusKey)}</span>
@@ -493,7 +500,7 @@ export function UpdateStatusDialog() {
           onCancelConfirmation={clearPendingInstallConfirmation}
           onOpenExternalUrl={(url) =>
             void openExternalUrl(url).catch((error) => {
-              appToast.errorFromUnknown(error, "errors.openDocsFailed");
+              appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
             })
           }
           onReportUpdateError={() =>

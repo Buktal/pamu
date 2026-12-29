@@ -48,35 +48,49 @@ export function MarketplaceCard({
 }: MarketplaceCardProps) {
   const { t } = useTranslation();
   const action = resolveMarketplaceCardAction(entry, configuredInstanceIds);
+  const effectiveAction: MarketplaceCardPrimaryAction =
+    entry.versionState === "update_available" &&
+    configuredInstanceIds.length > 0
+      ? "upgrade"
+      : action;
   const badge = versionBadgeSpec(entry.versionState);
+  const showBadge =
+    entry.versionState !== "up_to_date" &&
+    entry.versionState !== "not_installed";
   const versionDetail = formatMarketplaceVersionSummary(entry, t);
+  const upgradePair =
+    entry.versionState === "update_available" &&
+    entry.localVersion &&
+    entry.latestVersion
+      ? `v${entry.localVersion} → v${entry.latestVersion}`
+      : null;
   const summary =
     entry.origin === "builtin"
       ? t(PROVIDER_UI_CATALOG[entry.providerKind].subtitleKey)
       : entry.description;
 
   const actionLabel = busy
-    ? action === "add_to_pamu"
+    ? effectiveAction === "add_to_pamu"
       ? t("marketplace.actionAdding")
       : t("marketplace.actionWorking")
-    : action === "install"
+    : effectiveAction === "install"
       ? t("marketplace.actionInstall")
-      : action === "upgrade"
+      : effectiveAction === "upgrade"
         ? t("marketplace.actionUpgrade")
-        : action === "website"
+        : effectiveAction === "website"
           ? t("marketplace.actionWebsite")
-          : action === "add_to_pamu"
+          : effectiveAction === "add_to_pamu"
             ? t("marketplace.actionAddToPamu")
             : t("marketplace.actionManage");
 
   const ActionIcon =
-    action === "install"
+    effectiveAction === "install"
       ? Download
-      : action === "upgrade"
+      : effectiveAction === "upgrade"
         ? ArrowUpCircle
-        : action === "website"
+        : effectiveAction === "website"
           ? ExternalLink
-          : action === "add_to_pamu"
+          : effectiveAction === "add_to_pamu"
             ? Plus
             : Check;
 
@@ -106,17 +120,27 @@ export function MarketplaceCard({
             <h3 className="truncate text-base font-medium leading-snug text-foreground">
               {entry.name}
             </h3>
-            <span
-              data-testid={`marketplace-version-badge-${entry.id}`}
-              title={versionDetail ?? undefined}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0 text-xs font-medium",
-                badge.toneClass,
-              )}
-            >
-              <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
-              <span>{t(badge.labelKey)}</span>
-            </span>
+            {upgradePair ? (
+              <span
+                data-testid={`marketplace-version-badge-${entry.id}`}
+                title={versionDetail ?? undefined}
+                className="shrink-0 font-mono text-xs tabular-nums text-info-surface-foreground"
+              >
+                {upgradePair}
+              </span>
+            ) : showBadge ? (
+              <span
+                data-testid={`marketplace-version-badge-${entry.id}`}
+                title={versionDetail ?? undefined}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0 text-xs font-medium",
+                  badge.toneClass,
+                )}
+              >
+                <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
+                <span>{t(badge.labelKey)}</span>
+              </span>
+            ) : null}
             {showOriginBadge && entry.origin === "builtin" ? (
               <span
                 data-testid={`marketplace-native-badge-${entry.id}`}
@@ -140,30 +164,15 @@ export function MarketplaceCard({
         </div>
       </Pressable>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        {entry.versionState === "update_available" &&
-          configuredInstanceIds.length > 0 && (
-            <Button
-              type="button"
-              variant="outline"
-              size="default"
-              disabled={busy}
-              data-testid={`marketplace-card-upgrade-${entry.id}`}
-              onClick={() => onPrimaryAction(entry, "upgrade")}
-              className="shrink-0 px-3"
-            >
-              <ArrowUpCircle data-icon="inline-start" />
-              <span>{t("marketplace.actionUpgrade")}</span>
-            </Button>
-          )}
+      <div className="flex shrink-0 items-center">
         <Button
           type="button"
           variant="outline"
           size="default"
           disabled={busy}
           data-testid={`marketplace-card-action-${entry.id}`}
-          data-action-kind={action}
-          onClick={() => onPrimaryAction(entry, action)}
+          data-action-kind={effectiveAction}
+          onClick={() => onPrimaryAction(entry, effectiveAction)}
           className="shrink-0 px-3"
         >
           {busy ? (

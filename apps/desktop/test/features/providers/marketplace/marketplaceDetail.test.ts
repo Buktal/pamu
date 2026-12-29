@@ -280,7 +280,6 @@ describe("MarketplaceCommandDialogBody — read-only official-channel terminal c
         onRunInTerminal: () => {},
         onOpenExternalUrl: async () => {},
         onRefresh: () => {},
-        onClose: () => {},
       }),
     );
 
@@ -316,7 +315,6 @@ describe("MarketplaceCommandDialogBody — read-only official-channel terminal c
         onRunInTerminal: () => {},
         onOpenExternalUrl: async () => {},
         onRefresh: () => {},
-        onClose: () => {},
       }),
     );
 

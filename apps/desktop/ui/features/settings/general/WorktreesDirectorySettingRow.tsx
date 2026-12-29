@@ -11,12 +11,16 @@ import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppInputGroup,
+  AppInputGroupInput,
+  InputGroupAddon,
+} from "@/components/FormField";
+import {
   matchesSettingsRowSearch,
   SettingsRow,
 } from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Input } from "@/components/ui/input";
 import { useNavigationStore, useSettingsStore } from "@/state";
 import {
   createWorktreesDirectorySettingController,
@@ -68,12 +72,19 @@ export function WorktreesDirectorySettingRowView({
         controlWidth="auto"
         control={
           <div className="flex w-full max-w-80 min-w-0 flex-col gap-2 sm:w-80">
-            <div className="flex items-center gap-2">
-              <FolderOpen
-                aria-hidden="true"
-                className="size-4 shrink-0 text-subtle-foreground"
-              />
-              <Input
+            <AppInputGroup
+              className={cn(
+                "h-8 w-full rounded-lg border-input-border bg-input",
+                errorMessage && "border-destructive",
+              )}
+            >
+              <InputGroupAddon align="inline-start">
+                <FolderOpen
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-subtle-foreground"
+                />
+              </InputGroupAddon>
+              <AppInputGroupInput
                 id={inputId}
                 data-testid="worktrees-directory-input"
                 type="text"
@@ -85,12 +96,9 @@ export function WorktreesDirectorySettingRowView({
                 placeholder={t(
                   "settings.general.worktreesDirectory.placeholderFallback",
                 )}
-                className={cn(
-                  "h-8 min-w-0 flex-1 rounded-lg border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground",
-                  errorMessage && "border-destructive",
-                )}
+                className="h-8 min-w-0 flex-1 font-mono text-sm text-foreground placeholder:text-subtle-foreground"
               />
-            </div>
+            </AppInputGroup>
 
             <div className="flex items-center justify-end gap-2">
               {canReset && (

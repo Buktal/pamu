@@ -95,6 +95,7 @@ export const updaterLocale = defineLocaleBundle({
       errorFallbackMessage:
         "未改动现有安装。请检查网络连接后重试，或凭下方错误编号排查本地日志。",
       errorIdLabel: "Pamu 错误编号",
+      copyErrorIdAction: "复制错误编号",
       reportIssueAction: "反馈问题",
       confirmActiveSummary:
         "当前有 {{turns}} 个运行中的任务、{{approvals}} 个待确认请求。",
@@ -205,6 +206,7 @@ export const updaterLocale = defineLocaleBundle({
       errorFallbackMessage:
         "Your current installation was not modified. Check your network and retry, or inspect local logs with the error ID below.",
       errorIdLabel: "Pamu Error ID",
+      copyErrorIdAction: "Copy error ID",
       reportIssueAction: "Report issue",
       confirmActiveSummary:
         "{{turns}} running task(s) and {{approvals}} pending request(s) are still open.",

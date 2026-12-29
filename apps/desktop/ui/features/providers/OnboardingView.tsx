@@ -98,7 +98,7 @@ export function OnboardingView() {
   return (
     <div
       data-testid="onboarding-view"
-      className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-6 py-8 [scrollbar-gutter:stable]"
+      className="relative flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-6 py-8"
     >
       <div className="@container relative z-10 my-auto flex w-full max-w-3xl flex-col gap-6">
         <div className="relative flex flex-col gap-1.5 text-center">
@@ -113,7 +113,7 @@ export function OnboardingView() {
         {/* 5 built-in first-class providers selector grid */}
         <div
           data-testid="onboarding-provider-grid"
-          className="grid grid-cols-1 gap-2.5 @md:grid-cols-2 @2xl:grid-cols-5"
+          className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 @2xl:grid-cols-5"
         >
           {builtinEntries.map((entry) => {
             const badge = readinessBadgeSpec(entry.readiness.kind);

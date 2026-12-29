@@ -27,11 +27,16 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
-import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import {
+  SettingsCard,
+  SettingsPageHeader,
+  SettingsResourceGroupHeader,
+} from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { TranslationKey } from "@/i18n";
+import { handleImeSafeSearchEscape } from "@/lib/ime";
 import { MarketplaceCard } from "./MarketplaceCard";
 import {
   computeMarketplaceFilterCounts,
@@ -102,6 +107,90 @@ function formatCachedTimestamp(
   } catch {
     return null;
   }
+}
+
+// Renders the Marketplace filter line tabs and IME-safe search bar.
+function MarketplaceFilterBar({
+  counts,
+  activeFilter,
+  searchQuery,
+  onFilterChange,
+  onSearchChange,
+}: {
+  counts: Record<MarketplaceFilterKey, number>;
+  activeFilter: MarketplaceFilterKey;
+  searchQuery: string;
+  onFilterChange: (filter: MarketplaceFilterKey) => void;
+  onSearchChange: (query: string) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <Tabs
+        value={activeFilter}
+        onValueChange={(next) => {
+          if (typeof next === "string") {
+            onFilterChange(next as MarketplaceFilterKey);
+          }
+        }}
+      >
+        <TabsList
+          variant="line"
+          aria-label={t("marketplace.title")}
+          className="h-auto flex-wrap gap-4 border-b border-border-subtle bg-transparent p-0"
+        >
+          {FILTER_PILLS.map((pill) => {
+            const showCount = pill.key === "all" || counts[pill.key] > 0;
+            return (
+              <TabsTrigger
+                key={pill.key}
+                value={pill.key}
+                data-testid={`marketplace-filter-${pill.key}`}
+                className="h-auto flex-none gap-1.5 rounded-none border-0 bg-transparent px-1 pb-2 text-sm font-medium text-muted-foreground hover:text-foreground data-active:bg-transparent data-active:text-foreground"
+              >
+                <span>{t(pill.labelKey)}</span>
+                {showCount && (
+                  <span className="font-mono text-xs tabular-nums text-subtle-foreground">
+                    {counts[pill.key]}
+                  </span>
+                )}
+              </TabsTrigger>
+            );
+          })}
+        </TabsList>
+      </Tabs>
+
+      <AppInputGroup className="h-8 w-full max-w-xs rounded-lg border-input-border bg-input hover:border-border-hover">
+        <InputGroupAddon align="inline-start">
+          <Search className="size-4 text-subtle-foreground" />
+        </InputGroupAddon>
+        <AppInputGroupInput
+          type="text"
+          data-testid="marketplace-search-input"
+          value={searchQuery}
+          onChange={(event) => onSearchChange(event.target.value)}
+          onKeyDown={(event) =>
+            handleImeSafeSearchEscape(event, searchQuery, () =>
+              onSearchChange(""),
+            )
+          }
+          placeholder={t("marketplace.searchPlaceholder")}
+          aria-label={t("marketplace.searchLabel")}
+        />
+        {searchQuery.trim().length > 0 && (
+          <InputGroupAddon align="inline-end">
+            <InputGroupButton
+              size="icon-xs"
+              aria-label={t("marketplace.clearSearch")}
+              onClick={() => onSearchChange("")}
+            >
+              <X className="size-3" />
+            </InputGroupButton>
+          </InputGroupAddon>
+        )}
+      </AppInputGroup>
+    </div>
+  );
 }
 
 // Pure Agent Marketplace discovery grid view (exported for deterministic SSR & interaction tests).
@@ -277,62 +366,14 @@ export function MarketplaceStoreView({
         />
       )}
 
-      {/* Single-row filter pills + right-aligned search bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Tabs
-          value={activeFilter}
-          onValueChange={(next) => {
-            if (typeof next === "string") {
-              onFilterChange(next as MarketplaceFilterKey);
-            }
-          }}
-        >
-          <TabsList
-            variant="line"
-            aria-label={t("marketplace.title")}
-            className="h-auto flex-wrap gap-1.5 bg-transparent p-0"
-          >
-            {FILTER_PILLS.map((pill) => (
-              <TabsTrigger
-                key={pill.key}
-                value={pill.key}
-                data-testid={`marketplace-filter-${pill.key}`}
-                className="h-auto flex-none gap-1.5 rounded-full border-0 bg-transparent px-3 py-1 text-base font-medium text-muted-foreground after:hidden hover:bg-hover hover:text-foreground data-active:bg-selected data-active:text-foreground"
-              >
-                <span>{t(pill.labelKey)}</span>
-                <span className="font-mono text-sm tabular-nums text-subtle-foreground">
-                  {counts[pill.key]}
-                </span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-
-        <AppInputGroup className="h-8 w-full max-w-xs rounded-lg border-input-border bg-input hover:border-border-hover">
-          <InputGroupAddon align="inline-start">
-            <Search className="size-4 text-subtle-foreground" />
-          </InputGroupAddon>
-          <AppInputGroupInput
-            type="text"
-            data-testid="marketplace-search-input"
-            value={searchQuery}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder={t("marketplace.searchPlaceholder")}
-            aria-label={t("marketplace.searchLabel")}
-          />
-          {searchQuery.trim().length > 0 && (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton
-                size="icon-xs"
-                aria-label={t("marketplace.clearSearch")}
-                onClick={() => onSearchChange("")}
-              >
-                <X className="size-3" />
-              </InputGroupButton>
-            </InputGroupAddon>
-          )}
-        </AppInputGroup>
-      </div>
+      {/* Single-row filter tabs + right-aligned search bar */}
+      <MarketplaceFilterBar
+        counts={counts}
+        activeFilter={activeFilter}
+        searchQuery={searchQuery}
+        onFilterChange={onFilterChange}
+        onSearchChange={onSearchChange}
+      />
 
       {/* Main content states */}
       {isLoading ? (
@@ -369,6 +410,21 @@ export function MarketplaceStoreView({
           <p className="max-w-md text-sm text-muted-foreground">
             {t("marketplace.emptyResultsDescription")}
           </p>
+          {(activeFilter !== "all" || searchQuery.trim().length > 0) && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="marketplace-clear-filters"
+              onClick={() => {
+                onFilterChange("all");
+                onSearchChange("");
+              }}
+              className="mt-2"
+            >
+              {t("archive.clearFiltersAction")}
+            </Button>
+          )}
         </SettingsCard>
       ) : (
         <div className="@container flex flex-col gap-6">
@@ -376,22 +432,28 @@ export function MarketplaceStoreView({
             <section
               data-testid="marketplace-section-builtin"
               aria-label={t("marketplace.sectionBuiltinTitle")}
-              className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2"
+              className="flex flex-col gap-2"
             >
-              {grouped.builtin.map((entry) => (
-                <MarketplaceCard
-                  key={entry.id}
-                  entry={entry}
-                  configuredInstanceIds={resolveConfiguredInstanceIds(
-                    entry,
-                    configuredInstances,
-                  )}
-                  busy={busyAgentIds.has(entry.id)}
-                  showOriginBadge={false}
-                  onOpenDetail={onOpenDetail}
-                  onPrimaryAction={onCardPrimaryAction}
-                />
-              ))}
+              <SettingsResourceGroupHeader
+                title={t("marketplace.sectionBuiltinTitle")}
+                count={grouped.builtin.length}
+              />
+              <div className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
+                {grouped.builtin.map((entry) => (
+                  <MarketplaceCard
+                    key={entry.id}
+                    entry={entry}
+                    configuredInstanceIds={resolveConfiguredInstanceIds(
+                      entry,
+                      configuredInstances,
+                    )}
+                    busy={busyAgentIds.has(entry.id)}
+                    showOriginBadge={false}
+                    onOpenDetail={onOpenDetail}
+                    onPrimaryAction={onCardPrimaryAction}
+                  />
+                ))}
+              </div>
             </section>
           )}
 
@@ -399,22 +461,28 @@ export function MarketplaceStoreView({
             <section
               data-testid="marketplace-section-external"
               aria-label={t("marketplace.sectionExternalTitle")}
-              className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2"
+              className="flex flex-col gap-2"
             >
-              {grouped.external.map((entry) => (
-                <MarketplaceCard
-                  key={entry.id}
-                  entry={entry}
-                  configuredInstanceIds={resolveConfiguredInstanceIds(
-                    entry,
-                    configuredInstances,
-                  )}
-                  busy={busyAgentIds.has(entry.id)}
-                  showOriginBadge={false}
-                  onOpenDetail={onOpenDetail}
-                  onPrimaryAction={onCardPrimaryAction}
-                />
-              ))}
+              <SettingsResourceGroupHeader
+                title={t("marketplace.sectionExternalTitle")}
+                count={grouped.external.length}
+              />
+              <div className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
+                {grouped.external.map((entry) => (
+                  <MarketplaceCard
+                    key={entry.id}
+                    entry={entry}
+                    configuredInstanceIds={resolveConfiguredInstanceIds(
+                      entry,
+                      configuredInstances,
+                    )}
+                    busy={busyAgentIds.has(entry.id)}
+                    showOriginBadge={false}
+                    onOpenDetail={onOpenDetail}
+                    onPrimaryAction={onCardPrimaryAction}
+                  />
+                ))}
+              </div>
             </section>
           )}
         </div>

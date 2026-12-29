@@ -267,18 +267,16 @@ export function OutboundProxySettingRow() {
             </div>
           </div>
 
-          {isDirty && (
-            <Button
-              type="button"
-              variant="default"
-              size="default"
-              data-testid="outbound-proxy-save-button"
-              disabled={saving}
-              onClick={() => void handleSaveCustom()}
-            >
-              {t("settings.general.outboundProxy.saveAction")}
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant={isDirty ? "default" : "outline"}
+            size="default"
+            data-testid="outbound-proxy-save-button"
+            disabled={!isDirty || saving}
+            onClick={() => void handleSaveCustom()}
+          >
+            {t("settings.general.outboundProxy.saveAction")}
+          </Button>
         </div>
       )}
 

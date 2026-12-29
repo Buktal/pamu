@@ -150,7 +150,6 @@ export function ProviderConfigFields({
               key={field.id}
               args={draft.commandArgs}
               disabled={saving}
-              framed
               allowReorder
               showHint
               showEmptyHint

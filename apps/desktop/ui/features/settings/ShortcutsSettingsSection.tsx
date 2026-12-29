@@ -117,7 +117,6 @@ export function ShortcutsSettingsSection() {
       id: "composer-triggers",
       label: t("settings.shortcutComposerTriggers"),
       keys: ["@", "$", "/"],
-      separator: "/",
     },
     {
       id: "composer-history",
@@ -128,7 +127,10 @@ export function ShortcutsSettingsSection() {
     {
       id: "terminal-link-open",
       label: t("settings.shortcutTerminalLinkOpen"),
-      keys: [platform === "macos" ? "⌥" : "Alt", "Click"],
+      keys: [
+        platform === "macos" ? "⌥" : "Alt",
+        t("settings.shortcutClickKey"),
+      ],
     },
   ];
 
@@ -136,7 +138,7 @@ export function ShortcutsSettingsSection() {
     <>
       <SettingsPageHeader title={t("settings.shortcutsTitle")} />
 
-      <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <ShortcutGroupCard
           title={t("settings.shortcutsGroupGlobal")}
           rows={globalRows}

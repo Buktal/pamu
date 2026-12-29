@@ -44,7 +44,7 @@ interface UpdaterStoreState {
 export function createInitialUpdateState(): DesktopUpdateState {
   return {
     status: "idle",
-    currentVersion: "0.1.0",
+    currentVersion: "",
     availableVersion: null,
     downloadedVersion: null,
     releaseNotes: null,

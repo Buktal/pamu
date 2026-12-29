@@ -49,6 +49,7 @@ export function ProviderDetailHeader({
     trimmedName.toLowerCase() !== fullName.toLowerCase();
   const colorLabels = buildAccentColorLabels(t);
   const [editingName, setEditingName] = useState(false);
+  const [nameBeforeEdit, setNameBeforeEdit] = useState(displayName);
 
   return (
     <header className="flex flex-col gap-3">
@@ -73,7 +74,10 @@ export function ProviderDetailHeader({
                 onBlur={() => setEditingName(false)}
                 onKeyDown={(event) => {
                   if (isImeComposing(event.nativeEvent)) return;
-                  if (event.key === "Enter" || event.key === "Escape") {
+                  if (event.key === "Escape") {
+                    onDisplayNameChange(nameBeforeEdit);
+                    setEditingName(false);
+                  } else if (event.key === "Enter") {
                     setEditingName(false);
                   }
                 }}
@@ -90,7 +94,10 @@ export function ProviderDetailHeader({
                   size="icon-sm"
                   data-testid="instance-edit-name-button"
                   aria-label={t("provider.editDisplayNameLabel")}
-                  onClick={() => setEditingName(true)}
+                  onClick={() => {
+                    setNameBeforeEdit(displayName);
+                    setEditingName(true);
+                  }}
                   className="text-muted-foreground hover:text-foreground"
                 >
                   <Pencil />

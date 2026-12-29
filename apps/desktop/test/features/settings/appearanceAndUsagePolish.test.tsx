@@ -206,7 +206,7 @@ describe("Shared SettingsLayout primitives", () => {
   test("renders unified max-w-4xl container, header hierarchy, card, and row widths", () => {
     const html = renderWithProviders(
       <SettingsPageContainer>
-        <SettingsPageHeader title="General" description="Preferences" />
+        <SettingsPageHeader title="General" />
         <SettingsCard>
           <SettingsRow
             label="Theme"
@@ -257,7 +257,8 @@ describe("Usage Stats refactored layout, heatmap, and reduced-motion stillness",
     expect(html).not.toContain("min-w-[600px]");
     expect(html).toContain("bg-usage-heatmap-0");
     expect(html).toContain("bg-usage-heatmap-4");
-    expect(html).toContain("motion-reduce:hover:scale-100");
+    expect(html).toContain("motion-reduce:transition-none");
+    expect(html).not.toContain("hover:scale-110");
   });
 
   test("disables Recharts line animation when prefers-reduced-motion matches", () => {

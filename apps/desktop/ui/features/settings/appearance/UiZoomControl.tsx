@@ -42,21 +42,14 @@ export function ZoomShortcutHint({ text }: { text: string }) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span>{text}</span>
-      <span className="inline-flex flex-wrap items-center gap-1.5">
-        {items.map((item, index) => (
-          <span key={item.id} className="inline-flex items-center gap-1.5">
-            {index > 0 && (
-              <span aria-hidden="true" className="text-subtle-foreground">
-                /
-              </span>
-            )}
-            <span className="inline-flex items-center gap-0.5">
-              {item.keys.map((keyLabel) => (
-                <ShortcutKbd key={`${item.id}-${keyLabel}`}>
-                  {keyLabel}
-                </ShortcutKbd>
-              ))}
-            </span>
+      <span className="inline-flex flex-wrap items-center gap-2">
+        {items.map((item) => (
+          <span key={item.id} className="inline-flex items-center gap-0.5">
+            {item.keys.map((keyLabel) => (
+              <ShortcutKbd key={`${item.id}-${keyLabel}`}>
+                {keyLabel}
+              </ShortcutKbd>
+            ))}
           </span>
         ))}
       </span>

@@ -87,7 +87,8 @@ export const settingsLocale = defineLocaleBundle({
       themeLight: "浅色",
       themeDark: "深色",
       uiFontSizeLabel: "界面字号",
-      uiFontSizeHint: "调整界面文字大小，图标与布局尺寸不受影响（默认 14px）。",
+      uiFontSizeHint:
+        "调整界面文字大小，图标与布局尺寸不受影响（12–20px，默认 14px）。",
       codeFontSizeLabel: "代码字号",
       codeFontSizeHint:
         "调整代码块、差异视图与内置终端的默认字号（默认 13px）。",
@@ -105,6 +106,7 @@ export const settingsLocale = defineLocaleBundle({
       shortcutComposerSend: "发送消息",
       shortcutComposerNewline: "换行",
       shortcutComposerSendAlt: "快速发送消息",
+      shortcutClickKey: "点击",
       shortcutComposerTriggers: "引用文件、技能或命令",
       shortcutComposerHistory: "浏览输入历史",
       shortcutTerminalLinkOpen: "在终端中打开链接或路径",
@@ -183,6 +185,7 @@ export const settingsLocale = defineLocaleBundle({
       emptyDescription: "在侧栏归档的对话会保存在这里，可随时只读查看或恢复。",
       noMatches: "暂无匹配结果",
       noMatchesDescription: "请尝试调整关键词或工作区筛选。",
+      clearFiltersAction: "清除筛选",
       archivedBadge: "已归档",
       readOnlyBannerTitle: "已归档 · 只读",
       readOnlyBannerSubtitle: "该对话已归档，只能查看和搜索。",
@@ -281,7 +284,7 @@ export const settingsLocale = defineLocaleBundle({
       themeDark: "Dark",
       uiFontSizeLabel: "UI font size",
       uiFontSizeHint:
-        "Adjust interface text size without affecting icons or layout (default 14px).",
+        "Adjust interface text size without affecting icons or layout (12–20px, default 14px).",
       codeFontSizeLabel: "Code font size",
       codeFontSizeHint:
         "Adjust default font size for code blocks, diffs, and terminals (default 13px).",
@@ -298,7 +301,8 @@ export const settingsLocale = defineLocaleBundle({
       shortcutCloseView: "Return to workspace / close overlay",
       shortcutComposerSend: "Send message",
       shortcutComposerNewline: "Insert newline",
-      shortcutComposerSendAlt: "Send message",
+      shortcutComposerSendAlt: "Send message immediately",
+      shortcutClickKey: "Click",
       shortcutComposerTriggers: "Mention files, skills, or commands",
       shortcutComposerHistory: "Browse input history",
       shortcutTerminalLinkOpen: "Open link or path in terminal",
@@ -379,6 +383,7 @@ export const settingsLocale = defineLocaleBundle({
         "Chats you archive stay here for read-only viewing and restoration.",
       noMatches: "No matching results",
       noMatchesDescription: "Try adjusting your search query or workspace.",
+      clearFiltersAction: "Clear filters",
       archivedBadge: "Archived",
       readOnlyBannerTitle: "Archived · Read-only",
       readOnlyBannerSubtitle: "This chat is archived and can only be viewed.",

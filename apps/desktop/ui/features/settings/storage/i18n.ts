@@ -13,8 +13,7 @@ export const storageLocale = defineLocaleBundle({
       copyPathAction: "复制路径",
       pathCopied: "已复制",
       databaseTitle: "本地数据库",
-      databaseDescription:
-        "存储本地对话、工作区索引与输入草稿（agent.sqlite3）。",
+      databaseDescription: "存储本地对话、工作区索引与输入草稿。",
       exportTitle: "导出数据快照",
       exportDescription:
         "将本地对话数据库导出为独立的 SQLite 快照文件，不包含应用设置与凭据。",
@@ -78,7 +77,7 @@ export const storageLocale = defineLocaleBundle({
       pathCopied: "Copied",
       databaseTitle: "Local database",
       databaseDescription:
-        "Stores local chats, workspace indexes, and input drafts (agent.sqlite3).",
+        "Stores local chats, workspace indexes, and input drafts.",
       exportTitle: "Export snapshot",
       exportDescription:
         "Export local chats to a SQLite snapshot, excluding settings and credentials.",

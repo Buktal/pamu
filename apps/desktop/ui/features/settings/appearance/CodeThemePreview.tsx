@@ -54,72 +54,70 @@ function CodePreviewCard({
       data-testid={`code-preview-${mode}`}
       data-active={isActive ? "true" : undefined}
       aria-label={`${title} ${themeLabel}`}
-      className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card"
+      className="flex min-w-0 flex-col gap-2"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+      <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span className="shrink-0 text-base font-medium text-foreground">
+          <span className="shrink-0 text-sm font-medium text-foreground">
             {title}
           </span>
-          <span className="truncate text-sm text-subtle-foreground">
+          <span className="truncate text-xs text-subtle-foreground">
             {themeLabel}
           </span>
         </div>
         {isActive && (
-          <span className="shrink-0 text-sm font-medium text-primary-surface-foreground">
+          <span className="shrink-0 text-xs font-medium text-primary-surface-foreground">
             {t("settings.codePreviewActive")}
           </span>
         )}
       </div>
 
-      <div className="p-2.5">
-        <div
-          className={cn(
-            "overflow-hidden rounded-lg px-3 py-2.5",
-            mode === "dark"
-              ? "pamu-code-preview-dark"
-              : "pamu-code-preview-light",
-          )}
+      <div
+        className={cn(
+          "overflow-hidden rounded-lg px-3 py-2.5",
+          mode === "dark"
+            ? "pamu-code-preview-dark"
+            : "pamu-code-preview-light",
+        )}
+      >
+        <pre
+          ref={preRef}
+          className="pamu-code-body m-0 overflow-x-auto font-mono"
         >
-          <pre
-            ref={preRef}
-            className="pamu-code-body m-0 overflow-x-auto font-mono"
-          >
-            <code className="block min-w-0 font-mono">
-              {highlighted
-                ? highlighted.lines.map((line) => (
-                    <div
-                      key={`line-${line.lineNumber}`}
-                      className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3"
+          <code className="block min-w-0 font-mono">
+            {highlighted
+              ? highlighted.lines.map((line) => (
+                  <div
+                    key={`line-${line.lineNumber}`}
+                    className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pamu-code-preview-line-number text-right tabular-nums select-none"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="pamu-code-preview-line-number text-right tabular-nums select-none"
-                      >
-                        {line.lineNumber}
-                      </span>
-                      <span className="whitespace-pre">
-                        <ShikiTokenSpans line={line} />
-                      </span>
-                    </div>
-                  ))
-                : PREVIEW_SAMPLE_LINES.map((line) => (
-                    <div
-                      key={`plain-${line.lineNumber}`}
-                      className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3"
+                      {line.lineNumber}
+                    </span>
+                    <span className="whitespace-pre">
+                      <ShikiTokenSpans line={line} />
+                    </span>
+                  </div>
+                ))
+              : PREVIEW_SAMPLE_LINES.map((line) => (
+                  <div
+                    key={`plain-${line.lineNumber}`}
+                    className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="pamu-code-preview-line-number text-right tabular-nums select-none"
                     >
-                      <span
-                        aria-hidden="true"
-                        className="pamu-code-preview-line-number text-right tabular-nums select-none"
-                      >
-                        {line.lineNumber}
-                      </span>
-                      <span className="whitespace-pre">{line.text}</span>
-                    </div>
-                  ))}
-            </code>
-          </pre>
-        </div>
+                      {line.lineNumber}
+                    </span>
+                    <span className="whitespace-pre">{line.text}</span>
+                  </div>
+                ))}
+          </code>
+        </pre>
       </div>
     </section>
   );

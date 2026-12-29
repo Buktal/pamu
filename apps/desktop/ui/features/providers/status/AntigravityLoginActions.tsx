@@ -156,7 +156,10 @@ export function AntigravityLoginStatus({
                 const url = controller.authUrl;
                 if (!url) return;
                 void openExternalUrl(url).catch((error) => {
-                  appToast.errorFromUnknown(error, "errors.openDocsFailed");
+                  appToast.errorFromUnknown(
+                    error,
+                    "errors.openExternalUrlFailed",
+                  );
                 });
               }}
             >
