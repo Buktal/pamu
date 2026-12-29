@@ -185,43 +185,6 @@ function threadMatchesQuery(thread: Thread, query: string): boolean {
   );
 }
 
-// Collects workspace IDs that own at least one archived thread (matching by workspaceId or normalized path fallback).
-export function collectArchivedWorkspaceIds(
-  workspaces: readonly Workspace[],
-  archivedThreads: readonly Thread[],
-): Set<string> {
-  const workspaceIdByPath = new Map<string, string>();
-  const validWorkspaceIds = new Set<string>();
-  for (const workspace of workspaces) {
-    validWorkspaceIds.add(workspace.id);
-    workspaceIdByPath.set(
-      normalizeExecutionRootPathKey(workspace.path),
-      workspace.id,
-    );
-  }
-  const ownedIds = new Set<string>();
-  for (const thread of archivedThreads) {
-    if (thread.archivedAt === null) continue;
-    const ownerId =
-      (thread.workspaceId && validWorkspaceIds.has(thread.workspaceId)
-        ? thread.workspaceId
-        : null) ??
-      workspaceIdByPath.get(normalizeExecutionRootPathKey(thread.workspace));
-    if (ownerId) {
-      ownedIds.add(ownerId);
-    }
-  }
-  return ownedIds;
-}
-
-// Returns whether a workspace can be removed directly from the sidebar (no active or archived threads bound to it).
-export function canRemoveWorkspace(
-  activeThreadCount: number,
-  hasArchivedThreads: boolean,
-): boolean {
-  return activeThreadCount === 0 && !hasArchivedThreads;
-}
-
 // Shortens long filesystem paths from the middle so drive/root and leaf folder remain visible.
 export function truncatePathMiddle(path: string, maxLength = 42): string {
   if (path.length <= maxLength || maxLength < 10) {

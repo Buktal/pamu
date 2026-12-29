@@ -2,7 +2,6 @@
  * Shared Zustand store acting as the single source of truth for the active execution root's
  * local Git status, staged/unstaged selection, lazy single-file diffs, bounded LRU diff cache,
  * watcher revision invalidation, and file-level staging/unstaging mutations.
- * Delegates write-lease occupancy checks exclusively to `writeLeaseStore`.
  */
 
 import type { GitDiffScope, GitStatusSnapshot } from "@pamu/contracts";
@@ -25,24 +24,14 @@ import {
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
 import { upsertLruRecord } from "@/lib/utils";
+import { buildGitDiffCacheKey, MAX_CACHED_GIT_DIFFS } from "./gitModel";
 import {
-  buildGitDiffCacheKey,
-  isWriteLeaseBusyError,
-  MAX_CACHED_GIT_DIFFS,
-} from "./gitModel";
-import {
-  DEFAULT_WRITE_LEASE_BLOCKED_MESSAGE,
   entriesForScope,
   type GitDiffViewStyle,
   INITIAL_WORKSPACE_GIT_STATE,
   reconcileSelection,
   type WorkspaceGitStoreState,
 } from "./workspaceGitStoreHelpers";
-import {
-  createWorkspaceWriteLeaseStore,
-  type WorkspaceWriteLeaseStoreState,
-  workspaceWriteLeaseStore,
-} from "./writeLeaseStore";
 
 export type {
   GitDiffViewStyle,
@@ -58,7 +47,6 @@ interface GitStoreRuntimeContext {
   set: StoreApi<WorkspaceGitStoreState>["setState"];
   get: StoreApi<WorkspaceGitStoreState>["getState"];
   maxCachedDiffs: number;
-  writeLeaseStore: StoreApi<WorkspaceWriteLeaseStoreState>;
   gens: {
     root: number;
     status: number;
@@ -185,7 +173,7 @@ function createDiffLoader(ctx: GitStoreRuntimeContext): DiffLoader {
   };
 }
 
-// Commits a newly fetched or mutation-returned snapshot, syncing write-lease state and refreshing the diff.
+// Commits a newly fetched or mutation-returned snapshot and refreshes the active diff.
 function createSnapshotCommitter(
   ctx: GitStoreRuntimeContext,
   loadDiffForSelection: DiffLoader,
@@ -200,10 +188,6 @@ function createSnapshotCommitter(
     const selectionChanged =
       nextSelectedPath !== ctx.get().selectedPath ||
       activeSource !== ctx.get().selectedScope;
-
-    ctx.writeLeaseStore
-      .getState()
-      .syncFromSnapshot(snapshot.summary.writeLeaseBusy);
 
     ctx.set((state) => ({
       status: snapshot,
@@ -227,7 +211,7 @@ function createSnapshotCommitter(
   };
 }
 
-// Runs a write-lease-guarded status-returning local Git mutation on the bound execution root.
+// Runs a status-returning local Git mutation on the bound execution root.
 function createStatusMutationRunner(
   ctx: GitStoreRuntimeContext,
   commitSnapshot: SnapshotCommitter,
@@ -236,15 +220,7 @@ function createStatusMutationRunner(
     const targetRoot = getCurrentBoundRoot(ctx.get);
     if (!targetRoot || ctx.get().mutating) return false;
 
-    if (ctx.writeLeaseStore.getState().writeLeaseBusy) {
-      ctx.set({
-        mutationError: DEFAULT_WRITE_LEASE_BLOCKED_MESSAGE,
-      });
-      return false;
-    }
-
     const expectedRootGen = ctx.gens.root;
-    ctx.writeLeaseStore.getState().markMutationBlocked(false);
     ctx.set({
       mutating: true,
       mutationError: null,
@@ -262,9 +238,6 @@ function createStatusMutationRunner(
       return true;
     } catch (error) {
       if (ctx.gens.root !== expectedRootGen) return false;
-      ctx.writeLeaseStore
-        .getState()
-        .markMutationBlocked(isWriteLeaseBusyError(error));
       ctx.set({
         mutating: false,
         mutationError: extractErrorMessage(error),
@@ -288,7 +261,6 @@ function createGitLifecycleActions(
       const expectedRootGen = ctx.gens.root;
       const expectedStatusGen = ctx.gens.status;
 
-      ctx.writeLeaseStore.getState().resetWorkspaceSnapshot();
       ctx.set((state) => ({
         ...INITIAL_WORKSPACE_GIT_STATE,
         workspaceId: executionRoot?.workspaceId ?? null,
@@ -414,13 +386,12 @@ function createGitLifecycleActions(
       ctx.gens.root += 1;
       ctx.gens.status += 1;
       ctx.gens.diff += 1;
-      ctx.writeLeaseStore.getState().resetWorkspaceSnapshot();
       ctx.set({ ...INITIAL_WORKSPACE_GIT_STATE });
     },
   };
 }
 
-// Builds scope selection, diff view preference, and write-lease helper actions.
+// Builds scope selection and diff view preference actions.
 function createGitSelectionAndViewActions(
   ctx: GitStoreRuntimeContext,
   loadDiffForSelection: DiffLoader,
@@ -463,17 +434,8 @@ function createGitSelectionAndViewActions(
     toggleWrapLines: () =>
       ctx.set((state) => ({ wrapLines: !state.wrapLines })),
 
-    // Returns the authoritative live write-lease busy state for this Git store's execution root.
-    isWriteLeaseBusy: () => ctx.writeLeaseStore.getState().writeLeaseBusy,
-
-    // Marks or clears transient write-lease rejection state in the backing write-lease store.
-    markWriteLeaseBlocked: (blocked: boolean) => {
-      ctx.writeLeaseStore.getState().markMutationBlocked(blocked);
-    },
-
-    // Dismisses any inline staging/unstaging error alert and clears transient write-lease rejection flags.
+    // Dismisses any inline staging/unstaging error alert.
     dismissMutationError: () => {
-      ctx.writeLeaseStore.getState().markMutationBlocked(false);
       ctx.set({ mutationError: null });
     },
   };
@@ -485,7 +447,7 @@ function createGitMutationActions(
   runStatusMutation: StatusMutationRunner,
 ) {
   return {
-    // Stages one or more execution-root files while enforcing active write-lease protection.
+    // Stages one or more execution-root files.
     stageFiles: (paths: string[]) =>
       paths.length === 0
         ? Promise.resolve(false)
@@ -497,7 +459,7 @@ function createGitMutationActions(
             }),
           ),
 
-    // Unstages one or more execution-root files while enforcing active write-lease protection.
+    // Unstages one or more execution-root files.
     unstageFiles: (paths: string[]) =>
       paths.length === 0
         ? Promise.resolve(false)
@@ -578,10 +540,9 @@ function createGitMutationActions(
   };
 }
 
-// Creates an isolated execution-root Git store with a bounded LRU diff cache and write-lease store.
+// Creates an isolated execution-root Git store with a bounded LRU diff cache.
 export function createWorkspaceGitStore(
   maxCachedDiffs: number = MAX_CACHED_GIT_DIFFS,
-  writeLeaseStore: StoreApi<WorkspaceWriteLeaseStoreState> = createWorkspaceWriteLeaseStore(),
 ) {
   const gens = { root: 0, status: 0, diff: 0 };
 
@@ -590,7 +551,6 @@ export function createWorkspaceGitStore(
       set,
       get,
       maxCachedDiffs,
-      writeLeaseStore,
       gens,
     };
     const loadDiffForSelection = createDiffLoader(ctx);
@@ -607,10 +567,7 @@ export function createWorkspaceGitStore(
 }
 
 /** Singleton execution-root Git store shared across Changes pane, Files tree, Branch Switcher, and Commit dialog. */
-export const workspaceGitStore = createWorkspaceGitStore(
-  MAX_CACHED_GIT_DIFFS,
-  workspaceWriteLeaseStore,
-);
+export const workspaceGitStore = createWorkspaceGitStore(MAX_CACHED_GIT_DIFFS);
 
 // React selector hook bound to the shared singleton `workspaceGitStore`.
 export function useWorkspaceGitStore<T>(

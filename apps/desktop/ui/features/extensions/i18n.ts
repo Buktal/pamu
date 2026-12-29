@@ -1,6 +1,6 @@
 /**
  * Bilingual copy for workspace extensions: project rules, skills, external MCP
- * settings navigation, trust review, diagnostics, and `$` composer skill selection.
+ * settings navigation, diagnostics, and `$` composer skill selection.
  * Owned alongside `features/extensions` and assembled by `i18n/runtime.ts`.
  */
 import { defineLocaleBundle } from "@/i18n/bundle";
@@ -33,7 +33,7 @@ export const extensionsLocale = defineLocaleBundle({
         skill_unreadable: "技能文件无法读取",
         skill_frontmatter_invalid: "技能元数据格式无效",
         skills_truncated: "技能超过 128 个上限，其余已省略",
-        symlink_escape: "已拦截越界符号链接",
+        symlink_escape: "已拦截网络或受限符号链接",
       },
       rulePreviewTruncated: "内容过长，仅读取部分",
       skills: {
@@ -136,31 +136,18 @@ export const extensionsLocale = defineLocaleBundle({
         importRedactedReminderNotice:
           "已导入「{{name}}」，部分密钥需要在编辑中补填",
         workspaceTruncatedHint: "服务超过 64 个，其余已省略。",
-        worktreeSharedTrustBanner: "工作副本与原工作区共用授权，无需重复确认。",
-        nativeConfigNoticeTitle: "以下工作区配置不受 Pamu 控制",
-        nativeConfigNoticeSubtitle:
-          "这些文件由对应智能体直接读取，Pamu 不会自动放行，请自行确认：",
-        untrustedBannerTitle: "{{count}} 个工作区 MCP 服务等待授权",
-        untrustedBannerStaleHint: "部分 .mcp.json 内容已变化，需要重新确认。",
-        reviewAndAuthorize: "查看并授权",
-        reviewAll: "查看并授权",
-        revokeAll: "撤销全部授权",
-        revokeItem: "撤销授权",
         testConnection: "测试连接",
         testingConnection: "测试中…",
         toolCount: "{{count}} 个工具",
         toolsListTitle: "工具（{{count}}）",
         toolsListEmpty: "该服务器未提供工具。",
         toggleToolsLabel: "展开或收起 {{name}} 的 {{count}} 个工具",
-        untrustedHiddenSummary: "尚未授权，授权后即可启用。",
-        staleDigestBadge: "内容已变化",
         transportLabel: {
           stdio: "本地命令 (stdio)",
           streamable_http: "Streamable HTTP",
           sse: "SSE",
         },
         statusLabel: {
-          untrusted: "未授权",
           disabled: "已禁用",
           disconnected: "未连接",
           connecting: "连接中",
@@ -207,23 +194,7 @@ export const extensionsLocale = defineLocaleBundle({
           http_unauthorized:
             "服务器拒绝访问（HTTP 401/403），请检查 Token 或请求头。",
           process_exited: "本地服务意外退出，请查看下方报错详情。",
-          revoked: "该工作区服务未授权或已停用，需重新授权后启用。",
           internal_error: "连接出现内部异常，可复制错误编号并导出诊断包排查。",
-        },
-        reviewDialog: {
-          title: "查看并授权工作区 MCP 服务",
-          description:
-            "密钥和环境变量值已隐藏。授权只对当前文件内容有效，文件改动后需重新确认。",
-          approvedBadge: "已授权",
-          sourcePathLabel: "来源文件",
-          digestLabel: "文件指纹",
-          redactedJsonLabel: "配置预览（已隐藏密钥）",
-          staleWarning: "该 .mcp.json 自上次授权后已改动，请重新确认。",
-          approveSingle: "授权此项",
-          approveAll: "全部授权（{{count}} 项）",
-          revokeSingle: "撤销此项授权",
-          revokeAll: "撤销工作区全部授权",
-          close: "关闭",
         },
         importDialog: {
           title: "导入 MCP 服务",
@@ -299,7 +270,7 @@ export const extensionsLocale = defineLocaleBundle({
       workspaceTrust: {
         title: "信任此工作区？",
         description:
-          "智能体将按对话权限读写此目录；工作区内的 MCP 服务与脚本默认禁用，需另行授权。",
+          "智能体将按对话权限读写此目录，并默认加载工作区内的项目配置、Hooks、扩展与外部 MCP。",
         cancel: "取消",
         confirm: "信任工作区",
       },
@@ -332,7 +303,7 @@ export const extensionsLocale = defineLocaleBundle({
         skill_unreadable: "Skill file unreadable",
         skill_frontmatter_invalid: "Invalid skill frontmatter",
         skills_truncated: "More than 128 skills; remaining entries omitted",
-        symlink_escape: "Blocked out-of-bounds symlink",
+        symlink_escape: "Blocked network or restricted symlink",
       },
       rulePreviewTruncated: "Too long; partially read",
       skills: {
@@ -436,35 +407,18 @@ export const extensionsLocale = defineLocaleBundle({
         importRedactedReminderNotice:
           'Imported "{{name}}". Some keys still need to be filled in via Edit.',
         workspaceTruncatedHint: "More than 64 servers; the rest are hidden.",
-        worktreeSharedTrustBanner:
-          "Worktree copies share approvals with their workspace; no need to approve again.",
-        nativeConfigNoticeTitle:
-          "These workspace configs are not controlled by Pamu",
-        nativeConfigNoticeSubtitle:
-          "The matching agent reads these files directly and Pamu never auto-approves them. Please check them yourself:",
-        untrustedBannerTitle:
-          "{{count}} workspace MCP server(s) waiting for approval",
-        untrustedBannerStaleHint:
-          "Some .mcp.json entries changed and need to be approved again.",
-        reviewAndAuthorize: "Review & approve",
-        reviewAll: "Review & approve",
-        revokeAll: "Revoke all approvals",
-        revokeItem: "Revoke approval",
         testConnection: "Test connection",
         testingConnection: "Testing…",
         toolCount: "{{count}} tools",
         toolsListTitle: "Tools ({{count}})",
         toolsListEmpty: "No tools provided by this server.",
         toggleToolsLabel: "Show or hide {{count}} tools for {{name}}",
-        untrustedHiddenSummary: "Approval required before enabling.",
-        staleDigestBadge: "Changed",
         transportLabel: {
           stdio: "Local (stdio)",
           streamable_http: "Streamable HTTP",
           sse: "SSE",
         },
         statusLabel: {
-          untrusted: "Untrusted",
           disabled: "Disabled",
           disconnected: "Disconnected",
           connecting: "Connecting",
@@ -519,26 +473,8 @@ export const extensionsLocale = defineLocaleBundle({
             "Access denied (HTTP 401/403). Check your Bearer token or custom headers.",
           process_exited:
             "The local MCP server exited unexpectedly. Check the error output below.",
-          revoked:
-            "This workspace server was revoked or turned off. Approve it again to enable.",
           internal_error:
             "Internal connection error. Copy the Pamu Error ID or export a diagnostic bundle.",
-        },
-        reviewDialog: {
-          title: "Review & approve workspace MCP servers",
-          description:
-            "Keys and environment values are hidden. Approval applies to the current file content only; any change needs a new approval.",
-          approvedBadge: "Approved",
-          sourcePathLabel: "Source file",
-          digestLabel: "File fingerprint",
-          redactedJsonLabel: "Config preview (keys hidden)",
-          staleWarning:
-            "This .mcp.json changed since it was last approved. Please check it again.",
-          approveSingle: "Approve",
-          approveAll: "Approve all ({{count}})",
-          revokeSingle: "Revoke approval",
-          revokeAll: "Revoke all approvals",
-          close: "Close",
         },
         importDialog: {
           title: "Import MCP server",
@@ -617,7 +553,7 @@ export const extensionsLocale = defineLocaleBundle({
       workspaceTrust: {
         title: "Trust this workspace?",
         description:
-          "Agents can access this folder under each chat's permission mode. Workspace MCP servers and scripts stay disabled until authorized.",
+          "Agents can access this folder under each chat's permission mode and natively load project configs, hooks, extensions, and workspace MCP servers.",
         cancel: "Cancel",
         confirm: "Trust workspace",
       },

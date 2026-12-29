@@ -6,7 +6,7 @@
 import type { ScheduledTaskWorktreeConfig } from "@pamu/contracts";
 import type { TFunction } from "i18next";
 import type { SchedulePromptComposerValue } from "@/features/schedules";
-import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
+import { annotateReferencesBeforeSubmit } from "@/features/threads/composer-editor/annotateReferencesBeforeSubmit";
 import {
   type HomeWorktreeSelection,
   validateWorktreeCustomBranchName,
@@ -86,17 +86,12 @@ export async function validateScheduleComposerDraft(params: {
       value.worktreeConfig.mode === "existing_worktree"
         ? value.worktreeConfig.worktreePath
         : null;
-    const refCheck = await validateReferencesBeforeSubmit({
+    await annotateReferencesBeforeSubmit({
       workspaceId: value.workspaceId,
       worktreePath,
       references,
       applyValidations: applyValidations ?? (() => 0),
     });
-    if (!refCheck.ok) {
-      return t("composer.invalidReferencesBlocked", {
-        count: refCheck.invalidCount,
-      });
-    }
   }
   return null;
 }

@@ -88,11 +88,8 @@ describe("user skill disable toggle & external editor open", () => {
       skillsTruncated: false,
       mcpServers: [],
       workspaceMcpTruncated: false,
-      nativeConfigNotices: [],
       diagnostics: [],
-      untrustedCount: 0,
       failedMcpCount: 0,
-      untrustedDigest: "",
     };
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>

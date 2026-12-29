@@ -14,9 +14,6 @@ export function countPendingExitBarrierItems(
     summary.activeWorktreeCreations.length +
     summary.activeCheckpointRestores.length +
     summary.activeGitDeliveries.length +
-    summary.activeCompactions.length +
-    summary.activeTerminals.length +
-    summary.activeLocalGitWrites.length +
-    (summary.activeScheduledPreTurns?.length ?? 0)
+    summary.activeCompactions.length
   );
 }

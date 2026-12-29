@@ -165,7 +165,6 @@ describe("inline code comment directive parser and path resolver", () => {
       status: "completed" as const,
       permissionMode: "read_only" as const,
       modelId: null,
-      queue: null,
       checkpoint: null,
       attachments: [],
       references: [],

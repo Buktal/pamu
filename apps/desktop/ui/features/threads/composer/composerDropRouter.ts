@@ -196,7 +196,7 @@ async function insertValidatedWorkspaceCandidates(
       context.applyReferenceValidations?.(validations);
     }
   } catch {
-    // Fail open on transient drop-time IPC errors; ADR 0006 pre-submit Rust validation remains the authoritative gate.
+    // Fail open on transient drop-time IPC errors; reference checks remain non-blocking cues.
     for (const candidate of candidates) {
       insert(candidate);
       insertedReferences.push(candidate);

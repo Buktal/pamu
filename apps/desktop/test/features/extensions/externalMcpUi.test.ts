@@ -2,8 +2,7 @@
  * Behavior and rendering tests for External MCP UI:
  * Settings -> Extensions -> External MCP view (scope switching, 3-section grouping, user CRUD
  * with 3-state secret placeholders, provider-native read-only & OverridingNative badges,
- * Test Connection states, Failure Diagnostic popover, untrusted row detail hiding, redacted
- * trust review modal with stale_digest & worktree shared trust & native config notices).
+ * Test Connection states, Failure Diagnostic popover, and native import.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type {
@@ -40,7 +39,6 @@ import {
   runMcpBusyMutation,
   suggestUniqueNativeImportName,
   validateExternalMcpDraft,
-  WorkspaceTrustReviewDialogBody,
 } from "@/features/extensions";
 import i18n from "@/i18n";
 import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
@@ -62,6 +60,7 @@ const SAMPLE_WORKSPACES: Workspace[] = [
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
   },
 ];
 
@@ -84,9 +83,6 @@ const SAMPLE_SERVERS: McpServerState[] = [
     transportKind: "stdio",
     enabled: true,
     status: "connected",
-    trustStatus: null,
-    declarationDigest: null,
-    redactedDeclarationJson: null,
     conflictState: "overriding_native",
     toolCount: 4,
     tools: [{ name: "search_issues", description: "Search issues" }],
@@ -102,9 +98,6 @@ const SAMPLE_SERVERS: McpServerState[] = [
     transportKind: "streamable_http",
     enabled: true,
     status: "failed",
-    trustStatus: null,
-    declarationDigest: null,
-    redactedDeclarationJson: null,
     conflictState: "none",
     toolCount: null,
     tools: [],
@@ -118,12 +111,8 @@ const SAMPLE_SERVERS: McpServerState[] = [
     sourceLabel: ".mcp.json",
     sourcePath: ".mcp.json",
     transportKind: "stdio",
-    enabled: false,
-    status: "untrusted",
-    trustStatus: "stale_digest",
-    declarationDigest: "sha256-abcdef1234567890",
-    redactedDeclarationJson:
-      '{\n  "command": "node",\n  "env": {\n    "SECRET_API_KEY": "[REDACTED]"\n  }\n}',
+    enabled: true,
+    status: "disconnected",
     conflictState: "none",
     toolCount: null,
     tools: [],
@@ -139,9 +128,6 @@ const SAMPLE_SERVERS: McpServerState[] = [
     transportKind: "stdio",
     enabled: true,
     status: "disconnected",
-    trustStatus: null,
-    declarationDigest: null,
-    redactedDeclarationJson: null,
     conflictState: "shadowed_by_pamu",
     toolCount: null,
     tools: [],
@@ -163,17 +149,8 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   skillsTruncated: false,
   mcpServers: SAMPLE_SERVERS,
   workspaceMcpTruncated: false,
-  nativeConfigNotices: [
-    {
-      provider: "antigravity",
-      relativePath: ".gemini/settings.json",
-      summary: "Native workspace settings cannot be disabled via ACP.",
-    },
-  ],
   diagnostics: [],
-  untrustedCount: 1,
   failedMcpCount: 1,
-  untrustedDigest: "digest-1",
 };
 
 const NOOP = () => {};
@@ -201,7 +178,7 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     ]);
   });
 
-  test("renders 3 sections, OverridingNative badge, probing state, untrusted detail hiding, worktree banner, and native config notice", () => {
+  test("renders 3 sections, OverridingNative badge, probing state, and workspace MCP controls", () => {
     const html = renderHtml(
       createElement(ExternalMcpSectionBody, {
         workspaces: SAMPLE_WORKSPACES,
@@ -216,9 +193,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
 
@@ -253,18 +227,16 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(nativeSectionTag).toContain("bg-card");
     expect(nativeSectionTag).toContain("border-border");
     expect(html).not.toContain('data-testid="external-mcp-unsupported-notice"');
-    expect(html).toContain('data-testid="mcp-worktree-shared-banner"');
-    expect(html).toContain('data-testid="mcp-native-config-notices"');
-    expect(html).toContain(".gemini/settings.json");
-    expect(html).toContain('data-testid="mcp-untrusted-banner"');
+    expect(html).not.toContain('data-testid="mcp-worktree-shared-banner"');
+    expect(html).not.toContain('data-testid="mcp-native-config-notices"');
+    expect(html).not.toContain('data-testid="mcp-untrusted-banner"');
     expect(html).toContain('data-testid="mcp-conflict-badge-user-gh"');
     expect(html).toContain('data-mcp-status="connecting"');
-    expect(html).toContain(
-      'data-testid="mcp-untrusted-summary-workspace:repo-mcp"',
+    expect(html).toContain('data-testid="mcp-toggle-workspace:repo-mcp"');
+    expect(html).toContain('data-testid="mcp-probe-btn-workspace:repo-mcp"');
+    expect(html).not.toContain(
+      'data-testid="mcp-review-btn-workspace:repo-mcp"',
     );
-    expect(html).toContain('data-testid="mcp-stale-badge-workspace:repo-mcp"');
-    // Untrusted workspace list row must NEVER leak redacted JSON or env key details inline.
-    expect(html).not.toContain("SECRET_API_KEY");
     // User MCP rows expose click-to-edit pressable, icon probe, overflow menu, and toggle switch.
     expect(html).toContain('data-slot="pressable"');
     expect(html).toContain('data-testid="mcp-probe-btn-user-gh"');
@@ -282,7 +254,11 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       'data-testid="mcp-probe-btn-native:claude:github"',
     );
     expect(html).toContain("stdio · Claude (~/.claude.json)");
-    expect(html).not.toContain("未连接");
+    expect(html).toContain('title="未连接"');
+    const nativeSection =
+      html.split('data-testid="mcp-native-section"')[1] ?? "";
+    expect(nativeSection).not.toContain("未连接");
+    expect(nativeSection).toContain('title="智能体内置配置（只读）"');
     // Failed server row includes inline summary and diagnostic popover trigger.
     expect(html).toContain('data-testid="mcp-inline-failure-row"');
     expect(html).toContain('data-testid="mcp-diagnostic-trigger"');
@@ -307,9 +283,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
 
@@ -346,9 +319,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
     expect(builtinPiHtml).toContain(
@@ -380,9 +350,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
     expect(customPiHtml).toContain(
@@ -435,9 +402,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
     expect(acpHtml).toContain('data-testid="external-mcp-unsupported-notice"');
@@ -489,42 +453,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(html).toContain("GITHUB_TOKEN");
     expect(html).toContain("fatal: token [REDACTED] rejected");
     expect(html).toContain('data-testid="mcp-diagnostic-copy-stderr"');
-  });
-
-  test("renders Redacted Trust Review dialog with stale_digest badge, redacted JSON preview, worktree banner, and native notices", () => {
-    const workspaceServer = SAMPLE_SERVERS.find(
-      (s) => s.id === "workspace:repo-mcp",
-    ) as McpServerState;
-
-    const html = renderHtml(
-      createElement(
-        Dialog,
-        { open: true },
-        createElement(WorkspaceTrustReviewDialogBody, {
-          servers: [workspaceServer],
-          isManagedWorktree: true,
-          nativeConfigNotices: SAMPLE_SNAPSHOT.nativeConfigNotices,
-          onApproveServer: NOOP,
-          onApproveAll: NOOP,
-          onRevokeServer: NOOP,
-          onRevokeAll: NOOP,
-          onClose: NOOP,
-        }),
-      ),
-    );
-
-    expect(html).toContain('data-testid="workspace-trust-review-body"');
-    expect(html).toContain('data-testid="review-worktree-shared-banner"');
-    expect(html).toContain('data-testid="review-native-config-notices"');
-    expect(html).toContain(
-      'data-testid="trust-review-stale-workspace:repo-mcp"',
-    );
-    expect(html).toContain(
-      'data-testid="trust-review-json-workspace:repo-mcp"',
-    );
-    expect(html).toContain("[REDACTED]");
-    expect(html).toContain('data-testid="trust-approve-workspace:repo-mcp"');
-    expect(html).toContain('data-testid="trust-review-approve-all"');
   });
 
   test("hydrates edit draft with 3-state secret placeholders and builds valid create/update payloads without echoing raw secrets", () => {
@@ -785,9 +713,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
         onImportNativeServer: NOOP,
       }),
     );
@@ -911,9 +836,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
 
@@ -974,9 +896,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
 
@@ -1048,7 +967,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         server: {
           ...(SAMPLE_SERVERS[2] as McpServerState),
           status: "connected",
-          trustStatus: "trusted",
         },
         statusLabel: "已连接",
       }),
@@ -1061,7 +979,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         server: {
           ...(SAMPLE_SERVERS[2] as McpServerState),
           status: "disconnected",
-          trustStatus: "trusted",
         },
         statusLabel: "未连接",
       }),
@@ -1134,9 +1051,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
     expect(workspaceHtml).toContain(
@@ -1157,9 +1071,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
     expect(globalHtml).not.toContain(
@@ -1194,9 +1105,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
     expect(disabledHtml).toContain("border-control-border");
@@ -1368,9 +1276,6 @@ describe("Settings -> Extensions -> External MCP UI", () => {
         onDeleteServer: NOOP,
         onToggleServer: NOOP,
         onProbeServer: NOOP,
-        onOpenReview: NOOP,
-        onRevokeServer: NOOP,
-        onRevokeAllWorkspace: NOOP,
       }),
     );
 

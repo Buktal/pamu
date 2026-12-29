@@ -169,8 +169,6 @@ export function commitBlockReasonToErrorKey(
   reason: CommitSubmitBlockReason | null,
 ): TranslationKey | null {
   switch (reason) {
-    case "write_lease_busy":
-      return "git.errorWriteLeaseBusy";
     case "missing_identity":
       return "git.commitIdentityMissing";
     case "conflicts_present":

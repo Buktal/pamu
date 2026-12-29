@@ -1,7 +1,8 @@
 /**
- * Tests verifying complete exit and update-restart barrier coverage for active terminals,
- * in-flight local Git writes, active CLI installer tasks, and in-flight vs. idle external MCP
- * tool calls across `zh-CN` and `en-US` locales.
+ * Tests verifying exit and update-restart barrier behavior: running terminals, short-lived
+ * local Git writes, and scheduled-task pre-turns do not trigger confirmation dialogs or count as
+ * pending blockers, while genuinely active work continues to require confirmation across `zh-CN`
+ * and `en-US` locales.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopUpdateState, RuntimeExitSummary } from "@pamu/contracts";
@@ -26,8 +27,6 @@ function makeBaseSummary(
     pendingInteractions: [],
     activeGitDeliveries: [],
     activeCompactions: [],
-    activeTerminals: [],
-    activeLocalGitWrites: [],
     activeWorktreeCreations: [],
     activeCheckpointRestores: [],
 
@@ -55,67 +54,23 @@ afterEach(async () => {
 });
 
 describe("Complete exit barrier", () => {
-  test("empty summary allows silent exit, while active terminal and local git write blockers require confirmation", () => {
+  test("empty summary allows silent exit", () => {
     const emptySummary = makeBaseSummary();
     expect(countPendingExitBarrierItems(createExitSummary(emptySummary))).toBe(
       0,
     );
-
-    expect(
-      countPendingExitBarrierItems(
-        createExitSummary(
-          makeBaseSummary({
-            activeTerminals: [
-              {
-                terminalId: "term-1",
-                workspaceId: "ws-1",
-                workspaceName: "Pamu",
-                title: "pwsh",
-                shell: "pwsh.exe",
-              },
-            ],
-          }),
-        ),
-      ),
-    ).toBeGreaterThan(0);
-
-    expect(
-      countPendingExitBarrierItems(
-        createExitSummary(
-          makeBaseSummary({
-            activeLocalGitWrites: [
-              {
-                operationId: "git-op-1",
-                workspaceId: "ws-1",
-                workspaceName: "Pamu",
-                kind: "commit",
-                detail: null,
-              },
-            ],
-          }),
-        ),
-      ),
-    ).toBeGreaterThan(0);
   });
 
-  test("ExitConfirmDialogBody and UpdateStatusDialogBody render active terminal and local git write sections in zh-CN and en-US", async () => {
+  test("ExitConfirmDialogBody and UpdateStatusDialogBody render blocking active turn", async () => {
     const summary = makeBaseSummary({
-      activeTerminals: [
+      activeTurns: [
         {
-          terminalId: "term-1",
-          workspaceId: "ws-1",
-          workspaceName: "Pamu",
-          title: "dev-server",
-          shell: "pwsh",
-        },
-      ],
-      activeLocalGitWrites: [
-        {
-          operationId: "git-1",
-          workspaceId: "ws-1",
-          workspaceName: "Pamu",
-          kind: "switch_branch",
-          detail: "feat/exit-barrier",
+          threadId: "th-1",
+          threadTitle: "Blocking turn",
+          provider: "claude",
+          turnId: "turn-1",
+          status: "running",
+          pendingRequests: 0,
         },
       ],
     });
@@ -130,10 +85,12 @@ describe("Complete exit barrier", () => {
         onConfirmExit: noop,
       }),
     );
-    expect(zhHtml).toContain('data-testid="exit-terminals-section"');
-    expect(zhHtml).toContain("dev-server");
-    expect(zhHtml).toContain('data-testid="exit-local-git-writes-section"');
-    expect(zhHtml).toContain("feat/exit-barrier");
+    expect(zhHtml).toContain("Blocking turn");
+    expect(zhHtml).not.toContain('data-testid="exit-terminals-section"');
+    expect(zhHtml).not.toContain('data-testid="exit-local-git-writes-section"');
+    expect(zhHtml).not.toContain(
+      'data-testid="exit-scheduled-pre-turns-section"',
+    );
 
     const updateState: DesktopUpdateState = {
       ...createInitialUpdateState(),
@@ -145,7 +102,7 @@ describe("Complete exit barrier", () => {
       createElement(UpdateStatusDialogBody, {
         state: updateState,
         pendingInstallConfirmation: {
-          activeTurns: 0,
+          activeTurns: 1,
           pendingApprovals: 0,
           summary,
         },
@@ -160,9 +117,13 @@ describe("Complete exit barrier", () => {
         onReportUpdateError: noop,
       }),
     );
-    expect(enUpdateHtml).toContain('data-testid="exit-terminals-section"');
-    expect(enUpdateHtml).toContain(
+    expect(enUpdateHtml).toContain("Blocking turn");
+    expect(enUpdateHtml).not.toContain('data-testid="exit-terminals-section"');
+    expect(enUpdateHtml).not.toContain(
       'data-testid="exit-local-git-writes-section"',
+    );
+    expect(enUpdateHtml).not.toContain(
+      'data-testid="exit-scheduled-pre-turns-section"',
     );
   });
 });

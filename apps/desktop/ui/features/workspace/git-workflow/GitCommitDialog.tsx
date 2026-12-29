@@ -1,6 +1,6 @@
 /**
  * Host-mounted Local Commit dialog with manual multiline commit message,
- * dynamic `stagedOnly` vs `includeUnstaged` scope calculation, identity/conflict/write-lease warnings,
+ * dynamic `stagedOnly` vs `includeUnstaged` scope calculation, identity/conflict warnings,
  * IME-safe `Mod+Enter` submit, "Commit & Push" continuation (routing default branches to `GitPushDialog`),
  * partial-success recovery when local commit succeeds but push fails, and failure draft preservation.
  * Exports a pure `GitCommitDialogBody` for direct static-markup tests alongside the modal wrapper.
@@ -16,7 +16,6 @@ import {
   AlertTriangle,
   CloudUpload,
   GitCommitHorizontal,
-  Lock,
   RefreshCw,
 } from "lucide-react";
 import {
@@ -53,7 +52,6 @@ import {
 } from "@/features/workspace/delivery/executionRootDelivery";
 import { GitBranchSwitcher } from "@/features/workspace/git/GitBranchSwitcher";
 import { useWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
@@ -75,7 +73,6 @@ export interface GitCommitDialogBodyProps {
   platform: HostPlatform;
   includeUnstaged: boolean;
   message: string;
-  writeLeaseBusy: boolean;
   mutationPending: boolean;
   pushing?: boolean;
   cancellingPush?: boolean;
@@ -93,14 +90,12 @@ export interface GitCommitDialogBodyProps {
   onCancel: () => void;
 }
 
-// Renders precondition warning alerts shared across commit workflows (write lease, identity, conflicts, Git op).
+// Renders precondition warning alerts shared across commit workflows (identity, conflicts, Git op).
 export function GitCommitPreconditionAlerts({
-  writeLeaseBusy,
   missingIdentity,
   hasConflicts,
   operationInProgress,
 }: {
-  writeLeaseBusy: boolean;
   missingIdentity: boolean;
   hasConflicts: boolean;
   operationInProgress: GitOperationInProgress | null;
@@ -109,15 +104,6 @@ export function GitCommitPreconditionAlerts({
 
   return (
     <>
-      {writeLeaseBusy && (
-        <StatusAlert
-          tone="warning"
-          icon={<Lock />}
-          description={t("git.errorWriteLeaseBusy")}
-          className="rounded-xl py-2.5"
-        />
-      )}
-
       {missingIdentity && (
         <StatusAlert
           tone="warning"
@@ -218,7 +204,6 @@ interface GitCommitPartialPushPanelProps {
   busy: boolean;
   pushing: boolean;
   cancellingPush: boolean;
-  writeLeaseBusy: boolean;
   onCancelActivePush?: () => void;
   onRetryCommitPush?: () => void;
   onOpenPushDialogFromPartial?: () => void;
@@ -263,15 +248,6 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
             {details}
           </pre>
         )}
-
-        {props.writeLeaseBusy && (
-          <StatusAlert
-            tone="warning"
-            icon={<Lock />}
-            description={t("git.errorWriteLeaseBusy")}
-            className="rounded-xl py-2.5"
-          />
-        )}
       </AppDialogBody>
 
       <AppDialogFooter
@@ -306,7 +282,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
         <Button
           type="button"
           data-testid="git-commit-partial-retry-push"
-          disabled={props.busy || props.writeLeaseBusy}
+          disabled={props.busy}
           onClick={props.onRetryCommitPush}
         >
           {props.busy ? <AppSpinner /> : <RefreshCw />}
@@ -523,7 +499,6 @@ function GitCommitDialogForm(props: {
         status: dialogProps.status,
         includeUnstaged: dialogProps.includeUnstaged,
         message: dialogProps.message,
-        writeLeaseBusy: dialogProps.writeLeaseBusy,
         pending: busy,
       }),
     [
@@ -531,7 +506,6 @@ function GitCommitDialogForm(props: {
       dialogProps.includeUnstaged,
       dialogProps.message,
       dialogProps.status,
-      dialogProps.writeLeaseBusy,
     ],
   );
 
@@ -575,7 +549,6 @@ function GitCommitDialogForm(props: {
           scope={scope}
         />
         <GitCommitPreconditionAlerts
-          writeLeaseBusy={dialogProps.writeLeaseBusy}
           missingIdentity={summary !== null && !hasGitIdentity(summary)}
           hasConflicts={(summary?.conflictedCount ?? 0) > 0}
           operationInProgress={summary?.operationInProgress ?? null}
@@ -636,7 +609,6 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
           busy={busy}
           pushing={pushing}
           cancellingPush={cancellingPush}
-          writeLeaseBusy={props.writeLeaseBusy}
           onCancelActivePush={props.onCancelActivePush}
           onRetryCommitPush={props.onRetryCommitPush}
           onOpenPushDialogFromPartial={props.onOpenPushDialogFromPartial}
@@ -658,7 +630,6 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
 export function GitCommitDialog() {
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const status = useWorkspaceGitStore((state) => state.status);
-  const writeLeaseBusy = useWriteLeaseBusy();
 
   const open = useGitWorkflowStore((state) => state.commitDialogOpen);
   const includeUnstaged = useGitWorkflowStore(
@@ -694,7 +665,6 @@ export function GitCommitDialog() {
           platform={platform}
           includeUnstaged={includeUnstaged}
           message={message}
-          writeLeaseBusy={writeLeaseBusy}
           mutationPending={mutationPending}
           pushing={pushing}
           cancellingPush={cancellingPush}

@@ -8,7 +8,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type TerminalSessionInfo,
   type WorkspaceReferenceValidation,
 } from "@pamu/contracts";
@@ -557,13 +556,13 @@ describe("terminal collaboration enhancements", () => {
     installTestTransports({
       agent: {
         createTerminal: async (input) => {
-          const activeInRoot = [...sessions.values()].filter(
+          const activeGlobal = [...sessions.values()].filter(
             (s) => s.status === "running" || s.status === "starting",
           ).length;
-          if (activeInRoot >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
+          if (activeGlobal >= MAX_ACTIVE_TERMINALS_GLOBAL) {
             throw new CommandFailure({
-              code: "terminal_execution_root_limit_reached",
-              message: "Execution root terminal cap reached",
+              code: "terminal_global_limit_reached",
+              message: "Global active terminal cap reached",
             });
           }
           seq += 1;
@@ -620,21 +619,20 @@ describe("terminal collaboration enhancements", () => {
       "t-2",
     ]);
 
-    // Switching orientation to vertical while adding a 3rd pane keeps all 3 visible.
+    // Switching orientation to vertical while adding a 3rd and 4th pane keeps all 4 visible.
     await store.getState().splitPane(root, "vertical");
     await store.getState().splitPane(root, "vertical");
-    // 5th split exceeds MAX_TERMINALS_PER_EXECUTION_ROOT (4) and triggers `executionRootLimit` without killing existing panes.
-    const blocked = await store.getState().splitPane(root, "horizontal");
-    expect(blocked).toBeNull();
+    // 5th split succeeds (no per-root cap of 4); global active cap is 64.
+    const fifth = await store.getState().splitPane(root, "horizontal");
+    expect(fifth?.terminalId).toBe("t-5");
     slice = getExecutionRootTerminalState(
       store.getState().byRoot,
       root.rootKey,
     );
-    expect(slice.notice?.kind).toBe("executionRootLimit");
-    expect(slice.tabs).toHaveLength(MAX_TERMINALS_PER_EXECUTION_ROOT);
-    expect(MAX_ACTIVE_TERMINALS_GLOBAL).toBe(8);
+    expect(slice.tabs).toHaveLength(5);
+    expect(MAX_ACTIVE_TERMINALS_GLOBAL).toBe(64);
 
-    // Renders split drawer in zh-CN verifying split panes, headers, toolbar controls, and execution-root limit copy.
+    // Renders split drawer in zh-CN verifying split panes, headers, and toolbar controls.
     await i18n.changeLanguage("zh-CN");
     const renderStore = createTerminalStore({
       drawerOpen: true,
@@ -654,22 +652,22 @@ describe("terminal collaboration enhancements", () => {
         ),
       ),
     );
-    expect(html).toContain('data-testid="terminal-split-group-vertical"');
+    expect(html).toContain('data-testid="terminal-split-group-horizontal"');
     expect(html).toContain('data-testid="terminal-split-pane-header-t-1"');
-    expect(html).toContain('data-testid="terminal-split-pane-header-t-4"');
+    expect(html).toContain('data-testid="terminal-split-pane-header-t-5"');
     expect(html).toContain('data-testid="terminal-split-horizontal-button"');
     expect(html).toContain('data-testid="terminal-split-vertical-button"');
     expect(html).toContain('data-testid="terminal-unsplit-button"');
     expect(html).toContain('data-testid="terminal-search-button"');
     expect(html).not.toContain('data-testid="terminal-quote-selection-button"');
     expect(html).toContain('data-testid="terminal-tab-split-indicator-t-1"');
-    expect(html).toContain('data-testid="terminal-tab-split-indicator-t-4"');
-    expect(html).toContain("当前目录");
+    expect(html).toContain('data-testid="terminal-tab-split-indicator-t-5"');
     expect(html).not.toContain("执行根目录");
     expect(html).not.toContain("当前工作区最多打开");
     expect(html).not.toContain("线程");
 
     // Closing panes down to 1 collapses splitLayout cleanly back to single-pane mode.
+    await store.getState().closeTab(root.rootKey, "t-5");
     await store.getState().closeTab(root.rootKey, "t-4");
     await store.getState().closeTab(root.rootKey, "t-3");
     slice = getExecutionRootTerminalState(

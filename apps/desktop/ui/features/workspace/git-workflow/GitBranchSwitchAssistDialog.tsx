@@ -14,7 +14,6 @@ import {
   ArrowRight,
   CheckCircle2,
   GitBranch,
-  Lock,
 } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,7 +41,6 @@ import {
   splitChangePath,
 } from "@/features/workspace/git/gitModel";
 import { useWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
@@ -65,7 +63,6 @@ export interface GitBranchSwitchAssistDialogBodyProps {
   status: GitStatusSnapshot | null;
   platform: HostPlatform;
   commitDraft: string;
-  writeLeaseBusy: boolean;
   mutationPending: boolean;
   errorKey: TranslationKey | null;
   errorDetail: string | null;
@@ -81,14 +78,12 @@ export interface GitBranchSwitchAssistDialogBodyProps {
 function SwitchAssistBlockedStep({
   context,
   missingIdentity,
-  writeLeaseBusy,
   mutationPending,
   onProceedToCommit,
   onClose,
 }: {
   context: GitSwitchAssistContext;
   missingIdentity: boolean;
-  writeLeaseBusy: boolean;
   mutationPending: boolean;
   onProceedToCommit: () => void;
   onClose: () => void;
@@ -121,7 +116,6 @@ function SwitchAssistBlockedStep({
         />
 
         <GitCommitPreconditionAlerts
-          writeLeaseBusy={writeLeaseBusy}
           missingIdentity={missingIdentity}
           hasConflicts={false}
           operationInProgress={null}
@@ -209,7 +203,7 @@ function SwitchAssistBlockedStep({
         <Button
           type="button"
           data-testid="git-switch-assist-proceed"
-          disabled={mutationPending || writeLeaseBusy}
+          disabled={mutationPending}
           onClick={onProceedToCommit}
         >
           {t("git.switchAssistProceedCommit")}
@@ -226,7 +220,6 @@ function SwitchAssistCommitStep({
   currentBranchDisplay,
   platform,
   commitDraft,
-  writeLeaseBusy,
   mutationPending,
   localizedError,
   onBackToBlocked,
@@ -239,7 +232,6 @@ function SwitchAssistCommitStep({
   currentBranchDisplay: string;
   platform: HostPlatform;
   commitDraft: string;
-  writeLeaseBusy: boolean;
   mutationPending: boolean;
   localizedError: string | null;
   onBackToBlocked: () => void;
@@ -254,10 +246,9 @@ function SwitchAssistCommitStep({
         status,
         includeUnstaged: true,
         message: commitDraft,
-        writeLeaseBusy,
         pending: mutationPending,
       }),
-    [commitDraft, mutationPending, status, writeLeaseBusy],
+    [commitDraft, mutationPending, status],
   );
   const liveScope = useMemo(
     () => computeCommitScopeSummary(status, true),
@@ -342,7 +333,6 @@ function SwitchAssistCommitStep({
           </div>
 
           <GitCommitPreconditionAlerts
-            writeLeaseBusy={writeLeaseBusy}
             missingIdentity={
               summary ? !hasGitIdentity(summary) : context.missingIdentity
             }
@@ -435,7 +425,6 @@ function SwitchAssistCommitStep({
 function SwitchAssistRetryStep({
   context,
   currentBranchDisplay,
-  writeLeaseBusy,
   mutationPending,
   localizedError,
   onRetrySwitch,
@@ -443,7 +432,6 @@ function SwitchAssistRetryStep({
 }: {
   context: GitSwitchAssistContext;
   currentBranchDisplay: string;
-  writeLeaseBusy: boolean;
   mutationPending: boolean;
   localizedError: string | null;
   onRetrySwitch: () => void;
@@ -483,15 +471,6 @@ function SwitchAssistRetryStep({
           </div>
         </div>
 
-        {writeLeaseBusy && (
-          <StatusAlert
-            tone="warning"
-            icon={<Lock />}
-            description={t("git.errorWriteLeaseBusy")}
-            className="rounded-xl py-2.5"
-          />
-        )}
-
         {localizedError && (
           <StatusAlert
             tone="destructive"
@@ -519,7 +498,7 @@ function SwitchAssistRetryStep({
         <Button
           type="button"
           data-testid="git-switch-assist-retry-switch"
-          disabled={mutationPending || writeLeaseBusy}
+          disabled={mutationPending}
           onClick={onRetrySwitch}
         >
           {mutationPending && <AppSpinner />}
@@ -554,7 +533,6 @@ export function GitBranchSwitchAssistDialogBody(
       <SwitchAssistBlockedStep
         context={context}
         missingIdentity={missingIdentity}
-        writeLeaseBusy={props.writeLeaseBusy}
         mutationPending={props.mutationPending}
         onProceedToCommit={props.onProceedToCommit}
         onClose={props.onClose}
@@ -570,7 +548,6 @@ export function GitBranchSwitchAssistDialogBody(
         currentBranchDisplay={currentBranchDisplay}
         platform={props.platform}
         commitDraft={props.commitDraft}
-        writeLeaseBusy={props.writeLeaseBusy}
         mutationPending={props.mutationPending}
         localizedError={localizedError}
         onBackToBlocked={props.onBackToBlocked}
@@ -585,7 +562,6 @@ export function GitBranchSwitchAssistDialogBody(
     <SwitchAssistRetryStep
       context={context}
       currentBranchDisplay={currentBranchDisplay}
-      writeLeaseBusy={props.writeLeaseBusy}
       mutationPending={props.mutationPending}
       localizedError={localizedError}
       onRetrySwitch={props.onRetrySwitch}
@@ -598,7 +574,6 @@ export function GitBranchSwitchAssistDialogBody(
 export function GitBranchSwitchAssistDialog() {
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const status = useWorkspaceGitStore((state) => state.status);
-  const writeLeaseBusy = useWriteLeaseBusy();
   const step = useGitWorkflowStore((state) => state.switchAssistStep);
   const context = useGitWorkflowStore((state) => state.switchAssistContext);
   const commitDraft = useGitWorkflowStore(
@@ -637,7 +612,6 @@ export function GitBranchSwitchAssistDialog() {
             status={status}
             platform={platform}
             commitDraft={commitDraft}
-            writeLeaseBusy={writeLeaseBusy}
             mutationPending={mutationPending}
             errorKey={errorKey}
             errorDetail={errorDetail}

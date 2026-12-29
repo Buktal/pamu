@@ -76,6 +76,7 @@ export {
   providerCatalogQueryKey,
   providerProbeQueryKey,
   resolveExistingWorkspaceId,
+  SCHEDULED_TASKS_QUERY_KEY,
   THREADS_QUERY_KEY,
   usageQueryKey,
   useArchivedThreadsQuery,

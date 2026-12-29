@@ -1,7 +1,7 @@
 /**
- * Public entry point for shared local Git state, single-source write-lease store,
- * domain projection helpers, watcher synchronization, branch switcher, switch-assist flow,
- * local commit dialog, and composer-dock changes summary pill.
+ * Public entry point for shared local Git state, domain projection helpers, watcher
+ * synchronization, branch switcher, switch-assist flow, local commit dialog, and
+ * composer-dock changes summary pill.
  */
 
 export {
@@ -36,7 +36,3 @@ export {
   useWorkspaceGitStore,
   workspaceGitStore,
 } from "./workspaceGitStore";
-export {
-  useMutationWriteLeaseBlocked,
-  useWriteLeaseBusy,
-} from "./writeLeaseStore";

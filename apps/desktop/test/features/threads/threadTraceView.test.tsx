@@ -90,7 +90,6 @@ function makeRichTraceSnapshot(): ThreadTraceSnapshot {
     permissionMode: "read_only",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     failure: null,
     checkpoint: null,
@@ -186,7 +185,6 @@ function makeRichTraceSnapshot(): ThreadTraceSnapshot {
     permissionMode: "auto_edit",
     attachments: [],
     references: [],
-    queue: null,
     error: "exit 1",
     failure: {
       category: "process",

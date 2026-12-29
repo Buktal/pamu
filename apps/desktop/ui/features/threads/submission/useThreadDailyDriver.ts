@@ -3,8 +3,8 @@
  * isolated edit-slot actions, projection-driven auto-flush, and edit-and-resend.
  */
 
-import type { Turn, WorkspaceReferenceValidation } from "@pamu/contracts";
-import { type RefObject, useCallback, useEffect, useMemo, useRef } from "react";
+import type { Turn } from "@pamu/contracts";
+import { type RefObject, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
@@ -57,11 +57,6 @@ function buildThreadFollowupQueueControls(params: {
   ) => Promise<boolean> | boolean;
   onInterrupt?: FollowupInterruptHandler;
   onSendDirectPrompt: DirectFollowupSender;
-  onInvalidQueuedItem: (
-    item: QueuedFollowupItem,
-    invalidCount: number,
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => void;
   messages: FollowupEnqueueMessages;
 }): ThreadFollowupQueueControls {
   const {
@@ -81,7 +76,6 @@ function buildThreadFollowupQueueControls(params: {
     onCompact,
     onInterrupt,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
     messages,
   } = params;
   const dispatchContext: FollowupDispatchContext = {
@@ -96,7 +90,6 @@ function buildThreadFollowupQueueControls(params: {
     attachmentsNotReadyMessage: messages.attachmentsBlocked,
     onInterrupt,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   };
   return {
     items: queuedFollowups,
@@ -175,11 +168,6 @@ function useFollowupAutoFlush(params: {
   wasBusy: boolean;
   hasPendingImmediate: boolean;
   onSendDirectPrompt: DirectFollowupSender;
-  onInvalidQueuedItem: (
-    item: QueuedFollowupItem,
-    invalidCount: number,
-    validations: readonly WorkspaceReferenceValidation[],
-  ) => void;
 }) {
   const {
     threadId,
@@ -195,7 +183,6 @@ function useFollowupAutoFlush(params: {
     wasBusy,
     hasPendingImmediate,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   } = params;
 
   const projectionDriverParamsRef = useRef({
@@ -203,14 +190,12 @@ function useFollowupAutoFlush(params: {
     exitSettling,
     hasPendingProviderSwitch,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   });
   projectionDriverParamsRef.current = {
     isArchived,
     exitSettling,
     hasPendingProviderSwitch,
     onSendDirectPrompt,
-    onInvalidQueuedItem,
   };
 
   useEffect(() => {
@@ -244,7 +229,6 @@ function useFollowupAutoFlush(params: {
       hasPendingProviderSwitch,
       queuedCount,
       onSendDirectPrompt,
-      onInvalidQueuedItem,
     });
   }, [
     activeTurnRunning,
@@ -254,7 +238,6 @@ function useFollowupAutoFlush(params: {
     hasPendingRequests,
     isArchived,
     isEditing,
-    onInvalidQueuedItem,
     onSendDirectPrompt,
     queuedCount,
     snapshotHydrated,
@@ -328,25 +311,6 @@ export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
   const hasPendingProviderSwitch = params.hasPendingProviderSwitch ?? false;
   const hasUnsentDraft = params.hasUnsentDraft ?? false;
 
-  const handleInvalidQueuedItem = useCallback(
-    (
-      item: QueuedFollowupItem,
-      invalidCount: number,
-      validations: readonly WorkspaceReferenceValidation[],
-    ) => {
-      beginQueuedFollowupEdit({
-        threadId: params.threadId,
-        itemId: item.id,
-        editorHandle: params.composerEditorRef.current,
-        invalidValidations: validations,
-        invalidErrorMessage: t("composer.invalidReferencesBlocked", {
-          count: invalidCount,
-        }),
-      });
-    },
-    [params.composerEditorRef, params.threadId, t],
-  );
-
   const editAndResend = useEditAndResendControls({
     threadId: params.threadId,
     workspaceId: params.workspaceId,
@@ -370,7 +334,6 @@ export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
     hasPendingImmediate:
       slice.pendingImmediateItemId !== null || slice.hasPendingOverflow,
     onSendDirectPrompt: params.onSendDirectPrompt,
-    onInvalidQueuedItem: handleInvalidQueuedItem,
   });
 
   const followupQueue = useMemo<ThreadFollowupQueueControls>(
@@ -389,7 +352,6 @@ export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
         onCompact: params.onCompact,
         onInterrupt: params.onInterrupt,
         onSendDirectPrompt: params.onSendDirectPrompt,
-        onInvalidQueuedItem: handleInvalidQueuedItem,
         messages: {
           providerSwitchBlocked: t("thread.followupProviderSwitchBlocked"),
           attachmentsBlocked: t("thread.followupAttachmentsBlocked"),
@@ -400,7 +362,6 @@ export function useThreadDailyDriver(params: UseThreadDailyDriverParams) {
       }),
     [
       canInterrupt,
-      handleInvalidQueuedItem,
       hasPendingProviderSwitch,
       hasUnsentDraft,
       params.activeTurnRunning,

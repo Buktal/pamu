@@ -53,7 +53,6 @@ function turn(id: string, prompt: string, response: string): Turn {
     permissionMode: "read_only",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items: response
       ? [
@@ -231,7 +230,6 @@ describe("timelineModel and in-thread search", () => {
       permissionMode: "read_only",
       attachments: [],
       references: [],
-      queue: null,
       error: null,
       items: collapsedTools,
       failure: null,
@@ -254,7 +252,6 @@ describe("timelineModel and in-thread search", () => {
       permissionMode: "read_only",
       attachments: [],
       references: [],
-      queue: null,
       error: "Rate limited",
       items: [],
       failure: {

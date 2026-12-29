@@ -17,7 +17,6 @@ import {
   createWorkspaceGitSyncController,
 } from "@/features/workspace/git/useWorkspaceGitSync";
 import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { appToast } from "@/state";
 
@@ -27,10 +26,7 @@ afterEach(() => {
 });
 
 // Builds a minimal Git status snapshot fixture for sync controller tests.
-function makeSnapshot(
-  workspaceId: string,
-  writeLeaseBusy = false,
-): GitStatusSnapshot {
+function makeSnapshot(workspaceId: string): GitStatusSnapshot {
   return {
     workspaceId,
     worktreePath: null,
@@ -57,7 +53,6 @@ function makeSnapshot(
       userName: "Tester",
       userEmail: "tester@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy,
     },
     unstaged: [],
     staged: [],
@@ -67,7 +62,6 @@ function makeSnapshot(
 describe("createWorkspaceGitSyncController", () => {
   test("binds store idempotently, starts watcher, refreshes on focus/turn/matching watcher events, and disposes cleanly", async () => {
     let statusCalls = 0;
-    let leaseBusy = false;
     const watchedIds: Array<string | null> = [];
     let metadataInvalidations = 0;
 
@@ -82,7 +76,7 @@ describe("createWorkspaceGitSyncController", () => {
       agent: {
         getGitStatus: async (workspaceId) => {
           statusCalls += 1;
-          return makeSnapshot(workspaceId, leaseBusy);
+          return makeSnapshot(workspaceId);
         },
         getGitDiff: async ({ path, scope }) => ({
           path,
@@ -100,11 +94,7 @@ describe("createWorkspaceGitSyncController", () => {
       },
     });
 
-    const writeLeaseStore = createWorkspaceWriteLeaseStore();
-    const gitStore = createWorkspaceGitStore(
-      MAX_CACHED_GIT_DIFFS,
-      writeLeaseStore,
-    );
+    const gitStore = createWorkspaceGitStore(MAX_CACHED_GIT_DIFFS);
 
     const controller = createWorkspaceGitSyncController({
       executionRoot: createExecutionRootTarget({
@@ -166,7 +156,6 @@ describe("createWorkspaceGitSyncController", () => {
     expect(metadataInvalidations).toBe(0);
 
     // Matching `.git` watcher event refreshes status & invalidates workspace metadata.
-    leaseBusy = true;
     handlers.gitEvent?.({
       workspaceId: "ws-sync",
       worktreePath: null,
@@ -179,15 +168,12 @@ describe("createWorkspaceGitSyncController", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(statusCalls).toBe(2);
     expect(metadataInvalidations).toBe(1);
-    expect(writeLeaseStore.getState().writeLeaseBusy).toBe(true);
 
     // Window focus refreshes status silently without redundant workspace query invalidation.
-    leaseBusy = false;
     handlers.focus?.();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(statusCalls).toBe(3);
     expect(metadataInvalidations).toBe(1);
-    expect(writeLeaseStore.getState().writeLeaseBusy).toBe(false);
 
     // Agent turn metadata transition refreshes both Git status and workspace metadata.
     handlers.turn?.();

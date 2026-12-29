@@ -12,7 +12,6 @@ export type ThreadActivityPhase =
   | "exit_settling"
   | "awaiting_interaction"
   | "stopping"
-  | "queued"
   | "streaming"
   | "workspace_missing"
   | "worktree_missing"
@@ -64,7 +63,6 @@ export interface ThreadActivityState {
   retryDisabled: boolean;
   canInterrupt: boolean;
   showRecoveryBanner: boolean;
-  showQueuedBanner: boolean;
   showInteractionDock: boolean;
 }
 
@@ -79,7 +77,6 @@ function derivePhase(
   if (input.exitSettling) return "exit_settling";
   if (input.hasPendingInteraction) return "awaiting_interaction";
   if (isStopping) return "stopping";
-  if (input.activeTurn?.status === "queued") return "queued";
   if (activeTurnRunning) return "streaming";
   if (input.workspaceMissing) return "workspace_missing";
   if (input.worktreeMissing) return "worktree_missing";
@@ -183,8 +180,6 @@ export function deriveThreadActivity(
       !worktreeMissing &&
       input.hasPendingRecovery &&
       !input.hasPendingInteraction,
-    showQueuedBanner:
-      !input.isArchived && input.activeTurn?.status === "queued",
     showInteractionDock: !input.isArchived,
   };
 }

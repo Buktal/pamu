@@ -29,11 +29,8 @@ export const EMPTY_EXTENSIONS_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   skillsTruncated: false,
   mcpServers: [],
   workspaceMcpTruncated: false,
-  nativeConfigNotices: [],
   diagnostics: [],
-  untrustedCount: 0,
   failedMcpCount: 0,
-  untrustedDigest: "",
 };
 
 export interface UseWorkspaceExtensionsParams {

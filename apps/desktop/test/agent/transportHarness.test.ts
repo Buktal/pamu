@@ -39,6 +39,7 @@ describe("scoped test transport injection seam", () => {
             defaultInstanceId: null,
             defaultModelId: null,
             defaultPermissionMode: null,
+            autoRunWorktreeSetup: false,
           },
         ],
       },

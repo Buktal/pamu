@@ -75,7 +75,6 @@ function makeToolbarProps(
     hasRemotes: true,
     detachedHead: false,
     branchPullRequest: null,
-    writeLeaseBusy: false,
     mutating: false,
     refreshing: false,
     displayedMutationError: null,

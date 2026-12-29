@@ -62,7 +62,6 @@ function makeSnapshot(overrides?: {
   aheadCount?: number;
   detachedHead?: boolean;
   staged?: GitChangeEntry[];
-  writeLeaseBusy?: boolean;
 }): GitStatusSnapshot {
   const staged = overrides?.staged ?? [];
   return {
@@ -94,7 +93,6 @@ function makeSnapshot(overrides?: {
       userName: "Pamu Dev",
       userEmail: "dev@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy: overrides?.writeLeaseBusy ?? false,
     },
     staged,
     unstaged: [],

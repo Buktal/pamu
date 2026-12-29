@@ -110,7 +110,6 @@ function makeSnapshot(
         response: "",
         attachments: [],
         references: [],
-        queue: null,
         error: null,
         items: [],
         startedAt: 1_700_000_000_000,

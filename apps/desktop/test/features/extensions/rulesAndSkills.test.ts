@@ -66,6 +66,7 @@ const SAMPLE_WORKSPACES: Workspace[] = [
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
   },
 ];
 
@@ -177,7 +178,6 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   skillsTruncated: false,
   mcpServers: [],
   workspaceMcpTruncated: false,
-  nativeConfigNotices: [],
   diagnostics: [
     {
       domain: "skill",
@@ -215,9 +215,7 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       message: "Blocked MCP symlink escape",
     },
   ],
-  untrustedCount: 0,
   failedMcpCount: 0,
-  untrustedDigest: "",
 };
 
 function renderWithProviders(

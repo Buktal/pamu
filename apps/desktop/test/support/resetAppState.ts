@@ -30,11 +30,11 @@ import { timelineRowHeightCache } from "@/features/threads/timeline/timelineRowH
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { workspaceFileSyncStore } from "@/features/workspace/file-preview/workspaceFileSync";
 import { workspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
-import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { pullRequestStore } from "@/features/workspace/pull-requests";
 import { useWorkspaceCommandStore } from "@/features/workspace/workspaceCommands";
 import { useWorkspaceTrustStore } from "@/features/workspace/workspaceTrustStore";
+import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import { useManagedWorktreesDialogStore } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { appQueryClient } from "@/lib/queryClient";
 import { appShortcutRegistry } from "@/lib/shortcuts";
@@ -172,6 +172,7 @@ export function resetAppStateForTests(): void {
   useSelectionQuoteStore.getState().reset();
   resetStoreState(useWorkbenchSyncStore);
   useWorkspaceTrustStore.getState().reset();
+  useWorktreeSetupConfirmStore.getState().reset();
   resetStoreState(useWorkspaceCommandStore);
   useFollowupQueueStore.getState().reset();
   useComposerAttachmentStore.getState().resetAll();
@@ -179,7 +180,6 @@ export function resetAppStateForTests(): void {
   useSessionImportDialogStore.getState().reset();
   checkpointRestoreDialogStore.getState().reset();
   workspaceGitStore.getState().reset();
-  resetStoreState(workspaceWriteLeaseStore);
   gitWorkflowStore.getState().reset();
   useManagedWorktreesDialogStore.getState().reset();
 

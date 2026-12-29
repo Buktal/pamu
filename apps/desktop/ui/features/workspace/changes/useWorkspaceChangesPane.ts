@@ -7,9 +7,7 @@ import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  useMutationWriteLeaseBlocked,
   useWorkspaceGitStore,
-  useWriteLeaseBusy,
   workspaceGitStore,
 } from "@/features/workspace/git";
 import { useWideSplitPane } from "@/features/workspace/pane/useWideSplitPane";
@@ -22,7 +20,7 @@ import {
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { appToast, useLayoutStore, useWorkbenchSyncStore } from "@/state";
 
-// Reads workspace Git, write-lease, and branch PR selectors for the active execution root.
+// Reads workspace Git and branch PR selectors for the active execution root.
 function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
   const status = useWorkspaceGitStore((state) => state.status);
   const loading = useWorkspaceGitStore((state) => state.loading);
@@ -30,8 +28,6 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
   const mutating = useWorkspaceGitStore((state) => state.mutating);
   const error = useWorkspaceGitStore((state) => state.error);
   const mutationError = useWorkspaceGitStore((state) => state.mutationError);
-  const writeLeaseBusy = useWriteLeaseBusy();
-  const mutationWriteLeaseBlocked = useMutationWriteLeaseBlocked();
   const activeSource = useWorkspaceGitStore((state) => state.activeSource);
   const selectedPath = useWorkspaceGitStore((state) => state.selectedPath);
   const diffStyle = useWorkspaceGitStore((state) => state.diffStyle);
@@ -66,8 +62,6 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
     mutating,
     error,
     mutationError,
-    writeLeaseBusy,
-    mutationWriteLeaseBlocked,
     activeSource,
     selectedPath,
     diffStyle,

@@ -59,6 +59,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: "codex-main",
     defaultModelId: "gpt-5.4",
     defaultPermissionMode: "auto_edit",
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -78,14 +79,13 @@ describe("Sticky workspace execution presets and sidebar UI", () => {
           activeThreadId={null}
           isSelectedWorkspace={false}
           isCollapsed={false}
-          hasArchivedThreads={false}
           locale="en-US"
           hostActionsAvailable={true}
           onToggleCollapse={() => {}}
           onSelectThread={() => {}}
           onQuickNewThread={() => {}}
           onRelocate={() => {}}
-          onRemoveEmpty={() => {}}
+          onRequestRemove={() => {}}
           onRenameThread={async () => true}
           onTogglePinThread={async () => {}}
           onArchiveThread={async () => {}}
@@ -352,6 +352,7 @@ describe("Sticky workspace execution presets and sidebar UI", () => {
             defaultInstanceId: input.defaultInstanceId,
             defaultModelId: input.defaultModelId,
             defaultPermissionMode: input.defaultPermissionMode,
+            autoRunWorktreeSetup: false,
             createdAt: 1,
             updatedAt: 1,
             lastOpenedAt: 1,

@@ -1,6 +1,5 @@
 /**
- * Pure domain utilities for local Git change presentation, workspace file-tree status projection,
- * and active write-lease detection.
+ * Pure domain utilities for local Git change presentation and workspace file-tree status projection.
  */
 
 import type {
@@ -9,14 +8,7 @@ import type {
   GitDiffScope,
   GitStatusSnapshot,
 } from "@pamu/contracts";
-import { hasCommandFailureCode } from "@/agent/errors";
 import {
-  deriveAllActiveMutatingExecutionRoots,
-  matchesActiveMutatingExecutionRoot,
-  type ThreadProjection,
-} from "@/agent/projection";
-import {
-  type ExecutionRootTarget,
   type GitFileStatusKind,
   normalizeRelativePath,
 } from "@/lib/executionRoot";
@@ -196,23 +188,4 @@ export function buildGitDiffCacheKey(params: {
   path: string;
 }): string {
   return `${params.rootKey}:${params.revision}:${params.scope}:${params.path}`;
-}
-
-// Checks whether any cached thread projection holds an active mutating turn targeting the exact execution root.
-export function hasActiveMutatingTurnForExecutionRoot(
-  projections: Readonly<Record<string, ThreadProjection>>,
-  executionRoot: Pick<
-    ExecutionRootTarget,
-    "workspaceId" | "worktreePath" | "executionRootKey"
-  > | null,
-): boolean {
-  return matchesActiveMutatingExecutionRoot(
-    deriveAllActiveMutatingExecutionRoots(projections),
-    executionRoot,
-  );
-}
-
-// Detects whether an error returned by the host carries the structured workspace write-lease busy code.
-export function isWriteLeaseBusyError(error: unknown): boolean {
-  return hasCommandFailureCode(error, "git_write_lease_busy");
 }

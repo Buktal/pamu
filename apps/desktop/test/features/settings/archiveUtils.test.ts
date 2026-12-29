@@ -30,6 +30,7 @@ const WS_ALPHA: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 const WS_BETA: Workspace = {
@@ -43,6 +44,7 @@ const WS_BETA: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 // Creates an archived thread test fixture with deterministic timestamps.

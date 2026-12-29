@@ -1,13 +1,22 @@
 /**
- * Stateful session hook powering one right-pane read-only `SideChatPane` tab.
- * Retains an independent projection stream lease, routes submissions through `submitComposerTurn`
- * with reference validation, idempotent `TurnSubmitGuard`, quote-scope migration, and honest
- * negotiated capabilities without overwriting sticky `lastPermissionMode`.
+ * Stateful session hook powering one right-pane `SideChatPane` tab.
+ * Retains an independent projection stream lease, inherits the parent thread's initial permission
+ * mode with independent switching, and routes submissions through `submitComposerTurn` without
+ * overwriting sticky `lastPermissionMode`.
  */
-import type { ProviderCapabilities, Thread } from "@pamu/contracts";
+import type {
+  PermissionMode,
+  ProviderCapabilities,
+  Thread,
+} from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { createThread, interruptTurn, listSideChats } from "@/agent/client";
+import {
+  createThread,
+  interruptTurn,
+  listSideChats,
+  setThreadExecutionSettings,
+} from "@/agent/client";
 import {
   isTurnStatusActive,
   threadProjectionStore,
@@ -71,11 +80,12 @@ function usePersistedSideChats(parentThreadId: string, refreshNonce: number) {
   return history;
 }
 
-// Lazily creates a read-only child side-chat thread, migrates draft quotes, and binds the tab.
+// Lazily creates a child side-chat thread, migrates draft quotes, and binds the tab.
 async function ensureSideChatChildThread(params: {
   tab: SideChatSidePaneTab;
   parentThread: Thread;
   quoteScopeId: string;
+  permissionMode: PermissionMode;
   modelId: string | null;
   reasoningEffort: string | null;
   titleHint: string;
@@ -90,7 +100,7 @@ async function ensureSideChatChildThread(params: {
     worktreeBranch: params.parentThread.worktreeBranch,
     provider: params.parentThread.provider,
     instanceId: params.parentThread.instanceId,
-    permissionMode: "read_only",
+    permissionMode: params.permissionMode,
     modelId: params.modelId,
     reasoningEffort: params.reasoningEffort,
     sideChatParentThreadId: params.parentThread.id,
@@ -108,7 +118,7 @@ async function ensureSideChatChildThread(params: {
   return { threadId: created.id, createdNew: true };
 }
 
-// Dispatches one read-only side-chat submission through `submitComposerTurn` with lazy child creation.
+// Dispatches one side-chat submission through `submitComposerTurn` with lazy child creation.
 async function runSideChatSubmission(params: {
   tab: SideChatSidePaneTab;
   parentThread: Thread;
@@ -118,10 +128,10 @@ async function runSideChatSubmission(params: {
   editor: ComposerEditorHandle | null;
   guard: TurnSubmitGuard;
   canSubmit: boolean;
+  permissionMode: PermissionMode;
   modelId: string | null;
   reasoningEffort: string | null;
   defaultTabTitle: string;
-  invalidReferencesMessage: (count: number) => string;
   fallbackError: string;
   setSubmitting: (submitting: boolean) => void;
   setSendError: (error: string | null) => void;
@@ -152,7 +162,7 @@ async function runSideChatSubmission(params: {
     execution: {
       instanceId:
         params.parentThread.instanceId ?? params.parentThread.provider.provider,
-      permissionMode: "read_only",
+      permissionMode: params.permissionMode,
       modelId: params.modelId,
       reasoningEffort: params.reasoningEffort,
     },
@@ -165,6 +175,7 @@ async function runSideChatSubmission(params: {
         tab: params.tab,
         parentThread: params.parentThread,
         quoteScopeId: params.quoteScopeId,
+        permissionMode: params.permissionMode,
         modelId: params.modelId,
         reasoningEffort: params.reasoningEffort,
         titleHint,
@@ -178,8 +189,6 @@ async function runSideChatSubmission(params: {
     onSuccess: () => {
       params.onSent();
     },
-    onInvalidReferences: (invalidCount) =>
-      params.setSendError(params.invalidReferencesMessage(invalidCount)),
     onFailure: (message) => params.setSendError(message),
     fallbackError: params.fallbackError,
   });
@@ -211,6 +220,7 @@ interface UseSideChatActionsParams {
   quotes: readonly SelectionQuoteItem[];
   history: readonly Thread[];
   activeTurnId: string | null;
+  permissionMode: PermissionMode;
   modelId: string | null;
   reasoningEffort: string | null;
   onCreatedThread: () => void;
@@ -295,11 +305,10 @@ function useSideChatActions(params: UseSideChatActionsParams) {
       editor: editorRef.current,
       guard: submitGuard,
       canSubmit: !submitting && params.activeTurnId === null,
+      permissionMode: params.permissionMode,
       modelId: params.modelId,
       reasoningEffort: params.reasoningEffort,
       defaultTabTitle: t("sideChat.defaultTabTitle"),
-      invalidReferencesMessage: (count) =>
-        t("composer.invalidReferencesBlocked", { count }),
       fallbackError: t("sideChat.createFailed"),
       setSubmitting,
       setSendError,
@@ -316,6 +325,7 @@ function useSideChatActions(params: UseSideChatActionsParams) {
     params.modelId,
     params.onCreatedThread,
     params.parentThread,
+    params.permissionMode,
     params.quoteScopeId,
     params.reasoningEffort,
     params.tab,
@@ -344,7 +354,48 @@ function useSideChatActions(params: UseSideChatActionsParams) {
   };
 }
 
-// Coordinates one draft or persisted read-only side-chat session bound to `tab`.
+// Manages draft and persisted permission-mode selection for a side-chat tab.
+function useSideChatPermissionMode(params: {
+  childThreadId: string | null;
+  parentPermissionMode: PermissionMode | undefined;
+  snapshotPermissionMode: PermissionMode | undefined;
+}) {
+  const { t } = useTranslation();
+  const [draftPermissionMode, setDraftPermissionMode] =
+    useState<PermissionMode>(params.parentPermissionMode ?? "ask");
+  const permissionMode: PermissionMode =
+    params.snapshotPermissionMode ?? draftPermissionMode;
+
+  const handlePermissionModeChange = useCallback(
+    async (nextMode: PermissionMode) => {
+      setDraftPermissionMode(nextMode);
+      if (!params.childThreadId) return;
+      try {
+        await setThreadExecutionSettings({
+          threadId: params.childThreadId,
+          permissionMode: nextMode,
+        });
+      } catch (error) {
+        setDraftPermissionMode(
+          params.snapshotPermissionMode ?? params.parentPermissionMode ?? "ask",
+        );
+        appToast.error(
+          extractErrorMessage(error) || t("permission.updateFailed"),
+        );
+      }
+    },
+    [
+      params.childThreadId,
+      params.parentPermissionMode,
+      params.snapshotPermissionMode,
+      t,
+    ],
+  );
+
+  return { permissionMode, handlePermissionModeChange };
+}
+
+// Coordinates one draft or persisted side-chat session bound to `tab`.
 export function useSideChatSession(
   tab: SideChatSidePaneTab,
   parentThread: Thread | null,
@@ -371,6 +422,12 @@ export function useSideChatSession(
   const parentProjection = useThreadProjection(parentThread?.id ?? null);
   const driverCapabilitiesMap = useProviderCapabilitiesMap();
   const snapshot = projection?.snapshot ?? null;
+  const { permissionMode, handlePermissionModeChange } =
+    useSideChatPermissionMode({
+      childThreadId: tab.childThreadId,
+      parentPermissionMode: parentThread?.permissionMode,
+      snapshotPermissionMode: snapshot?.thread.permissionMode,
+    });
 
   useEffect(() => {
     if (!tab.childThreadId) return;
@@ -428,6 +485,7 @@ export function useSideChatSession(
     quotes,
     history,
     activeTurnId: activeTurn?.id ?? null,
+    permissionMode,
     modelId,
     reasoningEffort,
     onCreatedThread,
@@ -444,6 +502,8 @@ export function useSideChatSession(
     rows,
     activeTurn,
     resolvedCapabilities,
+    permissionMode,
+    handlePermissionModeChange,
     modelId,
     reasoningEffort,
     setModelId,

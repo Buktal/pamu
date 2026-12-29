@@ -100,6 +100,7 @@ function makePreview(
       .length,
     canApply: true,
     blockedReason: null,
+    otherActiveThreadCount: 0,
     ...overrides,
   };
 }

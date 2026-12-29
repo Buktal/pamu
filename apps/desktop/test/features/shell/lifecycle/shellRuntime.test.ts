@@ -49,7 +49,6 @@ import {
   archiveWorkspaceThread,
   deleteWorkspaceThread,
 } from "@/features/workspace";
-import { workspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { pullRequestStore } from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
@@ -108,10 +107,6 @@ afterEach(() => {
   useComposerAttachmentStore.getState().resetAll();
   useFollowupQueueStore.getState().reset();
   useProviderSwitchStore.getState().reset();
-  workspaceWriteLeaseStore.setState(
-    workspaceWriteLeaseStore.getInitialState(),
-    true,
-  );
   threadProjectionStore.setState({ projections: {} });
   resetTerminalStoreForTests();
   gitWorkflowStore.setState({
@@ -257,8 +252,6 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
       activeCompactions: [],
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
-      activeTerminals: [],
-      activeLocalGitWrites: [],
     });
     expect(useDialogStore.getState().activeModalScopes.size).toBe(0);
     expect(isBlockingModalOpen()).toBe(false);
@@ -298,20 +291,12 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
     }
   });
 
-  test("resetAppStateForTests clears activeMutatingExecutionRoots and projectionOrder", () => {
+  test("resetAppStateForTests clears projectionOrder", () => {
     threadProjectionStore.setState({
-      activeMutatingExecutionRoots: {
-        "thread-1": {
-          workspaceId: "ws-1",
-          worktreePath: null,
-          executionRootKey: "ws-1::root",
-        },
-      },
       projectionOrder: ["thread-1"],
     });
     resetAppStateForTests();
     const state = threadProjectionStore.getState();
-    expect(state.activeMutatingExecutionRoots).toEqual({});
     expect(state.projectionOrder).toEqual([]);
   });
 
@@ -455,8 +440,6 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
 
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
-      activeTerminals: [],
-      activeLocalGitWrites: [],
     });
     expect(useLifecycleStore.getState().exitPrompt).not.toBeNull();
 
@@ -474,8 +457,6 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
 
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
-      activeTerminals: [],
-      activeLocalGitWrites: [],
     });
     settlingChannel.emit(undefined);
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();
@@ -514,8 +495,6 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       activeCompactions: [],
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
-      activeTerminals: [],
-      activeLocalGitWrites: [],
     });
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();
   });

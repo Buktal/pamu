@@ -88,7 +88,6 @@ function makeTurn(
     permissionMode: "read_only",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items,
     failure: null,

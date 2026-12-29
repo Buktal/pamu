@@ -10,11 +10,12 @@ import type {
   Thread,
   ThreadExportFormat,
   Workspace,
+  WorkspaceRemovePreview,
 } from "@pamu/contracts";
 import { Clock, MessageCirclePlus, Search } from "lucide-react";
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { previewThreadDelete } from "@/agent/client";
+import { previewThreadDelete, previewWorkspaceRemove } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { ScrollFadeViewport } from "@/components/motion";
@@ -41,24 +42,21 @@ import {
   executeForkThread,
 } from "@/features/threads/fork";
 import {
-  useArchivedThreadsQuery,
   useThreadsQuery,
   useWorkspacesQuery,
 } from "@/features/workspace/useWorkspaces";
 import {
   deleteWorkspaceThread,
   relocateWorkspaceWithPicker,
-  removeEmptyWorkspace,
+  removeWorkspaceFromList,
   renameWorkspaceThread,
   toggleThreadPinned,
 } from "@/features/workspace/workspaceCommands";
-import {
-  collectArchivedWorkspaceIds,
-  groupThreadsByWorkspace,
-} from "@/features/workspace/workspaceUtils";
+import { groupThreadsByWorkspace } from "@/features/workspace/workspaceUtils";
 import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage/managedWorktreesDialogStore";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
+  appToast,
   useDialogStore,
   useLayoutStore,
   useNavigationStore,
@@ -69,6 +67,11 @@ import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 const ThreadDeleteDialog = lazy(() =>
   import("@/components/thread-dialogs/ThreadDeleteDialog").then((m) => ({
     default: m.ThreadDeleteDialog,
+  })),
+);
+const WorkspaceRemoveDialog = lazy(() =>
+  import("@/features/workspace/WorkspaceRemoveDialog").then((m) => ({
+    default: m.WorkspaceRemoveDialog,
   })),
 );
 
@@ -185,7 +188,6 @@ function SidebarWorkspaceList({
   collapsedIds,
   activeWorkspaceId,
   activeThreadId,
-  archivedWorkspaceIds,
   availableInstanceIds,
   forkingThreadId,
   exportingThreadId,
@@ -196,6 +198,7 @@ function SidebarWorkspaceList({
   onToggleCollapse,
   onSelectThread,
   onQuickNewThread,
+  onRequestRemoveWorkspace,
   onRenameThread,
   onForkThread,
   onTogglePinThread,
@@ -207,7 +210,6 @@ function SidebarWorkspaceList({
   collapsedIds: Record<string, boolean>;
   activeWorkspaceId: string | null;
   activeThreadId: string | null;
-  archivedWorkspaceIds: ReadonlySet<string>;
   availableInstanceIds: ReadonlySet<string>;
   forkingThreadId: string | null;
   exportingThreadId: string | null;
@@ -218,6 +220,7 @@ function SidebarWorkspaceList({
   onToggleCollapse: (workspaceId: string) => void;
   onSelectThread: (threadId: string, workspaceId: string) => void;
   onQuickNewThread: (workspace: Workspace) => void;
+  onRequestRemoveWorkspace: (workspace: Workspace) => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
   onForkThread: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   onTogglePinThread: (thread: Thread, pinned: boolean) => Promise<void>;
@@ -237,7 +240,6 @@ function SidebarWorkspaceList({
             activeWorkspaceId === workspace.id && activeThreadId === null
           }
           isCollapsed={Boolean(collapsedIds[workspace.id])}
-          hasArchivedThreads={archivedWorkspaceIds.has(workspace.id)}
           locale={locale}
           platform={platform}
           logFilePath={logFilePath}
@@ -247,9 +249,7 @@ function SidebarWorkspaceList({
           onQuickNewThread={() => onQuickNewThread(workspace)}
           onManageWorktrees={() => openManagedWorktreesDialog(workspace.id)}
           onRelocate={() => void relocateWorkspaceWithPicker(workspace.id)}
-          onRemoveEmpty={() => {
-            void removeEmptyWorkspace(workspace.id);
-          }}
+          onRequestRemove={() => onRequestRemoveWorkspace(workspace)}
           onRenameThread={onRenameThread}
           onForkThread={onForkThread}
           resolveForkAvailability={(thread) =>
@@ -269,6 +269,30 @@ function SidebarWorkspaceList({
       ))}
     </div>
   );
+}
+
+// Removes empty workspaces immediately and stages a confirmation dialog when records would cascade.
+export async function requestRemoveWorkspace(
+  workspace: Workspace,
+  onStageConfirm: (target: {
+    workspace: Workspace;
+    preview: WorkspaceRemovePreview;
+  }) => void,
+): Promise<void> {
+  try {
+    const preview = await previewWorkspaceRemove(workspace.id);
+    if (
+      preview.activeThreadCount === 0 &&
+      preview.archivedThreadCount === 0 &&
+      preview.scheduledTaskCount === 0
+    ) {
+      await removeWorkspaceFromList(workspace.id);
+      return;
+    }
+    onStageConfirm({ workspace, preview });
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.removeWorkspaceFailed");
+  }
 }
 
 // Left navigation rail shown in workspace mode across light and dark themes.
@@ -309,7 +333,6 @@ export function Sidebar({
   );
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
-  const { archivedThreads } = useArchivedThreadsQuery();
   const hostActionsAvailable = isDesktopHost();
   useScheduledTasksSubscription(hostActionsAvailable);
 
@@ -318,6 +341,10 @@ export function Sidebar({
   const [pendingDeleteThread, setPendingDeleteThread] = useState<Thread | null>(
     null,
   );
+  const [pendingRemoveWorkspace, setPendingRemoveWorkspace] = useState<{
+    workspace: Workspace;
+    preview: WorkspaceRemovePreview;
+  } | null>(null);
 
   const isMac = platform === "macos";
   const sidebarToggleShortcut = formatShortcutLabel(
@@ -337,9 +364,18 @@ export function Sidebar({
     () => groupThreadsByWorkspace(workspaces, threads, ""),
     [threads, workspaces],
   );
-  const archivedWorkspaceIds = useMemo(
-    () => collectArchivedWorkspaceIds(workspaces, archivedThreads),
-    [archivedThreads, workspaces],
+
+  // Removes empty workspaces immediately and opens a single confirmation dialog when data would cascade.
+  const handleRequestRemoveWorkspace = useCallback((workspace: Workspace) => {
+    void requestRemoveWorkspace(workspace, setPendingRemoveWorkspace);
+  }, []);
+
+  // Executes confirmed cascading removal for the staged workspace.
+  const handleConfirmRemoveWorkspace = useCallback(
+    async (workspace: Workspace): Promise<boolean> => {
+      return removeWorkspaceFromList(workspace.id);
+    },
+    [],
   );
 
   // Toggles expanded/collapsed state for a single workspace folder group.
@@ -474,7 +510,6 @@ export function Sidebar({
                 activeView === "home" ? activeWorkspaceId : null
               }
               activeThreadId={activeView === "home" ? activeThreadId : null}
-              archivedWorkspaceIds={archivedWorkspaceIds}
               availableInstanceIds={availableInstanceIds}
               forkingThreadId={forkingThreadId}
               exportingThreadId={exportingThreadId}
@@ -485,6 +520,9 @@ export function Sidebar({
               onToggleCollapse={toggleWorkspaceCollapsed}
               onSelectThread={selectThread}
               onQuickNewThread={handleQuickNewThread}
+              onRequestRemoveWorkspace={(workspace) => {
+                void handleRequestRemoveWorkspace(workspace);
+              }}
               onRenameThread={handleRenameThread}
               onForkThread={handleForkThread}
               onTogglePinThread={handleTogglePinThread}
@@ -510,6 +548,14 @@ export function Sidebar({
             onInspectImpact={previewThreadDelete}
             onConfirmDelete={handleConfirmDeleteThread}
             onClose={() => setPendingDeleteThread(null)}
+          />
+        )}
+        {pendingRemoveWorkspace !== null && (
+          <WorkspaceRemoveDialog
+            workspace={pendingRemoveWorkspace.workspace}
+            preview={pendingRemoveWorkspace.preview}
+            onConfirm={handleConfirmRemoveWorkspace}
+            onClose={() => setPendingRemoveWorkspace(null)}
           />
         )}
       </Suspense>

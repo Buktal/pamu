@@ -28,7 +28,7 @@ import {
   type SerializedLexicalNode,
   type Spread,
 } from "lexical";
-import { AlertCircle, X } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
@@ -139,12 +139,12 @@ function WorkspaceReferenceChip({
       className={cn(
         "mx-0.5 inline-flex max-w-full select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-sm leading-snug font-medium transition-colors",
         isInvalid
-          ? "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground"
+          ? "border-warning/35 bg-warning-surface/70 text-warning-surface-foreground"
           : "border-transparent bg-ref-file text-ref-file-foreground hover:bg-ref-file-hover",
       )}
     >
       {isInvalid ? (
-        <AlertCircle className="size-3.5 shrink-0 text-destructive-surface-foreground" />
+        <AlertTriangle className="size-3.5 shrink-0 text-warning-surface-foreground" />
       ) : (
         <WorkspaceFileIcon
           name={label}
@@ -154,7 +154,7 @@ function WorkspaceReferenceChip({
       )}
       <span className="truncate">{label}</span>
       {isInvalid && reasonText && (
-        <span className="shrink-0 text-xs font-normal text-destructive-surface-foreground">
+        <span className="shrink-0 text-xs font-normal text-warning-surface-foreground">
           · {reasonText}
         </span>
       )}
@@ -165,7 +165,7 @@ function WorkspaceReferenceChip({
           aria-label={t("composer.removeInvalidReference", { label })}
           onMouseDown={(event) => event.preventDefault()}
           onClick={handleRemove}
-          className="relative ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground transition-colors after:absolute after:-inset-1 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-warning-surface-foreground transition-colors after:absolute after:-inset-1 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X className="size-3" />
         </Pressable>
@@ -623,7 +623,7 @@ function setEditorParagraphsWithTokens(
   );
 }
 
-// Loads a saved text/richDraft/reference/skill payload synchronously and marks any invalid `@` tokens red.
+// Loads a saved text/richDraft/reference/skill payload synchronously and marks any unresolved `@` tokens with warning styling.
 export function loadComposerPayloadIntoEditor(
   editor: LexicalEditor,
   payload: ComposerLoadPayload,

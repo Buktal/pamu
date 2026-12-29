@@ -21,7 +21,6 @@ import {
 } from "@/features/threads/composer";
 import { ComposerSubmitControls } from "@/features/threads/composer/ThreadComposerSlots";
 import {
-  $collectWorkspaceReferenceNodes,
   loadComposerPayloadIntoEditor,
   readEditorSnapshot,
   replaceEditorWithPlainText,
@@ -94,7 +93,6 @@ function makeTurn(
     attachments: [],
     references: [],
     skills: [],
-    queue: null,
     items: assistantTexts.map((text, idx) => ({
       id: `item-${id}-${idx}`,
       kind: "assistant_text" as const,
@@ -962,7 +960,7 @@ describe("daily-driver conversation & composer loop", () => {
     }
   });
 
-  test("reflows invalid-reference queued follow-ups into editor with red invalid chips and resumes on save", async () => {
+  test("dispatches queued follow-ups with missing references immediately without pausing or reflowing", async () => {
     const fakeBridge = installFakeTauriBridge();
     const restore = installTestTransports({
       agent: {
@@ -1031,7 +1029,10 @@ describe("daily-driver conversation & composer loop", () => {
       useFollowupQueueStore.getState().enqueue(threadId, "Second valid item");
       useFollowupQueueStore.getState().setThreadBusy(threadId, true);
 
-      let reflowedItemId: string | null = null;
+      const dispatched: Array<{
+        text: string;
+        refs: readonly WorkspaceReference[] | undefined;
+      }> = [];
       flushQueuedFollowupOnTransition({
         threadId,
         turns: [makeTurn("1", "Prev", ["Done"])],
@@ -1042,120 +1043,57 @@ describe("daily-driver conversation & composer loop", () => {
         hasPendingRequests: false,
         hasPendingProviderSwitch: false,
         queuedCount: 2,
-        onSendDirectPrompt: async () => ({
-          status: "invalid_references",
-          invalidCount: 1,
-          validations,
-        }),
-        onInvalidQueuedItem: (item, count, failedValidations) => {
-          reflowedItemId = item.id;
-          beginQueuedFollowupEdit({
-            threadId,
-            itemId: item.id,
-            editorHandle,
-            invalidValidations: failedValidations,
-            invalidErrorMessage: `Blocked ${count} invalid reference`,
-          });
+        onSendDirectPrompt: async (text, refs) => {
+          dispatched.push({ text, refs });
+          return { status: "sent" };
         },
       });
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      expect(reflowedItemId).not.toBeNull();
-      const targetReflowId = reflowedItemId as unknown as string;
-      // Real unsent draft stays untouched in draftStore while editing slot holds the invalid item.
+      expect(dispatched).toEqual([
+        {
+          text: "Check [deleted.ts](./src/deleted.ts)",
+          refs: [staleRef],
+        },
+      ]);
       expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
         "Keep my unsent text",
       );
       expect(
-        useFollowupQueueStore.getState().pausedOnInvalidRefByThread[threadId],
-      ).toBe(targetReflowId);
-      expect(useDraftStore.getState().threadSendErrors[threadId]).toBe(
-        "Blocked 1 invalid reference",
-      );
+        useFollowupQueueStore.getState().queuesByThread[threadId],
+      ).toHaveLength(1);
+      expect(validations[0]?.issue).toBe("missing");
+      expect(editorHandle.getSnapshot().text).toBe("Keep my unsent text");
 
-      // Verify the Lexical editor reconstructed the atomic chip and marked it invalid ("missing").
-      const chipIssue = editor.getEditorState().read(() => {
-        const nodes = $collectWorkspaceReferenceNodes();
-        expect(nodes).toHaveLength(1);
-        return nodes[0]?.getInvalidIssue() ?? null;
-      });
-      expect(chipIssue).toBe("missing");
-      expect(readEditorSnapshot(editor).hasInvalidReferences).toBe(true);
-
-      // Cancelling edit reloads the real unsent draft while remembering paused state (no stranded queue on later repair).
-      expect(
-        finishQueuedFollowupEditInComposer({
-          threadId,
-          mode: "cancel",
-          editorHandle,
-        }),
-      ).toBe(true);
-      expect(readEditorSnapshot(editor).text).toBe("Keep my unsent text");
-      expect(
-        useFollowupQueueStore.getState().pausedOnInvalidRefByThread[threadId],
-      ).toBe(targetReflowId);
-
-      // Re-opening and saving repairs the paused item and re-arms idle flush even after a prior cancel.
-      expect(
-        beginQueuedFollowupEdit({
-          threadId,
-          itemId: targetReflowId,
-          editorHandle,
-        }),
-      ).toBe(true);
-      replaceEditorWithPlainText(editor, "Check without stale file");
-      expect(
-        finishQueuedFollowupEditInComposer({
-          threadId,
-          mode: "save",
-          editorHandle,
-          resumeIdleAfterInvalidSave: true,
-        }),
-      ).toBe(true);
-      expect(useDraftStore.getState().threadDrafts[threadId]).toBe(
-        "Keep my unsent text",
-      );
-      expect(readEditorSnapshot(editor).text).toBe("Keep my unsent text");
-      expect(useFollowupQueueStore.getState().wasBusyByThread[threadId]).toBe(
-        true,
-      );
-
-      // Removing a paused invalid head item when valid items remain also re-arms flush (never strands queue).
-      useFollowupQueueStore.getState().setThreadBusy(threadId, false);
-      useFollowupQueueStore
-        .getState()
-        .markInvalidRefPause(threadId, targetReflowId);
-      removeQueuedFollowupFromComposer({
-        threadId,
-        itemId: targetReflowId,
-        editorHandle,
-        resumeIdleIfPaused: true,
-      });
-      expect(useFollowupQueueStore.getState().wasBusyByThread[threadId]).toBe(
-        true,
-      );
-
-      // Reordering a valid item ahead of a paused invalid item also re-arms idle flush.
-      const remainingHeadId =
+      // Removing a head item when valid items remain keeps the remaining item intact.
+      const headId =
         useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id ??
         "";
-      useFollowupQueueStore.getState().enqueue(threadId, "Third valid item");
-      const thirdId =
-        useFollowupQueueStore.getState().queuesByThread[threadId]?.[1]?.id ??
-        "";
-      useFollowupQueueStore.getState().setThreadBusy(threadId, false);
       useFollowupQueueStore
         .getState()
-        .markInvalidRefPause(threadId, remainingHeadId);
+        .enqueue(threadId, "Follow-up after remove");
+      removeQueuedFollowupFromComposer({
+        threadId,
+        itemId: headId,
+        editorHandle,
+      });
+      expect(
+        useFollowupQueueStore.getState().queuesByThread[threadId],
+      ).toHaveLength(1);
+
+      // Reordering moves the second item to the head cleanly.
+      useFollowupQueueStore.getState().enqueue(threadId, "Third valid item");
+      const secondId =
+        useFollowupQueueStore.getState().queuesByThread[threadId]?.[1]?.id ??
+        "";
       reorderQueuedFollowupInComposer({
         threadId,
-        itemId: thirdId,
+        itemId: secondId,
         direction: "up",
-        resumeIdleIfPaused: true,
       });
-      expect(useFollowupQueueStore.getState().wasBusyByThread[threadId]).toBe(
-        true,
-      );
+      expect(
+        useFollowupQueueStore.getState().queuesByThread[threadId]?.[0]?.id,
+      ).toBe(secondId);
     } finally {
       useFollowupQueueStore.getState().reset();
       useDraftStore.getState().reset();
@@ -1617,7 +1555,6 @@ describe("daily-driver conversation & composer loop", () => {
                 sendDisabled: true,
                 showInteractionDock: false,
                 showRecoveryBanner: false,
-                showQueuedBanner: false,
                 canConfirmRecovery: false,
                 canRetryLatestFailedTurn: false,
                 retryDisabled: true,

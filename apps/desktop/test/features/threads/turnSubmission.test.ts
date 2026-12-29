@@ -113,7 +113,6 @@ describe("submitComposerTurn", () => {
         onSubmittingChange: () => {},
         onBeforeSend: () => {},
         onSuccess: () => {},
-        onInvalidReferences: () => {},
         onFailure: () => {},
         fallbackError: "send failed",
       });
@@ -184,7 +183,6 @@ describe("submitComposerTurn", () => {
       onSubmittingChange: () => {},
       onBeforeSend: () => {},
       onSuccess: () => {},
-      onInvalidReferences: () => {},
       onFailure: () => {
         failureCalled = true;
       },
@@ -198,12 +196,12 @@ describe("submitComposerTurn", () => {
     expect(failureCalled).toBe(false);
   });
 
-  test("preserves draft and attachments and skips thread creation when references fail validation", async () => {
+  test("applies non-blocking warning cues and still dispatches turns with missing references", async () => {
     const guard = new TurnSubmitGuard(() => "turn-invalid-ref");
     let threadCreated = false;
     let sendCalled = false;
     let persistedDefaults = false;
-    let invalidCountSeen = 0;
+    let warningCountApplied = 0;
 
     installTestTransports({
       agent: {
@@ -242,37 +240,29 @@ describe("submitComposerTurn", () => {
         richDraft: null,
       }),
       readReadyAttachments: () => [SAMPLE_ATTACHMENT],
-      applyReferenceValidations: () => 1,
+      applyReferenceValidations: () => {
+        warningCountApplied = 1;
+        return 1;
+      },
       resolveTargetThreadId: async () => {
         threadCreated = true;
-        return "thread-never";
+        return "thread-warn-ok";
       },
       onSubmittingChange: () => {},
       onBeforeSend: () => {},
       onSuccess: () => {},
-      onInvalidReferences: (count) => {
-        invalidCountSeen = count;
-      },
       onFailure: () => {},
       fallbackError: "send failed",
     });
 
     expect(result).toEqual({
-      status: "invalid_references",
-      invalidCount: 1,
-      validations: [
-        {
-          relativePath: SAMPLE_REFERENCE.relativePath,
-          valid: false,
-          kind: "file",
-          issue: "missing",
-        },
-      ],
+      status: "sent",
+      threadId: "thread-warn-ok",
     });
-    expect(invalidCountSeen).toBe(1);
-    expect(threadCreated).toBe(false);
-    expect(sendCalled).toBe(false);
-    expect(persistedDefaults).toBe(false);
+    expect(warningCountApplied).toBe(1);
+    expect(threadCreated).toBe(true);
+    expect(sendCalled).toBe(true);
+    expect(persistedDefaults).toBe(true);
   });
 
   test("re-attaches live history tail, persists execution defaults only on success, and invokes onAfterSuccess", async () => {
@@ -347,7 +337,6 @@ describe("submitComposerTurn", () => {
         onSuccess: (threadId, hasAttachments) => {
           events.push(`success:${threadId}:${hasAttachments}`);
         },
-        onInvalidReferences: () => {},
         onFailure: () => {},
         onAfterSuccess: async (threadId) => {
           events.push(`after:${threadId}`);
@@ -444,7 +433,6 @@ describe("submitComposerTurn", () => {
       onSubmittingChange: () => {},
       onBeforeSend: () => {},
       onSuccess: () => {},
-      onInvalidReferences: () => {},
       onFailure: (message, ctx) => {
         if (ctx.threadId && ctx.submission) {
           handoffFailedHomeSubmission({
@@ -506,7 +494,6 @@ describe("submitComposerTurn", () => {
       onSubmittingChange: () => {},
       onBeforeSend: () => {},
       onSuccess: () => {},
-      onInvalidReferences: () => {},
       onFailure: () => {},
       fallbackError: "send failed",
     });

@@ -1,7 +1,7 @@
 /**
  * Presentational view body for Settings -> Extensions -> External MCP.
  * Renders a bare page heading, AppSelect scope/agent selectors with a search bar,
- * domain-scoped discovery diagnostics, conditional trust/capability notices, and
+ * domain-scoped discovery diagnostics, conditional capability notices, and
  * SettingsCard groups (Configured, Workspace `.mcp.json`, and Agent built-in read-only
  * with import trigger) paired with a SettingsDashedEmptyState when unconfigured.
  */
@@ -13,15 +13,7 @@ import type {
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import {
-  AlertTriangle,
-  GitBranch,
-  Info,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-  ShieldOff,
-} from "lucide-react";
+import { Info, Plus, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -40,10 +32,9 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { ExtensionsDiagnosticsAlert } from "@/features/extensions/ExtensionsDiagnosticsAlert";
 import { ExtensionsToolbar } from "@/features/extensions/ExtensionsToolbar";
 import { filterMcpDiagnostics } from "@/features/extensions/skillHelpers";
-import { localizeBackendNotice } from "@/i18n";
 import { getDefaultProviderCapabilities } from "@/lib/providerDescriptors";
 import { ExternalMcpRow } from "./ExternalMcpRow";
-import { groupMcpServers, isMcpTrustActionRequired } from "./mcpHelpers";
+import { groupMcpServers } from "./mcpHelpers";
 
 export interface ExternalMcpSectionBodyProps {
   workspaces: readonly Workspace[];
@@ -66,24 +57,10 @@ export interface ExternalMcpSectionBodyProps {
   onDeleteServer: (server: McpServerState) => void;
   onToggleServer: (server: McpServerState, nextEnabled: boolean) => void;
   onProbeServer: (server: McpServerState) => void;
-  onOpenReview: (servers: readonly McpServerState[]) => void;
-  onRevokeServer: (server: McpServerState) => void;
-  onRevokeAllWorkspace: () => void;
   onImportNativeServer?: (server: McpServerState) => void;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
-
-interface ExternalMcpStatusBannersProps {
-  showExternalMcpUnsupportedNotice: boolean;
-  isWorkspaceScope: boolean;
-  snapshot: WorkspaceExtensionsSnapshot;
-  workspaceServersAll: readonly McpServerState[];
-  untrustedWorkspaceServers: readonly McpServerState[];
-  hasStaleWorkspaceServers: boolean;
-  busy: boolean;
-  onOpenReview: (servers: readonly McpServerState[]) => void;
-}
 
 // Resolves dual-track external MCP support preferring live/snapshot capability over static provider baseline.
 function resolveExternalMcpSupported(params: {
@@ -111,116 +88,6 @@ function resolveExternalMcpSupported(params: {
     }
   }
   return params.snapshot.providerSupportsExternalMcp;
-}
-
-// Renders capability support notice, shared worktree trust banner, untrusted workspace alert, and native config warnings.
-function ExternalMcpStatusBanners({
-  showExternalMcpUnsupportedNotice,
-  isWorkspaceScope,
-  snapshot,
-  workspaceServersAll,
-  untrustedWorkspaceServers,
-  hasStaleWorkspaceServers,
-  busy,
-  onOpenReview,
-}: ExternalMcpStatusBannersProps) {
-  const { t } = useTranslation();
-  const showWorktreeBanner =
-    isWorkspaceScope &&
-    snapshot.isManagedWorktree &&
-    workspaceServersAll.length > 0;
-  const showUntrustedBanner =
-    isWorkspaceScope && untrustedWorkspaceServers.length > 0;
-  const showNativeConfigNotices =
-    isWorkspaceScope && snapshot.nativeConfigNotices.length > 0;
-  const hasBanner =
-    showExternalMcpUnsupportedNotice ||
-    showWorktreeBanner ||
-    showUntrustedBanner ||
-    showNativeConfigNotices;
-  if (!hasBanner) return null;
-
-  return (
-    <div className="flex flex-col gap-3">
-      {showExternalMcpUnsupportedNotice && (
-        <StatusAlert
-          tone="neutral"
-          density="compact"
-          icon={<Info />}
-          title={t("extensions.mcp.externalMcpUnsupportedTitle")}
-          description={t("extensions.mcp.externalMcpUnsupportedDescription")}
-          data-testid="external-mcp-unsupported-notice"
-        />
-      )}
-
-      {showWorktreeBanner && (
-        <StatusAlert
-          tone="neutral"
-          density="compact"
-          data-testid="mcp-worktree-shared-banner"
-          icon={<GitBranch />}
-          title={t("extensions.mcp.worktreeSharedTrustBanner")}
-        />
-      )}
-
-      {showUntrustedBanner && (
-        <StatusAlert
-          tone="warning"
-          data-testid="mcp-untrusted-banner"
-          icon={<ShieldAlert />}
-          title={t("extensions.mcp.untrustedBannerTitle", {
-            count: untrustedWorkspaceServers.length,
-          })}
-          description={
-            hasStaleWorkspaceServers
-              ? t("extensions.mcp.untrustedBannerStaleHint")
-              : undefined
-          }
-          action={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              data-testid="mcp-review-all-btn"
-              onClick={() => onOpenReview(workspaceServersAll)}
-            >
-              {t("extensions.mcp.reviewAll")}
-            </Button>
-          }
-        />
-      )}
-
-      {showNativeConfigNotices && (
-        <StatusAlert
-          tone="warning"
-          density="compact"
-          data-testid="mcp-native-config-notices"
-          icon={<AlertTriangle />}
-          title={t("extensions.mcp.nativeConfigNoticeTitle")}
-          description={
-            <div className="flex flex-col gap-1">
-              <p>{t("extensions.mcp.nativeConfigNoticeSubtitle")}</p>
-              <ul className="flex flex-col gap-1 pl-4">
-                {snapshot.nativeConfigNotices.map((notice) => (
-                  <li
-                    key={`${notice.provider}-${notice.relativePath}`}
-                    className="list-disc"
-                  >
-                    <span className="font-mono font-medium">
-                      {notice.relativePath}
-                    </span>{" "}
-                    ({notice.provider}):{" "}
-                    {localizeBackendNotice(notice.summary, t)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          }
-        />
-      )}
-    </div>
-  );
 }
 
 interface ConfiguredMcpSectionProps {
@@ -372,9 +239,6 @@ export function ExternalMcpSectionBody({
   onDeleteServer,
   onToggleServer,
   onProbeServer,
-  onOpenReview,
-  onRevokeServer,
-  onRevokeAllWorkspace,
   onImportNativeServer,
 }: ExternalMcpSectionBodyProps) {
   const { t } = useTranslation();
@@ -406,23 +270,6 @@ export function ExternalMcpSectionBody({
     Boolean(srv.nativeImportPreview),
   );
 
-  const workspaceServersAll = useMemo(
-    () =>
-      snapshot.mcpServers.filter(
-        (srv) => srv.source === "workspace_declaration",
-      ),
-    [snapshot.mcpServers],
-  );
-  const untrustedWorkspaceServers = useMemo(
-    () => workspaceServersAll.filter(isMcpTrustActionRequired),
-    [workspaceServersAll],
-  );
-  const hasStaleWorkspaceServers = untrustedWorkspaceServers.some(
-    (srv) => srv.trustStatus === "stale_digest",
-  );
-  const hasTrustedWorkspaceServers = workspaceServersAll.some(
-    (srv) => srv.trustStatus === "trusted",
-  );
   const showExternalMcpUnsupportedNotice = !resolveExternalMcpSupported({
     externalMcpSupported,
     snapshot,
@@ -453,16 +300,16 @@ export function ExternalMcpSectionBody({
 
       <ExtensionsDiagnosticsAlert kind="mcp" diagnostics={mcpDiagnostics} />
 
-      <ExternalMcpStatusBanners
-        showExternalMcpUnsupportedNotice={showExternalMcpUnsupportedNotice}
-        isWorkspaceScope={selectedWorkspaceId !== null}
-        snapshot={snapshot}
-        workspaceServersAll={workspaceServersAll}
-        untrustedWorkspaceServers={untrustedWorkspaceServers}
-        hasStaleWorkspaceServers={hasStaleWorkspaceServers}
-        busy={busy}
-        onOpenReview={onOpenReview}
-      />
+      {showExternalMcpUnsupportedNotice && (
+        <StatusAlert
+          tone="neutral"
+          density="compact"
+          icon={<Info />}
+          title={t("extensions.mcp.externalMcpUnsupportedTitle")}
+          description={t("extensions.mcp.externalMcpUnsupportedDescription")}
+          data-testid="external-mcp-unsupported-notice"
+        />
+      )}
 
       {isSearching && visibleTotalCount === 0 ? (
         <SettingsDashedEmptyState
@@ -494,21 +341,6 @@ export function ExternalMcpSectionBody({
               <SettingsResourceGroupHeader
                 title={t("extensions.mcp.sectionWorkspaceTitle")}
                 count={visibleWorkspaceServers.length}
-                actions={
-                  hasTrustedWorkspaceServers ? (
-                    <Button
-                      type="button"
-                      variant="destructive-outline"
-                      size="sm"
-                      disabled={busy}
-                      data-testid="mcp-revoke-all-workspace-btn"
-                      onClick={onRevokeAllWorkspace}
-                    >
-                      <ShieldOff data-icon="inline-start" />
-                      {t("extensions.mcp.revokeAll")}
-                    </Button>
-                  ) : undefined
-                }
               />
               {snapshot.workspaceMcpTruncated && (
                 <StatusAlert
@@ -529,8 +361,6 @@ export function ExternalMcpSectionBody({
                     disabledActions={busy}
                     onToggleEnabled={onToggleServer}
                     onProbe={onProbeServer}
-                    onReview={(srv) => onOpenReview([srv])}
-                    onRevoke={onRevokeServer}
                   />
                 ))}
               </SettingsCard>

@@ -15,7 +15,6 @@ import {
   CloudUpload,
   GitBranch,
   GitPullRequest,
-  Lock,
   RefreshCw,
 } from "lucide-react";
 import { useMemo } from "react";
@@ -37,7 +36,6 @@ import {
   submitPushAndRefreshPullRequest,
   useActiveBranchPullRequest,
 } from "@/features/workspace/delivery/executionRootDelivery";
-import { useWriteLeaseBusy } from "@/features/workspace/git/writeLeaseStore";
 import {
   GitPushCommitsSection,
   GitPushDefaultBranchGuard,
@@ -59,7 +57,6 @@ export interface GitPushDialogBodyProps {
   previewErrorId: string | null;
   selectedRemote: string | null;
   confirmDefaultBranch: boolean;
-  writeLeaseBusy: boolean;
   pushing: boolean;
   cancellingPush: boolean;
   pushResult: GitPushBranchResult | null;
@@ -331,7 +328,6 @@ function GitPushReadyContent({
   preview,
   selectedRemote,
   confirmDefaultBranch,
-  writeLeaseBusy,
   disabled,
   onSelectRemote,
   onConfirmDefaultBranchChange,
@@ -340,7 +336,6 @@ function GitPushReadyContent({
   preview: GitPushPreview;
   selectedRemote: string | null;
   confirmDefaultBranch: boolean;
-  writeLeaseBusy: boolean;
   disabled: boolean;
   onSelectRemote: (remoteName: string) => void;
   onConfirmDefaultBranchChange: (confirmed: boolean) => void;
@@ -356,15 +351,6 @@ function GitPushReadyContent({
         disabled={disabled}
         onSelectRemote={onSelectRemote}
       />
-
-      {writeLeaseBusy && (
-        <StatusAlert
-          tone="warning"
-          icon={<Lock />}
-          description={t("git.errorWriteLeaseBusy")}
-          className="rounded-xl py-2.5"
-        />
-      )}
 
       {preview.behindCount > 0 && (
         <StatusAlert
@@ -409,7 +395,6 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
       evaluatePushSubmitGuard({
         preview: props.preview,
         confirmDefaultBranch: props.confirmDefaultBranch,
-        writeLeaseBusy: props.writeLeaseBusy,
         pushing: props.pushing,
         previewLoading: props.previewLoading,
       }),
@@ -418,7 +403,6 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
       props.preview,
       props.previewLoading,
       props.pushing,
-      props.writeLeaseBusy,
     ],
   );
 
@@ -452,7 +436,6 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
             preview={props.preview}
             selectedRemote={props.selectedRemote}
             confirmDefaultBranch={props.confirmDefaultBranch}
-            writeLeaseBusy={props.writeLeaseBusy}
             disabled={props.pushing || props.previewLoading}
             onSelectRemote={props.onSelectRemote}
             onConfirmDefaultBranchChange={props.onConfirmDefaultBranchChange}
@@ -495,7 +478,6 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
 
 // Renders the shared controlled Git Push dialog mounted inside `GitWorkflowHost`.
 export function GitPushDialog() {
-  const writeLeaseBusy = useWriteLeaseBusy();
   const open = useGitWorkflowStore((state) => state.pushDialogOpen);
   const preview = useGitWorkflowStore((state) => state.pushPreview);
   const previewLoading = useGitWorkflowStore(
@@ -541,7 +523,6 @@ export function GitPushDialog() {
           previewErrorId={previewErrorId}
           selectedRemote={selectedRemote}
           confirmDefaultBranch={confirmDefaultBranch}
-          writeLeaseBusy={writeLeaseBusy}
           pushing={pushing}
           cancellingPush={cancellingPush}
           pushResult={pushResult}

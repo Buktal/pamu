@@ -7,11 +7,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
-import {
-  MAX_TERMINALS_PER_EXECUTION_ROOT,
-  type TerminalSessionInfo,
-  type TerminalStreamEvent,
-  type Workspace,
+import type {
+  TerminalSessionInfo,
+  TerminalStreamEvent,
+  Workspace,
 } from "@pamu/contracts";
 import { resetAppStateForTests } from "#test/support/resetAppState";
 import {
@@ -44,6 +43,7 @@ const SAMPLE_WORKSPACE: Workspace = {
   defaultInstanceId: null,
   defaultModelId: null,
   defaultPermissionMode: null,
+  autoRunWorktreeSetup: false,
 };
 
 const SAMPLE_ROOT = (() => {
@@ -129,13 +129,11 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
   });
 
   test("renders active running tab with shell basename, Stop action, and inline concurrency-limit notice without dropping tabs", () => {
-    const tabs = Array.from(
-      { length: MAX_TERMINALS_PER_EXECUTION_ROOT },
-      (_, idx) =>
-        makeSession({
-          terminalId: `term-${idx + 1}`,
-          label: idx === 0 ? "Pamu" : `Pamu ${idx + 1}`,
-        }),
+    const tabs = Array.from({ length: 4 }, (_, idx) =>
+      makeSession({
+        terminalId: `term-${idx + 1}`,
+        label: idx === 0 ? "Pamu" : `Pamu ${idx + 1}`,
+      }),
     );
     const store = createTerminalStore({
       drawerOpen: true,
@@ -145,7 +143,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           activeTerminalId: "term-2",
           creating: false,
           notice: {
-            kind: "executionRootLimit",
+            kind: "globalLimit",
             message: "limit reached",
           },
           creationError: null,

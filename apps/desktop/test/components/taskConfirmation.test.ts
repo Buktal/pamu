@@ -85,24 +85,6 @@ describe("TaskWorkSummary", () => {
           status: "queued",
         },
       ],
-      activeTerminals: [
-        {
-          terminalId: "term-1",
-          workspaceId: "ws-1",
-          workspaceName: "Pamu",
-          title: "pwsh",
-          shell: "pwsh.exe",
-        },
-      ],
-      activeLocalGitWrites: [
-        {
-          operationId: "gw-1",
-          workspaceId: "ws-1",
-          workspaceName: "Pamu",
-          kind: "commit",
-          detail: "feat: demo",
-        },
-      ],
     });
 
     const html = await render(createElement(TaskWorkSummary, { summary }));
@@ -114,8 +96,6 @@ describe("TaskWorkSummary", () => {
       'data-testid="exit-checkpoint-restores-section"',
       'data-testid="exit-git-deliveries-section"',
       'data-testid="exit-compactions-section"',
-      'data-testid="exit-terminals-section"',
-      'data-testid="exit-local-git-writes-section"',
     ];
     let previousIndex = -1;
     for (const marker of orderedMarkers) {
@@ -123,6 +103,8 @@ describe("TaskWorkSummary", () => {
       expect(nextIndex).toBeGreaterThan(previousIndex);
       previousIndex = nextIndex;
     }
+    expect(html).not.toContain('data-testid="exit-terminals-section"');
+    expect(html).not.toContain('data-testid="exit-local-git-writes-section"');
   });
 });
 

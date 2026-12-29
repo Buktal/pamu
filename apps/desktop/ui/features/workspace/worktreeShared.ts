@@ -17,9 +17,7 @@ const BLOCKER_TRANSLATION_KEYS: Record<
 > = {
   creating: "worktreeManage.blockers.creating",
   active_turn: "worktreeManage.blockers.active_turn",
-  queued_turn: "worktreeManage.blockers.queued_turn",
   pending_interaction: "worktreeManage.blockers.pending_interaction",
-  active_terminal: "worktreeManage.blockers.active_terminal",
   removing: "worktreeManage.blockers.removing",
 };
 

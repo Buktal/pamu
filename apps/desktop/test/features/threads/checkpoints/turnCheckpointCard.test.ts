@@ -91,7 +91,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     permissionMode: "auto_edit",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items: [
       {
@@ -322,7 +321,7 @@ describe("TurnCheckpointCard", () => {
     expect(errorHtml).toContain("git write-tree exited with status 128");
   });
 
-  test("disables Restore button with accurate tooltip reason when active, queued, awaiting interaction, write-lease busy, worktree missing, or restoring", async () => {
+  test("disables Restore button with accurate tooltip reason when active, awaiting interaction, worktree missing, or restoring", async () => {
     const blockedContexts = [
       {
         context: { activeTurnStatus: "running" as const },
@@ -330,19 +329,9 @@ describe("TurnCheckpointCard", () => {
         expectedSnippet: "正在执行的任务",
       },
       {
-        context: { activeTurnStatus: "queued" as const },
-        reason: "turn_queued",
-        expectedSnippet: "排队等待执行",
-      },
-      {
         context: { hasPendingInteraction: true },
         reason: "pending_interaction",
         expectedSnippet: "待审批或待回复",
-      },
-      {
-        context: { writeLeaseBusy: true },
-        reason: "write_lease_busy",
-        expectedSnippet: "文件修改任务占用",
       },
       {
         context: { worktreeMissing: true },
@@ -454,7 +443,7 @@ describe("TurnCheckpointCard", () => {
         onRetryTurn: () => {},
         matches: [],
         activeMatchIndex: -1,
-        checkpointRestoreContext: { writeLeaseBusy: true },
+        checkpointRestoreContext: { activeTurnStatus: "running" },
       }),
     );
     expect(readyRowHtml).toContain('data-testid="turn-checkpoint-card"');
@@ -474,7 +463,7 @@ describe("TurnCheckpointCard", () => {
       'data-testid="turn-checkpoint-head-changed"',
     );
     expect(headChangedHtml).toContain("Git HEAD changed during this reply");
-    expect(readyRowHtml).toContain('data-disabled-reason="write_lease_busy"');
+    expect(readyRowHtml).toContain('data-disabled-reason="turn_active"');
   });
 
   test("renders localized en-US detail copy by errorCode and status with zero Chinese leakage", async () => {

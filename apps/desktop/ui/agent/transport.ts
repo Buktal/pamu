@@ -59,7 +59,6 @@ import type {
   GitPushPreview,
   GitPushPreviewRequest,
   GitStatusSnapshot,
-  GrantWorkspaceExtensionTrustRequest,
   HistoryPageDirection,
   HostInfo,
   ImportNativeMcpServerRequest,
@@ -99,7 +98,6 @@ import type {
   RemoveManagedWorktreeResult,
   RestoreCheckpointRequest,
   RestoreCheckpointResult,
-  RevokeWorkspaceExtensionTrustRequest,
   RuntimeExitSummary,
   RuntimeQuotaUpdatedEvent,
   RuntimeStatusSnapshot,
@@ -146,13 +144,13 @@ import type {
   WorkspaceDirectoryListing,
   WorkspaceExtensionOverride,
   WorkspaceExtensionsSnapshot,
-  WorkspaceExtensionTrustRecord,
   WorkspaceFilePreview,
   WorkspaceFileSearchResponse,
   WorkspaceGrepRequest,
   WorkspaceGrepResponse,
   WorkspaceReference,
   WorkspaceReferenceValidation,
+  WorkspaceRemovePreview,
   WorktreeCreationProgressEvent,
   WorktreeCreationRecord,
   WorktreeStartRefsResult,
@@ -201,6 +199,11 @@ export interface AgentTransport {
     defaultModelId: string | null;
     defaultPermissionMode: PermissionMode | null;
   }): Promise<Workspace>;
+  setWorkspaceAutoRunWorktreeSetup(params: {
+    workspaceId: string;
+    autoRunWorktreeSetup: boolean;
+  }): Promise<Workspace>;
+  previewWorkspaceRemove(workspaceId: string): Promise<WorkspaceRemovePreview>;
   removeWorkspace(workspaceId: string): Promise<void>;
   searchWorkspaceFiles(params: {
     workspaceId: string;
@@ -472,12 +475,6 @@ export interface AgentTransport {
   getWorkspaceExtensions(
     request?: GetWorkspaceExtensionsRequest,
   ): Promise<WorkspaceExtensionsSnapshot>;
-  grantWorkspaceExtensionTrust(
-    request: GrantWorkspaceExtensionTrustRequest,
-  ): Promise<WorkspaceExtensionTrustRecord[]>;
-  revokeWorkspaceExtensionTrust(
-    request: RevokeWorkspaceExtensionTrustRequest,
-  ): Promise<void>;
   setWorkspaceExtensionOverride(
     request: SetWorkspaceExtensionOverrideRequest,
   ): Promise<WorkspaceExtensionOverride>;

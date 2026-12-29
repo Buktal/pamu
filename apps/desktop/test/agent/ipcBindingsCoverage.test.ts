@@ -68,6 +68,7 @@ import {
   previewCheckpointRestore,
   previewGitPush,
   previewProviderSwitch,
+  previewWorkspaceRemove,
   pruneManagedWorktrees,
   pullGitRemote,
   pushGitBranch,
@@ -274,6 +275,7 @@ describe("generated IPC bindings dispatch coverage", () => {
 
     await listWorkspaces();
     await registerWorkspace("/repo/pamu");
+    await previewWorkspaceRemove("ws-1");
     await removeWorkspace("ws-1");
     await validateWorkspaceReferences({
       workspaceId: "ws-1",
@@ -342,6 +344,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "agent_workspaces",
       "agent_register_workspace",
+      "agent_preview_workspace_remove",
       "agent_remove_workspace",
       "agent_validate_workspace_references",
       "agent_list_workspace_directory",

@@ -13,7 +13,6 @@ import {
   CloudUpload,
   GitCommitHorizontal,
   GitPullRequest,
-  Lock,
   Minus,
   MoreHorizontal,
   Plus,
@@ -52,7 +51,6 @@ export interface WorkspaceChangesToolbarProps {
   hasRemotes: boolean;
   detachedHead: boolean;
   branchPullRequest: PullRequestSnapshot | null;
-  writeLeaseBusy: boolean;
   mutating: boolean;
   refreshing: boolean;
   displayedMutationError: string | null;
@@ -75,7 +73,6 @@ function deriveDeliveryActionGuards(params: {
   hasMatchingUpstream: boolean;
   hasRemotes: boolean;
   detachedHead: boolean;
-  writeLeaseBusy: boolean;
   mutating: boolean;
 }) {
   const {
@@ -83,33 +80,27 @@ function deriveDeliveryActionGuards(params: {
     hasMatchingUpstream,
     hasRemotes,
     detachedHead,
-    writeLeaseBusy,
     mutating,
   } = params;
   return {
     pushDisabled:
-      writeLeaseBusy ||
       mutating ||
       detachedHead ||
       !hasRemotes ||
       (hasMatchingUpstream && aheadCount === 0),
-    pushTooltipKey: writeLeaseBusy
-      ? ("git.writeLeaseBlockedTooltip" as const)
-      : detachedHead
-        ? ("git.detachedHeadRemoteActionTooltip" as const)
-        : !hasRemotes
-          ? ("git.noRemoteConfiguredTooltip" as const)
-          : hasMatchingUpstream && aheadCount === 0
-            ? ("git.pushUpToDateMessage" as const)
-            : ("pullRequests.pushTriggerTooltip" as const),
-    createPrDisabled: writeLeaseBusy || mutating || detachedHead || !hasRemotes,
-    createPrTooltipKey: writeLeaseBusy
-      ? ("git.writeLeaseBlockedTooltip" as const)
-      : detachedHead
-        ? ("git.detachedHeadRemoteActionTooltip" as const)
-        : !hasRemotes
-          ? ("git.noRemoteConfiguredTooltip" as const)
-          : ("git.createPullRequestAction" as const),
+    pushTooltipKey: detachedHead
+      ? ("git.detachedHeadRemoteActionTooltip" as const)
+      : !hasRemotes
+        ? ("git.noRemoteConfiguredTooltip" as const)
+        : hasMatchingUpstream && aheadCount === 0
+          ? ("git.pushUpToDateMessage" as const)
+          : ("pullRequests.pushTriggerTooltip" as const),
+    createPrDisabled: mutating || detachedHead || !hasRemotes,
+    createPrTooltipKey: detachedHead
+      ? ("git.detachedHeadRemoteActionTooltip" as const)
+      : !hasRemotes
+        ? ("git.noRemoteConfiguredTooltip" as const)
+        : ("git.createPullRequestAction" as const),
   };
 }
 
@@ -121,7 +112,6 @@ interface ChangesDeliveryActionsProps {
   hasRemotes: boolean;
   detachedHead: boolean;
   branchPullRequest: PullRequestSnapshot | null;
-  writeLeaseBusy: boolean;
   mutating: boolean;
   onOpenPushDialog: () => void;
   onOpenCreatePullRequest: () => void;
@@ -140,7 +130,6 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
     hasMatchingUpstream,
     hasRemotes: props.hasRemotes,
     detachedHead: props.detachedHead,
-    writeLeaseBusy: props.writeLeaseBusy,
     mutating: props.mutating,
   });
 
@@ -250,69 +239,50 @@ function ChangesSourceToggle({
   );
 }
 
-// Renders write-lease busy and dismissible mutation-error status alerts below the Changes toolbar.
+// Renders dismissible mutation-error status alerts below the Changes toolbar.
 function ChangesToolbarStatusBanners({
-  writeLeaseBusy,
   displayedMutationError,
   onDismissMutationError,
 }: {
-  writeLeaseBusy: boolean;
   displayedMutationError: string | null;
   onDismissMutationError: () => void;
 }) {
   const { t } = useTranslation();
 
-  return (
-    <>
-      {writeLeaseBusy && (
-        <div
-          data-testid="git-write-lease-banner"
-          className="shrink-0 border-b border-border-subtle px-2.5 py-2"
-        >
-          <StatusAlert
-            tone="warning"
-            icon={<Lock />}
-            title={t("git.writeLeaseBusyTitle")}
-            description={t("git.writeLeaseBlockedDescription")}
-          />
-        </div>
-      )}
+  if (!displayedMutationError) return null;
 
-      {displayedMutationError && !writeLeaseBusy && (
-        <div
-          data-testid="git-mutation-error-banner"
-          className="shrink-0 border-b border-border-subtle px-2.5 py-2"
-        >
-          <StatusAlert
-            tone="destructive"
-            density="compact"
-            icon={<AlertCircle />}
-            description={displayedMutationError}
-            action={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("errors.dismiss")}
-                onClick={onDismissMutationError}
-                className="text-destructive-surface-foreground"
-              >
-                <X />
-              </Button>
-            }
-          />
-        </div>
-      )}
-    </>
+  return (
+    <div
+      data-testid="git-mutation-error-banner"
+      className="shrink-0 border-b border-border-subtle px-2.5 py-2"
+    >
+      <StatusAlert
+        tone="destructive"
+        density="compact"
+        icon={<AlertCircle />}
+        description={displayedMutationError}
+        action={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("errors.dismiss")}
+            onClick={onDismissMutationError}
+            className="text-destructive-surface-foreground"
+          >
+            <X />
+          </Button>
+        }
+      />
+    </div>
   );
 }
 
-// Renders the batch Stage/Unstage All and Commit toolbar triggers with write-lease tooltips.
+// Renders the batch Stage/Unstage All and Commit toolbar triggers.
 function ChangesStageAndCommitButtons({
   activeSource,
   visibleCount,
   totalChangeCount,
-  writeLeaseBusy,
   mutating,
   onBatchStageAction,
   onOpenCommitDialog,
@@ -320,22 +290,18 @@ function ChangesStageAndCommitButtons({
   activeSource: GitDiffScope;
   visibleCount: number;
   totalChangeCount: number;
-  writeLeaseBusy: boolean;
   mutating: boolean;
   onBatchStageAction: () => void;
   onOpenCommitDialog: () => void;
 }) {
   const { t } = useTranslation();
   const isStagedSource = activeSource === "staged";
-  const batchDisabled = writeLeaseBusy || mutating || visibleCount === 0;
+  const batchDisabled = mutating || visibleCount === 0;
   const batchLabel = isStagedSource ? t("git.unstageAll") : t("git.stageAll");
-  const batchTooltip = writeLeaseBusy
-    ? t("git.writeLeaseBlockedTooltip")
-    : batchLabel;
-  const commitDisabled = writeLeaseBusy || mutating || totalChangeCount === 0;
-  const commitTooltip = writeLeaseBusy
-    ? t("git.writeLeaseBlockedTooltip")
-    : totalChangeCount === 0
+  const batchTooltip = batchLabel;
+  const commitDisabled = mutating || totalChangeCount === 0;
+  const commitTooltip =
+    totalChangeCount === 0
       ? t("git.composerPillCommitCleanTooltip")
       : t("git.commitChangesAction");
 
@@ -407,7 +373,6 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             activeSource={props.activeSource}
             visibleCount={props.visibleCount}
             totalChangeCount={props.totalChangeCount}
-            writeLeaseBusy={props.writeLeaseBusy}
             mutating={props.mutating}
             onBatchStageAction={props.onBatchStageAction}
             onOpenCommitDialog={props.onOpenCommitDialog}
@@ -421,7 +386,6 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             hasRemotes={props.hasRemotes}
             detachedHead={props.detachedHead}
             branchPullRequest={props.branchPullRequest}
-            writeLeaseBusy={props.writeLeaseBusy}
             mutating={props.mutating}
             onOpenPushDialog={props.onOpenPushDialog}
             onOpenCreatePullRequest={props.onOpenCreatePullRequest}
@@ -462,7 +426,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
                     size="icon-sm"
                     data-testid="git-changes-more-actions"
                     aria-label={t("git.moreActionsLabel")}
-                    disabled={props.writeLeaseBusy || props.mutating}
+                    disabled={props.mutating}
                     className="shrink-0 text-muted-foreground"
                   />
                 }
@@ -514,7 +478,6 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
       </div>
 
       <ChangesToolbarStatusBanners
-        writeLeaseBusy={props.writeLeaseBusy}
         displayedMutationError={props.displayedMutationError}
         onDismissMutationError={props.onDismissMutationError}
       />

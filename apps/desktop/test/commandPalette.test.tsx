@@ -69,6 +69,7 @@ const SAMPLE_WORKSPACES: Workspace[] = [
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
   },
   {
     id: "ws-beta",
@@ -81,6 +82,7 @@ const SAMPLE_WORKSPACES: Workspace[] = [
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
   },
 ];
 

@@ -85,11 +85,6 @@ export function hasActiveCompaction(snapshot: ThreadSnapshot | null): boolean {
   );
 }
 
-// Checks whether a snapshot currently has any non-terminal turn in progress.
-export function hasActiveTurn(snapshot: ThreadSnapshot | null): boolean {
-  return getActiveTurn(snapshot) !== null;
-}
-
 // Applies a single stream message against the current snapshot without mutating inputs or calling side-effectful globals.
 export function applyStreamMessage(
   current: ThreadSnapshot | null,
@@ -385,7 +380,6 @@ function applyTurnStateToTurn(
     error: change.error,
     failure: change.failure ?? target.failure,
     completedAt: change.completedAt ?? target.completedAt,
-    queue: change.queue,
   };
 }
 

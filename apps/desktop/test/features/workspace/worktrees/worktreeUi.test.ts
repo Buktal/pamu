@@ -65,6 +65,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -98,6 +99,7 @@ function makeWorktree(
     },
     threads: [],
     activeOperationId: null,
+    terminalCount: 0,
     ...overrides,
   };
 }

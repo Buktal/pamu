@@ -7,7 +7,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   type CreateTerminalInput,
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type TerminalSessionInfo,
   type Workspace,
 } from "@pamu/contracts";
@@ -88,15 +87,6 @@ function createFakeTerminalBackend(): FakeTerminalBackend {
       const err = backend.failNextCreateWith;
       backend.failNextCreateWith = null;
       throw err;
-    }
-    const wsCount = [...sessions.values()].filter(
-      (s) => s.workspaceId === input.workspaceId,
-    ).length;
-    if (wsCount >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
-      throw new CommandFailure({
-        code: "terminal_execution_root_limit_reached",
-        message: "当前执行根目录活跃终端数量已达上限",
-      });
     }
     const activeGlobal = [...sessions.values()].filter(
       (s) => s.status === "running" || s.status === "starting",
@@ -351,40 +341,30 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     ]);
   });
 
-  test("surfaces inline workspace-limit and global-limit notices without closing existing tabs", async () => {
+  test("allows >4 tabs in one workspace and surfaces inline global-limit notice at 64 without closing existing tabs", async () => {
     const backend = createFakeTerminalBackend();
     const store = createTerminalStore();
     const root1 = mainRootRef("ws-1", "Alpha");
     const root2 = mainRootRef("ws-2", "Beta");
     const root3 = mainRootRef("ws-3", "Gamma");
 
-    // Fill workspace 1 to exact limit (4 tabs).
-    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
+    // Single execution root accepts 6 tabs (> old per-root cap of 4).
+    for (let i = 0; i < 6; i += 1) {
       expect(await store.getState().createTab(root1)).not.toBeNull();
     }
     const existingIds = getExecutionRootTerminalState(
       store.getState().byRoot,
       root1.rootKey,
     ).tabs.map((t) => t.terminalId);
-    expect(existingIds).toHaveLength(4);
+    expect(existingIds).toHaveLength(6);
 
-    // 5th tab in workspace 1 triggers executionRootLimit inline notice without closing existing tabs.
-    expect(await store.getState().createTab(root1)).toBeNull();
-    const slice1 = getExecutionRootTerminalState(
-      store.getState().byRoot,
-      root1.rootKey,
-    );
-    expect(slice1.notice?.kind).toBe("executionRootLimit");
-    expect(slice1.tabs.map((t) => t.terminalId)).toEqual(existingIds);
-    expect(backend.closeCalls).toHaveLength(0);
-
-    // Fill workspace 2 with 4 tabs (reaching exact global cap of 8 active PTYs).
-    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
+    // Fill workspace 2 with remaining tabs (reaching exact global cap of 64 active PTYs).
+    for (let i = 0; i < MAX_ACTIVE_TERMINALS_GLOBAL - 6; i += 1) {
       expect(await store.getState().createTab(root2)).not.toBeNull();
     }
     expect(backend.sessions.size).toBe(MAX_ACTIVE_TERMINALS_GLOBAL);
 
-    // 9th global PTY in workspace 3 triggers globalLimit inline notice without evicting any existing tab.
+    // 65th global PTY in workspace 3 triggers globalLimit inline notice without evicting any existing tab.
     expect(await store.getState().createTab(root3)).toBeNull();
     const slice3 = getExecutionRootTerminalState(
       store.getState().byRoot,
@@ -563,6 +543,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
       defaultInstanceId: null,
       defaultModelId: null,
       defaultPermissionMode: null,
+      autoRunWorktreeSetup: false,
     };
     const mainRoot = mainRootRef("ws-1", "Pamu");
     const wtRoot = deriveExecutionRootContext({

@@ -67,7 +67,6 @@ function gitSnapshot(
       userName: "Pamu",
       userEmail: "pamu@local",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     unstaged: paths.map((path) => ({
       path,

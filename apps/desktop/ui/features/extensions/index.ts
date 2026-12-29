@@ -23,7 +23,6 @@ export {
   runMcpBusyMutation,
   suggestUniqueNativeImportName,
   validateExternalMcpDraft,
-  WorkspaceTrustReviewDialogBody,
 } from "./mcp";
 export { RulesSectionBody } from "./RulesSection";
 export { SkillsSectionBody } from "./SkillsSection";

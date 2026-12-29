@@ -263,19 +263,6 @@ export function buildUpdateExternalMcpInput(
   };
 }
 
-// Returns true when a workspace-declared MCP server requires review or re-approval.
-export function isMcpTrustActionRequired(
-  server: Pick<McpServerState, "source" | "status" | "trustStatus">,
-): boolean {
-  return (
-    server.source === "workspace_declaration" &&
-    (server.status === "untrusted" ||
-      server.trustStatus === "untrusted" ||
-      server.trustStatus === "stale_digest" ||
-      server.trustStatus === "revoked")
-  );
-}
-
 // Strips credentials, query parameters, and fragments before showing or indexing an MCP URL.
 export function redactMcpDisplayUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();

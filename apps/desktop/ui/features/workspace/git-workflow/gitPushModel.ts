@@ -36,7 +36,6 @@ export interface CommitPushPartialState {
 export type PushSubmitBlockReason =
   | "pushing"
   | "loading"
-  | "write_lease_busy"
   | "unavailable"
   | "default_branch_unconfirmed"
   | "up_to_date";
@@ -120,7 +119,6 @@ export function canCommitAndPush(summary: GitStatusSummary | null): boolean {
 export function evaluatePushSubmitGuard(params: {
   preview: GitPushPreview | null;
   confirmDefaultBranch: boolean;
-  writeLeaseBusy: boolean;
   pushing: boolean;
   previewLoading: boolean;
 }): PushSubmitGuard {
@@ -129,9 +127,6 @@ export function evaluatePushSubmitGuard(params: {
   }
   if (params.previewLoading) {
     return { canSubmit: false, blockReason: "loading" };
-  }
-  if (params.writeLeaseBusy) {
-    return { canSubmit: false, blockReason: "write_lease_busy" };
   }
   if (
     !params.preview?.available ||

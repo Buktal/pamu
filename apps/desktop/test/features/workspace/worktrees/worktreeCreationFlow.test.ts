@@ -29,11 +29,17 @@ import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnS
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
+  notifyWorktreeBootstrap,
   rebuildMissingThreadWorktree,
   requestCancelWorktreeCreation,
 } from "@/features/workspace/worktree-creation/worktreeCreationFlow";
+import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import i18n from "@/i18n";
-import { useDraftStore, useNavigationStore } from "@/state";
+import {
+  useDraftStore,
+  useNavigationStore,
+  useWorkbenchSyncStore,
+} from "@/state";
 
 // Builds a minimal Git Workspace fixture for launch flow tests.
 function makeWorkspace(): Workspace {
@@ -48,6 +54,7 @@ function makeWorkspace(): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
   };
 }
 
@@ -384,6 +391,7 @@ describe("worktreeCreationFlow", () => {
         dirty: null,
         threads: [],
         activeOperationId: null,
+        terminalCount: 0,
       },
     };
 
@@ -582,5 +590,111 @@ describe("worktreeCreationFlow", () => {
     } finally {
       restore();
     }
+  });
+
+  test("prompts once for Worktree Setup, persists auto_run_worktree_setup when checked, and auto-runs when enabled", async () => {
+    const savedPreferences: Array<{
+      workspaceId: string;
+      autoRunWorktreeSetup: boolean;
+    }> = [];
+    const restore = installTestTransports({
+      agent: {
+        setWorkspaceAutoRunWorktreeSetup: async (params) => {
+          savedPreferences.push(params);
+          return {
+            ...makeWorkspace(),
+            autoRunWorktreeSetup: params.autoRunWorktreeSetup,
+          };
+        },
+      },
+    });
+    const baseRecord = {
+      operationId: "op-setup-1",
+      workspaceId: "ws-1",
+      phase: "completed" as const,
+      startRef: "main",
+      branchName: "feat/setup",
+      worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+      executionPath: "/data/worktrees/a1b2c3d4/pamu",
+      copiedIncludeFiles: [],
+      output: "",
+      failureCode: null,
+      errorDetail: null,
+      startedAt: 100,
+      updatedAt: 200,
+    };
+
+    try {
+      // 1. First encounter (autoRunEnabled = false) opens confirmation dialog; checking auto-run saves preference and runs command.
+      notifyWorktreeBootstrap(makeWorkspace(), baseRecord.worktreePath, {
+        ...baseRecord,
+        setupHook: { command: "bun install", autoRunEnabled: false },
+      });
+      expect(useWorktreeSetupConfirmStore.getState().pending?.command).toBe(
+        "bun install",
+      );
+      useWorktreeSetupConfirmStore
+        .getState()
+        .respond({ run: true, rememberAutoRun: true });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(savedPreferences).toEqual([
+        { workspaceId: "ws-1", autoRunWorktreeSetup: true },
+      ]);
+      expect(
+        useWorkbenchSyncStore.getState().pendingTerminalCommand?.command,
+      ).toBe("bun install");
+
+      // 2. Subsequent Worktree with autoRunEnabled = true runs immediately even when command text changed.
+      const pending = useWorkbenchSyncStore.getState().pendingTerminalCommand;
+      if (!pending) throw new Error("expected pending terminal command");
+      useWorkbenchSyncStore
+        .getState()
+        .consumePendingTerminalCommand(pending.seq);
+      notifyWorktreeBootstrap(makeWorkspace(), baseRecord.worktreePath, {
+        ...baseRecord,
+        setupHook: {
+          command: "bun install && bun run build",
+          autoRunEnabled: true,
+        },
+      });
+      expect(useWorktreeSetupConfirmStore.getState().pending).toBeNull();
+      expect(
+        useWorkbenchSyncStore.getState().pendingTerminalCommand?.command,
+      ).toBe("bun install && bun run build");
+    } finally {
+      restore();
+    }
+  });
+
+  test("useWorktreeSetupConfirmStore queues concurrent confirmation prompts in FIFO order", async () => {
+    const store = useWorktreeSetupConfirmStore.getState();
+    store.reset();
+    const first = store.requestConfirmation({
+      workspaceId: "ws-1",
+      workspaceName: "repo-a",
+      command: "npm ci",
+    });
+    const second = store.requestConfirmation({
+      workspaceId: "ws-2",
+      workspaceName: "repo-b",
+      command: "pnpm install",
+    });
+
+    expect(useWorktreeSetupConfirmStore.getState().pending?.command).toBe(
+      "npm ci",
+    );
+    useWorktreeSetupConfirmStore
+      .getState()
+      .respond({ run: true, rememberAutoRun: false });
+    expect(await first).toEqual({ run: true, rememberAutoRun: false });
+
+    expect(useWorktreeSetupConfirmStore.getState().pending?.command).toBe(
+      "pnpm install",
+    );
+    useWorktreeSetupConfirmStore
+      .getState()
+      .respond({ run: false, rememberAutoRun: false });
+    expect(await second).toEqual({ run: false, rememberAutoRun: false });
+    expect(useWorktreeSetupConfirmStore.getState().pending).toBeNull();
   });
 });

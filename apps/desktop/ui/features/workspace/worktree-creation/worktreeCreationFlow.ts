@@ -22,8 +22,8 @@ import {
   onWorktreeCreationProgress,
   rebuildThreadWorktree,
   sendTurn,
+  setWorkspaceAutoRunWorktreeSetup,
 } from "@/agent/client";
-import { grantWorkspaceExtensionTrust } from "@/agent/extensions";
 import { threadProjectionStore } from "@/agent/projection";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
@@ -45,6 +45,7 @@ import {
   WORKSPACES_QUERY_KEY,
 } from "@/state";
 import type { PendingCreationExecutionSettings } from "./worktreeCreationModel";
+import { requestWorktreeSetupConfirmation } from "./worktreeSetupConfirmStore";
 
 /** Payload handed off when the initial Home turn fails after a managed worktree thread is created. */
 export interface FailedWorktreeTurnHandoffParams {
@@ -257,11 +258,13 @@ async function createThreadWithStrategy(params: {
   }
 }
 
-// Emits post-creation toasts for copied `.worktreeinclude` files and opt-in terminal execution of `.pamu/worktree-setup.json`.
+// Runs the discovered `.pamu/worktree-setup.json` command directly when `autoRunEnabled` is true,
+// or prompts once with the workspace-level "auto-run Setup" preference checkbox.
 export function notifyWorktreeBootstrap(
   workspace: Workspace,
   worktreePath: string | null,
   record: WorktreeCreationRecord | null,
+  queryClient: QueryClient = appQueryClient,
 ): void {
   if (!record) return;
   if (record.copiedIncludeFiles.length > 0) {
@@ -273,73 +276,52 @@ export function notifyWorktreeBootstrap(
       ),
     );
   }
-  if (record.setupHook && worktreePath) {
-    const setupHook = record.setupHook;
-    const isTrusted = setupHook.trustStatus === "trusted";
-    const isStale = setupHook.trustStatus === "stale_digest";
-    const noticeKey = isTrusted
-      ? "worktreeManage.confirm.setupHookReadyNotice"
-      : isStale
-        ? "worktreeManage.confirm.setupHookStaleNotice"
-        : "worktreeManage.confirm.setupHookUntrustedNotice";
-    const actionKey = isTrusted
-      ? "worktreeManage.confirm.setupHookRunAction"
-      : "worktreeManage.confirm.setupHookTrustAndRunAction";
+  if (!record.setupHook || !worktreePath) return;
 
-    const runHookInTerminal = () => {
-      useWorkbenchSyncStore.getState().requestRunInTerminal({
-        root: {
-          workspaceId: workspace.id,
-          worktreePath,
-          rootKey: buildExecutionRootKey(workspace.id, worktreePath),
-          workspaceName: workspace.name,
-        },
-        title: String(i18n.t("worktreeManage.confirm.setupHookTerminalTitle")),
-        command: setupHook.command,
-      });
-    };
-
-    appToast.info(
-      String(
-        i18n.t(noticeKey, {
-          command: setupHook.command,
-        }),
-      ),
-      {
-        timeout: 20_000,
-        action: {
-          label: String(i18n.t(actionKey)),
-          onClick: () => {
-            if (isTrusted) {
-              runHookInTerminal();
-              return;
-            }
-            void grantWorkspaceExtensionTrust({
-              workspaceId: workspace.id,
-              items: [
-                {
-                  extensionKind: "project_hook",
-                  extensionKey: setupHook.extensionKey,
-                  declarationDigest: setupHook.declarationDigest,
-                },
-              ],
-            })
-              .then(() => {
-                runHookInTerminal();
-              })
-              .catch((error) => {
-                appToast.error(
-                  extractErrorMessage(error) ||
-                    String(
-                      i18n.t("worktreeManage.confirm.setupHookTrustError"),
-                    ),
-                );
-              });
-          },
-        },
+  const setupHook = record.setupHook;
+  const runHookInTerminal = () => {
+    useWorkbenchSyncStore.getState().requestRunInTerminal({
+      root: {
+        workspaceId: workspace.id,
+        worktreePath,
+        rootKey: buildExecutionRootKey(workspace.id, worktreePath),
+        workspaceName: workspace.name,
       },
-    );
+      title: String(i18n.t("worktreeManage.confirm.setupHookTerminalTitle")),
+      command: setupHook.command,
+    });
+  };
+
+  if (setupHook.autoRunEnabled) {
+    runHookInTerminal();
+    return;
   }
+
+  void requestWorktreeSetupConfirmation({
+    workspaceId: workspace.id,
+    workspaceName: workspace.name,
+    command: setupHook.command,
+  }).then((decision) => {
+    if (!decision.run) return;
+    if (!decision.rememberAutoRun) {
+      runHookInTerminal();
+      return;
+    }
+    void setWorkspaceAutoRunWorktreeSetup({
+      workspaceId: workspace.id,
+      autoRunWorktreeSetup: true,
+    })
+      .then(() => {
+        void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+        runHookInTerminal();
+      })
+      .catch((error) => {
+        appToast.error(
+          extractErrorMessage(error) ||
+            String(i18n.t("worktreeManage.confirm.setupHookAutoRunError")),
+        );
+      });
+  });
 }
 
 // Creates a new thread inside a newly created managed worktree while streaming live progress events.
@@ -396,6 +378,7 @@ export async function executeNewWorktreeThreadLaunch(
       params.workspace,
       created.thread.worktreePath,
       finalRecord,
+      queryClient,
     );
 
     params.onPhaseChange("starting_session");

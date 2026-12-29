@@ -6,7 +6,7 @@
  * 2. Structured `@` workspace references (valid file/dir, deleted, `..`/escaped symlink,
  *    unreadable -> red error chip blocking submit -> one-click remove unblocking, plain-text `@` exempt).
  * 3. Permissions, Model/Effort, Slash commands & Shortcuts (1+3 grouping, Full Access confirm gate,
- *    QueuedTurnBanner cancel, Mod+M / Mod+T / Mod+Shift+M with CJK IME protection).
+ *    Mod+M / Mod+T / Mod+Shift+M with CJK IME protection).
  * 4. Unified Home/Thread toolbar (`+` menu, deterministic `1120×740` vs `800×560` + 1.3× collapse,
  *    and Home -> Thread idempotent first-turn handoff).
  */
@@ -18,7 +18,6 @@ import "@/i18n";
 import type {
   ProviderCapabilities,
   StagedAttachment,
-  Turn,
   WorkspaceReference,
 } from "@pamu/contracts";
 import {
@@ -31,7 +30,6 @@ import {
   MUTATING_PERMISSION_SPECS,
   READ_ONLY_PERMISSION_SPEC,
 } from "@/features/threads/composer/permission/permissionModes";
-import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import {
   fitComposerToolbar,
   measureComposerToolbarOverflow,
@@ -54,11 +52,11 @@ import {
   $collectWorkspaceReferenceNodes,
   $collectWorkspaceReferences,
   $createWorkspaceReferenceNode,
+  annotateReferencesBeforeSubmit,
   buildInvalidReferenceIssueMap,
   extractActiveMentionTrigger,
   mergeSlashCommandCandidates,
   normalizeLeadingChineseSlash,
-  validateReferencesBeforeSubmit,
   WorkspaceReferenceNode,
 } from "@/features/threads/composer-editor";
 import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnSubmission";
@@ -365,15 +363,13 @@ describe("Composer Acceptance Matrix — Invalid References & Plain-Text @ Exemp
       return count;
     };
 
-    const blocked = await validateReferencesBeforeSubmit({
+    const checked = await annotateReferencesBeforeSubmit({
       workspaceId: "ws-perm-test",
       references: readRefs(),
       applyValidations: apply,
     });
-    expect(blocked.ok).toBe(false);
-    if (!blocked.ok) {
-      expect(blocked.invalidCount).toBe(3);
-    }
+    expect(checked.warningCount).toBe(3);
+    expect(checked.references).toHaveLength(5);
     editor.getEditorState().read(() => {
       const nodes = $collectWorkspaceReferenceNodes();
       expect(nodes[0]?.getInvalidIssue()).toBeNull();
@@ -383,7 +379,7 @@ describe("Composer Acceptance Matrix — Invalid References & Plain-Text @ Exemp
       expect(nodes[4]?.getInvalidIssue()).toBe("unreadable");
     });
 
-    // Remove the 3 invalid chips -> submit unblocks with valid file + directory intact.
+    // Removing the 3 warned chips clears warnings while preserving valid file + directory.
     editor.update(
       () => {
         for (const node of $collectWorkspaceReferenceNodes()) {
@@ -392,20 +388,18 @@ describe("Composer Acceptance Matrix — Invalid References & Plain-Text @ Exemp
       },
       { discrete: true },
     );
-    const unblocked = await validateReferencesBeforeSubmit({
+    const cleaned = await annotateReferencesBeforeSubmit({
       workspaceId: "ws-perm-test",
       references: readRefs(),
       applyValidations: apply,
     });
-    expect(unblocked.ok).toBe(true);
-    if (unblocked.ok) {
-      expect(unblocked.references).toHaveLength(2);
-    }
+    expect(cleaned.warningCount).toBe(0);
+    expect(cleaned.references).toHaveLength(2);
   });
 });
 
 describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow Collapse & Home Handoff", () => {
-  test("verifies 1+3 permission modes, queued banner, non-shadowing slash commands, and IME-safe shortcuts", () => {
+  test("verifies 1+3 permission modes, non-shadowing slash commands, and IME-safe shortcuts", () => {
     expect(READ_ONLY_PERMISSION_SPEC.id).toBe("read_only");
     expect(MUTATING_PERMISSION_SPECS.map((s) => s.id)).toEqual([
       "ask",
@@ -460,48 +454,6 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
         "windows",
       ),
     ).toBeNull();
-
-    // Queued banner renders position, holder title, and cancel button.
-    const queuedTurn: Turn = {
-      id: "turn-q-1",
-      kind: "standard",
-      ordinal: 1,
-      instanceId: null,
-      provider: null,
-      modelId: null,
-      prompt: "Apply fix",
-      response: "",
-      status: "queued",
-      permissionMode: "ask",
-      attachments: [],
-      references: [],
-      queue: {
-        position: 1,
-        blocker: {
-          kind: "thread",
-          threadId: "holder-1",
-          threadTitle: "Refactor DB",
-        },
-      },
-      error: null,
-      items: [],
-      failure: null,
-      checkpoint: null,
-      startedAt: 1,
-      completedAt: null,
-      skills: [],
-    };
-    const bannerHtml = renderToStaticMarkup(
-      createElement(QueuedTurnBanner, {
-        turn: queuedTurn,
-        cancelling: false,
-        disabled: false,
-        onCancel: () => {},
-      }),
-    );
-    expect(bannerHtml).toContain('data-testid="queued-turn-banner"');
-    expect(bannerHtml).toContain("Refactor DB");
-    expect(bannerHtml).toContain('data-testid="queued-turn-cancel-button"');
   });
 
   test("verifies + menu actions, 800x560 + 1.3x narrow toolbar collapse, and Home -> Thread idempotent handoff", async () => {

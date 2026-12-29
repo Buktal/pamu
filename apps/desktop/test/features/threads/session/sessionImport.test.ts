@@ -230,6 +230,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -713,14 +714,13 @@ describe("Native Session Import entry points & wizard UI rendering", () => {
         activeThreadId: null,
         isSelectedWorkspace: false,
         isCollapsed: false,
-        hasArchivedThreads: false,
         locale: "zh-CN",
         hostActionsAvailable: true,
         onToggleCollapse: () => {},
         onSelectThread: () => {},
         onQuickNewThread: () => {},
         onRelocate: () => {},
-        onRemoveEmpty: () => {},
+        onRequestRemove: () => {},
         onRenameThread: async () => true,
         onTogglePinThread: async () => {},
         onArchiveThread: async () => {},

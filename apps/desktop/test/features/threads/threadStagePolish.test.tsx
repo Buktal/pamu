@@ -105,7 +105,6 @@ function makeTurn(id: string, prompt: string): Turn {
     items: [],
     attachments: [],
     references: [],
-    queue: null,
     checkpoint: null,
   } as unknown as Turn;
 }
@@ -584,7 +583,6 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
         executionPlan={null}
         showExecutionPlanCapsule={false}
         showComposerGitPill={false}
-        activeTurn={null}
         composerProps={baseComposerProps}
       />,
     );
@@ -604,7 +602,6 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
         executionPlan={null}
         showExecutionPlanCapsule={false}
         showComposerGitPill={false}
-        activeTurn={null}
         composerProps={{
           ...baseComposerProps,
           // Active non-archived threads always have showInteractionDock=true even when no blocking request is pending.

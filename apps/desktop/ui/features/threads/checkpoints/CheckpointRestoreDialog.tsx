@@ -305,6 +305,18 @@ function RestoreDialogAlerts({
         />
       )}
 
+      {(preview?.otherActiveThreadCount ?? 0) > 0 && (
+        <StatusAlert
+          tone="warning"
+          icon={<AlertTriangle />}
+          data-testid="checkpoint-restore-other-active-warning"
+          title={t("checkpoints.restoreOtherActiveTitle", {
+            count: preview?.otherActiveThreadCount ?? 0,
+          })}
+          description={t("checkpoints.restoreOtherActiveDescription")}
+        />
+      )}
+
       {preview?.blockedReason && (
         <StatusAlert
           tone="warning"

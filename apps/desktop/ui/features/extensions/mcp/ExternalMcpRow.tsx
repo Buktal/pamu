@@ -22,8 +22,6 @@ import {
   Pencil,
   Plug,
   PlugZap,
-  ShieldAlert,
-  ShieldOff,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -46,7 +44,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { McpFailureDiagnosticPopover } from "./McpFailureDiagnosticPopover";
-import { formatMcpServerSummary, isMcpTrustActionRequired } from "./mcpHelpers";
+import { formatMcpServerSummary } from "./mcpHelpers";
 
 export interface McpToolsListPanelProps {
   serverId: string;
@@ -101,8 +99,6 @@ export interface ExternalMcpRowProps {
   disabledActions?: boolean;
   onToggleEnabled?: (server: McpServerState, nextEnabled: boolean) => void;
   onProbe?: (server: McpServerState) => void;
-  onReview?: (server: McpServerState) => void;
-  onRevoke?: (server: McpServerState) => void;
   onEdit?: (server: McpServerState) => void;
   onClone?: (server: McpServerState) => void;
   onDelete?: (server: McpServerState) => void;
@@ -118,8 +114,6 @@ function statusDotClass(status: McpServerStatus): string {
       return "bg-info";
     case "failed":
       return "bg-destructive";
-    case "untrusted":
-      return "bg-warning";
     case "disabled":
       return "border border-control-border bg-transparent";
     case "disconnected":
@@ -144,28 +138,24 @@ function conflictBadgeTone(conflict: McpConflictState): StatusBadgeTone {
 
 interface ExternalMcpRowActionsProps extends ExternalMcpRowProps {
   effectiveStatus: McpServerStatus;
-  isUntrustedWorkspace: boolean;
   canProbe: boolean;
   canToggle: boolean;
   toolsExpanded: boolean;
   onToggleTools: () => void;
 }
 
-// Renders the right-aligned action cluster for one MCP row according to its source and trust state.
+// Renders the right-aligned action cluster for one MCP row according to its source and state.
 function ExternalMcpRowActions({
   server,
   effectiveStatus,
   isProbing = false,
   disabledActions = false,
-  isUntrustedWorkspace,
   canProbe,
   canToggle,
   toolsExpanded,
   onToggleTools,
   onToggleEnabled,
   onProbe,
-  onReview,
-  onRevoke,
   onEdit,
   onClone,
   onDelete,
@@ -204,36 +194,6 @@ function ExternalMcpRowActions({
           </span>
         </Button>
       )}
-
-      {isUntrustedWorkspace && onReview && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabledActions}
-          data-testid={`mcp-review-btn-${server.id}`}
-          onClick={() => onReview(server)}
-        >
-          <ShieldAlert data-icon="inline-start" />
-          {t("extensions.mcp.reviewAndAuthorize")}
-        </Button>
-      )}
-
-      {server.source === "workspace_declaration" &&
-        server.trustStatus === "trusted" &&
-        onRevoke && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={disabledActions}
-            data-testid={`mcp-revoke-btn-${server.id}`}
-            onClick={() => onRevoke(server)}
-          >
-            <ShieldOff data-icon="inline-start" />
-            {t("extensions.mcp.revokeItem")}
-          </Button>
-        )}
 
       {canProbe && onProbe && (
         <Tooltip>
@@ -346,7 +306,7 @@ function ExternalMcpRowActions({
   );
 }
 
-// Renders one external MCP server row with strict untrusted detail hiding and action guards.
+// Renders one external MCP server row with status dot, summary, actions, and diagnostics.
 export function ExternalMcpRow({
   server,
   userConfig,
@@ -354,8 +314,6 @@ export function ExternalMcpRow({
   disabledActions = false,
   onToggleEnabled,
   onProbe,
-  onReview,
-  onRevoke,
   onEdit,
   onClone,
   onDelete,
@@ -366,18 +324,14 @@ export function ExternalMcpRow({
   const effectiveStatus: McpServerStatus = isProbing
     ? "connecting"
     : server.status;
-  const isUntrustedWorkspace = isMcpTrustActionRequired(server);
   const isNative = server.source === "provider_native";
   const isUserPamu = server.source === "user_pamu";
-  const isStale = server.trustStatus === "stale_digest";
   const canProbe =
     !isNative &&
-    !isUntrustedWorkspace &&
     server.enabled &&
     effectiveStatus !== "disabled" &&
     Boolean(onProbe);
-  const canToggle =
-    !isNative && !isUntrustedWorkspace && Boolean(onToggleEnabled);
+  const canToggle = !isNative && Boolean(onToggleEnabled);
   const canClickEdit = isUserPamu && Boolean(onEdit) && !disabledActions;
 
   const statusLabel = t(`extensions.mcp.statusLabel.${effectiveStatus}`);
@@ -438,34 +392,17 @@ export function ExternalMcpRow({
               {t(`extensions.mcp.conflictBadge.${server.conflictState}`)}
             </StatusBadge>
           )}
-          {isStale && (
-            <StatusBadge
-              tone="warning"
-              data-testid={`mcp-stale-badge-${server.id}`}
-            >
-              {t("extensions.mcp.staleDigestBadge")}
-            </StatusBadge>
-          )}
         </span>
 
-        {isUntrustedWorkspace ? (
-          <span
-            data-testid={`mcp-untrusted-summary-${server.id}`}
-            className="mt-0.5 block truncate text-sm text-warning-surface-foreground"
-          >
-            {t("extensions.mcp.untrustedHiddenSummary")}
-          </span>
-        ) : (
-          <span
-            title={summary.title}
-            className={cn(
-              "mt-0.5 block truncate text-sm text-subtle-foreground",
-              summary.mono && "font-mono",
-            )}
-          >
-            {summary.text}
-          </span>
-        )}
+        <span
+          title={summary.title}
+          className={cn(
+            "mt-0.5 block truncate text-sm text-subtle-foreground",
+            summary.mono && "font-mono",
+          )}
+        >
+          {summary.text}
+        </span>
       </span>
     </>
   );
@@ -497,15 +434,12 @@ export function ExternalMcpRow({
           effectiveStatus={effectiveStatus}
           isProbing={isProbing}
           disabledActions={disabledActions}
-          isUntrustedWorkspace={isUntrustedWorkspace}
           canProbe={canProbe}
           canToggle={canToggle}
           toolsExpanded={toolsExpanded}
           onToggleTools={() => setToolsExpanded((prev) => !prev)}
           onToggleEnabled={onToggleEnabled}
           onProbe={onProbe}
-          onReview={onReview}
-          onRevoke={onRevoke}
           onEdit={onEdit}
           onClone={onClone}
           onDelete={onDelete}

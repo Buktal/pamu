@@ -5,7 +5,7 @@
  * between bounded scrollable `InteractionDock` cards and `ThreadComposerArea` with automatic focus restore.
  */
 
-import type { ExecutionPlan, InteractionRequest, Turn } from "@pamu/contracts";
+import type { ExecutionPlan, InteractionRequest } from "@pamu/contracts";
 import { Info, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -19,10 +19,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusCapsuleGroup } from "@/components/status-capsule";
-import {
-  QueuedFollowupsStrip,
-  QueuedTurnBanner,
-} from "@/features/threads/composer";
+import { QueuedFollowupsStrip } from "@/features/threads/composer";
 import { InteractionDock } from "./interactions/InteractionDock";
 import {
   usePruneClosedQuestionDrafts,
@@ -50,7 +47,6 @@ export interface ThreadBottomDockProps {
   showComposerGitPill: boolean;
   composerGitSlot?: ReactNode;
   subagentsSlot?: ReactNode;
-  activeTurn: Turn | null;
   composerProps: ThreadComposerAreaProps;
 }
 
@@ -64,7 +60,6 @@ export function ThreadBottomDock({
   showComposerGitPill,
   composerGitSlot,
   subagentsSlot,
-  activeTurn,
   composerProps,
 }: ThreadBottomDockProps) {
   const { t } = useTranslation();
@@ -168,15 +163,6 @@ export function ThreadBottomDock({
             </div>
           </StatusCapsuleGroup>
         </div>
-      )}
-
-      {activity.showQueuedBanner && activeTurn && (
-        <QueuedTurnBanner
-          turn={activeTurn}
-          cancelling={activity.isStopping}
-          disabled={exitSettling}
-          onCancel={composerProps.execution.onInterrupt}
-        />
       )}
 
       {activity.showInteractionDock && expiredNoticeVisible && (

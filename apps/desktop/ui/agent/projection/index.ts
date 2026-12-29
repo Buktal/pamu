@@ -15,11 +15,6 @@ export {
   turnItemDetailKey,
 } from "./historyMerge";
 export {
-  type ActiveMutatingExecutionRoot,
-  deriveAllActiveMutatingExecutionRoots,
-  matchesActiveMutatingExecutionRoot,
-} from "./mutatingRoots";
-export {
   applyStreamMessage,
   getActiveCompactionTurn,
   getActiveStandardTurn,
@@ -30,7 +25,6 @@ export {
 export {
   createThreadProjectionStore,
   MAX_CONCURRENT_PROJECTION_STREAMS,
-  type ThreadProjectionStoreState,
   threadProjectionStore,
   useThreadProjection,
   useTurnItemDetail,

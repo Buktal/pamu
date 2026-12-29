@@ -79,7 +79,6 @@ function makeStatus(overrides?: {
       userName: "Pamu Dev",
       userEmail: "dev@pamu.local",
       operationInProgress: null,
-      writeLeaseBusy: false,
     },
     staged: [],
     unstaged,
@@ -193,7 +192,6 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
       createElement(ComposerGitChangesPopoverBody, {
         status: cleanAheadStatus,
         activeBranchPullRequest: null,
-        writeLeaseBusy: false,
         onOpenFileDiff: NOOP,
         onViewAllChanges: NOOP,
         onOpenBranchView: NOOP,
@@ -224,7 +222,6 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
           unstaged: [],
         }),
         activeBranchPullRequest: makeOpenPr(113),
-        writeLeaseBusy: false,
         onOpenFileDiff: NOOP,
         onViewAllChanges: NOOP,
         onOpenBranchView: NOOP,
@@ -237,8 +234,8 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
     expect(trackedPrHtml).toContain("查看 PR #113");
   });
 
-  test("disables remote and commit actions when write lease is busy or HEAD is detached", async () => {
-    const busyHtml = await renderInLocale(
+  test("enables commit, push, and PR actions with upstream and remotes and disables remote actions when HEAD is detached", async () => {
+    const readyHtml = await renderInLocale(
       "en-US",
       createElement(ComposerGitChangesPopoverBody, {
         status: makeStatus({
@@ -246,7 +243,6 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
           unstaged: [makeEntry("src/app.ts")],
         }),
         activeBranchPullRequest: null,
-        writeLeaseBusy: true,
         onOpenFileDiff: NOOP,
         onViewAllChanges: NOOP,
         onOpenBranchView: NOOP,
@@ -256,13 +252,13 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
       }),
     );
 
-    expect(extractButtonTag(busyHtml, "composer-git-commit-action")).toContain(
-      'disabled=""',
-    );
-    expect(extractButtonTag(busyHtml, "composer-git-push-action")).toContain(
-      'disabled=""',
-    );
-    expect(extractButtonTag(busyHtml, "composer-git-pr-action")).toContain(
+    expect(
+      extractButtonTag(readyHtml, "composer-git-commit-action"),
+    ).not.toContain('disabled=""');
+    expect(
+      extractButtonTag(readyHtml, "composer-git-push-action"),
+    ).not.toContain('disabled=""');
+    expect(extractButtonTag(readyHtml, "composer-git-pr-action")).not.toContain(
       'disabled=""',
     );
 
@@ -276,7 +272,6 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
           unstaged: [makeEntry("src/app.ts")],
         }),
         activeBranchPullRequest: null,
-        writeLeaseBusy: false,
         onOpenFileDiff: NOOP,
         onViewAllChanges: NOOP,
         onOpenBranchView: NOOP,
@@ -331,7 +326,6 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
           unstaged: [makeEntry("src/a.ts")],
         }),
         activeBranchPullRequest: changesReqPassingPr,
-        writeLeaseBusy: false,
         onOpenFileDiff: NOOP,
         onViewAllChanges: NOOP,
         onOpenBranchView: NOOP,
@@ -369,7 +363,6 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
           unstaged: [makeEntry("src/foo.ts")],
         }),
         activeBranchPullRequest: null,
-        writeLeaseBusy: false,
         onOpenFileDiff: NOOP,
         onViewAllChanges: NOOP,
         onOpenBranchView: NOOP,
@@ -394,7 +387,6 @@ describe("ComposerGitChangesPillTrigger & ComposerGitChangesPopoverBody", () => 
           unstaged: [makeEntry("src/foo.ts")],
         }),
         activeBranchPullRequest: null,
-        writeLeaseBusy: false,
         onOpenFileDiff: NOOP,
         onViewAllChanges: NOOP,
         onOpenBranchView: NOOP,

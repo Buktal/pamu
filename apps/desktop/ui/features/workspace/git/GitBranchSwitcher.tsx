@@ -8,12 +8,7 @@ import { ChevronDown, GitBranch } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
-import {
-  AppPopoverContent,
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { AppPopoverContent } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -27,7 +22,6 @@ import {
 } from "@/features/workspace/git-workflow/gitWorkflowStore";
 import { GitBranchListPanel } from "./GitBranchListPanel";
 import { useWorkspaceGitStore } from "./workspaceGitStore";
-import { useWriteLeaseBusy } from "./writeLeaseStore";
 
 export interface GitBranchSwitcherProps {
   variant?: "titlebar" | "home" | "dialog";
@@ -45,7 +39,6 @@ export function GitBranchSwitcher({
   const [open, setOpen] = useState(false);
 
   const status = useWorkspaceGitStore((state) => state.status);
-  const writeLeaseBusy = useWriteLeaseBusy();
   const mutationPending = useGitWorkflowStore((state) => state.mutationPending);
   const createBranchOpen = useGitWorkflowStore(
     (state) => state.createBranchOpen,
@@ -88,15 +81,14 @@ export function GitBranchSwitcher({
   const displayLabel = headInfo.isDetached
     ? t("git.detachedHeadLabel", { shortOid: headInfo.shortOid ?? "" })
     : headInfo.label || t("git.branchFallbackLabel");
-  const triggerDisabled =
-    mutationPending || (variant === "dialog" && writeLeaseBusy);
+  const triggerDisabled = mutationPending;
 
   const triggerButton = (
     <Pressable
       type="button"
       data-testid={`git-branch-switcher-${variant}`}
       disabled={triggerDisabled}
-      title={writeLeaseBusy ? t("git.writeLeaseBlockedTooltip") : displayLabel}
+      title={displayLabel}
       aria-label={t("git.branchSwitcherAria", { branch: displayLabel })}
       className={cn(
         "inline-flex min-w-0 cursor-pointer items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
@@ -110,55 +102,34 @@ export function GitBranchSwitcher({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      {variant === "dialog" && writeLeaseBusy ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span className="inline-flex">
-                <PopoverTrigger render={triggerButton}>
-                  <GitBranch className="size-3 shrink-0 text-subtle-foreground" />
-                  <span className="min-w-0 truncate font-mono">
-                    {displayLabel}
-                  </span>
-                  <ChevronDown className="size-3 shrink-0 text-subtle-foreground" />
-                </PopoverTrigger>
-              </span>
-            }
-          />
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("git.writeLeaseBlockedTooltip")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-      ) : (
-        <PopoverTrigger render={triggerButton}>
-          <GitBranch
+      <PopoverTrigger render={triggerButton}>
+        <GitBranch
+          className={cn(
+            "shrink-0 text-subtle-foreground",
+            variant === "home" ? "size-4" : "size-3",
+          )}
+        />
+        <span className="min-w-0 truncate font-mono">{displayLabel}</span>
+        {variant !== "dialog" && dirtyCount > 0 && (
+          <span
+            data-testid={`git-branch-dirty-count-${variant}`}
+            className="inline-flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums text-git-modified"
+          >
+            <span className="size-1.5 rounded-full bg-git-modified" />
+            <span>{dirtyCount}</span>
+          </span>
+        )}
+        {mutationPending ? (
+          <AppSpinner className="size-3 shrink-0" />
+        ) : (
+          <ChevronDown
             className={cn(
               "shrink-0 text-subtle-foreground",
-              variant === "home" ? "size-4" : "size-3",
+              variant === "home" ? "size-3.5" : "size-3",
             )}
           />
-          <span className="min-w-0 truncate font-mono">{displayLabel}</span>
-          {variant !== "dialog" && dirtyCount > 0 && (
-            <span
-              data-testid={`git-branch-dirty-count-${variant}`}
-              className="inline-flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums text-git-modified"
-            >
-              <span className="size-1.5 rounded-full bg-git-modified" />
-              <span>{dirtyCount}</span>
-            </span>
-          )}
-          {mutationPending ? (
-            <AppSpinner className="size-3 shrink-0" />
-          ) : (
-            <ChevronDown
-              className={cn(
-                "shrink-0 text-subtle-foreground",
-                variant === "home" ? "size-3.5" : "size-3",
-              )}
-            />
-          )}
-        </PopoverTrigger>
-      )}
+        )}
+      </PopoverTrigger>
 
       <AppPopoverContent
         side={side ?? (variant === "home" ? "top" : "bottom")}

@@ -50,7 +50,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import type { ForkAvailability } from "@/features/threads/fork";
 import {
-  canRemoveWorkspace,
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   SHOW_MORE_THREADS_STEP,
   sliceVisibleWorkspaceThreads,
@@ -63,7 +62,6 @@ export interface WorkspaceSidebarGroupProps {
   activeThreadId: string | null;
   isSelectedWorkspace: boolean;
   isCollapsed: boolean;
-  hasArchivedThreads: boolean;
   locale: string;
   platform?: HostPlatform;
   logFilePath?: string | null;
@@ -73,7 +71,7 @@ export interface WorkspaceSidebarGroupProps {
   onQuickNewThread: () => void;
   onManageWorktrees?: () => void;
   onRelocate: () => void;
-  onRemoveEmpty: () => void;
+  onRequestRemove: () => void;
   onRenameThread: (thread: Thread, title: string) => Promise<boolean>;
   onForkThread?: (thread: Thread, target: ForkThreadTarget) => Promise<void>;
   resolveForkAvailability?: (thread: Thread) => ForkAvailability;
@@ -87,45 +85,42 @@ export interface WorkspaceSidebarGroupProps {
 
 interface WorkspaceActionFlags {
   showManageWorktrees: boolean;
-  showRemoveEmpty: boolean;
 }
 
 // Renders the workspace header right-click context menu matching the overflow actions menu.
 function WorkspaceContextMenuContent({
   flags,
   onManageWorktrees,
-  onRemoveEmpty,
+  onRequestRemove,
 }: {
   flags: WorkspaceActionFlags;
   onManageWorktrees?: () => void;
-  onRemoveEmpty: () => void;
+  onRequestRemove: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <AppContextMenuContent className="min-w-52">
       <ContextMenuGroup>
         {flags.showManageWorktrees && (
-          <AppContextMenuItem
-            data-testid="workspace-context-manage-worktrees"
-            onClick={() => onManageWorktrees?.()}
-          >
-            <FolderGit2 />
-            <span>{t("sidebar.manageWorktrees")}</span>
-          </AppContextMenuItem>
+          <>
+            <AppContextMenuItem
+              data-testid="workspace-context-manage-worktrees"
+              onClick={() => onManageWorktrees?.()}
+            >
+              <FolderGit2 />
+              <span>{t("sidebar.manageWorktrees")}</span>
+            </AppContextMenuItem>
+            <ContextMenuSeparator />
+          </>
         )}
-        {flags.showManageWorktrees && flags.showRemoveEmpty && (
-          <ContextMenuSeparator />
-        )}
-        {flags.showRemoveEmpty && (
-          <AppContextMenuItem
-            variant="destructive"
-            data-testid="workspace-context-remove-workspace"
-            onClick={onRemoveEmpty}
-          >
-            <Trash2 />
-            <span>{t("sidebar.removeWorkspace")}</span>
-          </AppContextMenuItem>
-        )}
+        <AppContextMenuItem
+          variant="destructive"
+          data-testid="workspace-context-remove-workspace"
+          onClick={onRequestRemove}
+        >
+          <Trash2 />
+          <span>{t("sidebar.removeWorkspace")}</span>
+        </AppContextMenuItem>
       </ContextMenuGroup>
     </AppContextMenuContent>
   );
@@ -138,14 +133,14 @@ function WorkspaceOverflowMenu({
   menuOpen,
   onMenuOpenChange,
   onManageWorktrees,
-  onRemoveEmpty,
+  onRequestRemove,
 }: {
   flags: WorkspaceActionFlags;
   alwaysVisible?: boolean;
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onManageWorktrees?: () => void;
-  onRemoveEmpty: () => void;
+  onRequestRemove: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -173,33 +168,31 @@ function WorkspaceOverflowMenu({
       <AppDropdownMenuContent align="end" sideOffset={4}>
         <DropdownMenuGroup>
           {flags.showManageWorktrees && (
-            <AppDropdownMenuItem
-              data-testid="workspace-menu-manage-worktrees"
-              onClick={() => {
-                onMenuOpenChange(false);
-                onManageWorktrees?.();
-              }}
-            >
-              <FolderGit2 />
-              <span>{t("sidebar.manageWorktrees")}</span>
-            </AppDropdownMenuItem>
+            <>
+              <AppDropdownMenuItem
+                data-testid="workspace-menu-manage-worktrees"
+                onClick={() => {
+                  onMenuOpenChange(false);
+                  onManageWorktrees?.();
+                }}
+              >
+                <FolderGit2 />
+                <span>{t("sidebar.manageWorktrees")}</span>
+              </AppDropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
           )}
-          {flags.showManageWorktrees && flags.showRemoveEmpty && (
-            <DropdownMenuSeparator />
-          )}
-          {flags.showRemoveEmpty && (
-            <AppDropdownMenuItem
-              variant="destructive"
-              data-testid="workspace-menu-remove-workspace"
-              onClick={() => {
-                onMenuOpenChange(false);
-                onRemoveEmpty();
-              }}
-            >
-              <Trash2 />
-              <span>{t("sidebar.removeWorkspace")}</span>
-            </AppDropdownMenuItem>
-          )}
+          <AppDropdownMenuItem
+            variant="destructive"
+            data-testid="workspace-menu-remove-workspace"
+            onClick={() => {
+              onMenuOpenChange(false);
+              onRequestRemove();
+            }}
+          >
+            <Trash2 />
+            <span>{t("sidebar.removeWorkspace")}</span>
+          </AppDropdownMenuItem>
         </DropdownMenuGroup>
       </AppDropdownMenuContent>
     </DropdownMenu>
@@ -213,7 +206,6 @@ export function WorkspaceSidebarGroup({
   activeThreadId,
   isSelectedWorkspace,
   isCollapsed,
-  hasArchivedThreads,
   locale,
   platform = "windows",
   logFilePath = null,
@@ -223,7 +215,7 @@ export function WorkspaceSidebarGroup({
   onQuickNewThread,
   onManageWorktrees,
   onRelocate,
-  onRemoveEmpty,
+  onRequestRemove,
   onRenameThread,
   onForkThread,
   resolveForkAvailability,
@@ -248,9 +240,7 @@ export function WorkspaceSidebarGroup({
   const flags: WorkspaceActionFlags = {
     showManageWorktrees:
       workspace.available && workspace.isGitRepo && Boolean(onManageWorktrees),
-    showRemoveEmpty: canRemoveWorkspace(threads.length, hasArchivedThreads),
   };
-  const showOverflowMenu = flags.showManageWorktrees || flags.showRemoveEmpty;
 
   const headerRow = (
     <div
@@ -322,16 +312,14 @@ export function WorkspaceSidebarGroup({
             <Plus className="size-3.5" />
           </Button>
         )}
-        {showOverflowMenu && (
-          <WorkspaceOverflowMenu
-            flags={flags}
-            alwaysVisible={!workspace.available}
-            menuOpen={menuOpen}
-            onMenuOpenChange={setMenuOpen}
-            onManageWorktrees={onManageWorktrees}
-            onRemoveEmpty={onRemoveEmpty}
-          />
-        )}
+        <WorkspaceOverflowMenu
+          flags={flags}
+          alwaysVisible={!workspace.available}
+          menuOpen={menuOpen}
+          onMenuOpenChange={setMenuOpen}
+          onManageWorktrees={onManageWorktrees}
+          onRequestRemove={onRequestRemove}
+        />
       </div>
     </div>
   );
@@ -342,18 +330,14 @@ export function WorkspaceSidebarGroup({
       onOpenChange={onToggleCollapse}
       className="flex flex-col gap-0.5"
     >
-      {showOverflowMenu ? (
-        <ContextMenu>
-          <ContextMenuTrigger render={headerRow} />
-          <WorkspaceContextMenuContent
-            flags={flags}
-            onManageWorktrees={onManageWorktrees}
-            onRemoveEmpty={onRemoveEmpty}
-          />
-        </ContextMenu>
-      ) : (
-        headerRow
-      )}
+      <ContextMenu>
+        <ContextMenuTrigger render={headerRow} />
+        <WorkspaceContextMenuContent
+          flags={flags}
+          onManageWorktrees={onManageWorktrees}
+          onRequestRemove={onRequestRemove}
+        />
+      </ContextMenu>
 
       <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 pt-1 pr-1.5 pl-2.5">
         {visible.length === 0 ? (

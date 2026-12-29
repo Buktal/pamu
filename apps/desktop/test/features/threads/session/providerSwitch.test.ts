@@ -452,7 +452,6 @@ describe("provider switch & transparent handoff UI", () => {
       attachments: [],
       references: [],
       skills: [],
-      queue: null,
       error: null,
       failure: null,
       checkpoint: null,

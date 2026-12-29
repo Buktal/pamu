@@ -2,7 +2,6 @@
  * Shared Zustand store orchestrating local Git branch listing & switching,
  * branch creation, 2-step overwrite switch-assist (delegated to `gitWorkflowSwitchAssist`),
  * and the local Commit dialog with mixed-scope toggles and draft preservation on failure.
- * Reads write-lease occupancy solely from the single-source write-lease store via `gitStore`.
  */
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
@@ -12,7 +11,6 @@ import {
   listGitBranches,
   switchGitBranch,
 } from "@/agent/client";
-import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
 import {
   type WorkspaceGitStoreState,
   workspaceGitStore,
@@ -169,11 +167,6 @@ async function executeRequestSwitchBranch(
     return false;
   }
 
-  if (ctx.gitStore.getState().isWriteLeaseBusy()) {
-    notifyGitWorkflowError("git.errorWriteLeaseBusy", null);
-    return false;
-  }
-
   const expectedWsGen = ctx.gens.workspace;
   ctx.set({ mutationPending: true });
 
@@ -187,9 +180,6 @@ async function executeRequestSwitchBranch(
 
     if (!result.ok) {
       ctx.set({ mutationPending: false });
-      if (result.kind === "write_lease_busy") {
-        ctx.gitStore.getState().markWriteLeaseBlocked(true);
-      }
       if (isSwitchAssistOverwriteKind(result.kind)) {
         // Refresh Git status before opening switch-assist so working-tree edits invisible to `.git` watching are reflected.
         const refreshedStatus = await ctx.gitStore
@@ -239,13 +229,8 @@ async function executeRequestSwitchBranch(
     return true;
   } catch (error) {
     if (ctx.gens.workspace !== expectedWsGen) return false;
-    const writeLeaseBlocked = isWriteLeaseBusyError(error);
-    if (writeLeaseBlocked) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     ctx.set({ mutationPending: false });
-    const errorKey = writeLeaseBlocked ? "git.errorWriteLeaseBusy" : null;
-    notifyGitWorkflowError(errorKey, extractErrorMessage(error), {
+    notifyGitWorkflowError(null, extractErrorMessage(error), {
       branch: trimmedTarget,
     });
     return false;
@@ -267,14 +252,6 @@ async function executeSubmitCreateBranch(
     return false;
   }
 
-  if (ctx.gitStore.getState().isWriteLeaseBusy()) {
-    ctx.set({
-      createBranchErrorKey: "git.errorWriteLeaseBusy",
-      createBranchErrorDetail: null,
-    });
-    return false;
-  }
-
   const expectedWsGen = ctx.gens.workspace;
   ctx.set({
     mutationPending: true,
@@ -291,9 +268,6 @@ async function executeSubmitCreateBranch(
     if (ctx.gens.workspace !== expectedWsGen) return false;
 
     if (!result.ok) {
-      if (result.kind === "write_lease_busy") {
-        ctx.gitStore.getState().markWriteLeaseBlocked(true);
-      }
       ctx.set({
         mutationPending: false,
         createBranchErrorKey: resolveBranchMutationErrorKey(result.kind),
@@ -320,15 +294,9 @@ async function executeSubmitCreateBranch(
     return true;
   } catch (error) {
     if (ctx.gens.workspace !== expectedWsGen) return false;
-    const writeLeaseBlocked = isWriteLeaseBusyError(error);
-    if (writeLeaseBlocked) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     ctx.set({
       mutationPending: false,
-      createBranchErrorKey: writeLeaseBlocked
-        ? "git.errorWriteLeaseBusy"
-        : "git.errorBranchMutationGeneric",
+      createBranchErrorKey: "git.errorBranchMutationGeneric",
       createBranchErrorDetail: extractErrorMessage(error),
     });
     return false;
@@ -348,7 +316,6 @@ async function executeSubmitCommit(
     status: gitState.status,
     includeUnstaged: state.commitIncludeUnstaged,
     message: state.commitMessageDraft,
-    writeLeaseBusy: gitState.isWriteLeaseBusy(),
     pending: state.mutationPending || state.pushing,
   });
   if (!guard.canSubmit) {
@@ -395,14 +362,10 @@ async function executeSubmitCommit(
     return true;
   } catch (error) {
     if (ctx.gens.workspace !== expectedWsGen) return false;
-    const writeLeaseBlocked = isWriteLeaseBusyError(error);
-    if (writeLeaseBlocked) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     // Preserve commitMessageDraft intact so the user can adjust and retry without retyping.
     ctx.set({
       mutationPending: false,
-      commitErrorKey: writeLeaseBlocked ? "git.errorWriteLeaseBusy" : null,
+      commitErrorKey: null,
       commitError: extractErrorMessage(error),
     });
     return false;

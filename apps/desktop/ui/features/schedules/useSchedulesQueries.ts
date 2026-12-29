@@ -21,8 +21,9 @@ import {
   updateScheduledTask,
 } from "@/agent/client";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
+import { SCHEDULED_TASKS_QUERY_KEY } from "@/state";
 
-export const SCHEDULED_TASKS_QUERY_KEY = ["scheduled-tasks"] as const;
+export { SCHEDULED_TASKS_QUERY_KEY };
 
 // Builds the scoped React Query cache key for one task's run history.
 export function scheduledTaskRunsQueryKey(taskId: string) {

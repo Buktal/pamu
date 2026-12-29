@@ -46,7 +46,6 @@ import { splitChangePath } from "./gitModel";
 export interface ComposerGitChangesPopoverBodyProps {
   status: GitStatusSnapshot;
   activeBranchPullRequest: PullRequestSnapshot | null;
-  writeLeaseBusy: boolean;
   onOpenFileDiff: (path: string, preferredScope: "unstaged" | "staged") => void;
   onViewAllChanges: () => void;
   onOpenBranchView: () => void;
@@ -318,45 +317,27 @@ function derivePopoverActionGuards(params: {
   hasMatchingUpstream: boolean;
   hasRemotes: boolean;
   isDetached: boolean;
-  hasOpenPr: boolean;
-  writeLeaseBusy: boolean;
 }) {
-  const {
-    isDirty,
-    aheadCount,
-    hasMatchingUpstream,
-    hasRemotes,
-    isDetached,
-    hasOpenPr,
-    writeLeaseBusy,
-  } = params;
+  const { isDirty, aheadCount, hasMatchingUpstream, hasRemotes, isDetached } =
+    params;
   return {
-    commitDisabled: !isDirty || writeLeaseBusy,
-    commitTooltipKey: writeLeaseBusy
-      ? ("git.writeLeaseBlockedTooltip" as const)
-      : ("git.composerPillCommitCleanTooltip" as const),
+    commitDisabled: !isDirty,
+    commitTooltipKey: "git.composerPillCommitCleanTooltip" as const,
     pushDisabled:
-      writeLeaseBusy ||
-      isDetached ||
-      !hasRemotes ||
-      (hasMatchingUpstream && aheadCount === 0),
-    pushTooltipKey: writeLeaseBusy
-      ? ("git.writeLeaseBlockedTooltip" as const)
-      : isDetached
-        ? ("git.detachedHeadRemoteActionTooltip" as const)
-        : !hasRemotes
-          ? ("git.noRemoteConfiguredTooltip" as const)
-          : hasMatchingUpstream && aheadCount === 0
-            ? ("git.pushUpToDateMessage" as const)
-            : null,
-    prDisabled: isDetached || !hasRemotes || (writeLeaseBusy && !hasOpenPr),
+      isDetached || !hasRemotes || (hasMatchingUpstream && aheadCount === 0),
+    pushTooltipKey: isDetached
+      ? ("git.detachedHeadRemoteActionTooltip" as const)
+      : !hasRemotes
+        ? ("git.noRemoteConfiguredTooltip" as const)
+        : hasMatchingUpstream && aheadCount === 0
+          ? ("git.pushUpToDateMessage" as const)
+          : null,
+    prDisabled: isDetached || !hasRemotes,
     prTooltipKey: isDetached
       ? ("git.detachedHeadRemoteActionTooltip" as const)
       : !hasRemotes
         ? ("git.noRemoteConfiguredTooltip" as const)
-        : writeLeaseBusy && !hasOpenPr
-          ? ("git.writeLeaseBlockedTooltip" as const)
-          : null,
+        : null,
   };
 }
 
@@ -459,7 +440,7 @@ export function ComposerGitChangesPopoverBody(
   props: ComposerGitChangesPopoverBodyProps,
 ) {
   const { t } = useTranslation();
-  const { status, activeBranchPullRequest, writeLeaseBusy } = props;
+  const { status, activeBranchPullRequest } = props;
   const combinedFiles = useMemo(
     () => buildCombinedChangedFiles(status),
     [status],
@@ -490,8 +471,6 @@ export function ComposerGitChangesPopoverBody(
     hasMatchingUpstream,
     hasRemotes: status.summary.remotes.length > 0,
     isDetached: headInfo.isDetached,
-    hasOpenPr: openPr !== null,
-    writeLeaseBusy,
   });
 
   return (

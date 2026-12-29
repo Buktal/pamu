@@ -1,7 +1,7 @@
 /**
  * Complete Changes workbench view mounted in `WorkspaceSidePane`'s `changesSlot`.
  * Combines unstaged/staged source switching, batch & per-file staging, virtualized change list,
- * unified `<CodeView>` diff viewer, active write-lease protection, and graceful empty states.
+ * unified `<CodeView>` diff viewer, and graceful empty states.
  */
 
 import type { GitChangeEntry } from "@pamu/contracts";
@@ -172,7 +172,6 @@ function DiscardChangeConfirmDialog({
 export function WorkspaceChangesPane({
   executionRoot,
 }: WorkspaceChangesPaneProps) {
-  const { t } = useTranslation();
   const vm = useWorkspaceChangesPane(executionRoot);
 
   if (!executionRoot) return <ChangesNoWorkspaceState />;
@@ -193,11 +192,7 @@ export function WorkspaceChangesPane({
   }
 
   const totalChangeCount = vm.unstagedEntries.length + vm.stagedEntries.length;
-  const displayedMutationError = vm.mutationError
-    ? vm.mutationWriteLeaseBlocked
-      ? t("git.writeLeaseBlockedDescription")
-      : vm.mutationError
-    : null;
+  const displayedMutationError = vm.mutationError;
 
   const listSection = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -219,7 +214,6 @@ export function WorkspaceChangesPane({
           scope={vm.activeSource}
           entries={vm.visibleEntries}
           selectedPath={vm.selectedPath}
-          writeLeaseBusy={vm.writeLeaseBusy}
           mutating={vm.mutating}
           onSelectEntry={vm.handleSelectEntry}
           onToggleStageEntry={vm.handleToggleStageEntry}
@@ -242,7 +236,6 @@ export function WorkspaceChangesPane({
       error={vm.diffError}
       diffStyle={vm.diffStyle}
       wrapLines={vm.wrapLines}
-      writeLeaseBusy={vm.writeLeaseBusy}
       mutating={vm.mutating}
       onDiffStyleChange={(next) =>
         workspaceGitStore.getState().setDiffStyle(next)
@@ -279,7 +272,6 @@ export function WorkspaceChangesPane({
         hasRemotes={(vm.status?.summary.remotes.length ?? 0) > 0}
         detachedHead={Boolean(vm.status?.summary.detachedHead)}
         branchPullRequest={vm.branchPullRequest}
-        writeLeaseBusy={vm.writeLeaseBusy}
         mutating={vm.mutating}
         refreshing={vm.refreshing}
         displayedMutationError={displayedMutationError}

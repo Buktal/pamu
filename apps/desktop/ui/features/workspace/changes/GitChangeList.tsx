@@ -42,7 +42,6 @@ export interface GitChangeListProps {
   scope: GitDiffScope;
   entries: readonly GitChangeEntry[];
   selectedPath: string | null;
-  writeLeaseBusy: boolean;
   mutating: boolean;
   onSelectEntry: (entry: GitChangeEntry) => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -83,7 +82,6 @@ function GitChangeRow({
   entry,
   scope,
   isSelected,
-  writeLeaseBusy,
   mutating,
   onSelectEntry,
   onToggleStageEntry,
@@ -96,7 +94,6 @@ function GitChangeRow({
   entry: GitChangeEntry;
   scope: GitDiffScope;
   isSelected: boolean;
-  writeLeaseBusy: boolean;
   mutating: boolean;
   onSelectEntry: (entry: GitChangeEntry) => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
@@ -111,15 +108,13 @@ function GitChangeRow({
   const { fileName, parentDir } = splitChangePath(displayPath);
   const badge = getGitChangeBadgeMeta(entry.kind);
   const isStagedScope = scope === "staged";
-  const stageDisabled = writeLeaseBusy || mutating;
+  const stageDisabled = mutating;
   const canRevealInWorkspace =
     entry.workspaceRelativePath !== null && entry.kind !== "deleted";
   const stageActionLabel = isStagedScope
     ? t("git.unstageFile")
     : t("git.stageFile");
-  const stageTooltip = writeLeaseBusy
-    ? t("git.writeLeaseBlockedTooltip")
-    : stageActionLabel;
+  const stageTooltip = stageActionLabel;
   const pathTitle = entry.originalPath
     ? `${entry.originalPath} -> ${displayPath}`
     : displayPath;
@@ -188,7 +183,7 @@ function GitChangeRow({
         <div
           className={cn(
             "shrink-0 items-center gap-0.5",
-            isSelected || writeLeaseBusy
+            isSelected
               ? "flex"
               : "hidden group-hover:flex group-focus-within:flex",
           )}
@@ -215,11 +210,7 @@ function GitChangeRow({
                 <Undo2 className="size-3.5" />
               </TooltipTrigger>
               <AppTooltipContent side="left">
-                <span className="text-sm">
-                  {writeLeaseBusy
-                    ? t("git.writeLeaseBlockedTooltip")
-                    : t("git.discardFileTooltip")}
-                </span>
+                <span className="text-sm">{t("git.discardFileTooltip")}</span>
               </AppTooltipContent>
             </Tooltip>
           )}
@@ -320,7 +311,6 @@ export function GitChangeList({
   scope,
   entries,
   selectedPath,
-  writeLeaseBusy,
   mutating,
   onSelectEntry,
   onToggleStageEntry,
@@ -394,7 +384,6 @@ export function GitChangeList({
                   entry={row.entry}
                   scope={row.scope}
                   isSelected={selectedPath === row.entry.path}
-                  writeLeaseBusy={writeLeaseBusy}
                   mutating={mutating}
                   onSelectEntry={onSelectEntry}
                   onToggleStageEntry={onToggleStageEntry}

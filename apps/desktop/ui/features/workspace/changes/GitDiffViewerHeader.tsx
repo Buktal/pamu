@@ -41,7 +41,6 @@ export interface GitDiffViewerHeaderProps {
   canOpenWorkspaceFile: boolean;
   diffStyle: GitDiffViewStyle;
   wrapLines: boolean;
-  writeLeaseBusy: boolean;
   mutating: boolean;
   onDiffStyleChange: (style: GitDiffViewStyle) => void;
   onToggleWrapLines: () => void;
@@ -61,7 +60,6 @@ export function GitDiffViewerHeader({
   canOpenWorkspaceFile,
   diffStyle,
   wrapLines,
-  writeLeaseBusy,
   mutating,
   onDiffStyleChange,
   onToggleWrapLines,
@@ -73,11 +71,9 @@ export function GitDiffViewerHeader({
   const { fileName, parentDir } = splitChangePath(displayPath);
   const badge = getGitChangeBadgeMeta(entry.kind);
   const isStagedScope = scope === "staged";
-  const stageDisabled = writeLeaseBusy || mutating;
+  const stageDisabled = mutating;
   const stageLabel = isStagedScope ? t("git.unstageFile") : t("git.stageFile");
-  const stageTooltip = writeLeaseBusy
-    ? t("git.writeLeaseBlockedTooltip")
-    : stageLabel;
+  const stageTooltip = stageLabel;
 
   return (
     <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">

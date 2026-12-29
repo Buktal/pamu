@@ -66,6 +66,7 @@ function makePreview(
       .length,
     canApply: true,
     blockedReason: null,
+    otherActiveThreadCount: 0,
     ...overrides,
   };
 }
@@ -88,7 +89,6 @@ function makeTurn(
     permissionMode: "auto_edit",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items: [],
     failure: null,
@@ -312,9 +312,7 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
 
     const blockedReasons: CheckpointRestoreBlockedReason[] = [
       "turn_active",
-      "turn_queued",
       "pending_interaction",
-      "write_lease_busy",
       "restore_in_progress",
       "worktree_unavailable",
       "checkpoint_unavailable",

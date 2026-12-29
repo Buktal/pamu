@@ -219,7 +219,6 @@ export function updateQueuedFollowup(
 interface FollowupThreadMaps {
   queuesByThread: Record<string, QueuedFollowupItem[]>;
   editingByThread: Record<string, QueuedFollowupEditSession>;
-  pausedOnInvalidRefByThread: Record<string, string>;
   pauseReasonByThread: Record<string, FollowupQueuePauseReason>;
   pendingImmediateItemIdByThread: Record<string, string>;
   pendingImmediateOverflowByThread: Record<string, QueuedFollowupItem>;
@@ -230,7 +229,6 @@ interface FollowupThreadMaps {
 const THREAD_MAP_KEYS: readonly (keyof FollowupThreadMaps)[] = [
   "queuesByThread",
   "editingByThread",
-  "pausedOnInvalidRefByThread",
   "pauseReasonByThread",
   "pendingImmediateItemIdByThread",
   "pendingImmediateOverflowByThread",
@@ -288,7 +286,6 @@ interface FollowupQueueState extends FollowupThreadMaps {
     removedItem: QueuedFollowupItem | null;
     clearedEdit: QueuedFollowupEditSession | null;
   };
-  markInvalidRefPause: (threadId: string, itemId: string | null) => void;
   setPauseReason: (
     threadId: string,
     reason: FollowupQueuePauseReason | null,
@@ -320,7 +317,6 @@ function commitThreadMaps(
     const next: FollowupThreadMaps = {
       queuesByThread: state.queuesByThread,
       editingByThread: state.editingByThread,
-      pausedOnInvalidRefByThread: state.pausedOnInvalidRefByThread,
       pauseReasonByThread: state.pauseReasonByThread,
       pendingImmediateItemIdByThread: state.pendingImmediateItemIdByThread,
       pendingImmediateOverflowByThread: state.pendingImmediateOverflowByThread,
@@ -665,7 +661,6 @@ function createFollowupDispatchActions(
   get: FollowupStoreGet,
 ): Pick<
   FollowupQueueState,
-  | "markInvalidRefPause"
   | "setPauseReason"
   | "setPendingImmediateItem"
   | "setThreadBusy"
@@ -681,8 +676,6 @@ function createFollowupDispatchActions(
     commitThreadMaps(set, threadId, { [key]: val }, val !== undefined);
   };
   return {
-    markInvalidRefPause: (t, id) =>
-      flag("pausedOnInvalidRefByThread", t, id ?? undefined),
     setPauseReason: (t, r) => flag("pauseReasonByThread", t, r ?? undefined),
     setPendingImmediateItem: (t, id) =>
       flag("pendingImmediateItemIdByThread", t, id ?? undefined),
@@ -702,7 +695,6 @@ const EMPTY_FOLLOWUP_STORE_DATA: FollowupThreadMaps & {
 } = {
   queuesByThread: {},
   editingByThread: {},
-  pausedOnInvalidRefByThread: {},
   pauseReasonByThread: {},
   pendingImmediateItemIdByThread: {},
   pendingImmediateOverflowByThread: {},

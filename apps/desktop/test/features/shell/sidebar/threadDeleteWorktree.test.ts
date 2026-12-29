@@ -115,6 +115,7 @@ function makeExclusiveWorktree(
     hasSubmodules: false,
     blockers: [],
     defaultRemoveChecked: true,
+    terminalCount: 0,
     ...overrides,
   };
 }
@@ -191,7 +192,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     // Blocked exclusive worktree disables checkbox and forces removeWorktree=false.
     const blocked = makeExclusiveWorktree({
       defaultRemoveChecked: false,
-      blockers: [{ kind: "active_terminal", count: 1, labels: ["pwsh"] }],
+      blockers: [{ kind: "active_turn", count: 1, labels: ["Refactor"] }],
     });
     const blockedState = deriveExclusiveWorktreeDeleteState(blocked);
     expect(blockedState).toMatchObject({
@@ -297,7 +298,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
           makeExclusiveWorktree({
             defaultRemoveChecked: false,
             blockers: [
-              { kind: "active_terminal", count: 2, labels: ["zsh", "bash"] },
+              { kind: "active_turn", count: 2, labels: ["Refactor", "Test"] },
             ],
           }),
         ),
@@ -311,9 +312,34 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     expect(blockedHtml).toContain(
       'data-testid="delete-thread-worktree-blockers"',
     );
-    expect(blockedHtml).toContain("2 active terminal(s)");
+    expect(blockedHtml).toContain("2 active task(s)");
     expect(blockedHtml).not.toContain("unsaved editor file(s)");
     expect(blockedHtml).toContain("disabled");
+
+    // Open bound terminals do NOT block deletion and render the auto-close count notice.
+    const withTerminalsHtml = await renderInLocale(
+      "en-US",
+      createElement(ThreadDeleteDialogBody, {
+        thread,
+        preview: makePreview(
+          makeExclusiveWorktree({
+            terminalCount: 2,
+          }),
+        ),
+        loadingPreview: false,
+        previewError: null,
+        deleting: false,
+        removeWorktreeChecked: true,
+        onRemoveWorktreeChange: () => {},
+      }),
+    );
+    expect(withTerminalsHtml).toContain(
+      'data-testid="delete-thread-worktree-auto-close-terminals"',
+    );
+    expect(withTerminalsHtml).toContain("2 bound terminal(s)");
+    expect(withTerminalsHtml).not.toContain(
+      'data-testid="delete-thread-worktree-blockers"',
+    );
   });
 
   test("deleteWorkspaceThread forwards DeleteThreadOptions and closes previews for the removed worktree root", async () => {
@@ -405,7 +431,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
           deletedBranch: null,
           failureCode: "worktree_busy",
           errorMessage: null,
-          blockers: [{ kind: "active_terminal", count: 1, labels: ["pwsh"] }],
+          blockers: [{ kind: "active_turn", count: 1, labels: ["Refactor"] }],
           dirty: null,
           locked: false,
           lockReason: null,

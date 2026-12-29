@@ -42,6 +42,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
     defaultInstanceId: null,
     defaultModelId: null,
     defaultPermissionMode: null,
+    autoRunWorktreeSetup: false,
     ...overrides,
   };
 }
@@ -69,6 +70,7 @@ function makeManagedWorktree(
     dirty: null,
     threads: [],
     activeOperationId: null,
+    terminalCount: 0,
     ...overrides,
   };
 }
@@ -405,7 +407,9 @@ describe("worktree handoffs in workbenchSyncStore", () => {
   test("executeHomeNewWorktreeSubmission blocks double-submit during async reference validation", async () => {
     const guard = new TurnSubmitGuard(() => "turn-wt-1");
     let resolveValidation:
-      | ((res: { ok: true; references: WorkspaceReference[] }) => void)
+      | ((
+          res: import("@/features/threads/composer-editor/annotateReferencesBeforeSubmit").PreSubmitReferenceAnnotationResult,
+        ) => void)
       | undefined;
     let validationCalls = 0;
     let creationCalls = 0;
@@ -440,7 +444,6 @@ describe("worktree handoffs in workbenchSyncStore", () => {
           customBranchReserved: "reserved",
           customBranchTooLong: "too_long",
           customBranchInvalidChars: "invalid",
-          invalidReferencesBlocked: (count) => `invalid:${count}`,
         },
         validateReferences: () => {
           validationCalls += 1;
@@ -456,7 +459,11 @@ describe("worktree handoffs in workbenchSyncStore", () => {
     expect(validationCalls).toBe(1);
     expect(creationCalls).toBe(0);
 
-    resolveValidation?.({ ok: true, references: [ref] });
+    resolveValidation?.({
+      references: [ref],
+      warningCount: 0,
+      validations: [],
+    });
     expect(await first).toBe(true);
     expect(creationCalls).toBe(1);
     expect(errors).toEqual([null]);
@@ -464,7 +471,11 @@ describe("worktree handoffs in workbenchSyncStore", () => {
 
     // Guard is cleanly released for a subsequent submission.
     const third = runOnce();
-    resolveValidation?.({ ok: true, references: [ref] });
+    resolveValidation?.({
+      references: [ref],
+      warningCount: 0,
+      validations: [],
+    });
     expect(await third).toBe(true);
     expect(creationCalls).toBe(2);
   });

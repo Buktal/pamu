@@ -23,10 +23,6 @@ import {
   turnItemDetailKey,
 } from "./historyMerge";
 import {
-  type ActiveMutatingExecutionRoot,
-  reconcileActiveMutatingExecutionRoots,
-} from "./mutatingRoots";
-import {
   closeAndDeleteSlot,
   createProjectionSession,
   detachAndCloseSlot,
@@ -69,9 +65,6 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   activeThreadId: string | null;
   projections: Record<string, ThreadProjection>;
   projectionOrder: string[];
-  activeMutatingExecutionRoots: Readonly<
-    Record<string, ActiveMutatingExecutionRoot>
-  >;
   activateThread: (
     threadId: string | null,
     options?: ActivateThreadOptions,
@@ -79,7 +72,6 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   retainThreadLease: (threadId: string) => () => void;
   hasActiveStream: (threadId: string) => boolean;
   evictThread: (threadId: string) => Promise<void>;
-  clearActiveMutatingRoot: (threadId: string) => void;
   retryActiveSubscription: () => Promise<void>;
   retryThreadSubscription: (threadId: string) => Promise<void>;
   syncActiveThreadSnapshot: () => Promise<void>;
@@ -121,20 +113,7 @@ function createProjectionWriters(
         protectedKeys,
         maxCachedThreads,
       );
-      const nextActiveMutatingRoots = reconcileActiveMutatingExecutionRoots(
-        state.activeMutatingExecutionRoots,
-        state.projections,
-        record,
-        threadId,
-      );
-      if (nextActiveMutatingRoots === state.activeMutatingExecutionRoots) {
-        return { projections: record, projectionOrder: order };
-      }
-      return {
-        projections: record,
-        projectionOrder: order,
-        activeMutatingExecutionRoots: nextActiveMutatingRoots,
-      };
+      return { projections: record, projectionOrder: order };
     });
   };
 
@@ -292,38 +271,12 @@ async function evictThreadProjection(
     const nextProjections = { ...state.projections };
     delete nextProjections[threadId];
     const nextOrder = state.projectionOrder.filter((id) => id !== threadId);
-    if (!(threadId in state.activeMutatingExecutionRoots)) {
-      return {
-        projections: nextProjections,
-        projectionOrder: nextOrder,
-      };
-    }
-    const nextActiveMutatingRoots = { ...state.activeMutatingExecutionRoots };
-    delete nextActiveMutatingRoots[threadId];
     return {
       projections: nextProjections,
       projectionOrder: nextOrder,
-      activeMutatingExecutionRoots: nextActiveMutatingRoots,
     };
   });
   await unsubscribePromise;
-}
-
-// Removes one thread entry from `activeMutatingExecutionRoots` when present.
-function clearActiveMutatingRootState(
-  set: ProjectionStoreSet,
-  threadId: string,
-): void {
-  set((state) => {
-    if (!(threadId in state.activeMutatingExecutionRoots)) {
-      return state;
-    }
-    const nextActiveMutatingRoots = {
-      ...state.activeMutatingExecutionRoots,
-    };
-    delete nextActiveMutatingRoots[threadId];
-    return { activeMutatingExecutionRoots: nextActiveMutatingRoots };
-  });
 }
 
 // Creates stream-lease acquisition and stage-activation actions bound to one projection store session.
@@ -518,13 +471,10 @@ function buildProjectionStoreState(params: {
     activeThreadId: null,
     projections: {},
     projectionOrder: [],
-    activeMutatingExecutionRoots: {},
     ...leaseActions,
     hasActiveStream,
     evictThread: (threadId) =>
       evictThreadProjection(session, set, get, threadId),
-    clearActiveMutatingRoot: (threadId) =>
-      clearActiveMutatingRootState(set, threadId),
     retryActiveSubscription: async () => {
       const threadId = get().activeThreadId;
       if (!threadId) return;
@@ -554,7 +504,6 @@ function buildProjectionStoreState(params: {
           activeThreadId: null,
           projections: {},
           projectionOrder: [],
-          activeMutatingExecutionRoots: {},
         },
         false,
       );

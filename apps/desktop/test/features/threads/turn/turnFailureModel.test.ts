@@ -25,7 +25,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     permissionMode: "read_only",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items: [],
     failure: null,

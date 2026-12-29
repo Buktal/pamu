@@ -39,7 +39,7 @@ describe("expanded-directory watcher transport & composer bridge", () => {
             const segments = dir.split(/[\\/]/);
             if (segments.includes("..") || segments.includes(".git")) {
               throw createCommandFailure(
-                "invalid_workspace_reference",
+                "invalid_workspace_path",
                 `Invalid directory path: ${dir}`,
               );
             }

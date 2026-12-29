@@ -71,7 +71,6 @@ export interface CommitScopeSummary {
 
 export type CommitSubmitBlockReason =
   | "pending"
-  | "write_lease_busy"
   | "unavailable"
   | "conflicts_present"
   | "operation_in_progress"
@@ -320,8 +319,6 @@ export function resolveBranchMutationErrorKey(
       return "git.errorOperationInProgress";
     case "branch_in_other_worktree":
       return "git.errorBranchInOtherWorktree";
-    case "write_lease_busy":
-      return "git.errorWriteLeaseBusy";
     default:
       return "git.errorBranchMutationGeneric";
   }
@@ -388,14 +385,10 @@ export function evaluateCommitSubmitGuard(params: {
   status: GitStatusSnapshot | null;
   includeUnstaged: boolean;
   message: string;
-  writeLeaseBusy: boolean;
   pending: boolean;
 }): CommitSubmitGuard {
   if (params.pending) {
     return { canSubmit: false, blockReason: "pending" };
-  }
-  if (params.writeLeaseBusy) {
-    return { canSubmit: false, blockReason: "write_lease_busy" };
   }
   if (!params.status?.summary.available) {
     return { canSubmit: false, blockReason: "unavailable" };

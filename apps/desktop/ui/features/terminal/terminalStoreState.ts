@@ -12,8 +12,7 @@ export const DEFAULT_TERMINAL_DRAWER_SIZE = 32;
 export const MIN_TERMINAL_DRAWER_SIZE = 18;
 export const MAX_TERMINAL_DRAWER_SIZE = 70;
 
-export type TerminalNoticeKind =
-  "executionRootLimit" | "globalLimit" | "writeTooLarge" | "error";
+export type TerminalNoticeKind = "globalLimit" | "writeTooLarge" | "error";
 
 export interface TerminalInlineNotice {
   kind: TerminalNoticeKind;
@@ -78,12 +77,9 @@ export function formatShellDisplayName(shellPath: string): string {
   return last.replace(/\.exe$/i, "");
 }
 
-// Classifies a backend terminal mutation error into root-cap, global-cap, write-limit, or generic notice.
+// Classifies a backend terminal mutation error into global-cap, write-limit, or generic notice.
 export function classifyTerminalError(error: unknown): TerminalInlineNotice {
   const message = extractErrorMessage(error) ?? "Terminal operation failed";
-  if (hasCommandFailureCode(error, "terminal_execution_root_limit_reached")) {
-    return { kind: "executionRootLimit", message };
-  }
   if (hasCommandFailureCode(error, "terminal_global_limit_reached")) {
     return { kind: "globalLimit", message };
   }

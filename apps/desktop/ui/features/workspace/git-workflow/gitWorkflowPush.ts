@@ -11,7 +11,6 @@ import {
   previewGitPush,
   pushGitBranch,
 } from "@/agent/client";
-import { isWriteLeaseBusyError } from "@/features/workspace/git/gitModel";
 import type { WorkspaceGitStoreState } from "@/features/workspace/git/workspaceGitStore";
 import { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
 import {
@@ -156,9 +155,6 @@ async function fetchPushPreview(
     ) {
       return null;
     }
-    if (isWriteLeaseBusyError(error)) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     const parts = formatCommandFailureParts(error);
     ctx.set({
       pushPreviewLoading: false,
@@ -190,9 +186,6 @@ async function resolvePostCommitPreview(
     });
   } catch (error) {
     if (ctx.getWorkspaceGen() !== expectedWsGen) return { outcome: "failed" };
-    if (isWriteLeaseBusyError(error)) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     ctx.set({
       mutationPending: false,
       pushing: false,
@@ -318,9 +311,6 @@ async function executePostCommitPush(
     return true;
   } catch (error) {
     if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
-    if (isWriteLeaseBusyError(error)) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     recordCommitPushPartialFailure(ctx.set, {
       commitOid,
       shortOid,
@@ -340,7 +330,6 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
   const guard = evaluatePushSubmitGuard({
     preview: state.pushPreview,
     confirmDefaultBranch: state.confirmDefaultBranch,
-    writeLeaseBusy: ctx.gitStore.getState().isWriteLeaseBusy(),
     pushing: state.pushing,
     previewLoading: state.pushPreviewLoading,
   });
@@ -407,9 +396,6 @@ async function executeSubmitPush(ctx: PushRuntimeContext): Promise<boolean> {
     return true;
   } catch (error) {
     if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
-    if (isWriteLeaseBusyError(error)) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     ctx.set({
       pushing: false,
       cancellingPush: false,
@@ -434,7 +420,6 @@ async function executeSubmitCommitAndPush(
     status: gitState.status,
     includeUnstaged: state.commitIncludeUnstaged,
     message: state.commitMessageDraft,
-    writeLeaseBusy: gitState.isWriteLeaseBusy(),
     pending: state.mutationPending || state.pushing,
   });
   if (!guard.canSubmit) {
@@ -471,13 +456,9 @@ async function executeSubmitCommitAndPush(
     committedBranch = commitResult.branch;
   } catch (error) {
     if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
-    const writeLeaseBlocked = isWriteLeaseBusyError(error);
-    if (writeLeaseBlocked) {
-      ctx.gitStore.getState().markWriteLeaseBlocked(true);
-    }
     ctx.set({
       mutationPending: false,
-      commitErrorKey: writeLeaseBlocked ? "git.errorWriteLeaseBusy" : null,
+      commitErrorKey: null,
       commitError: extractErrorMessage(error),
     });
     return false;
@@ -512,13 +493,6 @@ async function executeRetryCommitPush(
   const root = ctx.activeExecutionRoot();
   const partial = ctx.get().commitPushPartial;
   if (!root || !partial || ctx.get().mutationPending || ctx.get().pushing) {
-    return false;
-  }
-  if (ctx.gitStore.getState().isWriteLeaseBusy()) {
-    ctx.set({
-      commitErrorKey: "git.errorWriteLeaseBusy",
-      commitError: null,
-    });
     return false;
   }
   const expectedWsGen = ctx.getWorkspaceGen();

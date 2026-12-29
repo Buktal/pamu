@@ -31,8 +31,6 @@ export const terminalLocale = defineLocaleBundle({
       exitedBannerSignal: "终端进程已被信号 {{signal}} 终止。历史输出已保留。",
       exitedBannerGeneric: "终端进程已退出。历史输出已保留。",
       reconnectingBanner: "终端输出速率较高，正在重新拉取最新快照同步视图…",
-      executionRootLimitNotice:
-        "当前目录最多同时运行 {{limit}} 个活跃终端，请先停止或关闭不再使用的终端。",
       globalLimitNotice:
         "最多同时运行 {{limit}} 个活跃终端，请先停止或关闭其他目录中的终端。",
       writeTooLargeNotice:
@@ -102,8 +100,6 @@ export const terminalLocale = defineLocaleBundle({
       exitedBannerGeneric: "Terminal process exited. Scrollback is preserved.",
       reconnectingBanner:
         "High-volume terminal output detected; resynchronizing from the latest snapshot…",
-      executionRootLimitNotice:
-        "Reached the current folder limit of {{limit}} active terminals. Stop or close an unused terminal first.",
       globalLimitNotice:
         "Reached the global limit of {{limit}} active terminals. Stop or close a terminal in another folder first.",
       writeTooLargeNotice:

@@ -291,8 +291,6 @@ function useSubmissionCopy() {
   const { t } = useTranslation();
   return useMemo(
     () => ({
-      invalidReferencesMessage: (count: number) =>
-        t("composer.invalidReferencesBlocked", { count }),
       formatToastMessage: (message: string) =>
         t("thread.sendFailedPreservedDraftToast", { message }),
       copyActionLabel: t("thread.copyFailedMessageAction"),

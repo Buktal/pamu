@@ -534,8 +534,9 @@ describe("ephemeral cleanup, true LRU order, and unified submission invariants",
         sourceKind: "assistant",
       });
 
-      // Invalid `@` reference blocks sendTurn completely.
-      const blocked = await submitComposerTurn({
+      // Missing `@` reference warns non-blockingly and forwards the original path through to sendTurn.
+      let warnedCount = 0;
+      const missingRefSend = await submitComposerTurn({
         canSubmit: true,
         guard,
         workspacePath: "/repo",
@@ -561,17 +562,31 @@ describe("ephemeral cleanup, true LRU order, and unified submission invariants",
           richDraft: null,
         }),
         readReadyAttachments: () => [],
-        applyReferenceValidations: () => 1,
+        applyReferenceValidations: () => {
+          warnedCount = 1;
+          return 1;
+        },
         resolveTargetThreadId: async () => "side-child-1",
         onSubmittingChange: () => {},
         onBeforeSend: () => {},
         onSuccess: () => {},
-        onInvalidReferences: () => {},
         onFailure: () => {},
         fallbackError: "failed",
       });
-      expect(blocked.status).toBe("invalid_references");
-      expect(sentTurnIds).toHaveLength(0);
+      // First send fails in the mock harness after reaching sendTurn (never rejected pre-submit).
+      expect(missingRefSend.status).toBe("failed");
+      expect(warnedCount).toBe(1);
+      expect(sentTurnIds).toHaveLength(1);
+      sentTurnIds.length = 0;
+      failNextSend = true;
+      guard.onDraftChanged("Explain quote");
+      quotes.replaceQuotes("side-draft-1", [
+        {
+          id: "qs-1",
+          text: "Check edge case",
+          sourceKind: "assistant",
+        },
+      ]);
 
       // Failed send after lazy quote migration keeps quotes under childThreadId and reuses turnId on retry.
       const runSend = () =>
@@ -605,7 +620,6 @@ describe("ephemeral cleanup, true LRU order, and unified submission invariants",
           onSubmittingChange: () => {},
           onBeforeSend: () => {},
           onSuccess: () => {},
-          onInvalidReferences: () => {},
           onFailure: () => {},
           fallbackError: "failed",
         });

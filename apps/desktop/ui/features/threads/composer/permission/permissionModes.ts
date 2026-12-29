@@ -46,7 +46,8 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     id: "full_access",
     titleKey: "permission.modeFullAccessTitle",
     descriptionKey: "permission.modeFullAccessDescription",
-    triggerClassName: "text-destructive-surface-foreground",
+    triggerClassName:
+      "border border-destructive/40 bg-destructive-surface font-medium text-destructive-surface-foreground hover:bg-destructive-surface/90 aria-expanded:bg-destructive-surface/90 data-popup-open:bg-destructive-surface/90",
     iconClassName: "text-destructive-surface-foreground",
     titleClassName: "text-destructive-surface-foreground",
   },
@@ -76,4 +77,46 @@ export function getNextPermissionMode(current: PermissionMode): PermissionMode {
   const nextIndex =
     index === -1 ? 0 : (index + 1) % ORDERED_PERMISSION_SPECS.length;
   return ORDERED_PERMISSION_SPECS[nextIndex]?.id ?? "ask";
+}
+
+// Applies a supported permission mode transition immediately without confirmation gates.
+export function applyPermissionModeChange(
+  nextMode: PermissionMode,
+  currentValue: PermissionMode | null,
+  disabled: boolean,
+  unsupportedModes: readonly PermissionMode[],
+  onChange: (mode: PermissionMode) => void,
+): boolean {
+  if (
+    disabled ||
+    nextMode === currentValue ||
+    unsupportedModes.includes(nextMode)
+  ) {
+    return false;
+  }
+  onChange(nextMode);
+  return true;
+}
+
+// Cycles to the next supported permission mode and applies it immediately.
+export function cyclePermissionMode(
+  currentValue: PermissionMode | null,
+  disabled: boolean,
+  unsupportedModes: readonly PermissionMode[],
+  onChange: (mode: PermissionMode) => void,
+): boolean {
+  let candidate = getNextPermissionMode(currentValue ?? "ask");
+  for (let step = 0; step < ORDERED_PERMISSION_SPECS.length; step += 1) {
+    if (!unsupportedModes.includes(candidate)) {
+      return applyPermissionModeChange(
+        candidate,
+        currentValue,
+        disabled,
+        unsupportedModes,
+        onChange,
+      );
+    }
+    candidate = getNextPermissionMode(candidate);
+  }
+  return false;
 }

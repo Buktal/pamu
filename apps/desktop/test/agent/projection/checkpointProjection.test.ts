@@ -77,7 +77,6 @@ function makeTurn(
     permissionMode: "auto_edit",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items: [],
     failure: null,

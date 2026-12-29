@@ -56,7 +56,6 @@ export function isCompactionNoop(item: CompactionTurnItem): boolean {
 
 // Maps a dedicated compaction Turn's coarse TurnStatus into a fallback CompactionStatus when no item exists yet.
 function fallbackCompactionStatus(turn: Turn): CompactionStatus {
-  if (turn.status === "queued") return "queued";
   if (
     turn.status === "starting" ||
     turn.status === "running" ||

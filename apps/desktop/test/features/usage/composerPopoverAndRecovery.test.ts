@@ -33,7 +33,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     permissionMode: "ask",
     attachments: [],
     references: [],
-    queue: null,
     error: "Rate limit hit",
     items: [],
     failure: null,

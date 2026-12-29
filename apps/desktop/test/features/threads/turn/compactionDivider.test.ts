@@ -1,8 +1,7 @@
 /**
  * Behavior tests for timeline compaction rendering, multi-turn live tail partitioning,
  * separated active standard/compaction projection, horizontal CompactionDivider states,
- * default-collapsed expandable summary panel, inline auto-compaction thinking suppression,
- * and compaction-queued QueuedTurnBanner copy.
+ * default-collapsed expandable summary panel, and inline auto-compaction thinking suppression.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Thread, ThreadSnapshot, Turn, TurnItem } from "@pamu/contracts";
@@ -15,7 +14,6 @@ import {
   hasActiveCompaction,
 } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import {
   buildTimelineRows,
@@ -88,7 +86,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     permissionMode: "ask",
     attachments: [],
     references: [],
-    queue: null,
     error: null,
     items: [],
     failure: null,
@@ -172,7 +169,7 @@ describe("timeline rows, live tail partitioning, and active turn projection", ()
       ordinal: 3,
       prompt: "",
       response: "",
-      status: "queued",
+      status: "starting",
       items: [makeCompactionItem({ status: "queued" })],
       completedAt: null,
     });
@@ -206,7 +203,7 @@ describe("timeline rows, live tail partitioning, and active turn projection", ()
     const queuedCompaction = makeTurn({
       id: "t-cmp",
       kind: "compaction",
-      status: "queued",
+      status: "starting",
       prompt: "",
       response: "",
       items: [makeCompactionItem({ status: "queued" })],
@@ -393,24 +390,5 @@ describe("CompactionDivider and AssistantMessageRow compaction rendering", () =>
     expect(presentation.segments[0]?.kind).toBe("compaction");
     expect(presentation.workFold).toBeNull();
     expect(presentation.hasActiveRunningWork).toBe(true);
-  });
-
-  test("QueuedTurnBanner shows compaction-waiting message when queue summary is null", async () => {
-    const queuedTurn = makeTurn({
-      id: "t-queued",
-      status: "queued",
-      queue: null,
-      completedAt: null,
-    });
-    const html = await renderInLocale(
-      "zh-CN",
-      createElement(QueuedTurnBanner, {
-        turn: queuedTurn,
-        disabled: false,
-        cancelling: false,
-        onCancel: () => {},
-      }),
-    );
-    expect(html).toContain("排队等待上下文压缩完成");
   });
 });
