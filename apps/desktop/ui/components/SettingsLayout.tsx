@@ -40,15 +40,13 @@ export function SettingsPageContainer({
 
 export interface SettingsPageHeaderProps {
   title: ReactNode;
-  description?: ReactNode;
   actions?: ReactNode;
   className?: string;
 }
 
-// Unified settings page header with `text-2xl lg:text-3xl font-semibold` title and optional description/actions.
+// Unified settings page header with `text-2xl lg:text-3xl font-semibold` title and optional actions.
 export function SettingsPageHeader({
   title,
-  description,
   actions,
   className,
 }: SettingsPageHeaderProps) {
@@ -63,11 +61,6 @@ export function SettingsPageHeader({
         <h1 className="text-2xl font-semibold tracking-tight text-foreground lg:text-3xl">
           {title}
         </h1>
-        {description && (
-          <p className="m-0 text-base text-pretty text-subtle-foreground">
-            {description}
-          </p>
-        )}
       </div>
       {actions && (
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -101,7 +94,7 @@ export function SettingsCard({
   const dividerClass = divided
     ? isDestructive
       ? "divide-y divide-destructive/15"
-      : "divide-y divide-border"
+      : "divide-y divide-border/50"
     : undefined;
   const cardClass = cn(
     "flex flex-col overflow-hidden rounded-xl border bg-card",

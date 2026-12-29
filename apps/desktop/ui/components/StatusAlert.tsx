@@ -10,7 +10,7 @@ import type * as React from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 const statusAlertVariants = cva(
-  "flex flex-wrap items-start justify-between gap-2.5 rounded-lg border px-3 py-2 [&>svg]:hidden",
+  "flex flex-wrap items-start justify-between gap-2.5 border [&>svg]:hidden",
   {
     variants: {
       tone: {
@@ -24,13 +24,18 @@ const statusAlertVariants = cva(
           "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground",
       },
       density: {
-        default: "px-3 py-2",
-        compact: "px-2.5 py-1.5",
+        default: "rounded-lg px-3 py-2",
+        compact: "rounded-md px-2.5 py-1.5",
+      },
+      flush: {
+        true: "rounded-none border-0 border-b",
+        false: "",
       },
     },
     defaultVariants: {
       tone: "neutral",
       density: "default",
+      flush: false,
     },
   },
 );
@@ -70,6 +75,7 @@ export interface StatusAlertProps
   extends Omit<React.ComponentProps<"div">, "title"> {
   tone?: StatusAlertTone;
   density?: VariantProps<typeof statusAlertVariants>["density"];
+  flush?: boolean;
   icon?: React.ReactNode;
   title?: React.ReactNode;
   description?: React.ReactNode;
@@ -81,6 +87,7 @@ export interface StatusAlertProps
 export function StatusAlert({
   tone = "neutral",
   density = "default",
+  flush = false,
   icon,
   title,
   description,
@@ -97,7 +104,7 @@ export function StatusAlert({
     <Alert
       role={resolvedRole}
       variant={tone === "destructive" ? "destructive" : "default"}
-      className={cn(statusAlertVariants({ tone, density }), className)}
+      className={cn(statusAlertVariants({ tone, density, flush }), className)}
       {...props}
     >
       <div className={statusAlertBodyVariants({ density })}>

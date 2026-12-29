@@ -94,8 +94,8 @@ export function SecretField({
   const control = isStoredKeep ? (
     <div
       className={cn(
-        "flex min-w-0 items-center justify-between gap-2 border border-border-subtle bg-surface",
-        compact ? "flex-1 rounded-md px-2.5 py-1" : "rounded-lg px-3 py-1.5",
+        "flex min-h-8 min-w-0 items-center justify-between gap-2 bg-surface-recessed",
+        compact ? "flex-1 rounded-md px-2.5 py-1" : "rounded-lg px-3 py-1",
       )}
     >
       <span
@@ -149,8 +149,8 @@ export function SecretField({
         </Button>
       }
       className={cn(
-        "items-center",
-        compact ? "min-w-0 flex-1 rounded-md py-1" : "py-1.5",
+        "min-h-8 items-center",
+        compact ? "min-w-0 flex-1 rounded-md py-1" : "py-1",
       )}
     />
   ) : (

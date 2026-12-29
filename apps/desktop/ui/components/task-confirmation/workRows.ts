@@ -2,6 +2,7 @@
 import type { RuntimeExitSummary, TurnStatus } from "@pamu/contracts";
 import type { TFunction } from "i18next";
 import {
+  Activity,
   CloudUpload,
   FolderGit2,
   type LucideIcon,
@@ -18,6 +19,8 @@ export interface WorkRow {
   detail: string;
   status: string;
   tone: "info" | "warning";
+  /** Marks non-default or blocking statuses that warrant semantic coloring. */
+  highlightStatus?: boolean;
   mono?: boolean;
   numericDetail?: boolean;
   testId?: string;
@@ -36,7 +39,7 @@ export interface WorkSection {
 function turnStatusKey(status: TurnStatus): TranslationKey {
   if (status === "starting") return "thread.statusStarting";
   if (status === "stopping") return "thread.statusStopping";
-  return "thread.statusRunning";
+  return "exit.turnStatusRunning";
 }
 
 // Projects thread execution, interactions and context compaction into task rows.
@@ -48,6 +51,7 @@ function threadSections(
     {
       id: "turns",
       heading: "exit.activeTurnsHeading",
+      icon: Activity,
       tone: "info",
       rows: summary.activeTurns.map(
         (item): WorkRow => ({
@@ -56,6 +60,7 @@ function threadSections(
           detail: providerDisplayLabel(item.provider),
           status: t(turnStatusKey(item.status)),
           tone: item.status === "stopping" ? "warning" : "info",
+          highlightStatus: item.status === "stopping",
         }),
       ),
     },
@@ -75,6 +80,7 @@ function threadSections(
               : "exit.kindApproval",
           ),
           tone: "warning",
+          highlightStatus: true,
         }),
       ),
     },
@@ -95,6 +101,7 @@ function threadSections(
               : "exit.compactionStatusRunning",
           ),
           tone: item.status === "queued" ? "warning" : "info",
+          highlightStatus: item.status === "queued",
           testId: `exit-compaction-${item.threadId}`,
         }),
       ),
@@ -174,6 +181,7 @@ function workspaceSections(
               : "exit.gitDeliveryKindPush",
           ),
           tone: "warning",
+          highlightStatus: item.kind === "create_pull_request",
           mono: true,
           testId: `exit-git-delivery-${item.operationId}`,
         }),

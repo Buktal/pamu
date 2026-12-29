@@ -35,7 +35,7 @@ import {
 } from "@/components/image-preview/annotationGeometry";
 import { ImageAnnotationSvgOverlay } from "@/components/image-preview/ImageAnnotationSvgOverlay";
 import { ImageAnnotationToolbar } from "@/components/image-preview/ImageAnnotationToolbar";
-import { TooltipProvider } from "@/components/Overlays";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { AttachmentStrip } from "@/features/threads/composer-attachments/AttachmentStrip";
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { appendImagePayloadToComposerScope } from "@/features/threads/composer-attachments/useComposerAttachments";
@@ -57,7 +57,7 @@ function sampleShape(id: string, x = 10): ImageAnnotation {
       { x, y: 10 },
       { x: x + 40, y: 50 },
     ],
-    color: ANNOTATION_COLOR_SWATCHES[0],
+    color: ANNOTATION_COLOR_SWATCHES[0].token,
     strokeWidth: 3,
   };
 }
@@ -309,27 +309,29 @@ describe("annotation SVG overlay, toolbar, and preview triggers", () => {
 
   test("renders floating annotation toolbar, text bar, and unsaved discard bar", () => {
     const html = renderToStaticMarkup(
-      <ImageAnnotationToolbar
-        editing
-        tool="arrow"
-        color={ANNOTATION_COLOR_SWATCHES[2]}
-        canUndo
-        canRedo={false}
-        disabled={false}
-        textDraftValue="Note"
-        pendingDiscard
-        canAddToChat
-        onToolChange={() => {}}
-        onColorChange={() => {}}
-        onUndo={() => {}}
-        onRedo={() => {}}
-        onTextDraftChange={() => {}}
-        onCommitTextDraft={() => {}}
-        onCancelTextDraft={() => {}}
-        onKeepEditing={() => {}}
-        onDiscardAndClose={() => {}}
-        onSaveAndClose={() => {}}
-      />,
+      <TooltipProvider delay={0}>
+        <ImageAnnotationToolbar
+          editing
+          tool="arrow"
+          color={ANNOTATION_COLOR_SWATCHES[2].token}
+          canUndo
+          canRedo={false}
+          disabled={false}
+          textDraftValue="Note"
+          pendingDiscard
+          canAddToChat
+          onToolChange={() => {}}
+          onColorChange={() => {}}
+          onUndo={() => {}}
+          onRedo={() => {}}
+          onTextDraftChange={() => {}}
+          onCommitTextDraft={() => {}}
+          onCancelTextDraft={() => {}}
+          onKeepEditing={() => {}}
+          onDiscardAndClose={() => {}}
+          onSaveAndClose={() => {}}
+        />
+      </TooltipProvider>,
     );
     expect(html).toContain('data-testid="image-annotation-toolbar"');
     expect(html).toContain('data-annotation-tool="arrow"');

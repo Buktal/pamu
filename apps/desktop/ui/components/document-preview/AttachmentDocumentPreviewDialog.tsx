@@ -88,7 +88,7 @@ export function AttachmentDocumentPreviewDialog({
         showCloseButton={false}
         className="flex h-[min(88dvh,54rem)] max-w-[min(94vw,76rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(94vw,76rem)]"
       >
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border bg-popover px-4">
           <AppDialogTitle className="truncate text-base font-medium">
             {fileName}
           </AppDialogTitle>

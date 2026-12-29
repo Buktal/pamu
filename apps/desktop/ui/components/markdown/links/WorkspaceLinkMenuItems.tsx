@@ -18,7 +18,9 @@ import {
 } from "@/components/Overlays";
 import { ContextMenuSeparator } from "@/components/ui/context-menu";
 import { isHtmlWorkspacePath } from "@/lib/browser-preview";
+import { resolveRevealInFileManagerKey } from "@/lib/executionRoot";
 import type { WorkspaceMarkdownTarget } from "@/lib/markdown-links";
+import { useSettingsStore } from "@/state";
 import type { MarkdownWorkspaceContextValue } from "./MarkdownWorkspaceContext";
 import {
   copyWorkspaceTargetAbsolutePath,
@@ -43,6 +45,7 @@ export function WorkspaceTargetContextMenu({
   showGitChanges = true,
 }: WorkspaceTargetContextMenuProps) {
   const { t } = useTranslation();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
   const [resolvedKind, setResolvedKind] = useState<"file" | "directory" | null>(
     target.explicitDirectory ? "directory" : null,
   );
@@ -121,7 +124,7 @@ export function WorkspaceTargetContextMenu({
         onClick={() => void revealWorkspaceTargetInFileManager(ctx, target)}
       >
         <FolderOpen />
-        <span>{t("markdown.revealInFileManager")}</span>
+        <span>{t(resolveRevealInFileManagerKey(platform))}</span>
       </AppContextMenuItem>
       <ContextMenuSeparator />
       <AppContextMenuItem

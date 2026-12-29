@@ -14,7 +14,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertTriangle, GitBranch, Trash2 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -175,6 +175,36 @@ function ExclusiveWorktreeNotices({
 }) {
   const { t } = useTranslation();
   const dirty = exclusiveWorktree.dirty;
+  const dirtyParts: string[] = [];
+  if (dirty?.isDirty) {
+    if (dirty.stagedCount > 0) {
+      dirtyParts.push(
+        t("deleteThreadDialog.worktreeDirtyStaged", {
+          count: dirty.stagedCount,
+        }),
+      );
+    }
+    if (dirty.unstagedCount > 0) {
+      dirtyParts.push(
+        t("deleteThreadDialog.worktreeDirtyUnstaged", {
+          count: dirty.unstagedCount,
+        }),
+      );
+    }
+    if (dirty.untrackedCount > 0) {
+      dirtyParts.push(
+        t("deleteThreadDialog.worktreeDirtyUntracked", {
+          count: dirty.untrackedCount,
+        }),
+      );
+    }
+  }
+  const riskReasons: string[] = [];
+  if (dirty?.isDirty) riskReasons.push(t("deleteThreadDialog.riskDirty"));
+  if (exclusiveWorktree.locked)
+    riskReasons.push(t("deleteThreadDialog.riskLocked"));
+  if (exclusiveWorktree.hasSubmodules)
+    riskReasons.push(t("deleteThreadDialog.riskSubmodules"));
   return (
     <>
       {warnTone && (
@@ -184,16 +214,10 @@ function ExclusiveWorktreeNotices({
               ? "delete-thread-worktree-force-warning"
               : "delete-thread-worktree-dirty-warning"
           }
-          className="flex flex-col gap-1 rounded-lg border border-warning/30 bg-background px-2.5 py-2 text-xs text-foreground"
+          className="flex flex-col gap-1 border-t border-warning/25 pt-2 text-xs text-foreground"
         >
-          {dirty?.isDirty && (
-            <p>
-              {t("deleteThreadDialog.worktreeDirtyCounts", {
-                staged: dirty.stagedCount,
-                unstaged: dirty.unstagedCount,
-                untracked: dirty.untrackedCount,
-              })}
-            </p>
+          {dirtyParts.length > 0 && (
+            <p className="font-mono tabular-nums">{dirtyParts.join(" · ")}</p>
           )}
           <p
             className={
@@ -204,14 +228,16 @@ function ExclusiveWorktreeNotices({
           >
             {checked
               ? t("deleteThreadDialog.worktreeForceDiscardWarning")
-              : t("deleteThreadDialog.worktreeDirtyWarning")}
+              : t("deleteThreadDialog.worktreeDirtyWarningDynamic", {
+                  reasons: riskReasons.join(" / "),
+                })}
           </p>
         </div>
       )}
       {state.hasBlockers && (
         <div
           data-testid="delete-thread-worktree-blockers"
-          className="flex flex-col gap-1 rounded-lg border border-border-subtle px-2.5 py-2 text-xs text-muted-foreground"
+          className="flex flex-col gap-1 border-t border-border-subtle pt-2 text-xs text-muted-foreground"
         >
           <p className="font-medium text-foreground">
             {t("deleteThreadDialog.worktreeBlockedHeading")}
@@ -260,10 +286,10 @@ function ExclusiveWorktreeDeleteSection({
     <div
       data-testid="delete-thread-worktree-section"
       className={cn(
-        "flex flex-col gap-2.5",
+        "flex flex-col gap-2.5 px-3.5 py-3",
         warnTone
-          ? "rounded-xl border border-warning/30 bg-warning-surface px-3.5 py-3 text-warning-surface-foreground"
-          : "px-1 py-0.5 text-foreground",
+          ? "rounded-lg border border-warning/30 bg-warning-surface text-warning-surface-foreground"
+          : "text-foreground",
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -333,7 +359,8 @@ export function ThreadDeleteDialogBody({
   deleting,
   removeWorktreeChecked,
   onRemoveWorktreeChange,
-}: ThreadDeleteDialogBodyProps) {
+  onRetryPreview,
+}: ThreadDeleteDialogBodyProps & { onRetryPreview?: () => void }) {
   const { t } = useTranslation();
   const providerLabel = providerDisplayLabel(thread.provider.provider);
   const rawTitle = (preview?.threadTitle ?? thread.title ?? "").trim();
@@ -353,7 +380,7 @@ export function ThreadDeleteDialogBody({
 
   return (
     <div className="flex flex-col gap-3 py-1">
-      <div className="flex flex-col gap-1 rounded-xl bg-surface px-3.5 py-3">
+      <div className="flex flex-col gap-1 rounded-lg bg-surface-recessed px-3.5 py-3">
         <span className="min-w-0 truncate text-sm font-medium text-foreground">
           {sessionTitle}
         </span>
@@ -364,9 +391,21 @@ export function ThreadDeleteDialogBody({
             <span>{t("deleteThreadDialog.loading")}</span>
           </div>
         ) : previewError ? (
-          <p className="text-sm text-destructive-surface-foreground">
-            {previewError}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
+              {previewError}
+            </p>
+            {onRetryPreview && (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={onRetryPreview}
+              >
+                {t("common.retry")}
+              </Button>
+            )}
+          </div>
         ) : turnSummary ? (
           <p className="text-sm text-muted-foreground">
             {providerLabel} · {turnSummary}
@@ -418,50 +457,58 @@ export function ThreadDeleteDialog({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [removeWorktreeChecked, setRemoveWorktreeChecked] = useState(false);
+  const requestIdRef = useRef(0);
+
+  // Loads delete impact preview while discarding stale out-of-order responses.
+  const loadPreview = useCallback(
+    (activeThread: Thread | null) => {
+      const requestId = ++requestIdRef.current;
+      if (!activeThread) {
+        setPreview(null);
+        setLoadingPreview(false);
+        setPreviewError(null);
+        setDeleting(false);
+        setRemoveWorktreeChecked(false);
+        return;
+      }
+
+      setLoadingPreview(true);
+      setPreviewError(null);
+      setPreview(null);
+      setRemoveWorktreeChecked(false);
+
+      void onInspectImpact(activeThread.id)
+        .then((result) => {
+          if (requestIdRef.current === requestId) {
+            setPreview(result);
+            setRemoveWorktreeChecked(
+              deriveExclusiveWorktreeDeleteState(result.exclusiveWorktree)
+                .defaultChecked,
+            );
+          }
+        })
+        .catch((error) => {
+          if (requestIdRef.current === requestId) {
+            setPreviewError(
+              extractErrorMessage(error) ?? t("errors.previewDeleteFailed"),
+            );
+          }
+        })
+        .finally(() => {
+          if (requestIdRef.current === requestId) {
+            setLoadingPreview(false);
+          }
+        });
+    },
+    [onInspectImpact, t],
+  );
 
   useEffect(() => {
-    if (!thread) {
-      setPreview(null);
-      setLoadingPreview(false);
-      setPreviewError(null);
-      setDeleting(false);
-      setRemoveWorktreeChecked(false);
-      return;
-    }
-
-    let cancelled = false;
-    setLoadingPreview(true);
-    setPreviewError(null);
-    setPreview(null);
-    setRemoveWorktreeChecked(false);
-
-    void onInspectImpact(thread.id)
-      .then((result) => {
-        if (!cancelled) {
-          setPreview(result);
-          setRemoveWorktreeChecked(
-            deriveExclusiveWorktreeDeleteState(result.exclusiveWorktree)
-              .defaultChecked,
-          );
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setPreviewError(
-            extractErrorMessage(error) ?? t("errors.previewDeleteFailed"),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingPreview(false);
-        }
-      });
-
+    loadPreview(thread);
     return () => {
-      cancelled = true;
+      requestIdRef.current += 1;
     };
-  }, [onInspectImpact, t, thread]);
+  }, [loadPreview, thread]);
 
   // Blocks closing the modal while hard deletion and subprocess reclamation are actively running.
   const handleOpenChange = (nextOpen: boolean) => {
@@ -497,7 +544,7 @@ export function ThreadDeleteDialog({
       locked={deleting}
       tone="destructive"
       icon={<Trash2 />}
-      contentClassName="sm:max-w-md"
+      contentClassName="max-w-md"
       title={t("deleteThreadDialog.title")}
       description={t("deleteThreadDialog.description")}
       footer={
@@ -537,6 +584,7 @@ export function ThreadDeleteDialog({
           deleting={deleting}
           removeWorktreeChecked={removeWorktreeChecked}
           onRemoveWorktreeChange={setRemoveWorktreeChecked}
+          onRetryPreview={() => loadPreview(thread)}
         />
       )}
     </ConfirmDialog>

@@ -5,7 +5,7 @@
 
 import type { BatchThreadDeletePreview } from "@pamu/contracts";
 import { Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -37,44 +37,52 @@ export function BatchThreadDeleteDialog({
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const requestIdRef = useRef(0);
+
+  // Loads batch delete impact preview while discarding stale out-of-order responses.
+  const loadPreview = useCallback(
+    (activeTarget: BatchDeleteTarget | null) => {
+      const requestId = ++requestIdRef.current;
+      if (!activeTarget || activeTarget.threadIds.length === 0) {
+        setPreview(null);
+        setLoadingPreview(false);
+        setPreviewError(null);
+        setDeleting(false);
+        return;
+      }
+
+      setLoadingPreview(true);
+      setPreviewError(null);
+      setPreview(null);
+
+      void onInspectImpact(activeTarget.threadIds)
+        .then((result) => {
+          if (requestIdRef.current === requestId) {
+            setPreview(result);
+          }
+        })
+        .catch((error) => {
+          if (requestIdRef.current === requestId) {
+            setPreviewError(
+              extractErrorMessage(error) ?? t("errors.previewDeleteFailed"),
+            );
+          }
+        })
+        .finally(() => {
+          if (requestIdRef.current === requestId) {
+            setLoadingPreview(false);
+          }
+        });
+    },
+    [onInspectImpact, t],
+  );
 
   useEffect(() => {
-    if (!target || target.threadIds.length === 0) {
-      setPreview(null);
-      setLoadingPreview(false);
-      setPreviewError(null);
-      setDeleting(false);
-      return;
-    }
-
-    let cancelled = false;
-    setLoadingPreview(true);
-    setPreviewError(null);
-    setPreview(null);
-
-    void onInspectImpact(target.threadIds)
-      .then((result) => {
-        if (!cancelled) {
-          setPreview(result);
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setPreviewError(
-            extractErrorMessage(error) ?? t("errors.previewDeleteFailed"),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingPreview(false);
-        }
-      });
-
+    loadPreview(target);
     return () => {
-      cancelled = true;
+      requestIdRef.current += 1;
     };
-  }, [onInspectImpact, t, target]);
+  }, [loadPreview, target]);
 
   // Blocks closing the modal while batch hard deletion and space reclamation are running.
   const handleOpenChange = (nextOpen: boolean) => {
@@ -108,7 +116,7 @@ export function BatchThreadDeleteDialog({
       locked={deleting}
       tone="destructive"
       icon={<Trash2 />}
-      contentClassName="sm:max-w-md"
+      contentClassName="max-w-md"
       title={t("batchDeleteDialog.title")}
       description={t("batchDeleteDialog.description")}
       footer={
@@ -148,7 +156,7 @@ export function BatchThreadDeleteDialog({
     >
       {target && (
         <div className="flex flex-col gap-3 py-1">
-          <div className="flex flex-col gap-1 rounded-xl bg-surface px-3.5 py-3">
+          <div className="flex flex-col gap-1 rounded-lg bg-surface-recessed px-3.5 py-3">
             <span className="text-sm font-medium text-foreground">
               {target.title}
             </span>
@@ -159,14 +167,27 @@ export function BatchThreadDeleteDialog({
                 <span>{t("deleteThreadDialog.loading")}</span>
               </div>
             ) : previewError ? (
-              <p className="text-sm text-destructive-surface-foreground">
-                {previewError}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="min-w-0 flex-1 text-sm text-destructive-surface-foreground">
+                  {previewError}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => loadPreview(target)}
+                >
+                  {t("common.retry")}
+                </Button>
+              </div>
             ) : preview ? (
               <span className="text-sm text-muted-foreground">
-                {t("batchDeleteDialog.summaryCounts", {
-                  threads: sessionCount,
-                  turns: preview.totalLocalTurnCount,
+                {t("batchDeleteDialog.archivedChatsCount", {
+                  count: sessionCount,
+                })}{" "}
+                ·{" "}
+                {t("batchDeleteDialog.summaryTurnsCount", {
+                  count: preview.totalLocalTurnCount,
                 })}
               </span>
             ) : null}

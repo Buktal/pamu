@@ -10,27 +10,20 @@ import type * as React from "react";
 import { Badge } from "@/components/ui/badge";
 
 const statusBadgeVariants = cva(
-  "h-auto rounded-md border px-1.5 py-0.5 text-xs font-medium leading-none",
+  "h-auto rounded-md border-0 px-1.5 py-0.5 text-xs font-medium leading-none",
   {
     variants: {
       tone: {
-        neutral: "border-border-subtle bg-surface text-muted-foreground",
-        info: "border-info/30 bg-info-surface text-info-surface-foreground",
-        success:
-          "border-success/30 bg-success-surface text-success-surface-foreground",
-        warning:
-          "border-warning/30 bg-warning-surface text-warning-surface-foreground",
+        neutral: "bg-surface text-muted-foreground",
+        info: "bg-info-surface text-info-surface-foreground",
+        success: "bg-success-surface text-success-surface-foreground",
+        warning: "bg-warning-surface text-warning-surface-foreground",
         destructive:
-          "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground",
-      },
-      shape: {
-        rounded: "rounded-md",
-        pill: "rounded-full px-2",
+          "bg-destructive-surface text-destructive-surface-foreground",
       },
     },
     defaultVariants: {
       tone: "neutral",
-      shape: "rounded",
     },
   },
 );
@@ -42,20 +35,18 @@ export type StatusBadgeTone = NonNullable<
 export interface StatusBadgeProps
   extends Omit<React.ComponentProps<typeof Badge>, "variant"> {
   tone?: StatusBadgeTone;
-  shape?: VariantProps<typeof statusBadgeVariants>["shape"];
 }
 
-// Renders a compact semantic status badge using DESIGN.md surface/foreground token pairs.
+// Renders a compact borderless tonal status badge using DESIGN.md surface/foreground token pairs.
 export function StatusBadge({
   tone = "neutral",
-  shape = "rounded",
   className,
   ...props
 }: StatusBadgeProps) {
   return (
     <Badge
       variant="outline"
-      className={cn(statusBadgeVariants({ tone, shape }), className)}
+      className={cn(statusBadgeVariants({ tone }), className)}
       {...props}
     />
   );

@@ -31,32 +31,32 @@ const ALERT_PRESENTATIONS: Record<GfmAlertKind, AlertPresentation> = {
   note: {
     labelKey: "markdown.alertNote",
     Icon: Info,
-    containerClass: "border-l-info bg-info-surface/40 border-info/25",
+    containerClass: "border-l-info bg-info-surface/35",
     titleClass: "text-info-surface-foreground",
   },
   tip: {
     labelKey: "markdown.alertTip",
     Icon: Lightbulb,
-    containerClass: "border-l-success bg-success-surface/40 border-success/25",
+    containerClass: "border-l-success bg-success-surface/35",
     titleClass: "text-success-surface-foreground",
   },
   important: {
     labelKey: "markdown.alertImportant",
     Icon: MessageSquareWarning,
-    containerClass: "border-l-primary bg-primary-surface/40 border-primary/25",
-    titleClass: "text-primary-surface-foreground",
+    containerClass:
+      "border-l-callout-important bg-callout-important-surface/35",
+    titleClass: "text-callout-important-surface-foreground",
   },
   warning: {
     labelKey: "markdown.alertWarning",
     Icon: AlertTriangle,
-    containerClass: "border-l-warning bg-warning-surface/40 border-warning/25",
+    containerClass: "border-l-warning bg-warning-surface/35",
     titleClass: "text-warning-surface-foreground",
   },
   caution: {
     labelKey: "markdown.alertCaution",
     Icon: OctagonAlert,
-    containerClass:
-      "border-l-destructive bg-destructive-surface/40 border-destructive/25",
+    containerClass: "border-l-destructive bg-destructive-surface/35",
     titleClass: "text-destructive-surface-foreground",
   },
 };
@@ -94,7 +94,7 @@ export function MarkdownAlertBlockquote({
       role="note"
       data-gfm-alert={kind}
       className={cn(
-        "my-4 rounded-r-xl rounded-l-xs border border-l-2 px-3.5 py-2.5 text-foreground [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",
+        "my-4 rounded-r-lg border-l-2 px-3.5 py-2.5 text-foreground [&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0",
         spec.containerClass,
         className,
       )}

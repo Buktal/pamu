@@ -4,10 +4,10 @@
  * offers Diagram / Source toggle and copy actions, and falls back cleanly to raw source on errors.
  */
 import { Mutex } from "es-toolkit";
-import { Code2, Maximize2, Workflow } from "lucide-react";
+import { AlertTriangle, Code2, Maximize2, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Pressable } from "@/components/Button";
+import { Button } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { MarkdownCopyIconButton } from "@/components/markdown/MarkdownCopyIconButton";
 import { trimTrailingSingleNewline } from "@/components/markdown/markdownSafety";
@@ -111,7 +111,7 @@ export function MarkdownMermaidBlock({
       data-testid="markdown-mermaid-block"
       className="my-4 overflow-hidden rounded-xl border border-border bg-card text-foreground"
     >
-      <div className="flex items-center justify-between gap-2 px-3 py-2 text-base text-muted-foreground">
+      <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2 text-base text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1.5 select-none">
           <WorkspaceFileIcon
             name="diagram.mmd"
@@ -178,13 +178,13 @@ export function MarkdownMermaidBlock({
       </div>
 
       {showingDiagram ? (
-        <Pressable
-          type="button"
+        <div
+          role="img"
+          aria-label={t("markdown.diagramTitle")}
           data-testid="markdown-mermaid-svg"
           title={t("markdown.doubleClickToExpand")}
-          aria-label={t("markdown.expandDiagram")}
           onDoubleClick={() => setFullscreenOpen(true)}
-          className="block w-full cursor-zoom-in overflow-x-auto bg-background p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
+          className="block w-full cursor-zoom-in overflow-x-auto bg-background p-4 text-left [&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
           // Mermaid renders sanitized SVG under `securityLevel: "strict"`.
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid strict-mode SVG output is explicitly sandboxed by Mermaid's built-in DOMPurify sanitizer.
           dangerouslySetInnerHTML={{ __html: svg }}
@@ -192,8 +192,16 @@ export function MarkdownMermaidBlock({
       ) : (
         <div className="bg-background">
           {renderError && !showSource && (
-            <div className="border-b border-border-subtle bg-warning-surface px-3 py-1.5 text-xs text-warning-surface-foreground">
-              {renderError}
+            <div className="flex items-start gap-2 border-b border-border-subtle bg-warning-surface px-3 py-2 text-xs text-warning-surface-foreground">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="font-medium">
+                  {t("markdown.mermaidRenderFailed")}
+                </div>
+                <pre className="m-0 max-h-20 overflow-auto font-mono whitespace-pre-wrap break-words opacity-85">
+                  {renderError}
+                </pre>
+              </div>
             </div>
           )}
           <pre className="pamu-code-body m-0 overflow-x-auto px-3.5 py-3 font-mono whitespace-pre text-foreground">

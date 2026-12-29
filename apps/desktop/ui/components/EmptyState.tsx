@@ -48,7 +48,7 @@ export function EmptyState({
           <EmptyMedia
             variant="icon"
             className={cn(
-              "mb-0.5 border border-border-subtle bg-surface text-muted-foreground",
+              "mb-0.5 bg-surface text-muted-foreground",
               compact ? "size-8 rounded-lg" : "size-10 rounded-xl",
             )}
           >

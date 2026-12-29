@@ -17,7 +17,7 @@ interface WorkspaceReferenceChipProps {
 }
 
 const CHIP_CLASS =
-  "inline-flex max-w-full items-center gap-1 rounded-md border border-ref-file-foreground/20 bg-ref-file px-1.5 py-0.5 text-xs font-medium text-ref-file-foreground";
+  "inline-flex max-w-full items-center gap-1 rounded-md bg-ref-file px-1.5 py-0.5 text-xs font-medium text-ref-file-foreground";
 
 // Renders an interactive workspace reference chip when bound to an execution root, or a static chip otherwise.
 export function WorkspaceReferenceChip({
@@ -59,7 +59,7 @@ export function WorkspaceReferenceChip({
       dataAttrs={{ "data-testid": "user-message-reference-chip" }}
       className={cn(
         CHIP_CLASS,
-        "cursor-pointer transition-colors hover:border-ref-file-foreground/45 hover:bg-ref-file/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring select-text",
+        "cursor-pointer transition-colors hover:bg-ref-file/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring select-text",
         className,
       )}
     >

@@ -24,7 +24,7 @@ export interface SegmentedControlProps<T extends string> {
   options: readonly SegmentedControlOption<T>[];
   ariaLabel: string;
   size?: "xs" | "sm";
-  variant?: "default" | "recessed" | "pill";
+  variant?: "default" | "recessed";
   fullWidth?: boolean;
   testId?: string;
   className?: string;
@@ -42,7 +42,6 @@ export function SegmentedControl<T extends string>({
   testId,
   className,
 }: SegmentedControlProps<T>) {
-  const isPill = variant === "pill";
   const isRecessed = variant === "recessed";
 
   return (
@@ -56,13 +55,11 @@ export function SegmentedControl<T extends string>({
       }}
       aria-label={ariaLabel}
       data-testid={testId}
-      spacing={isPill ? 1 : 0}
+      spacing={0}
       className={cn(
-        isPill
-          ? "inline-flex h-7 items-center gap-0.5 rounded-full bg-surface p-0.5"
-          : isRecessed
-            ? "inline-flex items-center gap-0.5 rounded-lg bg-surface p-0.5"
-            : "inline-flex items-center rounded-lg border border-border-subtle bg-surface p-0.5",
+        isRecessed
+          ? "inline-flex items-center gap-0.5 rounded-lg bg-surface p-0.5"
+          : "inline-flex items-center rounded-lg bg-surface p-0.5",
         fullWidth && "flex w-full",
         className,
       )}
@@ -75,19 +72,19 @@ export function SegmentedControl<T extends string>({
           aria-label={option.ariaLabel}
           data-testid={option.testId}
           className={cn(
-            isPill
-              ? "inline-flex h-6 cursor-pointer items-center justify-center gap-1.5 rounded-full px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-transparent hover:text-foreground aria-pressed:bg-background data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-none [&_svg:not([class*='size-'])]:size-3.5"
-              : isRecessed
-                ? cn(
-                    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-background data-pressed:text-foreground data-pressed:shadow-xs dark:data-pressed:bg-selected",
-                    size === "xs"
-                      ? "h-6 px-2.5 text-xs [&_svg:not([class*='size-'])]:size-3"
-                      : "h-7 px-2.5 text-sm [&_svg:not([class*='size-'])]:size-3.5",
-                  )
-                : cn(
-                    "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-selected data-pressed:text-foreground [&_svg:not([class*='size-'])]:size-3.5",
-                    size === "xs" ? "h-6 px-2 text-sm" : "h-7 px-2.5 text-sm",
-                  ),
+            isRecessed
+              ? cn(
+                  "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-card data-pressed:text-foreground dark:data-pressed:bg-selected",
+                  size === "xs"
+                    ? "h-6 px-2.5 text-xs [&_svg:not([class*='size-'])]:size-3"
+                    : "h-7 px-2.5 text-sm [&_svg:not([class*='size-'])]:size-3.5",
+                )
+              : cn(
+                  "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-selected data-pressed:text-foreground",
+                  size === "xs"
+                    ? "h-6 px-2 text-xs [&_svg:not([class*='size-'])]:size-3"
+                    : "h-7 px-2.5 text-sm [&_svg:not([class*='size-'])]:size-3.5",
+                ),
             fullWidth && "min-w-0 flex-1",
           )}
         >

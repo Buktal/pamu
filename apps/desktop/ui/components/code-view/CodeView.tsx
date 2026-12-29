@@ -119,29 +119,36 @@ function ReviewAnnotationCard({
 }) {
   const { t } = useTranslation();
   const priorityTone = codeCommentPriorityBadgeClass(annotation.priority);
+  const isHighPriority =
+    annotation.priority !== undefined && annotation.priority <= 1;
 
   return (
     <div
       data-code-review-annotation={annotation.id}
-      className="m-2 rounded-lg border border-border bg-card p-3 font-sans shadow-xs"
+      className="m-2 rounded-lg border border-border bg-card p-3 font-sans"
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="text-sm text-subtle-foreground">
-            {annotation.rangeLabel}
-          </span>
-          {annotation.priority !== undefined && (
-            <span
-              className={cn(
-                "shrink-0 rounded border px-1.5 py-px text-xs font-medium tabular-nums",
-                priorityTone,
-              )}
-            >
-              P{annotation.priority}
-            </span>
-          )}
+          {annotation.priority !== undefined &&
+            (isHighPriority ? (
+              <span
+                className={cn(
+                  "shrink-0 rounded px-1.5 py-px text-xs font-medium tabular-nums",
+                  priorityTone,
+                )}
+              >
+                P{annotation.priority}
+              </span>
+            ) : (
+              <span className="shrink-0 text-xs font-medium tabular-nums text-subtle-foreground">
+                P{annotation.priority}
+              </span>
+            ))}
           <span className="truncate text-sm font-medium text-foreground">
             {annotation.title}
+          </span>
+          <span className="text-xs text-subtle-foreground tabular-nums">
+            {annotation.rangeLabel}
           </span>
         </div>
         {annotation.onDismiss && (
@@ -149,7 +156,7 @@ function ReviewAnnotationCard({
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={t("about.close")}
+            aria-label={t("common.close")}
             onClick={annotation.onDismiss}
             className="shrink-0 text-muted-foreground hover:text-foreground"
           >

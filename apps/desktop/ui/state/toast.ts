@@ -49,7 +49,8 @@ export type NoticeErrorKey =
   | "errors.restoreThreadFailed"
   | "errors.previewDeleteFailed"
   | "errors.deleteThreadFailed"
-  | "errors.openDocsFailed";
+  | "errors.openDocsFailed"
+  | "errors.openExternalUrlFailed";
 
 export type AppToastTone = "success" | "info" | "error";
 

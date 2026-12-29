@@ -213,7 +213,7 @@ function MarkdownTableScrollbar({
       data-table-scrollbar-track=""
       onPointerDown={handleTrackPointerDown}
       className={cn(
-        "relative mt-1 h-3.5 w-full cursor-pointer touch-none select-none overflow-hidden rounded-full bg-foreground/8 opacity-60 transition-opacity group-hover/table:opacity-100",
+        "relative mt-1 h-2 w-full cursor-pointer touch-none select-none overflow-hidden rounded-full bg-transparent opacity-60 transition-opacity group-hover/table:opacity-100",
         draggingThumb && "opacity-100",
       )}
     >
@@ -224,8 +224,8 @@ function MarkdownTableScrollbar({
         onPointerUp={handleThumbPointerEnd}
         onPointerCancel={handleThumbPointerEnd}
         className={cn(
-          "absolute top-0.5 h-2.5 cursor-grab rounded-full bg-foreground/30 transition-colors hover:bg-foreground/45",
-          draggingThumb && "cursor-grabbing bg-foreground/50",
+          "absolute top-0 h-2 cursor-grab rounded-full bg-scrollbar-thumb transition-colors hover:bg-scrollbar-thumb-hover",
+          draggingThumb && "cursor-grabbing bg-scrollbar-thumb-hover",
         )}
         style={{
           width: `${thumb.thumbWidthPct}%`,
@@ -322,9 +322,9 @@ export function MarkdownTable({
   return (
     <div
       data-markdown-table=""
-      className="group/table my-0 flex min-w-0 flex-col gap-2"
+      className="group/table my-4 flex min-w-0 flex-col gap-1.5"
     >
-      <div className="flex items-center justify-end gap-1">
+      <div className="flex items-center justify-end gap-1 opacity-60 transition-opacity group-hover/table:opacity-100 focus-within:opacity-100">
         <MarkdownCopyIconButton
           copied={copied}
           label={copyLabel}
@@ -409,14 +409,43 @@ export function MarkdownTable({
       )}
 
       <Dialog open={fullscreenOpen} onOpenChange={setFullscreenOpen}>
-        <AppDialogContent className="flex max-h-[85dvh] max-w-[min(92vw,72rem)] flex-col gap-0 overflow-hidden p-5 sm:max-w-[min(92vw,72rem)]">
-          <AppDialogHeader className="shrink-0 pb-3">
+        <AppDialogContent className="flex max-h-[85dvh] max-w-[min(92vw,72rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(92vw,72rem)]">
+          <AppDialogHeader
+            flush
+            className="flex-row items-center justify-between gap-3 pr-12"
+          >
             <AppDialogTitle className="text-base font-medium">
-              {t("markdown.expandTable")}
+              {t("markdown.tableTitle")}
             </AppDialogTitle>
+            <div className="flex shrink-0 items-center gap-1">
+              <MarkdownCopyIconButton
+                copied={copied}
+                label={copyLabel}
+                onClick={handleCopyMarkdown}
+              />
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={csvLabel}
+                      onClick={handleDownloadCsv}
+                      className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                    />
+                  }
+                >
+                  <Download className="size-3.5" />
+                </TooltipTrigger>
+                <AppTooltipContent side="top">
+                  <span className="text-sm">{csvLabel}</span>
+                </AppTooltipContent>
+              </Tooltip>
+            </div>
           </AppDialogHeader>
-          <AppDialogBody className="max-h-[72dvh] overflow-auto rounded-xl border border-border">
-            <table className="w-max min-w-full border-separate border-spacing-0 text-base [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-background">
+          <AppDialogBody className="max-h-[72dvh] overflow-auto px-0 py-0">
+            <table className="w-max min-w-full border-separate border-spacing-0 text-base [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-popover">
               {children}
             </table>
           </AppDialogBody>
@@ -472,7 +501,7 @@ export function MarkdownTableHeaderCell({
   return (
     <th
       className={cn(
-        "min-w-16 max-w-md border-b border-border px-3 py-2 text-left text-base font-normal whitespace-normal break-words text-subtle-foreground",
+        "min-w-16 max-w-md border-b border-border bg-surface/40 px-3 py-2 text-left text-base font-medium whitespace-normal break-words text-muted-foreground",
         className,
       )}
       {...props}

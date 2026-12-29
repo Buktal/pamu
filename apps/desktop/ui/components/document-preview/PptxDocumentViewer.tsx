@@ -16,8 +16,8 @@ import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { AppSpinner } from "@/components/Spinner";
 import { Input } from "@/components/ui/input";
+import { ZoomControls } from "@/components/ZoomControls";
 import { isImeComposing } from "@/lib/shortcuts";
-import { DocumentZoomControls } from "./DocumentZoomControls";
 import { PptxElementActionBar, PptxPickOverlay } from "./PptxElementActionBar";
 import {
   MAX_PPTX_ZOOM,
@@ -70,9 +70,32 @@ export default function PptxDocumentViewer({
   const scaledH = Math.max(1, viewer.slideHeight * viewer.effectiveScale);
 
   return (
-    <div
+    <section
       data-testid="pptx-document-viewer"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      aria-label={fileName}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        const target = event.target as HTMLElement | null;
+        if (
+          target?.tagName === "INPUT" ||
+          target?.tagName === "TEXTAREA" ||
+          target?.isContentEditable ||
+          isImeComposing(event.nativeEvent)
+        ) {
+          return;
+        }
+        if (event.key === "ArrowLeft" && viewer.slideIndex > 0) {
+          event.preventDefault();
+          viewer.goToSlide(viewer.slideIndex - 1);
+        } else if (
+          event.key === "ArrowRight" &&
+          viewer.slideIndex < viewer.slideCount - 1
+        ) {
+          event.preventDefault();
+          viewer.goToSlide(viewer.slideIndex + 1);
+        }
+      }}
+      className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background outline-none"
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-card px-3">
         <div className="flex items-center gap-1">
@@ -87,7 +110,8 @@ export default function PptxDocumentViewer({
             <ChevronLeft className="size-3.5" />
           </Button>
           <Input
-            value={viewer.slideInput}
+            value={viewer.slideCount > 0 ? viewer.slideInput : "—"}
+            disabled={viewer.slideCount <= 0}
             aria-label={t("documentPreview.slideInputLabel")}
             inputMode="numeric"
             onChange={(event) => viewer.setSlideInput(event.target.value)}
@@ -101,7 +125,9 @@ export default function PptxDocumentViewer({
             className="h-6 w-11 px-1.5 text-center font-mono text-xs tabular-nums"
           />
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {t("documentPreview.slideOfTotal", { total: viewer.slideCount })}
+            {viewer.slideCount > 0
+              ? t("documentPreview.slideOfTotal", { total: viewer.slideCount })
+              : "/ —"}
           </span>
           <Button
             type="button"
@@ -126,10 +152,14 @@ export default function PptxDocumentViewer({
                 variant="outline"
                 size="xs"
                 data-testid="pptx-reference-slide"
+                title={t("documentPreview.referenceSlide")}
+                aria-label={t("documentPreview.referenceSlide")}
                 onClick={viewer.referenceCurrentSlide}
               >
                 <MessageSquarePlus className="size-3.5" />
-                <span>{t("documentPreview.referenceSlide")}</span>
+                <span className="@max-[560px]:hidden">
+                  {t("documentPreview.referenceSlide")}
+                </span>
               </Button>
               <Button
                 type="button"
@@ -137,18 +167,32 @@ export default function PptxDocumentViewer({
                 size="xs"
                 aria-pressed={viewer.picking}
                 data-testid="pptx-pick-element-toggle"
+                title={
+                  viewer.picking
+                    ? t("documentPreview.cancelPick")
+                    : t("documentPreview.pickElement")
+                }
+                aria-label={
+                  viewer.picking
+                    ? t("documentPreview.cancelPick")
+                    : t("documentPreview.pickElement")
+                }
                 onClick={viewer.togglePicking}
               >
                 <Crosshair className="size-3.5" />
-                <span>
+                <span className="@max-[560px]:hidden">
                   {viewer.picking
                     ? t("documentPreview.cancelPick")
                     : t("documentPreview.pickElement")}
                 </span>
               </Button>
+              <span
+                aria-hidden="true"
+                className="mx-1 h-4 w-px shrink-0 bg-border-subtle"
+              />
             </>
           )}
-          <DocumentZoomControls
+          <ZoomControls
             zoom={viewer.zoom}
             minZoom={MIN_PPTX_ZOOM}
             maxZoom={MAX_PPTX_ZOOM}
@@ -162,7 +206,7 @@ export default function PptxDocumentViewer({
       <section
         ref={viewportRef}
         aria-label={fileName}
-        className="relative flex min-h-0 flex-1 flex-col items-center overflow-auto bg-panel p-5 [scrollbar-gutter:stable]"
+        className="relative flex min-h-0 flex-1 flex-col items-center overflow-auto bg-panel p-5"
       >
         {viewer.loading && (
           <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
@@ -174,14 +218,14 @@ export default function PptxDocumentViewer({
           <EmptyState compact title={t("documentPreview.emptyPresentation")} />
         )}
         {viewer.picking && !viewer.selectedElement && (
-          <div className="mb-2 rounded-md border border-border bg-popover px-2.5 py-1 text-xs text-muted-foreground shadow-sm">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-md border border-border bg-popover px-2.5 py-1 text-xs text-muted-foreground shadow-md">
             {t("documentPreview.pickingHint")}
           </div>
         )}
         <div
           style={{ width: scaledW, height: scaledH }}
           className={cn(
-            "relative shrink-0 overflow-hidden rounded-lg border border-border-subtle bg-card shadow-sm",
+            "relative shrink-0 overflow-hidden rounded-lg border border-border bg-card",
             viewer.loading || viewer.slideCount === 0 ? "hidden" : undefined,
           )}
         >
@@ -207,6 +251,7 @@ export default function PptxDocumentViewer({
         </div>
         {viewer.selectedElement && (
           <PptxElementActionBar
+            slideNumber={viewer.slideIndex + 1}
             element={viewer.selectedElement}
             noteDraft={viewer.noteDraft}
             noteInputRef={viewer.noteInputRef}
@@ -216,6 +261,6 @@ export default function PptxDocumentViewer({
           />
         )}
       </section>
-    </div>
+    </section>
   );
 }

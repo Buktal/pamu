@@ -1,0 +1,76 @@
+/**
+ * Scroll-fade edge masks and overflow helpers shared across Pamu's sidebar, tabs, and scrollable panes.
+ */
+
+/* Right-edge smooth text fade for sidebar session titles so long titles dissolve before timestamps. */
+.pamu-sidebar-fade-mask {
+  mask-image: linear-gradient(
+    to right,
+    var(--foreground) calc(100% - 1.5rem),
+    transparent
+  );
+}
+
+/* Right-edge smooth text fade applied only when a closable tab label genuinely overflows its trigger width. */
+.pamu-tab-overflow-mask[data-overflow="true"] {
+  mask-image: linear-gradient(
+    to right,
+    var(--foreground) calc(100% - 1rem),
+    transparent
+  );
+}
+
+/* Dynamic top/bottom scroll edge fade mask controlled by data-fade-top and data-fade-bottom attributes. */
+.pamu-scroll-fade-y[data-fade-top="true"][data-fade-bottom="false"] {
+  mask-image: linear-gradient(to bottom, transparent 0, var(--foreground) 24px);
+}
+.pamu-scroll-fade-y[data-fade-top="false"][data-fade-bottom="true"] {
+  mask-image: linear-gradient(
+    to bottom,
+    var(--foreground) calc(100% - 24px),
+    transparent
+  );
+}
+.pamu-scroll-fade-y[data-fade-top="true"][data-fade-bottom="true"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--foreground) 24px,
+    var(--foreground) calc(100% - 24px),
+    transparent
+  );
+}
+
+/* Dynamic left/right scroll edge fade mask controlled by data-fade-left and data-fade-right attributes. */
+.pamu-scroll-fade-x[data-fade-left="true"][data-fade-right="false"] {
+  mask-image: linear-gradient(to right, transparent 0, var(--foreground) 24px);
+}
+.pamu-scroll-fade-x[data-fade-left="false"][data-fade-right="true"] {
+  mask-image: linear-gradient(
+    to right,
+    var(--foreground) calc(100% - 24px),
+    transparent
+  );
+}
+.pamu-scroll-fade-x[data-fade-left="true"][data-fade-right="true"] {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    var(--foreground) 24px,
+    var(--foreground) calc(100% - 24px),
+    transparent
+  );
+}
+
+/* Utility hiding native scrollbars for horizontal tab strips and starter chip rows. */
+.pamu-scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.pamu-xterm-host .xterm-viewport::-webkit-scrollbar,
+.pamu-scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}

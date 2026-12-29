@@ -27,7 +27,7 @@ export function MermaidZoomDialog({
     <ZoomableDialogShell
       open={open && Boolean(svg)}
       onOpenChange={onOpenChange}
-      title={t("markdown.expandDiagram")}
+      title={t("markdown.diagramTitle")}
       resetKey={open ? (svg ?? "open") : null}
       viewportTestId="mermaid-zoom-viewport"
       viewportBgClassName="bg-background"
@@ -42,7 +42,7 @@ export function MermaidZoomDialog({
     >
       {svg && (
         <div
-          className="[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-h-[70dvh] [&_svg]:max-w-[82vw]"
+          className="[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-none"
           // Mermaid renders sanitized SVG under `securityLevel: "strict"`.
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid strict-mode SVG output is explicitly sandboxed by Mermaid's built-in DOMPurify sanitizer.
           dangerouslySetInnerHTML={{ __html: svg }}

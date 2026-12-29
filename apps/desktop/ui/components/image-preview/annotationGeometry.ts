@@ -10,14 +10,29 @@ import {
 import { clamp } from "es-toolkit";
 
 export const ANNOTATION_COLOR_SWATCHES = [
-  "var(--annotation-swatch-red)",
-  "var(--annotation-swatch-amber)",
-  "var(--annotation-swatch-green)",
-  "var(--annotation-swatch-blue)",
-  "var(--annotation-swatch-white)",
+  {
+    token: "var(--annotation-swatch-red)",
+    labelKey: "imageAnnotation.colorRed",
+  },
+  {
+    token: "var(--annotation-swatch-amber)",
+    labelKey: "imageAnnotation.colorAmber",
+  },
+  {
+    token: "var(--annotation-swatch-green)",
+    labelKey: "imageAnnotation.colorGreen",
+  },
+  {
+    token: "var(--annotation-swatch-blue)",
+    labelKey: "imageAnnotation.colorBlue",
+  },
+  {
+    token: "var(--annotation-swatch-white)",
+    labelKey: "imageAnnotation.colorWhite",
+  },
 ] as const;
 
-export const DEFAULT_ANNOTATION_COLOR = ANNOTATION_COLOR_SWATCHES[0];
+export const DEFAULT_ANNOTATION_COLOR = ANNOTATION_COLOR_SWATCHES[0].token;
 
 export type AnnotationTool =
   "select" | "pen" | "arrow" | "rectangle" | "ellipse" | "text";

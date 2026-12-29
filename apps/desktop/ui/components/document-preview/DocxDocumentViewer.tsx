@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { EmptyState } from "@/components/EmptyState";
 import { AppSpinner } from "@/components/Spinner";
-import { DocumentZoomControls } from "./DocumentZoomControls";
+import { ZoomControls } from "@/components/ZoomControls";
 import {
   cloneBytesToArrayBuffer,
   computeContainerFitScale,
@@ -24,20 +24,31 @@ export interface DocxDocumentViewerProps {
   fileName: string;
 }
 
-// Measures the rendered DOCX container and computes a bounded fit-to-width scale factor.
-function measureDocxFit(
+interface DocxMetrics {
+  fitScale: number;
+  baseWidth: number;
+  baseHeight: number;
+}
+
+// Measures the rendered DOCX container and computes a bounded fit-to-width scale factor plus natural box size.
+function measureDocxMetrics(
   viewport: HTMLElement | null,
   host: HTMLElement | null,
-) {
+): DocxMetrics | null {
   const page = host?.querySelector<HTMLElement>(".pamu-docx");
   if (!viewport || !page || page.scrollWidth <= 0) return null;
-  return computeContainerFitScale(
+  const fitScale = computeContainerFitScale(
     viewport.clientWidth,
     page.scrollWidth,
     32,
     0.3,
     1,
   );
+  return {
+    fitScale,
+    baseWidth: page.scrollWidth,
+    baseHeight: page.scrollHeight,
+  };
 }
 
 // Renders DOCX OOXML bytes into an isolated container with guarded links and scaled viewport fitting.
@@ -52,7 +63,11 @@ export default function DocxDocumentViewer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [fitScale, setFitScale] = useState(1);
+  const [metrics, setMetrics] = useState<DocxMetrics>({
+    fitScale: 1,
+    baseWidth: 0,
+    baseHeight: 0,
+  });
 
   useEffect(() => {
     const bodyHost = bodyHostRef.current;
@@ -79,8 +94,8 @@ export default function DocxDocumentViewer({
       .then(() => {
         if (!active) return;
         setLoading(false);
-        const nextFit = measureDocxFit(viewportRef.current, bodyHost);
-        if (nextFit !== null) setFitScale(nextFit);
+        const next = measureDocxMetrics(viewportRef.current, bodyHost);
+        if (next !== null) setMetrics(next);
       })
       .catch((err: unknown) => {
         if (!active) return;
@@ -101,15 +116,19 @@ export default function DocxDocumentViewer({
   }, [bytes, t]);
 
   useEffect(() => {
+    if (loading) return;
     const viewport = viewportRef.current;
+    const bodyHost = bodyHostRef.current;
     if (!viewport || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      const nextFit = measureDocxFit(viewport, bodyHostRef.current);
-      if (nextFit !== null) setFitScale(nextFit);
-    });
+    const update = () => {
+      const next = measureDocxMetrics(viewport, bodyHost);
+      if (next !== null) setMetrics(next);
+    };
+    const observer = new ResizeObserver(update);
     observer.observe(viewport);
+    if (bodyHost) observer.observe(bodyHost);
     return () => observer.disconnect();
-  }, []);
+  }, [loading]);
 
   if (error) {
     // Keep body/style host refs mounted so switching to a valid DOCX clears the error and renders immediately.
@@ -132,7 +151,7 @@ export default function DocxDocumentViewer({
         />
       ) : (
         <div className="flex h-10 shrink-0 items-center justify-end gap-1 border-b border-border-subtle bg-card px-3">
-          <DocumentZoomControls
+          <ZoomControls
             zoom={zoom}
             minZoom={MIN_DOCX_ZOOM}
             maxZoom={MAX_DOCX_ZOOM}
@@ -163,7 +182,7 @@ export default function DocxDocumentViewer({
         className={
           error
             ? "hidden"
-            : "relative min-h-0 flex-1 overflow-auto bg-panel p-4 [scrollbar-gutter:stable]"
+            : "relative min-h-0 flex-1 overflow-auto bg-panel p-4"
         }
       >
         {loading && (
@@ -174,13 +193,28 @@ export default function DocxDocumentViewer({
         )}
         <div ref={styleHostRef} className="hidden" />
         <div
-          style={{
-            transform: `scale(${fitScale * zoom})`,
-            transformOrigin: "top center",
-          }}
-          className="mx-auto flex justify-center"
+          className="mx-auto shrink-0"
+          style={
+            metrics.baseWidth > 0
+              ? {
+                  width: Math.ceil(metrics.baseWidth * metrics.fitScale * zoom),
+                  height:
+                    metrics.baseHeight > 0
+                      ? Math.ceil(metrics.baseHeight * metrics.fitScale * zoom)
+                      : undefined,
+                }
+              : undefined
+          }
         >
-          <div ref={bodyHostRef} className="max-w-none" />
+          <div
+            style={{
+              width: metrics.baseWidth > 0 ? metrics.baseWidth : undefined,
+              transform: `scale(${metrics.fitScale * zoom})`,
+              transformOrigin: "top left",
+            }}
+          >
+            <div ref={bodyHostRef} className="max-w-none" />
+          </div>
         </div>
       </section>
     </div>

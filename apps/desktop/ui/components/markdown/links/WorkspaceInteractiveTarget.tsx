@@ -18,13 +18,13 @@ import { openWorkspaceLinkTarget } from "./workspaceLinkOpener";
 interface WorkspaceInteractiveTargetProps {
   ctx: MarkdownWorkspaceContextValue;
   target: WorkspaceMarkdownTarget;
-  tooltipText: string;
+  tooltipText?: string;
   className?: string;
   dataAttrs?: Record<string, string>;
   children: ReactNode;
 }
 
-// Renders one clickable workspace file or directory trigger with tooltip and standard right-click menu.
+// Renders one clickable workspace file or directory trigger with optional tooltip and standard right-click menu.
 export function WorkspaceInteractiveTarget({
   ctx,
   target,
@@ -33,35 +33,38 @@ export function WorkspaceInteractiveTarget({
   dataAttrs,
   children,
 }: WorkspaceInteractiveTargetProps) {
+  const pressable = (
+    <Pressable
+      type="button"
+      {...dataAttrs}
+      data-workspace-ref={target.relativePath}
+      onClick={(event) => {
+        event.preventDefault();
+        void openWorkspaceLinkTarget(ctx, target, {
+          preferExternalEditor: event.metaKey || event.ctrlKey,
+        });
+      }}
+      className={className}
+    />
+  );
+
   return (
     <ContextMenu>
-      <Tooltip>
-        <ContextMenuTrigger
-          render={
-            <TooltipTrigger
-              render={
-                <Pressable
-                  type="button"
-                  {...dataAttrs}
-                  data-workspace-ref={target.relativePath}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    void openWorkspaceLinkTarget(ctx, target, {
-                      preferExternalEditor: event.metaKey || event.ctrlKey,
-                    });
-                  }}
-                  className={className}
-                />
-              }
-            />
-          }
-        >
-          {children}
-        </ContextMenuTrigger>
-        <AppTooltipContent side="top" className="max-w-md break-all font-mono">
-          {tooltipText}
-        </AppTooltipContent>
-      </Tooltip>
+      {tooltipText ? (
+        <Tooltip>
+          <ContextMenuTrigger render={<TooltipTrigger render={pressable} />}>
+            {children}
+          </ContextMenuTrigger>
+          <AppTooltipContent
+            side="top"
+            className="max-w-md break-all font-mono"
+          >
+            {tooltipText}
+          </AppTooltipContent>
+        </Tooltip>
+      ) : (
+        <ContextMenuTrigger render={pressable}>{children}</ContextMenuTrigger>
+      )}
       <WorkspaceTargetContextMenu ctx={ctx} target={target} />
     </ContextMenu>
   );

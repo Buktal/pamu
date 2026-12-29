@@ -71,14 +71,14 @@ export function FormFieldDescription({
   );
 }
 
-// Renders an accessible FieldError sized with DESIGN.md small error typography and AA foreground contrast.
+// Renders an accessible FieldError sized with DESIGN.md secondary error typography and AA foreground contrast.
 export function FormFieldError({
   className,
   ...props
 }: React.ComponentProps<typeof FieldError>) {
   return (
     <FieldError
-      className={cn("text-xs text-destructive-surface-foreground", className)}
+      className={cn("text-sm text-destructive-surface-foreground", className)}
       {...props}
     />
   );
@@ -109,7 +109,7 @@ export function AppInputGroupInput({
   return (
     <InputGroupInput
       className={cn(
-        "text-base text-foreground placeholder:text-subtle-foreground",
+        "text-base text-foreground placeholder:text-placeholder-foreground",
         className,
       )}
       {...props}
@@ -186,7 +186,7 @@ export function AppCheckbox({
     <CheckboxPrimitive.Root
       data-slot="checkbox"
       className={cn(
-        "peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-control-border bg-input transition-colors outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground",
+        "peer relative flex size-4 shrink-0 items-center justify-center rounded-sm border border-control-border bg-input transition-colors outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground",
         className,
       )}
       {...props}
@@ -210,7 +210,7 @@ export function AppTextarea({
     <textarea
       data-slot="textarea"
       className={cn(
-        "flex field-sizing-content min-h-16 w-full rounded-lg border border-input-border bg-input px-2.5 py-2 text-base text-foreground transition-colors outline-none placeholder:text-subtle-foreground hover:border-input-border-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20",
+        "flex field-sizing-content min-h-16 w-full rounded-lg border border-input-border bg-input px-2.5 py-2 text-base text-foreground transition-colors outline-none placeholder:text-placeholder-foreground hover:border-input-border-hover focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:bg-input/50 disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20",
         className,
       )}
       {...props}

@@ -1,20 +1,15 @@
 /**
- * Shared fullscreen dialog shell providing standardized zoom controls (`ZoomOut`, percentage reset,
- * `ZoomIn`), optional extra action buttons, close trigger, and a wheel/drag-pannable viewport.
+ * Shared fullscreen dialog shell providing standardized zoom controls (`ZoomControls`),
+ * optional extra action buttons, close trigger, and a wheel/drag-pannable viewport.
  */
 import { cn } from "cn";
-import { X, ZoomIn, ZoomOut } from "lucide-react";
+import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Pressable } from "@/components/Button";
-import {
-  AppDialogContent,
-  AppDialogTitle,
-  AppTooltipContent,
-  Tooltip,
-  TooltipTrigger,
-} from "@/components/Overlays";
+import { Button } from "@/components/Button";
+import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
 import { Dialog } from "@/components/ui/dialog";
+import { ZoomControls } from "@/components/ZoomControls";
 import {
   MAX_LIGHTBOX_ZOOM,
   MIN_LIGHTBOX_ZOOM,
@@ -95,62 +90,36 @@ export function ZoomableDialogShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={zoom.scale <= MIN_LIGHTBOX_ZOOM}
-                    aria-label={t("markdown.zoomOut")}
-                    onClick={zoom.zoomOut}
-                  />
-                }
-              >
-                <ZoomOut className="size-4" />
-              </TooltipTrigger>
-              <AppTooltipContent side="bottom">
-                <span className="text-sm">{t("markdown.zoomOut")}</span>
-              </AppTooltipContent>
-            </Tooltip>
+            <ZoomControls
+              zoom={zoom.scale}
+              minZoom={MIN_LIGHTBOX_ZOOM}
+              maxZoom={MAX_LIGHTBOX_ZOOM}
+              density="default"
+              onZoomOut={zoom.zoomOut}
+              onZoomIn={zoom.zoomIn}
+              onResetZoom={zoom.resetZoom}
+            />
 
-            <Pressable
-              type="button"
-              aria-label={t("markdown.zoomReset")}
-              onClick={zoom.resetZoom}
-              className="inline-flex h-7 min-w-12 cursor-pointer items-center justify-center rounded-md px-2 font-mono text-xs tabular-nums text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {zoom.zoomPercent}%
-            </Pressable>
+            {toolbarActions && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mx-1 h-4 w-px shrink-0 bg-border-subtle"
+                />
+                {toolbarActions}
+              </>
+            )}
 
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={zoom.scale >= MAX_LIGHTBOX_ZOOM}
-                    aria-label={t("markdown.zoomIn")}
-                    onClick={zoom.zoomIn}
-                  />
-                }
-              >
-                <ZoomIn className="size-4" />
-              </TooltipTrigger>
-              <AppTooltipContent side="bottom">
-                <span className="text-sm">{t("markdown.zoomIn")}</span>
-              </AppTooltipContent>
-            </Tooltip>
-
-            {toolbarActions}
+            <span
+              aria-hidden="true"
+              className="mx-1 h-4 w-px shrink-0 bg-border-subtle"
+            />
 
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label={t("about.close")}
+              aria-label={t("common.close")}
               onClick={requestOrClose}
             >
               <X className="size-4" />

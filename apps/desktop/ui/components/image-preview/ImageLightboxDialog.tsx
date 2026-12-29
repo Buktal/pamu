@@ -148,6 +148,7 @@ export function ImageLightboxDialog({
           color={editor.color}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
+          hasSelection={Boolean(editor.selectedId)}
           disabled={editor.saving || effectiveDims.width <= 0}
           textDraftValue={editor.textDraftValue}
           textInputRef={editor.textInputRef}
@@ -157,6 +158,7 @@ export function ImageLightboxDialog({
           onColorChange={editor.setColor}
           onUndo={editor.undo}
           onRedo={editor.redo}
+          onDeleteSelected={editor.deleteSelected}
           onTextDraftChange={editor.setTextDraftValue}
           onCommitTextDraft={editor.commitTextDraft}
           onCancelTextDraft={editor.cancelTextDraft}
@@ -197,7 +199,7 @@ export function ImageLightboxDialog({
               variant={
                 editor.dirty && !editor.pendingDiscard ? "default" : "ghost"
               }
-              size={editor.dirty ? "xs" : "icon-sm"}
+              size={editor.dirty ? "sm" : "icon-sm"}
               data-testid="image-annotation-add-to-chat"
               aria-label={t("imageAnnotation.addToChat")}
               disabled={editor.saving || effectiveDims.width <= 0}
@@ -250,7 +252,7 @@ export function ImageLightboxDialog({
           onPointerUp={editor.handlePointerEnd}
           onPointerCancel={editor.handlePointerEnd}
           onLostPointerCapture={editor.handlePointerEnd}
-          className="relative inline-flex max-h-full max-w-full items-center justify-center rounded-lg border border-border-subtle touch-none"
+          className="relative inline-flex max-h-full max-w-full items-center justify-center rounded-xs border border-border-subtle touch-none"
         >
           <img
             ref={imgRef}
@@ -263,7 +265,7 @@ export function ImageLightboxDialog({
                 setDims({ width: img.naturalWidth, height: img.naturalHeight });
               }
             }}
-            className="max-h-full max-w-full rounded-lg object-contain"
+            className="max-h-full max-w-full rounded-xs object-contain"
           />
           <ImageAnnotationSvgOverlay
             svgRef={svgRef}

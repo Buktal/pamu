@@ -74,7 +74,7 @@ export type AppDialogContentProps = DialogPrimitive.Popup.Props & {
 // Renders the localized top-right close button inside AppDialogContent without adding hooks to the outer wrapper.
 function AppDialogCloseButton({ closeLabel }: { closeLabel?: string }) {
   const { t } = useTranslation();
-  const label = closeLabel ?? t("about.close");
+  const label = closeLabel ?? t("common.close");
   return (
     <DialogPrimitive.Close
       data-slot="dialog-close"
@@ -110,7 +110,7 @@ export function AppDialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 gap-4 rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}
@@ -123,15 +123,25 @@ export function AppDialogContent({
   );
 }
 
+export type AppDialogHeaderProps = React.ComponentProps<"div"> & {
+  /** Renders a hairline-separated header flush inside `p-0` dialogs with close-button clearance. */
+  flush?: boolean;
+};
+
 // Renders a DialogHeader with right clearance for the top-right close button.
 export function AppDialogHeader({
   className,
+  flush = false,
   ...props
-}: React.ComponentProps<"div">) {
+}: AppDialogHeaderProps) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2 pr-8", className)}
+      className={cn(
+        "flex flex-col gap-2",
+        flush ? "border-b border-border px-5 pt-4 pb-3.5 pr-12" : "pr-8",
+        className,
+      )}
       {...props}
     />
   );
@@ -197,7 +207,7 @@ export function AppDialogFooter({
     <UiDialogFooter
       className={cn(
         flush ? "-mx-5 -mb-5" : "mx-0 mb-0",
-        "rounded-b-2xl border-t border-border-subtle bg-surface px-5 py-3.5",
+        "rounded-b-xl border-t border-border-subtle bg-transparent px-5 py-3.5",
         className,
       )}
       {...props}
@@ -220,7 +230,7 @@ export function AppAlertDialogContent({
       <AlertDialogPrimitive.Popup
         data-slot="alert-dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-hidden rounded-xl border border-border bg-popover p-5 text-base text-popover-foreground shadow-md ring-0 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
         )}
         {...props}

@@ -43,7 +43,7 @@ export function SelectionActionFloatingBar({
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
       style={{ left: 12, top: 12, width: "max-content" }}
-      className="fixed z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 rounded-lg border border-border bg-menu p-1 text-sm text-popover-foreground shadow-lg"
+      className="fixed z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-0.5 rounded-lg border border-border bg-menu p-1 text-sm text-popover-foreground shadow-md"
     >
       {exceedsSingleLimit ? (
         <span

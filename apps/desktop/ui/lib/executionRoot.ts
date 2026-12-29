@@ -4,7 +4,7 @@
  * Local Git, Terminal, Workspace Path actions, and Composer `@` references.
  */
 
-import type { Thread, Workspace } from "@pamu/contracts";
+import type { HostPlatform, Thread, Workspace } from "@pamu/contracts";
 
 /** Minimal execution-root addressing descriptor used across stores, IPC adapters, and sync bridges. */
 export interface ExecutionRootTarget {
@@ -354,4 +354,23 @@ export function isThreadWorktreeMissing(thread: Thread | null): boolean {
 export function canRebuildMissingWorktree(thread: Thread | null): boolean {
   if (!isThreadWorktreeMissing(thread)) return false;
   return Boolean(thread?.worktreeBranch?.trim());
+}
+
+type RevealInFileManagerKey =
+  | "sidebar.revealInExplorer"
+  | "sidebar.revealInFinder"
+  | "sidebar.openInFileManager";
+
+// Selects the OS-appropriate file-manager reveal label key.
+export function resolveRevealInFileManagerKey(
+  platform: HostPlatform,
+): RevealInFileManagerKey {
+  switch (platform) {
+    case "windows":
+      return "sidebar.revealInExplorer";
+    case "macos":
+      return "sidebar.revealInFinder";
+    default:
+      return "sidebar.openInFileManager";
+  }
 }
