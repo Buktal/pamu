@@ -11,7 +11,13 @@ import {
 import xlsxWasmUrl from "@extend-ai/react-xlsx/duke_sheets_wasm_bg.wasm?url";
 import { cn } from "cn";
 import { AlertCircle } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
+import {
+  type KeyboardEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
@@ -70,16 +76,40 @@ function WorkbookSheetTabs({
 }) {
   const { t } = useTranslation();
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [fadeLeft, setFadeLeft] = useState(false);
+  const [fadeRight, setFadeRight] = useState(false);
   const visibleTabs = controller.tabs.filter(
     (tab) => tab.visibility !== "hidden" && tab.visibility !== "veryHidden",
   );
+  useEffect(() => {
+    void visibleTabs.length;
+    const el = listRef.current;
+    if (!el) return;
+    const update = () => {
+      setFadeLeft(el.scrollLeft > 2);
+      setFadeRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [visibleTabs.length]);
   if (visibleTabs.length === 0) return null;
 
   return (
     <div
+      ref={listRef}
       role="tablist"
+      data-fade-left={String(fadeLeft)}
+      data-fade-right={String(fadeRight)}
       aria-label={t("documentPreview.sheetsLabel")}
-      className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-card px-2.5"
+      className="pamu-scrollbar-hidden pamu-scroll-fade-x flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-card px-2.5"
     >
       {visibleTabs.map((tab, visibleIndex) => {
         const selected = tab.index === controller.activeTabIndex;

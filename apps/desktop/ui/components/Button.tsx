@@ -33,7 +33,6 @@ export const appButtonVariants = cva(
         xs: "relative min-h-5 gap-1 rounded-md px-1.5 py-0.5 text-sm after:absolute after:-inset-1 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
         sm: "min-h-6 gap-1 rounded-md px-2 py-0.5 text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "min-h-8 gap-1.5 rounded-lg px-3 py-1 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
-        icon: "size-7 rounded-md [&_svg:not([class*='size-'])]:size-4",
         "icon-xs":
           "relative size-5 rounded-md after:absolute after:-inset-1 [&_svg:not([class*='size-'])]:size-3",
         "icon-sm": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",

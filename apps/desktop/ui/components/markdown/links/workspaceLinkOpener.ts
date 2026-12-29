@@ -324,6 +324,6 @@ export function openWorkspaceHtmlInBrowser(params: {
       });
     })
     .catch((error) => {
-      appToast.errorFromUnknown(error, "errors.openDocsFailed");
+      appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
     });
 }

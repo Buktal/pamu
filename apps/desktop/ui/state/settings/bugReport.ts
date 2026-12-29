@@ -94,6 +94,6 @@ export function openBugReport(
 ): void {
   const href = buildCurrentBugReportUrl(options, snapshot);
   void openExternalUrl(href).catch((error) => {
-    appToast.errorFromUnknown(error, "errors.openDocsFailed");
+    appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
   });
 }

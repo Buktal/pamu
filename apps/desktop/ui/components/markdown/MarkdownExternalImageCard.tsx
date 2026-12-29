@@ -13,6 +13,7 @@ import { openExternalUrl } from "@/agent/shell";
 import { readWorkspaceFilePreview } from "@/agent/workspaceClient";
 import { Button, Pressable } from "@/components/Button";
 import { ImageLightboxDialog } from "@/components/image-preview";
+import { AppSpinner } from "@/components/Spinner";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { encodeUtf8ToBase64 } from "@/lib/format";
 import {
@@ -70,16 +71,27 @@ export async function loadWorkspaceMarkdownImageDataUrl(
   return resolved;
 }
 
-// Renders a blocked-image placeholder pill without triggering network or filesystem access.
-function BlockedImageBadge({ alt }: { alt?: string }) {
+// Renders a blocked or missing local image placeholder pill without triggering network or filesystem access.
+function BlockedImageBadge({
+  alt,
+  reason = "blocked",
+}: {
+  alt?: string;
+  reason?: "blocked" | "missing-local";
+}) {
   const { t } = useTranslation();
+  const fallback =
+    reason === "missing-local"
+      ? t("markdown.missingLocalImageLabel")
+      : t("markdown.blockedImageLabel");
   return (
     <span
       data-markdown-blocked-image=""
+      data-image-reason={reason}
       className="my-1 inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs text-muted-foreground"
     >
       <ImageOff className="size-3.5 shrink-0" />
-      <span>{alt?.trim() || t("markdown.blockedImageLabel")}</span>
+      <span>{alt?.trim() || fallback}</span>
     </span>
   );
 }
@@ -103,16 +115,13 @@ function ZoomableInlineImage({
         type="button"
         aria-label={alt?.trim() || src}
         onClick={() => setLightboxOpen(true)}
-        className="my-2 inline-block max-w-full cursor-zoom-in rounded-xl border border-border bg-card align-middle transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="my-2 inline-block max-w-full cursor-zoom-in overflow-hidden rounded-xl border border-border bg-card align-middle transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <img
           src={src}
           alt={alt ?? ""}
           loading="lazy"
-          className={cn(
-            "block max-h-80 max-w-full rounded-xl object-contain",
-            className,
-          )}
+          className={cn("block max-h-80 max-w-full object-contain", className)}
         />
       </Pressable>
       <ImageLightboxDialog
@@ -187,7 +196,7 @@ function WorkspaceLocalImage({
   }, [cacheKey, target, workspaceCtx]);
 
   if (!workspaceCtx || !target || failed) {
-    return <BlockedImageBadge alt={alt} />;
+    return <BlockedImageBadge alt={alt} reason="missing-local" />;
   }
   if (!dataUrl) {
     return (
@@ -195,7 +204,7 @@ function WorkspaceLocalImage({
         data-markdown-local-image-loading=""
         className="my-1 inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs text-muted-foreground"
       >
-        <ImageIcon className="size-3.5 shrink-0" />
+        <AppSpinner className="size-3.5 shrink-0" />
         <span>{alt?.trim() || target.basename}</span>
       </span>
     );
@@ -265,7 +274,7 @@ export function MarkdownExternalImageCard({
       )}
     >
       <span className="flex min-w-0 items-center gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-surface text-muted-foreground">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
           <ImageIcon className="size-4" />
         </span>
         <span className="flex min-w-0 flex-col gap-0.5">
@@ -291,10 +300,10 @@ export function MarkdownExternalImageCard({
           size="xs"
           onClick={() =>
             void openExternalUrl(classified.url).catch((error) => {
-              appToast.errorFromUnknown(error, "errors.openDocsFailed");
+              appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
             })
           }
-          className="gap-1 border-border bg-card text-xs text-foreground hover:bg-surface-hover"
+          className="gap-1 text-xs"
         >
           <ExternalLink className="size-3" />
           <span>{t("markdown.openExternalImage")}</span>

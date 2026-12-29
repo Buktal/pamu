@@ -12,8 +12,8 @@ import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { AppSpinner } from "@/components/Spinner";
 import { Input } from "@/components/ui/input";
+import { ZoomControls } from "@/components/ZoomControls";
 import { isImeComposing } from "@/lib/shortcuts";
-import { DocumentZoomControls } from "./DocumentZoomControls";
 import {
   cloneBytesForWorker,
   installDocumentLinkGuard,
@@ -110,9 +110,29 @@ export default function PdfDocumentViewer({
   }
 
   return (
-    <div
+    <section
       data-testid="pdf-document-viewer"
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      aria-label={fileName}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        const target = event.target as HTMLElement | null;
+        if (
+          target?.tagName === "INPUT" ||
+          target?.tagName === "TEXTAREA" ||
+          target?.isContentEditable ||
+          isImeComposing(event.nativeEvent)
+        ) {
+          return;
+        }
+        if (event.key === "ArrowLeft" && pageNumber > 1) {
+          event.preventDefault();
+          goToPage(pageNumber - 1);
+        } else if (event.key === "ArrowRight" && pageNumber < pageCount) {
+          event.preventDefault();
+          goToPage(pageNumber + 1);
+        }
+      }}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background outline-none"
     >
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-card px-3">
         <div className="flex items-center gap-1">
@@ -127,7 +147,8 @@ export default function PdfDocumentViewer({
             <ChevronLeft className="size-3.5" />
           </Button>
           <Input
-            value={pageInput}
+            value={pageCount > 0 ? pageInput : "—"}
+            disabled={pageCount <= 0}
             aria-label={t("documentPreview.pageInputLabel")}
             inputMode="numeric"
             onChange={(event) => setPageInput(event.target.value)}
@@ -141,7 +162,9 @@ export default function PdfDocumentViewer({
             className="h-6 w-12 px-1.5 text-center font-mono text-xs tabular-nums"
           />
           <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {t("documentPreview.pageOfTotal", { total: pageCount || 0 })}
+            {pageCount > 0
+              ? t("documentPreview.pageOfTotal", { total: pageCount })
+              : "/ —"}
           </span>
           <Button
             type="button"
@@ -155,7 +178,7 @@ export default function PdfDocumentViewer({
           </Button>
         </div>
 
-        <DocumentZoomControls
+        <ZoomControls
           zoom={zoom}
           minZoom={MIN_PDF_ZOOM}
           maxZoom={MAX_PDF_ZOOM}
@@ -176,7 +199,7 @@ export default function PdfDocumentViewer({
       <section
         ref={viewportRef}
         aria-label={fileName}
-        className="flex min-h-0 flex-1 justify-center overflow-auto bg-panel p-4 [scrollbar-gutter:stable]"
+        className="flex min-h-0 flex-1 justify-center overflow-auto bg-panel p-4"
       >
         <Document
           file={fileProp}
@@ -211,7 +234,7 @@ export default function PdfDocumentViewer({
           }
         >
           {pageCount > 0 && (
-            <div className="overflow-hidden rounded-lg border border-border-subtle bg-card shadow-sm">
+            <div className="overflow-hidden rounded-lg border border-border bg-card">
               <Page
                 pageNumber={pageNumber}
                 scale={zoom}
@@ -223,6 +246,6 @@ export default function PdfDocumentViewer({
           )}
         </Document>
       </section>
-    </div>
+    </section>
   );
 }

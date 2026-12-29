@@ -613,6 +613,7 @@ export function useImageAnnotationEditor(
     canRedo: ctrl.history.future.length > 0,
     undo: ctrl.undo,
     redo: ctrl.redo,
+    deleteSelected: ctrl.deleteSelected,
     displayedAnnotations: ctrl.displayedAnnotations,
     selectedId: ctrl.selectedId,
     dirty: ctrl.dirty,

@@ -24,16 +24,15 @@ import { AppAlertDialogContent } from "./Overlays";
 import { AppSpinner } from "./Spinner";
 
 const confirmToneIconVariants = cva(
-  "flex size-8 shrink-0 items-center justify-center rounded-lg border [&_svg]:size-4",
+  "flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4",
   {
     variants: {
       tone: {
-        warning:
-          "border-warning/30 bg-warning-surface text-warning-surface-foreground",
+        warning: "bg-warning-surface text-warning-surface-foreground",
         destructive:
-          "border-destructive/30 bg-destructive-surface text-destructive-surface-foreground",
-        info: "border-info/30 bg-info-surface text-info-surface-foreground",
-        neutral: "border-border-subtle bg-surface text-foreground",
+          "bg-destructive-surface text-destructive-surface-foreground",
+        info: "bg-info-surface text-info-surface-foreground",
+        neutral: "bg-surface-recessed text-foreground",
       },
     },
     defaultVariants: {
@@ -182,7 +181,7 @@ export function ConfirmDialogBody({
           className={cn(
             "flex shrink-0 flex-wrap items-center justify-end gap-2",
             withinAlertDialog
-              ? "-mx-5 -mb-5 rounded-b-2xl border-t border-border-subtle bg-surface px-5 py-3.5"
+              ? "-mx-5 -mb-5 rounded-b-xl border-t border-border-subtle bg-transparent px-5 py-3.5"
               : "border-t border-border-subtle pt-3",
           )}
         >
@@ -206,7 +205,7 @@ export function ConfirmDialog({
   ...bodyProps
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
-  const resolvedCloseLabel = closeLabel ?? t("about.close");
+  const resolvedCloseLabel = closeLabel ?? t("common.close");
   // Blocks backdrop and Escape dismissal whenever an irreversible save or shutdown is in progress.
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && locked) return;

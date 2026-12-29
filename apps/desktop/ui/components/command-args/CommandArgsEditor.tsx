@@ -86,7 +86,7 @@ export function CommandArgsEditor({
   moveDownLabel,
   removeLabel,
   disabled = false,
-  framed = true,
+  framed = false,
   allowReorder = true,
   rowIds: controlledRowIds,
   onAdd,
@@ -211,7 +211,7 @@ export function CommandArgsEditor({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-xs"
+                      size="icon-sm"
                       disabled={disabled || index === 0}
                       aria-label={moveUpLabel}
                       onClick={() => handleMove(index, -1)}
@@ -221,7 +221,7 @@ export function CommandArgsEditor({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-xs"
+                      size="icon-sm"
                       disabled={disabled || index === args.length - 1}
                       aria-label={moveDownLabel}
                       onClick={() => handleMove(index, 1)}
@@ -233,7 +233,7 @@ export function CommandArgsEditor({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-xs"
+                  size="icon-sm"
                   disabled={disabled}
                   aria-label={removeLabel}
                   onClick={() => handleRemove(index)}

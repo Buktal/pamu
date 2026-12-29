@@ -11,6 +11,7 @@ export {
   SmoothCollapsibleContent,
 } from "./SmoothCollapsible";
 export { useAnimatedResizablePanel } from "./useAnimatedResizablePanel";
+export { useHorizontalScrollFade } from "./useHorizontalScrollFade";
 export {
   enqueueQueuedSummary,
   resolveQueuedSummaryPlaybackQueue,

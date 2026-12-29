@@ -214,7 +214,7 @@ function MarkdownCodeRenderer({
     return (
       <code
         className={cn(
-          "mx-0.5 rounded-md border border-border-subtle bg-markdown-inline-code/50 px-1.5 py-0.5 font-mono text-sm text-foreground [box-decoration-break:clone]",
+          "mx-0.5 rounded-sm bg-markdown-inline-code/55 px-1.5 py-0.5 font-mono text-sm text-foreground [box-decoration-break:clone]",
           className,
         )}
         {...rest}
@@ -253,37 +253,37 @@ function MarkdownCodeRenderer({
 const MARKDOWN_COMPONENTS: Components = {
   h1: ({ className: c, node: _node, ...props }) => (
     <h1
-      className={cn("mt-6 mb-4 text-xl font-semibold text-foreground", c)}
+      className={cn("mt-6 mb-2.5 text-xl font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h2: ({ className: c, node: _node, ...props }) => (
     <h2
-      className={cn("mt-6 mb-4 text-lg font-semibold text-foreground", c)}
+      className={cn("mt-5 mb-2 text-lg font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h3: ({ className: c, node: _node, ...props }) => (
     <h3
-      className={cn("mt-6 mb-4 text-base font-semibold text-foreground", c)}
+      className={cn("mt-4 mb-1.5 text-base font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h4: ({ className: c, node: _node, ...props }) => (
     <h4
-      className={cn("mt-6 mb-4 text-base font-semibold text-foreground", c)}
+      className={cn("mt-4 mb-1.5 text-sm font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h5: ({ className: c, node: _node, ...props }) => (
     <h5
-      className={cn("mt-6 mb-4 text-base font-medium text-foreground", c)}
+      className={cn("mt-4 mb-1.5 text-sm font-medium text-muted-foreground", c)}
       {...props}
     />
   ),
   h6: ({ className: c, node: _node, ...props }) => (
     <h6
-      className={cn("mt-6 mb-4 text-base font-normal text-foreground", c)}
+      className={cn("mt-4 mb-1.5 text-sm font-normal text-muted-foreground", c)}
       {...props}
     />
   ),
@@ -308,7 +308,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ol: ({ className: c, node: _node, ...props }) => (
     <ol
       className={cn(
-        "my-3 list-inside list-decimal space-y-1.5 pl-0 marker:text-subtle-foreground [&_ol]:my-1.5 [&_ul]:my-1.5",
+        "my-3 list-outside list-decimal space-y-1.5 pl-5 marker:text-subtle-foreground [&_ol]:my-1.5 [&_ul]:my-1.5",
         c,
       )}
       {...props}
@@ -423,7 +423,7 @@ export const MarkdownContent = memo(function MarkdownContent({
           ref={containerRef}
           data-markdown-content=""
           className={cn(
-            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] tracking-wide text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
             className,
           )}
         >

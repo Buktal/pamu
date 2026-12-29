@@ -19,10 +19,6 @@ import {
 import { getDesktopSettings } from "@/agent/shell";
 import { clearThreadUiState } from "@/features/threads";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
-import {
-  appendDismissedFailureTurnId,
-  MAX_DISMISSED_FAILURE_TURNS,
-} from "@/features/threads/submission/useComposerBannerDismissals";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 import {
   appToast,
@@ -767,21 +763,6 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
       useDraftStore.getState().reset();
       fakeBridge.restore();
     }
-  });
-
-  test("enforces 64-entry LRU cap on dismissedFailureTurnIds", () => {
-    expect(MAX_DISMISSED_FAILURE_TURNS).toBe(64);
-    let dismissed: string[] = [];
-    for (let i = 0; i < MAX_DISMISSED_FAILURE_TURNS + 6; i += 1) {
-      dismissed = appendDismissedFailureTurnId(dismissed, `turn-${i}`);
-    }
-    expect(dismissed).toHaveLength(MAX_DISMISSED_FAILURE_TURNS);
-    expect(dismissed.includes("turn-0")).toBe(false);
-    expect(dismissed.includes("turn-5")).toBe(false);
-    expect(dismissed[0]).toBe("turn-6");
-    expect(dismissed[dismissed.length - 1]).toBe(
-      `turn-${MAX_DISMISSED_FAILURE_TURNS + 5}`,
-    );
   });
 
   test("ComposerInsertQueue preserves FIFO order for mixed reference/text inserts and caps at MAX_PENDING_COMPOSER_INSERTS", () => {

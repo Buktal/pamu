@@ -55,7 +55,7 @@ export function AgentAvatarColorPicker({
         if (next) onChange(next as ProviderAccentColor);
       }}
       className={cn(
-        "relative inline-grid w-fit! self-start grid-cols-[repeat(10,1.75rem)] place-items-center rounded-xl border border-input-border bg-input p-1",
+        "relative inline-grid w-fit! self-start grid-cols-[repeat(10,1.75rem)] place-items-center rounded-xl bg-surface-recessed p-1",
         disabled && "opacity-50",
         className,
       )}
@@ -63,7 +63,7 @@ export function AgentAvatarColorPicker({
       {selectedIndex >= 0 && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-1 size-7 rounded-lg border-2 border-input-border-focused bg-surface transition-[left] duration-150 ease-out"
+          className="pointer-events-none absolute top-1 size-7 rounded-lg bg-selected ring-2 ring-ring transition-[left] duration-150 ease-out"
           style={{
             left: `calc(0.25rem + ${selectedIndex} * 1.75rem)`,
           }}
@@ -80,7 +80,7 @@ export function AgentAvatarColorPicker({
           <AgentAvatar
             color={color}
             state="idle"
-            motionPaused={disabled}
+            motionPaused={disabled || color !== value}
             className="size-5"
           />
         </Radio.Root>

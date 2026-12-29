@@ -283,28 +283,27 @@ describe("components/ composition layer", () => {
     expect(segmentedHtml).toContain('data-testid="seg-files"');
     expect(segmentedHtml).toContain("data-pressed");
 
-    const pillSegmentedHtml = renderToStaticMarkup(
+    const recessedSegmentedHtml = renderToStaticMarkup(
       createElement(SegmentedControl, {
         value: "daily",
         onValueChange: () => {},
         ariaLabel: "Heatmap mode",
-        variant: "pill",
+        variant: "recessed",
         options: [
-          { value: "daily", label: "Daily", testId: "pill-daily" },
-          { value: "weekly", label: "Weekly", testId: "pill-weekly" },
+          { value: "daily", label: "Daily", testId: "recessed-daily" },
+          { value: "weekly", label: "Weekly", testId: "recessed-weekly" },
         ],
       }),
     );
-    expect(pillSegmentedHtml).toContain('data-spacing="1"');
-    expect(pillSegmentedHtml).not.toContain('data-spacing="0"');
-    expect(pillSegmentedHtml).toContain("rounded-full");
-    expect(pillSegmentedHtml).toContain("data-pressed:bg-background");
-    expect(pillSegmentedHtml).toContain("aria-pressed:bg-background");
+    expect(recessedSegmentedHtml).toContain('data-spacing="0"');
+    expect(recessedSegmentedHtml).toContain("data-pressed:bg-card");
+    expect(recessedSegmentedHtml).not.toContain("shadow-xs");
 
     const badgeHtml = renderToStaticMarkup(
-      createElement(StatusBadge, { tone: "success", shape: "pill" }, "Ready"),
+      createElement(StatusBadge, { tone: "success" }, "Ready"),
     );
     expect(badgeHtml).toContain("bg-success-surface");
+    expect(badgeHtml).toContain("border-0");
     expect(badgeHtml).toContain("Ready");
 
     const fieldHtml = renderToStaticMarkup(
@@ -896,7 +895,7 @@ describe("components/ composition layer", () => {
             { delay: 300 },
             createElement(ShellSidebarFooter, {
               theme: "system",
-              onCycleTheme: () => {},
+              onSelectTheme: () => {},
               settingsActive: true,
               onOpenSettings: () => {},
             }),
@@ -920,7 +919,7 @@ describe("components/ composition layer", () => {
             { delay: 300 },
             createElement(ShellSidebarFooter, {
               theme: "system",
-              onCycleTheme: () => {},
+              onSelectTheme: () => {},
               settingsActive: false,
               onOpenSettings: () => {},
             }),

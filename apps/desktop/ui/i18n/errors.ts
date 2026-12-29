@@ -10,7 +10,7 @@ const zhErrorCodes = {
   corrupt_database: "对话数据库已损坏或无法读取，请重启 Pamu 查看修复提示。",
   data_action_in_progress: "正在退出或执行备份、恢复、重置，请稍后重试。",
   unsafe_snapshot_target: "请选择 Pamu 用户数据目录之外的位置保存快照。",
-  snapshot_retention_exceeded: "受保护的快照已达保留上限，无法创建恢复安全点。",
+  snapshot_retention_exceeded: "受保护的快照已达上限，请先清理部分快照后再试。",
   invalid_backup: "所选数据库快照文件无效、版本不兼容或未通过完整性校验。",
   backup_file_unreadable: "指定的快照文件不存在或无法读取。",
   backup_path_not_regular_file: "指定的路径不是有效的快照文件。",
@@ -129,7 +129,7 @@ const zhErrorCodes = {
   scheduled_task_invalid_gate_command:
     "前置检查命令无效或超过 2,048 个字符上限。",
   scheduled_task_already_running: "该定时任务当前正在运行，请稍后重试。",
-  command_conflict: "该操作编号已用于其他消息。",
+  command_conflict: "这条消息可能已提交过，请刷新后重试。",
   workspace_not_found: "请选择有效的工作区目录。",
   workspace_limit_reached: "已登记的工作区数量已达上限。",
   invalid_worktree_directory:
@@ -168,7 +168,7 @@ const zhErrorCodes = {
   unknown_provider: "当前不支持该智能体。",
   invalid_server_url: "请填写此智能体支持的 HTTP 或 HTTPS 服务地址。",
   connection_unavailable: "智能体连接当前无法接收命令。",
-  invalid_history_cursor: "历史记录翻页位置无效。",
+  invalid_history_cursor: "历史记录位置已失效，请刷新后重试。",
   database_in_use: "已有一个 Pamu 进程打开此数据库。",
   unsupported_data_version:
     "本地数据来自更高版本的 Pamu，请升级 Pamu 后再打开。",
@@ -521,7 +521,7 @@ const enErrorCodes = {
   external_mcp_disabled:
     "This external MCP server is currently disabled. Enable it before testing the connection.",
   external_mcp_probe_failed:
-    "External MCP connection test failed. Open diagnostics to inspect the failure stage and scrubbed error output.",
+    "External MCP connection test failed. Open diagnostics to inspect the failure stage and error output.",
   external_mcp_probe_timeout:
     "External MCP connection test timed out. Check the server command or network reachability and retry.",
   workspace_extension_not_ready:
@@ -563,8 +563,9 @@ export const errorsLocale = defineLocaleBundle({
       previewDeleteFailed: "无法获取删除影响信息，请重试。",
       deleteThreadFailed: "删除对话失败，请重试。",
       openDocsFailed: "无法在系统浏览器中打开官方文档。",
+      openExternalUrlFailed: "无法在系统浏览器中打开该链接。",
       openExternalEditorFailed:
-        "无法启动外部编辑器，请在设置中检查编辑器路径配置。",
+        "无法启动外部编辑器，请确认本机已安装兼容编辑器后重试。",
       streamSyncStalled: "实时更新滞后，未能追平最新状态，请重试。",
       withErrorId: "{{message}}\nPamu 错误编号：{{errorId}}",
       backend: {
@@ -628,8 +629,9 @@ export const errorsLocale = defineLocaleBundle({
       deleteThreadFailed: "Could not delete this chat. Please try again.",
       openDocsFailed:
         "Could not open the official documentation link in your browser.",
+      openExternalUrlFailed: "Could not open the link in your default browser.",
       openExternalEditorFailed:
-        "Could not launch the external editor; check the editor path in Settings.",
+        "Could not open the external editor. Check that a compatible editor is installed and try again.",
       streamSyncStalled: "Live updates fell behind newer events. Please retry.",
       withErrorId: "{{message}}\nPamu Error ID: {{errorId}}",
       backend: {

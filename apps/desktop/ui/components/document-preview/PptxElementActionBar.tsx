@@ -89,6 +89,7 @@ export function PptxPickOverlay({
 
 // Renders the inline note input and Add-to-chat confirmation bar for a picked PPTX element.
 export function PptxElementActionBar({
+  slideNumber,
   element,
   noteDraft,
   noteInputRef,
@@ -96,6 +97,7 @@ export function PptxElementActionBar({
   onConfirm,
   onClose,
 }: {
+  slideNumber: number;
   element: PptxSlideElement;
   noteDraft: string;
   noteInputRef: RefObject<HTMLInputElement | null>;
@@ -104,7 +106,11 @@ export function PptxElementActionBar({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const label = resolveElementTypeLabel(element.nodeType, t);
+  const typeLabel = resolveElementTypeLabel(element.nodeType, t);
+  const label = t("documentPreview.elementSlideTypeLabel", {
+    slide: slideNumber,
+    type: typeLabel,
+  });
   return (
     <div
       role="toolbar"
@@ -116,7 +122,7 @@ export function PptxElementActionBar({
           onClose();
         }
       }}
-      className="mt-3 flex w-full max-w-xl items-center gap-2 rounded-xl border border-border bg-popover px-3 py-2 shadow-md"
+      className="sticky bottom-2 z-20 mt-3 flex w-full max-w-xl items-center gap-2 rounded-xl border border-border bg-popover px-3 py-2 shadow-md"
     >
       <span className="shrink-0 text-xs font-medium text-muted-foreground">
         {label}
@@ -131,12 +137,12 @@ export function PptxElementActionBar({
           e.preventDefault();
           onConfirm();
         }}
-        className="h-8 min-w-0 flex-1 text-base md:text-sm"
+        className="h-7 min-w-0 flex-1 text-sm"
       />
       <Button
         type="button"
         variant="outline"
-        size="xs"
+        size="sm"
         data-testid="pptx-element-add-to-chat"
         onClick={onConfirm}
       >
@@ -146,7 +152,7 @@ export function PptxElementActionBar({
       <Button
         type="button"
         variant="ghost"
-        size="icon-xs"
+        size="icon-sm"
         aria-label={t("documentPreview.closeBarAria")}
         onClick={onClose}
       >

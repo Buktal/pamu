@@ -1,7 +1,7 @@
 /**
  * Renders the shared sidebar footer across Workspace and Settings modes.
- * Keeps the local workbench label, theme toggle, and Settings trigger
- * at fixed coordinates so switching views never duplicates the brand logo or shifts footer icons.
+ * Keeps the theme dropdown selector and Settings trigger at fixed right-aligned coordinates
+ * so switching views never duplicates the brand logo or shifts footer icons.
  */
 
 import type { ThemePreference } from "@pamu/contracts";
@@ -10,27 +10,37 @@ import { Monitor, Moon, Settings, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppDropdownMenuContent,
+  AppDropdownMenuRadioItem,
   AppTooltipContent,
   ShortcutTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import {
+  DropdownMenu,
+  DropdownMenuRadioGroup,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { TranslationKey } from "@/i18n";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 
 export interface ShellSidebarFooterProps {
   theme: ThemePreference;
-  onCycleTheme: () => void;
+  onSelectTheme: (theme: ThemePreference) => void;
   settingsActive: boolean;
   onOpenSettings: () => void;
 }
 
-const THEME_MODE_LABEL_KEY: Record<ThemePreference, TranslationKey> = {
-  system: "settings.themeSystem",
-  light: "settings.themeLight",
-  dark: "settings.themeDark",
-};
+const THEME_OPTIONS: readonly {
+  value: ThemePreference;
+  labelKey: TranslationKey;
+}[] = [
+  { value: "system", labelKey: "settings.themeSystem" },
+  { value: "light", labelKey: "settings.themeLight" },
+  { value: "dark", labelKey: "settings.themeDark" },
+];
 
 // Selects the icon representing the currently active theme preference.
 function ThemeIcon({ theme }: { theme: ThemePreference }) {
@@ -42,7 +52,7 @@ function ThemeIcon({ theme }: { theme: ThemePreference }) {
 // Shared footer strip pinned to the bottom of both the workspace sidebar and settings navigation rail.
 export function ShellSidebarFooter({
   theme,
-  onCycleTheme,
+  onSelectTheme,
   settingsActive,
   onOpenSettings,
 }: ShellSidebarFooterProps) {
@@ -56,72 +66,91 @@ export function ShellSidebarFooter({
     platform,
   );
   const isMac = platform === "macos";
-  const themeTooltip = `${t("sidebar.quickTheme")} · ${t(THEME_MODE_LABEL_KEY[theme])}`;
 
   return (
     <div
       data-testid="shell-sidebar-footer"
-      className="flex items-center justify-between gap-2 pt-2 pr-2.5 pb-4 pl-3.5"
+      className="flex items-center justify-end gap-1.5 pt-2 pr-2.5 pb-4 pl-3.5"
     >
-      <div className="flex min-w-0 items-center px-2.5">
-        <span className="truncate text-base font-medium text-sidebar-foreground">
-          {t("sidebar.localLabel")}
-        </span>
-      </div>
-
-      <div className="flex items-center gap-1.5">
+      <DropdownMenu>
         <Tooltip>
           <TooltipTrigger
             render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-lg"
-                data-testid="sidebar-theme-toggle"
-                aria-label={t("sidebar.quickTheme")}
-                onClick={onCycleTheme}
-                className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-              />
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-lg"
+                    data-testid="sidebar-theme-toggle"
+                    aria-label={t("sidebar.quickTheme")}
+                    className="text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  />
+                }
+              >
+                <ThemeIcon theme={theme} />
+              </DropdownMenuTrigger>
             }
-          >
-            <ThemeIcon theme={theme} />
-          </TooltipTrigger>
+          />
           <AppTooltipContent side="top">
-            <span className="text-sm">{themeTooltip}</span>
+            <span className="text-sm">{t("sidebar.quickTheme")}</span>
           </AppTooltipContent>
         </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-lg"
-                data-testid="sidebar-settings-button"
-                aria-label={settingsLabel}
-                aria-current={settingsActive ? "page" : undefined}
-                data-active={settingsActive ? "true" : undefined}
-                onClick={onOpenSettings}
-                className={cn(
-                  "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-                  settingsActive &&
-                    "bg-selected text-foreground hover:bg-secondary-hover",
-                )}
-              />
-            }
+        <AppDropdownMenuContent side="top" align="end" sideOffset={6}>
+          <DropdownMenuRadioGroup
+            value={theme}
+            onValueChange={(next) => {
+              if (next === "system" || next === "light" || next === "dark") {
+                onSelectTheme(next);
+              }
+            }}
           >
-            <Settings />
-          </TooltipTrigger>
-          <AppTooltipContent side="top">
-            <ShortcutTooltipContent
-              label={settingsLabel}
-              shortcut={settingsShortcut}
-              isMac={isMac}
+            {THEME_OPTIONS.map((option) => (
+              <AppDropdownMenuRadioItem
+                key={option.value}
+                value={option.value}
+                className="gap-2"
+              >
+                <span className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-3.5">
+                  <ThemeIcon theme={option.value} />
+                </span>
+                <span>{t(option.labelKey)}</span>
+              </AppDropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </AppDropdownMenuContent>
+      </DropdownMenu>
+
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-lg"
+              data-testid="sidebar-settings-button"
+              aria-label={settingsLabel}
+              aria-current={settingsActive ? "page" : undefined}
+              data-active={settingsActive ? "true" : undefined}
+              onClick={onOpenSettings}
+              className={cn(
+                "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                settingsActive &&
+                  "bg-selected text-foreground hover:bg-selected",
+              )}
             />
-          </AppTooltipContent>
-        </Tooltip>
-      </div>
+          }
+        >
+          <Settings />
+        </TooltipTrigger>
+        <AppTooltipContent side="top">
+          <ShortcutTooltipContent
+            label={settingsLabel}
+            shortcut={settingsShortcut}
+            isMac={isMac}
+          />
+        </AppTooltipContent>
+      </Tooltip>
     </div>
   );
 }

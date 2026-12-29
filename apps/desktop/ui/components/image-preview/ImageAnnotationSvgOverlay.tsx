@@ -131,19 +131,29 @@ export function ImageAnnotationSvgOverlay({
           >
             <AnnotationPrimitive annotation={annotation} />
             {bounds && (
-              <rect
-                data-annotation-selection=""
-                x={bounds.x}
-                y={bounds.y}
-                width={bounds.width}
-                height={bounds.height}
-                stroke="currentColor"
-                className="text-foreground"
-                strokeDasharray="4 4"
-                strokeWidth={1.5}
-                vectorEffect="non-scaling-stroke"
-                pointerEvents="none"
-              />
+              <g data-annotation-selection="" pointerEvents="none">
+                <rect
+                  x={bounds.x}
+                  y={bounds.y}
+                  width={bounds.width}
+                  height={bounds.height}
+                  stroke="currentColor"
+                  className="text-background"
+                  strokeWidth={3}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <rect
+                  x={bounds.x}
+                  y={bounds.y}
+                  width={bounds.width}
+                  height={bounds.height}
+                  stroke="currentColor"
+                  className="text-foreground"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.5}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
             )}
           </g>
         );

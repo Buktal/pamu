@@ -102,7 +102,7 @@ export function StaticTabItem({
       className={cn(
         "relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border-0 px-2.5 text-base font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
         selected
-          ? "bg-selected text-foreground shadow-xs"
+          ? "bg-selected text-foreground"
           : "bg-transparent text-subtle-foreground hover:bg-hover hover:text-foreground",
         className,
       )}
@@ -171,7 +171,7 @@ export function ClosableTabItem({
       className={cn(
         "group relative flex h-7 min-w-20 shrink items-center overflow-hidden rounded-lg text-base transition-colors",
         selected
-          ? "bg-selected font-medium text-foreground shadow-xs"
+          ? "bg-selected font-medium text-foreground"
           : "text-subtle-foreground hover:bg-hover hover:text-foreground",
         className,
       )}
