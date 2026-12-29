@@ -84,7 +84,7 @@ export function HandoffDividerBody({
               : t("providerSwitch.dividerExpandLabel")
           }
           onClick={onToggleExpand}
-          className="group/handoff inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="group/handoff inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowRightLeft className="size-3 shrink-0 text-subtle-foreground transition-colors group-hover/handoff:text-foreground" />
           <span className="truncate font-medium text-foreground">
@@ -141,7 +141,7 @@ export function HandoffDividerBody({
             </div>
           )}
           {!loading && !error && (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground [scrollbar-gutter:stable]">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
               {record?.carriedText?.trim()
                 ? record.carriedText
                 : t("providerSwitch.dividerEmptyText")}

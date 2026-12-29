@@ -16,9 +16,12 @@ import {
 import { useComposerAttachmentStore } from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type { ComposerEditorHandle } from "@/features/threads/composer-editor/ComposerEditor";
 import { parseCompactSlashCommand } from "@/features/threads/composer-editor/slashCommandHelpers";
+import i18n from "@/i18n";
+import { writeClipboardText } from "@/lib/clipboard";
 import {
   appToast,
   snapshotHasActiveTurn,
+  TOAST_PERSISTENT_TIMEOUT_MS,
   useDraftStore,
   useSelectionQuoteStore,
 } from "@/state";
@@ -532,16 +535,23 @@ function handleFailedImmediateInterrupt(
     }
     return;
   }
-  appToast.error(
-    formatFailedSubmissionCopyText({
-      prompt: overflow.text,
-      richDraft: overflow.richDraft ?? null,
-      references: overflow.references ?? [],
-      skills: overflow.skills ?? overflow.richDraft?.skills ?? [],
-      attachments: overflow.attachments ?? [],
-      quotes: overflow.quotes ?? [],
-    }),
-  );
+  const copyPayload = formatFailedSubmissionCopyText({
+    prompt: overflow.text,
+    richDraft: overflow.richDraft ?? null,
+    references: overflow.references ?? [],
+    skills: overflow.skills ?? overflow.richDraft?.skills ?? [],
+    attachments: overflow.attachments ?? [],
+    quotes: overflow.quotes ?? [],
+  });
+  appToast.error(i18n.t("thread.followupInterruptRestoreFailed"), {
+    timeout: TOAST_PERSISTENT_TIMEOUT_MS,
+    action: {
+      label: i18n.t("thread.copyFailedMessageAction"),
+      onClick: () => {
+        void writeClipboardText(copyPayload);
+      },
+    },
+  });
 }
 
 // Immediately dispatches a queued follow-up item when idle/paused, or interrupts the active turn and promotes it next.

@@ -75,7 +75,7 @@ function QueuedFollowupRow({
         {quoteCount > 0 && (
           <span
             data-testid={`queued-followup-quotes-${item.id}`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums"
+            className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground tabular-nums"
           >
             <Quote className="size-3" />
             <span>{quoteCount}</span>
@@ -84,7 +84,7 @@ function QueuedFollowupRow({
         {attachmentCount > 0 && (
           <span
             data-testid={`queued-followup-attachments-${item.id}`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-background/60 px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums"
+            className="inline-flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground tabular-nums"
           >
             <Paperclip className="size-3" />
             <span>{attachmentCount}</span>
@@ -102,16 +102,6 @@ function QueuedFollowupRow({
             <Pencil className="size-3" />
             <span>{t("thread.editingQueuedFollowupInline")}</span>
           </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            disabled={disabled}
-            data-testid="queued-followup-save-edit"
-            onClick={controls.onSaveEdit}
-          >
-            {t("thread.saveQueuedFollowupAction")}
-          </Button>
           <Button
             type="button"
             size="xs"
@@ -179,14 +169,18 @@ function QueuedFollowupRow({
           {controls.onSendNow && (
             <Button
               type="button"
-              variant="outline"
+              variant="ghost"
               size="xs"
               disabled={
                 disabled || isPendingImmediate || controls.canSendNow === false
               }
               data-testid={`queued-followup-send-now-${item.id}`}
               onClick={() => controls.onSendNow?.(item.id)}
-              className="mr-0.5 h-6 gap-1 rounded-md px-2 text-xs font-medium text-foreground"
+              className={cn(
+                "mr-0.5 h-6 gap-1 rounded-md px-2 text-xs font-medium text-foreground transition-opacity",
+                !isPendingImmediate &&
+                  "opacity-0 group-focus-within/queue-row:opacity-100 group-hover/queue-row:opacity-100",
+              )}
             >
               {isPendingImmediate ? (
                 <AppSpinner className="size-3" />

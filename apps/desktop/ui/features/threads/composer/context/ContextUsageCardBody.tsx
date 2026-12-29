@@ -14,7 +14,6 @@ import { ChevronRight, Minimize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
-import { StatusBadge } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
 import {
   type ComposerCompactionState,
@@ -25,12 +24,16 @@ import { ThreadUsagePopoverSection } from "./ThreadUsagePopoverSection";
 
 const RING_RADIUS = 10;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-const QUOTA_BAR_TONES = [
-  "[&_[data-slot=progress-indicator]]:bg-chart-1",
-  "[&_[data-slot=progress-indicator]]:bg-chart-2",
-  "[&_[data-slot=progress-indicator]]:bg-chart-3",
-  "[&_[data-slot=progress-indicator]]:bg-chart-4",
-] as const;
+
+// Maps remaining quota ratio (0..100) to semantic progress fill class.
+function quotaRemainingIndicatorClass(remaining: number | null): string {
+  if (remaining === null)
+    return "[&_[data-slot=progress-indicator]]:bg-subtle-foreground";
+  if (remaining <= 15)
+    return "[&_[data-slot=progress-indicator]]:bg-destructive";
+  if (remaining <= 35) return "[&_[data-slot=progress-indicator]]:bg-warning";
+  return "[&_[data-slot=progress-indicator]]:bg-primary";
+}
 
 // Maps semantic context ring tone to a foreground text class inherited by SVG stroke-current.
 function ringToneClass(tone: ContextUsageRingModel["tone"]): string {
@@ -96,7 +99,7 @@ function ContextQuotaWindowsSection({
         {t("usage.popoverRemainingQuotaTitle")}
       </span>
       <div className={cn("grid gap-3", colsClass)}>
-        {windows.map((slot, index) => {
+        {windows.map((slot) => {
           const remaining =
             slot.usedPercent !== null
               ? 100 - clamp(Math.round(slot.usedPercent), 0, 100)
@@ -105,19 +108,25 @@ function ContextQuotaWindowsSection({
             slot.resetAtMs,
             i18n.language,
           );
-          const barToneClass =
-            QUOTA_BAR_TONES[index % QUOTA_BAR_TONES.length] ??
-            QUOTA_BAR_TONES[0];
+          const barToneClass = quotaRemainingIndicatorClass(remaining);
           return (
             <div key={slot.windowId} className="flex min-w-0 flex-col gap-1">
               <span className="truncate text-sm text-muted-foreground">
                 {slot.label}
               </span>
-              <span className="truncate font-mono text-xs tabular-nums text-foreground">
-                {remaining !== null ? `${remaining}%` : "—"}
+              <span
+                title={
+                  remaining !== null && resetStamp
+                    ? `${remaining}% · ${resetStamp}`
+                    : undefined
+                }
+                className="flex min-w-0 flex-wrap items-baseline gap-x-1 font-mono text-xs tabular-nums text-foreground"
+              >
+                <span className="shrink-0">
+                  {remaining !== null ? `${remaining}%` : "—"}
+                </span>
                 {resetStamp && (
-                  <span className="text-subtle-foreground">
-                    {" "}
+                  <span className="truncate text-subtle-foreground">
                     · {resetStamp}
                   </span>
                 )}
@@ -245,8 +254,11 @@ export function ContextUsageRingIcon({
   if (running) {
     return <AppSpinner className="size-3.5 text-muted-foreground" />;
   }
-  const fillFraction = model.ratio ?? 0.25;
-  const dashOffset = RING_CIRCUMFERENCE * (1 - fillFraction);
+  const hasKnownRatio = model.ratio !== null;
+  const isDashedRing = !hasKnownRatio || model.tone === "pending";
+  const dashOffset = hasKnownRatio
+    ? RING_CIRCUMFERENCE * (1 - (model.ratio as number))
+    : 0;
 
   return (
     <svg
@@ -272,10 +284,8 @@ export function ContextUsageRingIcon({
         strokeWidth="4"
         opacity="0.7"
         strokeLinecap="round"
-        strokeDasharray={
-          model.tone === "pending" ? "4 4" : String(RING_CIRCUMFERENCE)
-        }
-        strokeDashoffset={model.tone === "pending" ? 0 : dashOffset}
+        strokeDasharray={isDashedRing ? "4 4" : String(RING_CIRCUMFERENCE)}
+        strokeDashoffset={isDashedRing ? 0 : dashOffset}
         className={cn(
           "stroke-current transition-[stroke-dashoffset] motion-reduce:transition-none",
           ringToneClass(model.tone),
@@ -341,18 +351,17 @@ export function ContextUsagePopoverBody({
     >
       {usage !== null && model !== null && usedLabel !== null && (
         <div className="space-y-2.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
             <span className="shrink-0 text-base font-medium text-foreground">
               {t("composer.contextUsageTitle")}
             </span>
             {pending && (
-              <StatusBadge
-                tone="neutral"
+              <span
                 data-testid="context-usage-pending-badge"
-                className="font-normal"
+                className="shrink-0 text-xs text-subtle-foreground"
               >
-                {t("composer.contextUsagePendingBadge")}
-              </StatusBadge>
+                · {t("composer.contextUsagePendingBadge")}
+              </span>
             )}
             <span
               data-testid="context-usage-summary"

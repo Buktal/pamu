@@ -143,7 +143,9 @@ describe("+ quick action menu and unified ComposerToolbar", () => {
     expect(bodyHtml).toContain('data-testid="composer-plus-insert-slash"');
     expect(bodyHtml).toContain('data-testid="composer-plus-insert-skill"');
     expect(bodyHtml).toContain('data-testid="composer-plus-skill-review"');
-    expect(bodyHtml).toContain('data-testid="composer-plus-shortcut-hints"');
+    expect(bodyHtml).not.toContain(
+      'data-testid="composer-plus-shortcut-hints"',
+    );
     expect(bodyHtml).toContain('data-slot="kbd"');
     expect(bodyHtml).toContain("@");
     expect(bodyHtml).toContain("/");

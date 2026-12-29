@@ -336,7 +336,7 @@ export function ToolCallRow({
                     onClick={() => {
                       if (hasExpandableDetail) toggleExpanded();
                     }}
-                    className="cursor-help border-b border-dashed border-destructive bg-transparent p-0 text-xs font-medium text-destructive-surface-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="cursor-help border-b border-dashed border-destructive/50 bg-transparent p-0 text-xs font-medium text-destructive-surface-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   />
                 }
               >

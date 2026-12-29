@@ -218,7 +218,7 @@ function RestoreDialogFooter({
   });
 
   return (
-    <AppDialogFooter className="mx-0 mb-0 shrink-0 flex-col items-stretch gap-3 px-5 py-3.5 sm:flex-col sm:justify-start">
+    <AppDialogFooter className="mx-0 mb-0 shrink-0 flex-col items-stretch gap-3 bg-transparent px-5 py-3.5 sm:flex-col sm:justify-start">
       <RestoreOverwriteConfirmGate
         conflictCount={selectedConflictCount}
         checked={confirmOverwriteConflicts}
@@ -530,7 +530,7 @@ export function CheckpointRestoreDialogBody(
         onScopeChange={props.onScopeChange}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4">
         <RestoreDialogAlerts
           toctouRefreshed={props.toctouRefreshed}
           preview={preview}
@@ -597,7 +597,7 @@ export function CheckpointRestoreDialog() {
       <AppDialogContent
         showCloseButton={!state.submitting}
         aria-label={t("checkpoints.restoreDialogAriaLabel")}
-        className="flex h-[min(82vh,46rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        className="flex max-h-[min(82dvh,46rem)] flex-col gap-0 overflow-hidden p-0 max-w-3xl sm:max-w-3xl"
       >
         <CheckpointRestoreDialogBody
           scope={state.request?.scope ?? "turn"}

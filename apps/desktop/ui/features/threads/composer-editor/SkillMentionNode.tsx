@@ -24,7 +24,7 @@ import {
   type Spread,
   type TextNode,
 } from "lexical";
-import { AlertTriangle, Sparkles } from "lucide-react";
+import { AlertTriangle, WandSparkles } from "lucide-react";
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -88,7 +88,7 @@ function SkillMentionChip({
       {incompatible ? (
         <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
       ) : (
-        <Sparkles className="size-3 shrink-0" aria-hidden="true" />
+        <WandSparkles className="size-3 shrink-0" aria-hidden="true" />
       )}
       <span className="truncate">{token}</span>
     </span>

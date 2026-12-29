@@ -115,12 +115,13 @@ function WaterfallLane({
                     style={{
                       left: `${segment.leftPercent}%`,
                       width: `${segment.widthPercent}%`,
+                      minWidth: "3px",
                     }}
                     className={cn(
-                      "absolute top-0.5 bottom-0.5 rounded-xs transition-[opacity,background-color] duration-150 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      "absolute top-0.5 bottom-0.5 rounded-xs transition-[opacity,background-color] duration-150 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                       resolveSegmentFillClass(segment),
                       selected
-                        ? "z-10 opacity-100 ring-1 ring-foreground ring-offset-1 ring-offset-background"
+                        ? "z-10 opacity-100 ring-1 ring-inset ring-foreground"
                         : "opacity-90 hover:opacity-100",
                     )}
                   />

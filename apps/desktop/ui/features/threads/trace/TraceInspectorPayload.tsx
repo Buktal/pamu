@@ -11,10 +11,19 @@ import type {
   Turn,
   TurnItemDetail,
 } from "@pamu/contracts";
-import { AlertCircle, Bug, Check, Copy } from "lucide-react";
+import { cn } from "cn";
+import {
+  AlertCircle,
+  Bug,
+  Check,
+  CheckCircle2,
+  Circle,
+  Copy,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TurnItemDetailEntry } from "@/agent/projection";
 import { Button } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
 import { MarkdownContent } from "@/components/markdown";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
@@ -38,13 +47,17 @@ import {
 // Renders one hairline-separated labeled payload section directly on `bg-background`.
 function PayloadSection({
   title,
+  first = false,
   children,
 }: {
   title: string;
+  first?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <section className="mt-5 border-t border-border-subtle pt-4">
+    <section
+      className={cn(first ? "mt-4" : "mt-5 border-t border-border-subtle pt-4")}
+    >
       <h3 className="mb-2 text-sm font-medium text-muted-foreground">
         {title}
       </h3>
@@ -56,7 +69,7 @@ function PayloadSection({
 // Renders a flat monospace code block using Pamu's synced `--code-font-size` rules.
 function CodePayloadBlock({ text }: { text: string }) {
   return (
-    <pre className="pamu-code-body m-0 max-h-96 overflow-auto rounded-lg border border-border-subtle bg-panel px-3.5 py-2.5 font-mono whitespace-pre-wrap break-words text-foreground">
+    <pre className="pamu-code-body m-0 max-h-[28rem] overflow-auto rounded-lg bg-surface-recessed px-3.5 py-2.5 font-mono whitespace-pre-wrap break-words text-foreground">
       {text}
     </pre>
   );
@@ -121,6 +134,8 @@ function TraceFailureAlert({
   const [copied, copy] = useCopyFeedback();
   const reportableErrorId = normalizeReportableErrorId(errorId);
 
+  const canReportIssue = Boolean(reportableErrorId || failureCategory);
+
   return (
     <div className="mt-4 space-y-3">
       <StatusAlert
@@ -128,50 +143,56 @@ function TraceFailureAlert({
         icon={<AlertCircle />}
         title={summary}
         description={
-          reportableErrorId ? `Error ID: ${reportableErrorId}` : undefined
+          reportableErrorId
+            ? t("trace.errorIdLabel", { id: reportableErrorId })
+            : undefined
         }
         action={
-          <div className="flex shrink-0 items-center gap-1.5">
-            {reportableErrorId && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => void copy(reportableErrorId)}
-                className="gap-1.5"
-              >
-                {copied ? <Check className="text-success" /> : <Copy />}
-                <span>
-                  {copied ? t("trace.copiedErrorId") : t("trace.copyErrorId")}
-                </span>
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              data-testid="trace-report-issue"
-              onClick={() =>
-                openBugReport({
-                  errorId: reportableErrorId,
-                  threadContext: {
-                    ...buildThreadBugReportContext(thread),
-                    providerKind: turn.provider ?? thread.provider.provider,
-                    modelId: turn.modelId ?? thread.modelId,
-                    permissionMode: turn.permissionMode,
-                    turnCount: totalTurnCount,
-                    latestTurnStatus: turn.status,
-                    failureCategory,
-                    errorId: reportableErrorId,
-                  },
-                })
-              }
-              className="gap-1.5"
-            >
-              <Bug className="size-3.5" />
-              <span>{t("trace.reportIssue")}</span>
-            </Button>
-          </div>
+          reportableErrorId || canReportIssue ? (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {reportableErrorId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void copy(reportableErrorId)}
+                  className="gap-1.5"
+                >
+                  {copied ? <Check className="text-success" /> : <Copy />}
+                  <span>
+                    {copied ? t("trace.copiedErrorId") : t("trace.copyErrorId")}
+                  </span>
+                </Button>
+              )}
+              {canReportIssue && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  data-testid="trace-report-issue"
+                  onClick={() =>
+                    openBugReport({
+                      errorId: reportableErrorId,
+                      threadContext: {
+                        ...buildThreadBugReportContext(thread),
+                        providerKind: turn.provider ?? thread.provider.provider,
+                        modelId: turn.modelId ?? thread.modelId,
+                        permissionMode: turn.permissionMode,
+                        turnCount: totalTurnCount,
+                        latestTurnStatus: turn.status,
+                        failureCategory,
+                        errorId: reportableErrorId,
+                      },
+                    })
+                  }
+                  className="gap-1.5"
+                >
+                  <Bug className="size-3.5" />
+                  <span>{t("trace.reportIssue")}</span>
+                </Button>
+              )}
+            </div>
+          ) : undefined
         }
       />
       {detail && <CodePayloadBlock text={detail} />}
@@ -202,20 +223,35 @@ function SubagentTraceList({
           {t("trace.sectionSubagentOmitted", { count: omittedCount })}
         </p>
       )}
-      {items.map((entry) => (
-        <div
-          key={entry.itemId}
-          className="flex items-start gap-2 py-1 text-sm text-foreground"
-        >
-          <ToolKindIcon
-            kind={entry.toolKind ?? "other"}
-            className="mt-0.5 size-3.5 text-muted-foreground"
-          />
-          <span className="min-w-0 flex-1 break-words font-mono text-xs text-muted-foreground">
-            {formatSubagentTraceEntryLine(entry)}
-          </span>
-        </div>
-      ))}
+      {items.map((entry) => {
+        const failed = entry.status === "failed";
+        return (
+          <div
+            key={entry.itemId}
+            className="flex items-start gap-2 py-1 text-sm text-foreground"
+          >
+            <ToolKindIcon
+              kind={entry.toolKind ?? "other"}
+              className={cn(
+                "mt-0.5 size-3.5",
+                failed
+                  ? "text-destructive-surface-foreground"
+                  : "text-muted-foreground",
+              )}
+            />
+            <span
+              className={cn(
+                "min-w-0 flex-1 break-words font-mono text-xs",
+                failed
+                  ? "text-destructive-surface-foreground"
+                  : "text-muted-foreground",
+              )}
+            >
+              {formatSubagentTraceEntryLine(entry)}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -245,7 +281,10 @@ function UserTurnPayload({
           failureCategory={step.turn.failure.category}
         />
       )}
-      <PayloadSection title={t("trace.sectionPrompt")}>
+      <PayloadSection
+        title={t("trace.sectionPrompt")}
+        first={!step.turn.failure}
+      >
         <SentSelectionQuotesList quotes={parsedPrompt.quotes} />
         {parsedPrompt.visiblePrompt ? (
           <p className="m-0 whitespace-pre-wrap break-words text-base leading-[1.65] text-foreground">
@@ -261,8 +300,16 @@ function UserTurnPayload({
         <PayloadSection title={t("trace.sectionReferences")}>
           <ul className="m-0 list-none space-y-1 p-0 font-mono text-sm text-muted-foreground">
             {step.turn.references.map((ref) => (
-              <li key={`${ref.kind}:${ref.relativePath}`}>
-                {ref.relativePath}
+              <li
+                key={`${ref.kind}:${ref.relativePath}`}
+                className="flex items-center gap-2"
+              >
+                <WorkspaceFileIcon
+                  name={ref.relativePath}
+                  kind={ref.kind === "directory" ? "directory" : "file"}
+                  className="size-3.5 shrink-0"
+                />
+                <span className="min-w-0 truncate">{ref.relativePath}</span>
               </li>
             ))}
           </ul>
@@ -272,7 +319,14 @@ function UserTurnPayload({
         <PayloadSection title={t("trace.sectionAttachments")}>
           <ul className="m-0 list-none space-y-1 p-0 font-mono text-sm text-muted-foreground">
             {step.turn.attachments.map((att) => (
-              <li key={att.id}>{att.fileName}</li>
+              <li key={att.id} className="flex items-center gap-2">
+                <WorkspaceFileIcon
+                  name={att.fileName}
+                  kind="file"
+                  className="size-3.5 shrink-0"
+                />
+                <span className="min-w-0 truncate">{att.fileName}</span>
+              </li>
             ))}
           </ul>
         </PayloadSection>
@@ -322,27 +376,47 @@ function ToolCallPayload({
         />
       )}
       {item.command && (
-        <PayloadSection title={t("trace.sectionCommand")}>
+        <PayloadSection
+          title={t("trace.sectionCommand")}
+          first={!resolved.error}
+        >
           <CodePayloadBlock text={`$ ${item.command}`} />
         </PayloadSection>
       )}
       {resolved.input && (
-        <PayloadSection title={t("trace.sectionInput")}>
+        <PayloadSection
+          title={t("trace.sectionInput")}
+          first={!resolved.error && !item.command}
+        >
           <CodePayloadBlock text={formatStructuredJsonText(resolved.input)} />
         </PayloadSection>
       )}
       {(resolved.output || resolved.outputSpans.length > 0) && (
-        <PayloadSection title={t("trace.sectionOutput")}>
+        <PayloadSection
+          title={t("trace.sectionOutput")}
+          first={!resolved.error && !item.command && !resolved.input}
+        >
           <AnsiOutputBox
             text={resolved.output ?? ""}
             spans={resolved.outputSpans}
             streaming={item.status === "running"}
             truncated={resolved.outputTruncated}
+            maxHeightClassName="max-h-[28rem]"
+            className="pamu-terminal-body border-0 bg-surface-recessed"
           />
         </PayloadSection>
       )}
       {resolved.result && (
-        <PayloadSection title={t("trace.sectionResult")}>
+        <PayloadSection
+          title={t("trace.sectionResult")}
+          first={
+            !resolved.error &&
+            !item.command &&
+            !resolved.input &&
+            !resolved.output &&
+            resolved.outputSpans.length === 0
+          }
+        >
           <CodePayloadBlock text={formatStructuredJsonText(resolved.result)} />
         </PayloadSection>
       )}
@@ -404,7 +478,7 @@ export function TraceInspectorPayload({
             {t("trace.detailTruncatedNotice")}
           </p>
         )}
-        <PayloadSection title={t("trace.sectionContent")}>
+        <PayloadSection title={t("trace.sectionContent")} first>
           <div className="max-w-prose whitespace-pre-wrap break-words text-base leading-[1.7] text-foreground">
             {resolved.text || t("trace.emptyPayload")}
           </div>
@@ -414,7 +488,7 @@ export function TraceInspectorPayload({
   }
   if (item.kind === "assistant_text") {
     return (
-      <PayloadSection title={t("trace.sectionContent")}>
+      <PayloadSection title={t("trace.sectionContent")} first>
         <MarkdownContent content={item.text} />
       </PayloadSection>
     );
@@ -434,18 +508,24 @@ export function TraceInspectorPayload({
           />
         )}
         {item.promptPreview && (
-          <PayloadSection title={t("trace.sectionPrompt")}>
+          <PayloadSection title={t("trace.sectionPrompt")} first={!item.error}>
             <p className="m-0 whitespace-pre-wrap break-words text-sm leading-[1.6] text-muted-foreground">
               {item.promptPreview}
             </p>
           </PayloadSection>
         )}
         {item.summary && (
-          <PayloadSection title={t("trace.sectionResult")}>
+          <PayloadSection
+            title={t("trace.sectionResult")}
+            first={!item.error && !item.promptPreview}
+          >
             <MarkdownContent content={item.summary} />
           </PayloadSection>
         )}
-        <PayloadSection title={t("trace.sectionSubagentTrace")}>
+        <PayloadSection
+          title={t("trace.sectionSubagentTrace")}
+          first={!item.error && !item.promptPreview && !item.summary}
+        >
           <SubagentTraceList
             items={item.traceItems}
             omittedCount={item.traceOmittedCount}
@@ -469,7 +549,7 @@ export function TraceInspectorPayload({
   }
   if (item.kind === "plan_update") {
     return (
-      <PayloadSection title={t("trace.sectionPlan")}>
+      <PayloadSection title={t("trace.sectionPlan")} first>
         {item.explanation && (
           <p className="mb-2 text-sm text-muted-foreground">
             {item.explanation}
@@ -478,15 +558,22 @@ export function TraceInspectorPayload({
         <ul className="m-0 list-none space-y-1.5 p-0 text-sm text-foreground">
           {item.steps.map((planStep) => (
             <li key={planStep.id} className="flex items-start gap-2">
-              <span className="mt-0.5 font-mono text-xs text-subtle-foreground">
-                [
-                {planStep.status === "completed"
-                  ? "x"
-                  : planStep.status === "in_progress"
-                    ? "~"
-                    : " "}
-                ]
-              </span>
+              {planStep.status === "completed" ? (
+                <CheckCircle2
+                  aria-hidden="true"
+                  className="mt-0.5 size-3.5 shrink-0 text-success"
+                />
+              ) : planStep.status === "in_progress" ? (
+                <AppSpinner
+                  aria-hidden="true"
+                  className="mt-0.5 size-3.5 shrink-0 text-info-surface-foreground"
+                />
+              ) : (
+                <Circle
+                  aria-hidden="true"
+                  className="mt-0.5 size-3.5 shrink-0 text-subtle-foreground"
+                />
+              )}
               <span>{planStep.content}</span>
             </li>
           ))}
@@ -509,7 +596,7 @@ export function TraceInspectorPayload({
           />
         )}
         {item.summary && (
-          <PayloadSection title={t("trace.sectionContent")}>
+          <PayloadSection title={t("trace.sectionContent")} first={!item.error}>
             <MarkdownContent content={item.summary} />
           </PayloadSection>
         )}

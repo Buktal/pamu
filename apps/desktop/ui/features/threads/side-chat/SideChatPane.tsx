@@ -82,9 +82,9 @@ export function SideChatPane({
           <Button
             type="button"
             variant="outline"
-            size="xs"
+            size="sm"
             onClick={session.handleNewSideChat}
-            className="shrink-0 gap-1"
+            className="h-7 shrink-0 gap-1"
           >
             <Plus className="size-3.5" />
             <span>{t("sideChat.newButton")}</span>
@@ -118,7 +118,7 @@ export function SideChatPane({
         )}
       </div>
 
-      <div className="shrink-0 border-t border-border-subtle p-2.5">
+      <div className="shrink-0 p-2.5">
         <ComposerTray
           editorKey={`side-chat:${tab.tabId}`}
           editorRef={session.editorRef}
@@ -155,11 +155,10 @@ export function SideChatPane({
           onPermissionModeChange={(mode) =>
             void session.handlePermissionModeChange(mode)
           }
-          onExecutionSettingsChange={(next) => {
-            session.setModelId(next.modelId);
-            session.setReasoningEffort(next.reasoningEffort);
-          }}
-          className="relative flex flex-col gap-2.5 rounded-2xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
+          onExecutionSettingsChange={(next) =>
+            void session.handleExecutionSettingsChange(next)
+          }
+          className="relative flex flex-col gap-2.5 rounded-xl border-[0.5px] border-input-border bg-input p-3 shadow-composer-soft transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
           submitControl={
             isRunning ? (
               <Button

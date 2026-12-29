@@ -496,7 +496,7 @@ describe("Running tool progress bar and 32px frosted plan capsule", () => {
       ],
       updatedAt: 1_700_000_000_000,
     };
-    const html = renderHtml(<ExecutionPlanCapsule plan={plan} inline />);
+    const html = renderHtml(<ExecutionPlanCapsule plan={plan} />);
     expect(html).toContain('data-testid="execution-plan-capsule"');
     expect(html).toContain("h-8");
     expect(html).not.toContain("backdrop-blur-md");

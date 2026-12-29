@@ -26,11 +26,11 @@ import {
   AppDialogBody,
   AppDialogContent,
   AppDialogDescription,
+  AppDialogFooter,
   AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog } from "@/components/ui/dialog";
 import type { SearchTargetHighlight } from "@/features/threads/timeline/timelineModel";
 import type { TranslationKey } from "@/i18n";
@@ -61,13 +61,18 @@ function CopyDiagnosticsButton({
   copied,
   onClick,
   testId,
-}: CopyDiagnosticsButtonProps) {
+  variant = "ghost",
+  size = "xs",
+}: CopyDiagnosticsButtonProps & {
+  variant?: "ghost" | "outline";
+  size?: "xs" | "sm";
+}) {
   const { t } = useTranslation();
   return (
     <Button
       type="button"
-      variant="outline"
-      size="xs"
+      variant={variant}
+      size={size}
       data-testid={testId}
       onClick={onClick}
       className="gap-1.5"
@@ -168,11 +173,11 @@ function TurnFailureActions({
       {showProviderRecovery && onOpenMarketplace && (
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="xs"
           data-testid="turn-failure-marketplace-button"
           onClick={onOpenMarketplace}
-          className="gap-1.5"
+          className="gap-1.5 text-muted-foreground hover:text-foreground"
         >
           <Store />
           <span>{t("usage.recoveryOpenMarketplace")}</span>
@@ -182,11 +187,11 @@ function TurnFailureActions({
       {hasDetails && (
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="xs"
           data-testid="turn-failure-details-button"
           onClick={onOpenDetails}
-          className="gap-1.5"
+          className="gap-1.5 text-muted-foreground hover:text-foreground"
         >
           <FileText />
           <span>{t("thread.failureViewDetails")}</span>
@@ -197,15 +202,16 @@ function TurnFailureActions({
         copied={copied}
         onClick={onCopyDiagnostics}
         testId="turn-failure-copy-button"
+        variant="ghost"
       />
 
       <Button
         type="button"
-        variant="outline"
+        variant="ghost"
         size="xs"
         data-testid="turn-failure-report-issue-button"
         onClick={onReportIssue}
-        className="gap-1.5"
+        className="gap-1.5 text-muted-foreground hover:text-foreground"
       >
         <Bug />
         <span>{t("thread.failureReportIssue")}</span>
@@ -223,6 +229,7 @@ function TurnFailureDetailModal({
   modalDetailText,
   copied,
   onCopyDiagnostics,
+  onReportIssue,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -231,6 +238,7 @@ function TurnFailureDetailModal({
   modalDetailText: string;
   copied: boolean;
   onCopyDiagnostics: () => void;
+  onReportIssue: () => void;
 }) {
   const { t } = useTranslation();
 
@@ -238,10 +246,10 @@ function TurnFailureDetailModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AppDialogContent
         data-testid="turn-failure-modal"
-        className="flex max-h-[85dvh] max-w-2xl flex-col gap-4 overflow-hidden sm:max-w-2xl"
+        className="flex max-h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
       >
-        <AppDialogHeader className="shrink-0 gap-1.5">
-          <AppDialogTitle className="text-lg">
+        <AppDialogHeader flush className="shrink-0 gap-1">
+          <AppDialogTitle className="text-xl">
             {t("thread.failureModalTitle")}
           </AppDialogTitle>
           <AppDialogDescription>
@@ -249,24 +257,23 @@ function TurnFailureDetailModal({
           </AppDialogDescription>
         </AppDialogHeader>
 
-        <AppDialogBody className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs text-muted-foreground">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium text-foreground">
-                {categoryName}
-              </span>
-              <span>{t("thread.failureErrorIdLabel")}</span>
-              <code
-                data-testid="turn-failure-error-id"
-                className="font-mono tabular-nums text-foreground"
-              >
-                {detail.errorId}
-              </code>
-            </div>
-            <CopyDiagnosticsButton
-              copied={copied}
-              onClick={onCopyDiagnostics}
-            />
+        <AppDialogBody className="flex flex-col gap-3 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-surface-recessed px-3 py-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">{categoryName}</span>
+            {detail.code && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono">{detail.code}</span>
+              </>
+            )}
+            <span aria-hidden="true">·</span>
+            <span>{t("thread.failureErrorIdLabel")}</span>
+            <code
+              data-testid="turn-failure-error-id"
+              className="font-mono tabular-nums text-foreground"
+            >
+              {detail.errorId}
+            </code>
           </div>
 
           {detail.rawDetailTruncated && (
@@ -278,10 +285,37 @@ function TurnFailureDetailModal({
             />
           )}
 
-          <pre className="pamu-code-body m-0 overflow-auto rounded-xl border border-border-subtle bg-panel p-3 font-mono whitespace-pre-wrap break-words text-foreground [scrollbar-gutter:stable]">
+          <pre className="pamu-code-body m-0 overflow-auto rounded-lg bg-surface-recessed p-3 font-mono whitespace-pre-wrap break-words text-foreground">
             {modalDetailText}
           </pre>
         </AppDialogBody>
+
+        <AppDialogFooter flush={false} className="shrink-0">
+          <CopyDiagnosticsButton
+            copied={copied}
+            onClick={onCopyDiagnostics}
+            variant="ghost"
+            size="sm"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onReportIssue}
+            className="gap-1.5"
+          >
+            <Bug />
+            <span>{t("thread.failureReportIssue")}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+          >
+            {t("common.close")}
+          </Button>
+        </AppDialogFooter>
       </AppDialogContent>
     </Dialog>
   );
@@ -353,27 +387,26 @@ function TurnFailureHeader({
     <div className="flex items-start gap-2.5">
       <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive-surface-foreground" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <StatusBadge tone="destructive" className="border-0">
-            {categoryName}
-          </StatusBadge>
+        <div className="flex flex-wrap items-baseline gap-1.5 text-sm">
+          <span className="font-medium text-foreground">{categoryName}</span>
           {detail.code && (
             <span className="font-mono text-xs text-muted-foreground">
-              {detail.code}
+              · {detail.code}
             </span>
           )}
           {remainingResetMs !== null && remainingResetMs > 0 && (
             <span
               data-testid="turn-failure-reset-hint"
-              className="rounded-full bg-warning-surface px-2 py-0.5 font-mono text-xs tabular-nums text-warning-surface-foreground"
+              className="font-mono text-xs tabular-nums text-warning-surface-foreground"
             >
+              ·{" "}
               {t("provider.quotaResetIn", {
                 countdown: formatCountdownMs(remainingResetMs),
               })}
             </span>
           )}
         </div>
-        <p className="m-0 text-sm whitespace-pre-wrap break-words text-foreground">
+        <p className="m-0 text-sm whitespace-pre-wrap break-words text-muted-foreground">
           {summaryText}
         </p>
       </div>
@@ -460,7 +493,7 @@ export function TurnFailureCard({
       data-search-target-id={targetId}
       data-failure-category={detail.category}
       className={cn(
-        "flex flex-col gap-2.5 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-foreground",
+        "flex flex-col gap-2.5 rounded-xl border border-destructive/20 bg-surface px-3.5 py-2.5 text-foreground",
         searchHighlight === "active" && "ring-1 ring-ring",
         searchHighlight === "match" && "ring-1 ring-border-hover",
       )}
@@ -508,6 +541,7 @@ export function TurnFailureCard({
         modalDetailText={modalDetailText}
         copied={copied}
         onCopyDiagnostics={handleCopyDiagnostics}
+        onReportIssue={handleReportIssue}
       />
     </div>
   );

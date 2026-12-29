@@ -468,7 +468,9 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
     expect(plusHtml).toContain('data-testid="composer-plus-add-attachments"');
     expect(plusHtml).toContain('data-testid="composer-plus-insert-mention"');
     expect(plusHtml).toContain('data-testid="composer-plus-insert-slash"');
-    expect(plusHtml).toContain('data-testid="composer-plus-shortcut-hints"');
+    expect(plusHtml).not.toContain(
+      'data-testid="composer-plus-shortcut-hints"',
+    );
 
     // Narrow 800x560 with 1.3x expanded strings collapses deterministically to 0px overflow.
     const makeNode = (

@@ -223,16 +223,16 @@ export function ToolCallDetailPanel({
   return (
     <div
       data-testid="tool-call-detail"
-      className="ml-5 flex flex-col gap-2 rounded-xl border border-border-subtle bg-panel p-2.5"
+      className="ml-5 flex flex-col gap-3 rounded-xl border border-border bg-panel px-4 py-3"
     >
       <ToolDetailLoadState detailEntry={detailEntry} onRetry={onRetryDetail} />
 
       {nonCommandSummary && nonCommandSummary.fileChanges.length > 0 && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <span className="text-xs font-medium text-subtle-foreground">
             {t("thread.toolKindFileChange")}
           </span>
-          <ul className="m-0 flex list-none flex-col gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 p-0">
+          <ul className="m-0 flex list-none flex-col divide-y divide-border-subtle p-0">
             {nonCommandSummary.fileChanges.map((entry) => {
               const fileName = entry.path.split(/[\\/]/).pop() ?? entry.path;
               const target = workspaceCtx
@@ -252,14 +252,17 @@ export function ToolCallDetailPanel({
                     <span className="min-w-0 truncate">{entry.path}</span>
                   </span>
                   {entry.action && (
-                    <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0.5 text-xs text-muted-foreground">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {entry.action}
                     </span>
                   )}
                 </>
               );
               return (
-                <li key={`${entry.action ?? "edit"}-${entry.path}`}>
+                <li
+                  key={`${entry.action ?? "edit"}-${entry.path}`}
+                  className="py-1 first:pt-0 last:pb-0"
+                >
                   {target && workspaceCtx ? (
                     <Pressable
                       type="button"
@@ -271,12 +274,12 @@ export function ToolCallDetailPanel({
                           preferExternalEditor: event.metaKey || event.ctrlKey,
                         });
                       }}
-                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-0.5 text-left font-mono text-xs text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-left font-mono text-xs text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {rowInner}
                     </Pressable>
                   ) : (
-                    <div className="flex items-center justify-between gap-2 px-2 py-0.5 font-mono text-xs text-foreground">
+                    <div className="flex items-center justify-between gap-2 px-1.5 py-0.5 font-mono text-xs text-foreground">
                       {rowInner}
                     </div>
                   )}
@@ -291,13 +294,13 @@ export function ToolCallDetailPanel({
         (nonCommandSummary &&
         nonCommandSummary.keyValues.length > 0 &&
         !effectiveInputTruncated ? (
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-3 first:border-t-0 first:pt-0">
             <span className="text-xs font-medium text-subtle-foreground">
               {t("thread.toolSectionInput")}
             </span>
             <dl
               data-conversation-selectable="tool"
-              className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-2 text-xs"
+              className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs"
             >
               {nonCommandSummary.keyValues.map((kv) => (
                 <div key={kv.key} className="contents">
@@ -317,8 +320,12 @@ export function ToolCallDetailPanel({
         ))}
 
       {effectiveOutput && (
-        <div data-conversation-selectable="tool">
+        <div
+          data-conversation-selectable="tool"
+          className="border-t border-border-subtle pt-3 first:border-t-0 first:pt-0"
+        >
           <AnsiOutputBox
+            variant="inline"
             text={effectiveOutput}
             streaming={isRunning}
             truncated={effectiveOutputTruncated}
@@ -334,7 +341,7 @@ export function ToolCallDetailPanel({
       )}
 
       {effectiveError && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-3 first:border-t-0 first:pt-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-destructive-surface-foreground">
               {t("thread.toolSectionError")}
@@ -347,7 +354,7 @@ export function ToolCallDetailPanel({
           </div>
           <pre
             data-conversation-selectable="tool"
-            className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg border border-destructive/30 bg-destructive-surface px-2.5 py-2 font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
+            className="pamu-code-body m-0 max-h-48 overflow-auto font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground"
           >
             {effectiveError}
           </pre>
@@ -367,7 +374,7 @@ export function ToolCallDetailPanel({
   );
 }
 
-// Renders a bounded monospace detail section for structured tool inputs and results.
+// Renders a bounded monospace detail section for structured tool inputs and results separated by hairlines.
 function StructuredDetailBlock({
   label,
   content,
@@ -376,18 +383,16 @@ function StructuredDetailBlock({
   content: string;
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-3 first:border-t-0 first:pt-0">
       <span className="text-xs font-medium text-subtle-foreground">
         {label}
       </span>
-      <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
-        <pre
-          data-conversation-selectable="tool"
-          className="pamu-code-body m-0 max-h-56 overflow-auto px-2.5 py-2 font-mono whitespace-pre-wrap break-words text-foreground"
-        >
-          {content}
-        </pre>
-      </div>
+      <pre
+        data-conversation-selectable="tool"
+        className="pamu-code-body m-0 max-h-56 overflow-auto font-mono whitespace-pre-wrap break-words text-foreground"
+      >
+        {content}
+      </pre>
     </div>
   );
 }

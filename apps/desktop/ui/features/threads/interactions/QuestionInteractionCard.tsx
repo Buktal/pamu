@@ -45,11 +45,11 @@ import { SubagentOriginBadge } from "./SubagentOriginBadge";
 type QuestionRequest = Extract<InteractionRequest, { kind: "question" }>;
 
 const stepPillVariants = cva(
-  "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs transition-colors",
+  "inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded-md border px-2 text-xs transition-colors",
   {
     variants: {
       state: {
-        active: "border-foreground bg-selected font-medium text-foreground",
+        active: "border-primary/40 bg-selected font-medium text-foreground",
         answered:
           "border-success/30 bg-success-surface text-success-surface-foreground",
         idle: "border-border-subtle bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -203,7 +203,6 @@ function QuestionOptionsList({
 function QuestionCustomTextInput({
   question,
   customText,
-  isTextModeActive,
   isCurrentRevealed,
   submitting,
   onTextChange,
@@ -214,7 +213,6 @@ function QuestionCustomTextInput({
 }: {
   question: QuestionItem;
   customText: string;
-  isTextModeActive: boolean;
   isCurrentRevealed: boolean;
   submitting: boolean;
   onTextChange: (text: string) => void;
@@ -226,21 +224,10 @@ function QuestionCustomTextInput({
   onToggleReveal: () => void;
 }) {
   const { t } = useTranslation();
-  const hasActiveTextBorder = isTextModeActive && customText.trim().length > 0;
   return (
     <div className="flex flex-col gap-1">
-      {question.options.length > 0 && (
-        <span className="text-xs text-muted-foreground">
-          {t("thread.questionCustomInputLabel")}
-        </span>
-      )}
       {question.sensitive ? (
-        <AppInputGroup
-          className={cn(
-            "h-auto rounded-xl bg-surface px-1.5 py-0.5",
-            hasActiveTextBorder ? "border-foreground" : "border-border-subtle",
-          )}
-        >
+        <AppInputGroup className="h-auto rounded-xl border-border-subtle bg-surface px-1.5 py-0.5">
           <AppInputGroupInput
             type={isCurrentRevealed ? "text" : "password"}
             value={customText}
@@ -286,10 +273,7 @@ function QuestionCustomTextInput({
           onKeyDown={onKeyDown}
           placeholder={t("thread.questionCustomInputPlaceholder")}
           aria-label={question.prompt}
-          className={cn(
-            "min-h-0 w-full resize-none rounded-xl bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-2 focus-visible:ring-ring/50 md:text-sm",
-            hasActiveTextBorder ? "border-foreground" : "border-border-subtle",
-          )}
+          className="min-h-0 w-full resize-none rounded-xl border-border-subtle bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-2 focus-visible:ring-ring/50 md:text-sm"
         />
       )}
     </div>
@@ -414,8 +398,6 @@ export function QuestionInteractionCard({
   const selectedOptionIds =
     currentAnswer?.mode === "choices" ? currentAnswer.optionIds : [];
   const customText = currentAnswer?.text ?? "";
-  const isTextModeActive =
-    currentAnswer?.mode === "text" || currentQuestion.options.length === 0;
   const isLastStep = currentIndex === questions.length - 1;
   const isCurrentRevealed = revealedByQuestionId[currentQuestion.id] === true;
 
@@ -488,7 +470,7 @@ export function QuestionInteractionCard({
     <section
       aria-label={t("thread.questionCardTitle")}
       onKeyDown={handleCardKeyDown}
-      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 shadow-xs"
+      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -557,18 +539,11 @@ export function QuestionInteractionCard({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-1 [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain pr-1">
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-base font-medium leading-snug text-foreground">
             {currentQuestion.prompt}
           </p>
-          <StatusBadge tone="neutral" className="font-normal">
-            {currentQuestion.options.length === 0
-              ? t("thread.questionTextHint")
-              : currentQuestion.multiple
-                ? t("thread.questionMultiHint")
-                : t("thread.questionSingleHint")}
-          </StatusBadge>
           {!currentQuestion.required && (
             <StatusBadge tone="neutral" className="font-normal">
               {t("thread.questionOptionalHint")}
@@ -594,7 +569,6 @@ export function QuestionInteractionCard({
           <QuestionCustomTextInput
             question={currentQuestion}
             customText={customText}
-            isTextModeActive={isTextModeActive}
             isCurrentRevealed={isCurrentRevealed}
             submitting={submitting}
             onTextChange={handleTextChange}

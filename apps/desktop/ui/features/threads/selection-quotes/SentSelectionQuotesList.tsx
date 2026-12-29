@@ -52,7 +52,7 @@ export function SentSelectionQuotesList({
               render={
                 <span
                   data-testid="sent-selection-quote-chip"
-                  className="inline-flex h-6 max-w-64 cursor-default items-center gap-1.5 rounded-full bg-surface px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                  className="inline-flex h-6 max-w-64 cursor-default items-center gap-1.5 rounded-full border border-border-subtle bg-background/75 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-hover hover:text-foreground"
                 />
               }
             >
@@ -65,7 +65,7 @@ export function SentSelectionQuotesList({
             <AppHoverCardContent
               side="top"
               align="start"
-              className="w-80 rounded-xl border border-border bg-popover p-3 text-xs shadow-md"
+              className="w-80 rounded-xl border border-border bg-popover p-3 text-sm shadow-md"
             >
               <SelectionQuoteHoverCardBody quote={quote} originLabel={origin} />
             </AppHoverCardContent>

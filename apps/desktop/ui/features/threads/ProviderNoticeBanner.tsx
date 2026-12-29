@@ -4,7 +4,8 @@
  */
 import type { ProviderNotice } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { AlertTriangle, X } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, X } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { providerNoticeKey } from "@/agent/projection";
 import { Button } from "@/components/Button";
@@ -122,6 +123,7 @@ export function ProviderNoticeBanner({
   notices,
 }: ProviderNoticeBannerProps) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
   const dismissedNoticeKeys = useLifecycleStore(
     (state) => state.dismissedProviderNoticeKeys,
   );
@@ -136,13 +138,19 @@ export function ProviderNoticeBanner({
   );
   if (visibleNotices.length === 0) return null;
 
+  const displayedNotices =
+    visibleNotices.length > 1 && !expanded
+      ? visibleNotices.slice(0, 1)
+      : visibleNotices;
+  const hiddenCount = visibleNotices.length - displayedNotices.length;
+
   return (
     <div
       className="flex shrink-0 flex-col px-6 pt-3"
       data-testid="provider-notice-banner"
     >
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-2">
-        {visibleNotices.map((notice) => {
+        {displayedNotices.map((notice) => {
           const key = providerNoticeKey(notice);
           const { title, description } = formatProviderNotice(notice, t);
           return (
@@ -155,15 +163,39 @@ export function ProviderNoticeBanner({
               description={description}
               data-testid={`provider-notice-${notice.kind}`}
               action={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t("thread.providerNoticeDismissAction")}
-                  onClick={() => dismissProviderNotice(threadId, key)}
-                >
-                  <X />
-                </Button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {visibleNotices.length > 1 &&
+                    notice === displayedNotices[0] && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        aria-expanded={expanded}
+                        onClick={() => setExpanded((prev) => !prev)}
+                        className="gap-1 text-warning-surface-foreground"
+                      >
+                        {expanded ? (
+                          <ChevronDown className="size-3" />
+                        ) : (
+                          <ChevronRight className="size-3" />
+                        )}
+                        <span className="tabular-nums">
+                          {expanded
+                            ? t("thread.approvalDetailsHide")
+                            : `+${hiddenCount}`}
+                        </span>
+                      </Button>
+                    )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t("thread.providerNoticeDismissAction")}
+                    onClick={() => dismissProviderNotice(threadId, key)}
+                  >
+                    <X />
+                  </Button>
+                </div>
               }
             />
           );

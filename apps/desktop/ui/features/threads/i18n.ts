@@ -50,6 +50,8 @@ export const threadsLocale = defineLocaleBundle({
       queuedFollowupsPausedFailed: "上条回复未完成，队列已暂停",
       resumeQueuedFollowupsAction: "继续发送",
       followupQueueFull: "待发送队列已满（最多 {{max}} 条）",
+      followupInterruptRestoreFailed:
+        "中断后未能将原消息放回输入框，请复制保存",
       followupAttachmentsBlocked:
         "请等待附件准备完成或移除失败/超限附件后再操作",
       followupProviderSwitchBlocked:
@@ -405,6 +407,8 @@ export const threadsLocale = defineLocaleBundle({
       queuedFollowupsPausedFailed: "Previous reply failed — queue paused",
       resumeQueuedFollowupsAction: "Resume",
       followupQueueFull: "Follow-up queue is full (up to {{max}} messages)",
+      followupInterruptRestoreFailed:
+        "Could not restore the interrupted message to the composer. Copy it to keep a backup.",
       followupAttachmentsBlocked:
         "Wait for attachments to finish adding or remove failed/oversized items first.",
       followupProviderSwitchBlocked:

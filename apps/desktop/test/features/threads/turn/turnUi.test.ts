@@ -463,7 +463,7 @@ describe("History Paging & Mod+F Scope UI", () => {
     expect(runningHtml).toContain('data-testid="subagent-summary-row"');
     expect(runningHtml).toContain('data-subagent-status="running"');
     expect(runningHtml).toContain("Researcher");
-    expect(runningHtml).toContain("Inspect auth middleware");
+    expect(runningHtml).toContain("Reading auth.ts");
     expect(runningHtml).toContain('data-testid="subagent-live-step"');
 
     const failedItem: Extract<TurnItem, { kind: "subagent_summary" }> = {
@@ -839,10 +839,24 @@ describe("ProviderNoticeBanner", () => {
       },
     ];
 
-    const html = renderToStaticMarkup(
+    const collapsedHtml = renderToStaticMarkup(
       createElement(ProviderNoticeBanner, { threadId: "t-1", notices }),
     );
-    expect(html).toContain('data-testid="provider-notice-banner"');
+    expect(collapsedHtml).toContain('data-testid="provider-notice-banner"');
+    expect(collapsedHtml).toContain(
+      'data-testid="provider-notice-permission_downgraded"',
+    );
+    expect(collapsedHtml).toContain(`+${notices.length - 1}`);
+    const html = notices
+      .map((notice) =>
+        renderToStaticMarkup(
+          createElement(ProviderNoticeBanner, {
+            threadId: "t-1",
+            notices: [notice],
+          }),
+        ),
+      )
+      .join("\n");
     expect(html).toContain(
       'data-testid="provider-notice-permission_downgraded"',
     );

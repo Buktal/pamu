@@ -124,7 +124,7 @@ function HistoryDocumentAttachment({
         data-attachment-kind="file"
         title={`${attachment.fileName} (${formatAttachmentBytes(attachment.sizeBytes)})`}
         onClick={() => setPreviewOpen(true)}
-        className="inline-flex h-8 max-w-52 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 text-sm text-foreground transition-colors hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex h-8 max-w-52 cursor-pointer items-center gap-1.5 rounded-lg bg-surface px-2.5 text-sm text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <WorkspaceFileIcon
           name={attachment.fileName}
@@ -198,7 +198,7 @@ export function TurnAttachmentsList({
             data-testid={`turn-attachment-${attachment.id}`}
             data-attachment-kind="file"
             title={`${attachment.fileName} (${formatAttachmentBytes(attachment.sizeBytes)})`}
-            className="inline-flex h-8 max-w-52 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 text-sm text-foreground"
+            className="inline-flex h-8 max-w-52 items-center gap-1.5 rounded-lg bg-surface px-2.5 text-sm text-foreground"
           >
             <WorkspaceFileIcon
               name={attachment.fileName}

@@ -15,6 +15,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleX,
+  Eye,
   RefreshCw,
   Search,
   Star,
@@ -35,9 +36,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge } from "@/components/StatusBadge";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
 
@@ -260,7 +259,7 @@ export function ModelPickerInstanceList({
           >
             <ChevronLeft className="size-3.5 shrink-0" />
             <span className="truncate">
-              {t("providerSwitch.switchProviderHeading")}
+              {t("providerSwitch.switchProviderBack")}
             </span>
           </Pressable>
           {onOpenProviderSettings && (
@@ -311,7 +310,7 @@ export function ModelPickerInstanceList({
                 {option.displayName}
               </span>
               {showKindBadge && (
-                <span className="shrink-0 rounded-full bg-surface px-1.5 py-px text-xs font-medium text-muted-foreground">
+                <span className="shrink-0 text-xs text-subtle-foreground">
                   {kindLabel}
                 </span>
               )}
@@ -353,11 +352,8 @@ export function ModelPickerSearchBar({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center gap-2 py-1 pl-2">
-      <span className="shrink-0 py-1 text-sm font-normal text-muted-foreground">
-        {t("composer.modelPickerHeading")}
-      </span>
-      <AppInputGroup className="h-7 min-w-0 flex-1 rounded-full border-transparent bg-transparent shadow-none hover:border-border focus-within:border-border focus-within:bg-transparent">
+    <div className="px-1 py-1">
+      <AppInputGroup className="h-7 w-full rounded-lg border-transparent bg-transparent shadow-none hover:border-border focus-within:border-border focus-within:bg-transparent">
         <InputGroupAddon align="inline-start">
           <Search
             aria-hidden="true"
@@ -520,28 +516,33 @@ export function ModelOptionList({
             aria-selected={isSelected}
             data-testid={`model-option-${model.id}`}
             onClick={() => onChooseModel(model)}
-            className="relative flex min-h-8 w-full items-center justify-between gap-2 rounded-md py-1.5 pr-8 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none"
+            className="relative flex min-h-8 w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 pl-2 text-left text-base text-popover-foreground transition-colors hover:bg-menu-hover focus-visible:bg-menu-hover focus-visible:outline-none"
           >
-            <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex min-w-0 items-center gap-1.5">
-                {isFavorite && (
-                  <Star
-                    aria-hidden="true"
-                    className="size-3 shrink-0 fill-current text-foreground"
-                  />
-                )}
                 <span className="truncate text-base font-normal text-foreground">
                   {model.displayName}
                 </span>
                 {model.supportsVision && (
-                  <StatusBadge
-                    tone="neutral"
-                    shape="pill"
-                    data-testid="model-vision-badge"
-                    className="shrink-0 border border-border bg-surface px-1.5 py-px text-xs font-medium text-muted-foreground"
-                  >
-                    {t("composer.modelPickerVisionBadge")}
-                  </StatusBadge>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          role="img"
+                          data-testid="model-vision-badge"
+                          aria-label={t("composer.modelPickerVisionBadge")}
+                          className="inline-flex shrink-0 items-center text-muted-foreground"
+                        />
+                      }
+                    >
+                      <Eye className="size-3.5" aria-hidden="true" />
+                    </TooltipTrigger>
+                    <AppTooltipContent side="top">
+                      <span className="text-sm">
+                        {t("composer.modelPickerVisionBadge")}
+                      </span>
+                    </AppTooltipContent>
+                  </Tooltip>
                 )}
               </div>
               {model.description && (
@@ -550,9 +551,17 @@ export function ModelOptionList({
                 </span>
               )}
             </div>
-            {isSelected && (
-              <Check className="absolute right-2 size-4 shrink-0 text-muted-foreground" />
-            )}
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {isFavorite && (
+                <Star
+                  aria-hidden="true"
+                  className="size-3 shrink-0 fill-current text-muted-foreground"
+                />
+              )}
+              {isSelected && (
+                <Check className="size-4 shrink-0 text-muted-foreground" />
+              )}
+            </div>
           </Pressable>
         );
       })}
@@ -563,15 +572,11 @@ export function ModelOptionList({
           aria-live="polite"
           className="flex flex-col gap-1 px-2 py-1"
         >
-          <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
-            <AppSpinner className="size-3.5" />
-            <span>{t("composer.modelPickerLoading")}</span>
-          </div>
           {[0, 1, 2].map((index) => (
             <div
               key={index}
               aria-hidden="true"
-              className="h-10 rounded-md bg-surface/80 animate-pulse"
+              className="h-9 rounded-md bg-surface/80 animate-pulse motion-reduce:animate-none"
             />
           ))}
         </div>

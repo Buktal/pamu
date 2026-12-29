@@ -346,7 +346,7 @@ export function ModelPickerContent({
         ref={contentRootRef}
         data-testid="model-picker-content"
         onKeyDownCapture={handleContentKeyDownCapture}
-        className="flex w-72 flex-col overflow-hidden rounded-lg bg-menu p-1"
+        className="flex w-72 flex-col overflow-hidden rounded-lg p-1"
       >
         <ModelPickerInstanceList
           switcher={inlineProviderSwitcher}
@@ -363,7 +363,7 @@ export function ModelPickerContent({
       ref={contentRootRef}
       data-testid="model-picker-content"
       onKeyDownCapture={handleContentKeyDownCapture}
-      className="relative flex w-72 flex-col rounded-lg bg-menu p-1"
+      className="relative flex w-72 flex-col rounded-lg p-1"
     >
       <ModelPickerHeader
         providerLabel={providerLabel}

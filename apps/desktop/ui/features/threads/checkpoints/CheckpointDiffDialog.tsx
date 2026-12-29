@@ -278,7 +278,7 @@ export function CheckpointDiffDialogBody({
 
       <AppDialogFooter
         flush={false}
-        className="shrink-0 flex-row items-center justify-end gap-2"
+        className="shrink-0 flex-row items-center justify-end gap-2 bg-transparent"
       >
         <Button type="button" variant="outline" onClick={onClose}>
           {t("checkpoints.diffClose")}
@@ -362,7 +362,7 @@ export function CheckpointDiffDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AppDialogContent
         aria-label={t("checkpoints.diffDialogAriaLabel", { path: file.path })}
-        className="flex h-[min(85dvh,46rem)] max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl"
+        className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 max-w-4xl sm:max-w-4xl"
       >
         <CheckpointDiffDialogBody
           file={file}

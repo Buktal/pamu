@@ -602,7 +602,7 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
     );
     expect(popoverHtml).toContain('data-testid="composer-token-popover"');
     expect(popoverHtml).toContain('data-trigger="@"');
-    expect(popoverHtml).toContain("rounded-2xl");
+    expect(popoverHtml).toContain("rounded-xl");
     expect(popoverHtml).toContain("No matches");
 
     const slashHtml = renderToStaticMarkup(

@@ -29,31 +29,23 @@ export function EmptyThreadOverview({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8 [scrollbar-gutter:stable]">
-      <div className="flex w-full max-w-xl min-w-0 flex-col items-center gap-4">
-        <div className="flex flex-col items-center gap-1.5 text-center">
-          <h2 className="text-xl font-semibold text-foreground">
-            {t("thread.bindingHeading")}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {t("thread.bindingSubtitle")}
-          </p>
-        </div>
+      <div className="flex w-full max-w-xl min-w-0 flex-col items-center gap-2.5">
+        <h2 className="text-xl font-semibold text-foreground">
+          {t("thread.bindingHeading")}
+        </h2>
 
         <div
           data-testid="empty-thread-binding-pill"
-          className="flex max-w-full min-w-0 items-center gap-2 rounded-full border border-border-subtle bg-surface px-3.5 py-1.5 text-sm"
+          className="flex max-w-full min-w-0 items-center gap-2 text-sm text-muted-foreground"
         >
-          <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <span
-            title={executionPath}
-            className="min-w-0 max-w-full truncate text-foreground"
-          >
+          <FolderIcon className="size-3.5 shrink-0" />
+          <span title={executionPath} className="min-w-0 max-w-full truncate">
             {truncatePathMiddle(executionPath, 44)}
           </span>
           <span aria-hidden="true" className="text-border">
             ·
           </span>
-          <span className="shrink-0 font-medium text-muted-foreground">
+          <span className="shrink-0 font-medium text-foreground">
             {providerLabel}
           </span>
         </div>

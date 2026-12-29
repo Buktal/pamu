@@ -182,18 +182,18 @@ describe("provider switch & transparent handoff UI", () => {
     expect(repairStripHtml).toContain('data-testid="provider-switch-strip"');
     expect(repairStripHtml).not.toContain('data-testid="switch-strip-undo"');
 
-    // English Layer B terminology uses "reply(s)" rather than Layer A "turn(s)".
+    // English Layer B terminology omits verbose "reply(s)" and avoids Layer A "turn(s)".
     expect(
       i18n.getFixedT("en-US")("providerSwitch.stripFullSummaryHint", {
         count: 5,
       }),
-    ).toContain("reply(s)");
+    ).toBe("Carries 5 recent");
     expect(
       i18n.getFixedT("en-US")("providerSwitch.stripFullSummaryOmittedHint", {
         count: 5,
         omitted: 3,
       }),
-    ).toContain("reply(s)");
+    ).toBe("Carries 5 recent (3 omitted)");
   });
 
   test("HandoffDividerBody renders route, strategy, and expandable verbatim handoff text", () => {
@@ -280,9 +280,7 @@ describe("provider switch & transparent handoff UI", () => {
       }),
     );
     const deltaStripText = deltaStripHtml.replace(/<[^>]+>/g, " ");
-    expect(deltaStripText).toContain(
-      "下一条消息生效 · 恢复原对话并同步 2 次新回复",
-    );
+    expect(deltaStripText).toContain("恢复原对话并同步 2 次新回复");
     expect(deltaStripText).not.toMatch(/\b(turn|cursor)\b/i);
 
     const deltaDividerHtml = renderWithI18n(
@@ -313,7 +311,7 @@ describe("provider switch & transparent handoff UI", () => {
       i18n.getFixedT("en-US")("providerSwitch.stripDeltaResumeHint", {
         count: 2,
       }),
-    ).toContain("resumes earlier chat and syncs 2 new reply(s)");
+    ).toBe("Resumes earlier chat and syncs 2 new");
     expect(
       i18n.getFixedT("en-US")("providerSwitch.dividerStrategyDeltaResume"),
     ).toBe("Resumed & synced");

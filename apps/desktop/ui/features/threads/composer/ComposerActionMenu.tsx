@@ -6,7 +6,7 @@
 
 import type { SkillEntry, SkillReference } from "@pamu/contracts";
 import { cn } from "cn";
-import { AtSign, Paperclip, Plus, Sparkles, Terminal } from "lucide-react";
+import { AtSign, Paperclip, Plus, Terminal, WandSparkles } from "lucide-react";
 import { type ReactNode, type RefObject, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
@@ -49,6 +49,7 @@ function ActionPanelRow({
   icon,
   label,
   description,
+  shortcut,
   disabled = false,
   selected = false,
   onClick,
@@ -59,6 +60,7 @@ function ActionPanelRow({
   icon: ReactNode;
   label: string;
   description?: string;
+  shortcut?: string;
   disabled?: boolean;
   selected?: boolean;
   onClick: () => void;
@@ -91,6 +93,11 @@ function ActionPanelRow({
         <span className="min-w-0 flex-1 truncate text-sm text-subtle-foreground">
           {description}
         </span>
+      )}
+      {shortcut && (
+        <ShortcutKbd className="ml-auto h-5 min-w-5 shrink-0 border-0 bg-tag px-1 text-xs text-muted-foreground">
+          {shortcut}
+        </ShortcutKbd>
       )}
     </Pressable>
   );
@@ -153,6 +160,7 @@ export function ComposerActionMenuBody({
           testId="composer-plus-insert-mention"
           icon={<AtSign className="size-4" />}
           label={t("composer.plusInsertMention")}
+          shortcut="@"
           disabled={!workspaceAvailable}
           selected={activeIndex === mentionIdx}
           onHover={() => onHoverIndex?.(mentionIdx)}
@@ -163,6 +171,7 @@ export function ComposerActionMenuBody({
           testId="composer-plus-insert-slash"
           icon={<Terminal className="size-4" />}
           label={t("composer.plusInsertSlash")}
+          shortcut="/"
           selected={activeIndex === slashIdx}
           onHover={() => onHoverIndex?.(slashIdx)}
           onFocus={() => onHoverIndex?.(slashIdx)}
@@ -171,8 +180,9 @@ export function ComposerActionMenuBody({
         {onInsertSkill && (
           <ActionPanelRow
             testId="composer-plus-insert-skill"
-            icon={<Sparkles className="size-4" />}
+            icon={<WandSparkles className="size-4" />}
             label={t("composer.plusInsertSkill")}
+            shortcut="$"
             selected={activeIndex === skillTriggerIdx}
             onHover={() => onHoverIndex?.(skillTriggerIdx)}
             onFocus={() => onHoverIndex?.(skillTriggerIdx)}
@@ -192,7 +202,7 @@ export function ComposerActionMenuBody({
                 <ActionPanelRow
                   key={skill.id}
                   testId={`composer-plus-skill-${skill.name}`}
-                  icon={<Sparkles className="size-4" />}
+                  icon={<WandSparkles className="size-4" />}
                   label={skill.name}
                   description={skill.description}
                   selected={activeIndex === skillIdx}
@@ -206,30 +216,6 @@ export function ComposerActionMenuBody({
             })}
           </>
         )}
-      </div>
-
-      <div
-        data-testid="composer-plus-shortcut-hints"
-        className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border-subtle px-3.5 py-2.5 text-xs text-muted-foreground"
-      >
-        <span className="inline-flex shrink-0 items-center gap-1.5">
-          <ShortcutKbd className="size-5 shrink-0 px-0 text-xs text-foreground">
-            @
-          </ShortcutKbd>
-          <span>{t("composer.plusHintMention")}</span>
-        </span>
-        <span className="inline-flex shrink-0 items-center gap-1.5">
-          <ShortcutKbd className="size-5 shrink-0 px-0 text-xs text-foreground">
-            /
-          </ShortcutKbd>
-          <span>{t("composer.plusHintSlash")}</span>
-        </span>
-        <span className="inline-flex shrink-0 items-center gap-1.5">
-          <ShortcutKbd className="size-5 shrink-0 px-0 text-xs text-foreground">
-            $
-          </ShortcutKbd>
-          <span>{t("composer.plusHintSkill")}</span>
-        </span>
       </div>
     </div>
   );
@@ -344,7 +330,7 @@ export function ComposerActionMenu({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon"
+                  size="icon-md"
                   disabled={disabled}
                   data-testid={triggerTestId}
                   aria-label={t("composer.plusMenuLabel")}
@@ -367,10 +353,7 @@ export function ComposerActionMenu({
         sideOffset={6}
         data-testid="composer-plus-menu-content"
         onKeyDown={handlePanelKeyDown}
-        className={cn(
-          anchorRef ? "w-(--anchor-width) max-w-[calc(100vw-1rem)]" : "w-80",
-          "overflow-hidden rounded-xl border border-border bg-menu p-0 shadow-md",
-        )}
+        className="w-80 sm:w-96 max-w-[calc(100vw-1rem)] overflow-hidden rounded-xl border border-border bg-menu p-0 shadow-md"
       >
         <ComposerActionMenuBody
           workspaceAvailable={workspaceAvailable}

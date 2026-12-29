@@ -77,7 +77,6 @@ export function ForkDestinationMenu({
                 data-turn-id={turnId}
                 disabled={disabled}
                 aria-label={t("thread.forkFromTurnAction")}
-                title={tooltipText}
                 onClick={() => {
                   if (!disabled) {
                     onSelectTarget("current_root");
@@ -99,7 +98,7 @@ export function ForkDestinationMenu({
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <Tooltip>
+      <Tooltip open={open ? false : undefined}>
         <TooltipTrigger
           render={
             <DropdownMenuTrigger
@@ -129,7 +128,7 @@ export function ForkDestinationMenu({
         side="top"
         sideOffset={6}
         data-testid="fork-destination-menu"
-        className="w-72"
+        className="w-76 max-w-80"
       >
         <DropdownMenuGroup>
           <AppDropdownMenuItem
@@ -142,10 +141,10 @@ export function ForkDestinationMenu({
           >
             <FolderOpen className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium text-foreground">
+              <span className="whitespace-normal text-sm font-medium leading-snug text-foreground">
                 {t("thread.forkTargetCurrentRoot")}
               </span>
-              <span className="text-xs text-muted-foreground">
+              <span className="whitespace-normal text-xs leading-snug text-muted-foreground">
                 {t("thread.forkTargetCurrentRootHint")}
               </span>
             </div>
@@ -161,10 +160,10 @@ export function ForkDestinationMenu({
           >
             <FolderGit2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium text-foreground">
+              <span className="whitespace-normal text-sm font-medium leading-snug text-foreground">
                 {t("thread.forkTargetNewWorktree")}
               </span>
-              <span className="text-xs text-muted-foreground">
+              <span className="whitespace-normal text-xs leading-snug text-muted-foreground">
                 {t("thread.forkTargetNewWorktreeHint")}
               </span>
             </div>

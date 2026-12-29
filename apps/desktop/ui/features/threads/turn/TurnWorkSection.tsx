@@ -301,7 +301,7 @@ function PlanUpdateWorkRow({
         />
       </Pressable>
       <SmoothCollapsibleContent>
-        <ul className="m-0 ml-5 flex list-none flex-col gap-1 rounded-xl bg-surface px-3 py-2 p-0">
+        <ul className="m-0 flex list-none flex-col gap-1 rounded-xl bg-surface px-3 py-2">
           {item.steps.map((step) => (
             <li
               key={step.id}
@@ -394,7 +394,18 @@ function ActivityGroupRow({
     ? formatLiveWorkTicker(segment.latestActiveItem, t)
     : formatActivityGroupSummary(segment.summary, t);
 
-  const leadingIcon =
+  const dominantToolEntry = ACTIVITY_GROUP_KIND_ENTRIES.reduce<{
+    kind: ToolKind;
+    count: number;
+  } | null>((best, [kind]) => {
+    const count = segment.summary.counts[kind];
+    if (count > 0 && (!best || count > best.count)) {
+      return { kind, count };
+    }
+    return best;
+  }, null);
+
+  const leadingIcon = segment.isRunning ? (
     segment.latestActiveItem?.kind === "tool_call" ? (
       <ToolKindIcon
         kind={segment.latestActiveItem.toolKind}
@@ -404,7 +415,17 @@ function ActivityGroupRow({
       <Brain className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
     ) : (
       <ListTodo className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
-    );
+    )
+  ) : dominantToolEntry ? (
+    <ToolKindIcon
+      kind={dominantToolEntry.kind}
+      className="text-subtle-foreground transition-colors group-hover/activity:text-foreground"
+    />
+  ) : segment.summary.reasoningCount > 0 ? (
+    <Brain className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
+  ) : (
+    <ListTodo className="size-4 shrink-0 text-subtle-foreground transition-colors group-hover/activity:text-foreground" />
+  );
 
   return (
     <Collapsible

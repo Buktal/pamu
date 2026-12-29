@@ -31,8 +31,11 @@ export interface BuildThreadComposerPropsInput {
   session: ReturnType<typeof useThreadComposerSession>;
   composerEditorRef: RefObject<ComposerEditorHandle | null>;
   isRebuildingWorktree: boolean;
+  rebuildWorktreeError?: string | null;
   exitSettling: boolean;
   canRestoreArchived: boolean;
+  onRequestDeleteThread?: () => void;
+  archivedExtraActions?: React.ReactNode;
   promptHistory: readonly string[];
   followupQueue: ThreadFollowupQueueControls;
   hasPendingRecovery: boolean;
@@ -194,8 +197,11 @@ export function buildThreadComposerProps(
       canRestoreArchived: params.canRestoreArchived,
       isRestoringArchive: actions.isRestoringArchive,
       onRestoreArchived: () => void actions.handleRestoreArchived(),
+      onRequestDeleteThread: params.onRequestDeleteThread,
+      archivedExtraActions: params.archivedExtraActions,
       canRebuildWorktree: summary.canRebuildWorktree,
       isRebuildingWorktree: params.isRebuildingWorktree,
+      rebuildWorktreeError: params.rebuildWorktreeError ?? null,
       onRebuildWorktree: () => void params.onRebuildWorktree(),
     },
     compaction: {

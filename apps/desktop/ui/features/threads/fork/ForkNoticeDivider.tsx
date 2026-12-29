@@ -58,18 +58,17 @@ export function ForkNoticeDivider({
     >
       <div className="flex w-full items-center gap-3">
         <div className="h-px flex-1 bg-border" />
-        <div className="flex max-w-full min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <div className="inline-flex min-w-0 items-center gap-1.5 px-1 py-0.5">
-            <GitFork className="size-3 shrink-0 text-subtle-foreground" />
-            <span className="truncate">{provenanceLabel}</span>
-          </div>
+        <div className="flex max-w-full min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <Pressable
             type="button"
             data-testid="fork-notice-jump-parent"
             onClick={handleJump}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span>{t("thread.forkNoticeJumpToParent")}</span>
+            <GitFork className="size-3 shrink-0 text-subtle-foreground" />
+            <span className="truncate underline-offset-2 hover:underline">
+              {provenanceLabel}
+            </span>
             <ArrowUpRight className="size-3 shrink-0" />
           </Pressable>
         </div>
@@ -78,7 +77,7 @@ export function ForkNoticeDivider({
 
       <p
         data-testid="fork-notice-files-hint"
-        className="text-center text-xs text-subtle-foreground"
+        className="text-center text-xs text-muted-foreground"
       >
         {t("thread.forkNoticeFilesUnchanged")}
       </p>

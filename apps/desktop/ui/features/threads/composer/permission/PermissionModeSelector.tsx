@@ -160,7 +160,7 @@ export function PermissionModeSelector({
           <span className={cn("text-base font-normal", spec.titleClassName)}>
             {t(spec.titleKey)}
           </span>
-          <span className="truncate text-sm leading-snug text-muted-foreground">
+          <span className="text-sm leading-snug text-muted-foreground">
             {t(spec.descriptionKey)}
           </span>
         </div>
@@ -223,7 +223,7 @@ export function PermissionModeSelector({
         side={side}
         sideOffset={4}
         data-testid="permission-mode-popover"
-        className="w-72 rounded-lg p-1"
+        className="w-80 rounded-lg p-1"
       >
         <DropdownMenuRadioGroup
           value={value ?? ""}

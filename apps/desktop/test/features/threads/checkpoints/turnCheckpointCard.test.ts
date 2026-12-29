@@ -153,7 +153,7 @@ describe("TurnCheckpointCard", () => {
     );
 
     expect(zhHtml).toContain('data-testid="turn-checkpoint-card"');
-    expect(zhHtml).toContain("rounded-xl border border-border bg-card");
+    expect(zhHtml).toContain("rounded-xl border border-border-subtle bg-panel");
     expect(zhHtml).toContain("3 个文件已更改");
     expect(zhHtml).toContain("text-git-added");
     expect(zhHtml).toContain("+23");

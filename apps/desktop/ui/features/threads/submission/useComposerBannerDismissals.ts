@@ -1,5 +1,5 @@
 /**
- * Controlled and uncontrolled banner dismissal state and context compaction reminder derivation
+ * Controlled and uncontrolled compaction-reminder dismissal state and reminder derivation
  * for `ThreadComposerArea`.
  */
 
@@ -10,31 +10,8 @@ import {
   type ComposerCompactionState,
   deriveContextCompactionReminder,
 } from "@/features/threads/composer";
-import { upsertLruRecord } from "@/lib/utils";
 
-/** Maximum dismissed failure turn IDs retained per mounted thread dock before evicting oldest entries. */
-export const MAX_DISMISSED_FAILURE_TURNS = 64;
-
-// Appends one dismissed failure turn ID with bounded LRU eviction so long sessions cannot grow unboundedly.
-export function appendDismissedFailureTurnId(
-  prev: readonly string[],
-  turnId: string,
-): string[] {
-  const record: Record<string, true> = {};
-  for (const id of prev) {
-    record[id] = true;
-  }
-  return upsertLruRecord(
-    record,
-    [...prev],
-    turnId,
-    true,
-    null,
-    MAX_DISMISSED_FAILURE_TURNS,
-  ).order;
-}
-
-// Manages failure-banner and compaction-reminder dismissal state plus derived reminder visibility.
+// Manages compaction-reminder dismissal state plus derived reminder visibility.
 export function useComposerBannerDismissals(params: {
   thread: Thread;
   compactSupported: boolean;
@@ -49,21 +26,15 @@ export function useComposerBannerDismissals(params: {
   hasPendingInteraction: boolean;
   exitSettling: boolean;
   isSubmitting: boolean;
-  controlledDismissedFailureTurnIds?: readonly string[];
-  onDismissFailureTurnId?: (turnId: string) => void;
   controlledDismissedReminderThreadId?: string | null;
   onDismissedReminderThreadIdChange?: (threadId: string | null) => void;
 }) {
   const { thread } = params;
-  const [internalDismissedFailureTurnIds, setInternalDismissedFailureTurnIds] =
-    useState<string[]>([]);
   const [
     internalDismissedReminderThreadId,
     setInternalDismissedReminderThreadId,
   ] = useState<string | null>(null);
 
-  const dismissedFailureTurnIds =
-    params.controlledDismissedFailureTurnIds ?? internalDismissedFailureTurnIds;
   const dismissedReminderThreadId =
     params.controlledDismissedReminderThreadId !== undefined
       ? params.controlledDismissedReminderThreadId
@@ -71,16 +42,6 @@ export function useComposerBannerDismissals(params: {
   const setDismissedReminderThreadId =
     params.onDismissedReminderThreadIdChange ??
     setInternalDismissedReminderThreadId;
-
-  const dismissFailureTurnId = (turnId: string) => {
-    if (params.onDismissFailureTurnId) {
-      params.onDismissFailureTurnId(turnId);
-    } else {
-      setInternalDismissedFailureTurnIds((prev) =>
-        appendDismissedFailureTurnId(prev, turnId),
-      );
-    }
-  };
 
   const contextUsageRatio =
     thread.contextUsage &&
@@ -147,8 +108,6 @@ export function useComposerBannerDismissals(params: {
   );
 
   return {
-    dismissedFailureTurnIds,
-    dismissFailureTurnId,
     compactionReminder,
     dismissCompactionReminder: () => setDismissedReminderThreadId(thread.id),
   };

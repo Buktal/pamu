@@ -299,7 +299,7 @@ function CheckpointExpandedBody({
           })}
         </div>
       )}
-      <div className="max-h-72 divide-y divide-border-subtle overflow-y-auto [scrollbar-gutter:stable]">
+      <div className="max-h-72 divide-y divide-border-subtle overflow-y-auto">
         {checkpoint.files.map((file) => (
           <CheckpointFileRow
             key={file.path}
@@ -438,7 +438,7 @@ export function TurnCheckpointCard({
         onOpenChange={setOpen}
         data-testid="turn-checkpoint-card"
         data-checkpoint-status={checkpoint.status}
-        className="overflow-hidden rounded-xl border border-border bg-card"
+        className="overflow-hidden rounded-xl border border-border-subtle bg-panel"
       >
         <div className="flex h-10 items-center justify-between gap-3 px-2 transition-colors hover:bg-surface-hover">
           <CheckpointHeaderTrigger open={open} checkpoint={checkpoint} />
