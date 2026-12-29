@@ -55,7 +55,6 @@ struct StatusSummaryInputs<'a> {
     user_name: Option<String>,
     user_email: Option<String>,
     operation_in_progress: Option<super::types::GitOperationInProgress>,
-    write_lease_busy: bool,
 }
 
 /// One parsed entry from `git status --porcelain=v2 -z`.
@@ -74,7 +73,6 @@ pub(crate) fn collect_status_for_resolved(
     cli: &GitCli,
     workspace_id: Uuid,
     repo: &ResolvedRepository,
-    write_lease_busy: bool,
 ) -> Result<GitStatusSnapshot, RuntimeError> {
     let status_out = run_porcelain_status(cli, &repo.repo_root)?;
     let parsed = parse_status_porcelain_v2(&status_out.stdout_lossy());
@@ -100,7 +98,6 @@ pub(crate) fn collect_status_for_resolved(
         user_name,
         user_email,
         operation_in_progress,
-        write_lease_busy,
     });
 
     Ok(GitStatusSnapshot {
@@ -275,7 +272,6 @@ fn build_status_summary(inputs: StatusSummaryInputs<'_>) -> GitStatusSummary {
         user_name: inputs.user_name,
         user_email: inputs.user_email,
         operation_in_progress: inputs.operation_in_progress,
-        write_lease_busy: inputs.write_lease_busy,
     }
 }
 

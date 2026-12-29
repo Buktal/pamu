@@ -10,13 +10,23 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeCoreError, RuntimeError, diagnostics,
-    model::Workspace,
+    host_contracts::ThreadActivityStatus,
+    model::{ThreadChange, Workspace, WorkspaceRemovePreview},
     storage::StoredWorkspace,
     support::now_epoch_millis,
     workspace::{canonicalize_local_workspace, identity_key_for_stored_path, inspect_workspace},
 };
 
-use crate::runtime::{AgentRuntime, catalog::effective_config_fingerprint, state::State};
+use crate::runtime::{
+    AgentRuntime,
+    catalog::effective_config_fingerprint,
+    commands::thread_delete::{
+        DeletingThreadsGuard, clear_transient_thread_state_for_delete,
+        delete_attachment_dirs_off_lock, finalize_deleted_threads_in_state,
+    },
+    connection::teardown_provider_connection,
+    state::State,
+};
 
 impl AgentRuntime {
     /// Lists all registered provider descriptions.
@@ -312,25 +322,139 @@ impl AgentRuntime {
         Ok(hydrate_workspace(stored))
     }
 
-    /// Removes a registered workspace from the recent list when it has no bound threads.
-    pub async fn remove_workspace(&self, workspace_id: Uuid) -> Result<(), RuntimeError> {
+    /// Persists the workspace-level preference controlling automatic worktree setup script execution.
+    pub async fn set_workspace_auto_run_worktree_setup(
+        &self,
+        workspace_id: Uuid,
+        auto_run_worktree_setup: bool,
+    ) -> Result<Workspace, RuntimeError> {
         self.ensure_not_shutting_down().await?;
-        let (workspace_path, collected_refs) = self
+        let stored = self
             .inner
             .store
             .write(move |store| {
-                let ws_path = store.workspace(workspace_id).ok().map(|ws| ws.path);
-                let refs = store
-                    .collect_workspace_checkpoint_refs(workspace_id)
-                    .unwrap_or_default();
-                store.remove_workspace(workspace_id)?;
-                Ok((ws_path, refs))
+                store
+                    .update_workspace_auto_run_worktree_setup(workspace_id, auto_run_worktree_setup)
             })
             .await?;
-        if let Some(hook) = self.checkpoint_lifecycle_hook()
-            && let Some(path) = workspace_path
-        {
-            hook.cleanup_workspace(path, collected_refs).await;
+        Ok(hydrate_workspace(stored))
+    }
+
+    /// Reads whether automatic worktree setup execution is enabled for `workspace_id` without probing Git.
+    pub(crate) async fn workspace_auto_run_worktree_setup(&self, workspace_id: Uuid) -> bool {
+        self.inner
+            .store
+            .read(move |store| Ok(store.workspace(workspace_id)?.auto_run_worktree_setup))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Returns affected active thread, archived thread, and scheduled task counts before removal.
+    pub async fn preview_workspace_remove(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<WorkspaceRemovePreview, RuntimeError> {
+        self.inner
+            .store
+            .read(move |store| store.preview_workspace_remove(workspace_id))
+            .await
+    }
+
+    /// Removes a workspace by stopping active scheduled tasks, terminals, turns, and provider
+    /// sessions, atomically cascading SQLite records (preserving usage tables), and cleaning
+    /// collected attachment directories and hidden checkpoint refs without touching source files
+    /// or managed worktree directories.
+    pub async fn remove_workspace(&self, workspace_id: Uuid) -> Result<(), RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        let _ = self
+            .inner
+            .store
+            .read(move |store| store.workspace(workspace_id))
+            .await?;
+
+        self.run_workspace_removing_hooks(workspace_id).await;
+
+        let candidate_thread_ids = self
+            .inner
+            .store
+            .read(move |store| store.list_workspace_cascade_thread_ids(workspace_id))
+            .await?;
+        let (reserved_ids, detached_connections) = {
+            let mut state = self.inner.state.lock().await;
+            let mut reserved = candidate_thread_ids;
+            for (&thread_id, meta) in state.thread_meta.iter() {
+                if meta.workspace_id == Some(workspace_id) && !reserved.contains(&thread_id) {
+                    reserved.push(thread_id);
+                }
+            }
+            let mut connections = Vec::new();
+            for &id in &reserved {
+                state.deleting_threads.insert(id);
+                state.live_turns.remove(&id);
+                state.pre_dispatch_turns.remove(&id);
+                clear_transient_thread_state_for_delete(&mut state, id);
+                state.emit_thread_activity(
+                    id,
+                    crate::runtime::activity::WorkspaceHint::Known(Some(workspace_id)),
+                    None,
+                    ThreadActivityStatus::Idle,
+                    None,
+                );
+                if let Some(connection) = state.connections.remove(&id) {
+                    for request in &connection.requests {
+                        state.broadcast_change(
+                            id,
+                            ThreadChange::InteractionClosed {
+                                request_id: request.id,
+                            },
+                        );
+                    }
+                    connections.push((connection.turn, connection.commands, connection.closed));
+                }
+            }
+            (reserved, connections)
+        };
+        let mut delete_guard =
+            DeletingThreadsGuard::new(Arc::downgrade(&self.inner), reserved_ids.clone());
+        for (active_turn, commands, closed) in detached_connections {
+            teardown_provider_connection(active_turn, commands, closed).await;
+        }
+
+        let removed = self
+            .inner
+            .store
+            .write(move |store| store.remove_workspace(workspace_id))
+            .await?;
+        let mut all_deleted_ids = removed.deleted_thread_ids;
+        for id in reserved_ids {
+            if !all_deleted_ids.contains(&id) {
+                all_deleted_ids.push(id);
+            }
+        }
+
+        delete_attachment_dirs_off_lock(&self.inner, all_deleted_ids.clone()).await;
+
+        let persist = {
+            let mut state = self.inner.state.lock().await;
+            delete_guard.disarm();
+            finalize_deleted_threads_in_state(&mut state, &all_deleted_ids);
+            state.take_persist_batch()
+        };
+        let _ = persist.finish(&self.inner).await;
+
+        self.inner
+            .catalog_cache
+            .lock()
+            .expect("lock poisoned")
+            .invalidate_workspace(&removed.workspace_path);
+        self.inner.extensions.invalidate_discovery_cache();
+
+        if let Some(hook) = self.checkpoint_lifecycle_hook() {
+            hook.cleanup_workspace(removed.workspace_path, removed.checkpoint_refs)
+                .await;
+        }
+        if let Some(bindings) = self.inner.sibling_bindings.get() {
+            bindings.lifecycle_hooks.notify_threads_inactivated();
         }
         self.run_workspace_removed_hooks(workspace_id).await;
         Ok(())
@@ -351,5 +475,6 @@ fn hydrate_workspace(stored: StoredWorkspace) -> Workspace {
         default_instance_id: stored.default_instance_id,
         default_model_id: stored.default_model_id,
         default_permission_mode: stored.default_permission_mode,
+        auto_run_worktree_setup: stored.auto_run_worktree_setup,
     }
 }

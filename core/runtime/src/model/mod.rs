@@ -6,9 +6,8 @@ mod subagent;
 mod trace;
 
 pub use exit::{
-    ActiveLocalGitWriteSummary, ActiveScheduledPreTurnSummary, ActiveTerminalSummary,
-    ActiveTurnSummary, ExitBlockerSource, LocalGitWriteKind, PendingInteractionKind,
-    PendingInteractionSummary, ReconciledTurn, RuntimeExitSummary,
+    ActiveTurnSummary, ExitBlockerSource, PendingInteractionKind, PendingInteractionSummary,
+    ReconciledTurn, RuntimeExitSummary,
 };
 pub use subagent::{
     MAX_CAPSULE_SUBAGENT_ENTRIES, MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES,
@@ -36,7 +35,7 @@ use crate::worktrees::{
     ExclusiveWorktreeDeletePreview, RemoveManagedWorktreeResult, ThreadWorktreeStrategy,
 };
 
-/// Maximum number of closable read-only side-chat tabs retained simultaneously per parent thread.
+/// Maximum number of closable side-chat tabs retained simultaneously per parent thread.
 pub const MAX_OPEN_SIDE_CHAT_TABS: usize = 8;
 
 /// Maximum UTF-16 character length allowed for a single quoted text excerpt.
@@ -146,6 +145,18 @@ pub struct Workspace {
     pub default_model_id: Option<String>,
     #[serde(default)]
     pub default_permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub auto_run_worktree_setup: bool,
+}
+
+/// Impact summary displayed before removing a registered workspace from Pamu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRemovePreview {
+    pub workspace_id: Uuid,
+    pub active_thread_count: u64,
+    pub archived_thread_count: u64,
+    pub scheduled_task_count: u64,
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -522,29 +533,6 @@ pub enum TurnItemDeltaField {
     ToolOutput,
 }
 
-/// Identifies the active workspace owner blocking a `Queued` mutating turn.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(
-    tag = "kind",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-pub enum TurnQueueBlocker {
-    Thread {
-        thread_id: Uuid,
-        thread_title: Option<String>,
-    },
-    LocalGit,
-}
-
-/// Live queue metadata describing a `Queued` turn waiting on a workspace write lease.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct TurnQueueSummary {
-    pub position: usize,
-    pub blocker: TurnQueueBlocker,
-}
-
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
@@ -567,7 +555,6 @@ pub struct Turn {
     pub references: Vec<WorkspaceReference>,
     #[serde(default)]
     pub skills: Vec<SkillReference>,
-    pub queue: Option<TurnQueueSummary>,
     pub error: Option<String>,
     pub items: Vec<TurnItem>,
     pub failure: Option<FailureDetail>,
@@ -654,7 +641,6 @@ pub enum ThreadChange {
     TurnState {
         turn_id: Uuid,
         status: TurnStatus,
-        queue: Option<TurnQueueSummary>,
         error: Option<String>,
         failure: Option<FailureDetail>,
         completed_at: Option<i64>,

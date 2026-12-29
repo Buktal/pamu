@@ -19,10 +19,7 @@ use uuid::Uuid;
 use crate::{
     AgentRuntime, RuntimeError,
     error::CheckpointError,
-    git::{
-        GitWriteLeaseGate,
-        cli::{GitCli, run_git_blocking},
-    },
+    git::cli::{GitCli, run_git_blocking},
     model::{ExitBlockerSource, RuntimeExitSummary},
     runtime::{CheckpointHookFuture, CheckpointLifecycleHook},
     storage::StoredCheckpointRef,
@@ -186,7 +183,6 @@ pub(crate) struct CheckpointServiceInner {
     pub(super) policy: CheckpointPolicy,
     pub(crate) cli: Arc<GitCli>,
     pub(super) runtime: AgentRuntime,
-    pub(super) write_lease_gate: Arc<dyn GitWriteLeaseGate>,
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
     pub(super) active_restores: Arc<ActiveRestoreRegistry>,
     pub(super) consecutive_timeouts: StdMutex<LruCache<String, u32>>,
@@ -332,12 +328,11 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
 }
 
 impl CheckpointService {
-    /// Creates a `CheckpointService` wired to shared `cli`, `runtime`, `write_lease_gate`, and `removal_gate`.
+    /// Creates a `CheckpointService` wired to shared `cli`, `runtime`, and `removal_gate`.
     pub(crate) fn new(
         policy: CheckpointPolicy,
         cli: Arc<GitCli>,
         runtime: AgentRuntime,
-        write_lease_gate: Arc<dyn GitWriteLeaseGate>,
         removal_gate: Arc<WorktreeRemovalGate>,
     ) -> Self {
         Self {
@@ -345,7 +340,6 @@ impl CheckpointService {
                 policy,
                 cli,
                 runtime,
-                write_lease_gate,
                 removal_gate,
                 active_restores: Arc::new(ActiveRestoreRegistry::default()),
                 consecutive_timeouts: StdMutex::new(LruCache::new(

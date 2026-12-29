@@ -1,6 +1,6 @@
-//! Read-only project rule file discovery, workspace/Git-root boundary enforcement (blocking
-//! symlink and NTFS junction escapes), explicit EACCES diagnostics, provider effectiveness
-//! attribution, and bounded 100 KiB UTF-8 preview reading.
+//! Read-only project rule file discovery following local non-network symlinks and Windows NTFS
+//! junctions (with visited-directory deduplication and network/UNC blocking), explicit EACCES
+//! diagnostics, provider effectiveness attribution, and bounded 100 KiB UTF-8 preview reading.
 //!
 //! Pamu NEVER injects or concatenates discovered project rule text into turn prompts.
 
@@ -11,13 +11,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use pamu_platform::paths::{
+    LocalPathError, resolve_local_canonical_path, resolve_local_canonical_path_from_base,
+};
 use pamu_provider_api::{MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_WORKSPACE_PROJECT_RULES};
 use uuid::Uuid;
 
 use super::{
     ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
     ProjectRuleEffectiveness, ProjectRuleEntry, ProjectRuleScope,
+    diagnostics::local_path_error_diagnostic,
 };
+
+/// Immutable workspace context shared across recursive rule discovery helpers.
+struct RuleScanContext<'a> {
+    boundary_root: &'a Path,
+    canonical_exec: &'a Path,
+    workspace_id: Option<Uuid>,
+    active_provider: Option<&'a str>,
+}
+
+/// Mutable accumulator tracking discovered rules, count bounds, and deduplication sets.
+struct RuleScanState {
+    out: DiscoveredProjectRules,
+    workspace_rule_count: usize,
+    seen_paths: HashSet<PathBuf>,
+    visited_rule_dirs: HashSet<PathBuf>,
+}
 
 /// Builds a typed project-rule discovery diagnostic entry.
 fn rule_diagnostic(
@@ -86,32 +106,53 @@ pub fn discover_project_rules(
     active_provider: Option<&str>,
     home_dir: Option<&Path>,
 ) -> DiscoveredProjectRules {
-    let mut out = DiscoveredProjectRules::default();
-    let mut seen_paths = HashSet::new();
+    let mut state = RuleScanState {
+        out: DiscoveredProjectRules::default(),
+        workspace_rule_count: 0,
+        seen_paths: HashSet::new(),
+        visited_rule_dirs: HashSet::new(),
+    };
 
     if let Some(home) = home_dir {
-        scan_user_global_rules(home, active_provider, &mut out, &mut seen_paths);
+        scan_user_global_rules(home, active_provider, &mut state.out, &mut state.seen_paths);
     }
 
     let Some(exec_root) = execution_root else {
-        return out;
+        return state.out;
     };
-    let Ok(canonical_exec) = dunce::canonicalize(exec_root) else {
-        out.diagnostics.push(rule_diagnostic(
-            "rule_root_unreadable",
-            ExtensionDiagnosticSeverity::Error,
-            Some(exec_root.to_string_lossy().into_owned()),
-            "Unable to resolve execution root directory for project rule discovery",
-        ));
-        return out;
+    let canonical_exec = match resolve_local_canonical_path(exec_root) {
+        Ok((path, _)) => path,
+        Err(LocalPathError::NetworkPath) => {
+            state.out.diagnostics.push(rule_diagnostic(
+                "symlink_escape",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(exec_root.to_string_lossy().into_owned()),
+                "Blocked project rule discovery for network/UNC execution root",
+            ));
+            return state.out;
+        }
+        Err(_) => {
+            state.out.diagnostics.push(rule_diagnostic(
+                "rule_root_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                Some(exec_root.to_string_lossy().into_owned()),
+                "Unable to resolve execution root directory for project rule discovery",
+            ));
+            return state.out;
+        }
     };
 
     // Walk upward strictly to the nearest Git root; non-Git directories scan only `canonical_exec`.
     let boundary_root =
         find_nearest_git_root(&canonical_exec).unwrap_or_else(|| canonical_exec.clone());
     let scan_dirs = collect_ancestor_chain(&boundary_root, &canonical_exec);
+    let ctx = RuleScanContext {
+        boundary_root: &boundary_root,
+        canonical_exec: &canonical_exec,
+        workspace_id,
+        active_provider,
+    };
 
-    let mut workspace_rule_count = 0usize;
     for dir in &scan_dirs {
         let is_root_dir = dir == &boundary_root;
         for spec in WORKSPACE_RULE_SPECS {
@@ -119,9 +160,9 @@ pub fn discover_project_rules(
             if !path_entry_exists(&candidate) {
                 continue;
             }
-            if workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-                mark_rules_truncated(&mut out);
-                return out;
+            if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
+                mark_rules_truncated(&mut state.out);
+                return state.out;
             }
             let scope = if spec.local_override {
                 ProjectRuleScope::LocalUncommitted
@@ -130,42 +171,68 @@ pub fn discover_project_rules(
             } else {
                 ProjectRuleScope::Subdirectory
             };
-            if record_workspace_rule(
-                &candidate,
-                &boundary_root,
-                &canonical_exec,
-                workspace_id,
-                scope,
-                spec.recognized_by,
-                active_provider,
-                &mut out,
-                &mut seen_paths,
-            ) {
-                workspace_rule_count += 1;
+            if record_workspace_rule(&candidate, &ctx, scope, spec.recognized_by, &mut state) {
+                state.workspace_rule_count += 1;
             }
         }
 
-        // Scan `.claude/rules/*.md` inside this directory level.
-        let claude_rules_dir = dir.join(".claude").join("rules");
-        if path_entry_exists(&claude_rules_dir) {
-            scan_claude_rules_dir(
-                &claude_rules_dir,
-                &boundary_root,
-                &canonical_exec,
-                workspace_id,
-                is_root_dir,
-                active_provider,
-                &mut workspace_rule_count,
-                &mut out,
-                &mut seen_paths,
-            );
-            if out.truncated {
-                return out;
-            }
+        scan_workspace_claude_rules_dir(dir, &ctx, is_root_dir, &mut state);
+        if state.out.truncated {
+            return state.out;
         }
     }
 
-    out
+    state.out
+}
+
+/// Resolves and scans `<dir>/.claude/rules` without traversing network/UNC symlinks while
+/// surfacing dangling `.claude` or `.claude/rules` links as `rule_unreadable`.
+fn scan_workspace_claude_rules_dir(
+    dir: &Path,
+    ctx: &RuleScanContext<'_>,
+    is_root_dir: bool,
+    state: &mut RuleScanState,
+) {
+    let claude_dir = dir.join(".claude");
+    if !path_entry_exists(&claude_dir) {
+        return;
+    }
+    let claude_rules_dir = claude_dir.join("rules");
+    let canonical_claude = match resolve_local_canonical_path_from_base(dir, Path::new(".claude")) {
+        Ok((path, _)) => path,
+        Err(err) => {
+            push_claude_rules_error(state, ctx, &claude_rules_dir, &err);
+            return;
+        }
+    };
+    if !path_entry_exists(&canonical_claude.join("rules")) {
+        return;
+    }
+    match resolve_local_canonical_path_from_base(&canonical_claude, Path::new("rules")) {
+        Ok((canonical_dir, _)) => {
+            if canonical_dir.is_dir() {
+                scan_claude_rules_dir(&claude_rules_dir, &canonical_dir, ctx, is_root_dir, state);
+            }
+        }
+        Err(err) => push_claude_rules_error(state, ctx, &claude_rules_dir, &err),
+    }
+}
+
+/// Records a diagnostic for an unreadable or blocked `.claude/rules` path resolution.
+fn push_claude_rules_error(
+    state: &mut RuleScanState,
+    ctx: &RuleScanContext<'_>,
+    claude_rules_dir: &Path,
+    err: &LocalPathError,
+) {
+    state.out.diagnostics.push(local_path_error_diagnostic(
+        ExtensionDiagnosticDomain::Rule,
+        Some(display_relative(claude_rules_dir, ctx.boundary_root)),
+        err,
+        "rule_unreadable",
+        ExtensionDiagnosticSeverity::Error,
+        ".claude/rules",
+    ));
 }
 
 /// Canonical home-relative paths of allowlisted user-global project rule files.
@@ -199,10 +266,26 @@ fn scan_user_global_rules(
         for seg in rel_path.split('/') {
             path.push(seg);
         }
-        if !path_entry_exists(&path) {
-            continue;
-        }
-        let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let canonical = match resolve_local_canonical_path_from_base(home_dir, Path::new(rel_path))
+        {
+            Ok((resolved, _)) => resolved,
+            Err(LocalPathError::Io(ref err)) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(LocalPathError::NetworkPath) => {
+                out.diagnostics.push(rule_diagnostic(
+                    "symlink_escape",
+                    ExtensionDiagnosticSeverity::Warning,
+                    Some(format!("~/{rel_path}")),
+                    "Blocked user-global rule symlink/junction targeting a network/UNC path",
+                ));
+                continue;
+            }
+            Err(_) => {
+                if !path_entry_exists(&path) {
+                    continue;
+                }
+                path.clone()
+            }
+        };
         if !seen_paths.insert(canonical) {
             continue;
         }
@@ -224,48 +307,26 @@ fn scan_user_global_rules(
     }
 }
 
-/// Scans `.claude/rules/*.md` with boundary verification and explicit unreadable-directory diagnostics.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
-)]
+/// Scans `.claude/rules/*.md` allowing local non-network symlinks/junctions while blocking
+/// UNC/network targets and deduplicating visited directories against cycles.
 fn scan_claude_rules_dir(
     rules_dir: &Path,
-    boundary_root: &Path,
-    canonical_exec: &Path,
-    workspace_id: Option<Uuid>,
+    canonical_dir: &Path,
+    ctx: &RuleScanContext<'_>,
     is_root_dir: bool,
-    active_provider: Option<&str>,
-    workspace_rule_count: &mut usize,
-    out: &mut DiscoveredProjectRules,
-    seen_paths: &mut HashSet<PathBuf>,
+    state: &mut RuleScanState,
 ) {
-    let Ok(canonical_dir) = dunce::canonicalize(rules_dir) else {
-        out.diagnostics.push(rule_diagnostic(
-            "rule_unreadable",
-            ExtensionDiagnosticSeverity::Error,
-            Some(display_relative(rules_dir, boundary_root)),
-            "Unable to access .claude/rules directory",
-        ));
-        return;
-    };
-    if !pamu_platform::paths::is_within_canonical_root(boundary_root, &canonical_dir) {
-        out.diagnostics.push(rule_diagnostic(
-            "symlink_escape",
-            ExtensionDiagnosticSeverity::Warning,
-            Some(display_relative(rules_dir, boundary_root)),
-            "Blocked symlink or junction escaping workspace boundary in .claude/rules",
-        ));
+    if !state.visited_rule_dirs.insert(canonical_dir.to_path_buf()) {
         return;
     }
 
-    let entries = match fs::read_dir(&canonical_dir) {
+    let entries = match fs::read_dir(canonical_dir) {
         Ok(read_dir) => read_dir,
         Err(err) => {
-            out.diagnostics.push(rule_diagnostic(
+            state.out.diagnostics.push(rule_diagnostic(
                 "rule_unreadable",
                 ExtensionDiagnosticSeverity::Error,
-                Some(display_relative(rules_dir, boundary_root)),
+                Some(display_relative(rules_dir, ctx.boundary_root)),
                 format!(
                     "Cannot read .claude/rules directory: {}",
                     classify_io_err(&err)
@@ -279,7 +340,8 @@ fn scan_claude_rules_dir(
     for entry in entries {
         match entry {
             Ok(dir_entry) => {
-                let path = dir_entry.path();
+                let name = dir_entry.file_name();
+                let path = rules_dir.join(name);
                 if path
                     .extension()
                     .and_then(|ext| ext.to_str())
@@ -289,10 +351,10 @@ fn scan_claude_rules_dir(
                 }
             }
             Err(err) => {
-                out.diagnostics.push(rule_diagnostic(
+                state.out.diagnostics.push(rule_diagnostic(
                     "rule_unreadable",
                     ExtensionDiagnosticSeverity::Error,
-                    Some(display_relative(rules_dir, boundary_root)),
+                    Some(display_relative(rules_dir, ctx.boundary_root)),
                     format!("Error iterating .claude/rules: {}", classify_io_err(&err)),
                 ));
             }
@@ -306,55 +368,50 @@ fn scan_claude_rules_dir(
         ProjectRuleScope::Subdirectory
     };
     for path in md_paths {
-        if *workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-            mark_rules_truncated(out);
+        if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
+            mark_rules_truncated(&mut state.out);
             return;
         }
-        if record_workspace_rule(
-            &path,
-            boundary_root,
-            canonical_exec,
-            workspace_id,
-            scope,
-            &["claude"],
-            active_provider,
-            out,
-            seen_paths,
-        ) {
-            *workspace_rule_count += 1;
+        if record_workspace_rule(&path, ctx, scope, &["claude"], state) {
+            state.workspace_rule_count += 1;
         }
     }
 }
 
-/// Validates workspace boundary for one rule file, reads up to 100 KiB preview, and pushes it to `out`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal helper forwards explicit domain fields without an extra throwaway wrapper struct"
-)]
+/// Validates workspace boundary for one rule file, reads up to 100 KiB preview, and pushes it to `state.out`.
 fn record_workspace_rule(
     candidate: &Path,
-    boundary_root: &Path,
-    canonical_exec: &Path,
-    workspace_id: Option<Uuid>,
+    ctx: &RuleScanContext<'_>,
     scope: ProjectRuleScope,
     recognized_by: &[&str],
-    active_provider: Option<&str>,
-    out: &mut DiscoveredProjectRules,
-    seen_paths: &mut HashSet<PathBuf>,
+    state: &mut RuleScanState,
 ) -> bool {
-    let display_path = display_relative(candidate, boundary_root);
-    let canonical = match dunce::canonicalize(candidate) {
-        Ok(path) => path,
-        Err(err) => {
-            // Broken symlink or permission denied on candidate -> emit explicit diagnostic + unreadable entry.
-            let msg = format!("Cannot read project rule file: {}", classify_io_err(&err));
-            out.diagnostics.push(rule_diagnostic(
+    let display_path = display_relative(candidate, ctx.boundary_root);
+    let canonical = match resolve_local_canonical_path(candidate) {
+        Ok((path, _)) => path,
+        Err(LocalPathError::NetworkPath) => {
+            state.out.diagnostics.push(local_path_error_diagnostic(
+                ExtensionDiagnosticDomain::Rule,
+                Some(display_path),
+                &LocalPathError::NetworkPath,
                 "rule_unreadable",
                 ExtensionDiagnosticSeverity::Error,
-                Some(display_path.clone()),
-                msg.clone(),
+                "project rule file",
             ));
-            out.rules.push(ProjectRuleEntry {
+            return false;
+        }
+        Err(err) => {
+            let diagnostic = local_path_error_diagnostic(
+                ExtensionDiagnosticDomain::Rule,
+                Some(display_path.clone()),
+                &err,
+                "rule_unreadable",
+                ExtensionDiagnosticSeverity::Error,
+                "project rule file",
+            );
+            let msg = diagnostic.message.clone();
+            state.out.diagnostics.push(diagnostic);
+            state.out.rules.push(ProjectRuleEntry {
                 id: format!("workspace:{display_path}"),
                 title: file_title(candidate),
                 scope,
@@ -362,7 +419,7 @@ fn record_workspace_rule(
                 recognized_by: recognized_by.iter().map(|s| (*s).to_string()).collect(),
                 display_path,
                 relative_path: None,
-                workspace_id,
+                workspace_id: ctx.workspace_id,
                 size_bytes: 0,
                 truncated: false,
                 preview: None,
@@ -372,25 +429,15 @@ fn record_workspace_rule(
         }
     };
 
-    // Enforce workspace/Git-root physical boundary to block symlink & NTFS junction escape.
-    if !pamu_platform::paths::is_within_canonical_root(boundary_root, &canonical) {
-        out.diagnostics.push(rule_diagnostic(
-            "symlink_escape",
-            ExtensionDiagnosticSeverity::Warning,
-            Some(display_path),
-            "Blocked project rule symlink/junction pointing outside workspace boundary",
-        ));
+    if !canonical.is_file() || !state.seen_paths.insert(canonical.clone()) {
         return false;
     }
 
-    if !canonical.is_file() || !seen_paths.insert(canonical.clone()) {
-        return false;
-    }
-
-    // Only populate `relative_path` for files residing inside the active `canonical_exec` so Pamu's
-    // workspace editor (`openFileTab`) can open the exact original file cleanly.
-    let relative_path = canonical
-        .strip_prefix(canonical_exec)
+    // Preserve the workspace-relative link path when `candidate` lives inside `canonical_exec`
+    // so read-only preview and external open continue to work for symlinked/junctioned rules.
+    let relative_path = candidate
+        .strip_prefix(ctx.canonical_exec)
+        .or_else(|_| canonical.strip_prefix(ctx.canonical_exec))
         .ok()
         .map(to_forward_slash_string);
 
@@ -400,13 +447,13 @@ fn record_workspace_rule(
         file_title(&canonical),
         scope,
         recognized_by,
-        active_provider,
+        ctx.active_provider,
         display_path,
         relative_path,
-        workspace_id,
-        out,
+        ctx.workspace_id,
+        &mut state.out,
     );
-    out.rules.push(entry);
+    state.out.rules.push(entry);
     true
 }
 

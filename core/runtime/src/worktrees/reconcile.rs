@@ -203,6 +203,10 @@ impl ManagedWorktreeService {
             .cloned();
         let exec_str = disk.execution_path.to_string_lossy().into_owned();
         let exec_key = normalize_identity_key(&exec_str);
+        let terminal_count = self
+            .inner
+            .terminals
+            .count_for_execution_root(ctx.workspace_id, &exec_key);
 
         Ok(Some(ManagedWorktreeInfo {
             workspace_id: ctx.workspace_id,
@@ -223,6 +227,7 @@ impl ManagedWorktreeService {
             dirty: disk.dirty,
             threads: thread_refs,
             active_operation_id: active_op_id,
+            terminal_count,
         }))
     }
 
@@ -291,11 +296,11 @@ impl ManagedWorktreeService {
             .collect())
     }
 
-    /// Collects all live occupancy blockers for one worktree (`Creating`, `ActiveTurn`, `QueuedTurn`,
-    /// `PendingInteraction`, `ActiveTerminal`), optionally ignoring `exclude_thread_id`.
+    /// Collects all live occupancy blockers for one worktree (`Creating`, `ActiveTurn`,
+    /// `PendingInteraction`), optionally ignoring `exclude_thread_id`.
+    /// Open terminal sessions are closed automatically during removal instead of blocking.
     pub(super) async fn collect_blockers(
         &self,
-        workspace_id: Uuid,
         worktree_toplevel: &Path,
         execution_root_key: &str,
         exclude_thread_id: Option<Uuid>,
@@ -326,30 +331,11 @@ impl ManagedWorktreeService {
                 labels: thread_activity.active_turns,
             });
         }
-        if !thread_activity.queued_turns.is_empty() {
-            blockers.push(WorktreeRemovalBlocker {
-                kind: WorktreeRemovalBlockerKind::QueuedTurn,
-                count: thread_activity.queued_turns.len(),
-                labels: thread_activity.queued_turns,
-            });
-        }
         if !thread_activity.pending_interactions.is_empty() {
             blockers.push(WorktreeRemovalBlocker {
                 kind: WorktreeRemovalBlockerKind::PendingInteraction,
                 count: thread_activity.pending_interactions.len(),
                 labels: thread_activity.pending_interactions,
-            });
-        }
-
-        let terminal_labels = self
-            .inner
-            .terminals
-            .active_terminal_labels_for_execution_root(workspace_id, execution_root_key);
-        if !terminal_labels.is_empty() {
-            blockers.push(WorktreeRemovalBlocker {
-                kind: WorktreeRemovalBlockerKind::ActiveTerminal,
-                count: terminal_labels.len(),
-                labels: terminal_labels,
             });
         }
 
@@ -423,6 +409,7 @@ fn append_in_flight_creation_entries(
             dirty: None,
             threads: Vec::new(),
             active_operation_id: Some(creation.operation_id),
+            terminal_count: 0,
         });
     }
 }

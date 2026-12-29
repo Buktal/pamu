@@ -208,9 +208,7 @@ pub enum CheckpointRestoreFileReason {
 #[serde(rename_all = "snake_case")]
 pub enum CheckpointRestoreBlockedReason {
     TurnActive,
-    TurnQueued,
     PendingInteraction,
-    WriteLeaseBusy,
     RestoreInProgress,
     WorktreeUnavailable,
     CheckpointUnavailable,
@@ -291,6 +289,8 @@ pub struct CheckpointRestorePreview {
     pub unavailable_count: u32,
     pub can_apply: bool,
     pub blocked_reason: Option<CheckpointRestoreBlockedReason>,
+    #[serde(default)]
+    pub other_active_thread_count: u32,
 }
 
 /// Request payload for `agent_restore_checkpoint`.

@@ -3,7 +3,6 @@
 
 use std::{collections::HashSet, sync::Weak};
 
-use pamu_provider_api::TurnStatus;
 use uuid::Uuid;
 
 use crate::{
@@ -20,16 +19,16 @@ use crate::{
     },
 };
 
-/// Cancellation-safe RAII guard ensuring `deleting_threads` entries and write leases are never
+/// Cancellation-safe RAII guard ensuring `deleting_threads` entries are never
 /// leaked if a thread deletion future is dropped while awaiting off-lock provider teardown.
-struct DeletingThreadsGuard {
+pub(super) struct DeletingThreadsGuard {
     weak_inner: Weak<RuntimeInner>,
     thread_ids: Vec<Uuid>,
 }
 
 impl DeletingThreadsGuard {
     /// Arms cleanup for `thread_ids` until `disarm()` is called when deletion resumes under lock.
-    fn new(weak_inner: Weak<RuntimeInner>, thread_ids: Vec<Uuid>) -> Self {
+    pub(super) fn new(weak_inner: Weak<RuntimeInner>, thread_ids: Vec<Uuid>) -> Self {
         if let Some(inner) = weak_inner.upgrade() {
             let _ = inner.resolve_tokio_handle();
         }
@@ -40,23 +39,20 @@ impl DeletingThreadsGuard {
     }
 
     /// Disarms the guard once the caller has re-acquired the runtime state mutex.
-    fn disarm(&mut self) {
+    pub(super) fn disarm(&mut self) {
         self.thread_ids.clear();
     }
 }
 
-/// Removes `ids` from `deleting_threads` and releases any write leases held by them.
+/// Removes `ids` from `deleting_threads`.
 fn cleanup_deleting_threads(state: &mut State, ids: &[Uuid]) {
     for &id in ids {
         state.deleting_threads.remove(&id);
-        if state.write_leases.holds_lease(id) {
-            state.release_write_lease_and_promote(id, None);
-        }
     }
 }
 
 impl Drop for DeletingThreadsGuard {
-    /// Cleans up `deleting_threads` and releases any held write leases on future cancellation.
+    /// Cleans up `deleting_threads` on future cancellation.
     fn drop(&mut self) {
         if self.thread_ids.is_empty() {
             return;
@@ -70,7 +66,7 @@ impl Drop for DeletingThreadsGuard {
 }
 
 /// Removes per-thread attachment directories on a blocking thread off-lock.
-async fn delete_attachment_dirs_off_lock(inner: &RuntimeInner, thread_ids: Vec<Uuid>) {
+pub(super) async fn delete_attachment_dirs_off_lock(inner: &RuntimeInner, thread_ids: Vec<Uuid>) {
     if thread_ids.is_empty() {
         return;
     }
@@ -83,31 +79,21 @@ async fn delete_attachment_dirs_off_lock(inner: &RuntimeInner, thread_ids: Vec<U
     .await;
 }
 
-/// Clears in-memory transient state for one thread undergoing deletion, returning whether a queued
-/// write-lease turn was removed.
-fn clear_transient_thread_state_for_delete(state: &mut State, thread_id: Uuid) -> bool {
+/// Clears in-memory transient state for one thread undergoing deletion.
+pub(super) fn clear_transient_thread_state_for_delete(state: &mut State, thread_id: Uuid) {
     state.committing_turns.remove(&thread_id);
     state.abort_live_turn_timers(thread_id);
     state.clear_thread_compactions(thread_id);
     state.clear_thread_handoff_queues(thread_id);
-    if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, None) {
-        state.publish_queue_updates(updates);
-        true
-    } else {
-        false
-    }
 }
 
-/// Removes residual in-memory thread metadata, subscriptions, and write leases after SQLite deletion.
-fn finalize_deleted_threads_in_state(state: &mut State, thread_ids: &[Uuid]) {
+/// Removes residual in-memory thread metadata and subscriptions after SQLite deletion.
+pub(super) fn finalize_deleted_threads_in_state(state: &mut State, thread_ids: &[Uuid]) {
     for &thread_id in thread_ids {
         state.deleting_threads.remove(&thread_id);
         state.thread_seqs.remove(&thread_id);
         state.thread_meta.pop(&thread_id);
         state.subscriptions.remove(&thread_id);
-        if state.write_leases.holds_lease(thread_id) {
-            state.release_write_lease_and_promote(thread_id, None);
-        }
     }
 }
 
@@ -417,11 +403,14 @@ impl AgentRuntime {
             let mut connections = Vec::new();
             for &id in &cascade_ids {
                 let detached = state.connections.remove(&id);
-                let had_active_live_turn = state.live_turns.remove(&id).is_some_and(|live| {
-                    !live.status().is_terminal() && live.status() != TurnStatus::Queued
-                });
+                let had_active_live_turn = state
+                    .live_turns
+                    .remove(&id)
+                    .is_some_and(|live| !live.status().is_terminal());
                 let had_pre_dispatch = state.pre_dispatch_turns.remove(&id).is_some();
-                let stopped_queued = clear_transient_thread_state_for_delete(&mut state, id);
+                let had_compaction_pending = state.compactions.queued.contains_key(&id)
+                    || state.compactions.has_post_compaction_turns(id);
+                clear_transient_thread_state_for_delete(&mut state, id);
                 state.emit_thread_activity(
                     id,
                     crate::runtime::activity::WorkspaceHint::Known(workspace_id),
@@ -433,7 +422,7 @@ impl AgentRuntime {
                     if connection.turn.is_some()
                         || had_active_live_turn
                         || had_pre_dispatch
-                        || stopped_queued
+                        || had_compaction_pending
                     {
                         stopped_any = true;
                     }
@@ -447,7 +436,7 @@ impl AgentRuntime {
                         );
                     }
                     connections.push((connection.turn, connection.commands, connection.closed));
-                } else if had_active_live_turn || had_pre_dispatch || stopped_queued {
+                } else if had_active_live_turn || had_pre_dispatch || had_compaction_pending {
                     stopped_any = true;
                 }
             }

@@ -32,10 +32,6 @@ fn assert_mappings(cases: &[(RuntimeError, CommandFailureCode)]) {
 fn workspace_file_errors_map_to_stable_codes_and_sanitized_summaries() {
     assert_mappings(&[
         (
-            WorkspaceFileError::InvalidReference.into(),
-            CommandFailureCode::InvalidWorkspaceReference,
-        ),
-        (
             WorkspaceFileError::InvalidPath.into(),
             CommandFailureCode::InvalidWorkspacePath,
         ),
@@ -62,10 +58,6 @@ fn workspace_file_errors_map_to_stable_codes_and_sanitized_summaries() {
 #[test]
 fn git_errors_map_to_stable_codes_and_sanitized_summaries() {
     assert_mappings(&[
-        (
-            GitError::WriteLeaseBusy.into(),
-            CommandFailureCode::GitWriteLeaseBusy,
-        ),
         (
             GitError::Unavailable.into(),
             CommandFailureCode::GitUnavailable,
@@ -104,10 +96,6 @@ fn terminal_errors_map_to_stable_codes_and_sanitized_summaries() {
         (
             TerminalError::NotRunning.into(),
             CommandFailureCode::TerminalNotRunning,
-        ),
-        (
-            TerminalError::ExecutionRootLimitReached.into(),
-            CommandFailureCode::TerminalExecutionRootLimitReached,
         ),
         (
             TerminalError::GlobalLimitReached.into(),
@@ -292,10 +280,6 @@ fn runtime_core_workspace_and_lifecycle_errors_map_to_stable_codes_and_sanitized
         (
             RuntimeCoreError::WorkspaceNotFound.into(),
             CommandFailureCode::WorkspaceNotFound,
-        ),
-        (
-            RuntimeCoreError::WorkspaceHasThreads.into(),
-            CommandFailureCode::WorkspaceHasThreads,
         ),
         (
             RuntimeCoreError::WorkspaceLimitReached.into(),

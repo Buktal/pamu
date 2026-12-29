@@ -494,16 +494,15 @@ fn worktreeinclude_expands_trailing_slash_rules_and_skips_over_budget_files() {
 }
 
 /// Verifies `RuntimeServices` shares a single `Arc<GitCli>` across Git, Worktree, and Checkpoint
-/// services, coordinates `GitService` external write leases and `WorktreeRemovalGate` bidirectionally,
+/// services, coordinates `GitService` repo write locks and `WorktreeRemovalGate` bidirectionally,
 /// and tears down active Git/WorkspaceFiles watchers before removing a managed worktree.
 #[tokio::test]
-async fn shared_git_cli_external_write_lease_gate_and_pre_removal_watcher_stop() {
-    use std::{path::Path, process::Command};
+async fn shared_git_cli_repo_write_lock_gate_and_pre_removal_watcher_stop() {
+    use std::{path::Path, process::Command, time::Duration};
 
     use crate::{
         RuntimeBuilder, RuntimeError,
         error::WorktreeError,
-        host_contracts::CommandFailureCode,
         workspace::{ExecutionRoot, StaticManagedWorktreeRoots},
         worktrees::{
             CreateManagedWorktreeRequest, RemoveManagedWorktreeRequest, RemoveManagedWorktreeStatus,
@@ -564,47 +563,50 @@ async fn shared_git_cli_external_write_lease_gate_and_pre_removal_watcher_stop()
     let wt_path = created.worktree.path.clone();
     let exec_root = ExecutionRoot::new(ws.id, Some(wt_path.clone()));
 
-    // 2. Active `GitService` external write lease must block worktree removal with `WorktreeBusy`.
-    let (_resolved, _repo_guard, lease_guard) = services
+    // 2. Active `GitService` repo write lock keeps `WorktreeRemovalGate::settle` waiting until
+    //    released, while an active removal lease rejects new `acquire_repo_write_lock` calls.
+    let (_resolved, removal_guard, repo_guard) = services
         .git
-        .acquire_write_lease(exec_root.clone())
+        .acquire_repo_write_lock(exec_root.clone())
         .await
         .unwrap();
-    let blocked = services
-        .worktrees
-        .remove(RemoveManagedWorktreeRequest {
-            workspace_id: ws.id,
-            worktree_path: wt_path.clone(),
-            force: true,
-            delete_merged_branch: false,
-        })
-        .await
-        .unwrap();
-    assert_eq!(blocked.status, RemoveManagedWorktreeStatus::Blocked);
-    assert_eq!(blocked.failure_code, Some(CommandFailureCode::WorktreeBusy));
-    lease_guard.release().await;
-    drop(_repo_guard);
-
-    // 3. Active `WorktreeRemovalGate` lease must reject new `GitService::acquire_write_lease` calls.
     let removal_lease = services
         .worktrees
         .inner
         .removal_gate
         .try_acquire(Path::new(&wt_path))
         .expect("removal lease should be free");
-    let err = services
+    let gate_for_settle = Arc::clone(&services.worktrees.inner.removal_gate);
+    let wt_path_for_settle = wt_path.clone();
+    let mut settle_task = tokio::spawn(async move {
+        gate_for_settle.settle(Path::new(&wt_path_for_settle)).await;
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(80), &mut settle_task)
+            .await
+            .is_err(),
+        "settle must wait while GitService holds the removal operation guard"
+    );
+    let Err(err) = services
         .git
-        .acquire_write_lease(exec_root.clone())
+        .acquire_repo_write_lock(exec_root.clone())
         .await
-        .err()
-        .expect("Git write lease must fail while worktree is removing");
+    else {
+        panic!("Git write lock must fail while worktree is removing");
+    };
     assert!(matches!(
         err,
         RuntimeError::Worktree(WorktreeError::Removing)
     ));
+    drop(repo_guard);
+    drop(removal_guard);
+    tokio::time::timeout(Duration::from_secs(2), settle_task)
+        .await
+        .expect("settle should finish once Git write lock guards drop")
+        .unwrap();
     drop(removal_lease);
 
-    // 4. Active Git + WorkspaceFiles watchers on the worktree must be stopped prior to deletion
+    // 3. Active Git + WorkspaceFiles watchers on the worktree must be stopped prior to deletion
     //    so removal succeeds cleanly even on Windows.
     services
         .git

@@ -22,9 +22,9 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_EXECUTION_ROOT,
-    RuntimeError, RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer,
-    TERMINAL_MAX_WRITE_BYTES, TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
+    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, RuntimeError, RuntimeServices,
+    RuntimeServicesOptions, ScrollbackBuffer, TERMINAL_MAX_WRITE_BYTES,
+    TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
     TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy,
     TerminalSubscription,
     model::ThreadChange,
@@ -210,28 +210,27 @@ impl ProviderAdapter for StreamingConversationProvider {
     }
 }
 
-/// Verifies four-class concurrency bounds (exact 4/workspace & 8/global, over-limit 5 & 9 without
-/// evicting existing sessions, exited-session slot semantics, restart cap enforcement, and clean
-/// slot & smallest-label recovery after closing tabs).
+/// Verifies global-only concurrency bounds (no per-root cap, >4 allowed in one execution root,
+/// exact 64/global succeeding and 65th returning `TerminalGlobalLimitReached` without evicting
+/// existing sessions, exited-session slot semantics, restart cap enforcement, and clean slot &
+/// smallest-label recovery after closing tabs).
 #[tokio::test]
 async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
+    assert_eq!(MAX_ACTIVE_TERMINALS_GLOBAL, 64);
     let db_dir = tempfile::tempdir().unwrap();
     let ws_root = tempfile::tempdir().unwrap();
     let dir1 = ws_root.path().join("alpha");
     let dir2 = ws_root.path().join("beta");
-    let dir3 = ws_root.path().join("gamma");
     fs::create_dir_all(&dir1).unwrap();
     fs::create_dir_all(&dir2).unwrap();
-    fs::create_dir_all(&dir3).unwrap();
 
     let services = open_services(db_dir.path(), Vec::new(), TerminalPolicy::default());
     let ws1 = services.runtime.register_workspace(dir1).await.unwrap();
     let ws2 = services.runtime.register_workspace(dir2).await.unwrap();
-    let ws3 = services.runtime.register_workspace(dir3).await.unwrap();
 
-    // Fill ws1 to exact limit (4) and verify stable sequential labels.
-    let mut ws1_sessions = Vec::new();
-    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
+    // Opening 64 active PTYs in a single execution root proves >4 per root is allowed and #64 succeeds.
+    let mut ws1_sessions = Vec::with_capacity(MAX_ACTIVE_TERMINALS_GLOBAL);
+    for _ in 0..MAX_ACTIVE_TERMINALS_GLOBAL {
         ws1_sessions.push(
             services
                 .terminals
@@ -240,49 +239,18 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
                 .unwrap(),
         );
     }
-    assert_eq!(
-        ws1_sessions
-            .iter()
-            .map(|s| s.label.as_str())
-            .collect::<Vec<_>>(),
-        vec!["alpha", "alpha 2", "alpha 3", "alpha 4"]
-    );
-
-    // Over workspace limit (5th tab) rejected without harming existing 4 running tabs.
-    let ws_over = services
-        .terminals
-        .create(shell_input(ws1.id), None)
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        ws_over,
-        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::ExecutionRootLimitReached)
-    ));
-    assert_eq!(
-        ws_over.code(),
-        CommandFailureCode::TerminalExecutionRootLimitReached
-    );
-
-    // Fill ws2 to exact limit (4) -> global active reaches exact cap (8).
-    let mut ws2_sessions = Vec::new();
-    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
-        ws2_sessions.push(
-            services
-                .terminals
-                .create(shell_input(ws2.id), None)
-                .await
-                .unwrap(),
-        );
-    }
+    assert_eq!(ws1_sessions[0].label, "alpha");
+    assert_eq!(ws1_sessions[4].label, "alpha 5");
+    assert_eq!(ws1_sessions[63].label, "alpha 64");
     assert_eq!(
         services.terminals.list(None).len(),
         MAX_ACTIVE_TERMINALS_GLOBAL
     );
 
-    // Over global limit (9th active PTY) rejected cleanly without evicting existing 8.
+    // 65th global active PTY rejected cleanly without evicting existing 64 sessions.
     let global_over = services
         .terminals
-        .create(shell_input(ws3.id), None)
+        .create(shell_input(ws2.id), None)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -293,8 +261,17 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
         global_over.code(),
         CommandFailureCode::TerminalGlobalLimitReached
     );
+    let same_root_over = services
+        .terminals
+        .create(shell_input(ws1.id), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        same_root_over.code(),
+        CommandFailureCode::TerminalGlobalLimitReached
+    );
 
-    // Exiting ws1[0] frees both 1 per-execution-root active PTY slot and 1 global active PTY slot.
+    // Exiting ws1[0] frees 1 global active PTY slot while keeping the exited tab open.
     let mut exit_sub = services
         .terminals
         .attach(ws1_sessions[0].terminal_id)
@@ -308,48 +285,15 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
     assert_eq!(exit_code, Some(0));
     drop(exit_sub);
 
-    // Exited tab does NOT count against ws1's 4-active-PTY execution-root cap, so ws1 can spawn a 4th active PTY.
-    let ws1_fifth = services
+    // Exited tab does NOT count against the global 64-active-PTY cap, so ws2 can spawn the 64th active PTY.
+    let ws2_session = services
         .terminals
-        .create(shell_input(ws1.id), None)
+        .create(shell_input(ws2.id), None)
         .await
         .unwrap();
-    assert_eq!(ws1_fifth.status, TerminalStatus::Running);
-    assert_eq!(ws1_fifth.label, "alpha 5");
+    assert_eq!(ws2_session.status, TerminalStatus::Running);
 
-    // Restarting exited ws1[0] while ws1 already has 4 active PTYs must fail with ExecutionRootLimitReached
-    // without corrupting ws1[0]'s preserved Exited state.
-    let restart_ws_over = services
-        .terminals
-        .restart(ws1_sessions[0].terminal_id, None)
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        restart_ws_over,
-        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::ExecutionRootLimitReached)
-    ));
-    let preserved = services
-        .terminals
-        .attach(ws1_sessions[0].terminal_id)
-        .unwrap();
-    assert_eq!(preserved.snapshot.session.status, TerminalStatus::Exited);
-    assert_eq!(preserved.snapshot.session.exit_code, Some(0));
-    drop(preserved);
-
-    // Close ws1_fifth to free 1 slot in ws1 and 1 global slot, then fill global active to 8 via ws3.
-    services
-        .terminals
-        .close(ws1_fifth.terminal_id)
-        .await
-        .unwrap();
-    let ws3_session = services
-        .terminals
-        .create(shell_input(ws3.id), None)
-        .await
-        .unwrap();
-    assert_eq!(ws3_session.status, TerminalStatus::Running);
-
-    // Restarting exited ws1[0] while ws1 has 3 active PTYs but global active == 8 must hit GlobalLimitReached.
+    // Restarting exited ws1[0] while global active == 64 must hit GlobalLimitReached without corrupting Exited state.
     let restart_over = services
         .terminals
         .restart(ws1_sessions[0].terminal_id, None)
@@ -370,10 +314,10 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
     assert_eq!(preserved_global.snapshot.session.exit_code, Some(0));
     drop(preserved_global);
 
-    // Closing one ws2 session frees a global slot -> restarting exited ws1[0] now succeeds!
+    // Closing ws2_session frees a global slot -> restarting exited ws1[0] now succeeds!
     services
         .terminals
-        .close(ws2_sessions[0].terminal_id)
+        .close(ws2_session.terminal_id)
         .await
         .unwrap();
     let restarted = services
@@ -384,7 +328,7 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
     assert_eq!(restarted.status, TerminalStatus::Running);
     assert_eq!(restarted.exit_code, None);
 
-    // Closing ws1[1] ("alpha 2") frees a workspace slot -> creating a new tab in ws1 recovers & reuses "alpha 2".
+    // Closing ws1[1] ("alpha 2") frees a slot -> creating a new tab in ws1 recovers & reuses "alpha 2".
     services
         .terminals
         .close(ws1_sessions[1].terminal_id)
@@ -397,6 +341,14 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
         .unwrap();
     assert_eq!(recovered.label, "alpha 2");
     assert_eq!(recovered.status, TerminalStatus::Running);
+
+    // Verify idle terminals do NOT trigger exit confirmation while shutdown reclaims all of them.
+    let summary = services.runtime.exit_summary().await;
+    assert_eq!(
+        services.terminals.list(None).len(),
+        MAX_ACTIVE_TERMINALS_GLOBAL
+    );
+    assert!(!summary.has_pending_work());
 
     services.terminals.shutdown_all().await;
     assert!(services.terminals.list(None).is_empty());

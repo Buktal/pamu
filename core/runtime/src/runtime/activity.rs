@@ -23,7 +23,7 @@ pub(in crate::runtime) enum WorkspaceHint {
 /// Maps a persisted turn status onto the global lightweight thread activity indicator.
 pub(super) const fn map_turn_status_to_activity(status: TurnStatus) -> ThreadActivityStatus {
     match status {
-        TurnStatus::Queued | TurnStatus::Starting | TurnStatus::Running | TurnStatus::Stopping => {
+        TurnStatus::Starting | TurnStatus::Running | TurnStatus::Stopping => {
             ThreadActivityStatus::Running
         }
         TurnStatus::Completed => ThreadActivityStatus::Completed,
@@ -69,7 +69,7 @@ impl super::state::State {
         );
     }
 
-    /// Returns whether `thread_id` has an active, queued write-lease, queued compaction, or post-compaction continuation turn.
+    /// Returns whether `thread_id` has an active, queued compaction, or post-compaction continuation turn.
     pub(in crate::runtime) fn has_continuing_activity(&self, thread_id: Uuid) -> bool {
         self.thread_work_status(thread_id)
             .has_active_or_queued_turn()

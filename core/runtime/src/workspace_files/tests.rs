@@ -125,6 +125,8 @@ fn validate_distinguishes_valid_missing_out_of_workspace_and_unreadable() {
     let root = dir.path();
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/lib.rs"), "pub fn ok() {}").unwrap();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
     let locked_path = root.join("src/locked.txt");
     fs::write(&locked_path, "secret").unwrap();
 
@@ -228,19 +230,18 @@ fn validate_distinguishes_valid_missing_out_of_workspace_and_unreadable() {
         Some(WorkspaceReferenceIssue::OutOfWorkspace)
     );
 
-    assert!(!results[6].valid);
-    assert_eq!(
-        results[6].issue,
-        Some(WorkspaceReferenceIssue::OutOfWorkspace)
-    );
+    assert!(results[6].valid);
+    assert_eq!(results[6].kind, Some(WorkspaceReferenceKind::File));
+    assert_eq!(results[6].issue, None);
 
     assert!(!results[7].valid);
     assert_eq!(results[7].issue, Some(WorkspaceReferenceIssue::Unreadable));
 }
 
-/// Verifies escaped symlinks and cyclic symlinks are excluded from search and rejected during validation.
+/// Verifies local external symlinks/junctions are visible and readable in search and validation,
+/// while cyclic links terminate safely without recursive duplication.
 #[test]
-fn rejects_escaped_and_cyclic_symlinks_safely() {
+fn allows_local_external_links_and_terminates_cyclic_links_safely() {
     let outer = tempfile::tempdir().unwrap();
     let workspace = outer.path().join("workspace");
     let outside_dir = outer.path().join("outside");
@@ -279,16 +280,16 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
                 )
                 .unwrap();
                 assert!(
-                    !found
+                    found
                         .entries
                         .iter()
-                        .any(|entry| entry.relative_path.contains("escape_dir"))
+                        .any(|entry| entry.relative_path == "escape_dir")
                 );
                 assert!(
-                    !found
+                    found
                         .entries
                         .iter()
-                        .any(|entry| entry.relative_path.contains("secret.txt"))
+                        .any(|entry| entry.relative_path == "escape_dir/secret.txt")
                 );
                 assert!(!found.entries.iter().any(|entry| {
                     entry
@@ -305,11 +306,8 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
                     }],
                 )
                 .unwrap();
-                assert!(!validated[0].valid);
-                assert_eq!(
-                    validated[0].issue,
-                    Some(WorkspaceReferenceIssue::OutOfWorkspace)
-                );
+                assert!(validated[0].valid);
+                assert_eq!(validated[0].kind, Some(WorkspaceReferenceKind::File));
             } else {
                 panic!(
                     "expected Windows directory junction creation to succeed for boundary/cycle test"
@@ -329,9 +327,14 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
         .collect();
     assert!(paths.contains(&"sub/inside.txt"));
     assert!(paths.contains(&"inside_link.txt"));
-    assert!(!paths.iter().any(|p| p.contains("escape_file")));
-    assert!(!paths.iter().any(|p| p.contains("escape_dir")));
-    assert!(!paths.iter().any(|p| p.contains("secret.txt")));
+    assert!(paths.contains(&"escape_file.txt"));
+    assert!(paths.contains(&"escape_dir"));
+    assert!(paths.contains(&"escape_dir/secret.txt"));
+    assert!(
+        !paths
+            .iter()
+            .any(|p| p.contains("cycle_parent/sub/cycle_parent"))
+    );
 
     let validated = validate_workspace_references(
         &workspace,
@@ -354,16 +357,10 @@ fn rejects_escaped_and_cyclic_symlinks_safely() {
         ],
     )
     .unwrap();
-    assert!(!validated[0].valid);
-    assert_eq!(
-        validated[0].issue,
-        Some(WorkspaceReferenceIssue::OutOfWorkspace)
-    );
-    assert!(!validated[1].valid);
-    assert_eq!(
-        validated[1].issue,
-        Some(WorkspaceReferenceIssue::OutOfWorkspace)
-    );
+    assert!(validated[0].valid);
+    assert_eq!(validated[0].kind, Some(WorkspaceReferenceKind::File));
+    assert!(validated[1].valid);
+    assert_eq!(validated[1].kind, Some(WorkspaceReferenceKind::File));
     assert!(validated[2].valid);
     assert_eq!(validated[2].kind, Some(WorkspaceReferenceKind::File));
 }
@@ -950,4 +947,166 @@ fn document_preview_returns_base64_within_limit_and_reports_too_large_document()
             ..
         }
     ));
+}
+
+/// Verifies `grep_workspace_files` searches inside local external symlink/junction directories,
+/// terminates safely on cyclic links without duplication, skips `.git/config` by default, and
+/// still allows explicit read-only preview of `.git/config`.
+#[test]
+fn grep_follows_local_external_links_terminates_cycles_and_skips_git() {
+    let outer = tempfile::tempdir().unwrap();
+    let workspace = outer.path().join("workspace");
+    let outside = outer.path().join("outside");
+    fs::create_dir_all(workspace.join(".git")).unwrap();
+    fs::create_dir_all(workspace.join("sub")).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(workspace.join(".git/config"), "shared_needle git-only\n").unwrap();
+    fs::write(outside.join("shared.txt"), "shared_needle external-hit\n").unwrap();
+
+    let ext_link = workspace.join("shared_ext");
+    let cycle_link = workspace.join("sub").join("cycle_back");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, &ext_link).unwrap();
+        std::os::unix::fs::symlink(&workspace, &cycle_link).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        pamu_platform::process::create_windows_junction(&ext_link, &outside).unwrap();
+        pamu_platform::process::create_windows_junction(&cycle_link, &workspace).unwrap();
+    }
+
+    let grep = grep_workspace_files(
+        &workspace,
+        &WorkspaceGrepRequest {
+            query: "shared_needle".into(),
+            case_sensitive: false,
+            regex: false,
+            max_results: None,
+        },
+    )
+    .unwrap();
+    let match_paths: Vec<&str> = grep
+        .matches
+        .iter()
+        .map(|m| m.relative_path.as_str())
+        .collect();
+    assert_eq!(match_paths, vec!["shared_ext/shared.txt"]);
+
+    match preview::read_workspace_file_preview(&workspace, ".git/config").unwrap() {
+        WorkspaceFilePreview::Text { content, .. } => {
+            assert!(content.contains("shared_needle git-only"));
+        }
+        other => panic!("expected explicit .git/config preview to succeed, got {other:?}"),
+    }
+}
+
+/// Verifies read-only workspace entry points reject UNC/network roots (and UNC symlink targets when
+/// OS symlink privileges allow creating one) with `WorkspaceFileError::InvalidPath`.
+#[test]
+fn readonly_boundary_rejects_unc_network_paths() {
+    let unc_root = Path::new(r"\\nonexistent.invalid\share");
+    assert!(matches!(
+        directory::list_workspace_directory(unc_root, None),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(matches!(
+        preview::read_workspace_file_preview(unc_root, "file.txt"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(matches!(
+        resolve_workspace_entry(unc_root, "file.txt"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(matches!(
+        grep_workspace_files(
+            unc_root,
+            &WorkspaceGrepRequest {
+                query: "needle".into(),
+                case_sensitive: false,
+                regex: false,
+                max_results: None,
+            },
+        ),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+
+    let temp = tempfile::tempdir().unwrap();
+    let unc_link = temp.path().join("unc_link.txt");
+    #[cfg(windows)]
+    let created =
+        std::os::windows::fs::symlink_file(r"\\nonexistent.invalid\share\secret.txt", &unc_link)
+            .is_ok();
+    #[cfg(unix)]
+    let created = false;
+    if created {
+        assert!(matches!(
+            preview::read_workspace_file_preview(temp.path(), "unc_link.txt"),
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidPath
+            ))
+        ));
+        let listing = directory::list_workspace_directory(temp.path(), None).unwrap();
+        assert!(
+            !listing
+                .entries
+                .iter()
+                .any(|entry| entry.name == "unc_link.txt")
+        );
+    }
+}
+
+/// Verifies explicit read-only `.git/*` access still rejects symlinks/junctions targeting a
+/// `.git` directory or subdirectory while continuing to permit readable `.git` files.
+#[test]
+fn readonly_git_boundary_rejects_symlink_to_git_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git_dir = root.join(".git");
+    fs::create_dir_all(git_dir.join("hooks")).unwrap();
+    fs::write(
+        git_dir.join("config"),
+        "[core]\n\trepositoryformatversion = 0\n",
+    )
+    .unwrap();
+
+    let link_to_git = root.join("link_to_git");
+    let link_to_config = root.join("link_to_config");
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(&git_dir, &link_to_git).is_ok()
+        && std::os::unix::fs::symlink(git_dir.join("config"), &link_to_config).is_ok();
+    #[cfg(windows)]
+    let created = {
+        let dir_linked = std::os::windows::fs::symlink_dir(&git_dir, &link_to_git).is_ok()
+            || pamu_platform::process::create_windows_junction(&link_to_git, &git_dir).is_ok();
+        let file_linked =
+            std::os::windows::fs::symlink_file(git_dir.join("config"), &link_to_config).is_ok();
+        dir_linked && file_linked
+    };
+    if !created {
+        return;
+    }
+
+    assert!(matches!(
+        resolve_workspace_entry(root, "link_to_git"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(matches!(
+        resolve_workspace_entry(root, "link_to_git/hooks"),
+        Err(RuntimeError::WorkspaceFile(
+            crate::error::WorkspaceFileError::InvalidPath
+        ))
+    ));
+    assert!(resolve_workspace_entry(root, ".git/config").is_ok());
+    assert!(resolve_workspace_entry(root, "link_to_config").is_ok());
 }

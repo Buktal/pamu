@@ -1246,197 +1246,6 @@ mod streaming {
     }
 }
 
-mod write_lease {
-    use pamu_provider_api::{PermissionMode, TurnInput};
-    use uuid::Uuid;
-
-    use super::super::write_lease::*;
-
-    /// Builds a minimal mutating `TurnInput` for write-lease unit tests.
-    fn dummy_input() -> TurnInput {
-        TurnInput {
-            prompt: "edit".into(),
-            attachments: Vec::new(),
-            references: Vec::new(),
-            skills: Vec::new(),
-            handoff_context: None,
-            permission_mode: PermissionMode::AutoEdit,
-            model_id: None,
-            reasoning_effort: None,
-        }
-    }
-
-    /// Verifies canonical path overlap checks handle exact matches, parent/child paths, and sibling prefix traps.
-    #[test]
-    fn identity_key_overlap_respects_path_boundaries() {
-        assert!(identity_keys_overlap("/tmp/repo", "/tmp/repo"));
-        assert!(identity_keys_overlap("/tmp/repo", "/tmp/repo/packages/app"));
-        assert!(identity_keys_overlap("/tmp/repo/packages/app", "/tmp/repo"));
-        assert!(!identity_keys_overlap("/tmp/repo", "/tmp/repo-2"));
-        assert!(!identity_keys_overlap(
-            "/tmp/repo/packages/app",
-            "/tmp/repo/packages/lib"
-        ));
-        assert!(identity_keys_overlap(
-            r"d:\work\repo",
-            r"d:\work\repo\packages\app"
-        ));
-        assert!(!identity_keys_overlap(r"d:\work\repo", r"d:\work\repo2"));
-        assert!(!identity_keys_overlap(
-            "remote:https://a:/repo",
-            "remote:https://a:/repo/sub"
-        ));
-        assert!(identity_keys_overlap(
-            "remote:https://a:/repo",
-            "remote:https://a:/repo"
-        ));
-    }
-
-    /// Verifies transient external leases reject overlapping active Agent holders and queue/promote concurrent turns.
-    #[test]
-    fn transient_external_lease_enforces_bidirectional_mutual_exclusion() {
-        let mut registry = WriteLeaseRegistry::default();
-        let t1 = Uuid::new_v4();
-        let turn1 = Uuid::new_v4();
-        let t2 = Uuid::new_v4();
-        let turn2 = Uuid::new_v4();
-
-        // Active Agent lease in a subdirectory blocks acquiring an external lease at `repo_root`.
-        assert_eq!(
-            registry.acquire_or_enqueue("/tmp/repo/packages/app".into(), t1, turn1, dummy_input()),
-            LeaseAcquisition::Acquired
-        );
-        assert!(registry.has_overlapping_agent_holder("/tmp/repo"));
-        assert!(
-            registry
-                .try_acquire_external_lease("/tmp/repo".into())
-                .is_none()
-        );
-
-        // Releasing Agent turn allows acquiring the transient external lease at `repo_root`.
-        registry.release_holder(t1, Some(turn1));
-        let ext_id = registry
-            .try_acquire_external_lease("/tmp/repo".into())
-            .expect("external lease should acquire when idle");
-
-        // While the external lease is held, Agent turns in `packages/app` queue behind it in FIFO order.
-        assert!(matches!(
-            registry.acquire_or_enqueue("/tmp/repo/packages/app".into(), t1, turn1, dummy_input()),
-            LeaseAcquisition::Queued { position: 1, .. }
-        ));
-        assert!(matches!(
-            registry.acquire_or_enqueue("/tmp/repo/packages/app".into(), t2, turn2, dummy_input()),
-            LeaseAcquisition::Queued { position: 2, .. }
-        ));
-
-        // Releasing the external lease promotes `t1` immediately and updates `t2` to position 1.
-        let outcomes = registry.release_external_lease(ext_id);
-        assert_eq!(outcomes.len(), 1);
-        assert_eq!(outcomes[0].promoted.as_ref().map(|p| p.thread_id), Some(t1));
-        assert_eq!(outcomes[0].queue_updates.len(), 1);
-        assert_eq!(outcomes[0].queue_updates[0].thread_id, t2);
-        assert_eq!(outcomes[0].queue_updates[0].position, 1);
-        assert_eq!(
-            outcomes[0].queue_updates[0].blocker,
-            super::write_lease::LeaseBlocker::Thread(t1)
-        );
-        assert!(registry.holds_lease(t1));
-        assert!(registry.has_queued_turn(t2));
-    }
-
-    /// Verifies parent/child path exclusion, `LeaseBlocker::LocalGit` blockers, and concurrent sibling acquisition.
-    #[test]
-    fn parent_child_mutual_exclusion_sets_local_git_blocker_and_allows_sibling() {
-        let mut registry = WriteLeaseRegistry::default();
-        let t_parent = Uuid::new_v4();
-        let turn_parent = Uuid::new_v4();
-        let t_child = Uuid::new_v4();
-        let turn_child = Uuid::new_v4();
-        let t_sibling = Uuid::new_v4();
-        let turn_sibling = Uuid::new_v4();
-        let t_queued_parent = Uuid::new_v4();
-        let turn_queued_parent = Uuid::new_v4();
-        let t_external_blocked = Uuid::new_v4();
-        let turn_external_blocked = Uuid::new_v4();
-
-        // Parent lease blocks child path behind `Thread(t_parent)`, while sibling `/tmp/repo-2` runs concurrently.
-        assert_eq!(
-            registry.acquire_or_enqueue("/tmp/repo".into(), t_parent, turn_parent, dummy_input()),
-            LeaseAcquisition::Acquired
-        );
-        assert_eq!(
-            registry.acquire_or_enqueue(
-                "/tmp/repo/packages/app".into(),
-                t_child,
-                turn_child,
-                dummy_input(),
-            ),
-            LeaseAcquisition::Queued {
-                position: 1,
-                blocker: LeaseBlocker::Thread(t_parent),
-            }
-        );
-        assert_eq!(
-            registry.acquire_or_enqueue(
-                "/tmp/repo-2".into(),
-                t_sibling,
-                turn_sibling,
-                dummy_input()
-            ),
-            LeaseAcquisition::Acquired
-        );
-
-        // Releasing parent promotes queued child; parent requests queue behind active child.
-        let promoted = registry.release_holder(t_parent, Some(turn_parent));
-        assert_eq!(promoted.len(), 1);
-        assert_eq!(
-            promoted[0].promoted.as_ref().map(|p| p.thread_id),
-            Some(t_child)
-        );
-        assert_eq!(
-            registry.acquire_or_enqueue(
-                "/tmp/repo".into(),
-                t_queued_parent,
-                turn_queued_parent,
-                dummy_input(),
-            ),
-            LeaseAcquisition::Queued {
-                position: 1,
-                blocker: LeaseBlocker::Thread(t_child),
-            }
-        );
-
-        // Drain agent leases on `/tmp/repo*` (sibling still held), then verify external child lease yields `LocalGit`.
-        let next = registry.release_holder(t_child, Some(turn_child));
-        assert_eq!(
-            next[0].promoted.as_ref().map(|p| p.thread_id),
-            Some(t_queued_parent)
-        );
-        registry.release_holder(t_queued_parent, Some(turn_queued_parent));
-        let ext_id = registry
-            .try_acquire_external_lease("/tmp/repo/packages/app".into())
-            .expect("external child lease should acquire when overlapping holders are idle");
-        assert_eq!(
-            registry.acquire_or_enqueue(
-                "/tmp/repo".into(),
-                t_external_blocked,
-                turn_external_blocked,
-                dummy_input(),
-            ),
-            LeaseAcquisition::Queued {
-                position: 1,
-                blocker: LeaseBlocker::LocalGit,
-            }
-        );
-        let ext_outcomes = registry.release_external_lease(ext_id);
-        assert_eq!(
-            ext_outcomes[0].promoted.as_ref().map(|p| p.thread_id),
-            Some(t_external_blocked)
-        );
-        registry.release_holder(t_sibling, Some(turn_sibling));
-    }
-}
-
 mod pre_dispatch_guard {
     use super::ProviderCapabilitiesTestExt;
     use std::{
@@ -1651,9 +1460,9 @@ mod pre_dispatch_guard {
     }
 
     /// Verifies aborting a paused pre-dispatch `send_turn` future drops `PreDispatchTurnGuard`,
-    /// settles the turn to `Failed`, invokes `abort_before`, and releases its workspace write lease.
+    /// settles the turn to `Interrupted`, and invokes `abort_before`.
     #[tokio::test]
-    async fn pre_dispatch_drop_settles_starting_turn_and_releases_write_lease() {
+    async fn pre_dispatch_drop_settles_starting_turn_and_aborts_before_checkpoint() {
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
         std::fs::create_dir_all(&ws).unwrap();
@@ -1702,7 +1511,7 @@ mod pre_dispatch_guard {
         .await
         .expect("PreDispatchTurnGuard drop must settle turn1 to Interrupted");
 
-        // Second thread on the same workspace acquires the write lease without queueing behind dead `t1`.
+        // Second thread on the same workspace runs immediately without queueing behind `t1`.
         hook.release.add_permits(4);
         let turn2 = Uuid::new_v4();
         runtime
@@ -1791,11 +1600,10 @@ mod pre_dispatch_guard {
         reopened.shutdown().await;
     }
 
-    /// Verifies interrupting a `Starting` turn paused inside `capture_before` keeps its workspace
-    /// write lease held until `capture_before` exits and `abort_before` completes, preventing a
-    /// queued sibling thread from racing into the workspace before cleanup finishes.
+    /// Verifies interrupting a `Starting` turn paused inside `capture_before` keeps it `Stopping`
+    /// until `capture_before` exits and `abort_before` completes, while a sibling thread runs concurrently.
     #[tokio::test]
-    async fn interrupt_during_capture_before_holds_write_lease_until_abort_completes() {
+    async fn interrupt_during_capture_before_aborts_while_sibling_runs_concurrently() {
         let dir = tempfile::tempdir().unwrap();
         let ws = dir.path().join("ws");
         std::fs::create_dir_all(&ws).unwrap();
@@ -1823,36 +1631,39 @@ mod pre_dispatch_guard {
             .unwrap()
             .forget();
 
-        // Queue turn2 on the same physical workspace behind turn1's active write lease.
-        runtime
-            .send_turn(t2, turn2, write_input("second"))
+        // Sibling thread starts immediately in parallel instead of queueing.
+        let send2 = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t2, turn2, write_input("second")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
             .await
-            .unwrap();
-        let queued_snap = runtime.snapshot(t2).await.unwrap();
-        assert_eq!(queued_snap.turns[0].status, TurnStatus::Queued);
-
-        // Interrupt turn1 while `capture_before` is still parked: turn1 enters `Stopping`,
-        // `abort_before` has not run yet, and turn2 must remain `Queued` (never promoted early).
-        runtime.interrupt(t1, turn1).await.unwrap();
-        let stopping_snap = runtime.snapshot(t1).await.unwrap();
-        assert_eq!(stopping_snap.turns[0].status, TurnStatus::Stopping);
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        assert_eq!(hook.aborted.load(Ordering::SeqCst), 0);
-        let still_queued = runtime.snapshot(t2).await.unwrap();
+            .unwrap()
+            .unwrap()
+            .forget();
         assert_eq!(
-            still_queued.turns[0].status,
-            TurnStatus::Queued,
-            "queued waiter must not acquire write lease before interrupted capture_before aborts"
+            runtime.snapshot(t2).await.unwrap().turns[0].status,
+            TurnStatus::Starting
         );
 
-        // Release `capture_before`: turn1 runs `abort_before`, settles `Interrupted`, and promotes turn2.
+        // Interrupt turn1 while `capture_before` is still parked.
+        runtime.interrupt(t1, turn1).await.unwrap();
+        assert_eq!(
+            runtime.snapshot(t1).await.unwrap().turns[0].status,
+            TurnStatus::Stopping
+        );
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 0);
+
+        // Release both `capture_before` hooks: turn1 aborts and turn2 completes.
         hook.release.add_permits(4);
         send1.await.unwrap().unwrap();
+        send2.await.unwrap().unwrap();
         assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
 
-        let t1_final = runtime.snapshot(t1).await.unwrap();
-        assert_eq!(t1_final.turns[0].status, TurnStatus::Interrupted);
-
+        assert_eq!(
+            runtime.snapshot(t1).await.unwrap().turns[0].status,
+            TurnStatus::Interrupted
+        );
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
                 let snap = runtime.snapshot(t2).await.unwrap();
@@ -1868,12 +1679,12 @@ mod pre_dispatch_guard {
             }
         })
         .await
-        .expect("turn2 should promote and complete after turn1 aborts before-checkpoint");
+        .expect("turn2 should complete concurrently after turn1 aborts before-checkpoint");
         runtime.shutdown().await;
     }
 
     /// Verifies `delete_thread` during a paused `Starting` pre-dispatch turn reports
-    /// `stopped_active_turn == true` and cleans up its write lease.
+    /// `stopped_active_turn == true`.
     #[tokio::test]
     async fn delete_thread_during_starting_pre_dispatch_reports_stopped_active_turn() {
         let dir = tempfile::tempdir().unwrap();
@@ -1908,103 +1719,6 @@ mod pre_dispatch_guard {
 
         hook.release.add_permits(4);
         let _ = send1.await.unwrap();
-        runtime.shutdown().await;
-    }
-
-    /// Verifies a write-lease promotion whose target thread cannot be resolved settles to terminal
-    /// `Failed` instead of remaining permanently stuck in `Queued`.
-    #[tokio::test]
-    async fn write_lease_promotion_failure_settles_queued_turn_to_failed() {
-        use pamu_provider_api::{
-            InstanceResolveError, ProviderInstanceResolver, ResolvedProviderInstance,
-        };
-        use std::sync::atomic::AtomicBool;
-
-        /// Resolver that succeeds while creating/queueing turns and then fails when `fail_resolve` flips.
-        struct ToggleFailResolver {
-            fail_resolve: Arc<AtomicBool>,
-        }
-
-        impl ProviderInstanceResolver for ToggleFailResolver {
-            fn resolve(
-                &self,
-                instance_id: &str,
-            ) -> Result<ResolvedProviderInstance, InstanceResolveError> {
-                if self.fail_resolve.load(Ordering::SeqCst) {
-                    return Err(InstanceResolveError::NotFound(instance_id.to_string()));
-                }
-                Ok(ResolvedProviderInstance {
-                    instance_id: instance_id.to_string(),
-                    display_name: "Hook Test".into(),
-                    accent_color: None,
-                    enabled: true,
-                    sanitized_spec: ProviderLaunchSpec::new("hook-test"),
-                    runtime_launch: ResolvedProviderLaunch::from_spec(ProviderLaunchSpec::new(
-                        "hook-test",
-                    )),
-                })
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let ws = dir.path().join("ws");
-        std::fs::create_dir_all(&ws).unwrap();
-
-        let hook = Arc::new(PausedCheckpointHook::new());
-        let fail_resolve = Arc::new(AtomicBool::new(false));
-        let mut builder = RuntimeBuilder::new(
-            dir.path().join("agent.sqlite3"),
-            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
-        )
-        .instance_resolver(Arc::new(ToggleFailResolver {
-            fail_resolve: Arc::clone(&fail_resolve),
-        }));
-        builder.checkpoint_lifecycle_hook = Some(hook.clone());
-        let runtime = Arc::new(builder.build().unwrap());
-
-        let t1 = create_hook_thread(&runtime, &ws).await;
-        let t2 = create_hook_thread(&runtime, &ws).await;
-        let turn1 = Uuid::new_v4();
-        let turn2 = Uuid::new_v4();
-
-        let send1 = tokio::spawn({
-            let runtime = Arc::clone(&runtime);
-            async move { runtime.send_turn(t1, turn1, write_input("holder")).await }
-        });
-        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
-            .await
-            .unwrap()
-            .unwrap()
-            .forget();
-
-        // Queue turn2 while resolver is healthy, then fail resolution before turn1 finishes.
-        runtime
-            .send_turn(t2, turn2, write_input("queued"))
-            .await
-            .unwrap();
-        assert_eq!(
-            runtime.snapshot(t2).await.unwrap().turns[0].status,
-            TurnStatus::Queued
-        );
-        fail_resolve.store(true, Ordering::SeqCst);
-
-        hook.release.add_permits(4);
-        send1.await.unwrap().unwrap();
-
-        tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                let snap = runtime.snapshot(t2).await.unwrap();
-                let turn = &snap.turns[0];
-                if turn.status == TurnStatus::Failed {
-                    assert!(turn.error.is_some());
-                    assert!(turn.queue.is_none());
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("failed write-lease promotion must settle queued turn to Failed");
         runtime.shutdown().await;
     }
 
@@ -2207,7 +1921,7 @@ mod connection_notices {
     use std::{collections::HashMap, path::PathBuf};
 
     use pamu_provider_api::{
-        PermissionMode, ProviderNotice, ResolvedProviderLaunch, WorkspaceSessionTrustPolicy,
+        PermissionMode, ProviderNotice, ResolvedProviderLaunch, SessionMcpPolicy,
     };
     use tokio::sync::{mpsc, watch};
     use uuid::Uuid;
@@ -2236,7 +1950,7 @@ mod connection_notices {
             applied_permission_mode: PermissionMode::ReadOnly,
             applied_model_id: None,
             applied_reasoning_effort: None,
-            applied_workspace_trust: WorkspaceSessionTrustPolicy::default(),
+            applied_workspace_trust: SessionMcpPolicy::default(),
             needs_restart: false,
             last_activity_at: std::time::Instant::now(),
             subagent_states: HashMap::new(),
@@ -4297,12 +4011,11 @@ mod runtime_lifecycle_and_guard_hardening {
             model_id: None,
             prompt: "temporary prompt".into(),
             response: String::new(),
-            status: pamu_provider_api::TurnStatus::Queued,
+            status: pamu_provider_api::TurnStatus::Starting,
             permission_mode: PermissionMode::Ask,
             attachments: Vec::new(),
             references: Vec::new(),
             skills: Vec::new(),
-            queue: None,
             error: None,
             items: Vec::new(),
             failure: None,
@@ -4390,11 +4103,10 @@ mod runtime_lifecycle_and_guard_hardening {
     }
 
     /// Verifies dropping a `PreDispatchTurnGuard` armed right after live publication settles the
-    /// `Starting` turn as `Interrupted` and releases its workspace write lease.
+    /// `Starting` turn as `Interrupted` and clears live/pre-dispatch state.
     #[tokio::test]
-    async fn pre_armed_guard_drop_after_publish_releases_write_lease() {
+    async fn pre_armed_guard_drop_after_publish_clears_live_turn() {
         use crate::runtime::commands::pre_dispatch::PreDispatchTurnGuard;
-        use crate::runtime::write_lease::{LeaseAcquisition, lease_key_for_thread};
         use crate::turn::live::LiveTurnState;
 
         let dir = tempfile::tempdir().unwrap();
@@ -4423,26 +4135,9 @@ mod runtime_lifecycle_and_guard_hardening {
             .await
             .unwrap();
         let turn_id = Uuid::new_v4();
-        let lease_key = lease_key_for_thread(&thread);
 
         let guard = {
             let mut state = runtime.inner.state.lock().await;
-            let acquired = state.write_leases.acquire_or_enqueue(
-                lease_key.clone(),
-                thread.id,
-                turn_id,
-                pamu_provider_api::TurnInput {
-                    prompt: "cancelled after publish".into(),
-                    permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
-                    model_id: None,
-                    reasoning_effort: None,
-                    attachments: Vec::new(),
-                    references: Vec::new(),
-                    skills: Vec::new(),
-                    handoff_context: None,
-                },
-            );
-            assert!(matches!(acquired, LeaseAcquisition::Acquired));
             state.live_turns.insert(
                 thread.id,
                 LiveTurnState::new(&crate::model::Turn {
@@ -4459,7 +4154,6 @@ mod runtime_lifecycle_and_guard_hardening {
                     attachments: Vec::new(),
                     references: Vec::new(),
                     skills: Vec::new(),
-                    queue: None,
                     error: None,
                     items: Vec::new(),
                     failure: None,
@@ -4491,17 +4185,15 @@ mod runtime_lifecycle_and_guard_hardening {
             .expect("tracked cleanup tasks should finish within 5s");
 
         let state = runtime.inner.state.lock().await;
-        assert!(!state.write_leases.holds_lease(thread.id));
         assert!(!state.pre_dispatch_turns.contains_key(&thread.id));
         assert!(!state.live_turns.contains_key(&thread.id));
     }
 
-    /// Verifies `ThreadWorkStatus` classifies write-lease-queued turns in `live_turns` as queued,
-    /// excludes `compactions.starting` for compaction admission, and catches `post_compaction_turns`.
+    /// Verifies `ThreadWorkStatus` excludes `compactions.starting` for compaction admission,
+    /// catches `post_compaction_turns`, and reports active sibling threads in checkpoint guards.
     #[tokio::test]
-    async fn thread_work_status_classifies_queued_live_turns_and_blocks_post_compaction() {
+    async fn thread_work_status_blocks_post_compaction_and_counts_active_siblings() {
         use crate::runtime::compaction::QueuedPostCompactionTurn;
-        use crate::runtime::write_lease::{LeaseAcquisition, lease_key_for_thread};
         use crate::turn::live::LiveTurnState;
 
         let dir = tempfile::tempdir().unwrap();
@@ -4545,54 +4237,25 @@ mod runtime_lifecycle_and_guard_hardening {
             .await
             .unwrap();
 
-        let lease_key = lease_key_for_thread(&thread_a);
         let holder_turn = Uuid::new_v4();
-        let queued_turn = Uuid::new_v4();
         {
             let mut state = runtime.inner.state.lock().await;
-            assert!(matches!(
-                state.write_leases.acquire_or_enqueue(
-                    lease_key.clone(),
-                    thread_a.id,
-                    holder_turn,
-                    TurnInput {
-                        prompt: "holder".into(),
-                        permission_mode: PermissionMode::AutoEdit,
-                        ..TurnInput::default()
-                    },
-                ),
-                LeaseAcquisition::Acquired
-            ));
-            assert!(matches!(
-                state.write_leases.acquire_or_enqueue(
-                    lease_key,
-                    thread_b.id,
-                    queued_turn,
-                    TurnInput {
-                        prompt: "queued".into(),
-                        permission_mode: PermissionMode::AutoEdit,
-                        ..TurnInput::default()
-                    },
-                ),
-                LeaseAcquisition::Queued { .. }
-            ));
             state.live_turns.insert(
                 thread_b.id,
                 LiveTurnState::new(&crate::model::Turn {
-                    id: queued_turn,
+                    id: holder_turn,
                     kind: crate::session_ops::TurnKind::Standard,
                     ordinal: 1,
                     instance_id: Some(thread_b.instance_id.clone()),
                     provider: Some(thread_b.provider.provider.clone()),
                     model_id: None,
-                    prompt: "queued".into(),
+                    prompt: "active".into(),
                     response: String::new(),
-                    status: pamu_provider_api::TurnStatus::Queued,
+                    status: pamu_provider_api::TurnStatus::Running,
                     permission_mode: PermissionMode::AutoEdit,
                     attachments: Vec::new(),
                     references: Vec::new(),
                     skills: Vec::new(),
-                    queue: None,
                     error: None,
                     items: Vec::new(),
                     failure: None,
@@ -4601,9 +4264,7 @@ mod runtime_lifecycle_and_guard_hardening {
                     completed_at: None,
                 }),
             );
-            let status = state.thread_work_status(thread_b.id);
-            assert!(!status.has_active_work());
-            assert!(status.has_queued_work());
+            assert!(state.thread_work_status(thread_b.id).has_active_work());
             assert!(!state.has_blocking_thread_work(thread_a.id));
 
             // Self-excluding compaction admission check must report false when only `compactions.starting` is set.
@@ -4633,11 +4294,11 @@ mod runtime_lifecycle_and_guard_hardening {
         }
 
         let guards = runtime
-            .inspect_thread_checkpoint_guards(thread_b.id)
+            .inspect_thread_checkpoint_guards(thread_a.id)
             .await
             .unwrap();
         assert!(!guards.has_active_turn);
-        assert!(guards.has_queued_turn);
+        assert_eq!(guards.other_active_thread_count, 1);
     }
 
     /// Verifies `worktree_ops` activity scan sees `promoting`, `queued`, `starting`, and
@@ -4713,8 +4374,7 @@ mod runtime_lifecycle_and_guard_hardening {
         let blockers = runtime
             .blocking_thread_activity_for_execution_root(&root_key, None)
             .await;
-        assert_eq!(blockers.active_turns.len(), 3);
-        assert_eq!(blockers.queued_turns.len(), 1);
+        assert_eq!(blockers.active_turns.len(), 4);
 
         let _ = runtime.reclaim_idle_connections(Duration::ZERO).await;
         {
@@ -5089,7 +4749,7 @@ mod runtime_lifecycle_and_guard_hardening {
         runtime.shutdown().await;
     }
 
-    /// Verifies `PreDispatchTurnGuard::drop` cleans up `pre_dispatch_turns`, write leases, and
+    /// Verifies `PreDispatchTurnGuard::drop` cleans up `pre_dispatch_turns` and
     /// `committing_turns` overlays synchronously when no Tokio runtime exists.
     #[test]
     fn pre_dispatch_guard_drops_cleanly_without_tokio_runtime() {
@@ -5138,7 +4798,6 @@ mod runtime_lifecycle_and_guard_hardening {
             attachments: Vec::new(),
             references: Vec::new(),
             skills: Vec::new(),
-            queue: None,
             error: None,
             items: Vec::new(),
             failure: None,
@@ -5146,7 +4805,6 @@ mod runtime_lifecycle_and_guard_hardening {
             started_at: now_ms,
             completed_at: None,
         };
-        let key = crate::runtime::write_lease::lease_key_for_thread(&thread);
         {
             let mut state = runtime.inner.state.blocking_lock();
             state
@@ -5159,16 +4817,6 @@ mod runtime_lifecycle_and_guard_hardening {
                     interrupt_requested: false,
                 },
             );
-            let _ = state.write_leases.acquire_or_enqueue(
-                key,
-                thread.id,
-                turn_id,
-                TurnInput {
-                    prompt: "abort-sync".into(),
-                    permission_mode: PermissionMode::AutoEdit,
-                    ..TurnInput::default()
-                },
-            );
         }
         let guard = crate::runtime::commands::pre_dispatch::PreDispatchTurnGuard::new(
             Arc::downgrade(&runtime.inner),
@@ -5179,122 +4827,10 @@ mod runtime_lifecycle_and_guard_hardening {
         drop(guard);
         let state = runtime.inner.state.blocking_lock();
         assert!(!state.pre_dispatch_turns.contains_key(&thread.id));
-        assert!(!state.write_leases.holds_lease(thread.id));
         assert!(
             !state.committing_turns.contains_key(&thread.id),
             "non-Tokio drop must clear committing_turns overlays synchronously"
         );
-    }
-
-    /// Verifies deferred dispatch (`ResolveDeferred`) acquires `WorktreeRemovalGate` and aborts
-    /// cleanly when the worktree is locked for removal.
-    #[tokio::test]
-    async fn deferred_dispatch_aborts_when_worktree_removal_gate_is_locked() {
-        let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("deferred-wt-gate.sqlite3");
-        let workspace = dir.path().join("ws");
-        let worktree = dir.path().join("wt");
-        std::fs::create_dir_all(&workspace).unwrap();
-        std::fs::create_dir_all(&worktree).unwrap();
-        let adapter = Arc::new(RelocateFixtureAdapter {
-            catalog_calls: AtomicUsize::new(0),
-        });
-        let runtime = RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
-            .build()
-            .unwrap();
-        let mut thread = runtime
-            .create_thread(CreateThread {
-                workspace,
-                worktree_path: None,
-                worktree_branch: None,
-                worktree_strategy: None,
-                provider: ProviderLaunchSpec::new("relocate-fixture"),
-                instance_id: None,
-                permission_mode: Some(PermissionMode::Ask),
-                model_id: None,
-                reasoning_effort: None,
-                side_chat_parent_thread_id: None,
-            })
-            .await
-            .unwrap();
-        thread.worktree_path = Some(worktree.clone());
-
-        let turn_id = Uuid::new_v4();
-        let now_ms = crate::support::now_epoch_millis();
-        let turn = crate::model::Turn {
-            id: turn_id,
-            kind: crate::session_ops::TurnKind::Standard,
-            ordinal: 1,
-            instance_id: None,
-            provider: Some("relocate-fixture".into()),
-            model_id: None,
-            prompt: "deferred".into(),
-            response: String::new(),
-            status: TurnStatus::Starting,
-            permission_mode: PermissionMode::Ask,
-            attachments: Vec::new(),
-            references: Vec::new(),
-            skills: Vec::new(),
-            queue: None,
-            error: None,
-            items: Vec::new(),
-            failure: None,
-            checkpoint: None,
-            started_at: now_ms,
-            completed_at: None,
-        };
-        let tid = thread.id;
-        let turn_for_insert = turn.clone();
-        runtime
-            .inner
-            .store
-            .write(move |store| store.insert_turn(tid, &turn_for_insert, 0, now_ms))
-            .await
-            .unwrap();
-        {
-            let mut state = runtime.inner.state.lock().await;
-            state
-                .live_turns
-                .insert(thread.id, crate::turn::live::LiveTurnState::new(&turn));
-            state.pre_dispatch_turns.insert(
-                thread.id,
-                crate::runtime::state::PreDispatchState {
-                    turn_id,
-                    interrupt_requested: false,
-                },
-            );
-        }
-
-        let _removal_lock = runtime
-            .worktree_removal_gate()
-            .try_acquire(&worktree)
-            .expect("acquire exclusive removal gate");
-        crate::runtime::commands::pre_dispatch::dispatch_prepared_turn(
-            Arc::clone(&runtime.inner),
-            crate::runtime::commands::pre_dispatch::PreparedTurnDispatch {
-                thread_id: thread.id,
-                turn_id,
-                record: thread.clone(),
-                input: TurnInput {
-                    prompt: "deferred".into(),
-                    permission_mode: PermissionMode::Ask,
-                    ..TurnInput::default()
-                },
-                launch: crate::runtime::commands::pre_dispatch::PreDispatchLaunch::ResolveDeferred,
-                pre_armed_guard: None,
-            },
-        )
-        .await;
-
-        let settled = runtime
-            .inner
-            .store
-            .read(move |store| store.turn(tid, turn_id))
-            .await
-            .unwrap()
-            .expect("turn row");
-        assert_eq!(settled.status, TurnStatus::Failed);
-        runtime.shutdown().await;
     }
 
     /// Verifies `BackgroundProbeTicket` removes idle coordinator slots symmetrically on drop,

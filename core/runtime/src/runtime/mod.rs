@@ -14,7 +14,6 @@ mod services;
 mod session_ops;
 pub(crate) mod state;
 mod work_status;
-mod write_lease;
 
 #[cfg(test)]
 mod tests;

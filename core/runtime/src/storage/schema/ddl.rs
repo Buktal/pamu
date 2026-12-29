@@ -1,14 +1,13 @@
-//! Single-source SQLite baseline DDL (18 `STRICT` tables, 33 explicit indexes, 1 FTS5 trigger).
+//! Single-source SQLite baseline DDL (17 `STRICT` tables, 33 explicit indexes, 1 FTS5 trigger).
 //! Single-baseline schema contract: missing baseline tables fail closed without recreation.
 
 use rusqlite::{Connection, Transaction};
 
 use crate::error::StorageError;
 
-/// All 18 baseline tables guaranteed on every admitted `user_version = 1` database or snapshot.
+/// All 17 baseline tables guaranteed on every admitted `user_version = 1` database or snapshot.
 pub(super) const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "workspaces",
-    "workspace_extension_trusts",
     "workspace_extension_overrides",
     "threads",
     "thread_session_cursors",
@@ -27,7 +26,7 @@ pub(super) const REQUIRED_BASELINE_TABLES: &[&str] = &[
     "usage_daily_rollups",
 ];
 
-/// Workspace domain tables and extension trust/override policy tables (tables 1-3).
+/// Workspace domain tables and extension override policy table (tables 1-2).
 const WORKSPACE_DOMAIN_SQL: &str = r"
 CREATE TABLE workspaces (
     id BLOB PRIMARY KEY CHECK (typeof(id) = 'blob' AND length(id) = 16),
@@ -40,6 +39,7 @@ CREATE TABLE workspaces (
         default_permission_mode IS NULL
         OR default_permission_mode IN ('read_only', 'ask', 'auto_edit', 'full_access')
     ),
+    auto_run_worktree_setup INTEGER NOT NULL DEFAULT 0 CHECK (auto_run_worktree_setup IN (0, 1)),
     last_opened_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
@@ -47,21 +47,6 @@ CREATE TABLE workspaces (
 
 CREATE INDEX idx_workspaces_last_opened
     ON workspaces(last_opened_at DESC, id DESC);
-
-CREATE TABLE workspace_extension_trusts (
-    workspace_id BLOB NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE
-        CHECK (typeof(workspace_id) = 'blob' AND length(workspace_id) = 16),
-    extension_kind TEXT NOT NULL CHECK (
-        extension_kind IN ('mcp_server', 'project_hook', 'project_config', 'project_extension', 'skill')
-    ),
-    extension_key TEXT NOT NULL CHECK (length(trim(extension_key)) > 0 AND length(extension_key) <= 256),
-    declaration_digest TEXT NOT NULL CHECK (
-        length(declaration_digest) = 64 AND declaration_digest NOT GLOB '*[^0-9a-f]*'
-    ),
-    granted_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (workspace_id, extension_kind, extension_key)
-) WITHOUT ROWID, STRICT;
 
 CREATE TABLE workspace_extension_overrides (
     workspace_id BLOB NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE
@@ -76,7 +61,7 @@ CREATE TABLE workspace_extension_overrides (
 ) WITHOUT ROWID, STRICT;
 ";
 
-/// Core thread, turn, item, checkpoint, plan, draft, PR, handoff, and FTS5 tables (tables 4-13).
+/// Core thread, turn, item, checkpoint, plan, draft, PR, handoff, and FTS5 tables (tables 3-13).
 const THREAD_DOMAIN_SQL: &str = r"
 CREATE TABLE threads (
     id BLOB PRIMARY KEY CHECK (typeof(id) = 'blob' AND length(id) = 16),
@@ -173,7 +158,7 @@ CREATE TABLE turns (
     skills_json TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(skills_json) AND json_type(skills_json) = 'array'),
     status TEXT NOT NULL CHECK (
-        status IN ('queued', 'starting', 'running', 'stopping', 'completed', 'interrupted', 'failed')
+        status IN ('starting', 'running', 'stopping', 'completed', 'interrupted', 'failed')
     ),
     failure_json TEXT CHECK (failure_json IS NULL OR json_valid(failure_json)),
     started_at INTEGER NOT NULL,
@@ -183,7 +168,7 @@ CREATE TABLE turns (
 
 CREATE INDEX idx_turns_active_status
     ON turns(ordinal ASC, started_at ASC, id ASC)
-    WHERE status IN ('queued', 'starting', 'running', 'stopping');
+    WHERE status IN ('starting', 'running', 'stopping');
 
 CREATE TABLE turn_items (
     turn_id BLOB NOT NULL REFERENCES turns(id) ON DELETE CASCADE
@@ -535,7 +520,7 @@ CREATE INDEX idx_usage_daily_rollups_workspace_date
     ON usage_daily_rollups(workspace_id, local_date DESC);
 ";
 
-/// Creates the full 18-table baseline schema inside a fresh-database transaction.
+/// Creates the full 17-table baseline schema inside a fresh-database transaction.
 pub(super) fn initialize_schema(
     tx: &Transaction<'_>,
     schema_version: i64,
@@ -547,7 +532,8 @@ pub(super) fn initialize_schema(
     Ok(())
 }
 
-/// Verifies all 18 baseline tables exist on a connection, transaction, or candidate snapshot.
+/// Verifies all 17 baseline tables exist, retired tables are absent, and required baseline
+/// columns are present on a connection, transaction, or candidate snapshot.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
     for table in REQUIRED_BASELINE_TABLES {
         let exists: i64 = connection.query_row(
@@ -560,6 +546,30 @@ pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), Stor
                 crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables,
             ));
         }
+    }
+    let retired_exists: i64 = connection.query_row(
+        "SELECT COUNT(1) FROM sqlite_schema WHERE type = 'table' AND name = 'workspace_extension_trusts'",
+        [],
+        |row| row.get(0),
+    )?;
+    if retired_exists != 0 {
+        return Err(StorageError::InvalidBackup(
+            crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables,
+        ));
+    }
+    let mut stmt = connection.prepare("PRAGMA table_info(workspaces)")?;
+    let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut has_auto_run_col = false;
+    for col in columns {
+        if col? == "auto_run_worktree_setup" {
+            has_auto_run_col = true;
+            break;
+        }
+    }
+    if !has_auto_run_col {
+        return Err(StorageError::InvalidBackup(
+            crate::storage::backup::BackupValidationErrorKind::MissingBaselineTables,
+        ));
     }
     Ok(())
 }

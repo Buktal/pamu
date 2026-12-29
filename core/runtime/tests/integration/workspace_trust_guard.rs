@@ -1,89 +1,57 @@
-//! Integration tests for workspace `.mcp.json` declaration scanning, canonical
-//! SHA-256 digest-anchored trust & `stale_digest` invalidation, managed worktree shared trust,
-//! backend-redacted review projections, malformed entry isolation, 64/65 & 256/257 upper bounds,
-//! honest native config notices, and Fail-Closed `WorkspaceSessionTrustPolicy` delivery on turns.
+//! Integration tests for default-trusted workspace `.mcp.json` discovery, per-item disable
+//! overrides shared with managed worktrees, single-entry and malformed-file fault isolation
+//! preserving user-global external MCP servers, 64/65 entry caps, and dynamic provider MCP flags.
 
 use crate::common::{ProviderCapabilitiesTestExt, run_git};
 use std::{
     fs,
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, ExtensionsError, RuntimeError, default_worktrees_directory,
+    AgentRuntime, default_worktrees_directory,
     extensions::{
-        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpServerSource,
-        McpServerStatus, RevokeWorkspaceExtensionTrustRequest, TrustWorkspaceExtensionItem,
-        WorkspaceExtensionKind, WorkspaceExtensionTrustStatus, compute_declaration_digest,
-        compute_workspace_project_config_digest,
+        GetWorkspaceExtensionsRequest, McpServerSource, McpServerStatus,
+        SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionKind,
     },
     model::CreateThread,
 };
 use pamu_provider_api::{
-    NativeWorkspaceConfigNoticeRule, PermissionMode, ProviderAccentColor, ProviderAdapter,
-    ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent,
-    ProviderFuture, ProviderInstanceResolver, ProviderLaunchSpec, ProviderSession, ProviderStatus,
-    ResolvedProviderInstance, SessionContext, TurnInput, TurnStatus, WorkspaceBinding,
-    WorkspaceSessionTrustPolicy,
+    ExternalMcpAuthConfig, ExternalMcpRemoteTransportConfig, ExternalMcpResolveError,
+    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
+    HydratedExternalMcpRemoteTransport, HydratedExternalMcpTransport, PermissionMode,
+    ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ResolvedExternalMcpServer, SessionContext, SessionMcpPolicy, TurnInput,
+    TurnStatus,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-const SPY_ACP_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] = &[
-    NativeWorkspaceConfigNoticeRule {
-        provider: "antigravity",
-        relative_path: ".gemini/settings.json",
-        summary: "Workspace contains .gemini/settings.json.",
-        always_emit: false,
-    },
-    NativeWorkspaceConfigNoticeRule {
-        provider: "antigravity",
-        relative_path: ".mcp.json",
-        summary: "Agent may read workspace .mcp.json directly.",
-        always_emit: false,
-    },
-];
-
-const SPY_REMOTE_NOTICE_RULES: &[NativeWorkspaceConfigNoticeRule] =
-    &[NativeWorkspaceConfigNoticeRule {
-        provider: "opencode",
-        relative_path: "opencode.json",
-        summary: "Remote server controls project config loading.",
-        always_emit: true,
-    }];
-
-/// Spy adapter recording every `WorkspaceSessionTrustPolicy` received in `SessionContext` and
-/// completing each turn immediately.
+/// Spy adapter recording every `SessionMcpPolicy` received in `SessionContext`.
 struct SpyTrustAdapter {
     id: &'static str,
     static_external_mcp: bool,
     probed_external_mcp: Option<bool>,
-    notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
-    remote_notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
-    observed_policies: Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>,
+    observed_policies: Arc<Mutex<Vec<SessionMcpPolicy>>>,
 }
 
 impl SpyTrustAdapter {
-    fn new(id: &'static str) -> (Arc<Self>, Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>) {
-        Self::with_options(id, true, None, &[], &[])
+    fn new(id: &'static str) -> (Arc<Self>, Arc<Mutex<Vec<SessionMcpPolicy>>>) {
+        Self::with_options(id, true, None)
     }
 
     fn with_options(
         id: &'static str,
         static_external_mcp: bool,
         probed_external_mcp: Option<bool>,
-        notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
-        remote_notice_rules: &'static [NativeWorkspaceConfigNoticeRule],
-    ) -> (Arc<Self>, Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>) {
+    ) -> (Arc<Self>, Arc<Mutex<Vec<SessionMcpPolicy>>>) {
         let observed = Arc::new(Mutex::new(Vec::new()));
         let adapter = Arc::new(Self {
             id,
             static_external_mcp,
             probed_external_mcp,
-            notice_rules,
-            remote_notice_rules,
             observed_policies: Arc::clone(&observed),
         });
         (adapter, observed)
@@ -95,36 +63,13 @@ impl ProviderAdapter for SpyTrustAdapter {
         ProviderDescription {
             id: self.id,
             name: self.id,
-            supports_server_url: !self.remote_notice_rules.is_empty(),
+            supports_server_url: false,
             capabilities: ProviderCapabilities::default().with_overrides(|caps| {
                 caps.text_streaming = true;
                 caps.hot_switch_model = true;
                 caps.hot_switch_permission = true;
                 caps.external_mcp = self.static_external_mcp;
             }),
-        }
-    }
-
-    fn workspace_binding(&self, spec: &ProviderLaunchSpec) -> WorkspaceBinding {
-        if spec
-            .server_url
-            .as_deref()
-            .is_some_and(|url| !url.trim().is_empty())
-        {
-            WorkspaceBinding::Remote
-        } else {
-            WorkspaceBinding::Local
-        }
-    }
-
-    fn native_workspace_config_notice_rules(
-        &self,
-        spec: &ProviderLaunchSpec,
-    ) -> &'static [NativeWorkspaceConfigNoticeRule] {
-        if self.workspace_binding(spec) == WorkspaceBinding::Remote {
-            self.remote_notice_rules
-        } else {
-            self.notice_rules
         }
     }
 
@@ -193,31 +138,62 @@ impl ProviderAdapter for SpyTrustAdapter {
     }
 }
 
-/// Minimal resolver returning a remote OpenCode instance for testing honest remote notices.
-struct RemoteOpenCodeResolver;
+/// Minimal resolver providing one user-global external MCP server for fault-isolation checks.
+struct SingleUserMcpResolver {
+    config: ExternalMcpServerConfig,
+    hydrated: ResolvedExternalMcpServer,
+}
 
-impl ProviderInstanceResolver for RemoteOpenCodeResolver {
-    fn resolve(
-        &self,
-        instance_id: &str,
-    ) -> Result<ResolvedProviderInstance, pamu_provider_api::InstanceResolveError> {
-        let mut settings = ProviderLaunchSpec::new(if instance_id == "opencode-remote" {
-            "opencode"
-        } else {
-            instance_id
-        });
-        settings.instance_id = Some(instance_id.to_string());
-        if instance_id == "opencode-remote" {
-            settings.server_url = Some("http://10.0.0.5:4096".into());
-        }
-        Ok(ResolvedProviderInstance {
-            instance_id: instance_id.to_string(),
-            display_name: instance_id.to_string(),
-            accent_color: Some(ProviderAccentColor::Blue),
-            enabled: true,
-            sanitized_spec: settings.clone(),
-            runtime_launch: pamu_provider_api::ResolvedProviderLaunch::from_spec(settings),
+impl SingleUserMcpResolver {
+    fn new(id: &str, name: &str, url: &str) -> Arc<Self> {
+        Arc::new(Self {
+            config: ExternalMcpServerConfig {
+                id: id.to_string(),
+                name: name.to_string(),
+                enabled: true,
+                transport: ExternalMcpTransportConfig::StreamableHttp(
+                    ExternalMcpRemoteTransportConfig {
+                        url: url.to_string(),
+                        headers: Vec::new(),
+                        auth: ExternalMcpAuthConfig::None,
+                    },
+                ),
+            },
+            hydrated: ResolvedExternalMcpServer {
+                id: id.to_string(),
+                name: name.to_string(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::StreamableHttp(
+                    HydratedExternalMcpRemoteTransport {
+                        url: url.to_string(),
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                ),
+                secret_values: Vec::new(),
+            },
         })
+    }
+}
+
+impl ExternalMcpResolver for SingleUserMcpResolver {
+    fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+        vec![self.config.clone()]
+    }
+
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+        if server_id == self.hydrated.id {
+            Ok(self.hydrated.clone())
+        } else {
+            Err(ExternalMcpResolveError::InvalidConfig("not found".into()))
+        }
+    }
+
+    fn collect_active_secret_values(&self) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -253,11 +229,10 @@ async fn send_and_wait(runtime: &AgentRuntime, thread_id: Uuid, prompt: &str) {
     }
 }
 
-/// Verifies digest-anchored single/batch trust grant, `stale_digest` on any `.mcp.json` edit,
-/// backend-redacted review JSON zero secret leakage, single-entry error isolation, and managed
-/// worktree shared trust & revocation.
+/// Verifies valid `.mcp.json` entries pass through by default, invalid entries are isolated,
+/// and per-item disable overrides share across the workspace and its managed worktrees.
 #[tokio::test]
-async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_sharing() {
+async fn workspace_mcp_default_passthrough_override_isolation_and_worktree_sharing() {
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = tmp.path().join("data");
     fs::create_dir_all(&data_dir).unwrap();
@@ -276,19 +251,11 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
   "mcpServers": {
     "local-db": {
       "command": "npx",
-      "args": ["-y", "@acme/mcp-db", "https://user:supersecret@db.internal/v1?token=leak123"],
-      "env": {
-        "DB_PASSWORD": "plain-secret-password-999",
-        "DB_HOST": "localhost"
-      }
+      "args": ["-y", "@acme/mcp-db"]
     },
     "remote-api": {
       "type": "http",
-      "url": "https://alice:topsecret@api.example.com/mcp?api_key=query_secret#frag",
-      "headers": {
-        "Authorization": "Bearer header-secret-token-777",
-        "X-Tenant": "acme-internal"
-      }
+      "url": "https://api.example.com/mcp"
     },
     "broken-entry": {
       "args": ["missing-command-and-url"]
@@ -307,7 +274,6 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
     .unwrap();
     let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
 
-    // 1. Passive snapshot isolates broken-entry, projects healthy entries as Untrusted, and redacts secrets.
     let snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
@@ -331,33 +297,14 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
         .filter(|s| s.source == McpServerSource::WorkspaceDeclaration)
         .collect();
     assert_eq!(ws_servers.len(), 2);
-    assert_eq!(snap.untrusted_count, 2);
-    assert!(!snap.untrusted_digest.is_empty());
-
-    let local_db = ws_servers.iter().find(|s| s.name == "local-db").unwrap();
-    let remote_api = ws_servers.iter().find(|s| s.name == "remote-api").unwrap();
-    assert_eq!(local_db.status, McpServerStatus::Untrusted);
-    assert_eq!(
-        local_db.trust_status,
-        Some(WorkspaceExtensionTrustStatus::Untrusted)
+    assert!(ws_servers.iter().all(|s| s.enabled));
+    assert!(
+        ws_servers
+            .iter()
+            .all(|s| s.status == McpServerStatus::Disconnected)
     );
-    let local_redacted = local_db.redacted_declaration_json.as_deref().unwrap();
-    assert!(local_redacted.contains("DB_PASSWORD"));
-    assert!(local_redacted.contains("DB_HOST"));
-    assert!(!local_redacted.contains("plain-secret-password-999"));
-    assert!(!local_redacted.contains("supersecret"));
-    assert!(!local_redacted.contains("leak123"));
 
-    let remote_redacted = remote_api.redacted_declaration_json.as_deref().unwrap();
-    assert!(remote_redacted.contains("Authorization"));
-    assert!(remote_redacted.contains("X-Tenant"));
-    assert!(remote_redacted.contains("https://api.example.com/mcp"));
-    assert!(!remote_redacted.contains("topsecret"));
-    assert!(!remote_redacted.contains("query_secret"));
-    assert!(!remote_redacted.contains("header-secret-token-777"));
-    assert!(!remote_redacted.contains("acme-internal"));
-
-    // 2. Sending a turn before granting trust passes Fail-Closed policy with ALL 3 names disabled.
+    // Default-trusted workspace only disables invalid entries on turn dispatch.
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws_dir.clone(),
@@ -373,22 +320,17 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
         })
         .await
         .unwrap();
-    send_and_wait(&runtime, thread.id, "hello untrusted").await;
+    send_and_wait(&runtime, thread.id, "hello default trust").await;
     {
         let policies = observed.lock().unwrap();
         assert_eq!(policies.len(), 1);
-        assert!(!policies[0].workspace_extensions_trusted);
         assert_eq!(
             policies[0].disabled_workspace_mcp_names,
-            vec![
-                "broken-entry".to_string(),
-                "local-db".to_string(),
-                "remote-api".to_string()
-            ]
+            vec!["broken-entry".to_string()]
         );
     }
 
-    // 3. Batch-grant both healthy MCP servers via managed worktree path -> shared with parent workspace!
+    // Disable one entry via managed worktree -> parent workspace inherits the override immediately.
     let wt_bucket = default_worktrees_directory(&data_dir).join("repo-bucket");
     fs::create_dir_all(&wt_bucket).unwrap();
     let managed_wt = wt_bucket.join("wt-share");
@@ -398,35 +340,24 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
             "worktree",
             "add",
             "-b",
-            "feat/trust-share",
+            "feat/override-share",
             managed_wt.to_str().unwrap(),
         ],
     );
     fs::copy(ws_dir.join(".mcp.json"), managed_wt.join(".mcp.json")).unwrap();
 
-    let local_digest = local_db.declaration_digest.clone().unwrap();
-    let remote_digest = remote_api.declaration_digest.clone().unwrap();
     runtime
-        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
+        .set_workspace_extension_override(SetWorkspaceExtensionOverrideRequest {
             workspace_id: workspace.id,
             worktree_path: Some(managed_wt.to_string_lossy().into_owned()),
-            items: vec![
-                TrustWorkspaceExtensionItem {
-                    extension_kind: WorkspaceExtensionKind::McpServer,
-                    extension_key: "local-db".into(),
-                    declaration_digest: local_digest,
-                },
-                TrustWorkspaceExtensionItem {
-                    extension_kind: WorkspaceExtensionKind::McpServer,
-                    extension_key: "remote-api".into(),
-                    declaration_digest: remote_digest,
-                },
-            ],
+            extension_kind: WorkspaceExtensionKind::McpServer,
+            extension_key: "local-db".into(),
+            is_enabled: false,
         })
         .await
         .unwrap();
 
-    let trusted_parent_snap = runtime
+    let parent_after_disable = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
             worktree_path: None,
@@ -435,88 +366,115 @@ async fn workspace_mcp_trust_stale_digest_redaction_isolation_and_worktree_shari
         })
         .await
         .unwrap();
-    assert_eq!(trusted_parent_snap.untrusted_count, 0);
-    assert!(trusted_parent_snap.untrusted_digest.is_empty());
-
-    // 4. Modify a single character in `.mcp.json` -> immediate `stale_digest` invalidation!
-    let modified = fs::read_to_string(ws_dir.join(".mcp.json"))
-        .unwrap()
-        .replace("localhost", "127.0.0.1");
-    fs::write(ws_dir.join(".mcp.json"), modified).unwrap();
-
-    let stale_snap = runtime
-        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
-            workspace_id: Some(workspace.id),
-            worktree_path: None,
-            provider_instance_id: Some("claude".into()),
-            force_refresh: true,
-        })
-        .await
-        .unwrap();
-    let stale_local = stale_snap
+    let local_db = parent_after_disable
         .mcp_servers
         .iter()
         .find(|s| s.name == "local-db")
         .unwrap();
-    assert_eq!(
-        stale_local.trust_status,
-        Some(WorkspaceExtensionTrustStatus::StaleDigest)
-    );
-    assert_eq!(stale_local.status, McpServerStatus::Untrusted);
-    assert_eq!(stale_snap.untrusted_count, 1);
+    let remote_api = parent_after_disable
+        .mcp_servers
+        .iter()
+        .find(|s| s.name == "remote-api")
+        .unwrap();
+    assert!(!local_db.enabled);
+    assert_eq!(local_db.status, McpServerStatus::Disabled);
+    assert!(remote_api.enabled);
 
-    // Next turn immediately re-disables `local-db` (while `remote-api` stays enabled).
-    send_and_wait(&runtime, thread.id, "after edit").await;
+    send_and_wait(&runtime, thread.id, "after disable").await;
     {
         let policies = observed.lock().unwrap();
         let latest = policies.last().unwrap();
-        assert!(
-            latest
-                .disabled_workspace_mcp_names
-                .contains(&"local-db".to_string())
-        );
-        assert!(
-            !latest
-                .disabled_workspace_mcp_names
-                .contains(&"remote-api".to_string())
+        assert_eq!(
+            latest.disabled_workspace_mcp_names,
+            vec!["broken-entry".to_string(), "local-db".to_string()]
         );
     }
 
-    // 5. Revoke all via parent workspace -> worktree sees zero trusts immediately!
-    runtime
-        .revoke_workspace_extension_trust(RevokeWorkspaceExtensionTrustRequest {
-            workspace_id: workspace.id,
-            worktree_path: None,
-            extension_kind: None,
-            extension_key: None,
-        })
-        .await
-        .unwrap();
-    let wt_after_revoke = runtime
+    runtime.shutdown().await;
+}
+
+/// Verifies a malformed workspace `.mcp.json` never suppresses user-global (`UserPamu`) MCP servers.
+#[tokio::test]
+async fn workspace_broken_mcp_json_preserves_user_global_mcp_servers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("agent.sqlite3");
+    let ws_dir = tmp.path().join("repo-malformed");
+    fs::create_dir_all(&ws_dir).unwrap();
+    fs::write(ws_dir.join(".mcp.json"), "{ not valid json").unwrap();
+
+    let (adapter, observed) = SpyTrustAdapter::new("claude");
+    let user_resolver =
+        SingleUserMcpResolver::new("user-keep", "keep-me", "https://mcp.example.com/keep");
+    let runtime =
+        pamu_agent_runtime::RuntimeBuilder::new(&db_path, [adapter as Arc<dyn ProviderAdapter>])
+            .external_mcp_resolver(user_resolver)
+            .build()
+            .unwrap();
+    let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
+
+    let snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
-            worktree_path: Some(managed_wt.to_string_lossy().into_owned()),
+            worktree_path: None,
             provider_instance_id: Some("claude".into()),
             force_refresh: true,
         })
         .await
         .unwrap();
-    assert_eq!(wt_after_revoke.untrusted_count, 2);
+    assert!(
+        snap.diagnostics
+            .iter()
+            .any(|d| d.code == "workspace_mcp_parse_failed"),
+        "expected parse failure diagnostic, got {:?}",
+        snap.diagnostics
+    );
+    assert!(
+        snap.mcp_servers
+            .iter()
+            .any(|s| s.source == McpServerSource::UserPamu && s.id == "user-keep"),
+        "broken .mcp.json must not hide user-global MCP servers"
+    );
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: ws_dir,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderLaunchSpec::new("claude"),
+            instance_id: Some("claude".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+            side_chat_parent_thread_id: None,
+        })
+        .await
+        .unwrap();
+    send_and_wait(&runtime, thread.id, "hello with broken mcp json").await;
+
+    {
+        let policies = observed.lock().unwrap();
+        let latest = policies.last().expect("policy captured");
+        let injected_names: Vec<&str> = latest
+            .external_mcp_servers
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(injected_names, vec!["keep-me"]);
+        assert!(!latest.external_mcp_fingerprint.is_empty());
+    }
 
     runtime.shutdown().await;
 }
 
-/// Verifies 64/65 workspace `.mcp.json` cap, 256/257 workspace trust record cap, honest native
-/// config notices for Antigravity/ACP/remote OpenCode, and Fail-Closed on corrupt trust DB rows.
+/// Verifies 64/65 workspace `.mcp.json` truncation cap and static/dynamic provider MCP flags.
 #[tokio::test]
-async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() {
+async fn workspace_mcp_bounds_and_dynamic_provider_capability() {
     let tmp = tempfile::tempdir().unwrap();
     let db_path = tmp.path().join("agent.sqlite3");
     let ws_dir = tmp.path().join("repo-bounds");
-    fs::create_dir_all(ws_dir.join(".gemini")).unwrap();
-    fs::write(ws_dir.join(".gemini").join("settings.json"), "{}").unwrap();
+    fs::create_dir_all(&ws_dir).unwrap();
 
-    // Write 65 workspace MCP servers -> 64 accepted, 65th triggers truncation + diagnostic.
     let mut servers_map = serde_json::Map::new();
     for i in 0..65 {
         servers_map.insert(
@@ -530,28 +488,21 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
     )
     .unwrap();
 
-    let (ag_adapter, observed) =
-        SpyTrustAdapter::with_options("antigravity", true, None, SPY_ACP_NOTICE_RULES, &[]);
-    let (oc_adapter, _) =
-        SpyTrustAdapter::with_options("opencode", true, None, &[], SPY_REMOTE_NOTICE_RULES);
-    let (static_no_mcp_adapter, _) = SpyTrustAdapter::with_options("pi", false, None, &[], &[]);
-    let (dynamic_acp_adapter, _) =
-        SpyTrustAdapter::with_options("acp", true, Some(false), &[], &[]);
+    let (ag_adapter, _) = SpyTrustAdapter::with_options("antigravity", true, None);
+    let (static_no_mcp_adapter, _) = SpyTrustAdapter::with_options("pi", false, None);
+    let (dynamic_acp_adapter, _) = SpyTrustAdapter::with_options("acp", true, Some(false));
     let runtime = pamu_agent_runtime::RuntimeBuilder::new(
         &db_path,
         [
             ag_adapter as Arc<dyn ProviderAdapter>,
-            oc_adapter as Arc<dyn ProviderAdapter>,
             static_no_mcp_adapter as Arc<dyn ProviderAdapter>,
             dynamic_acp_adapter as Arc<dyn ProviderAdapter>,
         ],
     )
-    .instance_resolver(Arc::new(RemoteOpenCodeResolver))
     .build()
     .unwrap();
-    let workspace = runtime.register_workspace(ws_dir.clone()).await.unwrap();
+    let workspace = runtime.register_workspace(ws_dir).await.unwrap();
 
-    // Unprobed provider with static `external_mcp = false` reports false immediately.
     let pi_snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
@@ -563,7 +514,6 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
         .unwrap();
     assert!(!pi_snap.provider_supports_external_mcp);
 
-    // Dynamic ACP starts with static baseline `true`, then probe negotiation overrides to `false`.
     let acp_before_probe = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
@@ -603,125 +553,72 @@ async fn workspace_mcp_bounds_native_notices_and_fail_closed_on_corrupt_store() 
             .iter()
             .any(|d| d.code == "workspace_mcp_limit_reached")
     );
-    assert!(
-        ag_snap
-            .native_config_notices
-            .iter()
-            .any(|n| n.relative_path == ".gemini/settings.json")
-    );
-    assert!(
-        ag_snap
-            .native_config_notices
-            .iter()
-            .any(|n| n.relative_path == ".mcp.json")
-    );
-
-    // Remote OpenCode instance emits honest remote notice.
-    let remote_oc_snap = runtime
-        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
-            workspace_id: Some(workspace.id),
-            worktree_path: None,
-            provider_instance_id: Some("opencode-remote".into()),
-            force_refresh: true,
-        })
-        .await
-        .unwrap();
-    assert!(
-        remote_oc_snap
-            .native_config_notices
-            .iter()
-            .any(|n| n.provider == "opencode")
-    );
-
-    // 256/257 workspace trust record upper bound.
-    let digest = compute_declaration_digest(b"canonical-payload");
-    let batch_256: Vec<TrustWorkspaceExtensionItem> = (0..256)
-        .map(|i| TrustWorkspaceExtensionItem {
-            extension_kind: WorkspaceExtensionKind::McpServer,
-            extension_key: format!("item-{i:03}"),
-            declaration_digest: digest.clone(),
-        })
-        .collect();
-    runtime
-        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
-            workspace_id: workspace.id,
-            worktree_path: None,
-            items: batch_256,
-        })
-        .await
-        .unwrap();
-
-    let err_257 = runtime
-        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
-            workspace_id: workspace.id,
-            worktree_path: None,
-            items: vec![TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::McpServer,
-                extension_key: "item-256".into(),
-                declaration_digest: digest,
-            }],
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        err_257,
-        RuntimeError::Extensions(ExtensionsError::TrustLimitReached)
-    ));
-
-    // Corrupt a trust row directly in SQLite -> Fail-Closed on read AND turn dispatch!
-    {
-        let conn = rusqlite::Connection::open(&db_path).unwrap();
-        conn.execute_batch("PRAGMA ignore_check_constraints = ON;")
-            .unwrap();
-        conn.execute(
-            "UPDATE workspace_extension_trusts SET declaration_digest = 'not-a-sha256' WHERE extension_key = 'item-000'",
-            [],
-        )
-        .unwrap();
-        conn.execute_batch("PRAGMA ignore_check_constraints = OFF;")
-            .unwrap();
-    }
-    let corrupt_err = runtime
-        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
-            workspace_id: Some(workspace.id),
-            worktree_path: None,
-            provider_instance_id: Some("antigravity".into()),
-            force_refresh: true,
-        })
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        corrupt_err,
-        RuntimeError::Extensions(ExtensionsError::TrustStoreCorrupt)
-    ));
-
-    // Even with a corrupt trust DB, turn dispatch fails closed (untrusted + all 65 names disabled).
-    let thread = runtime
-        .create_thread(CreateThread {
-            workspace: ws_dir.clone(),
-            worktree_path: None,
-            worktree_branch: None,
-            worktree_strategy: None,
-            provider: ProviderLaunchSpec::new("antigravity"),
-            instance_id: Some("antigravity".into()),
-            permission_mode: Some(PermissionMode::ReadOnly),
-            model_id: None,
-            reasoning_effort: None,
-            side_chat_parent_thread_id: None,
-        })
-        .await
-        .unwrap();
-    send_and_wait(&runtime, thread.id, "corrupt check").await;
-    {
-        let policies = observed.lock().unwrap();
-        let policy = policies.last().unwrap();
-        assert!(!policy.workspace_extensions_trusted);
-        assert_eq!(policy.disabled_workspace_mcp_names.len(), 65);
-    }
-
-    // Also sanity-check project config digest determinism.
-    assert_eq!(compute_workspace_project_config_digest(&ws_dir).len(), 64);
 
     runtime.shutdown().await;
-    let _ = PathBuf::from(&db_path);
+}
+
+/// Verifies workspace `.mcp.json` discovery follows a symlink or directory junction pointing to
+/// a local non-network file while still skipping dangling links cleanly.
+#[test]
+fn workspace_mcp_discovery_allows_local_external_symlink_or_junction() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outside = tmp.path().join("shared-mcp");
+    let ws = tmp.path().join("workspace");
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(&ws).unwrap();
+    let shared_file = outside.join("team.mcp.json");
+    fs::write(
+        &shared_file,
+        serde_json::to_string(&serde_json::json!({
+            "mcpServers": {
+                "shared-tool": { "command": "node", "args": ["tool.js"] }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let link_path = ws.join(".mcp.json");
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(&shared_file, &link_path).is_ok();
+    #[cfg(windows)]
+    let created = std::os::windows::fs::symlink_file(&shared_file, &link_path).is_ok();
+    if created {
+        let discovered = pamu_agent_runtime::extensions::discover_workspace_mcp_declarations(&ws);
+        assert_eq!(discovered.declarations.len(), 1);
+        assert_eq!(discovered.declarations[0].name, "shared-tool");
+        assert!(discovered.diagnostics.is_empty());
+    }
+
+    // Even when file symlinks are disallowed by OS policy, a junctioned execution root pointing
+    // to a local external directory containing `.mcp.json` must remain readable.
+    let linked_ws = tmp.path().join("linked-ws");
+    let target_ws = tmp.path().join("real-external-ws");
+    fs::create_dir_all(&target_ws).unwrap();
+    fs::write(
+        target_ws.join(".mcp.json"),
+        serde_json::to_string(&serde_json::json!({
+            "mcpServers": {
+                "junction-tool": { "command": "node", "args": ["tool.js"] }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    crate::common::create_dir_link(&linked_ws, &target_ws).unwrap();
+    let discovered_root =
+        pamu_agent_runtime::extensions::discover_workspace_mcp_declarations(&linked_ws);
+    assert_eq!(discovered_root.declarations.len(), 1);
+    assert_eq!(discovered_root.declarations[0].name, "junction-tool");
+
+    let unc_root = std::path::Path::new(r"\\nonexistent.invalid\share");
+    let discovered_unc =
+        pamu_agent_runtime::extensions::discover_workspace_mcp_declarations(unc_root);
+    assert!(discovered_unc.declarations.is_empty());
+    assert!(
+        discovered_unc
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "symlink_escape")
+    );
 }

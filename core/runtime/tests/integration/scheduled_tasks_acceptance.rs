@@ -20,15 +20,11 @@ use std::{
 use pamu_agent_runtime::{
     MAX_RUNS_PER_SCHEDULED_TASK, MAX_SCHEDULED_TASKS, RuntimeBuilder, RuntimeError,
     RuntimeServices, StaticManagedWorktreeRoots,
-    extensions::{
-        GrantWorkspaceExtensionTrustRequest, TrustWorkspaceExtensionItem, WorkspaceExtensionKind,
-    },
     scheduled_tasks::{
         CreateScheduledTaskInput, SCHEDULED_TASK_RUN_RETENTION_DAYS, ScheduledTaskDestinationMode,
         ScheduledTaskError, ScheduledTaskLifecycleStatus, ScheduledTaskRunStatus,
         ScheduledTaskSkipReason, ScheduledTaskWorktreeConfig, TaskSchedule,
     },
-    worktrees::{CreateManagedWorktreeRequest, RemoveManagedWorktreeRequest},
 };
 use pamu_provider_api::{
     ClaudeInstanceConfig, PermissionMode, ProviderAdapter, ProviderAuthStatus,
@@ -134,16 +130,25 @@ struct ScheduleMockAdapter {
     received: RecordedTurns,
     session_counter: Arc<AtomicUsize>,
     hold_turns: Arc<AtomicBool>,
+    start_barrier: Option<Arc<tokio::sync::Barrier>>,
 }
 
 impl ScheduleMockAdapter {
     /// Creates a new recording mock adapter registered under `"claude"`.
     fn new() -> (Arc<Self>, RecordedTurns) {
+        Self::with_start_barrier(None)
+    }
+
+    /// Creates a recording mock adapter whose turns synchronize at `start_barrier` before finishing.
+    fn with_start_barrier(
+        start_barrier: Option<Arc<tokio::sync::Barrier>>,
+    ) -> (Arc<Self>, RecordedTurns) {
         let received = Arc::new(Mutex::new(Vec::new()));
         let adapter = Arc::new(Self {
             received: Arc::clone(&received),
             session_counter: Arc::new(AtomicUsize::new(0)),
             hold_turns: Arc::new(AtomicBool::new(false)),
+            start_barrier,
         });
         (adapter, received)
     }
@@ -189,6 +194,7 @@ impl ProviderAdapter for ScheduleMockAdapter {
         let received = Arc::clone(&self.received);
         let session_counter = Arc::clone(&self.session_counter);
         let hold_turns = Arc::clone(&self.hold_turns);
+        let start_barrier = self.start_barrier.clone();
         let bound_at_connect = context.native_session_id;
         Box::pin(async move {
             let session_num = session_counter.fetch_add(1, Ordering::SeqCst) + 1;
@@ -210,6 +216,9 @@ impl ProviderAdapter for ScheduleMockAdapter {
                                 })
                                 .await;
                             let _ = ev_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                            if let Some(barrier) = start_barrier.as_ref() {
+                                barrier.wait().await;
+                            }
                             if hold_turns.load(Ordering::SeqCst) {
                                 tokio::time::sleep(Duration::from_secs(10)).await;
                                 continue;
@@ -579,19 +588,20 @@ async fn destination_modes_busy_skip_and_archive_auto_pause() {
 }
 
 #[tokio::test]
-async fn workspace_protection_and_relocate_preserve_scheduled_tasks() {
+async fn workspace_relocate_preserves_and_remove_cascades_scheduled_tasks() {
     let (dir, _ws_dir, ws_id, services, _adapter, _received) = open_fixture().await;
     let task = services
         .scheduled_tasks
-        .create(base_input(ws_id, "Ws protected"))
+        .create(base_input(ws_id, "Ws cascade"))
         .await
         .unwrap();
 
-    let err = services.runtime.remove_workspace(ws_id).await.unwrap_err();
-    assert!(matches!(
-        err,
-        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::WorkspaceHasThreads)
-    ));
+    let preview = services
+        .runtime
+        .preview_workspace_remove(ws_id)
+        .await
+        .unwrap();
+    assert_eq!(preview.scheduled_task_count, 1);
 
     let moved_dir = dir.path().join("repo-moved");
     fs::create_dir_all(&moved_dir).unwrap();
@@ -608,6 +618,25 @@ async fn workspace_protection_and_relocate_preserve_scheduled_tasks() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id, task.id);
     assert_eq!(listed[0].workspace_path, relocated.path);
+
+    // Removing the workspace cascades scheduled tasks without touching its directory on disk.
+    services
+        .runtime
+        .remove_workspace(relocated.id)
+        .await
+        .unwrap();
+    assert!(
+        services
+            .scheduled_tasks
+            .list(Some(relocated.id))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        moved_dir.is_dir(),
+        "removing a workspace must never delete its directory on disk"
+    );
 }
 
 #[tokio::test]
@@ -692,7 +721,7 @@ async fn new_worktree_setup_hook_trust_and_ephemeral_reclamation() {
     };
     let task = services.scheduled_tasks.create(input).await.unwrap();
 
-    // Untrusted hook is skipped; clean ephemeral worktree is reclaimed and thread detaches to root.
+    // Auto-run disabled: hook is skipped, clean ephemeral worktree is reclaimed, and thread detaches to root.
     let _ = services.scheduled_tasks.run_now(task.id).await.unwrap();
     let first_run = wait_latest_run_settled(&services, task.id).await;
     assert_eq!(first_run.status, ScheduledTaskRunStatus::Succeeded);
@@ -709,41 +738,20 @@ async fn new_worktree_setup_hook_trust_and_ephemeral_reclamation() {
             .is_empty()
     );
 
-    // Discover digest, grant trust, then re-run: trusted hook writes hook.txt and keeps worktree attached.
-    let probe_wt = services
-        .worktrees
-        .create(CreateManagedWorktreeRequest {
-            operation_id: None,
-            workspace_id: ws.id,
-            start_ref: None,
-            branch_name: Some("probe/digest".to_string()),
-        })
-        .await
-        .unwrap();
-    let hook = probe_wt.setup_hook.expect("setup hook must be discovered");
-    let _ = services
-        .worktrees
-        .remove(RemoveManagedWorktreeRequest {
-            workspace_id: ws.id,
-            worktree_path: probe_wt.worktree.path,
-            force: true,
-            delete_merged_branch: false,
-        })
-        .await
-        .unwrap();
+    // Enable workspace-level `auto_run_worktree_setup` and change script content: hook still runs automatically.
     services
         .runtime
-        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
-            workspace_id: ws.id,
-            worktree_path: None,
-            items: vec![TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::ProjectHook,
-                extension_key: hook.extension_key,
-                declaration_digest: hook.declaration_digest,
-            }],
-        })
+        .set_workspace_auto_run_worktree_setup(ws.id, true)
         .await
         .unwrap();
+    let ws_repo_path = ws.path.clone();
+    fs::write(
+        ws_repo_path.join(".pamu").join("worktree-setup.json"),
+        r#"{"setupCommand":"echo updated > hook.txt"}"#,
+    )
+    .unwrap();
+    crate::common::run_git(&ws_repo_path, &["add", ".pamu/worktree-setup.json"]);
+    crate::common::run_git(&ws_repo_path, &["commit", "-m", "update setup hook"]);
 
     let _ = services.scheduled_tasks.run_now(task.id).await.unwrap();
     let second_run = wait_latest_run_settled(&services, task.id).await;
@@ -754,5 +762,113 @@ async fn new_worktree_setup_hook_trust_and_ephemeral_reclamation() {
         .thread
         .worktree_path
         .expect("dirty ephemeral worktree must stay attached");
-    assert!(kept_wt.join("hook.txt").is_file());
+    assert_eq!(
+        fs::read_to_string(kept_wt.join("hook.txt")).unwrap().trim(),
+        "updated"
+    );
+}
+
+#[tokio::test]
+async fn dispatches_more_than_three_unrelated_workspaces_concurrently() {
+    const WORKSPACE_COUNT: usize = 5;
+    let dir = tempfile::tempdir().unwrap();
+    let barrier = Arc::new(tokio::sync::Barrier::new(WORKSPACE_COUNT));
+    let (adapter, received) = ScheduleMockAdapter::with_start_barrier(Some(barrier));
+    let resolver = TestInstanceResolver::new(dir.path().to_path_buf());
+    let services = RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .instance_resolver(resolver)
+    .build_services()
+    .unwrap();
+
+    let due_at = chrono_now_ms() + 10_000;
+    let mut task_ids = Vec::with_capacity(WORKSPACE_COUNT);
+    for idx in 0..WORKSPACE_COUNT {
+        let ws_dir = dir.path().join(format!("repo-{idx}"));
+        fs::create_dir_all(&ws_dir).unwrap();
+        let ws = services.runtime.register_workspace(ws_dir).await.unwrap();
+        let mut input = base_input(ws.id, &format!("Parallel task {idx}"));
+        input.schedule = TaskSchedule::Once { run_at_ms: due_at };
+        let created = services.scheduled_tasks.create(input).await.unwrap();
+        task_ids.push(created.id);
+    }
+
+    // All 5 workspaces must enter ProviderCommand::Start concurrently to release the barrier.
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        services.scheduled_tasks.tick(due_at),
+    )
+    .await
+    .expect("tick must not block waiting on slow dispatches")
+    .unwrap();
+
+    for task_id in task_ids {
+        let run = wait_latest_run_settled(&services, task_id).await;
+        assert_eq!(run.status, ScheduledTaskRunStatus::Succeeded);
+    }
+    assert_eq!(received.lock().unwrap().len(), WORKSPACE_COUNT);
+    assert_eq!(services.scheduled_tasks.active_pre_turn_count(), 0);
+}
+
+#[tokio::test]
+async fn pre_turn_gate_command_skips_exit_barrier_and_reaps_on_shutdown() {
+    let (_dir, ws_dir, ws_id, services, _adapter, received) = open_fixture().await;
+    let pid_file = ws_dir.join("gate.pid");
+    let pid_path = pid_file.to_string_lossy().into_owned();
+    let gate_cmd = if cfg!(windows) {
+        let escaped = pid_path.replace('\'', "''");
+        format!(
+            "powershell -NoProfile -Command \"Set-Content -Path '{escaped}' -Value $PID -NoNewline; Start-Sleep -Seconds 30\""
+        )
+    } else {
+        let escaped = pid_path.replace('\'', "'\\''");
+        format!("echo $$ > '{escaped}'; exec sleep 30")
+    };
+
+    let mut input = base_input(ws_id, "Long gate");
+    input.gate_command = Some(gate_cmd);
+    let task = services.scheduled_tasks.create(input).await.unwrap();
+    let _run_id = services.scheduled_tasks.run_now(task.id).await.unwrap();
+
+    let pid_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let gate_pid: u32 = loop {
+        if let Ok(raw) = fs::read_to_string(&pid_file)
+            && let Ok(pid) = raw.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(
+            tokio::time::Instant::now() < pid_deadline,
+            "timed out waiting for gate_command subprocess to record PID"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert!(pamu_platform::process::is_process_alive(gate_pid));
+    assert_eq!(services.scheduled_tasks.active_pre_turn_count(), 1);
+
+    let summary = services.runtime.exit_summary().await;
+    assert!(
+        !summary.has_pending_work(),
+        "scheduled task pre-turn checks must not trigger exit confirmation"
+    );
+
+    let _outcome = tokio::time::timeout(Duration::from_secs(5), services.runtime.shutdown())
+        .await
+        .expect("shutdown must cancel gate_command promptly without waiting 30s");
+
+    assert_eq!(services.scheduled_tasks.active_pre_turn_count(), 0);
+    let latest = wait_latest_run_settled(&services, task.id).await;
+    assert_eq!(latest.status, ScheduledTaskRunStatus::Interrupted);
+    assert!(received.lock().unwrap().is_empty());
+
+    let reap_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while pamu_platform::process::is_process_alive(gate_pid) {
+        assert!(
+            tokio::time::Instant::now() < reap_deadline,
+            "gate_command subprocess PID {gate_pid} was not reaped after shutdown"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }

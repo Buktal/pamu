@@ -1,12 +1,12 @@
 //! Extensions four-class boundary acceptance (`normal / interrupted / at-cap / over-cap`) and
 //! full cross-feature end-to-end integration test suite.
 //!
-//! Covers all 7 extension subsystem explicit upper bounds, Fail-Closed trust corruption handling,
-//! workspace cascade deletion with zero orphans, full-chain secret redaction, and the
-//! end-to-end workflow from untrusted Git workspace -> zero auto-activation -> rules/skills
-//! discovery with zero prompt injection -> redacted review & grant -> real Node.js MCP tool
-//! call -> managed worktree shared trust -> `.mcp.json` edit `stale_digest` -> instant
-//! revocation & zero orphan PID -> failure diagnostics & redacted diagnostic bundle export.
+//! Covers all extension subsystem explicit upper bounds, default-trusted workspace MCP
+//! pass-through, per-item disable overrides, workspace cascade deletion with zero orphans,
+//! full-chain secret redaction, and the end-to-end workflow from Git workspace discovery with
+//! zero prompt injection -> real Node.js MCP tool probing & pass-through -> managed worktree
+//! shared overrides -> `.mcp.json` edit staying enabled -> instant disable override -> failure
+//! diagnostics & redacted diagnostic bundle export.
 
 use crate::common::{ProviderCapabilitiesTestExt, run_git as git};
 use std::{
@@ -25,10 +25,9 @@ use pamu_agent_runtime::{
     DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
     DiagnosticSettingsSnapshot, default_worktrees_directory,
     extensions::{
-        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpFailureKind,
-        McpFailureStage, McpServerSource, McpServerStatus, ProbeExternalMcpRequest,
-        RevokeWorkspaceExtensionTrustRequest, StderrRingBuffer, TrustWorkspaceExtensionItem,
-        WorkspaceExtensionKind, WorkspaceExtensionTrustStatus,
+        GetWorkspaceExtensionsRequest, McpFailureKind, McpFailureStage, McpServerSource,
+        McpServerStatus, ProbeExternalMcpRequest, SetWorkspaceExtensionOverrideRequest,
+        StderrRingBuffer, WorkspaceExtensionKind,
     },
     model::CreateThread,
 };
@@ -37,23 +36,23 @@ use pamu_provider_api::{
     EXTERNAL_MCP_PROBE_TIMEOUT_MS, EXTERNAL_MCP_STDERR_MAX_BYTES, ExternalMcpResolver,
     ExternalMcpServerConfig, ExternalMcpTransportConfig, HydratedExternalMcpTransport,
     MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
-    MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
-    MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, PermissionMode, ProviderAdapter,
-    ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription, ProviderEvent,
-    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, ResolvedExternalMcpServer,
-    SessionContext, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
+    MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS,
+    PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderLaunchSpec, ProviderSession,
+    ProviderStatus, ResolvedExternalMcpServer, SessionContext, SessionMcpPolicy, TurnInput,
+    TurnStatus,
 };
 use serde_json::json;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-/// Recording fake adapter capturing received prompts and `WorkspaceSessionTrustPolicy` per session.
+/// Recording fake adapter capturing received prompts and `SessionMcpPolicy` per session.
 struct RecordingProvider {
     seen_prompts: Arc<Mutex<Vec<String>>>,
-    seen_policies: Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>,
+    seen_policies: Arc<Mutex<Vec<SessionMcpPolicy>>>,
 }
 
-type RecordedPolicies = Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>;
+type RecordedPolicies = Arc<Mutex<Vec<SessionMcpPolicy>>>;
 
 impl RecordingProvider {
     /// Creates a new recording provider paired with shared observation vectors.
@@ -233,7 +232,6 @@ fn text_turn_input(prompt: &str) -> TurnInput {
 async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
     assert_eq!(MAX_USER_EXTERNAL_MCP_SERVERS, 64);
     assert_eq!(MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, 64);
-    assert_eq!(MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, 256);
     assert_eq!(MAX_WORKSPACE_PROJECT_RULES, 32);
     assert_eq!(MAX_PROJECT_RULE_PREVIEW_BYTES, 100 * 1024);
     assert_eq!(MAX_WORKSPACE_SKILLS, 128);
@@ -474,10 +472,10 @@ async fn extensions_all_capacity_and_truncation_bounds_at_and_over_cap() {
     );
 }
 
-/// Verifies the complete workspace-extensions cross-feature E2E loop from untrusted Git workspace through
-/// real external MCP execution, managed worktree shared trust, stale_digest re-review,
-/// instant revocation with zero orphans, failure diagnostics, redacted diagnostic bundle,
-/// and workspace cascade deletion.
+/// Verifies the complete workspace-extensions cross-feature E2E loop from a Git workspace through
+/// default-trusted real external MCP execution, managed worktree shared overrides, `.mcp.json`
+/// edits staying enabled, instant disable override, failure diagnostics, redacted diagnostic
+/// bundle, and workspace cascade deletion.
 #[tokio::test]
 async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage() {
     let tmp = tempfile::tempdir().unwrap();
@@ -548,8 +546,8 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
             .unwrap();
     let workspace = runtime.register_workspace(repo_dir.clone()).await.unwrap();
 
-    // 1. Untrusted workspace: passive discovery finds rule, skill, and untrusted `.mcp.json` (redacted preview!).
-    let untrusted_snap = runtime
+    // 1. Default-trusted workspace: discovery finds rule, skill, and enabled `.mcp.json` without trust gate.
+    let initial_snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
             worktree_path: None,
@@ -558,26 +556,36 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         })
         .await
         .unwrap();
-    assert_eq!(untrusted_snap.untrusted_count, 1);
-    assert!(untrusted_snap.rules.iter().any(|r| r.title == "CLAUDE.md"));
-    assert!(untrusted_snap.skills.iter().any(|s| s.name == "ship-check"));
-    let ws_mcp = untrusted_snap
+    assert!(initial_snap.rules.iter().any(|r| r.title == "CLAUDE.md"));
+    assert!(initial_snap.skills.iter().any(|s| s.name == "ship-check"));
+    let ws_mcp = initial_snap
         .mcp_servers
         .iter()
         .find(|s| s.id == "workspace:real-echo")
         .unwrap();
-    assert_eq!(ws_mcp.status, McpServerStatus::Untrusted);
-    assert_eq!(
-        ws_mcp.trust_status,
-        Some(WorkspaceExtensionTrustStatus::Untrusted)
-    );
-    let redacted_preview = ws_mcp.redacted_declaration_json.as_deref().unwrap();
-    assert!(redacted_preview.contains("[REDACTED]"));
-    assert!(!redacted_preview.contains(secret_env_val));
-    let digest_v1 = ws_mcp.declaration_digest.clone().unwrap();
+    assert!(ws_mcp.enabled);
+    assert_eq!(ws_mcp.status, McpServerStatus::Disconnected);
 
-    // 2. Start a turn in untrusted workspace -> provider receives workspace_extensions_trusted = false,
-    //    empty external_mcp_servers, AND zero project rule text injected into the user prompt!
+    // 2. Probe real Node.js MCP server directly without any prior trust grant.
+    let probe_res = runtime
+        .probe_external_mcp(ProbeExternalMcpRequest {
+            server_id: "workspace:real-echo".into(),
+            workspace_id: Some(workspace.id),
+            worktree_path: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        probe_res.status,
+        McpServerStatus::Connected,
+        "real-echo probe failed: {:?}",
+        probe_res.diagnostic
+    );
+    assert_eq!(probe_res.tool_count, 1);
+    assert_eq!(probe_res.tools[0].name, "echo_upper");
+
+    // 3. Start a turn -> provider receives the server natively by name AND zero project rule text
+    //    injected into the user prompt!
     let thread = runtime
         .create_thread(CreateThread {
             workspace: repo_dir.clone(),
@@ -610,75 +618,11 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         );
         assert!(!prompts[0].contains(rule_sentinel));
         let policies = seen_policies.lock().unwrap();
-        assert!(!policies[0].workspace_extensions_trusted);
-        assert!(policies[0].external_mcp_servers.is_empty());
-        assert!(policies[0].external_mcp_fingerprint.is_empty());
-    }
-
-    // 3. Grant digest-anchored trust -> probe & invoke real Node.js MCP tool through loopback router!
-    runtime
-        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
-            workspace_id: workspace.id,
-            worktree_path: None,
-            items: vec![TrustWorkspaceExtensionItem {
-                extension_kind: WorkspaceExtensionKind::McpServer,
-                extension_key: "real-echo".into(),
-                declaration_digest: digest_v1.clone(),
-            }],
-        })
-        .await
-        .unwrap();
-
-    let probe_res = runtime
-        .probe_external_mcp(ProbeExternalMcpRequest {
-            server_id: "workspace:real-echo".into(),
-            workspace_id: Some(workspace.id),
-            worktree_path: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        probe_res.status,
-        McpServerStatus::Connected,
-        "real-echo probe failed: {:?}",
-        probe_res.diagnostic
-    );
-    assert_eq!(probe_res.tool_count, 1);
-    assert_eq!(probe_res.tools[0].name, "echo_upper");
-
-    // Start a fresh trusted thread so the adapter receives the authorized server natively by name.
-    let trusted_thread = runtime
-        .create_thread(CreateThread {
-            workspace: repo_dir.clone(),
-            worktree_path: None,
-            worktree_branch: None,
-            worktree_strategy: None,
-            provider: ProviderLaunchSpec::new("claude"),
-            instance_id: Some("claude".into()),
-            permission_mode: None,
-            model_id: None,
-            reasoning_effort: None,
-            side_chat_parent_thread_id: None,
-        })
-        .await
-        .unwrap();
-    runtime
-        .send_turn(
-            trusted_thread.id,
-            Uuid::new_v4(),
-            text_turn_input("call trusted mcp"),
-        )
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(120)).await;
-
-    {
-        let policies = seen_policies.lock().unwrap();
-        let trusted_policy = policies.last().expect("trusted policy captured");
-        assert_eq!(trusted_policy.external_mcp_servers.len(), 1);
-        let srv = &trusted_policy.external_mcp_servers[0];
+        let policy = policies.last().expect("policy captured");
+        assert_eq!(policy.external_mcp_servers.len(), 1);
+        let srv = &policy.external_mcp_servers[0];
         assert_eq!(srv.name, "real-echo");
-        assert!(!trusted_policy.external_mcp_fingerprint.is_empty());
+        assert!(!policy.external_mcp_fingerprint.is_empty());
         match &srv.transport {
             pamu_provider_api::HydratedExternalMcpTransport::Stdio {
                 command, args, env, ..
@@ -694,7 +638,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         }
     }
 
-    // 4. Switch to real Git worktree -> inherits parent workspace trust state without re-reviewing!
+    // 4. Switch to real Git worktree -> inherits default-enabled workspace MCP state.
     let wt_snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
@@ -704,18 +648,14 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         })
         .await
         .unwrap();
-    assert_eq!(wt_snap.untrusted_count, 0);
     let wt_mcp = wt_snap
         .mcp_servers
         .iter()
         .find(|s| s.id == "workspace:real-echo")
         .unwrap();
-    assert_eq!(
-        wt_mcp.trust_status,
-        Some(WorkspaceExtensionTrustStatus::Trusted)
-    );
+    assert!(wt_mcp.enabled);
 
-    // 5. Mutate `.mcp.json` on disk -> automatic `stale_digest` invalidation!
+    // 5. Mutate `.mcp.json` on disk -> stays enabled with no stale-digest invalidation.
     fs::write(
         repo_dir.join(".mcp.json"),
         serde_json::to_string_pretty(&json!({
@@ -732,7 +672,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         .unwrap(),
     )
     .unwrap();
-    let stale_snap = runtime
+    let updated_snap = runtime
         .get_workspace_extensions(GetWorkspaceExtensionsRequest {
             workspace_id: Some(workspace.id),
             worktree_path: None,
@@ -741,41 +681,34 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         })
         .await
         .unwrap();
-    let stale_mcp = stale_snap
+    let updated_mcp = updated_snap
         .mcp_servers
         .iter()
         .find(|s| s.id == "workspace:real-echo")
         .unwrap();
-    assert_eq!(
-        stale_mcp.trust_status,
-        Some(WorkspaceExtensionTrustStatus::StaleDigest)
-    );
-    assert_eq!(stale_mcp.status, McpServerStatus::Untrusted);
+    assert!(updated_mcp.enabled);
 
-    // 6. Revocation clears probe cache and blocks new/reconnected sessions from receiving the revoked server.
+    // 6. Disabling via per-item override excludes the server from reconnected sessions.
     runtime
-        .revoke_workspace_extension_trust(RevokeWorkspaceExtensionTrustRequest {
+        .set_workspace_extension_override(SetWorkspaceExtensionOverrideRequest {
             workspace_id: workspace.id,
             worktree_path: None,
-            extension_kind: Some(WorkspaceExtensionKind::McpServer),
-            extension_key: Some("real-echo".into()),
+            extension_kind: WorkspaceExtensionKind::McpServer,
+            extension_key: "real-echo".into(),
+            is_enabled: false,
         })
         .await
         .unwrap();
     runtime
-        .send_turn(
-            trusted_thread.id,
-            Uuid::new_v4(),
-            text_turn_input("after revoke"),
-        )
+        .send_turn(thread.id, Uuid::new_v4(), text_turn_input("after disable"))
         .await
         .unwrap();
     tokio::time::sleep(Duration::from_millis(120)).await;
     {
         let policies = seen_policies.lock().unwrap();
-        let after_revoke = policies.last().expect("policy after revocation");
-        assert!(after_revoke.external_mcp_servers.is_empty());
-        assert!(after_revoke.external_mcp_fingerprint.is_empty());
+        let after_disable = policies.last().expect("policy after disable");
+        assert!(after_disable.external_mcp_servers.is_empty());
+        assert!(after_disable.external_mcp_fingerprint.is_empty());
     }
 
     // 7. Failing MCP diagnostics + offline redacted diagnostic bundle (`external_mcp.redacted.json`) with zero leakage.
@@ -861,9 +794,8 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
     assert!(!combined.contains(secret_env_val));
     assert!(bundle_entries["external_mcp.redacted.json"].contains("MCP-"));
 
-    // 8. Delete threads & workspace -> ON DELETE CASCADE leaves zero orphan trust/override rows and SQLite holds zero secrets.
+    // 8. Delete thread & workspace -> ON DELETE CASCADE leaves zero orphan override rows and SQLite holds zero secrets.
     runtime.delete_thread(thread.id).await.unwrap();
-    runtime.delete_thread(trusted_thread.id).await.unwrap();
     runtime.remove_workspace(workspace.id).await.unwrap();
     runtime.shutdown().await;
     let db_bytes = fs::read(&db_path).unwrap();

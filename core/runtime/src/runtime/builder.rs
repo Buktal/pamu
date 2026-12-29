@@ -37,7 +37,6 @@ use super::{
     resolver::{HostInstanceResolver, ProbePreemptionCoordinator, RuntimeInstanceResolver},
     services::assemble_runtime_services,
     state::{RuntimeInner, State},
-    write_lease::WriteLeaseRegistry,
 };
 
 /// Immutable composition builder replacing telescoping `open*` constructors and post-construction setters.
@@ -273,7 +272,6 @@ fn build_initial_runtime_state(weak_inner: std::sync::Weak<RuntimeInner>) -> Mut
         committing_turns: HashMap::new(),
         starting_send_turns: HashSet::new(),
         reconfiguring_threads: HashSet::new(),
-        write_leases: WriteLeaseRegistry::default(),
         compactions: CompactionRegistry::default(),
         pending_handoffs: lru::LruCache::new(
             NonZeroUsize::new(super::state::MAX_PENDING_HANDOFFS)

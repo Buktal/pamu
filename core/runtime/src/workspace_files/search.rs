@@ -1,11 +1,15 @@
 //! Workspace file scanning powered by `ignore::WalkBuilder` and relevance ranking for `@`
 //! reference completion. Honors local `.gitignore` and `.git/info/exclude` rules while exposing
 //! hidden config files (`.hidden(false)`), enforces entry and depth bounds, skips `.git` and
-//! heavy build/dependency directories, and guards against out-of-workspace and cyclic symlinks.
+//! heavy build/dependency directories, follows local non-network symlinks and Windows NTFS
+//! junctions using a visited canonical directory set to prevent cycles, and blocks UNC/network paths.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
+    fs,
+    ops::ControlFlow,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -14,16 +18,27 @@ use nucleo_matcher::{
     Config as NucleoConfig, Matcher as NucleoMatcher, Utf32Str,
     pattern::{AtomKind, CaseMatching, Normalization, Pattern},
 };
-use pamu_platform::paths::is_within_canonical_root;
+use pamu_platform::paths::{
+    is_symlink_or_reparse_point, is_within_canonical_root, resolve_local_canonical_path_from_base,
+};
 use pamu_provider_api::WorkspaceReferenceKind;
 
 use super::{
     CachedWorkspaceIndex, WORKSPACE_INDEX_MAX_ENTRIES, WorkspaceFileEntry,
+    directory::{build_ancestor_gitignores, is_ignored_by_chain},
     validate::{contains_git_metadata_relative, is_git_metadata_name},
 };
 
 /// Maximum directory recursion depth during a workspace scan.
 pub(super) const MAX_TRAVERSAL_DEPTH: usize = 32;
+
+/// One entry yielded by [`walk_readonly_workspace`] with its already-verified local target path.
+pub(super) struct WalkedWorkspaceEntry {
+    pub(super) target_path: PathBuf,
+    pub(super) relative_path: String,
+    pub(super) label: String,
+    pub(super) kind: WorkspaceReferenceKind,
+}
 
 /// Heavy build, dependency, and cache directories skipped even when no `.gitignore` is present.
 const IGNORED_ENTRY_NAMES: &[&str] = &[
@@ -47,10 +62,82 @@ const IGNORED_ENTRY_NAMES: &[&str] = &[
     ".DS_Store",
 ];
 
-/// Builds a deterministic, workspace-scoped `ignore::Walk` respecting local `.gitignore` and
-/// `.git/info/exclude` rules while keeping hidden config files (e.g. `.mcp.json`, `.env`) visible.
-pub(super) fn build_workspace_walker(canonical_root: &Path) -> ignore::Walk {
-    WalkBuilder::new(canonical_root)
+/// Queued directory segment traversed during breadth-first read-only workspace walking.
+struct ScanSegment {
+    scan_dir: PathBuf,
+    virtual_prefix: String,
+    base_depth: usize,
+}
+
+/// Shared traversal state passed while validating deferred symlinks and NTFS junctions.
+struct WalkTraversalState<'a> {
+    canonical_root: &'a Path,
+    visited_dirs: &'a Arc<Mutex<HashSet<PathBuf>>>,
+    queue: &'a mut VecDeque<ScanSegment>,
+}
+
+/// Walks `canonical_root` under the read-only boundary without letting `walkdir` touch symlinks
+/// or NTFS junctions directly; collects links per root, verifies local non-network targets,
+/// prevents cycles via `visited_dirs`, skips `.git` noise, and respects `.gitignore` rules.
+pub(super) fn walk_readonly_workspace<F>(canonical_root: &Path, mut on_entry: F)
+where
+    F: FnMut(WalkedWorkspaceEntry) -> ControlFlow<()>,
+{
+    let visited_dirs = Arc::new(Mutex::new(HashSet::new()));
+    visited_dirs
+        .lock()
+        .expect("lock poisoned")
+        .insert(canonical_root.to_path_buf());
+    let mut queue = VecDeque::new();
+    queue.push_back(ScanSegment {
+        scan_dir: canonical_root.to_path_buf(),
+        virtual_prefix: String::new(),
+        base_depth: 0,
+    });
+
+    while let Some(segment) = queue.pop_front() {
+        let remaining_depth = MAX_TRAVERSAL_DEPTH.saturating_sub(segment.base_depth);
+        if remaining_depth == 0 {
+            continue;
+        }
+        let pending_links: Arc<Mutex<Vec<(PathBuf, usize)>>> = Arc::new(Mutex::new(Vec::new()));
+        let walker = build_segment_walker(
+            &segment.scan_dir,
+            remaining_depth,
+            Arc::clone(&visited_dirs),
+            Arc::clone(&pending_links),
+        );
+        if walk_regular_entries(
+            &segment.scan_dir,
+            &segment.virtual_prefix,
+            walker,
+            &mut on_entry,
+        )
+        .is_break()
+        {
+            return;
+        }
+        let mut state = WalkTraversalState {
+            canonical_root,
+            visited_dirs: &visited_dirs,
+            queue: &mut queue,
+        };
+        if process_pending_links(&segment, pending_links, &mut state, &mut on_entry).is_break() {
+            return;
+        }
+    }
+}
+
+/// Builds a `follow_links(false)` `ignore::Walk` for one verified local directory segment,
+/// deferring symlinks and Windows NTFS junctions into `pending_links` so network paths are
+/// rejected before any OS metadata probe.
+fn build_segment_walker(
+    scan_dir: &Path,
+    max_depth: usize,
+    visited_dirs: Arc<Mutex<HashSet<PathBuf>>>,
+    pending_links: Arc<Mutex<Vec<(PathBuf, usize)>>>,
+) -> ignore::Walk {
+    WalkBuilder::new(scan_dir)
         .hidden(false)
         .git_ignore(true)
         .git_exclude(true)
@@ -58,13 +145,13 @@ pub(super) fn build_workspace_walker(canonical_root: &Path) -> ignore::Walk {
         .parents(false)
         .require_git(false)
         .follow_links(false)
-        .max_depth(Some(MAX_TRAVERSAL_DEPTH))
+        .max_depth(Some(max_depth))
         .sort_by_file_name(|left, right| {
             let left_hidden = left.to_string_lossy().starts_with('.');
             let right_hidden = right.to_string_lossy().starts_with('.');
             left_hidden.cmp(&right_hidden).then_with(|| left.cmp(right))
         })
-        .filter_entry(|entry| {
+        .filter_entry(move |entry| {
             if entry.depth() == 0 {
                 return true;
             }
@@ -74,20 +161,44 @@ pub(super) fn build_workspace_walker(canonical_root: &Path) -> ignore::Walk {
             if is_git_metadata_name(name) {
                 return false;
             }
-            !is_common_ignored_entry(name, entry.file_type().is_some_and(|ft| ft.is_dir()))
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                return false;
+            };
+            if is_symlink_or_reparse_point(&meta) {
+                pending_links
+                    .lock()
+                    .expect("lock poisoned")
+                    .push((entry.path().to_path_buf(), entry.depth()));
+                return false;
+            }
+            let is_dir = meta.is_dir();
+            if is_common_ignored_entry(name, is_dir) {
+                return false;
+            }
+            if is_dir {
+                let canonical = dunce::canonicalize(entry.path())
+                    .unwrap_or_else(|_| entry.path().to_path_buf());
+                return visited_dirs
+                    .lock()
+                    .expect("lock poisoned")
+                    .insert(canonical);
+            }
+            true
         })
         .build()
 }
 
-/// Walks a canonical workspace root up to `WORKSPACE_INDEX_MAX_ENTRIES`, honoring `.gitignore`,
-/// exposing hidden config files, and enforcing `realpath` boundary + symlink-cycle guards.
-pub(super) fn scan_workspace_entries(canonical_root: &Path) -> CachedWorkspaceIndex {
-    let mut entries = Vec::new();
-    let mut visited_dirs: HashSet<PathBuf> = HashSet::new();
-    visited_dirs.insert(canonical_root.to_path_buf());
-    let mut truncated_index = false;
-
-    for result in build_workspace_walker(canonical_root) {
+/// Emits regular files and directories yielded by `walker` mapped under `virtual_prefix`.
+fn walk_regular_entries<F>(
+    scan_dir: &Path,
+    virtual_prefix: &str,
+    walker: ignore::Walk,
+    on_entry: &mut F,
+) -> ControlFlow<()>
+where
+    F: FnMut(WalkedWorkspaceEntry) -> ControlFlow<()>,
+{
+    for result in walker {
         let Ok(entry) = result else {
             continue;
         };
@@ -100,58 +211,139 @@ pub(super) fn scan_workspace_entries(canonical_root: &Path) -> CachedWorkspaceIn
         let Some(name_str) = entry.file_name().to_str() else {
             continue;
         };
-        let Ok(rel_path) = entry.path().strip_prefix(canonical_root) else {
+        let Ok(rel_path) = entry.path().strip_prefix(scan_dir) else {
             continue;
         };
-        let Some(relative_path) = to_posix_relative_path(rel_path) else {
+        let Some(relative_path) = join_virtual_relative(virtual_prefix, rel_path) else {
             continue;
         };
-
-        let kind = if file_type.is_symlink() {
-            let Ok(resolved) = dunce::canonicalize(entry.path()) else {
-                continue;
-            };
-            if !is_within_canonical_root(canonical_root, &resolved)
-                || contains_git_metadata_relative(canonical_root, &resolved)
-            {
-                continue;
-            }
-            if resolved.is_dir() {
-                visited_dirs.insert(resolved);
-                WorkspaceReferenceKind::Directory
-            } else if resolved.is_file() {
-                WorkspaceReferenceKind::File
-            } else {
-                continue;
-            }
-        } else if file_type.is_dir() {
-            let canonical_child =
-                dunce::canonicalize(entry.path()).unwrap_or_else(|_| entry.path().to_path_buf());
-            if !visited_dirs.insert(canonical_child) {
-                continue;
-            }
+        let kind = if file_type.is_dir() {
             WorkspaceReferenceKind::Directory
         } else if file_type.is_file() {
             WorkspaceReferenceKind::File
         } else {
             continue;
         };
-
-        if entries.len() >= WORKSPACE_INDEX_MAX_ENTRIES {
-            truncated_index = true;
-            break;
-        }
-        entries.push(WorkspaceFileEntry {
+        on_entry(WalkedWorkspaceEntry {
+            target_path: entry.path().to_path_buf(),
             relative_path,
             label: name_str.to_string(),
             kind,
-        });
+        })?;
     }
+    ControlFlow::Continue(())
+}
+
+/// Validates deferred symlinks/junctions against local non-network and `.gitignore` rules,
+/// yields valid entries, and enqueues unseen target directories for bounded breadth-first scanning.
+fn process_pending_links<F>(
+    segment: &ScanSegment,
+    pending_links: Arc<Mutex<Vec<(PathBuf, usize)>>>,
+    state: &mut WalkTraversalState<'_>,
+    on_entry: &mut F,
+) -> ControlFlow<()>
+where
+    F: FnMut(WalkedWorkspaceEntry) -> ControlFlow<()>,
+{
+    let mut links = std::mem::take(&mut *pending_links.lock().expect("lock poisoned"));
+    links.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (link_path, rel_depth) in links {
+        let Some(name_str) = link_path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Ok(sub_rel) = link_path.strip_prefix(&segment.scan_dir) else {
+            continue;
+        };
+        let Ok((resolved, _)) = resolve_local_canonical_path_from_base(&segment.scan_dir, sub_rel)
+        else {
+            continue;
+        };
+        if is_within_canonical_root(state.canonical_root, &resolved)
+            && contains_git_metadata_relative(state.canonical_root, &resolved)
+        {
+            continue;
+        }
+        let is_dir = resolved.is_dir();
+        if !is_dir && !resolved.is_file() {
+            continue;
+        }
+        if is_common_ignored_entry(name_str, is_dir) {
+            continue;
+        }
+        let gitignores = build_ancestor_gitignores(
+            &segment.scan_dir,
+            link_path.parent().unwrap_or(&segment.scan_dir),
+        );
+        if is_ignored_by_chain(&gitignores, &link_path, is_dir) {
+            continue;
+        }
+        let Some(virtual_rel) = join_virtual_relative(&segment.virtual_prefix, sub_rel) else {
+            continue;
+        };
+        let kind = if is_dir {
+            WorkspaceReferenceKind::Directory
+        } else {
+            WorkspaceReferenceKind::File
+        };
+        on_entry(WalkedWorkspaceEntry {
+            target_path: resolved.clone(),
+            relative_path: virtual_rel.clone(),
+            label: name_str.to_string(),
+            kind,
+        })?;
+        let next_depth = segment.base_depth.saturating_add(rel_depth);
+        if is_dir
+            && next_depth < MAX_TRAVERSAL_DEPTH
+            && state
+                .visited_dirs
+                .lock()
+                .expect("lock poisoned")
+                .insert(resolved.clone())
+        {
+            state.queue.push_back(ScanSegment {
+                scan_dir: resolved,
+                virtual_prefix: virtual_rel,
+                base_depth: next_depth,
+            });
+        }
+    }
+    ControlFlow::Continue(())
+}
+
+/// Walks a canonical workspace root up to `WORKSPACE_INDEX_MAX_ENTRIES`, honoring `.gitignore`,
+/// exposing hidden config files, following local non-network links/junctions, and preventing cycles.
+pub(super) fn scan_workspace_entries(canonical_root: &Path) -> CachedWorkspaceIndex {
+    let mut entries = Vec::new();
+    let mut truncated_index = false;
+
+    walk_readonly_workspace(canonical_root, |entry| {
+        if entries.len() >= WORKSPACE_INDEX_MAX_ENTRIES {
+            truncated_index = true;
+            return ControlFlow::Break(());
+        }
+        entries.push(WorkspaceFileEntry {
+            relative_path: entry.relative_path,
+            label: entry.label,
+            kind: entry.kind,
+        });
+        ControlFlow::Continue(())
+    });
 
     CachedWorkspaceIndex {
         entries,
         truncated_index,
         scanned_at: Instant::now(),
+    }
+}
+
+/// Prepends `virtual_prefix` onto a POSIX-normalized relative path from a scanned directory segment.
+fn join_virtual_relative(virtual_prefix: &str, rel_path: &Path) -> Option<String> {
+    let tail = to_posix_relative_path(rel_path)?;
+    if virtual_prefix.is_empty() {
+        Some(tail)
+    } else {
+        Some(format!("{virtual_prefix}/{tail}"))
     }
 }
 

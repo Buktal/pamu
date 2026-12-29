@@ -46,9 +46,6 @@ pub const SCHEDULED_TASK_MISFIRE_GRACE_MS: i64 = 900_000;
 /// Stabilization delay after OS sleep/wake jumps before launching scheduled runs (15 seconds).
 pub const SCHEDULED_TASK_WAKE_SETTLE_MS: u64 = 15_000;
 
-/// Maximum scheduled task dispatches allowed to execute concurrently.
-pub const MAX_CONCURRENT_SCHEDULED_DISPATCHES: usize = 3;
-
 /// Execution timeout enforced on optional pre-check commands (60 seconds).
 pub const SCHEDULED_TASK_GATE_TIMEOUT_MS: u64 = 60_000;
 

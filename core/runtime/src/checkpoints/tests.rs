@@ -2360,7 +2360,6 @@ mod service_tests {
                 attachments: Vec::new(),
                 references: Vec::new(),
                 skills: Vec::new(),
-                queue: None,
                 error: None,
                 items: Vec::new(),
                 failure: None,

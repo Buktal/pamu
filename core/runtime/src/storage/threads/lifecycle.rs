@@ -26,7 +26,7 @@ pub(in crate::storage) const DEFAULT_INCREMENTAL_VACUUM_PAGES: usize = 512;
 const MAX_VACUUM_BATCHES_PER_DELETE: usize = 8;
 
 /// Maximum number of incremental vacuum batches run immediately after a batch deletion.
-const MAX_VACUUM_BATCHES_PER_BATCH_DELETE: usize = 64;
+pub(in crate::storage) const MAX_VACUUM_BATCHES_PER_BATCH_DELETE: usize = 64;
 
 /// Removes one thread (cascading side chats, turns, items, search docs, and FTS5 entries via triggers).
 fn delete_thread_rows_in_tx(
@@ -41,7 +41,7 @@ fn delete_thread_rows_in_tx(
 }
 
 /// Pauses `continue_thread` scheduled tasks and clears stale bindings when a bound thread is archived or deleted.
-fn reconcile_bound_scheduled_tasks_on_thread_inactive_tx(
+pub(in crate::storage) fn reconcile_bound_scheduled_tasks_on_thread_inactive_tx(
     tx: &Transaction<'_>,
     thread_id: Uuid,
     now_ms: i64,

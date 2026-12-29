@@ -1,18 +1,18 @@
 //! Public `ScheduledTaskService` facade managing CRUD, instant wakeup notifications,
-//! timezone-change recomputation, misfire handling, concurrency-bounded dispatch, and exit hooks.
+//! timezone-change recomputation, misfire handling, independent parallel dispatch, and shutdown hooks.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     future::Future,
     pin::Pin,
     sync::{
-        Arc, Mutex as StdMutex, Weak,
+        Arc, Mutex as StdMutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
-use tokio::sync::{Notify, Semaphore, broadcast};
+use tokio::sync::{Notify, broadcast};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use uuid::Uuid;
 
@@ -20,7 +20,6 @@ use crate::{
     AgentRuntime, ManagedWorktreeService, RuntimeError, WorkspaceFilesService,
     git::cli::GitCli,
     host_contracts::ScheduledTasksChangedEvent,
-    model::{ActiveScheduledPreTurnSummary, ExitBlockerSource, RuntimeExitSummary},
     scheduled_tasks::{
         CreateScheduledTaskInput, ScheduledTask, ScheduledTaskDestinationMode, ScheduledTaskError,
         ScheduledTaskLifecycleStatus, ScheduledTaskPolicy, ScheduledTaskRun,
@@ -40,22 +39,10 @@ use crate::{
 const CHANGED_EVENT_CAPACITY: usize = 64;
 const SCHEDULED_TASK_SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Weak exit-barrier adapter surfacing active scheduled-task pre-turn checks and worktree setups.
-struct ScheduledTaskExitBlocker {
-    inner: Weak<ScheduledTaskInner>,
-}
-
-impl ExitBlockerSource for ScheduledTaskExitBlocker {
-    /// Appends active scheduled pre-turn summaries into `summary` if the service is still alive.
-    fn collect_blockers(&self, summary: &mut RuntimeExitSummary) {
-        let Some(inner) = self.inner.upgrade() else {
-            return;
-        };
-        let guard = inner.active_pre_turns.lock().expect("lock poisoned");
-        summary
-            .active_scheduled_pre_turns
-            .extend(guard.values().cloned());
-    }
+/// Tracks one currently executing scheduled task run for per-workspace cancellation.
+struct ActiveScheduledTask {
+    workspace_id: Uuid,
+    cancel: CancellationToken,
 }
 
 /// Shared interior state owned by cloned `ScheduledTaskService` handles.
@@ -64,9 +51,9 @@ struct ScheduledTaskInner {
     store: StoreHandle,
     runner_ctx: RunnerContext,
     wakeup: Arc<Notify>,
+    task_settled: Notify,
     changed_tx: broadcast::Sender<ScheduledTasksChangedEvent>,
-    active_task_ids: StdMutex<HashSet<Uuid>>,
-    active_pre_turns: Arc<StdMutex<HashMap<Uuid, ActiveScheduledPreTurnSummary>>>,
+    active_tasks: StdMutex<HashMap<Uuid, ActiveScheduledTask>>,
     pre_turn_count: Arc<AtomicUsize>,
     cached_earliest_due: StdMutex<Option<(u64, Option<i64>)>>,
     due_cache_gen: AtomicU64,
@@ -92,7 +79,6 @@ impl ScheduledTaskService {
     ) -> Self {
         let (changed_tx, _) = broadcast::channel(CHANGED_EVENT_CAPACITY);
         let shutdown = CancellationToken::new();
-        let dispatch_permits = Arc::new(Semaphore::new(policy.max_concurrent_dispatches.max(1)));
         let runner_ctx = RunnerContext {
             runtime,
             worktrees,
@@ -100,9 +86,7 @@ impl ScheduledTaskService {
             git_cli,
             store: store.clone(),
             policy,
-            dispatch_permits,
             changed_tx: changed_tx.clone(),
-            shutdown: shutdown.clone(),
         };
         Self {
             inner: Arc::new(ScheduledTaskInner {
@@ -110,9 +94,9 @@ impl ScheduledTaskService {
                 store,
                 runner_ctx,
                 wakeup: Arc::new(Notify::new()),
+                task_settled: Notify::new(),
                 changed_tx,
-                active_task_ids: StdMutex::new(HashSet::new()),
-                active_pre_turns: Arc::new(StdMutex::new(HashMap::new())),
+                active_tasks: StdMutex::new(HashMap::new()),
                 pre_turn_count: Arc::new(AtomicUsize::new(0)),
                 cached_earliest_due: StdMutex::new(None),
                 due_cache_gen: AtomicU64::new(0),
@@ -137,11 +121,20 @@ impl ScheduledTaskService {
         })
     }
 
-    /// Returns a weak exit-blocker source exposing active pre-turn checks and worktree setups.
-    pub(crate) fn weak_exit_blocker_source(&self) -> Arc<dyn ExitBlockerSource> {
-        Arc::new(ScheduledTaskExitBlocker {
-            inner: Arc::downgrade(&self.inner),
-        })
+    /// Returns a weak async workspace-removing callback cancelling and draining active runs for that workspace.
+    pub(crate) fn weak_workspace_removing_callback(
+        &self,
+    ) -> impl Fn(Uuid) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync + 'static {
+        let weak = Arc::downgrade(&self.inner);
+        move |workspace_id| {
+            let weak = weak.clone();
+            Box::pin(async move {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                cancel_and_drain_workspace_tasks(&inner, workspace_id).await;
+            })
+        }
     }
 
     /// Returns a weak async shutdown hook cancelling and draining scheduled dispatches during shutdown.
@@ -378,6 +371,7 @@ impl ScheduledTaskService {
     async fn spawn_claimed_run(
         &self,
         task: ScheduledTask,
+        task_cancel: CancellationToken,
         trigger: ScheduledTaskRunTrigger,
         scheduled_for_ms: Option<i64>,
         next_run_at_update: Option<Option<i64>>,
@@ -396,8 +390,8 @@ impl ScheduledTaskService {
                 scheduled_for_ms,
                 next_run_at_update,
                 Arc::clone(&inner.pre_turn_count),
-                Arc::clone(&inner.active_pre_turns),
                 run_id,
+                task_cancel,
                 || {
                     inner.due_cache_gen.fetch_add(1, Ordering::AcqRel);
                     *inner.cached_earliest_due.lock().expect("lock poisoned") = None;
@@ -410,18 +404,20 @@ impl ScheduledTaskService {
                 },
                 move || {
                     inner_for_release
-                        .active_task_ids
+                        .active_tasks
                         .lock()
                         .expect("lock poisoned")
                         .remove(&task_id);
+                    inner_for_release.task_settled.notify_waiters();
                 },
             )
             .await;
             inner
-                .active_task_ids
+                .active_tasks
                 .lock()
                 .expect("lock poisoned")
                 .remove(&task_id);
+            inner.task_settled.notify_waiters();
             inner.due_cache_gen.fetch_add(1, Ordering::AcqRel);
             *inner.cached_earliest_due.lock().expect("lock poisoned") = None;
             let _ = inner.changed_tx.send(ScheduledTasksChangedEvent {
@@ -440,13 +436,19 @@ impl ScheduledTaskService {
             .store
             .read(move |store| store.get_scheduled_task(task_id))
             .await?;
-        if !self.try_claim_task(task_id) {
+        let Some(task_cancel) = self.try_claim_task(task_id, task.workspace_id) else {
             return Err(RuntimeError::ScheduledTask(
                 ScheduledTaskError::AlreadyRunning,
             ));
-        }
+        };
         Ok(self
-            .spawn_claimed_run(task, ScheduledTaskRunTrigger::Manual, None, None)
+            .spawn_claimed_run(
+                task,
+                task_cancel,
+                ScheduledTaskRunTrigger::Manual,
+                None,
+                None,
+            )
             .await)
     }
 
@@ -509,13 +511,14 @@ impl ScheduledTaskService {
                     .await?;
                 continue;
             }
-            if !self.try_claim_task(task.id) {
+            let Some(task_cancel) = self.try_claim_task(task.id, task.workspace_id) else {
                 continue;
-            }
+            };
             let next_slot = compute_next_run_at(&task.schedule, now_ms).ok().flatten();
             let _ = self
                 .spawn_claimed_run(
                     task,
+                    task_cancel,
                     ScheduledTaskRunTrigger::Scheduled,
                     Some(due_at),
                     Some(next_slot),
@@ -564,13 +567,21 @@ impl ScheduledTaskService {
         Ok(())
     }
 
-    /// Atomically marks `task_id` active to prevent duplicate overlapping runs.
-    fn try_claim_task(&self, task_id: Uuid) -> bool {
-        self.inner
-            .active_task_ids
-            .lock()
-            .expect("lock poisoned")
-            .insert(task_id)
+    /// Atomically marks `task_id` active for `workspace_id` and returns its child cancellation token.
+    fn try_claim_task(&self, task_id: Uuid, workspace_id: Uuid) -> Option<CancellationToken> {
+        let mut active = self.inner.active_tasks.lock().expect("lock poisoned");
+        if active.contains_key(&task_id) {
+            return None;
+        }
+        let cancel = self.inner.shutdown.child_token();
+        active.insert(
+            task_id,
+            ActiveScheduledTask {
+                workspace_id,
+                cancel: cancel.clone(),
+            },
+        );
+        Some(cancel)
     }
 
     /// Validates user-supplied fields and computes normalized storage row values outside SQLite.
@@ -657,6 +668,40 @@ struct TaskWriteFields {
     permission_mode: pamu_provider_api::PermissionMode,
     gate_command: Option<String>,
     enabled: bool,
+}
+
+/// Cancels every active scheduled run belonging to `workspace_id` and waits up to 5 s for unwind.
+async fn cancel_and_drain_workspace_tasks(inner: &Arc<ScheduledTaskInner>, workspace_id: Uuid) {
+    let tokens: Vec<CancellationToken> = inner
+        .active_tasks
+        .lock()
+        .expect("lock poisoned")
+        .values()
+        .filter(|entry| entry.workspace_id == workspace_id)
+        .map(|entry| entry.cancel.clone())
+        .collect();
+    if tokens.is_empty() {
+        return;
+    }
+    for token in tokens {
+        token.cancel();
+    }
+    let _ = tokio::time::timeout(SCHEDULED_TASK_SHUTDOWN_DRAIN_TIMEOUT, async {
+        loop {
+            let notified = inner.task_settled.notified();
+            let remaining = inner
+                .active_tasks
+                .lock()
+                .expect("lock poisoned")
+                .values()
+                .any(|entry| entry.workspace_id == workspace_id);
+            if !remaining {
+                break;
+            }
+            notified.await;
+        }
+    })
+    .await;
 }
 
 /// Retains an existing bound thread only when destination, workspace, and worktree target match.

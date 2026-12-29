@@ -13,8 +13,6 @@ pub use crate::session_ops::SessionOpsError;
 /// Failure variants owned by workspace file browsing, reference validation, preview, and editing.
 #[derive(Debug, thiserror::Error)]
 pub enum WorkspaceFileError {
-    #[error("Workspace reference is invalid; remove or restore the target file and retry")]
-    InvalidReference,
     #[error("Workspace path is outside the workspace boundary or not permitted")]
     InvalidPath,
     #[error("Search query is invalid or exceeds the maximum length")]
@@ -33,7 +31,6 @@ impl WorkspaceFileError {
     /// Maps this workspace file error exhaustively to its stable `CommandFailureCode`.
     pub const fn code(&self) -> CommandFailureCode {
         match self {
-            Self::InvalidReference => CommandFailureCode::InvalidWorkspaceReference,
             Self::InvalidPath => CommandFailureCode::InvalidWorkspacePath,
             Self::InvalidQuery => CommandFailureCode::HostCommandFailed,
             Self::EntryNotFound => CommandFailureCode::WorkspaceEntryNotFound,
@@ -46,7 +43,6 @@ impl WorkspaceFileError {
     /// Returns a controlled static English summary safe for diagnostics and IPC fallback display.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::InvalidReference => "Workspace reference is invalid",
             Self::InvalidPath => "Workspace path is invalid or out of bounds",
             Self::InvalidQuery => "Search query is invalid or exceeds the maximum length",
             Self::EntryNotFound => "Workspace file or directory does not exist",
@@ -60,10 +56,6 @@ impl WorkspaceFileError {
 /// Failure variants owned by local Git inspection, staging, commit, and branch mutations.
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
-    #[error(
-        "An active agent write turn holds the workspace write lease; wait or stop it before running Git write operations"
-    )]
-    WriteLeaseBusy,
     #[error("Local git CLI is not available in the current environment")]
     Unavailable,
     #[error("Current workspace is not inside a Git repository")]
@@ -102,7 +94,6 @@ impl GitError {
     /// Maps this Git error exhaustively to its stable `CommandFailureCode`.
     pub const fn code(&self) -> CommandFailureCode {
         match self {
-            Self::WriteLeaseBusy => CommandFailureCode::GitWriteLeaseBusy,
             Self::Unavailable => CommandFailureCode::GitUnavailable,
             Self::NotRepository => CommandFailureCode::GitNotRepository,
             Self::InvalidPath(_) => CommandFailureCode::GitInvalidPath,
@@ -127,7 +118,6 @@ impl GitError {
     /// Returns a controlled static English summary dropping dynamic paths and subprocess output.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::WriteLeaseBusy => "Workspace write lease is held by an active agent turn",
             Self::Unavailable => "Local git CLI is unavailable",
             Self::NotRepository => "Workspace is not inside a Git repository",
             Self::InvalidPath(_) => "Invalid or out-of-bounds Git file path",
@@ -158,11 +148,6 @@ pub enum TerminalError {
     #[error("Terminal session is not currently running")]
     NotRunning,
     #[error(
-        "Active terminal limit reached for this execution root (max {})",
-        crate::MAX_TERMINALS_PER_EXECUTION_ROOT
-    )]
-    ExecutionRootLimitReached,
-    #[error(
         "Global active terminal limit reached (max {})",
         crate::MAX_ACTIVE_TERMINALS_GLOBAL
     )]
@@ -183,9 +168,6 @@ impl TerminalError {
         match self {
             Self::NotFound => CommandFailureCode::TerminalNotFound,
             Self::NotRunning => CommandFailureCode::TerminalNotRunning,
-            Self::ExecutionRootLimitReached => {
-                CommandFailureCode::TerminalExecutionRootLimitReached
-            }
             Self::GlobalLimitReached => CommandFailureCode::TerminalGlobalLimitReached,
             Self::WriteTooLarge => CommandFailureCode::TerminalWriteTooLarge,
             Self::InvalidSize => CommandFailureCode::TerminalInvalidSize,
@@ -199,9 +181,6 @@ impl TerminalError {
         match self {
             Self::NotFound => "Terminal session not found",
             Self::NotRunning => "Terminal session is not running",
-            Self::ExecutionRootLimitReached => {
-                "Active terminal limit reached for this execution root"
-            }
             Self::GlobalLimitReached => "Global active terminal limit reached",
             Self::WriteTooLarge => "Terminal input exceeds the 64 KiB limit",
             Self::InvalidSize => "Terminal dimensions are invalid",
@@ -301,8 +280,6 @@ pub enum RuntimeCoreError {
     CommandConflict,
     #[error("Workspace directory not found or invalid")]
     WorkspaceNotFound,
-    #[error("Workspace still has threads and cannot be removed directly")]
-    WorkspaceHasThreads,
     #[error("Registered workspace limit has been reached")]
     WorkspaceLimitReached,
     #[error("Execution root is invalid or does not belong to the workspace")]
@@ -348,7 +325,6 @@ impl RuntimeCoreError {
             Self::ArchivedThreadReadOnly => CommandFailureCode::ArchivedThreadReadOnly,
             Self::CommandConflict => CommandFailureCode::CommandConflict,
             Self::WorkspaceNotFound => CommandFailureCode::WorkspaceNotFound,
-            Self::WorkspaceHasThreads => CommandFailureCode::WorkspaceHasThreads,
             Self::WorkspaceLimitReached => CommandFailureCode::WorkspaceLimitReached,
             Self::InvalidExecutionRoot => CommandFailureCode::InvalidExecutionRoot,
             Self::WorktreeRootUnavailable => CommandFailureCode::WorktreeRootUnavailable,
@@ -394,7 +370,6 @@ impl RuntimeCoreError {
             Self::ArchivedThreadReadOnly => "Archived threads are read-only",
             Self::CommandConflict => "Command ID was already used for another message",
             Self::WorkspaceNotFound => "Workspace directory not found or invalid",
-            Self::WorkspaceHasThreads => "Workspace still contains threads",
             Self::WorkspaceLimitReached => "Registered workspace limit reached",
             Self::InvalidExecutionRoot => "Execution root is invalid for this workspace",
             Self::WorktreeRootUnavailable => "Worktree execution root is unavailable on disk",
@@ -449,7 +424,7 @@ pub enum WorktreeError {
     CreateCancelled,
     #[error("Managed worktree is currently being removed")]
     Removing,
-    #[error("Managed worktree is busy with an active turn or terminal")]
+    #[error("Managed worktree is busy with an active turn or pending operation")]
     Busy,
     #[error("Managed worktree has uncommitted or untracked changes; force confirmation required")]
     Dirty,
@@ -614,7 +589,7 @@ impl PullRequestError {
     }
 }
 
-/// Failure variants owned by workspace extension discovery, trust grants, and external MCP control plane.
+/// Failure variants owned by workspace extension discovery and external MCP control plane.
 #[derive(Debug, thiserror::Error)]
 pub enum ExtensionsError {
     #[error("User external MCP configuration limit reached (max 64)")]
@@ -623,18 +598,12 @@ pub enum ExtensionsError {
     NotFound(String),
     #[error("External MCP or extension configuration is invalid: {0}")]
     InvalidConfig(String),
-    #[error("Workspace extension is not trusted and cannot connect or probe")]
-    Untrusted,
     #[error("External MCP server is disabled; enable it before retrying")]
     Disabled,
     #[error("External MCP probe failed: {0}")]
     ProbeFailed(String),
     #[error("External MCP probe timed out")]
     ProbeTimeout,
-    #[error("Workspace extension trust grant limit reached (max 256)")]
-    TrustLimitReached,
-    #[error("Workspace extension trust store verification failed (fail-closed)")]
-    TrustStoreCorrupt,
     #[error("External MCP control plane is not ready")]
     NotReady,
 }
@@ -646,12 +615,9 @@ impl ExtensionsError {
             Self::ExternalMcpLimitReached => CommandFailureCode::ExternalMcpLimitReached,
             Self::NotFound(_) => CommandFailureCode::ExternalMcpNotFound,
             Self::InvalidConfig(_) => CommandFailureCode::ExternalMcpInvalidConfig,
-            Self::Untrusted => CommandFailureCode::ExternalMcpUntrusted,
             Self::Disabled => CommandFailureCode::ExternalMcpDisabled,
             Self::ProbeFailed(_) => CommandFailureCode::ExternalMcpProbeFailed,
             Self::ProbeTimeout => CommandFailureCode::ExternalMcpProbeTimeout,
-            Self::TrustLimitReached => CommandFailureCode::WorkspaceExtensionTrustLimitReached,
-            Self::TrustStoreCorrupt => CommandFailureCode::WorkspaceExtensionTrustCorrupt,
             Self::NotReady => CommandFailureCode::WorkspaceExtensionNotReady,
         }
     }
@@ -662,12 +628,9 @@ impl ExtensionsError {
             Self::ExternalMcpLimitReached => "External MCP configuration limit reached",
             Self::NotFound(_) => "External MCP server not found",
             Self::InvalidConfig(_) => "External MCP or extension configuration is invalid",
-            Self::Untrusted => "Workspace extension is not trusted",
             Self::Disabled => "External MCP server is disabled",
             Self::ProbeFailed(_) => "External MCP probe failed",
             Self::ProbeTimeout => "External MCP probe timed out",
-            Self::TrustLimitReached => "Workspace extension trust grant limit reached",
-            Self::TrustStoreCorrupt => "Workspace extension trust store verification failed",
             Self::NotReady => "External MCP control plane is not ready",
         }
     }

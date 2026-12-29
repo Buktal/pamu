@@ -1,5 +1,5 @@
 //! Runtime exit summaries and bounded graceful shutdown draining active connections,
-//! pending interactions, and queued write-lease turns without blocking `Mutex<State>` on SQLite.
+//! pending interactions, and queued compaction items without blocking `Mutex<State>` on SQLite.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -23,8 +23,7 @@ use crate::{
 
 use super::{
     AgentRuntime, RUNTIME_SHUTDOWN_DEADLINE, ShutdownOutcome,
-    connection::settle_drained_connection_subagents,
-    state::{State, TurnStatusUpdate},
+    connection::settle_drained_connection_subagents, state::State,
 };
 
 /// Per-thread drained native subagent tuples awaiting off-lock settlement after forced shutdown.
@@ -67,8 +66,7 @@ impl AgentRuntime {
             .into_iter()
             .filter(|&id| state.thread_work_status(id).has_active_work())
             .count();
-        let queued = state.write_leases.all_queued().len()
-            + state.compactions.queued.len()
+        let queued = state.compactions.queued.len()
             + state.compactions.all_queued_post_compaction_turns().len();
         active + queued
     }
@@ -118,7 +116,6 @@ impl AgentRuntime {
             .iter()
             .filter(|&(thread_id, live)| {
                 !live.status().is_terminal()
-                    && live.status() != TurnStatus::Queued
                     && live.kind() != crate::session_ops::TurnKind::Compaction
                     && !state
                         .connections
@@ -139,16 +136,11 @@ impl AgentRuntime {
             }
         }
 
-        for (thread_id, turn_id) in state
-            .write_leases
-            .all_queued()
-            .into_iter()
-            .chain(state.compactions.all_queued_post_compaction_turns())
-        {
+        for (thread_id, turn_id) in state.compactions.all_queued_post_compaction_turns() {
             active_turns.push(RawActiveTurnEntry {
                 thread_id,
                 turn_id,
-                status: TurnStatus::Queued,
+                status: TurnStatus::Starting,
                 pending_requests: 0,
             });
         }
@@ -195,16 +187,6 @@ impl AgentRuntime {
                 source.collect_blockers(summary);
             }
         }
-        for item in &mut summary.active_local_git_writes {
-            if item.workspace_name.is_none() {
-                item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
-            }
-        }
-        for item in &mut summary.active_terminals {
-            if item.workspace_name.is_none() {
-                item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
-            }
-        }
         for item in &mut summary.active_git_deliveries {
             if item.workspace_name.is_none() {
                 item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
@@ -217,7 +199,7 @@ impl AgentRuntime {
         }
     }
 
-    /// Summarizes all currently active/queued turns and pending interaction requests across live connections.
+    /// Summarizes all currently active turns and pending interaction requests across live connections.
     pub async fn exit_summary(&self) -> RuntimeExitSummary {
         let workspace_names: HashMap<Uuid, String> = self
             .inner
@@ -301,9 +283,6 @@ impl AgentRuntime {
             active_checkpoint_restores: Vec::new(),
             active_git_deliveries: Vec::new(),
             active_compactions,
-            active_terminals: Vec::new(),
-            active_local_git_writes: Vec::new(),
-            active_scheduled_pre_turns: Vec::new(),
         };
         self.populate_external_exit_entries(&mut summary, &workspace_names);
         self.backfill_checkpoint_restore_titles(&mut summary, &labels)
@@ -450,22 +429,6 @@ impl AgentRuntime {
             let mut state = self.inner.state.lock().await;
             state.shutting_down = true;
             state.drain_compactions_on_shutdown();
-            // Drain and settle every queued write turn first so releasing live leases never wakes waiters during exit.
-            let queued = state.write_leases.drain_all_queued();
-            let now_ms = now_epoch_millis();
-            for entry in queued {
-                state.set_status(
-                    entry.thread_id,
-                    entry.turn_id,
-                    TurnStatusUpdate {
-                        status: TurnStatus::Interrupted,
-                        queue: None,
-                        error: Some(INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
-                        failure: None,
-                        completed_at: Some(now_ms),
-                    },
-                );
-            }
             let thread_ids: Vec<Uuid> = state.connections.keys().copied().collect();
             for thread_id in thread_ids {
                 state.close_requests(thread_id);

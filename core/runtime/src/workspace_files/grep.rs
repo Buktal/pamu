@@ -1,18 +1,17 @@
 //! Bounded cross-file full-text search (Grep) powered by ripgrep's `ignore` + `grep-searcher` +
-//! `grep-regex` libraries under Pamu's unified workspace path boundary.
+//! `grep-regex` libraries under Pamu's read-only workspace path boundary.
 
-use std::{fs, io, path::Path};
+use std::{fs, io, ops::ControlFlow, path::Path};
 
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
-use pamu_platform::paths::is_within_canonical_root;
+use pamu_provider_api::WorkspaceReferenceKind;
 
 use crate::{RuntimeError, storage::SEARCH_MAX_QUERY_CHARS};
 
 use super::{
     WORKSPACE_PREVIEW_MAX_BYTES, WorkspaceGrepMatch, WorkspaceGrepRequest, WorkspaceGrepResponse,
-    search::{build_workspace_walker, to_posix_relative_path},
-    validate::{canonicalize_workspace_root, contains_git_metadata_relative},
+    search::walk_readonly_workspace, validate::canonicalize_workspace_root,
 };
 
 /// Default match limit returned by one cross-file grep request.
@@ -28,8 +27,8 @@ pub const WORKSPACE_GREP_MAX_FILES_SCANNED: usize = 25_000;
 pub const WORKSPACE_GREP_MAX_LINE_BYTES: usize = 512;
 
 /// Runs a bounded cross-file full-text search within `workspace_root`, honoring `.gitignore`,
-/// scanning hidden config files (`.mcp.json`, `.env`, etc.), skipping binary and > 8 MiB files,
-/// and enforcing `realpath` boundary safety.
+/// scanning hidden config files (`.mcp.json`, `.env`, etc.), following local non-network
+/// symlinks/Windows NTFS junctions with cycle prevention, and skipping `.git`, binary, and > 8 MiB files.
 pub(crate) fn grep_workspace_files(
     workspace_root: &Path,
     request: &WorkspaceGrepRequest,
@@ -70,30 +69,27 @@ pub(crate) fn grep_workspace_files(
     let mut truncated = false;
     let mut files_scanned = 0usize;
 
-    for result in build_workspace_walker(&canonical_root) {
-        let Ok(entry) = result else {
-            continue;
-        };
-        let Some((target_path, relative_path)) = resolve_grep_entry(&canonical_root, &entry) else {
-            continue;
-        };
-        let Ok(file) = fs::File::open(&target_path) else {
-            continue;
+    walk_readonly_workspace(&canonical_root, |entry| {
+        if entry.kind != WorkspaceReferenceKind::File {
+            return ControlFlow::Continue(());
+        }
+        let Ok(file) = fs::File::open(&entry.target_path) else {
+            return ControlFlow::Continue(());
         };
         let Ok(meta) = file.metadata() else {
-            continue;
+            return ControlFlow::Continue(());
         };
         if !meta.is_file() || meta.len() > WORKSPACE_PREVIEW_MAX_BYTES {
-            continue;
+            return ControlFlow::Continue(());
         }
         if files_scanned >= WORKSPACE_GREP_MAX_FILES_SCANNED {
             truncated = true;
-            break;
+            return ControlFlow::Break(());
         }
         files_scanned += 1;
 
         let mut sink = BoundedMatchSink {
-            relative_path: &relative_path,
+            relative_path: &entry.relative_path,
             matches: &mut matches,
             max_results,
             truncated: &mut truncated,
@@ -104,9 +100,11 @@ pub(crate) fn grep_workspace_files(
             &mut sink,
         );
         if truncated {
-            break;
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
         }
-    }
+    });
 
     Ok(WorkspaceGrepResponse {
         query: query.to_string(),
@@ -114,34 +112,6 @@ pub(crate) fn grep_workspace_files(
         truncated,
         files_scanned,
     })
-}
-
-/// Validates one walked entry against `canonical_root` and returns `(target_path, relative_path)`.
-fn resolve_grep_entry(
-    canonical_root: &Path,
-    entry: &ignore::DirEntry,
-) -> Option<(std::path::PathBuf, String)> {
-    if entry.depth() == 0 {
-        return None;
-    }
-    let file_type = entry.file_type()?;
-    let target_path = if file_type.is_symlink() {
-        let resolved = dunce::canonicalize(entry.path()).ok()?;
-        if !resolved.is_file()
-            || !is_within_canonical_root(canonical_root, &resolved)
-            || contains_git_metadata_relative(canonical_root, &resolved)
-        {
-            return None;
-        }
-        resolved
-    } else if file_type.is_file() {
-        entry.path().to_path_buf()
-    } else {
-        return None;
-    };
-    let rel_path = entry.path().strip_prefix(canonical_root).ok()?;
-    let relative_path = to_posix_relative_path(rel_path)?;
-    Some((target_path, relative_path))
 }
 
 /// `grep-searcher` sink collecting bounded UTF-8 line previews until `max_results` is reached.

@@ -279,8 +279,9 @@ struct RemovalTarget {
 
 impl ManagedWorktreeService {
     /// Removes a managed worktree through the synchronous removal gate, enforcing blockers
-    /// (creating, turns, interactions, terminals), dirty/locked/submodule confirmation,
-    /// and Windows NTFS junction-safe `.git`-last removal while always preserving the Git local branch.
+    /// (creating, turns, interactions), dirty/locked/submodule confirmation, automatic closing of
+    /// bound terminal sessions before deleting files, and Windows NTFS junction-safe `.git`-last
+    /// removal while always preserving the Git local branch.
     pub async fn remove(
         &self,
         request: RemoveManagedWorktreeRequest,
@@ -305,12 +306,7 @@ impl ManagedWorktreeService {
         self.inner.removal_gate.settle(&target.canonical_wt).await;
 
         let blockers = self
-            .collect_blockers(
-                target.workspace_id,
-                &target.canonical_wt,
-                &target.execution_root_key,
-                None,
-            )
+            .collect_blockers(&target.canonical_wt, &target.execution_root_key, None)
             .await;
         if !blockers.is_empty() {
             return Ok(blocked_removal_result(
@@ -405,6 +401,12 @@ impl ManagedWorktreeService {
             });
         }
 
+        // Close any terminal sessions bound to this missing/prunable worktree before pruning metadata.
+        self.inner
+            .terminals
+            .close_for_execution_root(target.workspace_id, &target.execution_root_key)
+            .await;
+
         let locked = target.porcelain.locked;
         let branch_candidate = target.porcelain.branch.clone();
         let deleted_branch = self
@@ -491,7 +493,12 @@ impl ManagedWorktreeService {
             });
         }
 
-        // Tear down idle provider subprocesses and active watchers on this execution root so Windows releases directory handles.
+        // Close all bound terminals first, then tear down idle provider subprocesses and active
+        // watchers on this execution root so Windows releases directory handles before deletion.
+        self.inner
+            .terminals
+            .close_for_execution_root(target.workspace_id, &target.execution_root_key)
+            .await;
         self.inner
             .runtime
             .teardown_idle_connections_for_execution_root(&target.execution_root_key)

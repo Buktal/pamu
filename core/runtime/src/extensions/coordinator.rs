@@ -1,6 +1,6 @@
 //! Host-independent workspace extensions coordinator managing read-only project rule and skill
-//! discovery (with an independent bounded LRU cache outside runtime `State`), digest-anchored
-//! trust grants/revocations, workspace overrides, external MCP probing, and session MCP resolution.
+//! discovery (with an independent bounded LRU cache outside runtime `State`), workspace
+//! enable/disable overrides, external MCP probing, and session MCP resolution.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -11,8 +11,7 @@ use std::{
 
 use lru::LruCache;
 use pamu_provider_api::{
-    CreateExternalMcpServerInput, ExternalMcpResolver, ExternalMcpServerConfig,
-    NativeWorkspaceConfigNoticeRule, SlashCommandInfo,
+    CreateExternalMcpServerInput, ExternalMcpResolver, ExternalMcpServerConfig, SlashCommandInfo,
 };
 use uuid::Uuid;
 
@@ -22,14 +21,11 @@ use crate::{
         DiscoveredProjectRules, DiscoveredSkills, DiscoveredWorkspaceMcp, ExternalMcpProber,
         GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, McpProbeResult,
         McpServerState, McpServerStatus, ProviderNativeMcpEntry, SkillEntry, SkillScope,
-        TrustWorkspaceExtensionItem, WorkspaceExtensionKind, WorkspaceExtensionOverride,
-        WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, WorkspaceExtensionsSnapshot,
-        WorkspaceNativeConfigNotice, append_provider_native_skills_bounded,
-        compute_untrusted_digest, discover_native_config_notices, discover_project_rules,
+        WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
+        append_provider_native_skills_bounded, discover_project_rules,
         discover_provider_native_mcps, discover_skills, discover_workspace_mcp_declarations,
-        evaluate_declaration_trust_status, fingerprint_user_mcp_config, fingerprint_workspace_mcp,
-        project_user_mcp_state, project_workspace_mcp_states, reconcile_conflict_states,
-        resolve_native_mcp_import_input,
+        fingerprint_user_mcp_config, fingerprint_workspace_mcp, project_user_mcp_state,
+        project_workspace_mcp_states, reconcile_conflict_states, resolve_native_mcp_import_input,
     },
     storage::StoreHandle,
     support::now_epoch_millis,
@@ -47,7 +43,6 @@ pub(crate) struct ExtensionProviderPolicy {
     pub(crate) provider_supports_external_mcp: bool,
     pub(crate) active_overrides_native_mcp: bool,
     pub(crate) native_override_providers: BTreeSet<String>,
-    pub(crate) native_config_notice_rules: Vec<NativeWorkspaceConfigNoticeRule>,
 }
 
 /// Supplies live globally disabled user-level skill names owned by the host settings store.
@@ -76,30 +71,18 @@ pub(crate) struct ExtensionsCoordinator {
         StdMutex<LruCache<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>>,
 }
 
-/// Discovers workspace `.mcp.json` declarations, native config notices, and provider native MCPs off-thread.
+/// Discovers workspace `.mcp.json` declarations and provider native MCPs off-thread.
 async fn discover_workspace_mcp_bundle(
     exec_path: Option<PathBuf>,
     active_provider: Option<&str>,
-    notice_rules: Vec<NativeWorkspaceConfigNoticeRule>,
-) -> Result<
-    (
-        DiscoveredWorkspaceMcp,
-        Vec<WorkspaceNativeConfigNotice>,
-        Vec<ProviderNativeMcpEntry>,
-    ),
-    RuntimeError,
-> {
+) -> Result<(DiscoveredWorkspaceMcp, Vec<ProviderNativeMcpEntry>), RuntimeError> {
     let provider_owned = active_provider.map(str::to_string);
     tokio::task::spawn_blocking(move || {
         let home = pamu_platform::paths::user_home_dir();
         let native_mcps = discover_provider_native_mcps(home.as_deref(), provider_owned.as_deref());
         match exec_path {
-            Some(path) => {
-                let discovered = discover_workspace_mcp_declarations(&path);
-                let notices = discover_native_config_notices(&path, &notice_rules);
-                (discovered, notices, native_mcps)
-            }
-            None => (Default::default(), Vec::new(), native_mcps),
+            Some(path) => (discover_workspace_mcp_declarations(&path), native_mcps),
+            None => (Default::default(), native_mcps),
         }
     })
     .await
@@ -110,16 +93,15 @@ async fn discover_workspace_mcp_bundle(
     })
 }
 
-/// Projects user and workspace MCP server states, reconciles native conflicts, and computes untrusted counts.
+/// Projects user and workspace MCP server states and reconciles native conflicts.
 fn collect_snapshot_mcp_servers(
     user_configs: Vec<ExternalMcpServerConfig>,
     workspace_mcp: &DiscoveredWorkspaceMcp,
-    trusts: &[WorkspaceExtensionTrustRecord],
     overrides: &[WorkspaceExtensionOverride],
     native_mcps: &[ProviderNativeMcpEntry],
     active_overrides_native_mcp: bool,
     native_override_providers: &BTreeSet<String>,
-) -> (Vec<McpServerState>, usize, String) {
+) -> Vec<McpServerState> {
     let mut pamu_fingerprints: HashMap<String, String> = HashMap::new();
     let user_server_names: BTreeSet<String> = user_configs
         .iter()
@@ -138,17 +120,8 @@ fn collect_snapshot_mcp_servers(
             fingerprint_workspace_mcp(decl),
         );
     }
-    let workspace_states = project_workspace_mcp_states(
-        &workspace_mcp.declarations,
-        trusts,
-        overrides,
-        &user_server_names,
-    );
-    let untrusted_count = workspace_states
-        .iter()
-        .filter(|state| state.trust_status != Some(WorkspaceExtensionTrustStatus::Trusted))
-        .count();
-    let untrusted_digest = compute_untrusted_digest(&workspace_states);
+    let workspace_states =
+        project_workspace_mcp_states(&workspace_mcp.declarations, overrides, &user_server_names);
     mcp_servers.extend(workspace_states);
     reconcile_conflict_states(
         &mut mcp_servers,
@@ -157,7 +130,7 @@ fn collect_snapshot_mcp_servers(
         active_overrides_native_mcp,
         native_override_providers,
     );
-    (mcp_servers, untrusted_count, untrusted_digest)
+    mcp_servers
 }
 
 /// Marks workspace skills disabled by persisted workspace extension overrides.
@@ -228,28 +201,17 @@ impl ExtensionsCoordinator {
         self.discovery_cache.lock().expect("lock poisoned").clear();
     }
 
-    /// Loads persisted trust and override rows for an optional resolved workspace root.
-    async fn load_workspace_policies(
+    /// Loads persisted workspace extension overrides for an optional resolved workspace root.
+    async fn load_workspace_overrides(
         &self,
         resolved_root: Option<&ResolvedExecutionRoot>,
-    ) -> Result<
-        (
-            Vec<WorkspaceExtensionTrustRecord>,
-            Vec<WorkspaceExtensionOverride>,
-        ),
-        RuntimeError,
-    > {
+    ) -> Result<Vec<WorkspaceExtensionOverride>, RuntimeError> {
         let Some(root) = resolved_root else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Vec::new());
         };
         let workspace_id = root.workspace_id;
         self.store
-            .read(move |store| {
-                // Validate persisted trust rows eagerly so corrupt trust state fails closed.
-                let trusts = store.list_workspace_extension_trusts(workspace_id)?;
-                let overrides = store.list_workspace_extension_overrides(workspace_id)?;
-                Ok((trusts, overrides))
-            })
+            .read(move |store| store.list_workspace_extension_overrides(workspace_id))
             .await
     }
 
@@ -262,7 +224,9 @@ impl ExtensionsCoordinator {
         catalog_native_commands: &[SlashCommandInfo],
     ) -> Result<WorkspaceExtensionsSnapshot, RuntimeError> {
         let active_provider = provider_policy.active_provider.as_deref();
-        let (trusts, overrides) = self.load_workspace_policies(resolved_root.as_ref()).await?;
+        let overrides = self
+            .load_workspace_overrides(resolved_root.as_ref())
+            .await?;
         let user_configs = self.external_mcp_resolver.list_configs();
         let cache_key = (
             request.provider_instance_id.clone().unwrap_or_default(),
@@ -288,10 +252,9 @@ impl ExtensionsCoordinator {
                 resolved_root.as_ref().map(|r| r.workspace_id),
             );
         }
-        let (workspace_mcp, native_config_notices, native_mcps) = discover_workspace_mcp_bundle(
+        let (workspace_mcp, native_mcps) = discover_workspace_mcp_bundle(
             resolved_root.as_ref().map(|r| r.execution_path.clone()),
             active_provider,
-            provider_policy.native_config_notice_rules,
         )
         .await?;
 
@@ -299,10 +262,9 @@ impl ExtensionsCoordinator {
         diagnostics.extend(skills_res.diagnostics);
         diagnostics.extend(workspace_mcp.diagnostics.iter().cloned());
 
-        let (mut mcp_servers, untrusted_count, untrusted_digest) = collect_snapshot_mcp_servers(
+        let mut mcp_servers = collect_snapshot_mcp_servers(
             user_configs,
             &workspace_mcp,
-            &trusts,
             &overrides,
             &native_mcps,
             provider_policy.active_overrides_native_mcp,
@@ -340,60 +302,9 @@ impl ExtensionsCoordinator {
             skills_truncated: skills_res.truncated,
             mcp_servers,
             workspace_mcp_truncated: workspace_mcp.truncated,
-            native_config_notices,
             diagnostics,
-            untrusted_count,
             failed_mcp_count,
-            untrusted_digest,
         })
-    }
-
-    /// Grants single or batch digest-anchored extension trust normalized to `parent_workspace_id`.
-    pub async fn grant_workspace_extension_trust(
-        &self,
-        parent_workspace_id: Uuid,
-        items: Vec<TrustWorkspaceExtensionItem>,
-    ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
-        let now_ms = now_epoch_millis();
-        self.store
-            .write(move |store| {
-                store.grant_workspace_extension_trusts(parent_workspace_id, &items, now_ms)
-            })
-            .await
-    }
-
-    /// Revokes one or all extension trust grants for `parent_workspace_id` and disables active prober bindings.
-    pub async fn revoke_workspace_extension_trust(
-        &self,
-        parent_workspace_id: Uuid,
-        extension_kind: Option<WorkspaceExtensionKind>,
-        extension_key: Option<String>,
-    ) -> Result<(), RuntimeError> {
-        let extension_key_for_store = extension_key.clone();
-        self.store
-            .write(move |store| {
-                let _ = store.revoke_workspace_extension_trust(
-                    parent_workspace_id,
-                    extension_kind,
-                    extension_key_for_store.as_deref(),
-                )?;
-                Ok(())
-            })
-            .await?;
-        self.external_mcp_prober
-            .revoke_workspace_servers(parent_workspace_id, extension_key.as_deref())
-            .await;
-        Ok(())
-    }
-
-    /// Lists all persisted trust grants normalized to `parent_workspace_id`.
-    pub async fn list_workspace_extension_trusts(
-        &self,
-        parent_workspace_id: Uuid,
-    ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
-        self.store
-            .read(move |store| store.list_workspace_extension_trusts(parent_workspace_id))
-            .await
     }
 
     /// Sets a workspace-level enable/disable override normalized to `parent_workspace_id`.
@@ -426,7 +337,7 @@ impl ExtensionsCoordinator {
         Ok(saved)
     }
 
-    /// Explicitly probes an authorized and enabled external MCP server under the global concurrency cap.
+    /// Explicitly probes an enabled external MCP server under the global concurrency cap.
     pub async fn probe_external_mcp(
         &self,
         server_id: &str,
@@ -438,7 +349,9 @@ impl ExtensionsCoordinator {
                 "External MCP server ID must be non-empty".into(),
             )));
         }
-        let (trusts, overrides) = self.load_workspace_policies(resolved_root.as_ref()).await?;
+        let overrides = self
+            .load_workspace_overrides(resolved_root.as_ref())
+            .await?;
         let workspace_id = resolved_root.as_ref().map(|r| r.workspace_id);
         let root_key = resolved_root
             .as_ref()
@@ -469,15 +382,6 @@ impl ExtensionsCoordinator {
                 .ok_or_else(|| {
                     RuntimeError::Extensions(ExtensionsError::NotFound(server_id.to_string()))
                 })?;
-            let trust_status = evaluate_declaration_trust_status(
-                &trusts,
-                WorkspaceExtensionKind::McpServer,
-                &decl.name,
-                &decl.declaration_digest,
-            );
-            if trust_status != WorkspaceExtensionTrustStatus::Trusted {
-                return Err(RuntimeError::Extensions(ExtensionsError::Untrusted));
-            }
             let enabled = overrides
                 .iter()
                 .find(|entry| {

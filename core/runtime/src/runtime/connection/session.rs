@@ -67,9 +67,9 @@ pub(in crate::runtime) struct ConnectionTask {
     pub _close_signal: watch::Sender<()>,
 }
 
-/// Captures a turn's post-turn `after` checkpoint off-lock while the turn still legitimately holds
-/// its write lease, returning deferred `TurnCheckpointUpdated` summaries for synchronous broadcast
-/// immediately after terminal `TurnState` and write-lease release.
+/// Captures a turn's post-turn `after` checkpoint off-lock, returning deferred
+/// `TurnCheckpointUpdated` summaries for synchronous broadcast immediately after terminal
+/// `TurnState`.
 async fn capture_post_turn_checkpoint_if_needed(
     runtime: &Arc<RuntimeInner>,
     thread_id: Uuid,
@@ -266,7 +266,7 @@ struct PostTurnCheckpointTarget {
 
 /// Runs post-turn checkpoint capture while remaining cancellable on `Shutdown`/`Interrupt`,
 /// actively signalling the blocking Git capture to kill its child tree and waiting for it
-/// to exit cleanly before returning so the write lease is never released while Git still runs.
+/// to exit cleanly before returning.
 async fn capture_post_turn_checkpoint_cancellable(
     runtime: &Arc<RuntimeInner>,
     target: PostTurnCheckpointTarget,

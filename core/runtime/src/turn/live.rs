@@ -15,7 +15,7 @@ use pamu_provider_api::{
 use uuid::Uuid;
 
 use crate::{
-    model::{ThreadChange, Turn, TurnItem, TurnItemDetail, TurnQueueSummary},
+    model::{ThreadChange, Turn, TurnItem, TurnItemDetail},
     session_ops::{CompactionStatus, TurnKind},
     storage::TurnFlushBatch,
 };
@@ -69,7 +69,6 @@ pub(crate) struct LiveTurnState {
     attachments: Vec<TurnAttachmentMeta>,
     references: Vec<WorkspaceReference>,
     skills: Vec<SkillReference>,
-    queue: Option<TurnQueueSummary>,
     pub(super) response: String,
     error: Option<String>,
     failure: Option<FailureDetail>,
@@ -111,7 +110,6 @@ impl LiveTurnState {
             attachments: turn.attachments.clone(),
             references: turn.references.clone(),
             skills: turn.skills.clone(),
-            queue: turn.queue.clone(),
             response: turn.response.clone(),
             error: turn.error.clone(),
             failure: turn.failure.clone(),
@@ -147,11 +145,6 @@ impl LiveTurnState {
     /// Returns the current lifecycle status tracked by this live state.
     pub fn status(&self) -> TurnStatus {
         self.status
-    }
-
-    /// Updates live queue metadata when the turn is waiting on a workspace write lease.
-    pub fn set_queue(&mut self, queue: Option<TurnQueueSummary>) {
-        self.queue = queue;
     }
 
     /// Returns whether any high-frequency deltas are queued waiting for batch broadcast.
@@ -194,17 +187,15 @@ impl LiveTurnState {
         self.latest_plan.as_ref()
     }
 
-    /// Updates turn status, queue metadata, and terminal fields while marking the turn dirty for persistence.
+    /// Updates turn status and terminal fields while marking the turn dirty for persistence.
     pub fn apply_status(
         &mut self,
         status: TurnStatus,
-        queue: Option<TurnQueueSummary>,
         error: Option<String>,
         failure: Option<FailureDetail>,
         completed_at: Option<i64>,
     ) {
         self.status = status;
-        self.queue = queue;
         self.error = error;
         self.failure = failure;
         self.completed_at = completed_at;
@@ -638,7 +629,6 @@ impl LiveTurnState {
             attachments: self.attachments.clone(),
             references: self.references.clone(),
             skills: self.skills.clone(),
-            queue: self.queue.clone(),
             error: self.error.clone(),
             items: self
                 .items
@@ -669,7 +659,6 @@ impl LiveTurnState {
             attachments: self.attachments.clone(),
             references: self.references.clone(),
             skills: self.skills.clone(),
-            queue: self.queue.clone(),
             error: self.error.clone(),
             items: self.items.clone(),
             failure: self.failure.clone(),

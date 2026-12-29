@@ -4,9 +4,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    extensions::WorkspaceExtensionTrustStatus, host_contracts::CommandFailureCode, model::Thread,
-};
+use crate::{host_contracts::CommandFailureCode, model::Thread};
 
 /// Prefix written to Git's `--lock --reason` during managed worktree creation so interrupted
 /// checkouts are deterministically classified as `crash_leftover` after an abnormal host exit.
@@ -72,6 +70,8 @@ pub struct ManagedWorktreeInfo {
     pub dirty: Option<WorktreeDirtySummary>,
     pub threads: Vec<ManagedWorktreeThreadRef>,
     pub active_operation_id: Option<Uuid>,
+    #[serde(default)]
+    pub terminal_count: usize,
 }
 
 /// Reconciled managed worktree listing for one workspace derived directly from local Git metadata.
@@ -116,14 +116,12 @@ pub struct CreateManagedWorktreeRequest {
     pub branch_name: Option<String>,
 }
 
-/// Discovered `.pamu/worktree-setup.json` hook paired with its SHA-256 digest and trust status.
+/// Discovered `.pamu/worktree-setup.json` hook paired with the workspace auto-run preference.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeSetupHookInfo {
-    pub extension_key: String,
     pub command: String,
-    pub declaration_digest: String,
-    pub trust_status: WorkspaceExtensionTrustStatus,
+    pub auto_run_enabled: bool,
 }
 
 /// Outcome returned after a managed worktree has been created, configured, and unlocked.
@@ -183,9 +181,7 @@ pub struct WorktreeCreationProgressEvent {
 pub enum WorktreeRemovalBlockerKind {
     Creating,
     ActiveTurn,
-    QueuedTurn,
     PendingInteraction,
-    ActiveTerminal,
     Removing,
 }
 
@@ -273,6 +269,8 @@ pub struct ExclusiveWorktreeDeletePreview {
     pub has_submodules: bool,
     pub blockers: Vec<WorktreeRemovalBlocker>,
     pub default_remove_checked: bool,
+    #[serde(default)]
+    pub terminal_count: usize,
 }
 
 /// Optional flags controlling coupled managed worktree cleanup during single-thread deletion.

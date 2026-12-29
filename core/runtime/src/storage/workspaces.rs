@@ -1,15 +1,34 @@
 //! Workspace table persistence: listing, lookup, canonical upsert with bounded empty-workspace
 //! eviction, directory relocation with thread merge, and safe removal.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use pamu_provider_api::PermissionMode;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
-use crate::{RuntimeError, error::RuntimeCoreError, workspace::CanonicalWorkspace};
+use crate::{
+    RuntimeError, error::RuntimeCoreError, model::WorkspaceRemovePreview,
+    workspace::CanonicalWorkspace,
+};
 
-use super::Store;
+use super::{
+    Store,
+    checkpoints::{StoredCheckpointRef, collect_threads_checkpoint_refs_tx},
+    threads::{
+        DEFAULT_INCREMENTAL_VACUUM_PAGES, MAX_VACUUM_BATCHES_PER_BATCH_DELETE,
+        reconcile_bound_scheduled_tasks_on_thread_inactive_tx,
+    },
+};
+
+/// Records captured atomically inside `Store::remove_workspace` for post-commit off-lock cleanup.
+#[derive(Clone, Debug)]
+pub(crate) struct RemovedWorkspaceRecords {
+    pub workspace_path: PathBuf,
+    pub deleted_thread_ids: Vec<Uuid>,
+    pub checkpoint_refs: Vec<StoredCheckpointRef>,
+}
 
 /// Maximum number of local workspaces persisted in `agent.sqlite3`.
 /// Exceeding the cap evicts the oldest workspace with zero threads, or rejects when all workspaces hold threads.
@@ -25,39 +44,19 @@ pub(crate) struct StoredWorkspace {
     pub default_instance_id: Option<String>,
     pub default_model_id: Option<String>,
     pub default_permission_mode: Option<PermissionMode>,
+    pub auto_run_worktree_setup: bool,
 }
 
 /// Shared column list selected from `workspaces`.
-const WORKSPACE_COLUMNS: &str = "id, path, name, last_opened_at, default_instance_id, default_model_id, default_permission_mode";
+const WORKSPACE_COLUMNS: &str = "id, path, name, last_opened_at, default_instance_id, default_model_id, default_permission_mode, auto_run_worktree_setup";
 
-/// Migrates extension trust grants and enable/disable overrides before a merged workspace row is
-/// deleted, keeping the newest `updated_at` row on primary-key conflicts.
+/// Migrates extension enable/disable overrides before a merged workspace row is deleted,
+/// keeping the newest `updated_at` row on primary-key conflicts.
 fn migrate_workspace_extensions_tx(
     tx: &Transaction<'_>,
     workspace_id: Uuid,
     existing_id: Uuid,
 ) -> Result<(), RuntimeError> {
-    tx.execute(
-        "INSERT INTO workspace_extension_trusts (
-             workspace_id, extension_kind, extension_key, declaration_digest, granted_at, updated_at
-         )
-         SELECT ?1, extension_kind, extension_key, declaration_digest, granted_at, updated_at
-         FROM workspace_extension_trusts
-         WHERE workspace_id = ?2
-         ON CONFLICT(workspace_id, extension_kind, extension_key) DO UPDATE SET
-             declaration_digest = CASE
-                 WHEN excluded.updated_at >= workspace_extension_trusts.updated_at
-                     THEN excluded.declaration_digest
-                 ELSE workspace_extension_trusts.declaration_digest
-             END,
-             granted_at = CASE
-                 WHEN excluded.updated_at >= workspace_extension_trusts.updated_at
-                     THEN excluded.granted_at
-                 ELSE workspace_extension_trusts.granted_at
-             END,
-             updated_at = MAX(workspace_extension_trusts.updated_at, excluded.updated_at)",
-        params![existing_id, workspace_id],
-    )?;
     tx.execute(
         "INSERT INTO workspace_extension_overrides (
              workspace_id, extension_kind, extension_key, is_enabled, updated_at
@@ -139,12 +138,27 @@ fn merge_workspace_records_tx(
         params![existing_id, workspace_id],
     )?;
     migrate_workspace_extensions_tx(tx, workspace_id, existing_id)?;
+    let source_auto_run: i64 = tx.query_row(
+        "SELECT auto_run_worktree_setup FROM workspaces WHERE id = ?",
+        [workspace_id],
+        |row| row.get(0),
+    )?;
     tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
     tx.execute(
         "UPDATE workspaces
-         SET path = ?1, name = ?2, last_opened_at = ?3, updated_at = MAX(updated_at, ?3)
+         SET path = ?1,
+             name = ?2,
+             auto_run_worktree_setup = MAX(auto_run_worktree_setup, ?5),
+             last_opened_at = ?3,
+             updated_at = MAX(updated_at, ?3)
          WHERE id = ?4",
-        params![&target.path_str, &target.name, now_ms, existing_id],
+        params![
+            &target.path_str,
+            &target.name,
+            now_ms,
+            existing_id,
+            source_auto_run,
+        ],
     )?;
     Ok(())
 }
@@ -191,6 +205,38 @@ impl Store {
                 default_instance_id,
                 default_model_id,
                 default_permission_mode.map(PermissionMode::as_str),
+                now_ms,
+                workspace_id,
+            ])?
+        };
+        if updated == 0 {
+            return Err(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound));
+        }
+        let stored = {
+            let sql = format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?");
+            let mut stmt = tx.prepare_cached(&sql)?;
+            stmt.query_row([workspace_id], read_workspace)?
+        };
+        tx.commit()?;
+        Ok(stored)
+    }
+
+    /// Updates the workspace-level preference controlling automatic worktree setup script execution.
+    pub fn update_workspace_auto_run_worktree_setup(
+        &mut self,
+        workspace_id: Uuid,
+        auto_run_worktree_setup: bool,
+    ) -> Result<StoredWorkspace, RuntimeError> {
+        let tx = self.write_tx()?;
+        let now_ms = crate::support::now_epoch_millis();
+        let updated = {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE workspaces
+                 SET auto_run_worktree_setup = ?, updated_at = ?
+                 WHERE id = ?",
+            )?;
+            stmt.execute(params![
+                i64::from(auto_run_worktree_setup),
                 now_ms,
                 workspace_id,
             ])?
@@ -278,33 +324,121 @@ impl Store {
         Ok(stored)
     }
 
-    /// Removes a registered workspace when it has no associated threads.
-    pub fn remove_workspace(&mut self, workspace_id: Uuid) -> Result<(), RuntimeError> {
-        let tx = self.write_tx()?;
-        let thread_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM threads WHERE workspace_id = ?",
-            [workspace_id],
-            |row| row.get(0),
-        )?;
-        let task_count: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM scheduled_tasks WHERE workspace_id = ?",
-            [workspace_id],
-            |row| row.get(0),
-        )?;
-        if thread_count > 0 || task_count > 0 {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::WorkspaceHasThreads,
-            ));
-        }
-        let removed = tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
-        if removed == 0 {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::WorkspaceNotFound,
-            ));
-        }
-        tx.commit()?;
-        Ok(())
+    /// Collects workspace-owned thread IDs and any attached side-chat thread IDs.
+    pub fn list_workspace_cascade_thread_ids(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<Uuid>, RuntimeError> {
+        collect_workspace_cascade_thread_ids(&self.connection, workspace_id)
     }
+
+    /// Returns affected active thread, archived thread, and scheduled task counts before removal.
+    pub fn preview_workspace_remove(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<WorkspaceRemovePreview, RuntimeError> {
+        let _ = self.workspace(workspace_id)?;
+        let active_thread_count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM threads
+             WHERE workspace_id = ?1 AND archived_at IS NULL AND side_chat_parent_thread_id IS NULL",
+            [workspace_id],
+            |row| row.get(0),
+        )?;
+        let archived_thread_count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM threads
+             WHERE workspace_id = ?1 AND archived_at IS NOT NULL AND side_chat_parent_thread_id IS NULL",
+            [workspace_id],
+            |row| row.get(0),
+        )?;
+        let scheduled_task_count: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM scheduled_tasks WHERE workspace_id = ?1",
+            [workspace_id],
+            |row| row.get(0),
+        )?;
+        Ok(WorkspaceRemovePreview {
+            workspace_id,
+            active_thread_count: active_thread_count.max(0) as u64,
+            archived_thread_count: archived_thread_count.max(0) as u64,
+            scheduled_task_count: scheduled_task_count.max(0) as u64,
+        })
+    }
+
+    /// Atomically removes a workspace and cascades its scheduled tasks, threads, side chats,
+    /// turns, drafts, and overrides in one transaction while preserving `usage_records` (`SET NULL`)
+    /// and `usage_daily_rollups`, then runs bounded incremental vacuum.
+    pub(crate) fn remove_workspace(
+        &mut self,
+        workspace_id: Uuid,
+    ) -> Result<RemovedWorkspaceRecords, RuntimeError> {
+        let tx = self.write_tx()?;
+        let workspace_path: PathBuf = tx
+            .query_row(
+                "SELECT path FROM workspaces WHERE id = ?1",
+                [workspace_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .ok_or(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound))?
+            .into();
+
+        let deleted_thread_ids = collect_workspace_cascade_thread_ids(&tx, workspace_id)?;
+        let checkpoint_refs = collect_threads_checkpoint_refs_tx(&tx, &deleted_thread_ids)?;
+        let now_ms = crate::support::now_epoch_millis();
+
+        tx.execute(
+            "DELETE FROM scheduled_tasks WHERE workspace_id = ?1",
+            [workspace_id],
+        )?;
+        for &thread_id in &deleted_thread_ids {
+            reconcile_bound_scheduled_tasks_on_thread_inactive_tx(&tx, thread_id, now_ms)?;
+        }
+        // Deleting parent threads cascades attached side chats, turns, drafts, and FTS5 entries.
+        tx.execute(
+            "DELETE FROM threads WHERE workspace_id = ?1",
+            [workspace_id],
+        )?;
+        tx.execute("DELETE FROM workspaces WHERE id = ?1", [workspace_id])?;
+        tx.commit()?;
+
+        let _ = self.reclaim_freed_pages(
+            DEFAULT_INCREMENTAL_VACUUM_PAGES,
+            MAX_VACUUM_BATCHES_PER_BATCH_DELETE,
+        );
+        Ok(RemovedWorkspaceRecords {
+            workspace_path,
+            deleted_thread_ids,
+            checkpoint_refs,
+        })
+    }
+}
+
+/// Collects all direct threads and attached side-chat threads owned by `workspace_id`.
+fn collect_workspace_cascade_thread_ids(
+    conn: &rusqlite::Connection,
+    workspace_id: Uuid,
+) -> Result<Vec<Uuid>, RuntimeError> {
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    let mut direct_stmt = conn.prepare_cached("SELECT id FROM threads WHERE workspace_id = ?1")?;
+    for row in direct_stmt.query_map([workspace_id], |r| r.get::<_, Uuid>(0))? {
+        let id = row?;
+        if seen.insert(id) {
+            ids.push(id);
+        }
+    }
+    let mut side_stmt = conn.prepare_cached(
+        "SELECT sc.id
+         FROM threads sc
+         JOIN threads parent ON parent.id = sc.side_chat_parent_thread_id
+         WHERE parent.workspace_id = ?1",
+    )?;
+    for row in side_stmt.query_map([workspace_id], |r| r.get::<_, Uuid>(0))? {
+        let id = row?;
+        if seen.insert(id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }
 
 /// Upserts a canonical workspace inside an open transaction while enforcing `MAX_WORKSPACES`.
@@ -370,6 +504,7 @@ pub(super) fn upsert_workspace_in_tx(
         default_instance_id: None,
         default_model_id: None,
         default_permission_mode: None,
+        auto_run_worktree_setup: false,
     })
 }
 
@@ -380,6 +515,7 @@ fn read_workspace(row: &Row<'_>) -> rusqlite::Result<StoredWorkspace> {
         .as_deref()
         .map(|raw| PermissionMode::parse(raw).ok_or(rusqlite::types::FromSqlError::InvalidType))
         .transpose()?;
+    let auto_run_raw: i64 = row.get("auto_run_worktree_setup")?;
     Ok(StoredWorkspace {
         id: row.get("id")?,
         path: row.get::<_, String>("path")?.into(),
@@ -388,5 +524,6 @@ fn read_workspace(row: &Row<'_>) -> rusqlite::Result<StoredWorkspace> {
         default_instance_id: row.get("default_instance_id")?,
         default_model_id: row.get("default_model_id")?,
         default_permission_mode,
+        auto_run_worktree_setup: auto_run_raw == 1,
     })
 }

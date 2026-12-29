@@ -378,7 +378,7 @@ impl Store {
         let tx = self.write_tx()?;
         let deleted = tx
             .prepare_cached(
-                "DELETE FROM turns WHERE thread_id = ? AND id = ? AND status IN ('queued', 'starting')",
+                "DELETE FROM turns WHERE thread_id = ? AND id = ? AND status = 'starting'",
             )?
             .execute(params![thread_id, turn_id])?;
         if deleted > 0 {
@@ -654,7 +654,6 @@ pub(super) fn read_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         attachments,
         references,
         skills,
-        queue: None,
         error,
         items: Vec::new(),
         failure,

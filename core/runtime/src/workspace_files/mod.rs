@@ -45,7 +45,7 @@ pub(crate) use self::{
     search_cache::WorkspaceFileIndexCache,
     validate::{
         canonicalize_workspace_root, resolve_workspace_directory_path, resolve_workspace_entry,
-        validate_remote_workspace_references, validate_workspace_references,
+        validate_workspace_references,
     },
     watcher::{WORKSPACE_DIR_EVENT_CAPACITY, WorkspaceDirectoryWatcher},
 };

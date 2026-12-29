@@ -672,7 +672,8 @@ async fn plain_and_git_workspaces_share_browsing_and_enforce_full_path_boundary_
         .unwrap();
     assert!(repo_git.summary.available);
 
-    // Both workspaces produce identical visible root listings (hiding `.git`, `escape_outside`, `dangling_link`).
+    // Both workspaces produce identical visible root listings (hiding `.git` and `dangling_link`,
+    // while exposing the local non-network `escape_outside` symlink/junction).
     let plain_listing = services
         .workspace_files
         .list_directory(ExecutionRoot::main(plain_ws.id), None)
@@ -693,10 +694,10 @@ async fn plain_and_git_workspaces_share_browsing_and_enforce_full_path_boundary_
         .iter()
         .map(|e| e.name.as_str())
         .collect();
-    assert_eq!(plain_names, vec!["src", "README.md"]);
+    assert_eq!(plain_names, vec!["escape_outside", "src", "README.md"]);
     assert_eq!(git_names, plain_names);
 
-    // Both workspaces produce identical read-only file previews.
+    // Both workspaces produce identical read-only file previews (including local external links).
     let plain_preview = services
         .workspace_files
         .read_file_preview(ExecutionRoot::main(plain_ws.id), "src/app.rs".into())
@@ -709,17 +710,18 @@ async fn plain_and_git_workspaces_share_browsing_and_enforce_full_path_boundary_
         .unwrap();
     assert_eq!(plain_preview, git_preview);
 
-    // Cyclic link inside `src/cycle_parent` must never cause search recursion loops.
+    // Cyclic link inside `src/cycle_parent` must never cause search or grep recursion loops,
+    // while `escape_outside/secret.txt` is indexed and greppable in read-only mode.
     let search = services
         .workspace_files
-        .search_files(git_root.clone(), "app".into(), false, Some(20))
+        .search_files(git_root.clone(), "secret".into(), false, Some(20))
         .await
         .unwrap();
     assert!(
         search
             .entries
             .iter()
-            .any(|e| e.relative_path == "src/app.rs")
+            .any(|e| e.relative_path == "escape_outside/secret.txt")
     );
     assert!(
         !search
@@ -727,8 +729,32 @@ async fn plain_and_git_workspaces_share_browsing_and_enforce_full_path_boundary_
             .iter()
             .any(|e| e.relative_path.contains("cycle_parent/src/cycle_parent"))
     );
+    let grep = services
+        .workspace_files
+        .grep_files(
+            git_root.clone(),
+            pamu_agent_runtime::workspace_files::WorkspaceGrepRequest {
+                query: "secret".into(),
+                case_sensitive: false,
+                regex: false,
+                max_results: Some(20),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        grep.matches
+            .iter()
+            .any(|m| m.relative_path == "escape_outside/secret.txt")
+    );
+    assert!(
+        !grep
+            .matches
+            .iter()
+            .any(|m| m.relative_path.contains(".git"))
+    );
 
-    // Full negative path boundary matrix enforced uniformly on both plain and Git workspaces.
+    // Negative path boundary matrix enforced uniformly on both plain and Git workspaces.
     let invalid_boundary_paths = [
         "../outside/secret.txt",
         "src/../../outside/secret.txt",
@@ -737,16 +763,12 @@ async fn plain_and_git_workspaces_share_browsing_and_enforce_full_path_boundary_
         "C:\\Windows\\win.ini",
         "c:relative.txt",
         ".git",
-        ".git/HEAD",
-        ".GIT/HEAD",
         ".git./HEAD",
         ".git /HEAD",
         ".git::$DATA",
         ".git:stream/HEAD",
         "GIT~1",
         "git~1/HEAD",
-        "src/.git/config",
-        "escape_outside/secret.txt",
     ];
 
     for ws_id in [plain_ws.id, git_ws.id] {
@@ -804,6 +826,28 @@ async fn plain_and_git_workspaces_share_browsing_and_enforce_full_path_boundary_
             );
         }
 
+        // Local external link is readable via read-only preview & entry resolution.
+        assert!(matches!(
+            services
+                .workspace_files
+                .read_file_preview(
+                    ExecutionRoot::main(ws_id),
+                    "escape_outside/secret.txt".into()
+                )
+                .await,
+            Ok(WorkspaceFilePreview::Text { .. })
+        ));
+        assert!(
+            services
+                .workspace_files
+                .resolve_entry_path(
+                    ExecutionRoot::main(ws_id),
+                    "escape_outside/secret.txt".into()
+                )
+                .await
+                .is_ok()
+        );
+
         // Dangling link must never be readable or resolvable.
         assert!(
             services
@@ -821,7 +865,7 @@ async fn plain_and_git_workspaces_share_browsing_and_enforce_full_path_boundary_
         );
     }
 
-    // Git diff rejects the same boundary violations on the Git workspace.
+    // Git diff still strictly rejects `.git`, NTFS aliases, traversal, and out-of-repo links.
     for bad in [
         "../outside/secret.txt",
         "/etc/passwd",
@@ -1033,11 +1077,10 @@ async fn external_git_switch_emits_debounced_metadata_watcher_event() {
     services.git.watch_execution_root(None).await.unwrap();
 }
 
-/// Verifies active Agent `Write Lease` rejects all 5 Git writes while permitting all file & Git reads,
+/// Verifies active Agent turns never block file reads, Git reads, or Git writes,
 /// and missing `git` binary degrades gracefully (`git_unavailable`) with file browsing completely intact.
 #[tokio::test]
-async fn write_lease_blocks_git_writes_while_allowing_reads_and_missing_git_keeps_browsing_intact()
-{
+async fn active_agent_turn_allows_git_reads_and_writes_and_missing_git_keeps_browsing_intact() {
     let db_dir = tempfile::tempdir().unwrap();
     let repo_dir = tempfile::tempdir().unwrap();
     init_repo(repo_dir.path());
@@ -1125,7 +1168,6 @@ async fn write_lease_blocks_git_writes_while_allowing_reads_and_missing_git_keep
         .await
         .unwrap();
     assert!(status.summary.available);
-    assert!(status.summary.write_lease_busy);
     let diff = services
         .git
         .diff(
@@ -1143,71 +1185,49 @@ async fn write_lease_blocks_git_writes_while_allowing_reads_and_missing_git_keep
         .unwrap();
     assert!(branches.available);
 
-    // All 5 Git write operations MUST be rejected immediately with `GitWriteLeaseBusy`.
-    assert!(matches!(
-        services
-            .git
-            .stage_files(ExecutionRoot::main(ws.id), vec!["tracked.rs".into()])
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .unstage_files(ExecutionRoot::main(ws.id), vec!["tracked.rs".into()])
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .commit(GitCommitRequest {
-                workspace_id: ws.id,
-                worktree_path: None,
-                message: "blocked".into(),
-                include_unstaged: true,
-                paths: None,
-            })
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .switch_branch(ExecutionRoot::main(ws.id), "main".into())
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-    assert!(matches!(
-        services
-            .git
-            .create_branch(ExecutionRoot::main(ws.id), "blocked-branch".into(), None)
-            .await,
-        Err(RuntimeError::Git(
-            pamu_agent_runtime::GitError::WriteLeaseBusy
-        ))
-    ));
-
-    // Releasing the turn restores Git writes immediately.
-    adapter.release(turn_id).await;
-    assert_eq!(
-        common::wait_turn_terminal(&services.runtime, thread.id, turn_id).await,
-        TurnStatus::Completed
-    );
+    // All 5 Git write operations succeed concurrently while an Agent turn is active.
     let staged = services
         .git
         .stage_files(ExecutionRoot::main(ws.id), vec!["tracked.rs".into()])
         .await
         .unwrap();
     assert_eq!(staged.staged.len(), 1);
+    let unstaged = services
+        .git
+        .unstage_files(ExecutionRoot::main(ws.id), vec!["tracked.rs".into()])
+        .await
+        .unwrap();
+    assert!(unstaged.staged.is_empty());
+    let created = services
+        .git
+        .create_branch(ExecutionRoot::main(ws.id), "concurrent-branch".into(), None)
+        .await
+        .unwrap();
+    assert!(created.ok);
+    let switched = services
+        .git
+        .switch_branch(ExecutionRoot::main(ws.id), "main".into())
+        .await
+        .unwrap();
+    assert!(switched.ok);
+    let committed = services
+        .git
+        .commit(GitCommitRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            message: "concurrent".into(),
+            include_unstaged: true,
+            paths: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(committed.branch.as_deref(), Some("main"));
+
+    adapter.release(turn_id).await;
+    assert_eq!(
+        common::wait_turn_terminal(&services.runtime, thread.id, turn_id).await,
+        TurnStatus::Completed
+    );
 
     // Part B: Missing `git` binary (`GitBinaryPolicy::Disabled`) degrades gracefully while file browsing stays intact.
     let no_git_db = tempfile::tempdir().unwrap();

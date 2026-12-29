@@ -14,8 +14,8 @@ use std::{
 use pamu_provider_api::{
     ContextUsage, ExecutionPlan, FailureDetail, InteractionRequest, PermissionMode,
     ProviderAccentColor, ProviderAdapter, ProviderCapabilities, ProviderCommand,
-    ProviderLaunchSpec, ProviderNotice, ResolvedProviderLaunch, SubagentStatus, TurnInput,
-    TurnStatus, WorkspaceSessionTrustPolicy,
+    ProviderLaunchSpec, ProviderNotice, ResolvedProviderLaunch, SessionMcpPolicy, SubagentStatus,
+    TurnInput, TurnStatus,
 };
 use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
@@ -28,7 +28,7 @@ use crate::{
     RuntimeError,
     attachments::AttachmentManager,
     extensions::ExtensionsCoordinator,
-    model::{ReconciledTurn, Thread, ThreadEvent, Turn, TurnItem, TurnQueueSummary},
+    model::{ReconciledTurn, Thread, ThreadEvent, Turn, TurnItem},
     runtime::{
         RuntimeOptions,
         catalog::ProviderCatalogCache,
@@ -36,7 +36,6 @@ use crate::{
         hooks::{CheckpointLifecycleHook, SiblingBindings},
         resolver::{ProbePreemptionCoordinator, RuntimeInstanceResolver},
         session_ops::PendingHandoff,
-        write_lease::WriteLeaseRegistry,
     },
     storage::{PendingStoreWrite, StoreHandle, TurnFlushBatch},
     turn::live::LiveTurnState,
@@ -113,12 +112,11 @@ impl RuntimeInner {
 }
 
 /// Bounded in-memory projection of hot thread metadata so state-locked emitters
-/// (`activity`, `write_lease`, `dispatch`, `compaction`) never perform SQLite reads.
+/// (`activity`, `dispatch`, `compaction`) never perform SQLite reads.
 #[derive(Clone, Debug)]
 pub(in crate::runtime) struct CachedThreadMeta {
     pub workspace_id: Option<Uuid>,
     pub side_chat_parent_thread_id: Option<Uuid>,
-    pub title: Option<String>,
     pub instance_id: String,
     pub instance_display_name: Option<String>,
     pub instance_accent_color: Option<ProviderAccentColor>,
@@ -133,7 +131,6 @@ impl CachedThreadMeta {
         Self {
             workspace_id: thread.workspace_id,
             side_chat_parent_thread_id: thread.side_chat_parent_thread_id,
-            title: thread.title.clone(),
             instance_id: thread.instance_id.clone(),
             instance_display_name: thread.instance_display_name.clone(),
             instance_accent_color: thread.instance_accent_color,
@@ -144,8 +141,7 @@ impl CachedThreadMeta {
     }
 }
 
-/// Tracks a `Starting` turn executing off-lock pre-dispatch (`capture_before`, MCP/trust resolution)
-/// so `interrupt` defers write-lease release until pre-dispatch cleanup completes.
+/// Tracks a `Starting` turn executing off-lock pre-dispatch (`capture_before`, MCP/trust resolution).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::runtime) struct PreDispatchState {
     pub turn_id: Uuid,
@@ -199,11 +195,6 @@ impl PersistBatch {
                 }
             }
         });
-    }
-
-    /// Extracts the last enqueued write handle when a caller tracks a single status transition directly.
-    pub(in crate::runtime) fn into_single_write(mut self) -> Option<PendingStoreWrite<()>> {
-        self.writes.pop()
     }
 
     /// Clears staged terminal turn commit overlays synchronously when dropped outside a Tokio runtime.
@@ -265,7 +256,6 @@ impl OwnedTurnFlushBatch {
 /// Parameters for transitioning a turn's status and persisting its checkpoint.
 pub(in crate::runtime) struct TurnStatusUpdate {
     pub status: TurnStatus,
-    pub queue: Option<TurnQueueSummary>,
     pub error: Option<String>,
     pub failure: Option<FailureDetail>,
     pub completed_at: Option<i64>,
@@ -279,7 +269,7 @@ pub(in crate::runtime) struct ProviderTurnDispatch {
     pub runtime_launch: ResolvedProviderLaunch,
     pub provider: Arc<dyn ProviderAdapter>,
     pub input: TurnInput,
-    pub workspace_trust: WorkspaceSessionTrustPolicy,
+    pub workspace_trust: SessionMcpPolicy,
     pub db_pending_handoff: Option<PendingHandoff>,
 }
 
@@ -300,7 +290,6 @@ pub(in crate::runtime) struct State {
     pub committing_turns: HashMap<Uuid, Vec<CommittingTurnOverlay>>,
     pub starting_send_turns: HashSet<Uuid>,
     pub reconfiguring_threads: HashSet<Uuid>,
-    pub write_leases: WriteLeaseRegistry,
     pub compactions: CompactionRegistry,
     pub pending_handoffs: lru::LruCache<Uuid, PendingHandoff>,
     pub in_flight_handoffs: HashMap<Uuid, (Uuid, PendingHandoff)>,
@@ -339,7 +328,7 @@ pub(in crate::runtime) struct Connection {
     pub applied_permission_mode: PermissionMode,
     pub applied_model_id: Option<String>,
     pub applied_reasoning_effort: Option<String>,
-    pub applied_workspace_trust: WorkspaceSessionTrustPolicy,
+    pub applied_workspace_trust: SessionMcpPolicy,
     pub needs_restart: bool,
     pub last_activity_at: std::time::Instant,
     pub subagent_states: HashMap<String, TrackedSubagentState>,
@@ -347,15 +336,10 @@ pub(in crate::runtime) struct Connection {
 }
 
 impl Connection {
-    /// Returns whether any trust policy fields affecting connection isolation differ from `next`.
-    pub(in crate::runtime) fn workspace_trust_differs(
-        &self,
-        next: &WorkspaceSessionTrustPolicy,
-    ) -> bool {
-        self.applied_workspace_trust.workspace_extensions_trusted
-            != next.workspace_extensions_trusted
-            || self.applied_workspace_trust.disabled_workspace_mcp_names
-                != next.disabled_workspace_mcp_names
+    /// Returns whether any session MCP policy fields affecting connection isolation differ from `next`.
+    pub(in crate::runtime) fn workspace_trust_differs(&self, next: &SessionMcpPolicy) -> bool {
+        self.applied_workspace_trust.disabled_workspace_mcp_names
+            != next.disabled_workspace_mcp_names
             || self.applied_workspace_trust.external_mcp_fingerprint
                 != next.external_mcp_fingerprint
     }

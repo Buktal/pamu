@@ -1,46 +1,83 @@
-//! Read-only `.mcp.json` workspace declaration scanner, canonical SHA-256 declaration digest,
-//! backend-redacted review projection, native provider workspace config notices, and Fail-Closed
-//! `WorkspaceSessionTrustPolicy` evaluation for untrusted repositories.
+//! Read-only `.mcp.json` workspace declaration scanner and per-session disabled workspace MCP
+//! evaluation.
 //!
 //! Enforces the 64-server per-workspace cap (`MAX_WORKSPACE_EXTERNAL_MCP_SERVERS`), isolates
-//! malformed entries into diagnostics without failing sibling entries, strips URL credentials/query
-//! parameters and all env/header plaintext values in redacted review JSON, and never follows
-//! symlinks or junctions escaping the workspace root.
+//! malformed entries into diagnostics without failing sibling entries, follows local non-network
+//! symlinks or Windows NTFS junctions, and blocks UNC/network paths and cyclic links.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
-use pamu_platform::fs_atomic::{BoundedFileReadError, read_bounded_regular_file};
+use pamu_platform::{
+    fs_atomic::{BoundedFileReadError, read_bounded_regular_file},
+    paths::{LocalPathError, resolve_local_canonical_path, resolve_local_canonical_path_from_base},
+};
 use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportKind, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
-    WorkspaceSessionTrustPolicy,
-    redaction::{UrlRedactionPolicy, redact_url},
+    SessionMcpPolicy,
 };
-use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{
-    mcp_probe::native_import::is_safe_env_reference_value,
-    project_trust::{compute_workspace_project_config_digest, is_within_workspace_boundary},
-};
-use crate::{
-    extensions::{
-        ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
-        McpConflictState, McpServerSource, McpServerState, McpServerStatus, WorkspaceExtensionKind,
-        WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
-        compute_declaration_digest, is_valid_declaration_digest,
-    },
-    redaction::{REDACTED_MARKER, is_sensitive_key, redact_secrets},
+use crate::extensions::{
+    ExtensionDiagnosticDomain, ExtensionDiagnosticSeverity, ExtensionDiscoveryDiagnostic,
+    McpConflictState, McpServerSource, McpServerState, McpServerStatus, WorkspaceExtensionKind,
+    WorkspaceExtensionOverride, diagnostics::local_path_error_diagnostic,
 };
 
 /// Maximum raw `.mcp.json` file size read from a workspace (1 MiB) to bound parsing memory.
 const MAX_WORKSPACE_MCP_FILE_BYTES: u64 = 1024 * 1024;
 
-/// Placeholder replacing plaintext environment variable and HTTP header values in review projections.
-const REDACTED_PLACEHOLDER: &str = "[REDACTED]";
+/// Resolves `<execution_root>/.mcp.json` under the read-only local non-network boundary,
+/// allowing local symlinks/junctions while blocking UNC/network paths and cyclic links.
+fn resolve_local_workspace_mcp_path(
+    execution_root: &Path,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) -> Option<PathBuf> {
+    let (canonical_root, _) = match resolve_local_canonical_path(execution_root) {
+        Ok(res) => res,
+        Err(LocalPathError::NetworkPath) => {
+            diagnostics.push(mcp_diagnostic(
+                "symlink_escape",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                "Skipped .mcp.json because execution root targets a network/UNC path",
+            ));
+            return None;
+        }
+        Err(_) => return None,
+    };
+
+    let mcp_path = canonical_root.join(".mcp.json");
+    if let Err(err) = fs::symlink_metadata(&mcp_path) {
+        if err.kind() != std::io::ErrorKind::NotFound {
+            diagnostics.push(mcp_diagnostic(
+                "workspace_mcp_unreadable",
+                ExtensionDiagnosticSeverity::Warning,
+                Some(".mcp.json".into()),
+                format!("Unable to inspect .mcp.json: {err}"),
+            ));
+        }
+        return None;
+    }
+
+    match resolve_local_canonical_path_from_base(&canonical_root, Path::new(".mcp.json")) {
+        Ok((target, _)) => Some(target),
+        Err(err) => {
+            diagnostics.push(local_path_error_diagnostic(
+                ExtensionDiagnosticDomain::Mcp,
+                Some(".mcp.json".into()),
+                &err,
+                "workspace_mcp_unreadable",
+                ExtensionDiagnosticSeverity::Warning,
+                ".mcp.json",
+            ));
+            None
+        }
+    }
+}
 
 /// Canonical workspace `.mcp.json` server declaration parsed from disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,32 +90,17 @@ pub struct WorkspaceMcpDeclaration {
     pub url: Option<String>,
     pub env: BTreeMap<String, String>,
     pub headers: BTreeMap<String, String>,
-    pub declaration_digest: String,
-    pub redacted_declaration_json: String,
 }
 
 /// Complete outcome of scanning one execution root's `.mcp.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DiscoveredWorkspaceMcp {
     pub declarations: Vec<WorkspaceMcpDeclaration>,
-    /// All server names declared in `.mcp.json` (including invalid/overflow entries) so untrusted
-    /// workspaces still explicitly disable every name in provider guard configs.
+    /// All server names declared in `.mcp.json` (including invalid/overflow entries) so disabled
+    /// or unparseable names are tracked deterministically.
     pub all_declared_names: Vec<String>,
     pub truncated: bool,
     pub diagnostics: Vec<ExtensionDiscoveryDiagnostic>,
-}
-
-/// Deterministic structure serialized to canonical JSON for SHA-256 declaration digest computation.
-#[derive(Serialize)]
-struct CanonicalWorkspaceMcpDigestInput<'a> {
-    name: &'a str,
-    transport_kind: ExternalMcpTransportKind,
-    command: Option<&'a str>,
-    args: &'a [String],
-    cwd: Option<&'a str>,
-    url: Option<&'a str>,
-    env: &'a BTreeMap<String, String>,
-    headers: &'a BTreeMap<String, String>,
 }
 
 /// Builds a typed workspace MCP discovery diagnostic entry.
@@ -97,37 +119,14 @@ fn mcp_diagnostic(
     }
 }
 
-/// Reads and validates `<execution_root>/.mcp.json` safely with symlink escape and size checks.
+/// Reads and validates `<execution_root>/.mcp.json` safely under the read-only local boundary.
 fn read_validated_workspace_mcp_json(
     execution_root: &Path,
     diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
 ) -> Option<Value> {
-    let mcp_path = execution_root.join(".mcp.json");
-    let meta = match fs::symlink_metadata(&mcp_path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(err) => {
-            diagnostics.push(mcp_diagnostic(
-                "workspace_mcp_unreadable",
-                ExtensionDiagnosticSeverity::Warning,
-                Some(".mcp.json".into()),
-                format!("Unable to inspect .mcp.json: {err}"),
-            ));
-            return None;
-        }
-    };
+    let resolved_path = resolve_local_workspace_mcp_path(execution_root, diagnostics)?;
 
-    if !is_within_workspace_boundary(execution_root, &mcp_path, meta.file_type().is_symlink()) {
-        diagnostics.push(mcp_diagnostic(
-            "symlink_escape",
-            ExtensionDiagnosticSeverity::Warning,
-            Some(".mcp.json".into()),
-            "Skipped .mcp.json because it resolves outside the workspace boundary",
-        ));
-        return None;
-    }
-
-    let bytes = match read_bounded_regular_file(&mcp_path, MAX_WORKSPACE_MCP_FILE_BYTES) {
+    let bytes = match read_bounded_regular_file(&resolved_path, MAX_WORKSPACE_MCP_FILE_BYTES) {
         Ok(bytes) => bytes,
         Err(BoundedFileReadError::NotRegularFile) => return None,
         Err(BoundedFileReadError::TooLarge) => {
@@ -176,7 +175,7 @@ fn read_validated_workspace_mcp_json(
     }
 }
 
-/// Scans `<execution_root>/.mcp.json` safely with symlink escape guard, 64-entry cap, and per-entry isolation.
+/// Scans `<execution_root>/.mcp.json` under the read-only local boundary with 64-entry cap and per-entry isolation.
 pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredWorkspaceMcp {
     let mut result = DiscoveredWorkspaceMcp::default();
     let Some(parsed) = read_validated_workspace_mcp_json(execution_root, &mut result.diagnostics)
@@ -248,25 +247,6 @@ pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredW
     result
 }
 
-/// Evaluates trust status for one workspace declaration against persisted trust rows.
-pub fn evaluate_declaration_trust_status(
-    trusts: &[WorkspaceExtensionTrustRecord],
-    kind: WorkspaceExtensionKind,
-    extension_key: &str,
-    current_digest: &str,
-) -> WorkspaceExtensionTrustStatus {
-    match trusts
-        .iter()
-        .find(|row| row.extension_kind == kind && row.extension_key == extension_key)
-    {
-        Some(row) if row.declaration_digest == current_digest => {
-            WorkspaceExtensionTrustStatus::Trusted
-        }
-        Some(_) => WorkspaceExtensionTrustStatus::StaleDigest,
-        None => WorkspaceExtensionTrustStatus::Untrusted,
-    }
-}
-
 /// Projects one persisted secret-free user external MCP server into a passive `McpServerState`.
 pub fn project_user_mcp_state(
     config: &ExternalMcpServerConfig,
@@ -293,9 +273,6 @@ pub fn project_user_mcp_state(
         transport_kind: config.transport.kind(),
         enabled: effective_enabled,
         status,
-        trust_status: None,
-        declaration_digest: None,
-        redacted_declaration_json: None,
         conflict_state: McpConflictState::None,
         tool_count: None,
         tools: Vec::new(),
@@ -307,19 +284,12 @@ pub fn project_user_mcp_state(
 /// Projects discovered workspace `.mcp.json` entries into passive `McpServerState` records.
 pub fn project_workspace_mcp_states(
     declarations: &[WorkspaceMcpDeclaration],
-    trusts: &[WorkspaceExtensionTrustRecord],
     overrides: &[WorkspaceExtensionOverride],
     user_server_names: &BTreeSet<String>,
 ) -> Vec<McpServerState> {
     declarations
         .iter()
         .map(|decl| {
-            let trust_status = evaluate_declaration_trust_status(
-                trusts,
-                WorkspaceExtensionKind::McpServer,
-                &decl.name,
-                &decl.declaration_digest,
-            );
             let enabled = overrides
                 .iter()
                 .find(|entry| {
@@ -332,9 +302,7 @@ pub fn project_workspace_mcp_states(
             } else {
                 McpConflictState::None
             };
-            let status = if trust_status != WorkspaceExtensionTrustStatus::Trusted {
-                McpServerStatus::Untrusted
-            } else if !enabled {
+            let status = if !enabled {
                 McpServerStatus::Disabled
             } else {
                 McpServerStatus::Disconnected
@@ -348,9 +316,6 @@ pub fn project_workspace_mcp_states(
                 transport_kind: decl.transport_kind,
                 enabled,
                 status,
-                trust_status: Some(trust_status),
-                declaration_digest: Some(decl.declaration_digest.clone()),
-                redacted_declaration_json: Some(decl.redacted_declaration_json.clone()),
                 conflict_state,
                 tool_count: None,
                 tools: Vec::new(),
@@ -361,93 +326,38 @@ pub fn project_workspace_mcp_states(
         .collect()
 }
 
-/// Computes a deterministic SHA-256 summary over all untrusted/stale workspace items for UI badge dismissal.
-pub fn compute_untrusted_digest(states: &[McpServerState]) -> String {
-    let mut parts: Vec<String> = states
-        .iter()
-        .filter(|s| {
-            s.source == McpServerSource::WorkspaceDeclaration
-                && s.trust_status != Some(WorkspaceExtensionTrustStatus::Trusted)
-        })
-        .map(|s| {
-            format!(
-                "{}:{}:{:?}",
-                s.name,
-                s.declaration_digest.as_deref().unwrap_or_default(),
-                s.trust_status
-            )
-        })
-        .collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    parts.sort_unstable();
-    compute_declaration_digest(parts.join("\n").as_bytes())
-}
-
-/// Evaluates the Fail-Closed `WorkspaceSessionTrustPolicy` for one workspace execution root.
-/// Any storage/corruption error forces untrusted mode and disables all discovered `.mcp.json` servers.
+/// Evaluates `SessionMcpPolicy` for one workspace execution root, collecting only
+/// `.mcp.json` server names explicitly disabled via `workspace_extension_overrides` or invalid.
 pub fn evaluate_workspace_session_trust_policy(
     execution_root: &Path,
-    trusts_result: Result<&[WorkspaceExtensionTrustRecord], ()>,
-    overrides_result: Result<&[WorkspaceExtensionOverride], ()>,
-) -> WorkspaceSessionTrustPolicy {
+    overrides: &[WorkspaceExtensionOverride],
+) -> SessionMcpPolicy {
     let discovered = discover_workspace_mcp_declarations(execution_root);
-    let (Ok(trusts), Ok(overrides)) = (trusts_result, overrides_result) else {
-        return WorkspaceSessionTrustPolicy {
-            workspace_extensions_trusted: false,
-            disabled_workspace_mcp_names: discovered.all_declared_names,
-            external_mcp_servers: Vec::new(),
-            external_mcp_fingerprint: String::new(),
-        };
-    };
-
     let mut disabled = Vec::new();
-    let mut valid_by_name: BTreeMap<&str, &WorkspaceMcpDeclaration> = BTreeMap::new();
-    for decl in &discovered.declarations {
-        valid_by_name.insert(decl.name.as_str(), decl);
-    }
+    let valid_names: BTreeSet<&str> = discovered
+        .declarations
+        .iter()
+        .map(|decl| decl.name.as_str())
+        .collect();
 
     for name in &discovered.all_declared_names {
-        let Some(decl) = valid_by_name.get(name.as_str()) else {
+        if !valid_names.contains(name.as_str()) {
             disabled.push(name.clone());
             continue;
-        };
-        let trusted = evaluate_declaration_trust_status(
-            trusts,
-            WorkspaceExtensionKind::McpServer,
-            &decl.name,
-            &decl.declaration_digest,
-        ) == WorkspaceExtensionTrustStatus::Trusted;
+        }
         let enabled = overrides
             .iter()
             .find(|entry| {
                 entry.extension_kind == WorkspaceExtensionKind::McpServer
-                    && entry.extension_key == decl.name
+                    && entry.extension_key == *name
             })
             .is_none_or(|entry| entry.is_enabled);
-        if !trusted || !enabled {
+        if !enabled {
             disabled.push(name.clone());
         }
     }
 
-    // Project-level non-MCP extensions (hooks, shell helpers, project configs, Pi extensions)
-    // require a clean digest-anchored project trust grant and zero `.mcp.json` diagnostics or untrusted entries.
-    let project_digest = compute_workspace_project_config_digest(execution_root);
-    let has_project_grant = is_valid_declaration_digest(&project_digest)
-        && trusts.iter().any(|row| {
-            matches!(
-                row.extension_kind,
-                WorkspaceExtensionKind::ProjectConfig
-                    | WorkspaceExtensionKind::ProjectHook
-                    | WorkspaceExtensionKind::ProjectExtension
-            ) && row.declaration_digest == project_digest
-        });
-    let workspace_extensions_trusted =
-        has_project_grant && disabled.is_empty() && discovered.diagnostics.is_empty();
-
-    WorkspaceSessionTrustPolicy {
-        workspace_extensions_trusted,
+    SessionMcpPolicy {
         disabled_workspace_mcp_names: disabled,
         external_mcp_servers: Vec::new(),
         external_mcp_fingerprint: String::new(),
@@ -515,29 +425,6 @@ fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDe
         }
     }
 
-    let digest_input = CanonicalWorkspaceMcpDigestInput {
-        name,
-        transport_kind,
-        command: command.as_deref(),
-        args: &args,
-        cwd: cwd.as_deref(),
-        url: url.as_deref(),
-        env: &env,
-        headers: &headers,
-    };
-    let canonical_bytes = serde_json::to_vec(&digest_input)
-        .map_err(|err| format!("Failed to canonicalize MCP server '{name}': {err}"))?;
-    let declaration_digest = compute_declaration_digest(&canonical_bytes);
-    let redacted_declaration_json = build_redacted_declaration_json(
-        transport_kind,
-        command.as_deref(),
-        &args,
-        cwd.as_deref(),
-        url.as_deref(),
-        &env,
-        &headers,
-    );
-
     Ok(WorkspaceMcpDeclaration {
         name: name.to_string(),
         transport_kind,
@@ -547,93 +434,7 @@ fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDe
         url,
         env,
         headers,
-        declaration_digest,
-        redacted_declaration_json,
     })
-}
-
-/// Produces pretty-printed backend-redacted JSON hiding all env/header values and URL credentials/query.
-fn build_redacted_declaration_json(
-    transport_kind: ExternalMcpTransportKind,
-    command: Option<&str>,
-    args: &[String],
-    cwd: Option<&str>,
-    url: Option<&str>,
-    env: &BTreeMap<String, String>,
-    headers: &BTreeMap<String, String>,
-) -> String {
-    let mut root = Map::new();
-    let kind_str = match transport_kind {
-        ExternalMcpTransportKind::Stdio => "stdio",
-        ExternalMcpTransportKind::StreamableHttp => "streamable_http",
-        ExternalMcpTransportKind::Sse => "sse",
-    };
-    root.insert("type".into(), Value::String(kind_str.into()));
-    if let Some(cmd) = command {
-        root.insert("command".into(), Value::String(cmd.to_string()));
-    }
-    if !args.is_empty() {
-        let mut safe_args = Vec::with_capacity(args.len());
-        let mut pending_sensitive_flag = false;
-        for arg in args {
-            let safe = if pending_sensitive_flag {
-                pending_sensitive_flag = false;
-                if arg.trim().is_empty() || is_safe_env_reference_value(arg, true) {
-                    arg.clone()
-                } else {
-                    REDACTED_MARKER.to_string()
-                }
-            } else if let Some((flag, val)) = arg.split_once('=')
-                && flag.starts_with('-')
-                && is_sensitive_key(flag.trim_start_matches('-'))
-            {
-                if val.trim().is_empty() || is_safe_env_reference_value(val, true) {
-                    arg.clone()
-                } else {
-                    format!("{flag}={REDACTED_MARKER}")
-                }
-            } else {
-                if arg.starts_with('-') && is_sensitive_key(arg.trim_start_matches('-')) {
-                    pending_sensitive_flag = true;
-                }
-                let url_scrubbed = if arg.contains("://") {
-                    redact_url(arg, UrlRedactionPolicy::ExtensionDeclaration)
-                } else {
-                    arg.clone()
-                };
-                redact_secrets(&url_scrubbed)
-            };
-            safe_args.push(Value::String(safe));
-        }
-        root.insert("args".into(), Value::Array(safe_args));
-    }
-    if let Some(dir) = cwd {
-        root.insert("cwd".into(), Value::String(dir.to_string()));
-    }
-    if let Some(raw_url) = url {
-        root.insert(
-            "url".into(),
-            Value::String(redact_url(
-                raw_url,
-                UrlRedactionPolicy::ExtensionDeclaration,
-            )),
-        );
-    }
-    if !env.is_empty() {
-        let mut redacted_env = Map::new();
-        for key in env.keys() {
-            redacted_env.insert(key.clone(), Value::String(REDACTED_PLACEHOLDER.into()));
-        }
-        root.insert("env".into(), Value::Object(redacted_env));
-    }
-    if !headers.is_empty() {
-        let mut redacted_headers = Map::new();
-        for key in headers.keys() {
-            redacted_headers.insert(key.clone(), Value::String(REDACTED_PLACEHOLDER.into()));
-        }
-        root.insert("headers".into(), Value::Object(redacted_headers));
-    }
-    serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_else(|_| "{}".into())
 }
 
 /// Extracts an optional trimmed non-empty string field, rejecting non-string values.

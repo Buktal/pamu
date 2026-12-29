@@ -2,10 +2,7 @@
 //! availability checks, optional managed worktree creation/reclamation, supervised `gate_command`,
 //! three-mode thread dispatch (`fresh_session` / `new_thread` / `continue_thread`), and terminal waiting.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex as StdMutex},
-};
+use std::sync::Arc;
 
 use pamu_provider_api::{ProviderLaunchSpec, TurnInput, TurnStatus};
 use tokio::sync::broadcast;
@@ -16,7 +13,7 @@ use crate::{
     AgentRuntime, ManagedWorktreeService, RuntimeError, WorkspaceFilesService,
     git::cli::GitCli,
     host_contracts::ScheduledTasksChangedEvent,
-    model::{ActiveScheduledPreTurnSummary, CreateThread, Thread, ThreadChange},
+    model::{CreateThread, Thread, ThreadChange},
     scheduled_tasks::{
         ScheduledTask, ScheduledTaskDestinationMode, ScheduledTaskLifecycleStatus,
         ScheduledTaskPolicy, ScheduledTaskRunStatus, ScheduledTaskRunTrigger,
@@ -40,73 +37,54 @@ pub(super) struct RunnerContext {
     pub git_cli: Arc<GitCli>,
     pub store: StoreHandle,
     pub policy: ScheduledTaskPolicy,
-    pub dispatch_permits: Arc<tokio::sync::Semaphore>,
     pub changed_tx: broadcast::Sender<ScheduledTasksChangedEvent>,
-    pub shutdown: CancellationToken,
 }
 
-/// RAII guard keeping `KeepAwake` and exit blockers active during pre-turn checks and worktree setup.
+/// RAII guard tracking active pre-turn checks and worktree setup for `KeepAwake`.
 struct PreTurnGuard {
     count: Arc<std::sync::atomic::AtomicUsize>,
-    active_pre_turns: Arc<StdMutex<HashMap<Uuid, ActiveScheduledPreTurnSummary>>>,
-    run_id: Uuid,
     changed_tx: broadcast::Sender<ScheduledTasksChangedEvent>,
     task_id: Uuid,
     active: bool,
 }
 
 impl PreTurnGuard {
-    /// Registers the active pre-turn blocker immediately so `KeepAwake` and exit checks observe it.
+    /// Increments `pre_turn_count` immediately so `KeepAwake` observes the active pre-turn phase.
     fn acquire(
         count: Arc<std::sync::atomic::AtomicUsize>,
-        active_pre_turns: Arc<StdMutex<HashMap<Uuid, ActiveScheduledPreTurnSummary>>>,
-        summary: ActiveScheduledPreTurnSummary,
+        task_id: Uuid,
         changed_tx: broadcast::Sender<ScheduledTasksChangedEvent>,
     ) -> Self {
-        let run_id = summary.run_id;
-        let task_id = summary.task_id;
-        active_pre_turns
-            .lock()
-            .expect("lock poisoned")
-            .insert(run_id, summary);
         count.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Self {
             count,
-            active_pre_turns,
-            run_id,
             changed_tx,
             task_id,
             active: true,
         }
     }
 
-    /// Releases the pre-turn hold once `send_turn` has registered the turn in `AgentRuntime`.
-    fn release_after_turn_started(&mut self) {
+    /// Decrements `pre_turn_count` and notifies `KeepAwake` once.
+    fn release(&mut self) {
         if self.active {
             self.active = false;
-            self.active_pre_turns
-                .lock()
-                .expect("lock poisoned")
-                .remove(&self.run_id);
-            self.count.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-        }
-    }
-}
-
-impl Drop for PreTurnGuard {
-    /// Ensures early skips or failures clear exit blockers, decrement `pre_turn_count`, and notify `KeepAwake`.
-    fn drop(&mut self) {
-        if self.active {
-            self.active = false;
-            self.active_pre_turns
-                .lock()
-                .expect("lock poisoned")
-                .remove(&self.run_id);
             self.count.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             let _ = self.changed_tx.send(ScheduledTasksChangedEvent {
                 task_id: Some(self.task_id),
             });
         }
+    }
+
+    /// Releases the pre-turn hold once `send_turn` has registered the turn in `AgentRuntime`.
+    fn release_after_turn_started(&mut self) {
+        self.release();
+    }
+}
+
+impl Drop for PreTurnGuard {
+    /// Ensures early skips, failures, or cancellations release `pre_turn_count` and notify `KeepAwake`.
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -356,13 +334,14 @@ async fn read_turn_terminal_outcome(
 /// Awaits the terminal transition of `turn_id` over `events`, resyncing from snapshots on lag.
 async fn await_turn_outcome(
     ctx: &RunnerContext,
+    cancel: &CancellationToken,
     thread_id: Uuid,
     turn_id: Uuid,
     mut events: broadcast::Receiver<crate::model::ThreadEvent>,
 ) -> FinalizedRunOutcome {
     loop {
         tokio::select! {
-            _ = ctx.shutdown.cancelled() => {
+            _ = cancel.cancelled() => {
                 return FinalizedRunOutcome {
                     status: ScheduledTaskRunStatus::Interrupted,
                     skip_reason: None,
@@ -425,8 +404,8 @@ pub(super) async fn execute_claimed_run(
     scheduled_for_ms: Option<i64>,
     next_run_at_update: Option<Option<i64>>,
     pre_turn_count: Arc<std::sync::atomic::AtomicUsize>,
-    active_pre_turns: Arc<StdMutex<HashMap<Uuid, ActiveScheduledPreTurnSummary>>>,
     run_id: Uuid,
+    task_cancel: CancellationToken,
     on_started_persisted: impl FnOnce(),
     on_release_claim: impl FnOnce() + Send + 'static,
 ) -> FinalizedRunOutcome {
@@ -460,34 +439,17 @@ pub(super) async fn execute_claimed_run(
     {
         return FinalizedRunOutcome::failed(err.summary().to_string(), None, None);
     }
-    let summary = ActiveScheduledPreTurnSummary {
-        run_id,
-        task_id: task.id,
-        task_title: task.title.clone(),
-        workspace_id: task.workspace_id,
+    let outcome = if task_cancel.is_cancelled() {
+        on_started_persisted();
+        FinalizedRunOutcome::interrupted(crate::INTERRUPTED_BY_EXIT_REASON.to_string(), None, None)
+    } else {
+        let mut pre_turn_guard =
+            PreTurnGuard::acquire(pre_turn_count, task.id, ctx.changed_tx.clone());
+        on_started_persisted();
+        let res = run_phases(&ctx, &task, &task_cancel, &mut pre_turn_guard).await;
+        drop(pre_turn_guard);
+        res
     };
-    let mut pre_turn_guard = PreTurnGuard::acquire(
-        pre_turn_count,
-        active_pre_turns,
-        summary,
-        ctx.changed_tx.clone(),
-    );
-    on_started_persisted();
-
-    let outcome = tokio::select! {
-        _ = ctx.shutdown.cancelled() => {
-            FinalizedRunOutcome::interrupted(crate::INTERRUPTED_BY_EXIT_REASON.to_string(), None, None)
-        }
-        permit = ctx.dispatch_permits.acquire() => {
-            if permit.is_err() || ctx.shutdown.is_cancelled() {
-                FinalizedRunOutcome::interrupted(crate::INTERRUPTED_BY_EXIT_REASON.to_string(), None, None)
-            } else {
-                let _permit = permit;
-                run_phases(&ctx, &task, &mut pre_turn_guard).await
-            }
-        }
-    };
-    drop(pre_turn_guard);
 
     let completed_at = now_epoch_millis();
     let final_lifecycle_update = is_scheduled_once.then(|| {
@@ -522,17 +484,31 @@ pub(super) async fn execute_claimed_run(
     outcome
 }
 
+/// Reclaims an untouched ephemeral worktree unless cancellation was triggered by teardown or workspace removal.
+async fn reclaim_if_not_cancelled(
+    ctx: &RunnerContext,
+    workspace_id: Uuid,
+    target: &RunExecutionTarget,
+    thread_id: Option<Uuid>,
+    cancel: &CancellationToken,
+) {
+    if !cancel.is_cancelled() {
+        maybe_reclaim_ephemeral_worktree(ctx, workspace_id, target, thread_id).await;
+    }
+}
+
 /// Executes pre-turn checks, gate command, turn submission, terminal wait, and worktree cleanup.
 async fn run_phases(
     ctx: &RunnerContext,
     task: &ScheduledTask,
+    cancel: &CancellationToken,
     pre_turn_guard: &mut PreTurnGuard,
 ) -> FinalizedRunOutcome {
     let provider = match ensure_provider_available(ctx, task) {
         Ok(spec) => spec,
         Err(outcome) => return outcome,
     };
-    let target = match resolve_run_execution_target(ctx, task).await {
+    let target = match resolve_run_execution_target(ctx, task, cancel).await {
         Ok(t) => t,
         Err(outcome) => return outcome,
     };
@@ -543,11 +519,11 @@ async fn run_phases(
             &target.execution_root,
             ctx.policy.gate_timeout,
             ctx.policy.gate_output_max_bytes,
-            &ctx.shutdown,
+            cancel,
         )
         .await;
         if gate.interrupted {
-            maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
             return FinalizedRunOutcome::interrupted(
                 crate::INTERRUPTED_BY_EXIT_REASON.to_string(),
                 None,
@@ -555,11 +531,11 @@ async fn run_phases(
             );
         }
         if let Some(failure) = gate.failure_message {
-            maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
             return FinalizedRunOutcome::failed(failure, None, None);
         }
         if !gate.passed {
-            maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
             return FinalizedRunOutcome::skipped(
                 ScheduledTaskSkipReason::GateExitNonZero,
                 gate.exit_code,
@@ -572,7 +548,7 @@ async fn run_phases(
     let thread = match resolve_target_thread(ctx, task, &target, provider).await {
         Ok(t) => t,
         Err(outcome) => {
-            maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, None).await;
+            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, None, cancel).await;
             return outcome;
         }
     };
@@ -580,7 +556,7 @@ async fn run_phases(
     let subscription = match ctx.runtime.subscribe(thread.id).await {
         Ok(sub) => sub,
         Err(err) => {
-            maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, Some(thread.id))
+            reclaim_if_not_cancelled(ctx, task.workspace_id, &target, Some(thread.id), cancel)
                 .await;
             return FinalizedRunOutcome::failed(err.summary().to_string(), Some(thread.id), None);
         }
@@ -605,7 +581,7 @@ async fn run_phases(
         )
         .await;
     if let Err(err) = send_result {
-        maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, Some(thread.id)).await;
+        reclaim_if_not_cancelled(ctx, task.workspace_id, &target, Some(thread.id), cancel).await;
         return FinalizedRunOutcome::failed(
             err.summary().to_string(),
             Some(thread.id),
@@ -615,8 +591,8 @@ async fn run_phases(
 
     // Active turn is now tracked by `AgentRuntime::active_turn_count()`; release pre-turn hold.
     pre_turn_guard.release_after_turn_started();
-    let outcome = await_turn_outcome(ctx, thread.id, turn_id, subscription.events).await;
-    maybe_reclaim_ephemeral_worktree(ctx, task.workspace_id, &target, Some(thread.id)).await;
+    let outcome = await_turn_outcome(ctx, cancel, thread.id, turn_id, subscription.events).await;
+    reclaim_if_not_cancelled(ctx, task.workspace_id, &target, Some(thread.id), cancel).await;
     outcome
 }
 

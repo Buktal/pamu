@@ -1,18 +1,16 @@
-//! Unified off-lock pre-dispatch pipeline shared by immediate turns, promoted write-lease turns,
-//! and promoted post-compaction turns.
+//! Unified off-lock pre-dispatch pipeline shared by immediate turns and promoted post-compaction turns.
 //!
 //! Enforces two hard invariants:
-//! 1. Checkpoint `capture_before`, session external MCP preparation, and workspace trust hashing
-//!    execute strictly outside `Mutex<State>`.
-//! 2. If `interrupt` arrives while `capture_before` is in flight, the workspace write lease stays
-//!    held until `capture_before` exits and `abort_before` finishes cleanup; only then is the turn
-//!    settled as `Interrupted` and the next queued writer promoted.
+//! 1. Checkpoint `capture_before` and session external MCP preparation execute strictly outside
+//!    `Mutex<State>`.
+//! 2. If `interrupt` arrives while `capture_before` is in flight, the turn settles as `Interrupted`
+//!    after `capture_before` exits and `abort_before` finishes cleanup.
 
 use std::sync::{Arc, Weak};
 
 use pamu_provider_api::{
-    ProviderAdapter, ResolvedProviderLaunch, TurnInput, TurnStatus, WorkspaceBinding,
-    WorkspaceSessionTrustPolicy,
+    ProviderAdapter, ResolvedProviderLaunch, SessionMcpPolicy, TurnInput, TurnStatus,
+    WorkspaceBinding,
 };
 use uuid::Uuid;
 
@@ -25,13 +23,10 @@ use crate::{
     },
 };
 
-/// Pre-resolved or deferred provider launch payload supplied to `dispatch_prepared_turn`.
-pub(in crate::runtime) enum PreDispatchLaunch {
-    Resolved {
-        runtime_launch: Box<ResolvedProviderLaunch>,
-        provider: Arc<dyn ProviderAdapter>,
-    },
-    ResolveDeferred,
+/// Pre-resolved provider launch payload supplied to `dispatch_prepared_turn`.
+pub(in crate::runtime) struct PreDispatchLaunch {
+    pub runtime_launch: Box<ResolvedProviderLaunch>,
+    pub provider: Arc<dyn ProviderAdapter>,
 }
 
 /// Unified inputs for off-lock pre-dispatch and provider handoff.
@@ -45,7 +40,7 @@ pub(in crate::runtime) struct PreparedTurnDispatch {
 }
 
 /// RAII guard settling a pre-dispatch `Starting` turn (aborting any unfinalized baseline
-/// checkpoint BEFORE releasing its write lease) if the async off-lock future is cancelled.
+/// checkpoint) if the async off-lock future is cancelled.
 pub(in crate::runtime) struct PreDispatchTurnGuard {
     weak_inner: Weak<RuntimeInner>,
     thread_id: Uuid,
@@ -87,8 +82,8 @@ impl PreDispatchTurnGuard {
     }
 }
 
-/// Clears `pre_dispatch_turns`, settles unattached starting turns as interrupted, releases any
-/// held write lease, and advances waiting compaction or post-compaction queues.
+/// Clears `pre_dispatch_turns`, settles unattached starting turns as interrupted, and advances
+/// waiting compaction or post-compaction queues.
 fn cleanup_aborted_pre_dispatch_state(
     state: &mut crate::runtime::state::State,
     thread_id: Uuid,
@@ -113,15 +108,13 @@ fn cleanup_aborted_pre_dispatch_state(
             Some("Turn dispatch aborted".into()),
             None,
         );
-    } else if state.write_leases.holds_lease(thread_id) {
-        state.release_write_lease_and_promote(thread_id, Some(turn_id));
     }
     state.advance_compaction_or_post_queue(thread_id);
 }
 
 impl Drop for PreDispatchTurnGuard {
-    /// Runs `abort_before` asynchronously BEFORE releasing any held write lease when a Tokio
-    /// handle is available, falling back to synchronous cleanup outside Tokio.
+    /// Runs `abort_before` asynchronously when a Tokio handle is available, falling back to
+    /// synchronous cleanup outside Tokio.
     fn drop(&mut self) {
         if !self.armed {
             return;
@@ -158,32 +151,6 @@ impl Drop for PreDispatchTurnGuard {
     }
 }
 
-/// Resolves the provider launch and adapter off-lock when deferred from a queue promotion.
-fn resolve_launch_and_provider(
-    inner: &RuntimeInner,
-    record: &Thread,
-    launch: PreDispatchLaunch,
-) -> Result<(ResolvedProviderLaunch, Arc<dyn ProviderAdapter>), String> {
-    match launch {
-        PreDispatchLaunch::Resolved {
-            runtime_launch,
-            provider,
-        } => Ok((*runtime_launch, provider)),
-        PreDispatchLaunch::ResolveDeferred => {
-            let runtime_launch = inner
-                .instance_resolver
-                .resolve_for_turn(record)
-                .map_err(|error| error.to_string())?;
-            let provider = inner
-                .providers
-                .get(runtime_launch.spec.provider.as_str())
-                .cloned()
-                .ok_or_else(|| "Provider 未接入".to_string())?;
-            Ok((runtime_launch, provider))
-        }
-    }
-}
-
 /// Acquires `WorktreeRemovalGate` for local managed-worktree threads before off-lock pre-dispatch
 /// or promoted compaction execution so removal can never race under the task.
 pub(in crate::runtime) fn enter_local_worktree_guard(
@@ -205,35 +172,28 @@ pub(in crate::runtime) fn enter_local_worktree_guard(
     Ok(None)
 }
 
-/// Resolves session external MCP servers and workspace trust policy strictly outside `Mutex<State>`.
-async fn prepare_mcps_and_trust(
+/// Resolves session external MCP servers and session MCP policy strictly outside `Mutex<State>`.
+async fn prepare_session_mcps(
     inner: &RuntimeInner,
     record: &Thread,
-    launch_ok: bool,
-) -> (PreparedSessionMcps, WorkspaceSessionTrustPolicy) {
-    if !launch_ok {
-        return (
-            PreparedSessionMcps::default(),
-            WorkspaceSessionTrustPolicy::default(),
-        );
-    }
+) -> (PreparedSessionMcps, SessionMcpPolicy) {
     let mut prepared_mcps = inner.extensions.prepare_session_mcp_servers(record).await;
     let servers = std::mem::take(&mut prepared_mcps.servers);
     let fingerprint = std::mem::take(&mut prepared_mcps.fingerprint);
-    let workspace_trust = inner
+    let session_mcp = inner
         .extensions
-        .resolve_workspace_trust_policy_with_mcps(
+        .resolve_session_mcp_policy(
             record.workspace_id,
             record.execution_root().to_path_buf(),
             servers,
             fingerprint,
         )
         .await;
-    (prepared_mcps, workspace_trust)
+    (prepared_mcps, session_mcp)
 }
 
-/// Runs `abort_before` while retaining the write lease, then clears `pre_dispatch_turns`, settles
-/// the turn if not yet settled, and releases the write lease to promote the next queued writer.
+/// Runs `abort_before`, then clears `pre_dispatch_turns`, settles the turn if still live,
+/// and advances any waiting compaction or post-compaction queue.
 async fn abort_and_settle_pre_dispatch(
     inner: &Arc<RuntimeInner>,
     thread_id: Uuid,
@@ -261,11 +221,7 @@ async fn abort_and_settle_pre_dispatch(
                 .is_some_and(|live| live.turn_id() == turn_id && !live.status().is_terminal());
             if still_live {
                 state.finish(thread_id, turn_id, status, error, None);
-            } else if state.write_leases.holds_lease(thread_id) {
-                state.release_write_lease_and_promote(thread_id, Some(turn_id));
             }
-        } else if state.write_leases.holds_lease(thread_id) {
-            state.release_write_lease_and_promote(thread_id, Some(turn_id));
         }
         state.advance_compaction_or_post_queue(thread_id);
         state.take_persist_batch()
@@ -285,11 +241,7 @@ enum PostPreDispatch {
 async fn load_pending_handoff_off_lock(
     inner: &RuntimeInner,
     thread_id: Uuid,
-    enabled: bool,
 ) -> Option<crate::runtime::session_ops::PendingHandoff> {
-    if !enabled {
-        return None;
-    }
     inner
         .store
         .read(move |store| store.load_latest_pending_context_handoff(thread_id))
@@ -306,13 +258,12 @@ async fn capture_before_if_eligible(
     record: &Thread,
     turn_id: Uuid,
     permission_mode: pamu_provider_api::PermissionMode,
-    resolved: &Result<(ResolvedProviderLaunch, Arc<dyn ProviderAdapter>), String>,
+    launch: &ResolvedProviderLaunch,
+    provider: &Arc<dyn ProviderAdapter>,
 ) -> bool {
-    let should_capture = resolved.as_ref().ok().is_some_and(|(launch, provider)| {
-        permission_mode.requires_write_lease()
-            && provider.workspace_binding(&launch.spec) == WorkspaceBinding::Local
-            && record.provider.server_url.is_none()
-    });
+    let should_capture = permission_mode.allows_writes()
+        && provider.workspace_binding(&launch.spec) == WorkspaceBinding::Local
+        && record.provider.server_url.is_none();
     if should_capture && let Some(hook) = checkpoint_hook {
         hook.capture_before(
             record.id,
@@ -328,53 +279,11 @@ async fn capture_before_if_eligible(
     }
 }
 
-/// Executes the unified off-lock pre-dispatch pipeline (`capture_before`, session MCPs, workspace
-/// trust digest) and dispatches the turn to its provider connection under a short lock acquisition.
+/// Executes the unified off-lock pre-dispatch pipeline (`capture_before`, session MCPs, and
+/// pending handoff) and dispatches the turn to its provider connection under a short lock.
 ///
 /// Precondition: the caller has already transitioned `(thread_id, turn_id)` to `TurnStatus::Starting`
 /// and registered `State::pre_dispatch_turns[thread_id] = PreDispatchState { turn_id, .. }`.
-type ResolvedProviderPair = (ResolvedProviderLaunch, Arc<dyn ProviderAdapter>);
-
-/// Outcome of resolving a turn's provider launch paired with an optional local worktree guard.
-struct GuardedLaunchResolution {
-    removal_guard: Option<crate::worktrees::RemovalOperationGuard>,
-    resolved: Result<ResolvedProviderPair, String>,
-}
-
-/// Resolves provider launch and acquires `WorktreeRemovalGate` when launch resolution was deferred.
-fn resolve_launch_with_worktree_guard(
-    inner: &RuntimeInner,
-    record: &Thread,
-    launch: PreDispatchLaunch,
-) -> GuardedLaunchResolution {
-    let launch_was_deferred = matches!(launch, PreDispatchLaunch::ResolveDeferred);
-    let resolved = resolve_launch_and_provider(inner, record, launch);
-    if !launch_was_deferred {
-        return GuardedLaunchResolution {
-            removal_guard: None,
-            resolved,
-        };
-    }
-    match resolved {
-        Ok((runtime_launch, provider)) => {
-            match enter_local_worktree_guard(inner, record, &runtime_launch) {
-                Ok(guard) => GuardedLaunchResolution {
-                    removal_guard: guard,
-                    resolved: Ok((runtime_launch, provider)),
-                },
-                Err(err) => GuardedLaunchResolution {
-                    removal_guard: None,
-                    resolved: Err(err.to_string()),
-                },
-            }
-        }
-        Err(err) => GuardedLaunchResolution {
-            removal_guard: None,
-            resolved: Err(err),
-        },
-    }
-}
-
 pub(in crate::runtime) async fn dispatch_prepared_turn(
     inner: Arc<RuntimeInner>,
     request: PreparedTurnDispatch,
@@ -397,23 +306,23 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
         )
     });
 
-    let GuardedLaunchResolution {
-        removal_guard: _removal_guard,
-        resolved,
-    } = resolve_launch_with_worktree_guard(&inner, &record, launch);
+    let PreDispatchLaunch {
+        runtime_launch,
+        provider,
+    } = launch;
+    let runtime_launch = *runtime_launch;
     let captured_before = capture_before_if_eligible(
         checkpoint_hook.as_ref(),
         &mut guard,
         &record,
         turn_id,
         input.permission_mode,
-        &resolved,
+        &runtime_launch,
+        &provider,
     )
     .await;
-    let (prepared_mcps, workspace_trust) =
-        prepare_mcps_and_trust(&inner, &record, resolved.is_ok()).await;
-    let db_pending_handoff =
-        load_pending_handoff_off_lock(&inner, thread_id, resolved.is_ok()).await;
+    let (prepared_mcps, workspace_trust) = prepare_session_mcps(&inner, &record).await;
+    let db_pending_handoff = load_pending_handoff_off_lock(&inner, thread_id).await;
 
     let action = {
         let mut state = inner.state.lock().await;
@@ -433,11 +342,7 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
             PostPreDispatch::Abort {
                 settle_as: interrupted.then_some((TurnStatus::Interrupted, None)),
             }
-        } else if let Err(error_message) = resolved {
-            PostPreDispatch::Abort {
-                settle_as: Some((TurnStatus::Failed, Some(error_message))),
-            }
-        } else if let Ok((runtime_launch, provider)) = resolved {
+        } else {
             if state
                 .pre_dispatch_turns
                 .get(&thread_id)
@@ -459,8 +364,6 @@ pub(in crate::runtime) async fn dispatch_prepared_turn(
                 state.receive_provider_notice(thread_id, Some(turn_id), notice);
             }
             PostPreDispatch::Dispatched(state.take_persist_batch())
-        } else {
-            unreachable!()
         }
     };
 

@@ -58,8 +58,8 @@ impl CheckpointService {
             .build_restore_plan(request.thread_id, request.turn_id, request.scope)
             .await?;
 
-        let blocked_reason = self
-            .evaluate_blocked_reason(request.thread_id, &thread, &plan)
+        let (blocked_reason, other_active_thread_count) = self
+            .evaluate_guards(request.thread_id, &thread, &plan)
             .await?;
 
         let mut safe_count = 0u32;
@@ -104,6 +104,7 @@ impl CheckpointService {
             unavailable_count,
             can_apply: blocked_reason.is_none(),
             blocked_reason,
+            other_active_thread_count,
         })
     }
 
@@ -447,33 +448,40 @@ impl CheckpointService {
         Ok(selected)
     }
 
-    /// Evaluates concurrency, worktree, and ref guards in strict priority order.
-    async fn evaluate_blocked_reason(
+    /// Evaluates per-thread/worktree/restore blocking guards and counts other active threads in the same execution root.
+    async fn evaluate_guards(
         &self,
         thread_id: Uuid,
         thread: &crate::model::Thread,
         plan: &ComputedRestorePlan,
-    ) -> Result<Option<CheckpointRestoreBlockedReason>, RuntimeError> {
+    ) -> Result<(Option<CheckpointRestoreBlockedReason>, u32), RuntimeError> {
         let root_key = normalize_identity_key(&plan.execution_root);
-        if self
-            .inner
-            .active_restores
-            .has_active_for(thread_id, &root_key)
-        {
-            return Ok(Some(CheckpointRestoreBlockedReason::RestoreInProgress));
-        }
-
         let guards = self
             .inner
             .runtime
             .inspect_thread_checkpoint_guards(thread_id)
             .await?;
+        let other_active = guards.other_active_thread_count;
+        if self
+            .inner
+            .active_restores
+            .has_active_for(thread_id, &root_key)
+        {
+            return Ok((
+                Some(CheckpointRestoreBlockedReason::RestoreInProgress),
+                other_active,
+            ));
+        }
+
         let exec_path = Path::new(&plan.execution_root);
         if !thread.execution_root_available
             || !exec_path.is_dir()
             || self.inner.removal_gate.is_removing(exec_path)
         {
-            return Ok(Some(CheckpointRestoreBlockedReason::WorktreeUnavailable));
+            return Ok((
+                Some(CheckpointRestoreBlockedReason::WorktreeUnavailable),
+                other_active,
+            ));
         }
 
         let restorable_status = matches!(
@@ -485,21 +493,24 @@ impl CheckpointService {
             .iter()
             .any(|e| e.classification != CheckpointRestoreFileClassification::Unavailable);
         if !restorable_status || plan.checkpoint_ref_missing || !has_selectable {
-            return Ok(Some(CheckpointRestoreBlockedReason::CheckpointUnavailable));
+            return Ok((
+                Some(CheckpointRestoreBlockedReason::CheckpointUnavailable),
+                other_active,
+            ));
         }
         if guards.has_pending_interaction {
-            return Ok(Some(CheckpointRestoreBlockedReason::PendingInteraction));
+            return Ok((
+                Some(CheckpointRestoreBlockedReason::PendingInteraction),
+                other_active,
+            ));
         }
         if guards.has_active_turn {
-            return Ok(Some(CheckpointRestoreBlockedReason::TurnActive));
+            return Ok((
+                Some(CheckpointRestoreBlockedReason::TurnActive),
+                other_active,
+            ));
         }
-        if guards.has_queued_turn {
-            return Ok(Some(CheckpointRestoreBlockedReason::TurnQueued));
-        }
-        if guards.write_lease_busy {
-            return Ok(Some(CheckpointRestoreBlockedReason::WriteLeaseBusy));
-        }
-        Ok(None)
+        Ok((None, other_active))
     }
 }
 

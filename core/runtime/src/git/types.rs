@@ -60,7 +60,7 @@ pub struct GitChangeEntry {
     pub untracked: bool,
 }
 
-/// High-level Git repository metadata, counters, identity, and write-lease availability for a workspace.
+/// High-level Git repository metadata, counters, and identity for a workspace.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GitStatusSummary {
@@ -85,12 +85,11 @@ pub struct GitStatusSummary {
     pub user_name: Option<String>,
     pub user_email: Option<String>,
     pub operation_in_progress: Option<GitOperationInProgress>,
-    pub write_lease_busy: bool,
 }
 
 impl GitStatusSummary {
     /// Builds an unavailable summary populated with the structured unavailability reason.
-    pub(crate) fn unavailable(reason: GitUnavailableReason, write_lease_busy: bool) -> Self {
+    pub(crate) fn unavailable(reason: GitUnavailableReason) -> Self {
         Self {
             available: false,
             reason: Some(reason),
@@ -113,7 +112,6 @@ impl GitStatusSummary {
             user_name: None,
             user_email: None,
             operation_in_progress: None,
-            write_lease_busy,
         }
     }
 }
@@ -210,7 +208,6 @@ pub enum GitBranchMutationKind {
     TargetBranchNotFound,
     BranchInOtherWorktree,
     InvalidBranchName,
-    WriteLeaseBusy,
     Error,
 }
 

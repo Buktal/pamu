@@ -277,10 +277,15 @@ impl ManagedWorktreeService {
             .execution_path
             .to_string_lossy()
             .into_owned();
+        let exec_key = normalize_identity_key(&exec_str);
+        let terminal_count = self
+            .inner
+            .terminals
+            .count_for_execution_root(workspace_id, &exec_key);
         let worktree = ManagedWorktreeInfo {
             workspace_id,
             path: path_str,
-            execution_root_key: normalize_identity_key(&exec_str),
+            execution_root_key: exec_key,
             execution_path: exec_str,
             bucket: rebuilt.bucket,
             repo_name: source.repo_name,
@@ -296,6 +301,7 @@ impl ManagedWorktreeService {
             dirty: Some(rebuilt.dirty),
             threads: thread_refs,
             active_operation_id: None,
+            terminal_count,
         };
 
         Ok(RebuildThreadWorktreeResult {
@@ -487,14 +493,13 @@ impl ManagedWorktreeService {
             None => canonical_wt.clone(),
         };
         let execution_root_key = normalize_identity_key(&execution_path.to_string_lossy());
+        let terminal_count = self
+            .inner
+            .terminals
+            .count_for_execution_root(workspace_id, &execution_root_key);
         // Exclude `thread_id` itself because deleting the thread stops its own turn/interaction first.
         let blockers = self
-            .collect_blockers(
-                workspace_id,
-                &canonical_wt,
-                &execution_root_key,
-                Some(thread_id),
-            )
+            .collect_blockers(&canonical_wt, &execution_root_key, Some(thread_id))
             .await;
 
         let (dirty, locked, lock_reason, has_submodules) = if exists_on_disk {
@@ -536,6 +541,7 @@ impl ManagedWorktreeService {
             has_submodules,
             blockers,
             default_remove_checked,
+            terminal_count,
         }))
     }
 

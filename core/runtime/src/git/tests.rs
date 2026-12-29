@@ -109,10 +109,9 @@ mod service {
         assert!(status.success());
     }
 
-    /// Verifies that while a transient Git write lease is held, concurrent Agent mutating turns
-    /// across sibling repo subdirectories queue cleanly and start immediately on release or drop.
+    /// Verifies local Git writes serialize per repository while remaining decoupled from Agent turns.
     #[tokio::test]
-    async fn transient_git_lease_queues_agent_turns_and_promotes_on_release_or_drop() {
+    async fn local_git_write_lock_does_not_queue_agent_turns() {
         let db_dir = tempfile::tempdir().unwrap();
         let repo_dir = tempfile::tempdir().unwrap();
         let app_dir = repo_dir.path().join("packages").join("app");
@@ -152,12 +151,12 @@ mod service {
             .await
             .unwrap();
 
-        // 1. Hold transient Git write lease on `packages/lib` -> Agent turn in `packages/app` MUST queue!
-        let (_ws_path, _repo_guard, lease_guard) = tokio::time::timeout(
+        // Holding a short per-repo Git write lock on `packages/lib` must NOT queue Agent turns.
+        let (_ws_path, _removal_guard, _repo_guard) = tokio::time::timeout(
             Duration::from_secs(10),
             services
                 .git
-                .acquire_write_lease(crate::workspace::ExecutionRoot::main(lib_ws.id)),
+                .acquire_repo_write_lock(crate::workspace::ExecutionRoot::main(lib_ws.id)),
         )
         .await
         .unwrap()
@@ -166,79 +165,16 @@ mod service {
         let turn1 = Uuid::new_v4();
         services
             .runtime
-            .send(app_thread.id, turn1, "queued behind git write".into())
+            .send(app_thread.id, turn1, "runs alongside git write".into())
             .await
             .unwrap();
 
-        let snap = services.runtime.snapshot(app_thread.id).await.unwrap();
-        assert_eq!(snap.turns.last().unwrap().status, TurnStatus::Queued);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(120), started_rx.recv())
-                .await
-                .is_err(),
-            "agent turn must stay queued while transient Git write lease is held"
-        );
-
-        // Explicit release wakes and starts the queued Agent turn immediately.
-        lease_guard.release().await;
-        drop(_repo_guard);
         let started_id = tokio::time::timeout(Duration::from_secs(10), started_rx.recv())
             .await
             .unwrap()
             .unwrap();
         assert_eq!(started_id, turn1);
-
-        // Wait briefly for turn1 to finish before testing RAII drop release.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while tokio::time::Instant::now() < deadline {
-            if !services
-                .git
-                .is_write_lease_busy(crate::workspace::ExecutionRoot::main(lib_ws.id))
-                .await
-                .unwrap()
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        }
-
-        // 2. Dropping the RAII guard without calling `.release().await` ALSO releases and promotes waiters.
-        let (_ws_path2, _repo_guard2, dropped_guard) = tokio::time::timeout(
-            Duration::from_secs(10),
-            services
-                .git
-                .acquire_write_lease(crate::workspace::ExecutionRoot::main(lib_ws.id)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-
-        let turn2 = Uuid::new_v4();
-        services
-            .runtime
-            .send(app_thread.id, turn2, "queued behind dropped guard".into())
-            .await
-            .unwrap();
-        assert_eq!(
-            services
-                .runtime
-                .snapshot(app_thread.id)
-                .await
-                .unwrap()
-                .turns
-                .last()
-                .unwrap()
-                .status,
-            TurnStatus::Queued
-        );
-
-        drop(dropped_guard);
-        drop(_repo_guard2);
-        let started_id2 = tokio::time::timeout(Duration::from_secs(10), started_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(started_id2, turn2);
+        drop(_repo_guard);
     }
 
     /// Verifies `GitService::repo_write_locks` prunes dead weak mutex entries once operations finish.
@@ -632,7 +568,7 @@ mod remote_status_tests {
 
         let cli = GitCli::new(GitBinaryPolicy::Auto);
         let resolved = cli.resolve_repository(&work).unwrap();
-        let snap = collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved, false).unwrap();
+        let snap = collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved).unwrap();
         assert_eq!(snap.summary.current_branch.as_deref(), Some("main"));
         assert_eq!(snap.summary.upstream_branch.as_deref(), Some("origin/main"));
         assert_eq!(snap.summary.ahead_count, 2);
@@ -650,8 +586,7 @@ mod remote_status_tests {
         run_git(&work, &["add", "c.txt"]);
         run_git(&work, &["commit", "-m", "feature commit"]);
 
-        let feat_snap =
-            collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved, false).unwrap();
+        let feat_snap = collect_status_for_resolved(&cli, Uuid::new_v4(), &resolved).unwrap();
         assert_eq!(
             feat_snap.summary.current_branch.as_deref(),
             Some("feat/local-only")

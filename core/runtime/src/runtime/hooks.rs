@@ -1,6 +1,6 @@
 //! Runtime-side adapters implementing shared sibling seams (`WorkspaceRootResolver`,
-//! `GitWriteLeaseGate`, `AttachmentWriteGate`) and coordinated lifecycle hooks (`shutdown`,
-//! `workspace_removed`) without coupling `AgentRuntime` to concrete sibling subsystem types.
+//! `AttachmentWriteGate`) and coordinated lifecycle hooks (`shutdown`, `workspace_removed`)
+//! without coupling `AgentRuntime` to concrete sibling subsystem types.
 
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
@@ -11,24 +11,19 @@ use crate::{
     RuntimeError,
     attachments::{AttachmentGateFuture, AttachmentManager, AttachmentWriteGate},
     checkpoints::{CheckpointStatus, TurnCheckpointSummary},
-    git::{
-        ExternalLeaseReleaser, ExternalWriteLeaseGuard, GitWriteLeaseGate, LeaseAcquireFuture,
-        LeaseBoolFuture, LeaseCheckFuture, LeaseReleaseFuture,
-    },
     model::{ExitBlockerSource, ThreadChange},
     pull_requests::{PullRequestLinkedThread, ThreadPullRequestLink},
     storage::{StoredCheckpointRef, StoredTurnCheckpoint},
     support::now_epoch_millis,
     workspace::{
         ExecutionRoot, ExecutionRootFuture, WorkspaceRootFuture, WorkspaceRootResolver,
-        WorkspaceRoots, resolve_validated_execution_root,
+        WorkspaceRoots, identity_key_for_stored_path, resolve_validated_execution_root,
     },
 };
 
 use super::{
     AgentRuntime,
     state::{RuntimeInner, State},
-    write_lease::lease_key_for_thread,
 };
 
 /// Immutable sibling bindings sealed once during `RuntimeBuilder::build` or `build_services`.
@@ -52,6 +47,7 @@ pub(super) type WorkspaceRemovedHook =
 #[derive(Default)]
 pub(super) struct LifecycleHooks {
     shutdown: Vec<ShutdownHook>,
+    workspace_removing: Vec<WorkspaceRemovedHook>,
     workspace_removed: Vec<WorkspaceRemovedHook>,
     threads_inactivated: Vec<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -60,6 +56,11 @@ impl LifecycleHooks {
     /// Registers an async callback executed before `AgentRuntime::shutdown` drains active turns.
     pub(super) fn push_shutdown(&mut self, hook: ShutdownHook) {
         self.shutdown.push(hook);
+    }
+
+    /// Registers an async callback executed before `AgentRuntime::remove_workspace` deletes rows.
+    pub(super) fn push_workspace_removing(&mut self, hook: WorkspaceRemovedHook) {
+        self.workspace_removing.push(hook);
     }
 
     /// Registers an async callback executed after `AgentRuntime::remove_workspace` deletes a workspace.
@@ -75,6 +76,11 @@ impl LifecycleHooks {
     /// Clones all registered shutdown hooks for lock-free execution.
     pub(super) fn snapshot_shutdown(&self) -> Vec<ShutdownHook> {
         self.shutdown.clone()
+    }
+
+    /// Clones all registered workspace-removing hooks for lock-free execution.
+    pub(super) fn snapshot_workspace_removing(&self) -> Vec<WorkspaceRemovedHook> {
+        self.workspace_removing.clone()
     }
 
     /// Clones all registered workspace-removed hooks for lock-free execution.
@@ -185,89 +191,6 @@ async fn resolve_runtime_execution_root(
     })?
 }
 
-/// `GitWriteLeaseGate` and `ExternalLeaseReleaser` backed by `AgentRuntime`'s `WriteLeaseRegistry`.
-pub(super) struct RuntimeGitWriteLeaseGate {
-    inner: Arc<RuntimeInner>,
-}
-
-impl RuntimeGitWriteLeaseGate {
-    /// Wraps `inner` as a coordinated Git write-lease gate.
-    pub(super) fn new(inner: Arc<RuntimeInner>) -> Self {
-        Self { inner }
-    }
-}
-
-impl ExternalLeaseReleaser for RuntimeGitWriteLeaseGate {
-    /// Deterministically releases a transient Git write lease and promotes queued Agent turns.
-    fn release_async(&self, lease_id: Uuid) -> LeaseReleaseFuture<'_> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                let _ = inner.tokio_handle.set(handle);
-            }
-            let persist = {
-                let mut state = inner.state.lock().await;
-                state.release_external_write_lease_and_promote(lease_id);
-                state.take_persist_batch()
-            };
-            let _ = persist.finish(&inner).await;
-        })
-    }
-
-    /// Best-effort synchronous or background release when a guard drops without `.release().await`.
-    fn release_on_drop(&self, lease_id: Uuid) {
-        self.inner.run_drop_state_cleanup(move |state| {
-            state.release_external_write_lease_and_promote(lease_id);
-        });
-    }
-}
-
-impl GitWriteLeaseGate for RuntimeGitWriteLeaseGate {
-    /// Returns whether any overlapping Agent write turn currently holds a lease on `scope_key`.
-    fn is_repo_busy(&self, scope_key: &str) -> LeaseBoolFuture<'_> {
-        let inner = Arc::clone(&self.inner);
-        let key = scope_key.to_string();
-        Box::pin(async move {
-            let state = inner.state.lock().await;
-            state.write_leases.has_overlapping_agent_holder(&key)
-        })
-    }
-
-    /// Verifies the runtime is not shutting down and no overlapping Agent write turn holds `scope_key`.
-    fn ensure_repo_idle(&self, scope_key: &str) -> LeaseCheckFuture<'_> {
-        let inner = Arc::clone(&self.inner);
-        let key = scope_key.to_string();
-        Box::pin(async move {
-            let state = inner.state.lock().await;
-            state.ensure_not_shutting_down()?;
-            if state.write_leases.has_overlapping_agent_holder(&key) {
-                return Err(RuntimeError::Git(crate::error::GitError::WriteLeaseBusy));
-            }
-            Ok(())
-        })
-    }
-
-    /// Acquires a transient external write lease on `scope_key` and wraps it in an RAII guard.
-    fn try_acquire(&self, scope_key: String) -> LeaseAcquireFuture<'_> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
-            if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                let _ = inner.tokio_handle.set(handle);
-            }
-            let mut state = inner.state.lock().await;
-            state.ensure_not_shutting_down()?;
-            let lease_id = state
-                .write_leases
-                .try_acquire_external_lease(scope_key)
-                .ok_or(RuntimeError::Git(crate::error::GitError::WriteLeaseBusy))?;
-            drop(state);
-            let releaser: Arc<dyn ExternalLeaseReleaser> =
-                Arc::new(RuntimeGitWriteLeaseGate::new(inner));
-            Ok(ExternalWriteLeaseGuard::new(releaser, lease_id))
-        })
-    }
-}
-
 /// `AttachmentWriteGate` enforcing `AgentRuntime`'s shutdown barrier.
 pub(super) struct RuntimeAttachmentWriteGate {
     inner: Arc<RuntimeInner>,
@@ -300,11 +223,6 @@ impl AgentRuntime {
         ))))
     }
 
-    /// Returns a `GitWriteLeaseGate` coordinating local Git mutations with this runtime's write leases.
-    pub(super) fn git_write_lease_gate(&self) -> Arc<dyn GitWriteLeaseGate> {
-        Arc::new(RuntimeGitWriteLeaseGate::new(Arc::clone(&self.inner)))
-    }
-
     /// Returns an `AttachmentWriteGate` enforcing this runtime's shutdown barrier.
     pub(super) fn attachment_write_gate(&self) -> Arc<dyn AttachmentWriteGate> {
         Arc::new(RuntimeAttachmentWriteGate::new(Arc::clone(&self.inner)))
@@ -325,6 +243,19 @@ impl AgentRuntime {
             .unwrap_or_default();
         for hook in hooks {
             hook().await;
+        }
+    }
+
+    /// Invokes every registered sibling workspace-removing hook without holding locks across `.await`.
+    pub(super) async fn run_workspace_removing_hooks(&self, workspace_id: Uuid) {
+        let hooks = self
+            .inner
+            .sibling_bindings
+            .get()
+            .map(|bindings| bindings.lifecycle_hooks.snapshot_workspace_removing())
+            .unwrap_or_default();
+        for hook in hooks {
+            hook(workspace_id).await;
         }
     }
 
@@ -591,7 +522,7 @@ impl AgentRuntime {
             .await
     }
 
-    /// Inspects live thread and write-lease concurrency guards governing whether checkpoint restore can apply.
+    /// Inspects per-thread concurrency guards and counts other active threads overlapping the execution root.
     pub(crate) async fn inspect_thread_checkpoint_guards(
         &self,
         thread_id: Uuid,
@@ -605,24 +536,66 @@ impl AgentRuntime {
             .store
             .read(move |store| store.thread(thread_id))
             .await?;
-        let lease_key = lease_key_for_thread(&thread);
-        let state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        let status = state.thread_work_status(thread_id);
-        let has_pending_interaction = status.pending_interaction;
-        let has_active_turn = status.has_active_work();
-        let has_queued_turn = status.has_queued_work();
-        let write_lease_busy = state.write_leases.has_overlapping_agent_holder(&lease_key)
-            || state
-                .write_leases
-                .has_overlapping_external_lease(&lease_key);
+        let target_key = execution_root_scope_key(&thread);
+        let (has_pending_interaction, has_active_turn, other_active_ids) = {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+            let status = state.thread_work_status(thread_id);
+            let other_ids: Vec<Uuid> = state
+                .occupied_thread_ids()
+                .into_iter()
+                .filter(|&other_id| {
+                    other_id != thread_id && state.thread_work_status(other_id).has_active_work()
+                })
+                .collect();
+            (
+                status.pending_interaction,
+                status.has_active_work(),
+                other_ids,
+            )
+        };
+        let other_active_thread_count = if other_active_ids.is_empty() {
+            0
+        } else {
+            let other_threads = self
+                .inner
+                .store
+                .read(move |store| {
+                    let mut list = Vec::with_capacity(other_active_ids.len());
+                    for id in other_active_ids {
+                        if let Ok(record) = store.thread(id) {
+                            list.push(record);
+                        }
+                    }
+                    Ok(list)
+                })
+                .await?;
+            other_threads
+                .into_iter()
+                .filter(|other| {
+                    pamu_platform::paths::identity_keys_overlap(
+                        &target_key,
+                        &execution_root_scope_key(other),
+                    )
+                })
+                .count() as u32
+        };
         Ok(ThreadCheckpointGuards {
             has_pending_interaction,
             has_active_turn,
-            has_queued_turn,
-            write_lease_busy,
+            other_active_thread_count,
         })
     }
+}
+
+/// Derives the normalized execution-root identity key for a local or remote thread.
+fn execution_root_scope_key(thread: &crate::model::Thread) -> String {
+    if let Some(url) = thread.provider.server_url.as_deref() {
+        return format!("remote:{url}:{}", thread.workspace.to_string_lossy().trim());
+    }
+    let (_, identity_key, _) =
+        identity_key_for_stored_path(&thread.execution_root().to_string_lossy());
+    identity_key
 }
 
 /// Live concurrency guard snapshot evaluated for checkpoint restore preview and execution.
@@ -630,8 +603,7 @@ impl AgentRuntime {
 pub(crate) struct ThreadCheckpointGuards {
     pub has_pending_interaction: bool,
     pub has_active_turn: bool,
-    pub has_queued_turn: bool,
-    pub write_lease_busy: bool,
+    pub other_active_thread_count: u32,
 }
 
 /// Boxed `Send` future alias used by `CheckpointLifecycleHook` callbacks.
@@ -710,8 +682,7 @@ impl State {
         });
     }
 
-    /// Broadcasts deferred post-turn `TurnCheckpointUpdated` summaries right after terminal `TurnState`
-    /// and write-lease release so subscribers never see a checkpoint before the turn settles.
+    /// Broadcasts deferred post-turn `TurnCheckpointUpdated` summaries right after terminal `TurnState`.
     pub(super) fn broadcast_turn_checkpoints(
         &mut self,
         thread_id: Uuid,

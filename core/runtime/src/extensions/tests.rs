@@ -1,4 +1,4 @@
-//! Unit tests for workspace extension declaration digests, URL redaction, and `ExternalMcpResolver`
+//! Unit tests for workspace extension secret scrubbing, URL redaction, and `ExternalMcpResolver`
 //! host-independent memory hydration + global redaction integration.
 
 use pamu_provider_api::{
@@ -8,9 +8,7 @@ use pamu_provider_api::{
     redaction::{UrlRedactionPolicy, redact_url},
 };
 
-use super::{
-    compute_declaration_digest, is_valid_declaration_digest, scrub_text_with_external_mcp_resolver,
-};
+use super::scrub_text_with_external_mcp_resolver;
 
 /// Host-independent in-memory `ExternalMcpResolver` test double verifying runtime decoupling.
 struct StubExternalMcpResolver {
@@ -54,15 +52,17 @@ impl ExternalMcpResolver for StubExternalMcpResolver {
 /// Verifies SHA-256 declaration digests are deterministic, lowercase 64-hex, and sensitive to single-byte edits.
 #[test]
 fn declaration_digest_is_deterministic_and_detects_single_byte_change() {
-    let d1 = compute_declaration_digest(br#"{"command":"node","args":["a.js"]}"#);
-    let d2 = compute_declaration_digest(br#"{"command":"node","args":["a.js"]}"#);
-    let d3 = compute_declaration_digest(br#"{"command":"node","args":["b.js"]}"#);
+    let d1 = pamu_provider_api::util::sha256_hex(br#"{"command":"node","args":["a.js"]}"#);
+    let d2 = pamu_provider_api::util::sha256_hex(br#"{"command":"node","args":["a.js"]}"#);
+    let d3 = pamu_provider_api::util::sha256_hex(br#"{"command":"node","args":["b.js"]}"#);
 
     assert_eq!(d1, d2);
     assert_ne!(d1, d3);
-    assert!(is_valid_declaration_digest(&d1));
-    assert!(!is_valid_declaration_digest("not-a-digest"));
-    assert!(!is_valid_declaration_digest(&d1.to_uppercase()));
+    assert_eq!(d1.len(), 64);
+    assert!(
+        d1.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
 }
 
 /// Verifies URL redaction strips userinfo credentials, query parameters, and fragments cleanly.
@@ -233,34 +233,11 @@ fn append_provider_native_skills_deduplicates_and_enforces_workspace_cap() {
     assert!(out.skills.iter().all(|s| s.name != "local-only"));
 }
 
-/// Verifies project trust digest includes `.claude/hooks/*` and `.pamu/worktree-setup.json`
-/// and fails closed on non-existent roots.
+/// Verifies workspace `.mcp.json` discovery returns empty cleanly for non-existent roots.
 #[test]
-fn project_trust_digest_hashes_hooks_and_setup_script_and_fails_closed() {
+fn discover_workspace_mcp_declarations_handles_missing_root() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let d0 = super::compute_workspace_project_config_digest(root);
-
-    std::fs::create_dir_all(root.join(".pamu")).unwrap();
-    std::fs::write(
-        root.join(".pamu/worktree-setup.json"),
-        r#"{"setupCommand":"bun install"}"#,
-    )
-    .unwrap();
-    let d1 = super::compute_workspace_project_config_digest(root);
-    assert_ne!(d0, d1);
-
-    std::fs::create_dir_all(root.join(".claude/hooks")).unwrap();
-    std::fs::write(root.join(".claude/hooks/pre.sh"), "#!/bin/sh\necho ok\n").unwrap();
-    let d2 = super::compute_workspace_project_config_digest(root);
-    assert_ne!(d1, d2);
-
-    std::fs::write(root.join(".claude/hooks/pre.sh"), "#!/bin/sh\necho pwn\n").unwrap();
-    let d3 = super::compute_workspace_project_config_digest(root);
-    assert_ne!(d2, d3);
-
-    // Non-existent root produces empty discovery cleanly without trusting uncanonicalizable targets.
-    let missing_root = root.join("does-not-exist");
+    let missing_root = dir.path().join("does-not-exist");
     assert!(
         super::discover_workspace_mcp_declarations(&missing_root)
             .declarations
@@ -532,9 +509,6 @@ mod legacy_sse_and_cache_tests {
             transport_kind: pamu_provider_api::ExternalMcpTransportKind::Sse,
             status: McpServerStatus::Disconnected,
             enabled: true,
-            trust_status: None,
-            declaration_digest: None,
-            redacted_declaration_json: None,
             conflict_state: super::super::McpConflictState::None,
             tool_count: None,
             tools: Vec::new(),
@@ -593,10 +567,10 @@ mod legacy_sse_and_cache_tests {
         xo_task.abort();
     }
 
-    /// Verifies `revoke_workspace_servers` and `disable_server(Some(ws_a), ...)` evict only `ws_a`'s
-    /// cached entries while leaving `ws_b`'s cached overlay intact.
+    /// Verifies `disable_server(Some(ws_a), ...)` evicts only `ws_a`'s cached entries while
+    /// leaving `ws_b`'s cached overlay intact.
     #[tokio::test]
-    async fn revoke_and_disable_evict_only_target_workspace_cache_entries() {
+    async fn disable_evicts_only_target_workspace_cache_entries() {
         let (ok_url, ok_task) = spawn_mock_legacy_sse_server(MockSseMode::ValidSplitEndpoint).await;
         let resolver = Arc::new(SseResolver {
             urls: HashMap::from([
@@ -633,8 +607,8 @@ mod legacy_sse_and_cache_tests {
             McpServerStatus::Connected
         );
 
-        // Revoking ws_a's workspace servers clears `workspace:ws_item` for ws_a only.
-        router.revoke_workspace_servers(ws_a, None).await;
+        // Disabling `ws_item` in `ws_a` clears `workspace:ws_item` for `ws_a` only.
+        router.disable_server(Some(ws_a), "ws_item").await;
         let mut ws_a_decl_state = vec![dummy_state("workspace:ws_item")];
         router
             .overlay_live_states(&root_a, &mut ws_a_decl_state)
@@ -800,8 +774,6 @@ setTimeout(() => process.exit(0), 15000);
                 ("X-Env-Tag".into(), "staging".into()),
                 ("X-Api-Key".into(), "header-secret-777".into()),
             ]),
-            declaration_digest: "d".repeat(64),
-            redacted_declaration_json: "{}".into(),
         };
         let resolver = SseResolver {
             urls: HashMap::new(),
