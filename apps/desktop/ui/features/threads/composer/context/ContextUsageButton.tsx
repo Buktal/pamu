@@ -319,7 +319,7 @@ export function ContextUsageButton({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         openOnHover
-        delay={0}
+        delay={120}
         closeDelay={120}
         render={
           <Pressable

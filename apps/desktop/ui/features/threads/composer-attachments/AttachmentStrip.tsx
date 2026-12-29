@@ -167,13 +167,11 @@ function AttachmentCard({
             onClick={() => setDocPreviewOpen(true)}
             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground">
-              <WorkspaceFileIcon
-                name={item.fileName}
-                kind="file"
-                className="size-4 shrink-0"
-              />
-            </div>
+            <WorkspaceFileIcon
+              name={item.fileName}
+              kind="file"
+              className="size-4 shrink-0"
+            />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-medium">
                 {item.fileName}
@@ -185,19 +183,17 @@ function AttachmentCard({
           </Pressable>
         ) : (
           <>
-            <div className="flex size-7 shrink-0 items-center justify-center rounded-md bg-card text-muted-foreground">
-              {isPending ? (
-                <AppSpinner className="size-3.5 text-foreground" />
-              ) : isFailed ? (
-                <AlertCircle className="size-3.5 text-destructive-surface-foreground" />
-              ) : (
-                <WorkspaceFileIcon
-                  name={item.fileName}
-                  kind="file"
-                  className="size-4 shrink-0"
-                />
-              )}
-            </div>
+            {isPending ? (
+              <AppSpinner className="size-4 shrink-0 text-foreground" />
+            ) : isFailed ? (
+              <AlertCircle className="size-4 shrink-0 text-destructive-surface-foreground" />
+            ) : (
+              <WorkspaceFileIcon
+                name={item.fileName}
+                kind="file"
+                className="size-4 shrink-0"
+              />
+            )}
 
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-medium">
@@ -317,9 +313,11 @@ export function AttachmentStrip({
         <StatusAlert
           tone="destructive"
           density="compact"
+          flush
           data-testid="attachment-limit-error"
           icon={<AlertTriangle />}
           description={t(scopeError)}
+          className="px-0 py-1"
           action={
             <Pressable
               type="button"
@@ -359,9 +357,11 @@ export function AttachmentStrip({
             tone="warning"
             role="status"
             density="compact"
+            flush
             data-testid={`attachment-provider-warning-${warning.kind}`}
             icon={<Info />}
             description={message}
+            className="px-0 py-1"
           />
         );
       })}

@@ -56,24 +56,18 @@ export interface RestoreFileGroupSectionProps {
 // Renders trailing classification badges, restore action badge, and tabular line stats for one preview row.
 function RestoreFileRowTrailingBadges({
   file,
-  conflict,
   unavailable,
 }: {
   file: CheckpointRestorePreviewFile;
-  conflict: boolean;
   unavailable: boolean;
 }) {
   const { t } = useTranslation();
   const actionBadge = getRestoreActionBadge(file.kind);
+  const showActionBadge = file.kind !== "modified";
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
-      {conflict && (
-        <StatusBadge tone="warning" className="font-normal">
-          {t("checkpoints.restoreClassificationExternal")}
-        </StatusBadge>
-      )}
-      {!unavailable && (
+      {!unavailable && showActionBadge && (
         <StatusBadge tone={actionBadge.tone} className="font-normal">
           {t(actionBadge.labelKey)}
         </StatusBadge>
@@ -154,11 +148,7 @@ function RestoreFileRowSummaryButton({
             </span>
           )}
         </div>
-        <RestoreFileRowTrailingBadges
-          file={file}
-          conflict={conflict}
-          unavailable={unavailable}
-        />
+        <RestoreFileRowTrailingBadges file={file} unavailable={unavailable} />
       </div>
 
       {file.oldPath && (
@@ -217,8 +207,8 @@ export function RestorePreviewFileRow({
       <div
         className={cn(
           "flex min-w-0 items-start gap-2.5 px-3 py-2 transition-colors",
-          !unavailable && "hover:bg-surface-hover",
-          expanded && "bg-surface",
+          !unavailable && "hover:bg-hover",
+          expanded && "bg-hover",
         )}
       >
         <div className="pt-0.5">
@@ -280,7 +270,7 @@ export function RestoreFileGroupSection({
         </div>
         {headerAction}
       </div>
-      <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-card">
+      <div className="divide-y divide-border-subtle overflow-hidden rounded-xl bg-surface-recessed">
         {files.map(renderRow)}
       </div>
     </section>

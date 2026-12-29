@@ -139,9 +139,9 @@ function TraceStepRow({
   const showRunning = step.status === "running" && !suppressRunningIndicator;
   const durationLabel = showRunning
     ? t("trace.statusRunning")
-    : step.durationMs > 0
+    : step.kind !== "user_turn" && step.durationMs > 0
       ? formatTraceDuration(step.durationMs)
-      : "·";
+      : "";
 
   return (
     <Pressable
@@ -175,7 +175,7 @@ function TraceStepRow({
           {showRunning && (
             <span
               aria-hidden="true"
-              className="size-1.5 shrink-0 animate-pulse rounded-full bg-info motion-reduce:animate-none"
+              className="size-1.5 shrink-0 rounded-full bg-info"
             />
           )}
           {step.isAnomaly && (
@@ -259,7 +259,7 @@ export function TraceStepTree({
         const hasRunningChild = childSteps.some((s) => s.status === "running");
         return (
           <section key={group.turn.id} className="pb-2">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y border-border-subtle bg-panel/95 px-4 py-1.5 backdrop-blur-sm">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y border-border-subtle bg-panel px-4 py-1.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0 font-mono text-xs font-semibold tabular-nums text-muted-foreground">
                   #{group.ordinal}

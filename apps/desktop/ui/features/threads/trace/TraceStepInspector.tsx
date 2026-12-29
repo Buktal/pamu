@@ -7,6 +7,7 @@
 import type { Thread } from "@pamu/contracts";
 import { cn } from "cn";
 import { Check, Copy } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { getPermissionModeSpec } from "@/features/threads/composer/permission/permissionModes";
@@ -42,27 +43,51 @@ function SpecCell({
   value,
   subValue,
   nowrap = true,
+  copyable = false,
 }: {
   label: string;
   value: string;
   subValue?: string | null;
   nowrap?: boolean;
+  copyable?: boolean;
 }) {
+  const { t } = useTranslation();
+  const [copied, copy] = useCopyFeedback();
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="whitespace-nowrap text-xs text-subtle-foreground">
         {label}
       </dt>
       <dd className="m-0 flex min-w-0 flex-col gap-0.5">
-        <span
-          title={value}
-          className={cn(
-            "font-mono text-sm tabular-nums text-foreground",
-            nowrap ? "whitespace-nowrap" : "break-all",
+        <div className="flex min-w-0 items-center gap-1">
+          <span
+            title={value}
+            className={cn(
+              "font-mono text-sm tabular-nums text-foreground",
+              nowrap ? "whitespace-nowrap" : "break-all",
+            )}
+          >
+            {value}
+          </span>
+          {copyable && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={
+                copied ? t("trace.copiedPayload") : t("trace.copyPayload")
+              }
+              onClick={() => void copy(value)}
+              className="size-5 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              {copied ? (
+                <Check className="size-3 text-success" />
+              ) : (
+                <Copy className="size-3" />
+              )}
+            </Button>
           )}
-        >
-          {value}
-        </span>
+        </div>
         {subValue && (
           <span
             title={subValue}
@@ -85,6 +110,14 @@ export function TraceStepInspector({
 }: TraceStepInspectorProps) {
   const { t } = useTranslation();
   const [copied, copy] = useCopyFeedback();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    void step.id;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [step.id]);
 
   const itemId = step.item?.id ?? "";
   const hasMoreDetail =
@@ -117,9 +150,9 @@ export function TraceStepInspector({
 
   return (
     <div
-      key={step.id}
+      ref={scrollRef}
       data-testid="trace-step-inspector"
-      className="min-h-0 overflow-y-auto overscroll-y-contain bg-background px-6 py-5 animate-in fade-in duration-150 motion-reduce:animate-none"
+      className="min-h-0 overflow-y-auto overscroll-y-contain bg-background px-6 py-5"
     >
       <div className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -204,6 +237,7 @@ export function TraceStepInspector({
             label={t("trace.metaCallId")}
             value={callId}
             nowrap={false}
+            copyable
           />
         ) : step.usage ? (
           <SpecCell
@@ -223,17 +257,17 @@ export function TraceStepInspector({
         {step.usage && step.kind === "user_turn" && (
           <>
             <SpecCell
-              label={t("trace.metaTokenCache", {
-                read: formatCompactTokens(step.usage.tokens.cacheReadTokens),
-                write: formatCompactTokens(step.usage.tokens.cacheWriteTokens),
-              })}
-              value={
+              label={
                 step.usage.cacheHitRate !== null
                   ? t("trace.metricCacheHit", {
                       rate: formatPercent(step.usage.cacheHitRate),
                     })
-                  : "-"
+                  : t("trace.metaTokens")
               }
+              value={t("trace.metaTokenCache", {
+                read: formatCompactTokens(step.usage.tokens.cacheReadTokens),
+                write: formatCompactTokens(step.usage.tokens.cacheWriteTokens),
+              })}
             />
             <SpecCell
               label={t("trace.metaCost")}

@@ -257,7 +257,13 @@ export function TraceOverviewHeader({
 
           <Button
             type="button"
-            variant={onlyAnomalies ? "secondary" : "outline"}
+            variant={
+              onlyAnomalies
+                ? "secondary"
+                : metrics.anomalyCount === 0
+                  ? "ghost"
+                  : "outline"
+            }
             size="sm"
             data-testid="trace-anomalies-toggle"
             aria-pressed={onlyAnomalies}

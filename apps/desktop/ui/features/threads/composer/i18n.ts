@@ -15,7 +15,7 @@ export const composerLocale = defineLocaleBundle({
       modeAutoEditTitle: "自动编辑",
       modeAutoEditDescription: "自动修改工作区文件，运行命令前先确认",
       modeFullAccessTitle: "完全访问",
-      modeFullAccessDescription: "自动修改文件与运行命令，减少确认",
+      modeFullAccessDescription: "无需确认，直接修改文件并运行命令",
       updateFailed: "更新当前对话权限模式失败，请重试。",
     },
     attachments: {

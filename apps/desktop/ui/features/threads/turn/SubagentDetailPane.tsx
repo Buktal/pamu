@@ -43,18 +43,10 @@ import {
   type SubagentSummaryRowItem,
 } from "./SubagentSummaryRow";
 import { ToolKindIcon, ToolProgressBar } from "./ToolCallRow";
+import { startLiveElapsedTicker } from "./TurnMessageRows";
 
 const PROMPT_COLLAPSE_THRESHOLD_PX = 108;
 const PROMPT_COLLAPSED_HEIGHT_PX = 100;
-
-// Formats live elapsed duration for the active subagent footer.
-function formatElapsedSecondsLabel(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
-  if (safe < 60) return `${safe}s`;
-  const mins = Math.floor(safe / 60);
-  const rem = safe % 60;
-  return `${mins}m ${String(rem).padStart(2, "0")}s`;
-}
 
 // Full-width recessed delegated task prompt card with bottom fade and chevron toggle.
 function SubagentPromptCard({ prompt }: { prompt: string }) {
@@ -84,7 +76,7 @@ function SubagentPromptCard({ prompt }: { prompt: string }) {
   return (
     <div
       data-testid="subagent-prompt-card"
-      className="relative w-full rounded-xl border border-border bg-surface px-4 py-3 text-base leading-[1.6] text-foreground"
+      className="relative w-full rounded-xl bg-surface-recessed px-4 py-3 text-base leading-[1.6] text-foreground"
     >
       <div
         ref={contentRef}
@@ -198,7 +190,7 @@ function SubagentTraceEntryCard({
               : (entry.title ?? t("thread.reasoningLabel"))}
           </span>
           {!open && previewLine && (
-            <span className="min-w-0 truncate text-subtle-foreground [mask-image:linear-gradient(to_right,black_80%,transparent)]">
+            <span className="pamu-sidebar-fade-mask min-w-0 truncate text-subtle-foreground">
               {previewLine}
             </span>
           )}
@@ -302,17 +294,17 @@ function SubagentTraceEntryCard({
           <SmoothCollapsibleContent>
             <div className="ml-2 flex flex-col gap-1.5 border-l border-border pl-4">
               {entry.inputPreview && (
-                <pre className="pamu-code-body m-0 max-h-36 overflow-auto rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-foreground">
+                <pre className="pamu-code-body m-0 max-h-36 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-foreground">
                   {entry.inputPreview}
                 </pre>
               )}
               {entry.output && (
-                <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-muted-foreground">
+                <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg bg-surface-recessed px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-muted-foreground">
                   {entry.output}
                 </pre>
               )}
               {entry.error && (
-                <div className="rounded-lg border border-destructive/30 bg-destructive-surface px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words text-destructive-surface-foreground">
+                <div className="rounded-lg bg-destructive-surface px-2.5 py-1.5 text-sm whitespace-pre-wrap break-words text-destructive-surface-foreground">
                   {entry.error}
                 </div>
               )}
@@ -366,14 +358,9 @@ function SubagentActiveFooter({
   summary: string | null;
   statusLabel: string;
 }) {
-  const [elapsedSec, setElapsedSec] = useState(() =>
-    Math.max(0, Math.floor((Date.now() - startedAt) / 1000)),
-  );
+  const [elapsedLabel, setElapsedLabel] = useState("0s");
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-    }, 1000);
-    return () => window.clearInterval(id);
+    return startLiveElapsedTicker(startedAt, setElapsedLabel);
   }, [startedAt]);
 
   const stepText =
@@ -382,13 +369,13 @@ function SubagentActiveFooter({
       : statusLabel;
 
   return (
-    <div className="flex items-center gap-2 py-1 text-base text-subtle-foreground">
+    <div className="flex items-center gap-2 py-1 text-sm text-subtle-foreground">
       <AppSpinner className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate pamu-shimmer-text pamu-shimmer-text-subtle">
         {stepText}
       </span>
-      <span className="shrink-0 font-mono text-sm tabular-nums text-subtle-foreground">
-        {formatElapsedSecondsLabel(elapsedSec)}
+      <span className="shrink-0 font-mono text-xs tabular-nums text-subtle-foreground">
+        {elapsedLabel}
       </span>
     </div>
   );
@@ -455,21 +442,19 @@ export function SubagentDetailPaneContent({
               {item.name}
             </span>
           )}
-          <StatusBadge
-            tone={
-              item.status === "failed"
-                ? "destructive"
-                : item.status === "completed"
-                  ? "success"
+          {item.status !== "completed" && (
+            <StatusBadge
+              tone={
+                item.status === "failed"
+                  ? "destructive"
                   : isActive
                     ? "info"
                     : "neutral"
-            }
-            shape="pill"
-            className="border-transparent"
-          >
-            {statusLabel}
-          </StatusBadge>
+              }
+            >
+              {statusLabel}
+            </StatusBadge>
+          )}
         </div>
 
         {showStop && (
@@ -497,7 +482,7 @@ export function SubagentDetailPaneContent({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
           {item.promptPreview && (
             <SubagentPromptCard prompt={item.promptPreview} />
@@ -524,7 +509,7 @@ export function SubagentDetailPaneContent({
                 description={t("subagents.detailSummaryOnlyNotice")}
               />
               {item.summary && (
-                <div className="rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-base whitespace-pre-wrap break-words text-muted-foreground">
+                <div className="rounded-xl bg-surface-recessed px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words text-muted-foreground">
                   {item.summary}
                 </div>
               )}

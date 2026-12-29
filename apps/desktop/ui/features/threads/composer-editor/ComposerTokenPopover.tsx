@@ -7,7 +7,7 @@ import type { SkillEntry } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import type { TFunction } from "i18next";
-import { AlertCircle, Info, Terminal, WandSparkles } from "lucide-react";
+import { AlertCircle, Terminal, WandSparkles } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
@@ -129,7 +129,7 @@ export function ComposerTokenPopover({
       data-testid="composer-token-popover"
       data-trigger={trigger}
       data-slot="popover-content"
-      className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-2xl border border-border bg-menu text-popover-foreground shadow-xs"
+      className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-border bg-menu text-popover-foreground shadow-md"
     >
       {showHeader && items.length > 0 && !errorText && (
         <div className="flex h-8 items-center justify-between px-4 pt-1">
@@ -212,7 +212,7 @@ export function ComposerTokenPopover({
                       }
                     }}
                     className={cn(
-                      "flex h-8 w-full items-center gap-2.5 rounded-xl px-3 text-left transition-colors",
+                      "flex h-8 w-full items-center gap-2.5 rounded-lg px-3 text-left transition-colors",
                       isDisabled
                         ? "cursor-not-allowed opacity-50"
                         : isSelected
@@ -227,16 +227,14 @@ export function ComposerTokenPopover({
                           label={item.label}
                         />
                       ))}
-                    <span className="max-w-[46%] shrink-0 truncate text-base font-medium text-foreground">
+                    <span className="max-w-[46%] shrink-0 truncate text-sm font-medium text-foreground">
                       {item.label}
                     </span>
                     {item.secondary && (
                       <span
                         className={cn(
-                          "min-w-0 flex-1 truncate text-subtle-foreground",
-                          item.secondaryMono
-                            ? "font-mono text-sm"
-                            : "text-base",
+                          "min-w-0 flex-1 truncate text-sm text-subtle-foreground",
+                          item.secondaryMono && "font-mono",
                         )}
                       >
                         {item.secondary}
@@ -256,9 +254,8 @@ export function ComposerTokenPopover({
         (loading || items.length > 0) && (
           <div
             data-testid="composer-token-popover-hint"
-            className="flex items-center gap-2 px-4 py-2.5 text-sm text-muted-foreground"
+            className="flex items-center border-t border-border-subtle px-4 py-2 text-xs text-muted-foreground"
           >
-            <Info className="size-4 shrink-0 text-subtle-foreground" />
             <span className="truncate">{searchHint}</span>
           </div>
         )}

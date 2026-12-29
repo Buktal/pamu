@@ -25,7 +25,6 @@ import {
   usePruneClosedQuestionDrafts,
   useTransientExpiredNotice,
 } from "./interactions/useInteractionLifecycle";
-import { appendDismissedFailureTurnId } from "./submission/useComposerBannerDismissals";
 import {
   ThreadComposerArea,
   type ThreadComposerAreaProps,
@@ -73,9 +72,6 @@ export function ThreadBottomDock({
   const focusFrameRef = useRef<number | null>(null);
   const [expiredNoticeVisible, setExpiredNoticeVisible] =
     useTransientExpiredNotice();
-  const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
-    string[]
-  >([]);
   const [dismissedReminderThreadId, setDismissedReminderThreadId] = useState<
     string | null
   >(null);
@@ -156,7 +152,7 @@ export function ThreadBottomDock({
           <StatusCapsuleGroup>
             <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-center gap-2">
               {showExecutionPlanCapsule && (
-                <ExecutionPlanCapsule plan={executionPlan} inline />
+                <ExecutionPlanCapsule plan={executionPlan} />
               )}
               {showComposerGitPill && composerGitSlot}
               {subagentsSlot}
@@ -268,11 +264,6 @@ export function ThreadBottomDock({
                 {...composerProps}
                 dock={{
                   showFollowupsInline: true,
-                  dismissedFailureTurnIds,
-                  onDismissFailureTurnId: (turnId) =>
-                    setDismissedFailureTurnIds((prev) =>
-                      appendDismissedFailureTurnId(prev, turnId),
-                    ),
                   dismissedReminderThreadId,
                   onDismissedReminderThreadIdChange:
                     setDismissedReminderThreadId,

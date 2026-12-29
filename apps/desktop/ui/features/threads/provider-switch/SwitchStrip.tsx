@@ -4,7 +4,7 @@
  * concise plain-language context handoff hint, carry-context toggle, and Undo action.
  */
 
-import { ArrowRight, RotateCcw } from "lucide-react";
+import { AlertCircle, ArrowRight, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { Button } from "@/components/Button";
@@ -74,15 +74,15 @@ export function SwitchStrip({
             motionPaused
             className="size-4 shrink-0"
           />
-          <span className="shrink-0 truncate text-muted-foreground">
+          <span className="max-w-36 shrink truncate text-muted-foreground">
             {sourceLabel}
           </span>
           <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
-          <span className="shrink-0 truncate font-medium text-foreground">
+          <span className="max-w-36 shrink truncate font-medium text-foreground">
             {draft.targetDisplayName}
           </span>
           {draft.targetModelId && (
-            <span className="shrink-0 truncate font-mono text-xs text-subtle-foreground">
+            <span className="max-w-40 shrink truncate font-mono text-xs text-subtle-foreground">
               {draft.targetModelId}
             </span>
           )}
@@ -92,7 +92,7 @@ export function SwitchStrip({
           </span>
           <span
             data-testid="switch-strip-hint"
-            className="min-w-0 truncate text-sm text-subtle-foreground"
+            className="shrink-0 text-sm text-subtle-foreground"
           >
             {strategyHint}
           </span>
@@ -135,9 +135,12 @@ export function SwitchStrip({
       {(draft.previewError || draft.commitError) && (
         <div
           data-testid="switch-strip-error"
-          className="text-xs text-destructive-surface-foreground"
+          className="flex items-center gap-1.5 text-xs text-destructive-surface-foreground"
         >
-          {draft.commitError ?? draft.previewError}
+          <AlertCircle className="size-3.5 shrink-0" />
+          <span className="min-w-0">
+            {draft.commitError ?? draft.previewError}
+          </span>
         </div>
       )}
     </div>

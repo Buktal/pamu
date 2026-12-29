@@ -39,8 +39,8 @@ export const MUTATING_PERMISSION_SPECS: readonly PermissionModeSpec[] = [
     titleKey: "permission.modeAutoEditTitle",
     descriptionKey: "permission.modeAutoEditDescription",
     triggerClassName: "text-warning-surface-foreground",
-    iconClassName: "text-foreground",
-    titleClassName: "text-foreground",
+    iconClassName: "text-warning-surface-foreground",
+    titleClassName: "text-warning-surface-foreground",
   },
   {
     id: "full_access",

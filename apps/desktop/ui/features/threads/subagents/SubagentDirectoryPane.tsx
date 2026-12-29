@@ -3,6 +3,7 @@
  * Groups all active and finished subagents for the current thread and opens detail tabs on click.
  */
 
+import { cn } from "cn";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useThreadProjection } from "@/agent/projection";
@@ -83,7 +84,14 @@ function DirectoryRow({
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium text-foreground">{title}</span>
           {item.status !== "completed" && (
-            <span className="shrink-0 text-sm text-subtle-foreground">
+            <span
+              className={cn(
+                "shrink-0 text-sm",
+                item.status === "failed"
+                  ? "text-destructive-surface-foreground"
+                  : "text-subtle-foreground",
+              )}
+            >
               {t(SUBAGENT_STATUS_LABEL_KEYS[item.status])}
             </span>
           )}
@@ -146,7 +154,7 @@ export function SubagentDirectoryPane({ threadId }: { threadId: string }) {
   return (
     <div
       data-testid="subagent-directory-pane"
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background px-2 py-3 [scrollbar-gutter:stable]"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-background px-2 py-3"
     >
       {activeEntries.length > 0 && (
         <section>

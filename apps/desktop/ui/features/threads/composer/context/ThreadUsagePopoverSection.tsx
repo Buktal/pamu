@@ -75,8 +75,11 @@ export function ThreadUsagePopoverSection({
   return (
     <div
       data-testid="popover-thread-usage-section"
-      className="flex flex-col gap-2.5"
+      className="flex flex-col gap-2.5 border-t border-border-subtle pt-3"
     >
+      <span className="text-xs font-medium text-muted-foreground">
+        {t("usage.popoverThreadUsageTitle")}
+      </span>
       {loading && !summary ? (
         <p className="m-0 text-sm text-subtle-foreground">
           {t("usage.loading")}

@@ -6,10 +6,11 @@
 
 import type { ExecutionPlan } from "@pamu/contracts";
 import { cn } from "cn";
-import { ArrowRight, CheckCircle2, Circle, ListTodo } from "lucide-react";
+import { ArrowRight, CheckCircle2, Circle, List, ListTodo } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { ScrollFadeViewport } from "@/components/motion";
 import { AppPopoverContent } from "@/components/Overlays";
 import { useStatusCapsuleOpen } from "@/components/status-capsule";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
@@ -57,14 +58,10 @@ export function summarizeExecutionPlan(
 
 interface ExecutionPlanCapsuleProps {
   plan: ExecutionPlan | null;
-  inline?: boolean;
 }
 
 // Docks the thread execution plan status pill directly above the composer with a top checklist popover.
-export function ExecutionPlanCapsule({
-  plan,
-  inline = false,
-}: ExecutionPlanCapsuleProps) {
+export function ExecutionPlanCapsule({ plan }: ExecutionPlanCapsuleProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useStatusCapsuleOpen("execution-plan");
   const activeStepRef = useRef<HTMLLIElement | null>(null);
@@ -88,7 +85,7 @@ export function ExecutionPlanCapsule({
     ? t("thread.planCapsuleCompleted")
     : t("thread.planCapsuleRunning");
 
-  const capsulePopover = (
+  return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
@@ -121,64 +118,59 @@ export function ExecutionPlanCapsule({
         align="center"
         sideOffset={8}
         data-testid="execution-plan-popover"
-        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-1 overflow-y-auto rounded-xl p-2 shadow-lg [scrollbar-gutter:stable]"
+        className="flex max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1 overflow-hidden rounded-xl p-2 shadow-md"
       >
+        <div className="flex items-center gap-1.5 px-2 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
+          <List className="size-3.5 shrink-0" />
+          <span>{t("thread.planPopoverTitle")}</span>
+          <span className="ml-auto font-mono tabular-nums text-subtle-foreground">
+            {`${summary.completedCount}/${summary.totalCount}`}
+          </span>
+        </div>
+
         {plan.explanation && (
           <p className="m-0 px-2 pb-1 text-sm text-muted-foreground">
             {plan.explanation}
           </p>
         )}
 
-        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-          {plan.steps.map((step) => {
-            const isActive = step.id === summary.activeStepId;
-            return (
-              <li
-                key={step.id}
-                ref={isActive ? activeStepRef : undefined}
-                data-step-status={step.status}
-                className={cn(
-                  "flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-base transition-colors hover:bg-hover",
-                  step.status === "in_progress" && "bg-surface",
-                )}
-              >
-                {step.status === "completed" ? (
-                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
-                ) : step.status === "in_progress" ? (
-                  <ArrowRight className="mt-0.5 size-4 shrink-0 text-foreground" />
-                ) : (
-                  <Circle className="mt-0.5 size-4 shrink-0 text-subtle-foreground" />
-                )}
-                <span
+        <ScrollFadeViewport className="min-h-0 flex-1">
+          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+            {plan.steps.map((step) => {
+              const isActive = step.id === summary.activeStepId;
+              return (
+                <li
+                  key={step.id}
+                  ref={isActive ? activeStepRef : undefined}
+                  data-step-status={step.status}
                   className={cn(
-                    "min-w-0 flex-1 leading-snug break-words",
-                    step.status === "completed"
-                      ? "text-subtle-foreground line-through"
-                      : "text-foreground",
+                    "flex min-h-8 items-start gap-2 rounded-lg px-2 py-1.5 text-base",
+                    step.status === "in_progress" && "bg-surface",
                   )}
                 >
-                  {step.content}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+                  {step.status === "completed" ? (
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
+                  ) : step.status === "in_progress" ? (
+                    <ArrowRight className="mt-0.5 size-4 shrink-0 text-foreground" />
+                  ) : (
+                    <Circle className="mt-0.5 size-4 shrink-0 text-subtle-foreground" />
+                  )}
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 leading-snug break-words",
+                      step.status === "completed"
+                        ? "text-subtle-foreground line-through"
+                        : "text-foreground",
+                    )}
+                  >
+                    {step.content}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </ScrollFadeViewport>
       </AppPopoverContent>
     </Popover>
-  );
-
-  if (inline) {
-    return capsulePopover;
-  }
-
-  return (
-    <div
-      data-testid="execution-plan-dock"
-      className="@container/plan-dock shrink-0 px-6 pb-2"
-    >
-      <div className="mx-auto flex w-full max-w-4xl justify-center">
-        {capsulePopover}
-      </div>
-    </div>
   );
 }

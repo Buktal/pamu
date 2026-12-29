@@ -74,11 +74,7 @@ function CheckpointDiffBinaryView({
         }
         title={t("checkpoints.diffBinaryTitle")}
         description={t("checkpoints.diffBinaryDescription", { name: fileName })}
-        className={
-          isDialog
-            ? "w-full max-w-md flex-none rounded-xl border border-border-subtle bg-panel p-6"
-            : "rounded-lg border border-border-subtle bg-panel p-4"
-        }
+        className={isDialog ? "w-full max-w-md flex-none p-6" : "p-4"}
       />
     </div>
   );
@@ -131,8 +127,8 @@ function CheckpointDiffTruncatedView({
       <div
         className={
           isDialog
-            ? "pamu-code-body min-h-0 flex-1 overflow-auto bg-background px-3.5 py-2.5 font-mono text-foreground"
-            : "pamu-code-body max-h-64 overflow-auto bg-background px-3 py-2 font-mono text-foreground"
+            ? "pamu-code-body min-h-0 flex-1 overflow-auto bg-surface-recessed px-3.5 py-2.5 font-mono text-foreground"
+            : "pamu-code-body max-h-64 overflow-auto bg-surface-recessed px-3 py-2 font-mono text-foreground"
         }
       >
         <pre

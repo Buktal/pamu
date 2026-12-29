@@ -133,7 +133,7 @@ export function ComposerSubmitControls({
           <Button
             type="button"
             variant={isPrimary ? "default" : "outline"}
-            size="icon"
+            size="icon-md"
             aria-label={stopActionLabel}
             disabled={!activity.canInterrupt}
             onClick={onInterrupt}
@@ -252,7 +252,7 @@ export function ComposerSubmitControls({
   return (
     <Button
       type="button"
-      size="icon"
+      size="icon-md"
       aria-label={t("thread.sendLabel")}
       disabled={activity.sendDisabled}
       onClick={onSend}

@@ -10,8 +10,14 @@ import type {
   Turn,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { AlertTriangle, Archive, FolderGit2, RotateCcw } from "lucide-react";
-import type { RefObject } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  FolderGit2,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
+import type { ReactNode, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppSpinner } from "@/components/Spinner";
@@ -36,6 +42,7 @@ import {
   SwitchStrip,
   type ThreadProviderSwitchBinding,
 } from "@/features/threads/provider-switch";
+import { formatArchiveTimestamp } from "@/lib/format";
 import type { SelectionQuoteItem } from "@/lib/selection-quotes";
 import type { ThreadDraftError } from "@/state";
 import { useSelectionQuoteStore } from "@/state";
@@ -104,8 +111,11 @@ export interface ThreadComposerLifecycleSlice {
   canRestoreArchived: boolean;
   isRestoringArchive: boolean;
   onRestoreArchived: () => void;
+  onRequestDeleteThread?: () => void;
+  archivedExtraActions?: React.ReactNode;
   canRebuildWorktree?: boolean;
   isRebuildingWorktree?: boolean;
+  rebuildWorktreeError?: string | null;
   onRebuildWorktree?: () => void;
 }
 
@@ -120,9 +130,6 @@ export interface ThreadComposerCompactionSlice {
 export interface ThreadComposerDockSlice {
   /** Renders QueuedFollowupsStrip inline when mounted standalone outside ThreadBottomDock. */
   showFollowupsInline?: boolean;
-  /** Optional lifted failure-banner dismissals surviving interaction-dock unmount transitions. */
-  dismissedFailureTurnIds?: readonly string[];
-  onDismissFailureTurnId?: (turnId: string) => void;
   /** Optional lifted compaction-reminder dismissal surviving interaction-dock unmount transitions. */
   dismissedReminderThreadId?: string | null;
   onDismissedReminderThreadIdChange?: (threadId: string | null) => void;
@@ -141,16 +148,19 @@ export interface ThreadComposerAreaProps {
   dock?: ThreadComposerDockSlice;
 }
 
-// Renders read-only composer replacement banners for archived, deleted-instance, or missing-worktree threads.
+// Renders unified read-only composer replacement banners for archived, deleted-instance, or missing-worktree threads.
 function ReadOnlyComposerBanner({
   composerMode,
   thread,
   providerLabel,
   canRestoreArchived,
   isRestoringArchive,
+  archivedExtraActions,
   canRebuildWorktree,
   isRebuildingWorktree,
+  rebuildWorktreeError,
   onRestoreArchived,
+  onRequestDeleteThread,
   onRebuildWorktree,
   onStartRepairSwitch,
   onOpenProviderSettings,
@@ -160,89 +170,130 @@ function ReadOnlyComposerBanner({
   providerLabel: string;
   canRestoreArchived: boolean;
   isRestoringArchive: boolean;
+  archivedExtraActions?: ReactNode;
   canRebuildWorktree: boolean;
   isRebuildingWorktree: boolean;
+  rebuildWorktreeError?: string | null;
   onRestoreArchived: () => void;
+  onRequestDeleteThread?: () => void;
   onRebuildWorktree?: () => void;
   onStartRepairSwitch?: () => void;
   onOpenProviderSettings?: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
-  return composerMode === "archived" ? (
-    <div
-      data-testid="archived-composer-readonly"
-      className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-panel px-4 py-3"
-    >
-      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-        <Archive className="size-4 shrink-0 text-subtle-foreground" />
-        <span>{t("archive.composerReadOnlyNotice")}</span>
+  if (composerMode === "archived") {
+    const subtitle =
+      thread.archivedAt !== null
+        ? t("archive.readOnlyBannerArchivedAt", {
+            time: formatArchiveTimestamp(thread.archivedAt, i18n.language),
+          })
+        : t("archive.composerReadOnlyNotice");
+    return (
+      <div
+        data-testid="archived-composer-readonly"
+        className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel px-4 py-2.5"
+      >
+        <div className="flex min-w-0 items-center gap-2.5 text-sm text-muted-foreground">
+          <Archive className="size-4 shrink-0 text-subtle-foreground" />
+          <div className="flex min-w-0 flex-col">
+            <span className="font-medium text-foreground">
+              {t("archive.readOnlyBannerTitle")}
+            </span>
+            <span className="truncate text-xs text-muted-foreground">
+              {subtitle}
+            </span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {canRestoreArchived && (
+            <Button
+              type="button"
+              data-testid="archived-banner-restore"
+              size="sm"
+              variant="outline"
+              disabled={isRestoringArchive}
+              onClick={onRestoreArchived}
+              className="gap-1.5"
+            >
+              {isRestoringArchive ? <AppSpinner /> : <RotateCcw />}
+              <span>{t("archive.restoreToContinue")}</span>
+            </Button>
+          )}
+          {archivedExtraActions}
+          {onRequestDeleteThread && (
+            <Button
+              type="button"
+              data-testid="archived-banner-delete"
+              size="sm"
+              variant="ghost"
+              disabled={isRestoringArchive}
+              onClick={onRequestDeleteThread}
+              className="gap-1.5 text-destructive-surface-foreground hover:bg-destructive-surface hover:text-destructive-surface-foreground"
+            >
+              <Trash2 />
+              <span>{t("sidebar.deleteThread")}</span>
+            </Button>
+          )}
+        </div>
       </div>
-      {canRestoreArchived && (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={isRestoringArchive}
-          onClick={onRestoreArchived}
-          className="shrink-0 gap-1.5"
-        >
-          {isRestoringArchive ? <AppSpinner /> : <RotateCcw />}
-          <span>{t("archive.restoreToContinue")}</span>
-        </Button>
-      )}
-    </div>
-  ) : composerMode === "instance_deleted" ? (
-    <StatusAlert
-      tone="warning"
-      data-testid="deleted-instance-composer-readonly"
-      icon={<AlertTriangle />}
-      description={t("thread.instanceDeletedComposerNotice", {
-        instance: providerLabel,
-      })}
-      action={
-        <>
-          {onStartRepairSwitch && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              data-testid="deleted-instance-switch-cta"
-              onClick={onStartRepairSwitch}
-              className="shrink-0"
-            >
-              {t("providerSwitch.switchInstanceRepairCta")}
-            </Button>
-          )}
-          {onOpenProviderSettings && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={onOpenProviderSettings}
-              className="shrink-0"
-            >
-              {t("home.manageProviders")}
-            </Button>
-          )}
-        </>
-      }
-      className="mx-auto w-full max-w-4xl items-center rounded-2xl px-4 py-3"
-    />
-  ) : (
-    <StatusAlert
-      tone="warning"
+    );
+  }
+
+  if (composerMode === "instance_deleted") {
+    return (
+      <StatusAlert
+        tone="warning"
+        data-testid="deleted-instance-composer-readonly"
+        icon={<AlertTriangle />}
+        description={t("thread.instanceDeletedComposerNotice", {
+          instance: providerLabel,
+        })}
+        action={
+          <>
+            {onStartRepairSwitch && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="deleted-instance-switch-cta"
+                onClick={onStartRepairSwitch}
+                className="shrink-0"
+              >
+                {t("providerSwitch.switchInstanceRepairCta")}
+              </Button>
+            )}
+            {onOpenProviderSettings && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={onOpenProviderSettings}
+                className="shrink-0"
+              >
+                {t("home.manageProviders")}
+              </Button>
+            )}
+          </>
+        }
+        className="mx-auto w-full max-w-4xl items-center rounded-xl px-4 py-2.5"
+      />
+    );
+  }
+
+  return (
+    <div
       data-testid="missing-worktree-composer-readonly"
-      icon={<FolderGit2 />}
-      description={t("worktreeFlow.missingComposerNotice")}
-      action={
-        <>
-          <ThreadExportMenu
-            thread={thread}
-            label={t("export.exportCurrentSession")}
-            buttonVariant="outline"
-            testId="missing-worktree-composer-export"
-          />
+      className="mx-auto flex w-full max-w-4xl flex-col gap-2 rounded-xl border border-warning/25 bg-warning-surface px-4 py-2.5 text-warning-surface-foreground"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <FolderGit2 className="size-4 shrink-0" />
+          <span className="min-w-0">
+            {t("worktreeFlow.missingComposerNotice")}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
           {canRebuildWorktree && onRebuildWorktree && (
             <Button
               type="button"
@@ -261,10 +312,23 @@ function ReadOnlyComposerBanner({
               </span>
             </Button>
           )}
-        </>
-      }
-      className="mx-auto w-full max-w-4xl items-center rounded-2xl px-4 py-3"
-    />
+          <ThreadExportMenu
+            thread={thread}
+            label={t("export.exportCurrentSession")}
+            buttonVariant="ghost"
+            testId="missing-worktree-composer-export"
+          />
+        </div>
+      </div>
+      {rebuildWorktreeError && (
+        <p
+          data-testid="rebuild-worktree-error"
+          className="m-0 border-t border-warning/20 pt-2 text-xs text-destructive-surface-foreground"
+        >
+          {rebuildWorktreeError}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -372,8 +436,6 @@ export function ThreadComposerArea({
       hasPendingInteraction: execution.hasPendingInteraction ?? false,
       exitSettling: execution.exitSettling,
       isSubmitting: execution.isSubmitting,
-      controlledDismissedFailureTurnIds: dock?.dismissedFailureTurnIds,
-      onDismissFailureTurnId: dock?.onDismissFailureTurnId,
       controlledDismissedReminderThreadId: dock?.dismissedReminderThreadId,
       onDismissedReminderThreadIdChange:
         dock?.onDismissedReminderThreadIdChange,
@@ -402,9 +464,12 @@ export function ThreadComposerArea({
           providerLabel={provider.label}
           canRestoreArchived={lifecycle.canRestoreArchived}
           isRestoringArchive={lifecycle.isRestoringArchive}
+          archivedExtraActions={lifecycle.archivedExtraActions}
           canRebuildWorktree={lifecycle.canRebuildWorktree ?? false}
           isRebuildingWorktree={lifecycle.isRebuildingWorktree ?? false}
+          rebuildWorktreeError={lifecycle.rebuildWorktreeError ?? null}
           onRestoreArchived={lifecycle.onRestoreArchived}
+          onRequestDeleteThread={lifecycle.onRequestDeleteThread}
           onRebuildWorktree={lifecycle.onRebuildWorktree}
           onStartRepairSwitch={
             providerSwitch?.canStartRepairSwitch

@@ -8,7 +8,10 @@ import type {
   CheckpointDiffResult,
   CheckpointRestorePreviewFile,
 } from "@pamu/contracts";
+import { WrapText } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import { splitCheckpointPath } from "./checkpointModel";
@@ -26,18 +29,23 @@ export interface CheckpointRestoreInlineDiffProps {
 // Renders the mode switcher bar toggling between restore impact (`disk -> before`) and turn changes (`before -> after`).
 function InlineDiffModeToolbar({
   mode,
+  wrapLines,
   onModeChange,
+  onToggleWrapLines,
 }: {
   mode: CheckpointDiffMode;
+  wrapLines: boolean;
   onModeChange: (mode: CheckpointDiffMode) => void;
+  onToggleWrapLines: () => void;
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-panel px-3 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
       <SegmentedControl
         value={mode}
         onValueChange={onModeChange}
         size="xs"
+        variant="recessed"
         testId="checkpoint-restore-inline-diff-mode"
         ariaLabel={t("checkpoints.restoreDiffModeAriaLabel")}
         options={[
@@ -51,6 +59,17 @@ function InlineDiffModeToolbar({
           },
         ]}
       />
+      <Button
+        type="button"
+        variant={wrapLines ? "secondary" : "ghost"}
+        size="xs"
+        aria-pressed={wrapLines}
+        onClick={onToggleWrapLines}
+        className="gap-1"
+      >
+        <WrapText className="size-3" />
+        <span>{t("checkpoints.diffWrapLines")}</span>
+      </Button>
     </div>
   );
 }
@@ -66,19 +85,26 @@ export function CheckpointRestoreInlineDiff({
   onRetry,
 }: CheckpointRestoreInlineDiffProps) {
   const { fileName } = splitCheckpointPath(file.path);
+  const [wrapLines, setWrapLines] = useState(false);
 
   return (
     <div
       data-testid="checkpoint-restore-inline-diff"
-      className="border-t border-border-subtle bg-background"
+      className="border-t border-border-subtle"
     >
-      <InlineDiffModeToolbar mode={mode} onModeChange={onModeChange} />
+      <InlineDiffModeToolbar
+        mode={mode}
+        wrapLines={wrapLines}
+        onModeChange={onModeChange}
+        onToggleWrapLines={() => setWrapLines((prev) => !prev)}
+      />
       <CheckpointDiffContent
         fileName={fileName}
         file={file}
         diff={diff}
         loading={loading}
         error={error}
+        wrapLines={wrapLines}
         variant="inline"
         testIdPrefix="checkpoint-restore-inline-diff"
         onRetry={onRetry}

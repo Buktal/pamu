@@ -22,7 +22,6 @@ import { useThreadProviderSwitch } from "@/features/threads/provider-switch";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { useNavigationStore } from "@/state";
-import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
@@ -56,13 +55,6 @@ import type { TurnFailureRecoveryActions } from "./turn/TurnFailureCard";
 import { useThreadActions } from "./useThreadActions";
 import { useThreadSearch } from "./useThreadSearch";
 
-export interface MissingWorktreeBannerRenderParams {
-  thread: Thread;
-  rebuilding: boolean;
-  rebuildError: string | null;
-  onRebuild: () => void;
-}
-
 interface ThreadViewProps {
   thread: Thread;
   workspace: Workspace | null;
@@ -83,10 +75,6 @@ interface ThreadViewProps {
   onRebuildWorktree?: (
     threadId: string,
   ) => Promise<{ ok: true } | { ok: false; errorMessage: string }>;
-  /** Optional render callback for the missing-worktree recovery banner above the timeline. */
-  renderMissingWorktreeBanner?: (
-    params: MissingWorktreeBannerRenderParams,
-  ) => ReactNode;
   /** Opens a clicked inline code review comment inside the workspace file preview pane. */
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }
@@ -97,19 +85,11 @@ function ThreadStageContent({
   summary,
   workspace,
   rows,
-  isRebuildingWorktree,
-  rebuildWorktreeError,
   streamError,
-  canStartRepairSwitch,
-  onStartRepairSwitch,
   latestTurnId,
   latestTurnFailureRecovery,
   onRelocateWorkspace,
-  onRequestDeleteThread,
-  archivedBannerExtraActions,
   threadPullRequestsSlot,
-  renderMissingWorktreeBanner,
-  onRebuildWorktree,
   search,
   actions,
   projectionActions,
@@ -118,27 +98,18 @@ function ThreadStageContent({
   handleEditAndResend,
   pendingRecovery,
   dismissRecoveryTurn,
+  hasDraft,
   onOpenCodeComment,
 }: {
   threadId: string;
   summary: ThreadProjectionSummary;
   workspace: Workspace | null;
   rows: ReturnType<typeof buildTimelineRows>;
-  isRebuildingWorktree: boolean;
-  rebuildWorktreeError: string | null;
   streamError: string | null;
-  canStartRepairSwitch: boolean;
-  onStartRepairSwitch: () => void;
   latestTurnId: string | null;
   latestTurnFailureRecovery?: TurnFailureRecoveryActions;
   onRelocateWorkspace: (workspaceId: string) => Promise<Workspace | null>;
-  onRequestDeleteThread?: (thread: Thread) => void;
-  archivedBannerExtraActions?: ReactNode;
   threadPullRequestsSlot?: ReactNode;
-  renderMissingWorktreeBanner?: (
-    params: MissingWorktreeBannerRenderParams,
-  ) => ReactNode;
-  onRebuildWorktree: () => Promise<void>;
   search: ReturnType<typeof useThreadSearch>;
   actions: ReturnType<typeof useThreadActions>;
   projectionActions: {
@@ -153,9 +124,10 @@ function ThreadStageContent({
   handleEditAndResend: (source: EditAndResendSource) => void;
   pendingRecovery: ReturnType<typeof findPendingThreadRecovery>;
   dismissRecoveryTurn: (turnId: string) => void;
+  hasDraft: boolean;
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { projectedThread, turns } = summary;
   const markdownWorkspaceCtx = useMemo(
     () =>
@@ -168,17 +140,6 @@ function ThreadStageContent({
 
   return (
     <MarkdownWorkspaceContext.Provider value={markdownWorkspaceCtx}>
-      {summary.isArchived && (
-        <ArchivedThreadBanner
-          thread={projectedThread}
-          locale={i18n.language}
-          restoring={actions.isRestoringArchive}
-          onRestore={() => void actions.handleRestoreArchived()}
-          onRequestDelete={() => onRequestDeleteThread?.(projectedThread)}
-          extraActions={archivedBannerExtraActions}
-        />
-      )}
-
       {projectedThread.importedAt !== null && (
         <ImportedThreadOriginBanner
           thread={projectedThread}
@@ -187,23 +148,9 @@ function ThreadStageContent({
       )}
 
       <ThreadTopStatusAlerts
-        isInstanceDeleted={summary.isInstanceDeleted}
-        providerLabel={summary.providerLabel}
-        canStartRepairSwitch={canStartRepairSwitch}
-        onStartRepairSwitch={onStartRepairSwitch}
         workspaceMissing={summary.workspaceMissing}
         workspace={workspace}
         onRelocateWorkspace={(id) => void onRelocateWorkspace(id)}
-        missingWorktreeBanner={
-          summary.worktreeMissing
-            ? renderMissingWorktreeBanner?.({
-                thread: projectedThread,
-                rebuilding: isRebuildingWorktree,
-                rebuildError: rebuildWorktreeError,
-                onRebuild: () => void onRebuildWorktree(),
-              })
-            : null
-        }
         streamError={streamError}
         onRetryStream={projectionActions.retryActiveSubscription}
       />
@@ -305,6 +252,7 @@ function ThreadStageContent({
           recovery={pendingRecovery}
           workspaceMissing={summary.workspaceMissing}
           isConfirming={actions.isConfirmingRecovery}
+          hasDraft={hasDraft}
           onConfirmContinue={() => void actions.handleConfirmRecovery()}
           onDismiss={() => dismissRecoveryTurn(pendingRecovery.turnId)}
         />
@@ -417,6 +365,7 @@ function ThreadViewBottomDock(params: {
   session: ReturnType<typeof useThreadComposerSession>;
   composerEditorRef: React.RefObject<ComposerEditorHandle | null>;
   isRebuildingWorktree: boolean;
+  rebuildWorktreeError: string | null;
   exitSettling: boolean;
   threadSubagents: ReturnType<typeof collectThreadSubagents>;
   dailyDriver: ReturnType<typeof useThreadDailyDriver>;
@@ -457,8 +406,13 @@ function ThreadViewBottomDock(params: {
         session: params.session,
         composerEditorRef: params.composerEditorRef,
         isRebuildingWorktree: params.isRebuildingWorktree,
+        rebuildWorktreeError: params.rebuildWorktreeError,
         exitSettling: params.exitSettling,
         canRestoreArchived: Boolean(props.onRestoreThread),
+        onRequestDeleteThread: props.onRequestDeleteThread
+          ? () => props.onRequestDeleteThread?.(summary.projectedThread)
+          : undefined,
+        archivedExtraActions: props.archivedBannerExtraActions,
         promptHistory: params.dailyDriver.promptHistory,
         followupQueue: params.dailyDriver.followupQueue,
         hasPendingRecovery: params.hasPendingRecovery,
@@ -692,19 +646,11 @@ export function ThreadView(props: ThreadViewProps) {
         summary={summary}
         workspace={workspace}
         rows={rows}
-        isRebuildingWorktree={projectionState.isRebuildingWorktree}
-        rebuildWorktreeError={projectionState.rebuildWorktreeError}
         streamError={streamError}
-        canStartRepairSwitch={providerSwitch.canStartRepairSwitch}
-        onStartRepairSwitch={providerSwitch.startRepairSwitch}
         latestTurnId={latestTurn?.id ?? null}
         latestTurnFailureRecovery={latestTurnFailureRecovery}
         onRelocateWorkspace={props.onRelocateWorkspace}
-        onRequestDeleteThread={props.onRequestDeleteThread}
-        archivedBannerExtraActions={props.archivedBannerExtraActions}
         threadPullRequestsSlot={props.threadPullRequestsSlot ?? null}
-        renderMissingWorktreeBanner={props.renderMissingWorktreeBanner}
-        onRebuildWorktree={projectionState.handleRebuildWorktree}
         search={search}
         actions={actions}
         projectionActions={projectionState.projectionActions}
@@ -713,6 +659,7 @@ export function ThreadView(props: ThreadViewProps) {
         handleEditAndResend={dailyDriver.handleEditAndResend}
         pendingRecovery={pendingRecovery}
         dismissRecoveryTurn={dismissRecoveryTurn}
+        hasDraft={session.hasUnsentDraft}
         onOpenCodeComment={props.onOpenCodeComment}
       />
       <ThreadViewBottomDock
@@ -724,6 +671,7 @@ export function ThreadView(props: ThreadViewProps) {
         session={session}
         composerEditorRef={composerEditorRef}
         isRebuildingWorktree={projectionState.isRebuildingWorktree}
+        rebuildWorktreeError={projectionState.rebuildWorktreeError}
         exitSettling={exitSettling}
         threadSubagents={threadSubagents}
         dailyDriver={dailyDriver}

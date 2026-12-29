@@ -4,7 +4,7 @@
  */
 
 import type { ProviderLaunchSpec } from "@pamu/contracts";
-import { extractErrorMessage } from "@/i18n";
+import i18n, { extractErrorMessage } from "@/i18n";
 import {
   providerCatalogQueryKey,
   type UseProviderCatalogQueryResult,
@@ -33,6 +33,6 @@ export function useProviderCatalog({
     enabled,
     allowNullWorkspace: false,
     formatError: (error) =>
-      extractErrorMessage(error) || "Catalog refresh failed",
+      extractErrorMessage(error) || i18n.t("composer.modelPickerErrorFallback"),
   });
 }

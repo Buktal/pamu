@@ -54,7 +54,7 @@ interface ApprovalInteractionCardProps {
 const IMPACT_BADGE_TONE: Record<ApprovalImpactKind, StatusBadgeTone> = {
   command: "warning",
   write: "warning",
-  network: "info",
+  network: "neutral",
   read: "neutral",
   tool: "neutral",
 };
@@ -176,9 +176,9 @@ export function ApprovalInteractionCard({
       tabIndex={-1}
       aria-label={t("thread.approvalCardTitle")}
       onKeyDown={handleCardKeyDown}
-      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex max-h-[min(72dvh,42rem)] flex-col gap-3 overflow-hidden rounded-2xl border border-border bg-popover p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <ShieldAlert className="size-4 shrink-0 text-warning-surface-foreground" />
@@ -188,13 +188,21 @@ export function ApprovalInteractionCard({
             {request.subagentOrigin && (
               <SubagentOriginBadge origin={request.subagentOrigin} />
             )}
-            <StatusBadge tone="neutral" className="font-mono text-foreground">
+            <span className="font-mono text-xs text-muted-foreground">
               {summary.toolName}
-            </StatusBadge>
-            <StatusBadge tone={IMPACT_BADGE_TONE[summary.impactKind]}>
-              <ImpactIcon />
-              <span>{t(impactMeta.labelKey)}</span>
-            </StatusBadge>
+            </span>
+            {summary.impactKind === "command" ||
+            summary.impactKind === "write" ? (
+              <StatusBadge tone={IMPACT_BADGE_TONE[summary.impactKind]}>
+                <ImpactIcon />
+                <span>{t(impactMeta.labelKey)}</span>
+              </StatusBadge>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                <ImpactIcon className="size-3.5" />
+                <span>{t(impactMeta.labelKey)}</span>
+              </span>
+            )}
             {queueCount > 1 && (
               <StatusBadge tone="neutral" className="font-normal">
                 {t("thread.interactionQueueBadge", {
@@ -219,27 +227,17 @@ export function ApprovalInteractionCard({
         </div>
 
         {(summary.reason || summary.targetSummary || summary.rawDetail) && (
-          <div className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface p-2.5">
+          <div className="flex flex-col gap-2 rounded-xl bg-surface-recessed px-3 py-2.5">
             {summary.reason && (
-              <div className="flex flex-col gap-0.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("thread.approvalReasonLabel")}
-                </span>
-                <p className="text-sm leading-relaxed text-foreground">
-                  {summary.reason}
-                </p>
-              </div>
+              <p className="text-sm leading-relaxed text-foreground">
+                {summary.reason}
+              </p>
             )}
 
             {summary.targetSummary && (
-              <div className="flex flex-col gap-0.5">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t("thread.approvalTargetLabel")}
-                </span>
-                <code className="block overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 font-mono text-xs text-foreground">
-                  {summary.targetSummary}
-                </code>
-              </div>
+              <code className="block overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-xs text-foreground">
+                {summary.targetSummary}
+              </code>
             )}
 
             {summary.rawDetail && (
@@ -268,7 +266,7 @@ export function ApprovalInteractionCard({
                   </span>
                 </CollapsibleTrigger>
                 <SmoothCollapsibleContent>
-                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-xs text-muted-foreground">
+                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] border-t border-border-subtle pt-2 font-mono text-xs text-muted-foreground">
                     {summary.rawDetail}
                   </pre>
                 </SmoothCollapsibleContent>
@@ -318,16 +316,12 @@ export function ApprovalInteractionCard({
         />
       )}
 
-      <div className="flex shrink-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-        {submitting ? (
-          <span className="inline-flex items-center gap-1.5 text-foreground">
-            <AppSpinner className="size-3" />
-            <span>{t("thread.interactionSubmitting")}</span>
-          </span>
-        ) : (
-          <span>{t("thread.approvalKeyboardHint")}</span>
-        )}
-      </div>
+      {submitting && (
+        <div className="flex shrink-0 items-center gap-1.5 text-xs text-foreground">
+          <AppSpinner className="size-3" />
+          <span>{t("thread.interactionSubmitting")}</span>
+        </div>
+      )}
     </section>
   );
 }

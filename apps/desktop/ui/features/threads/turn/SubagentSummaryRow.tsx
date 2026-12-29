@@ -197,7 +197,7 @@ export function SubagentStatusAvatar({
     <span
       data-status={status}
       className={cn(
-        "relative inline-flex size-4 shrink-0 items-center justify-center rounded-[5px]",
+        "relative inline-flex size-4 shrink-0 items-center justify-center rounded-sm",
         className,
       )}
     >
@@ -268,15 +268,10 @@ export function SubagentSummaryRow({
         >
           {item.name}
         </span>
-        {item.taskTitle && (
-          <span className="min-w-0 truncate text-subtle-foreground transition-colors group-hover/subagent:text-foreground">
-            {item.taskTitle}
-          </span>
-        )}
-        {isActive && item.summary && item.summary !== item.taskTitle && (
+        {isActive && item.summary && item.summary !== item.taskTitle ? (
           <span
             data-testid="subagent-live-step"
-            className="min-w-0 truncate text-base text-subtle-foreground"
+            className="min-w-0 flex-1 truncate text-base text-subtle-foreground"
           >
             <QueuedSummaryContent
               enabled={isActive}
@@ -288,6 +283,12 @@ export function SubagentSummaryRow({
               }
             />
           </span>
+        ) : (
+          item.taskTitle && (
+            <span className="min-w-0 truncate text-subtle-foreground transition-colors group-hover/subagent:text-foreground">
+              {item.taskTitle}
+            </span>
+          )
         )}
         {item.status !== "running" && item.status !== "completed" && (
           <span

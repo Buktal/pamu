@@ -395,6 +395,55 @@ function useSideChatPermissionMode(params: {
   return { permissionMode, handlePermissionModeChange };
 }
 
+// Tracks model and reasoning overrides for a draft or persisted side chat.
+function useSideChatExecutionSettings(params: {
+  childThreadId: string | null;
+  parentModelId?: string | null;
+  parentReasoningEffort?: string | null;
+  snapshotModelId?: string | null;
+  snapshotReasoningEffort?: string | null;
+  hasSnapshot: boolean;
+}) {
+  const [draftModelId, setDraftModelId] = useState<string | null>(
+    params.parentModelId ?? null,
+  );
+  const [draftReasoningEffort, setDraftReasoningEffort] = useState<
+    string | null
+  >(params.parentReasoningEffort ?? null);
+  const modelId = params.hasSnapshot
+    ? (params.snapshotModelId ?? null)
+    : draftModelId;
+  const reasoningEffort = params.hasSnapshot
+    ? (params.snapshotReasoningEffort ?? null)
+    : draftReasoningEffort;
+
+  const { t } = useTranslation();
+  const handleExecutionSettingsChange = useCallback(
+    async (next: {
+      modelId: string | null;
+      reasoningEffort: string | null;
+    }) => {
+      setDraftModelId(next.modelId);
+      setDraftReasoningEffort(next.reasoningEffort);
+      if (!params.childThreadId) return;
+      try {
+        await setThreadExecutionSettings({
+          threadId: params.childThreadId,
+          modelId: next.modelId,
+          reasoningEffort: next.reasoningEffort,
+        });
+      } catch (error) {
+        appToast.error(
+          extractErrorMessage(error) || t("composer.modelPickerUpdateFailed"),
+        );
+      }
+    },
+    [params.childThreadId, t],
+  );
+
+  return { modelId, reasoningEffort, handleExecutionSettingsChange };
+}
+
 // Coordinates one draft or persisted side-chat session bound to `tab`.
 export function useSideChatSession(
   tab: SideChatSidePaneTab,
@@ -404,12 +453,6 @@ export function useSideChatSession(
   >,
 ) {
   const [historyNonce, setHistoryNonce] = useState(0);
-  const [modelId, setModelId] = useState<string | null>(
-    parentThread?.modelId ?? null,
-  );
-  const [reasoningEffort, setReasoningEffort] = useState<string | null>(
-    parentThread?.reasoningEffort ?? null,
-  );
   const quoteScopeId = tab.childThreadId ?? tab.tabId;
   const quotes = useSelectionQuoteStore(
     (state) => state.quotesByScope[quoteScopeId] ?? EMPTY_QUOTES,
@@ -422,6 +465,15 @@ export function useSideChatSession(
   const parentProjection = useThreadProjection(parentThread?.id ?? null);
   const driverCapabilitiesMap = useProviderCapabilitiesMap();
   const snapshot = projection?.snapshot ?? null;
+  const { modelId, reasoningEffort, handleExecutionSettingsChange } =
+    useSideChatExecutionSettings({
+      childThreadId: tab.childThreadId,
+      parentModelId: parentThread?.modelId,
+      parentReasoningEffort: parentThread?.reasoningEffort,
+      snapshotModelId: snapshot?.thread.modelId,
+      snapshotReasoningEffort: snapshot?.thread.reasoningEffort,
+      hasSnapshot: snapshot !== null,
+    });
   const { permissionMode, handlePermissionModeChange } =
     useSideChatPermissionMode({
       childThreadId: tab.childThreadId,
@@ -506,7 +558,6 @@ export function useSideChatSession(
     handlePermissionModeChange,
     modelId,
     reasoningEffort,
-    setModelId,
-    setReasoningEffort,
+    handleExecutionSettingsChange,
   };
 }

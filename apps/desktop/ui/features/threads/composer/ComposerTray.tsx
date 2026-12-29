@@ -22,7 +22,8 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable } from "@/components/Button";
+import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
 import {
   AttachmentStrip,
   type ComposerAttachmentItem,
@@ -250,27 +251,28 @@ export function ComposerTray({
       {topNotices}
 
       {errorMessage && (
-        <div
+        <StatusAlert
+          tone="destructive"
+          density="compact"
+          flush
           data-testid={errorTestId}
-          className={cn(
-            "flex items-start justify-between gap-2 border-b border-border-subtle text-xs text-destructive-surface-foreground",
-            errorPaddingClassName,
-          )}
-        >
-          <span className="min-w-0 whitespace-pre-wrap break-words">
-            {errorMessage}
-          </span>
-          {onDismissError && (
-            <Pressable
-              type="button"
-              aria-label={t("errors.dismiss")}
-              onClick={onDismissError}
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground hover:bg-surface-hover"
-            >
-              <X className="size-3.5" />
-            </Pressable>
-          )}
-        </div>
+          description={errorMessage}
+          className={cn("border-b border-border-subtle", errorPaddingClassName)}
+          action={
+            onDismissError ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("errors.dismiss")}
+                onClick={onDismissError}
+                className="text-destructive-surface-foreground hover:bg-surface-hover"
+              >
+                <X className="size-3" />
+              </Button>
+            ) : undefined
+          }
+        />
       )}
 
       <ComposerEditor

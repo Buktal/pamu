@@ -45,16 +45,18 @@ interface AnsiOutputBoxProps {
   streaming: boolean;
   truncated: boolean;
   variant?: "card" | "inline";
+  maxHeightClassName?: string;
   className?: string;
 }
 
-// Renders Rust-parsed `AnsiSpan` segments inside a bounded 5lh scroll viewport with upward-scroll freeze.
+// Renders Rust-parsed `AnsiSpan` segments inside a bounded scroll viewport with upward-scroll freeze.
 export function AnsiOutputBox({
   text,
   spans,
   streaming,
   truncated,
   variant = "card",
+  maxHeightClassName = "max-h-[5lh]",
   className,
 }: AnsiOutputBoxProps) {
   const { t } = useTranslation();
@@ -102,7 +104,7 @@ export function AnsiOutputBox({
           onWheel={handleWheel}
           onScroll={handleScroll}
           data-testid="ansi-output-viewport"
-          className="max-h-[5lh] min-w-0 max-w-full"
+          className={cn(maxHeightClassName, "min-w-0 max-w-full")}
         >
           <pre className="pamu-terminal-body m-0 font-mono whitespace-pre-wrap break-words text-muted-foreground">
             {renderedSpans ?? text}
@@ -136,7 +138,10 @@ export function AnsiOutputBox({
         onWheel={handleWheel}
         onScroll={handleScroll}
         data-testid="ansi-output-viewport"
-        className="pamu-terminal-body m-0 max-h-[5lh] overflow-y-auto px-3 py-2 font-mono whitespace-pre-wrap break-words text-terminal-foreground"
+        className={cn(
+          "pamu-terminal-body m-0 overflow-y-auto px-3 py-2 font-mono whitespace-pre-wrap break-words text-terminal-foreground",
+          maxHeightClassName,
+        )}
       >
         {renderedSpans ?? text}
       </pre>

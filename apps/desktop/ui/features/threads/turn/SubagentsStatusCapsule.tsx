@@ -6,11 +6,12 @@
 
 import { MAX_CAPSULE_SUBAGENT_ENTRIES, type Turn } from "@pamu/contracts";
 import type { TFunction } from "i18next";
-import { AlertCircle, ChevronRight, CircleStop } from "lucide-react";
+import { AlertCircle, ChevronRight, CircleStop, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { Button, Pressable } from "@/components/Button";
+import { ScrollFadeViewport } from "@/components/motion";
 import { AppPopoverContent } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { useStatusCapsuleOpen } from "@/components/status-capsule";
@@ -24,6 +25,7 @@ import {
   SubagentStatusAvatar,
   type SubagentSummaryRowItem,
 } from "./SubagentSummaryRow";
+import { startLiveElapsedTicker } from "./TurnMessageRows";
 
 export { MAX_CAPSULE_SUBAGENT_ENTRIES };
 
@@ -244,11 +246,7 @@ export function SubagentsStatusCapsule({
 
   useEffect(() => {
     if (!open || !hasActive) return;
-    setNow(Date.now());
-    const interval = window.setInterval(() => {
-      setNow(Date.now());
-    }, 1000);
-    return () => window.clearInterval(interval);
+    return startLiveElapsedTicker(0, () => setNow(Date.now()));
   }, [hasActive, open]);
 
   if (entries.length === 0) {
@@ -259,7 +257,6 @@ export function SubagentsStatusCapsule({
     0,
     3,
   );
-  const orderedEntries = [...activeEntries, ...settledEntries];
 
   const handleOpen = (entry: SubagentCapsuleEntry) => {
     setOpen(false);
@@ -349,20 +346,48 @@ export function SubagentsStatusCapsule({
         align="center"
         sideOffset={8}
         data-testid="subagents-status-popover"
-        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg [scrollbar-gutter:stable]"
+        className="flex max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-0 overflow-hidden rounded-xl p-2 shadow-md"
       >
-        <ul className="m-0 flex list-none flex-col gap-0 p-0">
-          {orderedEntries.map((entry) => (
-            <SubagentCapsuleRow
-              key={entry.item.id}
-              entry={entry}
-              now={now}
-              controls={controls}
-              onOpen={handleOpen}
-            />
-          ))}
-        </ul>
-        <div className="mt-1 border-t border-border-subtle pt-1">
+        <div className="flex items-center gap-1.5 px-2 pt-0.5 pb-1.5 text-xs font-medium text-muted-foreground">
+          <Users className="size-3.5 shrink-0" />
+          <span>
+            {hasActive
+              ? t("subagents.activeCapsuleShortLabel")
+              : t("subagents.settledCapsuleShortLabel")}
+          </span>
+        </div>
+        <ScrollFadeViewport className="min-h-0 flex-1">
+          {activeEntries.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-0 p-0">
+              {activeEntries.map((entry) => (
+                <SubagentCapsuleRow
+                  key={entry.item.id}
+                  entry={entry}
+                  now={now}
+                  controls={controls}
+                  onOpen={handleOpen}
+                />
+              ))}
+            </ul>
+          )}
+          {activeEntries.length > 0 && settledEntries.length > 0 && (
+            <div className="my-1 border-t border-border-subtle" />
+          )}
+          {settledEntries.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-0 p-0">
+              {settledEntries.map((entry) => (
+                <SubagentCapsuleRow
+                  key={entry.item.id}
+                  entry={entry}
+                  now={now}
+                  controls={controls}
+                  onOpen={handleOpen}
+                />
+              ))}
+            </ul>
+          )}
+        </ScrollFadeViewport>
+        <div className="mt-1 shrink-0 border-t border-border-subtle pt-1">
           <Pressable
             type="button"
             data-testid="subagent-popover-open-directory"

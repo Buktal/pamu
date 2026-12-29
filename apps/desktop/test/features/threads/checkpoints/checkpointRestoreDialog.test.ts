@@ -197,10 +197,10 @@ describe("CheckpointRestoreDialogBody", () => {
     expect(zhHtml).not.toContain(
       'data-testid="checkpoint-restore-scope-toggle"',
     );
-    expect(zhHtml).toContain("还原内容");
+    expect(zhHtml).not.toContain("还原内容");
     expect(zhHtml).toContain("删除新建文件");
     expect(zhHtml).toContain("恢复已删文件");
-    expect(zhHtml).toContain("外部已修改");
+    expect(zhHtml).not.toContain("外部已修改");
     expect(zhHtml).not.toContain("编辑器未保存");
     expect(zhHtml).toContain("不支持自动恢复 Git 子模块");
     // No secondary overwrite gate when only safe files are selected.
@@ -217,7 +217,7 @@ describe("CheckpointRestoreDialogBody", () => {
     expect(enHtml).toContain("Cumulative through latest");
     expect(enHtml).toContain("Delete created file");
     expect(enHtml).toContain("Restore deleted file");
-    expect(enHtml).toContain("Modified externally");
+    expect(enHtml).not.toContain("Modified externally");
     expect(enHtml).not.toContain("Unsaved in editor");
   });
 

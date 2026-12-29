@@ -40,6 +40,9 @@ export function AssistantCodeCommentCards({
       ? t("thread.codeCommentsCountOne", { count: cards.length })
       : t("thread.codeCommentsCountMany", { count: cards.length });
 
+  const p0Count = cards.filter((card) => card.priority === 0).length;
+  const p1Count = cards.filter((card) => card.priority === 1).length;
+
   return (
     <section
       data-testid="assistant-code-comment-cards"
@@ -59,6 +62,26 @@ export function AssistantCodeCommentCards({
           )}
         />
         <span className="truncate">{heading}</span>
+        {p0Count > 0 && (
+          <span
+            className={cn(
+              "shrink-0 rounded border px-1.5 py-px text-xs font-medium tabular-nums",
+              codeCommentPriorityBadgeClass(0),
+            )}
+          >
+            P0 · {p0Count}
+          </span>
+        )}
+        {p1Count > 0 && (
+          <span
+            className={cn(
+              "shrink-0 rounded border px-1.5 py-px text-xs font-medium tabular-nums",
+              codeCommentPriorityBadgeClass(1),
+            )}
+          >
+            P1 · {p1Count}
+          </span>
+        )}
       </Pressable>
 
       {open && (

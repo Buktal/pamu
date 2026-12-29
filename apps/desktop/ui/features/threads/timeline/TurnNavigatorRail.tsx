@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Pressable } from "@/components/Button";
+import { ScrollFadeViewport } from "@/components/motion";
 import { AppHoverCardContent } from "@/components/Overlays";
 import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
 import { extractAssistantTurnMarkdown } from "@/features/threads/submission/turnHistory";
@@ -184,11 +185,12 @@ export function TurnNavigatorRail({
       data-testid="turn-navigator-rail"
       className="pointer-events-none invisible absolute inset-y-0 left-3 z-10 w-6 -translate-x-2 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none @min-[800px]/conversation:visible @min-[800px]/conversation:translate-x-0 @min-[800px]/conversation:opacity-100"
     >
-      <div
+      <ScrollFadeViewport
         ref={railScrollRef}
+        hideScrollbar
         onPointerLeave={() => setInteractionIndex(null)}
         onScroll={() => setInteractionIndex(null)}
-        className="pamu-scrollbar-hidden pointer-events-auto absolute top-1/2 left-0 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 overflow-x-hidden overflow-y-auto py-1"
+        className="pointer-events-auto absolute top-1/2 left-0 max-h-[calc(100%-6rem)] w-6 -translate-y-1/2 py-1"
       >
         <div
           className="relative w-6"
@@ -262,7 +264,9 @@ export function TurnNavigatorRail({
                           visualState.colorTone === "focus" ||
                             showScrollActiveColor
                             ? "bg-foreground"
-                            : "bg-subtle-foreground",
+                            : item.isRunning
+                              ? "bg-info"
+                              : "bg-subtle-foreground",
                         )}
                         style={{
                           opacity: showScrollActiveColor
@@ -281,15 +285,18 @@ export function TurnNavigatorRail({
                     align="start"
                     sideOffset={8}
                     data-testid="turn-navigator-preview"
-                    className="w-80 max-w-[calc(100vw-2rem)] border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+                    className="w-80 max-w-[calc(100vw-2rem)] border border-border bg-popover p-3 text-popover-foreground shadow-md"
                   >
-                    <div className="space-y-2">
-                      <p className="m-0 line-clamp-2 whitespace-pre-line text-base font-medium leading-snug text-foreground">
+                    <div className="space-y-1.5">
+                      <span className="block font-mono text-xs tabular-nums text-subtle-foreground">
+                        #{item.userTurnNumber}
+                      </span>
+                      <p className="m-0 line-clamp-2 whitespace-pre-line text-sm font-medium leading-snug text-foreground">
                         {userPreview}
                       </p>
                       <p
                         className={cn(
-                          "m-0 line-clamp-3 whitespace-pre-line text-base leading-snug",
+                          "m-0 line-clamp-3 whitespace-pre-line text-sm leading-snug",
                           item.assistantPreviewKind === "text"
                             ? "text-popover-foreground/80"
                             : "text-muted-foreground",
@@ -304,7 +311,7 @@ export function TurnNavigatorRail({
             );
           })}
         </div>
-      </div>
+      </ScrollFadeViewport>
     </nav>
   );
 }

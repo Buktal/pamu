@@ -247,7 +247,7 @@ export function SelectionQuotesStrip({
           <HoverCard key={quote.id}>
             <div
               data-testid="selection-quote-chip"
-              className="group/quote-chip inline-flex h-7 max-w-64 items-center gap-1 rounded-full bg-surface pr-1.5 pl-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
+              className="group/quote-chip inline-flex h-7 max-w-64 items-center gap-1 rounded-full bg-surface pr-1 pl-3 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover"
             >
               <HoverCardTrigger
                 delay={0}
@@ -265,7 +265,7 @@ export function SelectionQuotesStrip({
                 type="button"
                 aria-label={t("selectionBar.removeQuoteAria")}
                 onClick={() => onRemove(quote.id)}
-                className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-65 transition-[opacity,color,background-color] group-focus-within/quote-chip:opacity-100 group-hover/quote-chip:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground opacity-65 transition-[opacity,color,background-color] group-focus-within/quote-chip:opacity-100 group-hover/quote-chip:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3" />
               </Pressable>
@@ -273,7 +273,7 @@ export function SelectionQuotesStrip({
             <AppHoverCardContent
               side="top"
               align="start"
-              className="w-80 rounded-xl border border-border bg-popover p-3 text-xs shadow-md"
+              className="w-80 rounded-xl border border-border bg-popover p-3 text-sm shadow-md"
             >
               <SelectionQuoteHoverCardBody
                 quote={quote}
