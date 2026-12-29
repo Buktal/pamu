@@ -73,14 +73,10 @@ export interface AboutSettingsSectionViewProps {
 // Renders the inline status summary and contextual CTA for the current updater lifecycle state.
 function AboutUpdateStatusSummary({
   summary,
-  externalDownloadUrl,
   onOpenUpdateDialog,
-  onOpenExternalUrl,
 }: {
   summary: AboutUpdateStatusSummaryModel;
-  externalDownloadUrl: string;
   onOpenUpdateDialog: () => void;
-  onOpenExternalUrl: (url: string) => void;
 }) {
   const { t, i18n } = useTranslation();
 
@@ -94,7 +90,7 @@ function AboutUpdateStatusSummary({
           <ArrowDownToLine className="size-3 shrink-0" />
           {t("updater.statusAvailable", { version: summary.version })}
         </StatusBadge>
-        {summary.actionKind === "view_update" ? (
+        {summary.actionKind === "view_update" && (
           <Button
             type="button"
             variant="outline"
@@ -102,16 +98,6 @@ function AboutUpdateStatusSummary({
             onClick={onOpenUpdateDialog}
           >
             {t("updater.viewUpdateAction")}
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => onOpenExternalUrl(externalDownloadUrl)}
-          >
-            <ExternalLink data-icon="inline-start" />
-            {t("updater.manualDownloadAction")}
           </Button>
         )}
       </div>
@@ -340,9 +326,7 @@ function AboutVersionAndUpdateRow({
           </div>
           <AboutUpdateStatusSummary
             summary={viewModel.statusSummary}
-            externalDownloadUrl={viewModel.externalDownloadUrl}
             onOpenUpdateDialog={onOpenUpdateDialog}
-            onOpenExternalUrl={onOpenExternalUrl}
           />
         </div>
 
@@ -355,12 +339,6 @@ function AboutVersionAndUpdateRow({
       <UpdaterErrorBanner
         state={updateState}
         testId="about-update-error"
-        retryDisabled={viewModel.checkBusy}
-        onRetry={
-          viewModel.retryTarget === "dialog"
-            ? onOpenUpdateDialog
-            : onCheckForUpdates
-        }
         onReportIssue={onReportUpdateError}
       />
 
@@ -676,7 +654,7 @@ export function AboutSettingsSection({
       onOpenUpdateDialog={() => setDialogOpen(true)}
       onOpenExternalUrl={(url) =>
         void openExternalUrl(url).catch((error) => {
-          appToast.errorFromUnknown(error, "errors.openDocsFailed");
+          appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
         })
       }
       onReportBug={() => openBugReport()}

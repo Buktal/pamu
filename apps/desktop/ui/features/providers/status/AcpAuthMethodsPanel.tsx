@@ -12,7 +12,7 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
-import { LogIn, Terminal } from "lucide-react";
+import { Eye, EyeOff, LogIn, Terminal } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -108,22 +108,43 @@ function AcpEnvVarInput({
 }) {
   const { t } = useTranslation();
   const [value, setValue] = useState("");
+  const [visible, setVisible] = useState(false);
   return (
     <div className="flex w-full items-center gap-2 sm:w-80">
-      <Input
-        id={inputId}
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        aria-label={envVarName}
-        data-testid={`acp-auth-env-input-${methodId}`}
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-        placeholder={t("marketplace.acpAuthEnvVarPlaceholder", {
-          envVar: envVarName,
-        })}
-        className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground"
-      />
+      <div className="relative flex min-w-0 flex-1 items-center">
+        <Input
+          id={inputId}
+          type={visible ? "text" : "password"}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={envVarName}
+          data-testid={`acp-auth-env-input-${methodId}`}
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={t("marketplace.acpAuthEnvVarPlaceholder", {
+            envVar: envVarName,
+          })}
+          className="h-8 w-full border-input-border bg-input pr-8 font-mono text-sm text-foreground"
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={
+            visible
+              ? t("provider.secretHideValue")
+              : t("provider.secretShowValue")
+          }
+          onClick={() => setVisible((prev) => !prev)}
+          className="absolute right-1 text-subtle-foreground hover:text-foreground"
+        >
+          {visible ? (
+            <EyeOff className="size-3.5" />
+          ) : (
+            <Eye className="size-3.5" />
+          )}
+        </Button>
+      </div>
       <Button
         type="button"
         variant="outline"

@@ -112,7 +112,7 @@ function OutcomeDetailRow({
     <div
       data-testid={`import-outcome-row-${outcome.nativeSessionId}`}
       data-outcome-kind={outcome.kind}
-      className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3.5 py-3"
+      className="flex flex-col gap-1.5 rounded-lg bg-surface-recessed px-3.5 py-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -135,7 +135,7 @@ function OutcomeDetailRow({
             size="xs"
             data-testid={`import-outcome-open-${outcome.nativeSessionId}`}
             onClick={() => onJumpToThread(navigableThreadId, workspaceId)}
-            className="shrink-0 gap-1 bg-surface"
+            className="shrink-0 gap-1"
           >
             <span>
               {outcome.kind === "imported"
@@ -190,7 +190,7 @@ export function NativeSessionImportReportView({
       <div className="grid grid-cols-3 gap-2.5">
         <div
           data-testid="import-report-count-imported"
-          className="flex items-center justify-between rounded-xl border border-success/30 bg-success-surface px-3.5 py-2.5 text-success-surface-foreground"
+          className="flex items-center justify-between rounded-xl bg-success-surface px-3.5 py-2.5 text-success-surface-foreground"
         >
           <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <CheckCircle2 className="size-4 shrink-0" />
@@ -203,7 +203,7 @@ export function NativeSessionImportReportView({
 
         <div
           data-testid="import-report-count-skipped"
-          className="flex items-center justify-between rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-foreground"
+          className="flex items-center justify-between rounded-lg bg-surface-recessed px-3.5 py-2.5 text-foreground"
         >
           <span className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
             <SkipForward className="size-4 shrink-0" />
@@ -216,7 +216,7 @@ export function NativeSessionImportReportView({
 
         <div
           data-testid="import-report-count-failed"
-          className="flex items-center justify-between rounded-xl border border-destructive/30 bg-destructive-surface px-3.5 py-2.5 text-destructive-surface-foreground"
+          className="flex items-center justify-between rounded-xl bg-destructive-surface px-3.5 py-2.5 text-destructive-surface-foreground"
         >
           <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <AlertCircle className="size-4 shrink-0" />
@@ -228,7 +228,7 @@ export function NativeSessionImportReportView({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
         {report.outcomes.map((outcome) => (
           <OutcomeDetailRow
             key={outcome.nativeSessionId}

@@ -114,15 +114,6 @@ export function ProviderConfigForm({
             <h3 className="text-base font-medium text-foreground">
               {t("provider.runtimeOptionsTitle")}
             </h3>
-            {dirty && (
-              <StatusBadge
-                tone="warning"
-                shape="pill"
-                data-testid="provider-unsaved-badge"
-              >
-                {t("provider.unsavedChanges")}
-              </StatusBadge>
-            )}
           </div>
           {!shouldShowExecutableField && (
             <Button
@@ -208,34 +199,39 @@ export function ProviderConfigForm({
       {dirty && (
         <div
           data-testid="provider-save-bar"
-          className="sticky bottom-3 z-10 flex items-center justify-end gap-2 rounded-xl border border-border bg-card px-4 py-3 shadow-md"
+          className="sticky bottom-3 z-10 flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3"
         >
-          <Button
-            type="button"
-            variant="ghost"
-            size="default"
-            data-testid="provider-reset-button"
-            disabled={saving}
-            onClick={onResetDraft}
-          >
-            <RotateCcw data-icon="inline-start" />
-            {t("provider.resetChanges")}
-          </Button>
-          <Button
-            type="button"
-            variant="default"
-            size="default"
-            data-testid="provider-save-button"
-            disabled={saving || validationError !== null}
-            onClick={() => void onSave()}
-          >
-            {saving ? (
-              <AppSpinner data-icon="inline-start" />
-            ) : (
-              <Save data-icon="inline-start" />
-            )}
-            {t("provider.saveAndProbe")}
-          </Button>
+          <StatusBadge tone="warning" data-testid="provider-unsaved-badge">
+            {t("provider.unsavedChanges")}
+          </StatusBadge>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="default"
+              data-testid="provider-reset-button"
+              disabled={saving}
+              onClick={onResetDraft}
+            >
+              <RotateCcw data-icon="inline-start" />
+              {t("provider.resetChanges")}
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="default"
+              data-testid="provider-save-button"
+              disabled={saving || validationError !== null}
+              onClick={() => void onSave()}
+            >
+              {saving ? (
+                <AppSpinner data-icon="inline-start" />
+              ) : (
+                <Save data-icon="inline-start" />
+              )}
+              {t("provider.saveAndProbe")}
+            </Button>
+          </div>
         </div>
       )}
     </section>

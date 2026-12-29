@@ -184,7 +184,7 @@ describe("desktop settings extensions", () => {
     expect(shortcutsHtml).toContain("对话与输入");
     expect(shortcutsHtml).toContain("shortcut-row-composer-send");
     expect(shortcutsHtml).toContain("shortcut-row-composer-newline");
-    expect(shortcutsHtml).not.toContain("lg:grid-cols-2");
+    expect(shortcutsHtml).toContain("lg:grid-cols-2");
     expect(shortcutsHtml).toContain("pamu-kbd");
 
     const aboutHtml = renderToStaticMarkup(

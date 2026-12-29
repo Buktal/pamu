@@ -76,7 +76,7 @@ function CandidateExternalLockBanner({
           disabled={importing}
           data-testid={`native-session-import-copy-${candidate.nativeSessionId}`}
           onClick={() => onImportAsCopy(candidate)}
-          className="shrink-0 gap-1 border-warning/30 bg-card text-foreground"
+          className="shrink-0 gap-1 border-warning/30 text-foreground"
         >
           {importingCopy ? (
             <AppSpinner className="size-3" />
@@ -175,10 +175,10 @@ export function NativeSessionCandidateRow({
       data-locked={externallyLocked ? "true" : "false"}
       data-already-imported={alreadyImported ? "true" : "false"}
       className={cn(
-        "flex flex-col gap-2 rounded-xl border px-3.5 py-3 transition-colors",
+        "flex flex-col gap-2 rounded-lg border px-3.5 py-3 transition-colors",
         selected
           ? "border-border-hover bg-selected"
-          : "border-border-subtle bg-card hover:border-border",
+          : "border-transparent bg-surface-recessed hover:bg-surface-hover",
       )}
     >
       <div className="flex items-start gap-3">

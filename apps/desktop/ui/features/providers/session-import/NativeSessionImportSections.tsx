@@ -24,6 +24,7 @@ import {
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import type { ProviderInstanceState } from "@/features/providers";
+import { handleImeSafeSearchEscape } from "@/lib/ime";
 import { NativeSessionCandidateRow } from "./NativeSessionCandidateRow";
 import type {
   SessionImportScope,
@@ -55,7 +56,7 @@ export function ProviderInstanceRail({
       <span className="px-2 py-1 text-xs font-medium text-subtle-foreground">
         {t("sessionImport.providerRailLabel")}
       </span>
-      <div className="flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-y-auto md:[scrollbar-gutter:stable]">
+      <div className="flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-y-auto">
         {instances.map((entry) => {
           const isSelected = entry.instance.id === selectedInstanceId;
           const count = sessionCounts?.[entry.instance.id];
@@ -131,7 +132,8 @@ export function ImportFilterToolbar({
   onClearSelection: () => void;
   onReload: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isZh = i18n.language.startsWith("zh");
   const truncatedWsName =
     scopedWorkspaceName && scopedWorkspaceName.length > 18
       ? `${scopedWorkspaceName.slice(0, 17)}…`
@@ -144,12 +146,12 @@ export function ImportFilterToolbar({
     {
       value: "current",
       label: truncatedWsName ? (
-        <span className="inline-flex max-w-44 min-w-0 items-center gap-1">
+        <span className="inline-flex max-w-44 min-w-0 items-center gap-0.5">
           <span className="shrink-0">
             {t("sessionImport.scopeCurrentWorkspace")}
           </span>
           <span className="truncate" title={scopedWorkspaceName ?? undefined}>
-            （{truncatedWsName}）
+            {isZh ? `（${truncatedWsName}）` : ` (${truncatedWsName})`}
           </span>
         </span>
       ) : (
@@ -238,6 +240,11 @@ export function ImportFilterToolbar({
             aria-label={t("sessionImport.searchAriaLabel")}
             placeholder={t("sessionImport.searchPlaceholder")}
             onChange={(event) => onChangeKeyword(event.target.value)}
+            onKeyDown={(event) =>
+              handleImeSafeSearchEscape(event, keyword, () =>
+                onChangeKeyword(""),
+              )
+            }
           />
           {keyword.trim().length > 0 && (
             <InputGroupAddon align="inline-end">

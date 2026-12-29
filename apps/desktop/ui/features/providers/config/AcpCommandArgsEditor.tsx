@@ -35,7 +35,7 @@ export function AcpCommandArgsEditor({
   args,
   onChange,
   disabled = false,
-  framed = true,
+  framed = false,
   allowReorder = true,
   showHint = true,
   showEmptyHint = true,

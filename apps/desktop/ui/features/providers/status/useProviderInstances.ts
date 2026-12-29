@@ -171,7 +171,7 @@ export async function openProviderDocsWithToast(
   try {
     await openProviderDocs(providerId);
   } catch (error) {
-    appToast.errorFromUnknown(error, "errors.openDocsFailed");
+    appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
   }
 }
 

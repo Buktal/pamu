@@ -28,7 +28,7 @@ export function ProviderCommandLine({
       <code
         data-testid={`${testIdPrefix}-command`}
         title={command}
-        className="min-w-0 truncate font-mono text-sm text-foreground"
+        className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-sm text-foreground"
       >
         {command}
       </code>

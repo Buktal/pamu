@@ -108,8 +108,10 @@ function MarketplaceDetailHeaderCard({
     hasConfiguredInstance ? ["present"] : [],
   );
   const isInstalled = entry.versionState !== "not_installed";
-  const versionSummary =
-    formatMarketplaceVersionSummary(entry, t) ?? t(badge.labelKey);
+  const showBadge =
+    entry.versionState !== "up_to_date" &&
+    entry.versionState !== "not_installed";
+  const versionSummary = formatMarketplaceVersionSummary(entry, t);
 
   return (
     <SettingsCard divided={false} className="gap-4 p-5">
@@ -127,27 +129,33 @@ function MarketplaceDetailHeaderCard({
               <h1 className="text-xl font-semibold tracking-tight text-foreground">
                 {entry.name}
               </h1>
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
-                  badge.toneClass,
-                )}
-              >
-                <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
-                <span>{t(badge.labelKey)}</span>
-              </span>
+              {showBadge && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
+                    badge.toneClass,
+                  )}
+                >
+                  <span
+                    className={cn("size-1.5 rounded-full", badge.dotClass)}
+                  />
+                  <span>{t(badge.labelKey)}</span>
+                </span>
+              )}
             </div>
             <p className="text-sm text-muted-foreground">
               {entry.origin === "builtin"
                 ? t(PROVIDER_UI_CATALOG[entry.providerKind].subtitleKey)
                 : entry.description}
             </p>
-            <p
-              data-testid="marketplace-detail-version"
-              className="font-mono text-xs tabular-nums text-muted-foreground"
-            >
-              {versionSummary}
-            </p>
+            {(versionSummary || !showBadge) && (
+              <p
+                data-testid="marketplace-detail-version"
+                className="font-mono text-xs tabular-nums text-muted-foreground"
+              >
+                {versionSummary ?? t(badge.labelKey)}
+              </p>
+            )}
             {entry.brokenReason &&
               entry.versionState === "installed_but_broken" && (
                 <p
@@ -169,7 +177,7 @@ function MarketplaceDetailHeaderCard({
                       void onOpenExternalUrl(safeWebsite).catch((error) => {
                         appToast.errorFromUnknown(
                           error,
-                          "errors.openDocsFailed",
+                          "errors.openExternalUrlFailed",
                         );
                       });
                     }}
@@ -188,7 +196,7 @@ function MarketplaceDetailHeaderCard({
                       void onOpenExternalUrl(safeRepository).catch((error) => {
                         appToast.errorFromUnknown(
                           error,
-                          "errors.openDocsFailed",
+                          "errors.openExternalUrlFailed",
                         );
                       });
                     }}

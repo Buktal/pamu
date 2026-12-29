@@ -178,7 +178,7 @@ export function AddProviderInstanceDialogBody({
                   "flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
                   selected
                     ? "border-primary bg-selected text-foreground"
-                    : "border-border-subtle bg-panel text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+                    : "border-transparent bg-surface-recessed text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                 )}
               >
                 <AgentAvatar
@@ -446,9 +446,9 @@ export function AddProviderInstanceDialog({
       <AppDialogContent
         showCloseButton={!submitting}
         data-testid="add-provider-instance-dialog"
-        className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-lg"
+        className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
-        <AppDialogHeader>
+        <AppDialogHeader flush>
           <AppDialogTitle>{t("provider.addInstanceTitle")}</AppDialogTitle>
           <AppDialogDescription>
             {t("provider.addInstanceDescription", {
@@ -458,7 +458,7 @@ export function AddProviderInstanceDialog({
           </AppDialogDescription>
         </AppDialogHeader>
 
-        <AppDialogBody>
+        <AppDialogBody className="px-5 py-4">
           <AddProviderInstanceDialogBody
             existingInstanceCount={existingInstanceCount}
             draft={draft}
@@ -496,7 +496,7 @@ export function AddProviderInstanceDialog({
           />
         </AppDialogBody>
 
-        <AppDialogFooter className="shrink-0">
+        <AppDialogFooter flush={false} className="shrink-0">
           <Button
             type="button"
             variant="outline"

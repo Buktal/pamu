@@ -155,9 +155,10 @@ export function AppearanceSettingsSection() {
               />
             }
           />
+          <div className="p-4">
+            <CodeThemePreviewPair />
+          </div>
         </SettingsCard>
-
-        <CodeThemePreviewPair />
       </div>
     </>
   );

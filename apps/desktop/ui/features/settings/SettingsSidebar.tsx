@@ -363,7 +363,7 @@ function SettingsNavGroup({
       )}
       <div
         id={groupLabelId}
-        className="px-2.5 pb-1 text-sm font-medium text-muted-foreground max-lg:sr-only"
+        className="px-2.5 pb-1 text-xs font-medium text-muted-foreground max-lg:sr-only"
       >
         {title}
       </div>
@@ -408,7 +408,7 @@ export function SettingsSidebar({
   const isCompact = useCompactSettingsRail();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const theme = useSettingsStore((state) => state.settings.theme);
-  const cycleTheme = useSettingsStore((state) => state.cycleTheme);
+  const setTheme = useSettingsStore((state) => state.setTheme);
   const settingsSection = useNavigationStore((state) => state.settingsSection);
   const setSettingsSection = useNavigationStore(
     (state) => state.setSettingsSection,
@@ -532,7 +532,7 @@ export function SettingsSidebar({
       <div className="max-lg:hidden">
         <ShellSidebarFooter
           theme={theme}
-          onCycleTheme={() => void cycleTheme()}
+          onSelectTheme={(nextTheme) => void setTheme(nextTheme)}
           settingsActive
           onOpenSettings={() => setActiveView("home")}
         />

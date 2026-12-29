@@ -81,6 +81,7 @@ function ArchiveResults({
   isFiltered,
   actions,
   onRetry,
+  onClearFilters,
 }: {
   status: "error" | "loading" | "ready";
   hasAnyArchived: boolean;
@@ -92,6 +93,7 @@ function ArchiveResults({
   isFiltered: boolean;
   actions: ArchiveGroupActions;
   onRetry: () => void;
+  onClearFilters: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const [expansionState, setExpansionState] = useState(() =>
@@ -140,6 +142,19 @@ function ArchiveResults({
           hasAnyArchived
             ? t("archive.noMatchesDescription")
             : t("archive.emptyDescription")
+        }
+        action={
+          hasAnyArchived && isFiltered ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="archive-clear-filters"
+              onClick={onClearFilters}
+            >
+              {t("archive.clearFiltersAction")}
+            </Button>
+          ) : undefined
         }
       />
     );
@@ -482,6 +497,11 @@ export function ArchiveManagementSection({
           isFiltered={isFiltered}
           actions={groupActions}
           onRetry={() => void activeQuery.refetch()}
+          onClearFilters={() => {
+            setQuery("");
+            setDebouncedQuery("");
+            setWorkspaceFilter(ARCHIVE_WORKSPACE_FILTER_ALL);
+          }}
         />
       </section>
       <ArchiveDeleteDialogs

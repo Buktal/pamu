@@ -5,7 +5,7 @@
 
 import type { DesktopUpdateState } from "@pamu/contracts";
 import { cn } from "cn";
-import { ArrowDownToLine, LoaderCircle } from "lucide-react";
+import { ArrowDownToLine } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -13,6 +13,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import {
   formatDownloadProgressSummary,
   resolveTargetUpdateVersion,
@@ -89,7 +90,7 @@ export function UpdateStatusButtonView({
         }
       >
         {isDownloading ? (
-          <LoaderCircle aria-hidden="true" className="shrink-0 animate-spin" />
+          <AppSpinner className="size-3 shrink-0" />
         ) : (
           <ArrowDownToLine aria-hidden="true" className="shrink-0" />
         )}

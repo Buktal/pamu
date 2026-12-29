@@ -14,6 +14,7 @@ import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { ScrollFadeViewport } from "@/components/motion";
 import {
   AppDialogContent,
   AppDialogDescription,
@@ -143,7 +144,7 @@ function ImportScanWorkspacePane({
         />
       )}
 
-      <div className="pamu-scroll-fade-y flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
+      <ScrollFadeViewport className="flex min-h-0 flex-1 flex-col gap-2 pr-1 [scrollbar-gutter:auto]">
         <ImportCandidatesList
           visibleCandidates={visibleCandidates}
           selectedSet={selectedSet}
@@ -160,7 +161,7 @@ function ImportScanWorkspacePane({
           onJumpToThread={props.onJumpToThread}
           onImportAsCopy={props.onImportAsCopy}
         />
-      </div>
+      </ScrollFadeViewport>
     </>
   );
 }
@@ -332,14 +333,16 @@ export function NativeSessionImportDialog() {
       }}
     >
       <AppDialogContent
+        showCloseButton={!state.importing}
         data-testid="native-session-import-dialog"
-        className="flex h-[min(82vh,680px)] max-w-4xl flex-col gap-4 overflow-hidden sm:max-w-4xl"
+        className={
+          eligibleInstances.length === 0
+            ? "flex max-h-[85dvh] max-w-4xl flex-col gap-4 overflow-hidden sm:max-w-4xl"
+            : "flex h-[min(82vh,680px)] max-w-4xl flex-col gap-4 overflow-hidden sm:max-w-4xl"
+        }
       >
         <AppDialogHeader className="shrink-0">
-          <div className="flex items-center gap-2">
-            <Download className="size-5 shrink-0 text-muted-foreground" />
-            <AppDialogTitle>{t("sessionImport.dialogTitle")}</AppDialogTitle>
-          </div>
+          <AppDialogTitle>{t("sessionImport.dialogTitle")}</AppDialogTitle>
           <AppDialogDescription>
             {t("sessionImport.dialogDescription")}
           </AppDialogDescription>

@@ -248,11 +248,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
     async (entry: MarketplaceAgentEntry) => {
       const outcome = await catalog.addAgentToPamu(entry);
       if (outcome.status === "added") {
-        setStatusBanner({
-          tone: "info",
-          title: t("marketplace.addedNotice", { name: entry.name }),
-          showManageLink: true,
-        });
+        appToast.success(t("marketplace.addedNotice", { name: entry.name }));
         void providers.recheckInstance(outcome.instance.id);
       } else if (outcome.status === "limit_reached") {
         setStatusBanner({
@@ -323,7 +319,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
     <div
       data-testid="marketplace-page"
       data-marketplace-view={activeView}
-      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none px-4 pt-4 pb-10 [scrollbar-gutter:stable] lg:px-8"
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-x-none px-4 pt-4 pb-10 lg:px-8"
     >
       {activeView === "store" && (
         <MarketplaceStoreView
@@ -405,7 +401,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
         entry={guidanceDialog?.entry ?? null}
         action={guidanceDialog?.action ?? "install"}
         terminalRoot={terminalRoot}
-        onRefreshAgent={(agentId) => void catalog.refreshAgent(agentId)}
+        onRefreshAgent={(agentId) => catalog.refreshAgent(agentId)}
         onClose={() => setGuidanceDialog(null)}
       />
 

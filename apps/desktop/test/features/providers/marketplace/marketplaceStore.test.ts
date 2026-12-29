@@ -396,12 +396,16 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
       );
     }
 
-    // All 5 version states represented honestly
-    expect(html).toContain("已是最新");
-    expect(html).toContain("可升级");
+    // Routine states (up_to_date / not_installed) omit redundant badges; special states & upgrades remain visible
+    expect(html).not.toContain(
+      'data-testid="marketplace-version-badge-claude"',
+    );
+    expect(html).not.toContain(
+      'data-testid="marketplace-version-badge-opencode"',
+    );
+    expect(html).toContain("v0.40.0 → v0.42.0");
     expect(html).toContain("已安装（版本未知）");
     expect(html).toContain("已定位但无法运行");
-    expect(html).toContain("未安装");
     expect(html).toContain("Exited with code 127");
 
     // Allowlisted icon renders <img>, disallowed URL falls back to monogram tile
@@ -420,9 +424,9 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
       'data-testid="marketplace-card-action-binary-only-agent" data-action-kind="website"',
     );
     expect(html).toContain(
-      'data-testid="marketplace-card-action-codex" data-action-kind="manage"',
+      'data-testid="marketplace-card-action-codex" data-action-kind="upgrade"',
     );
-    expect(html).toContain('data-testid="marketplace-card-upgrade-codex"');
+    expect(html).not.toContain('data-testid="marketplace-card-upgrade-codex"');
     expect(html).toContain("line-clamp-2");
     expect(html).toContain("官网安装");
 
