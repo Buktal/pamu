@@ -10,8 +10,11 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
+  Bot,
+  Check,
   Clock,
   ExternalLink,
+  Folder,
   FolderGit2,
   FolderTree,
   GitCompareArrows,
@@ -22,7 +25,6 @@ import {
   PlusCircle,
   RotateCcw,
   Settings,
-  Sparkles,
   SquareTerminal,
   SunMoon,
   Terminal,
@@ -36,6 +38,7 @@ import { Pressable } from "@/components/Button";
 import { ShortcutKbd } from "@/components/FormField";
 import { WorkspaceFileIcon } from "@/components/file-icon/WorkspaceFileIcon";
 import { StatusAlert } from "@/components/StatusAlert";
+import { truncatePathMiddle } from "@/lib/executionRoot";
 import { formatRelativeTime } from "@/lib/format";
 import type {
   CommandPaletteEntry,
@@ -89,7 +92,7 @@ function MatchKindIcon({ kind }: { kind: ThreadSearchMatchKind }) {
   }
   if (kind === "assistant") {
     return (
-      <Sparkles
+      <Bot
         aria-hidden="true"
         className="size-4 shrink-0 text-subtle-foreground"
       />
@@ -141,7 +144,9 @@ export function CommandPaletteEntryRow({
   const { t } = useTranslation();
   const Icon =
     entry.kind === "workspace"
-      ? FolderGit2
+      ? entry.isGitRepo
+        ? FolderGit2
+        : Folder
       : entry.kind === "settings"
         ? Settings
         : (ACTION_ICON_BY_ID[entry.id] ?? Terminal);
@@ -179,11 +184,14 @@ export function CommandPaletteEntryRow({
       <div className="flex shrink-0 items-center gap-2 text-xs text-subtle-foreground">
         {entry.kind === "workspace" && (
           <>
-            <span className="max-w-48 truncate font-mono">{entry.path}</span>
+            <span title={entry.path} className="max-w-48 truncate font-mono">
+              {truncatePathMiddle(entry.path, 36)}
+            </span>
             {entry.isActive && (
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("threadSearch.activeBadge")}
-              </span>
+              <Check
+                aria-label={t("threadSearch.activeBadge")}
+                className="size-3.5 shrink-0 text-foreground"
+              />
             )}
           </>
         )}
@@ -362,7 +370,7 @@ export function CommandPaletteResultsList({
   const filesOffset = hitsOffset + groupedHits.flatHits.length;
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {groupedCommands.actions.length > 0 && (
         <div
           data-testid="command-palette-group-actions"

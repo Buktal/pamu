@@ -30,6 +30,7 @@ export type CommandPaletteEntry =
       workspaceId: string;
       name: string;
       path: string;
+      isGitRepo: boolean;
       isActive: boolean;
       execute: () => void;
     }
@@ -269,6 +270,7 @@ export function buildCommandPaletteEntries(params: {
       workspaceId: workspace.id,
       name: workspace.name,
       path: workspace.path,
+      isGitRepo: workspace.isGitRepo,
       isActive: workspace.id === activeWorkspaceId,
       execute: () => handlers.onSelectWorkspace(workspace.id),
     });

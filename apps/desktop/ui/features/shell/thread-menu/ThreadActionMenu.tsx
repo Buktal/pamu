@@ -168,7 +168,7 @@ function ThreadForkMenuItem({
           data-testid="sidebar-fork-submenu-trigger"
           className={ITEM_CLASS}
         >
-          <GitFork className="size-3.5 shrink-0" />
+          <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.forkThread")}</span>
         </SubTrigger>
         <SubContent data-testid="sidebar-fork-submenu">
@@ -177,7 +177,7 @@ function ThreadForkMenuItem({
             onClick={() => void onFork(thread, "current_root")}
             className={ITEM_CLASS}
           >
-            <FolderOpen className="size-3.5 shrink-0" />
+            <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
             <span>{t("thread.forkTargetCurrentRoot")}</span>
           </Item>
           <Item
@@ -185,7 +185,7 @@ function ThreadForkMenuItem({
             onClick={() => void onFork(thread, "new_worktree")}
             className={ITEM_CLASS}
           >
-            <FolderGit2 className="size-3.5 shrink-0" />
+            <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
             <span>{t("thread.forkTargetNewWorktree")}</span>
           </Item>
         </SubContent>
@@ -209,9 +209,9 @@ function ThreadForkMenuItem({
       className={ITEM_CLASS}
     >
       {isForking ? (
-        <AppSpinner className="size-3.5 shrink-0" />
+        <AppSpinner className="size-3.5 shrink-0 text-muted-foreground" />
       ) : (
-        <GitFork className="size-3.5 shrink-0" />
+        <GitFork className="size-3.5 shrink-0 text-muted-foreground" />
       )}
       <span>
         {isForking ? t("sidebar.forkThreadCreating") : t("sidebar.forkThread")}
@@ -250,7 +250,7 @@ function ThreadLifecycleMenuGroup({
           onClick={() => void props.onRestore?.(thread)}
           className={ITEM_CLASS}
         >
-          <ArchiveRestore className="size-3.5 shrink-0" />
+          <ArchiveRestore className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.restoreThread")}</span>
         </Item>
       </Group>
@@ -267,12 +267,12 @@ function ThreadLifecycleMenuGroup({
         >
           {isPinned ? (
             <>
-              <PinOff className="size-3.5 shrink-0" />
+              <PinOff className="size-3.5 shrink-0 text-muted-foreground" />
               <span>{t("sidebar.unpinThread")}</span>
             </>
           ) : (
             <>
-              <Pin className="size-3.5 shrink-0" />
+              <Pin className="size-3.5 shrink-0 text-muted-foreground" />
               <span>{t("sidebar.pinThread")}</span>
             </>
           )}
@@ -284,7 +284,7 @@ function ThreadLifecycleMenuGroup({
           onClick={props.onBeginRename}
           className={ITEM_CLASS}
         >
-          <Pencil className="size-3.5 shrink-0" />
+          <Pencil className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.renameThread")}</span>
         </Item>
       )}
@@ -309,7 +309,7 @@ function ThreadLifecycleMenuGroup({
           }}
           className={ITEM_CLASS}
         >
-          <Archive className="size-3.5 shrink-0" />
+          <Archive className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.archiveThread")}</span>
         </Item>
       )}
@@ -357,7 +357,7 @@ export function ThreadActionMenuItems({
           onClick={props.onRevealDirectory}
           className={ITEM_CLASS}
         >
-          <FolderOpen className="size-3.5 shrink-0" />
+          <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t(resolveRevealInFileManagerKey(props.platform))}</span>
         </Item>
         <Item
@@ -366,7 +366,7 @@ export function ThreadActionMenuItems({
           onClick={props.onCopyDirectoryPath}
           className={ITEM_CLASS}
         >
-          <Copy className="size-3.5 shrink-0" />
+          <Copy className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.copyDirectoryPath")}</span>
         </Item>
         <Item
@@ -375,7 +375,7 @@ export function ThreadActionMenuItems({
           onClick={props.onCopyLogPath}
           className={ITEM_CLASS}
         >
-          <ScrollText className="size-3.5 shrink-0" />
+          <ScrollText className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.copyLogPath")}</span>
         </Item>
         <Item
@@ -383,7 +383,7 @@ export function ThreadActionMenuItems({
           onClick={props.onCopyThreadId}
           className={ITEM_CLASS}
         >
-          <Hash className="size-3.5 shrink-0" />
+          <Hash className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("sidebar.copyThreadId")}</span>
         </Item>
       </Group>
@@ -397,7 +397,7 @@ export function ThreadActionMenuItems({
             onClick={() => props.onViewTrace?.(props.thread)}
             className={ITEM_CLASS}
           >
-            <Waypoints className="size-3.5 shrink-0" />
+            <Waypoints className="size-3.5 shrink-0 text-muted-foreground" />
             <span>{t("sidebar.viewCallTrace")}</span>
           </Item>
         )}
@@ -409,9 +409,9 @@ export function ThreadActionMenuItems({
               className={ITEM_CLASS}
             >
               {props.isExporting ? (
-                <AppSpinner className="size-3.5 shrink-0" />
+                <AppSpinner className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
-                <Download className="size-3.5 shrink-0" />
+                <Download className="size-3.5 shrink-0 text-muted-foreground" />
               )}
               <span>{t("export.action")}</span>
             </SubTrigger>
@@ -442,7 +442,7 @@ export function ThreadActionMenuItems({
           onClick={props.onReportBug}
           className={ITEM_CLASS}
         >
-          <Bug className="size-3.5 shrink-0" />
+          <Bug className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{t("titlebar.helpMenuReportBug")}</span>
         </Item>
       </Group>

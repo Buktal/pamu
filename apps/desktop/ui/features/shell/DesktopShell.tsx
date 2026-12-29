@@ -36,10 +36,7 @@ import {
   relocateWorkspaceWithPicker,
   restoreWorkspaceThread,
 } from "@/features/workspace/workspaceCommands";
-import {
-  MissingWorktreeBanner,
-  rebuildMissingThreadWorktree,
-} from "@/features/workspace/worktree-creation";
+import { rebuildMissingThreadWorktree } from "@/features/workspace/worktree-creation";
 import type { SimpleTranslateFn } from "@/i18n";
 import type { CodeReviewCommentTarget } from "@/lib/code-comments";
 import {
@@ -438,9 +435,6 @@ export function DesktopShell() {
               <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
             }
             onRebuildWorktree={rebuildMissingThreadWorktree}
-            renderMissingWorktreeBanner={(params) => (
-              <MissingWorktreeBanner {...params} />
-            )}
             onOpenCodeComment={handleOpenCodeComment}
             archivedBannerExtraActions={
               <ThreadExportMenu
@@ -478,7 +472,7 @@ export function DesktopShell() {
   const mainWorkspaceSheet = (
     <main
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-[0.5px] border-border bg-background text-foreground shadow-xs",
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-[0.5px] border-border bg-background text-foreground",
         shellChrome.sheetRadiusClass,
       )}
     >

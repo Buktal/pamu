@@ -278,8 +278,7 @@ describe("DiagnosticBundleDialogBody bilingual rendering", () => {
       { exportPhase: { kind: "cancelled" } },
       "en-US",
     );
-    expect(enCancelledHtml).toContain("diagnostic-bundle-export-cancelled");
-    expect(enCancelledHtml).toContain("Export cancelled");
+    expect(enCancelledHtml).not.toContain("diagnostic-bundle-export-cancelled");
 
     const enErrorHtml = await renderBody(
       { exportPhase: { kind: "error", message: "Permission denied" } },

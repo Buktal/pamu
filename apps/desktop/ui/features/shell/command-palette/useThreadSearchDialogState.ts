@@ -15,6 +15,7 @@ import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { searchThreads } from "@/agent/client";
+import { threadProjectionStore } from "@/agent/projection";
 import { searchWorkspaceFiles } from "@/agent/workspaceClient";
 import {
   useActiveThread,
@@ -570,10 +571,18 @@ function useActiveSearchWorkspaceContext() {
   const activeWorkspaceId = useNavigationStore(
     (state) => state.activeWorkspaceId,
   );
+  const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
   const activeWorkspace = useActiveWorkspace(workspaces);
-  const activeThread = useActiveThread(threads, []);
+  const projectedThread = activeThreadId
+    ? (threadProjectionStore.getState().projections[activeThreadId]?.snapshot
+        ?.thread ?? null)
+    : null;
+  const activeThread = useActiveThread(
+    threads,
+    projectedThread ? [projectedThread] : [],
+  );
   const activeWorktreePath =
     activeThread && activeThread.workspaceId === activeWorkspaceId
       ? (activeThread.worktreePath ?? null)

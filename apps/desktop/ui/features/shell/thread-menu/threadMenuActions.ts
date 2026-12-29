@@ -7,7 +7,7 @@
  * `pamu.log` in `apps/desktop/src-tauri/src/lifecycle/local_logs.rs`.
  */
 
-import type { HostPlatform, Thread, ThreadSnapshot } from "@pamu/contracts";
+import type { Thread, ThreadSnapshot } from "@pamu/contracts";
 import { fetchThreadSnapshot } from "@/agent/client";
 import { revealWorkspacePath } from "@/agent/shell";
 import {
@@ -20,7 +20,9 @@ import {
   joinWorkspaceAbsolutePath,
   normalizeExecutionRootPathKey,
   normalizeWorktreePath,
+  resolveRevealInFileManagerKey,
 } from "@/lib/executionRoot";
+
 import {
   appToast,
   buildThreadBugReportContext,
@@ -29,12 +31,9 @@ import {
   useNavigationStore,
 } from "@/state";
 
-const ACTIVE_LOG_FILE_NAME = "pamu.log";
+export { resolveRevealInFileManagerKey };
 
-export type RevealInFileManagerKey =
-  | "sidebar.revealInExplorer"
-  | "sidebar.revealInFinder"
-  | "sidebar.openInFileManager";
+const ACTIVE_LOG_FILE_NAME = "pamu.log";
 
 export type CopiedThreadValueKey =
   | "sidebar.copiedDirectoryPath"
@@ -70,20 +69,6 @@ export function resolveActiveLogFilePath(
   const trimmed = logDir?.trim();
   if (!trimmed) return null;
   return joinWorkspaceAbsolutePath(trimmed, ACTIVE_LOG_FILE_NAME);
-}
-
-// Selects the OS-appropriate file-manager reveal label key.
-export function resolveRevealInFileManagerKey(
-  platform: HostPlatform,
-): RevealInFileManagerKey {
-  switch (platform) {
-    case "windows":
-      return "sidebar.revealInExplorer";
-    case "macos":
-      return "sidebar.revealInFinder";
-    default:
-      return "sidebar.openInFileManager";
-  }
 }
 
 // Archives an idle thread and emits an informational toast with a one-click Undo restore action.

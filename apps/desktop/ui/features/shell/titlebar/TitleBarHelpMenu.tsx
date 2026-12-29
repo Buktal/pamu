@@ -130,14 +130,6 @@ export function TitleBarHelpMenuItems({
           <span>{t("titlebar.helpMenuExportDiagnostics")}</span>
         </AppDropdownMenuItem>
         <AppDropdownMenuItem
-          data-testid="help-menu-check-updates"
-          onClick={onCheckForUpdates}
-          className="gap-2 px-2 py-1.5"
-        >
-          <RefreshCw className="size-3.5 text-muted-foreground" />
-          <span>{t("titlebar.helpMenuCheckUpdates")}</span>
-        </AppDropdownMenuItem>
-        <AppDropdownMenuItem
           data-testid="help-menu-open-log-dir"
           disabled={!hasLogDir}
           onClick={onOpenLogDir}
@@ -151,6 +143,14 @@ export function TitleBarHelpMenuItems({
       <DropdownMenuSeparator />
 
       <DropdownMenuGroup>
+        <AppDropdownMenuItem
+          data-testid="help-menu-check-updates"
+          onClick={onCheckForUpdates}
+          className="gap-2 px-2 py-1.5"
+        >
+          <RefreshCw className="size-3.5 text-muted-foreground" />
+          <span>{t("titlebar.helpMenuCheckUpdates")}</span>
+        </AppDropdownMenuItem>
         <AppDropdownMenuItem
           data-testid="help-menu-about"
           onClick={onOpenAbout}
@@ -238,13 +238,13 @@ export function TitleBarHelpMenu() {
       hasLogDir={Boolean(hostInfo.logDir)}
       onOpenInstallGuide={() =>
         void openExternalUrl(PAMU_INSTALL_GUIDE_URL).catch((error) => {
-          appToast.errorFromUnknown(error, "errors.openDocsFailed");
+          appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
         })
       }
       onReportBug={() => openBugReport()}
       onOpenFeatureIdeas={() =>
         void openExternalUrl(PAMU_DISCUSSIONS_IDEAS_URL).catch((error) => {
-          appToast.errorFromUnknown(error, "errors.openDocsFailed");
+          appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
         })
       }
       onExportDiagnosticBundle={() => setDiagnosticBundleOpen(true)}

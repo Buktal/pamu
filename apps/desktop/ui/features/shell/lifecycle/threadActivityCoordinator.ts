@@ -138,7 +138,7 @@ function resolveThreadSummary(
     };
   }
   return {
-    title: i18n.t("sidebar.newThreadFallbackTitle", { provider: "Pamu" }),
+    title: i18n.t("thread.untitled"),
     workspaceId: hintWorkspaceId ?? null,
   };
 }

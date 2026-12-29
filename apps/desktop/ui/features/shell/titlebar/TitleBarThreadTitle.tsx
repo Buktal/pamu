@@ -162,7 +162,7 @@ export function TitleBarThreadTitle({
       appToast.error(
         validation.reason === "empty"
           ? t("sidebar.renameEmptyError")
-          : t("sidebar.renameTooLongError"),
+          : t("sidebar.renameTooLongError", { max: MAX_THREAD_TITLE_CHARS }),
       );
       inputRef.current?.focus();
       return;

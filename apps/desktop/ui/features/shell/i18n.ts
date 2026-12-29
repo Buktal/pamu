@@ -6,6 +6,10 @@ import { defineLocaleBundle } from "@/i18n/bundle";
 
 export const shellLocale = defineLocaleBundle({
   "zh-CN": {
+    common: {
+      close: "关闭",
+      retry: "重试",
+    },
     app: {
       name: "Pamu",
       tagline: "你的本地 AI 智能体工作台",
@@ -60,7 +64,7 @@ export const shellLocale = defineLocaleBundle({
       manageWorktrees: "管理工作副本",
       relocateWorkspace: "重新定位目录",
       removeWorkspace: "移除工作区",
-      workspaceMissing: "目录已移走",
+      workspaceMissing: "目录不可用",
       emptyTitle: "暂无工作区",
       noThreadsInWorkspace: "暂无对话",
       noMatchesTitle: "没有匹配项",
@@ -103,9 +107,9 @@ export const shellLocale = defineLocaleBundle({
       showMoreThreads: "显示更多（剩余 {{count}} 条）",
       renameInputLabel: "重命名对话",
       renameEmptyError: "对话标题不能为空",
-      renameTooLongError: "对话标题不能超过 120 个字符",
+      renameTooLongError: "对话标题不能超过 {{max}} 个字符",
       localLabel: "本地工作台",
-      settings: "全局设置",
+      settings: "设置",
       quickTheme: "切换外观主题",
       resizeHandle: "调整侧栏宽度",
     },
@@ -120,7 +124,7 @@ export const shellLocale = defineLocaleBundle({
       searchWorkspacesPlaceholder: "搜索工作区",
       noMatchingWorkspaces: "没有匹配的工作区",
       openWorkspaceMenuAction: "打开本地目录…",
-      workspaceMissingChip: "目录已移走 · 重新定位",
+      workspaceMissingChip: "目录不可用 · 重新定位",
       branchPlaceholder: "未绑定分支",
       switchProviderLabel: "切换当前智能体",
       manageProviders: "前往智能体市场管理…",
@@ -136,7 +140,7 @@ export const shellLocale = defineLocaleBundle({
       workspaceNotSelectedNotice:
         "{{name}} 已就绪，请先打开或选择一个本地文件夹。",
       workspaceMissingNotice:
-        "当前工作区目录已移走，请先重新定位目录后再新建对话。",
+        "当前工作区目录不可用，请先重新定位目录后再新建对话。",
       providerAuthUnknownNotice:
         "{{name}} 已就绪，选择一个文件夹即可开始（首次发送时验证登录）。",
       providerCheckingNotice: "正在检测 {{name}}，请稍候…",
@@ -157,7 +161,7 @@ export const shellLocale = defineLocaleBundle({
       close: "关闭",
       releasesAction: "版本说明",
       copyVersionAria: "复制版本号 v{{version}}",
-      copyVersionTooltip: "点击复制版本号",
+      copyVersionTooltip: "复制版本号",
       versionCopied: "已复制版本号",
       reportBugAction: "反馈问题",
     },
@@ -217,7 +221,7 @@ export const shellLocale = defineLocaleBundle({
       actionNewThread: "新建对话",
       actionOpenSchedules: "定时任务",
       actionToggleSidebar: "切换侧栏",
-      actionToggleSidePane: "切换侧面板",
+      actionToggleSidePane: "切换右侧面板",
       actionOpenFilesPane: "打开文件",
       actionOpenChangesPane: "打开变更",
       actionToggleTerminal: "切换终端",
@@ -233,7 +237,7 @@ export const shellLocale = defineLocaleBundle({
       messageMatchesHeading: "消息",
       loading: "搜索中…",
       emptyResults: "暂无相关结果",
-      truncatedNotice: "仅显示前 50 条匹配结果。",
+      truncatedNotice: "仅显示前 {{max}} 条匹配结果。",
       errorFallback: "搜索失败",
     },
     exit: {
@@ -243,6 +247,7 @@ export const shellLocale = defineLocaleBundle({
       settlingTitle: "正在安全退出…",
       settlingDescription: "正在安全结束运行中的任务，最长等待 15 秒。",
       activeTurnsHeading: "运行中的任务（{{count}}）",
+      turnStatusRunning: "运行中",
       pendingInteractionsHeading: "待处理审批与问答（{{count}}）",
       activeWorktreeCreationsHeading: "正在创建的工作副本（{{count}}）",
       worktreeCreationFallback: "工作副本",
@@ -266,35 +271,47 @@ export const shellLocale = defineLocaleBundle({
       settlingButton: "正在退出…",
     },
     uncleanExit: {
-      message: "Pamu 上次没有正常关闭。",
+      message: "Pamu 上次没有正常关闭，本地对话记录已保留。",
       exportDiagnostic: "导出诊断包",
       dismiss: "关闭提示",
     },
     deleteThreadDialog: {
       title: "永久删除此对话？",
-      description:
-        "将从本机永久移除该对话的本地记录，关联智能体的外部对话历史不受影响。此操作不可撤销。",
+      description: "永久删除本地记录（不影响外部对话历史），不可撤销。",
       loading: "正在核查关联资源…",
-      localTurnsCount: "包含 {{count}} 条本地回复记录",
+      localTurnsCount_one: "包含 {{count}} 条本地回复记录",
+      localTurnsCount_other: "包含 {{count}} 条本地回复记录",
       localTurnsZero: "尚无本地回复记录",
       activeTurnDescription:
         "当前存在运行中的任务，删除前将先终止该任务并回收后台进程。",
-      pendingInteractionsDescription:
+      pendingInteractionsDescription_one:
+        "同时关闭 {{count}} 项待处理的审批或问答请求。",
+      pendingInteractionsDescription_other:
         "同时关闭 {{count}} 项待处理的审批或问答请求。",
       cancel: "取消",
       confirm: "永久删除",
       deleting: "正在删除…",
       worktreeRemoveLabel: "同时移除关联的工作副本",
       worktreePreservesBranch: "不会删除 Git 本地分支，可随时重新检出。",
-      worktreeAutoCloseTerminals: "移除时将自动关闭 {{count}} 个绑定终端。",
+      worktreeAutoCloseTerminals_one: "移除时将自动关闭 {{count}} 个绑定终端。",
+      worktreeAutoCloseTerminals_other:
+        "移除时将自动关闭 {{count}} 个绑定终端。",
       worktreeCleanBadge: "无未提交改动",
       worktreeDirtyBadge: "未提交改动（{{count}}）",
       worktreeLockedBadge: "已锁定",
       worktreeSubmodulesBadge: "含子模块",
       worktreeDirtyCounts:
-        "包含已暂存 {{staged}}、未暂存 {{unstaged}}、未跟踪 {{untracked}} 处改动。",
+        "已暂存 {{staged}}、未暂存 {{unstaged}}、未跟踪 {{untracked}}。",
+      worktreeDirtyStaged: "暂存 {{count}}",
+      worktreeDirtyUnstaged: "未暂存 {{count}}",
+      worktreeDirtyUntracked: "未跟踪 {{count}}",
+      riskDirty: "未提交改动",
+      riskLocked: "已锁定",
+      riskSubmodules: "含子模块",
       worktreeDirtyWarning:
         "该工作副本存在未提交改动、锁定或子模块，默认不勾选；如需一并清理请手动勾选。",
+      worktreeDirtyWarningDynamic:
+        "包含{{reasons}}，默认不勾选；如需一并清理请手动勾选。",
       worktreeForceDiscardWarning:
         "已勾选强制移除：删除对话后将同时丢弃上述未提交改动并永久删除该工作副本目录。",
       worktreeBlockedHeading: "当前被以下占用项阻塞，暂不可联动移除：",
@@ -310,8 +327,11 @@ export const shellLocale = defineLocaleBundle({
     batchDeleteDialog: {
       title: "永久删除所选归档对话？",
       description:
-        "将从本机永久移除所选归档对话的本地记录并回收存储空间，关联智能体的外部对话历史不受影响。此操作不可撤销。",
-      summaryCounts: "共 {{threads}} 个归档对话 · {{turns}} 条本地回复记录",
+        "永久删除所选归档的本地记录并回收空间（不影响外部对话历史），不可撤销。",
+      archivedChatsCount_one: "共 {{count}} 个归档对话",
+      archivedChatsCount_other: "共 {{count}} 个归档对话",
+      summaryTurnsCount_one: "{{count}} 条本地回复记录",
+      summaryTurnsCount_other: "{{count}} 条本地回复记录",
       confirm: "永久删除（{{count}}）",
     },
     workspaceRemove: {
@@ -326,6 +346,10 @@ export const shellLocale = defineLocaleBundle({
     },
   },
   "en-US": {
+    common: {
+      close: "Close",
+      retry: "Retry",
+    },
     app: {
       name: "Pamu",
       tagline: "Your local AI agent workspace",
@@ -380,7 +404,7 @@ export const shellLocale = defineLocaleBundle({
       manageWorktrees: "Manage worktrees",
       relocateWorkspace: "Relocate folder",
       removeWorkspace: "Remove workspace",
-      workspaceMissing: "Moved",
+      workspaceMissing: "Unavailable",
       emptyTitle: "No workspaces yet",
       noThreadsInWorkspace: "No chats yet",
       noMatchesTitle: "No matches",
@@ -424,10 +448,10 @@ export const shellLocale = defineLocaleBundle({
       showMoreThreads: "Show more ({{count}} remaining)",
       renameInputLabel: "Rename chat",
       renameEmptyError: "Title cannot be empty",
-      renameTooLongError: "Title cannot exceed 120 characters",
+      renameTooLongError: "Title cannot exceed {{max}} characters",
       localLabel: "Local workbench",
       settings: "Settings",
-      quickTheme: "Cycle theme",
+      quickTheme: "Theme",
       resizeHandle: "Resize sidebar",
     },
     home: {
@@ -441,7 +465,7 @@ export const shellLocale = defineLocaleBundle({
       searchWorkspacesPlaceholder: "Search workspaces",
       noMatchingWorkspaces: "No matching workspaces",
       openWorkspaceMenuAction: "Open local folder…",
-      workspaceMissingChip: "Folder moved · Relocate",
+      workspaceMissingChip: "Folder unavailable · Relocate",
       branchPlaceholder: "No branch",
       switchProviderLabel: "Switch active agent",
       manageProviders: "Manage in Agent Marketplace…",
@@ -457,7 +481,7 @@ export const shellLocale = defineLocaleBundle({
       workspaceNotSelectedNotice:
         "{{name}} is ready — open or select a local folder first.",
       workspaceMissingNotice:
-        "This workspace folder was moved. Relocate it before starting a chat.",
+        "This workspace folder is unavailable. Relocate it before starting a chat.",
       providerAuthUnknownNotice:
         "{{name}} is ready — select a folder to start (sign-in is verified on your first message).",
       providerCheckingNotice: "Checking {{name}} availability…",
@@ -480,7 +504,7 @@ export const shellLocale = defineLocaleBundle({
       close: "Close",
       releasesAction: "Release notes",
       copyVersionAria: "Copy version v{{version}}",
-      copyVersionTooltip: "Click to copy version",
+      copyVersionTooltip: "Copy version",
       versionCopied: "Version copied",
       reportBugAction: "Report issue",
     },
@@ -542,7 +566,7 @@ export const shellLocale = defineLocaleBundle({
       actionNewThread: "New chat",
       actionOpenSchedules: "Scheduled tasks",
       actionToggleSidebar: "Toggle sidebar",
-      actionToggleSidePane: "Toggle side panel",
+      actionToggleSidePane: "Toggle right side pane",
       actionOpenFilesPane: "Open files",
       actionOpenChangesPane: "Open changes",
       actionToggleTerminal: "Toggle terminal",
@@ -558,7 +582,7 @@ export const shellLocale = defineLocaleBundle({
       messageMatchesHeading: "Messages",
       loading: "Searching…",
       emptyResults: "No results found",
-      truncatedNotice: "Showing the first 50 matches.",
+      truncatedNotice: "Showing the first {{max}} matches.",
       errorFallback: "Search failed",
     },
     exit: {
@@ -568,6 +592,7 @@ export const shellLocale = defineLocaleBundle({
       settlingTitle: "Shutting down safely…",
       settlingDescription: "Safely stopping active tasks (up to 15 seconds).",
       activeTurnsHeading: "Active tasks ({{count}})",
+      turnStatusRunning: "Running",
       pendingInteractionsHeading: "Pending approvals & questions ({{count}})",
       activeWorktreeCreationsHeading:
         "Worktree creations in progress ({{count}})",
@@ -594,37 +619,51 @@ export const shellLocale = defineLocaleBundle({
       settlingButton: "Quitting…",
     },
     uncleanExit: {
-      message: "Pamu didn't close properly last time.",
+      message:
+        "Pamu didn't close properly last time. Your local chats are safe.",
       exportDiagnostic: "Export diagnostics",
       dismiss: "Dismiss",
     },
     deleteThreadDialog: {
       title: "Permanently delete this chat?",
       description:
-        "Permanently removes local records for this chat from this device without affecting external agent chat history. This action cannot be undone.",
+        "Permanently removes local records (external chat history is unaffected). This cannot be undone.",
       loading: "Checking linked resources…",
-      localTurnsCount: "{{count}} local reply record(s)",
+      localTurnsCount_one: "{{count}} local reply record",
+      localTurnsCount_other: "{{count}} local reply records",
       localTurnsZero: "No local reply records",
       activeTurnDescription:
         "An active task is running and will be stopped before deletion.",
-      pendingInteractionsDescription:
-        "{{count}} pending approval or question request(s) will also be closed.",
+      pendingInteractionsDescription_one:
+        "{{count}} pending approval or question request will also be closed.",
+      pendingInteractionsDescription_other:
+        "{{count}} pending approval or question requests will also be closed.",
       cancel: "Cancel",
       confirm: "Delete permanently",
       deleting: "Deleting…",
       worktreeRemoveLabel: "Also remove the dedicated worktree copy",
       worktreePreservesBranch:
         "The local Git branch is preserved and can be checked out again anytime.",
-      worktreeAutoCloseTerminals:
-        "Automatically closes {{count}} bound terminal(s) on removal.",
+      worktreeAutoCloseTerminals_one:
+        "Automatically closes {{count}} bound terminal on removal.",
+      worktreeAutoCloseTerminals_other:
+        "Automatically closes {{count}} bound terminals on removal.",
       worktreeCleanBadge: "Clean",
       worktreeDirtyBadge: "Uncommitted ({{count}})",
       worktreeLockedBadge: "Locked",
       worktreeSubmodulesBadge: "Submodules",
       worktreeDirtyCounts:
-        "Includes {{staged}} staged, {{unstaged}} unstaged, and {{untracked}} untracked change(s).",
+        "{{staged}} staged, {{unstaged}} unstaged, {{untracked}} untracked.",
+      worktreeDirtyStaged: "{{count}} staged",
+      worktreeDirtyUnstaged: "{{count}} unstaged",
+      worktreeDirtyUntracked: "{{count}} untracked",
+      riskDirty: "uncommitted changes",
+      riskLocked: "a lock",
+      riskSubmodules: "submodules",
       worktreeDirtyWarning:
         "This worktree copy has uncommitted changes, a lock, or submodules and is unchecked by default. Check it only if you want to remove it together.",
+      worktreeDirtyWarningDynamic:
+        "Contains {{reasons}}, so it is unchecked by default. Check it only to remove it too.",
       worktreeForceDiscardWarning:
         "Force removal enabled: deleting this chat will also discard those uncommitted changes and permanently delete the worktree directory.",
       worktreeBlockedHeading:
@@ -641,9 +680,11 @@ export const shellLocale = defineLocaleBundle({
     batchDeleteDialog: {
       title: "Permanently delete archived chats?",
       description:
-        "Permanently removes local records for the selected archived chats and reclaims storage without affecting external agent chat history. This action cannot be undone.",
-      summaryCounts:
-        "{{threads}} archived chat(s) · {{turns}} local reply record(s)",
+        "Permanently removes local records and reclaims storage (external chat history is unaffected). This cannot be undone.",
+      archivedChatsCount_one: "{{count}} archived chat",
+      archivedChatsCount_other: "{{count}} archived chats",
+      summaryTurnsCount_one: "{{count}} local reply record",
+      summaryTurnsCount_other: "{{count}} local reply records",
       confirm: "Delete permanently ({{count}})",
     },
     workspaceRemove: {
