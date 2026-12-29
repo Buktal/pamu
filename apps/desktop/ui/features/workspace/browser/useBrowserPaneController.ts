@@ -2,11 +2,11 @@
  * Per-tab controller hook synchronizing address bar input, navigation/history commands,
  * element-picker toggle state, and zoom-adjusted native child WebView bounds.
  */
-import type { BrowserViewportBounds } from "@pamu/contracts";
 import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -30,40 +30,21 @@ import {
 import {
   appToast,
   type BrowserSidePaneTab,
-  selectIsNativeWebviewOccluded,
+  selectIsBlockingModalOpen,
   useDialogStore,
   useLayoutStore,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-
-const HIDDEN_BOUNDS: BrowserViewportBounds = {
-  x: 0,
-  y: 0,
-  width: 0,
-  height: 0,
-  visible: false,
-};
+import {
+  createBrowserBoundsPump,
+  doesFloatingOverlayOccludeRect,
+  HIDDEN_BROWSER_BOUNDS,
+  measureClippedCssViewportRect,
+  measureClippedViewportBounds,
+} from "./browserViewportSync";
 
 let explicitNavCounter = 1;
-
-// Measures a viewport container's logical rectangle scaled by the active WebView zoom factor.
-function measureViewportBounds(
-  element: HTMLDivElement | null,
-  visible: boolean,
-  zoomFactor: number,
-): BrowserViewportBounds {
-  if (!element || !visible) return HIDDEN_BOUNDS;
-  const rect = element.getBoundingClientRect();
-  if (rect.width < 2 || rect.height < 2) return HIDDEN_BOUNDS;
-  return {
-    x: rect.left * zoomFactor,
-    y: rect.top * zoomFactor,
-    width: rect.width * zoomFactor,
-    height: rect.height * zoomFactor,
-    visible: true,
-  };
-}
 
 // Tracks host picker events and manages element-picker active state for one browser tab.
 function useBrowserPickerState(
@@ -108,48 +89,194 @@ function useBrowserPickerState(
   return { isPickingElement, setIsPickingElement, toggleElementPicker };
 }
 
-// Tracks viewport/window resize updates to push zoom-adjusted native child WebView bounds.
+// Reports whether any open floating overlay geometrically overlaps the browser viewport stage.
+function useFloatingOverlayOcclusion(
+  viewportRef: RefObject<HTMLDivElement | null>,
+  activeFloatingOverlays: ReadonlyMap<string, HTMLElement | null>,
+): boolean {
+  const [occluded, setOccluded] = useState(false);
+
+  useEffect(() => {
+    if (activeFloatingOverlays.size === 0) {
+      setOccluded(false);
+      return;
+    }
+    const evaluate = () => {
+      const viewport = viewportRef.current;
+      if (!viewport) {
+        setOccluded((prev) => (prev ? false : prev));
+        return;
+      }
+      const clipped = measureClippedCssViewportRect(viewport);
+      if (!clipped) {
+        setOccluded((prev) => (prev ? false : prev));
+        return;
+      }
+      const next = doesFloatingOverlayOccludeRect(
+        activeFloatingOverlays,
+        clipped,
+      );
+      setOccluded((prev) => (prev === next ? prev : next));
+    };
+    evaluate();
+    const rafId = requestAnimationFrame(evaluate);
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(evaluate)
+        : null;
+    const mutationObserver =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(evaluate)
+        : null;
+    const viewport = viewportRef.current;
+    if (viewport) resizeObserver?.observe(viewport);
+    for (const element of activeFloatingOverlays.values()) {
+      if (!element) continue;
+      resizeObserver?.observe(element);
+      mutationObserver?.observe(element, {
+        attributes: true,
+        attributeFilter: [
+          "style",
+          "class",
+          "hidden",
+          "data-state",
+          "data-side",
+          "data-open",
+          "data-closed",
+        ],
+        childList: true,
+        subtree: true,
+      });
+      if (element.parentElement) {
+        mutationObserver?.observe(element.parentElement, {
+          attributes: true,
+          attributeFilter: ["style", "data-side", "data-open", "data-closed"],
+        });
+      }
+    }
+    window.addEventListener("resize", evaluate);
+    window.addEventListener("scroll", evaluate, true);
+    return () => {
+      cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener("resize", evaluate);
+      window.removeEventListener("scroll", evaluate, true);
+    };
+  }, [activeFloatingOverlays, viewportRef]);
+
+  return activeFloatingOverlays.size > 0 && occluded;
+}
+
+// Tracks viewport, pane, sidebar, and transition updates via a single-flight latest-wins bounds pump.
 function useBrowserViewportSync(
   tabId: string,
   viewportRef: RefObject<HTMLDivElement | null>,
   canRenderNative: boolean,
   zoomFactor: number,
 ) {
-  const pushCurrentBounds = useCallback(() => {
-    const bounds = measureViewportBounds(
-      viewportRef.current,
-      canRenderNative,
-      zoomFactor,
-    );
-    void syncBrowserPreviewBounds({ tabId, bounds }).catch(() => {});
-  }, [canRenderNative, tabId, viewportRef, zoomFactor]);
+  const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
+  const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
+  const sidePaneFullView = useLayoutStore((state) => state.sidePaneFullView);
+  const fullViewSurface = useLayoutStore((state) => state.fullViewSurface);
+  const isShellResizing = useLayoutStore(
+    (state) => state.sidebarResizing || state.sidePaneResizing,
+  );
+  const stateRef = useRef({ canRenderNative, zoomFactor });
+  stateRef.current = { canRenderNative, zoomFactor };
+  const pumpRef = useRef<ReturnType<typeof createBrowserBoundsPump> | null>(
+    null,
+  );
 
   useEffect(() => {
-    let rafId: number | null = null;
-    const scheduleSync = () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        rafId = null;
-        pushCurrentBounds();
-      });
-    };
-    scheduleSync();
-    const element = viewportRef.current;
+    const pump = createBrowserBoundsPump({
+      measure: () =>
+        measureClippedViewportBounds(
+          viewportRef.current,
+          stateRef.current.canRenderNative,
+          stateRef.current.zoomFactor,
+        ),
+      send: (bounds) => syncBrowserPreviewBounds({ tabId, bounds }),
+    });
+    pumpRef.current = pump;
+    pump.syncNow();
+
+    const sync = () => pump.syncNow();
+    const sidePane = viewportRef.current?.closest<HTMLElement>(
+      '[data-shell-region="workspace-side-pane"]',
+    );
+    const sidebarFrame = document.querySelector<HTMLElement>(
+      '[data-shell-region="shell-sidebar-frame"]',
+    );
     const observer =
-      element && typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(scheduleSync)
-        : null;
-    if (element) observer?.observe(element);
-    window.addEventListener("resize", scheduleSync);
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    for (const node of [
+      viewportRef.current,
+      sidePane,
+      sidebarFrame,
+      document.documentElement,
+    ]) {
+      if (node) observer?.observe(node);
+    }
+    const visualViewport = window.visualViewport;
+    window.addEventListener("resize", sync);
+    visualViewport?.addEventListener("resize", sync);
+    for (const node of [sidePane, sidebarFrame]) {
+      node?.addEventListener("transitionend", sync);
+      node?.addEventListener("transitioncancel", sync);
+    }
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      pump.dispose();
+      pumpRef.current = null;
       observer?.disconnect();
-      window.removeEventListener("resize", scheduleSync);
-      void syncBrowserPreviewBounds({ tabId, bounds: HIDDEN_BOUNDS }).catch(
-        () => {},
-      );
+      window.removeEventListener("resize", sync);
+      visualViewport?.removeEventListener("resize", sync);
+      for (const node of [sidePane, sidebarFrame]) {
+        node?.removeEventListener("transitionend", sync);
+        node?.removeEventListener("transitioncancel", sync);
+      }
+      void syncBrowserPreviewBounds({
+        tabId,
+        bounds: HIDDEN_BROWSER_BOUNDS,
+      }).catch(() => {});
     };
-  }, [pushCurrentBounds, tabId, viewportRef]);
+  }, [tabId, viewportRef]);
+
+  useLayoutEffect(() => {
+    if (!canRenderNative) {
+      pumpRef.current?.hideNow();
+      return;
+    }
+    void sidebarOpen;
+    void sidePaneOpen;
+    void sidePaneFullView;
+    void fullViewSurface;
+    void zoomFactor;
+    pumpRef.current?.syncNow();
+    const rafId = requestAnimationFrame(() => pumpRef.current?.syncNow());
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    canRenderNative,
+    fullViewSurface,
+    sidebarOpen,
+    sidePaneFullView,
+    sidePaneOpen,
+    zoomFactor,
+  ]);
+
+  useEffect(() => {
+    if (!isShellResizing || !canRenderNative) return;
+    let rafId = 0;
+    const tick = () => {
+      pumpRef.current?.syncNow();
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      pumpRef.current?.syncNow();
+    };
+  }, [canRenderNative, isShellResizing]);
 }
 
 // Drives explicit host navigation requests strictly on `navigationSeq` increments (never redirects).
@@ -173,11 +300,11 @@ function useBrowserNavigationEffect(params: {
       void navigateBrowserPreview({
         tabId: tab.tabId,
         url: DEFAULT_BROWSER_URL,
-        bounds: HIDDEN_BOUNDS,
+        bounds: HIDDEN_BROWSER_BOUNDS,
       }).catch(() => {});
       return;
     }
-    const bounds = measureViewportBounds(
+    const bounds = measureClippedViewportBounds(
       viewportRef.current,
       canRenderNative,
       zoomFactor,
@@ -214,12 +341,25 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
   const activeView = useNavigationStore((state) => state.activeView);
   const sidePaneOpen = useLayoutStore((state) => state.sidePaneOpen);
   const activeTabId = useLayoutStore((state) => state.activeSidePaneTabId);
-  const occluded = useDialogStore(selectIsNativeWebviewOccluded);
+  const hiddenByConversationFullView = useLayoutStore(
+    (state) =>
+      state.sidePaneFullView && state.fullViewSurface === "conversation",
+  );
+  const isBlockingModal = useDialogStore(selectIsBlockingModalOpen);
+  const activeFloatingOverlays = useDialogStore(
+    (state) => state.activeFloatingOverlays,
+  );
+  const floatingOccluded = useFloatingOverlayOcclusion(
+    viewportRef,
+    activeFloatingOverlays,
+  );
+  const occluded = isBlockingModal || floatingOccluded;
   const zoomPercent = useSettingsStore((state) => state.settings.uiZoomPercent);
   const zoomFactor = (zoomPercent > 0 ? zoomPercent : 100) / 100;
   const isTabVisible =
     activeView === "home" &&
     sidePaneOpen &&
+    !hiddenByConversationFullView &&
     activeTabId === tab.tabId &&
     !occluded;
   const canRenderNative =
@@ -268,10 +408,11 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
       );
       useLayoutStore.getState().updateBrowserTabState(tab.tabId, {
         url: normalized.url,
+        ...(normalized.url !== tab.url ? { sourceFile: null } : {}),
         navigationSeq: Date.now() * 1000 + (explicitNavCounter % 1000),
       });
     },
-    [picker.setIsPickingElement, t, tab.tabId],
+    [picker.setIsPickingElement, t, tab.tabId, tab.url],
   );
 
   return {

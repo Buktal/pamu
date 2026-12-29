@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use pamu_agent_runtime::host_contracts::MAX_BROWSER_LOCAL_ASSET_BYTES;
+use pamu_agent_runtime::host_contracts::{BrowserViewportBounds, MAX_BROWSER_LOCAL_ASSET_BYTES};
 use tauri::Url;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -11,6 +11,9 @@ use tokio::{
 };
 
 use super::{
+    bounds::{
+        AppliedWebviewState, PhysicalBoundsRect, compute_physical_bounds, plan_webview_bounds_ops,
+    },
     local_server::LocalPreviewServer,
     picker_script::{PickerPollStatus, parse_picker_poll_output},
     url_policy::{
@@ -202,4 +205,110 @@ async fn local_preview_server_serves_assets_and_blocks_traversal_and_oversized_f
     }
 
     server.shutdown();
+}
+
+#[test]
+fn physical_bounds_snap_outer_edges_across_dpi_scales_and_reject_hidden_or_invalid() {
+    let bounds = BrowserViewportBounds {
+        x: 700.4,
+        y: 88.4,
+        width: 499.6,
+        height: 600.4,
+        visible: true,
+    };
+    assert_eq!(
+        compute_physical_bounds(&bounds, 1.0),
+        Some(PhysicalBoundsRect {
+            x: 700,
+            y: 88,
+            width: 500,
+            height: 601,
+        })
+    );
+    assert_eq!(
+        compute_physical_bounds(&bounds, 1.25),
+        Some(PhysicalBoundsRect {
+            x: 876,
+            y: 111,
+            width: 624,
+            height: 750,
+        })
+    );
+    assert_eq!(
+        compute_physical_bounds(&bounds, 1.5),
+        Some(PhysicalBoundsRect {
+            x: 1051,
+            y: 133,
+            width: 749,
+            height: 900,
+        })
+    );
+
+    for rejected in [
+        BrowserViewportBounds {
+            visible: false,
+            ..bounds.clone()
+        },
+        BrowserViewportBounds {
+            width: 1.5,
+            ..bounds.clone()
+        },
+        BrowserViewportBounds {
+            x: f64::NAN,
+            ..bounds.clone()
+        },
+    ] {
+        assert_eq!(compute_physical_bounds(&rejected, 1.25), None);
+    }
+}
+
+#[test]
+fn webview_bounds_planner_skips_redundant_show_hide_and_unchanged_rects() {
+    let r1 = PhysicalBoundsRect {
+        x: 700,
+        y: 88,
+        width: 480,
+        height: 600,
+    };
+    let r2 = PhysicalBoundsRect {
+        x: 640,
+        y: 88,
+        width: 540,
+        height: 600,
+    };
+
+    // Hidden -> visible sets bounds and shows once.
+    let shown = plan_webview_bounds_ops(AppliedWebviewState::default(), Some(r1));
+    assert_eq!(shown.set_bounds, Some(r1));
+    assert!(shown.show);
+    assert!(!shown.hide);
+    assert_eq!(
+        shown.next_state,
+        AppliedWebviewState {
+            rect: Some(r1),
+            visible: true,
+        }
+    );
+
+    // Visible unchanged is a complete no-op.
+    let noop = plan_webview_bounds_ops(shown.next_state, Some(r1));
+    assert_eq!(noop.set_bounds, None);
+    assert!(!noop.show);
+    assert!(!noop.hide);
+
+    // Resizing while already visible updates bounds without calling show().
+    let resized = plan_webview_bounds_ops(shown.next_state, Some(r2));
+    assert_eq!(resized.set_bounds, Some(r2));
+    assert!(!resized.show);
+    assert!(!resized.hide);
+
+    // Visible -> hidden hides once; repeated hides are no-ops.
+    let hidden = plan_webview_bounds_ops(resized.next_state, None);
+    assert_eq!(hidden.set_bounds, None);
+    assert!(!hidden.show);
+    assert!(hidden.hide);
+    let hidden_again = plan_webview_bounds_ops(hidden.next_state, None);
+    assert_eq!(hidden_again.set_bounds, None);
+    assert!(!hidden_again.show);
+    assert!(!hidden_again.hide);
 }

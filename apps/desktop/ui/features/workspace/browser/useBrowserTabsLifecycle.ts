@@ -21,20 +21,26 @@ import {
   appToast,
   createSelectionQuoteId,
   homeQuoteScope,
-  selectIsNativeWebviewOccluded,
+  selectIsBlockingModalOpen,
   useDialogStore,
   useLayoutStore,
   useNavigationStore,
   useSelectionQuoteStore,
 } from "@/state";
+import { HIDDEN_BROWSER_BOUNDS } from "./browserViewportSync";
 
-const HIDDEN_BOUNDS = {
-  x: 0,
-  y: 0,
-  width: 0,
-  height: 0,
-  visible: false,
-} as const;
+// Compares two URLs ignoring only fragment (`#hash`) differences.
+function isSameUrlWithoutHash(a: string, b: string): boolean {
+  try {
+    const parsedA = new URL(a);
+    const parsedB = new URL(b);
+    parsedA.hash = "";
+    parsedB.hash = "";
+    return parsedA.toString() === parsedB.toString();
+  } catch {
+    return a.split("#")[0] === b.split("#")[0];
+  }
+}
 
 export interface UseBrowserTabsLifecycleParams {
   showRightSidePane: boolean;
@@ -50,9 +56,13 @@ function handleBrowserHostEvent(
   const layout = useLayoutStore.getState();
   if (event.type === "navigated") {
     const current = layout.browserTabs.find((tab) => tab.tabId === event.tabId);
+    const shouldClearSource =
+      Boolean(current?.sourceFile) &&
+      !isSameUrlWithoutHash(current?.url ?? "", event.url);
     layout.updateBrowserTabState(event.tabId, {
       url: event.url,
       isLoading: event.isLoading,
+      ...(shouldClearSource ? { sourceFile: null } : {}),
       title: formatBrowserTabTitle({
         title: current?.url === event.url ? current.title : null,
         url: event.url,
@@ -99,7 +109,11 @@ export function useBrowserTabsLifecycle({
   const activeSidePaneTabId = useLayoutStore(
     (state) => state.activeSidePaneTabId,
   );
-  const occluded = useDialogStore(selectIsNativeWebviewOccluded);
+  const hiddenByConversationFullView = useLayoutStore(
+    (state) =>
+      state.sidePaneFullView && state.fullViewSurface === "conversation",
+  );
+  const occluded = useDialogStore(selectIsBlockingModalOpen);
   const activeThreadIdRef = useRef(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
   const previousTabIdsRef = useRef<Set<string>>(new Set());
@@ -127,12 +141,23 @@ export function useBrowserTabsLifecycle({
 
   useEffect(() => {
     for (const tab of browserTabs) {
-      if (!showRightSidePane || occluded || tab.tabId !== activeSidePaneTabId) {
+      if (
+        !showRightSidePane ||
+        hiddenByConversationFullView ||
+        occluded ||
+        tab.tabId !== activeSidePaneTabId
+      ) {
         void syncBrowserPreviewBounds({
           tabId: tab.tabId,
-          bounds: HIDDEN_BOUNDS,
+          bounds: HIDDEN_BROWSER_BOUNDS,
         }).catch(() => {});
       }
     }
-  }, [activeSidePaneTabId, occluded, browserTabs, showRightSidePane]);
+  }, [
+    activeSidePaneTabId,
+    hiddenByConversationFullView,
+    occluded,
+    browserTabs,
+    showRightSidePane,
+  ]);
 }

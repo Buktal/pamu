@@ -1,6 +1,7 @@
 //! Manages right-pane native child WebViews (bounded at `MAX_OPEN_BROWSER_TABS` LRU slots),
 //! read-only loopback HTML previews, and cancellable cross-origin DOM element-picker polling.
 
+mod bounds;
 mod local_server;
 mod picker_script;
 mod url_policy;
@@ -19,13 +20,17 @@ use pamu_agent_runtime::host_contracts::{
     BrowserPreviewEventPayload, BrowserViewportBounds, MAX_OPEN_BROWSER_TABS,
 };
 use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Rect, Url, Webview, Window,
+    AppHandle, LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Url, Webview, Window,
     webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
 };
 use tauri_specta::Event;
 use tokio::{sync::oneshot, task::AbortHandle};
 
 use self::{
+    bounds::{
+        AppliedWebviewState, BoundsDrainWork, apply_bounds_ops, compute_physical_bounds,
+        plan_webview_bounds_ops,
+    },
     local_server::LocalPreviewServer,
     picker_script::{
         CANCEL_ELEMENT_PICKER_SCRIPT, INSTALL_ELEMENT_PICKER_SCRIPT, POLL_ELEMENT_PICKER_SCRIPT,
@@ -39,12 +44,15 @@ use crate::{ipc::events::BrowserPreviewPushEvent, lifecycle::MAIN_WINDOW};
 
 const PICKER_POLL_INTERVAL: Duration = Duration::from_millis(75);
 const PICKER_MAX_POLL_TICKS: usize = 4_000;
-const MIN_VISIBLE_DIMENSION: f64 = 2.0;
 
 struct BrowserTabEntry {
     webview: Webview,
     last_used_seq: u64,
     last_bounds: BrowserViewportBounds,
+    last_scale_factor: f64,
+    bounds_version: u64,
+    applied_state: AppliedWebviewState,
+    applying_bounds: bool,
     picker_gen: u64,
     picker_poll_abort: Option<AbortHandle>,
 }
@@ -54,7 +62,27 @@ struct BrowserPreviewState {
     seq: u64,
     picker_seq: u64,
     creating: HashSet<String>,
+    pending_creation_bounds: HashMap<String, (BrowserViewportBounds, f64)>,
     tabs: HashMap<String, BrowserTabEntry>,
+}
+
+/// Ensures `applying_bounds` is cleared even if a blocking bounds-apply task panics or aborts.
+struct ApplyingBoundsGuard {
+    state: Arc<Mutex<BrowserPreviewState>>,
+    tab_id: String,
+    active: bool,
+}
+
+impl Drop for ApplyingBoundsGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut guard = self.state.lock().expect("browser preview lock poisoned");
+        if let Some(entry) = guard.tabs.get_mut(&self.tab_id) {
+            entry.applying_bounds = false;
+        }
+    }
 }
 
 /// Host-owned coordinator for unprivileged child WebViews rendered in the right side pane.
@@ -88,12 +116,15 @@ impl BrowserPreviewManager {
         let label = tab_id_to_webview_label(&tab_id)?;
         let parsed_url = validate_browser_preview_url(&raw_url)?;
         let normalized = parsed_url.to_string();
+        let scale_factor = window.scale_factor().unwrap_or(1.0);
 
-        if let Some(existing) = self.existing_webview_and_abort_picker(&tab_id, Some(&bounds)) {
+        if let Some(existing) =
+            self.existing_webview_and_abort_picker(&tab_id, Some((&bounds, scale_factor)))
+        {
             existing
                 .navigate(parsed_url)
                 .map_err(|_| "Failed to navigate browser preview")?;
-            self.reapply_latest_bounds(&tab_id, &existing);
+            self.drain_bounds_apply(&tab_id).await;
             return Ok(normalized);
         }
 
@@ -112,19 +143,18 @@ impl BrowserPreviewManager {
                 &label,
                 parsed_url,
                 &initial_bounds,
+                scale_factor,
             )
         })
         .await
         .map_err(|_| "Browser preview creation task failed")?;
 
-        let created = match created_res {
-            Ok(wv) => wv,
+        let (created, applied_state) = match created_res {
+            Ok(pair) => pair,
             Err(err) => {
-                self.state
-                    .lock()
-                    .expect("browser preview lock poisoned")
-                    .creating
-                    .remove(&tab_id);
+                let mut guard = self.state.lock().expect("browser preview lock poisoned");
+                guard.creating.remove(&tab_id);
+                guard.pending_creation_bounds.remove(&tab_id);
                 return Err(err);
             }
         };
@@ -132,14 +162,23 @@ impl BrowserPreviewManager {
         let replaced = {
             let mut guard = self.state.lock().expect("browser preview lock poisoned");
             guard.creating.remove(&tab_id);
+            let pending = guard.pending_creation_bounds.remove(&tab_id);
             guard.seq += 1;
             let seq = guard.seq;
+            let (last_bounds, last_scale_factor, bounds_version) = match pending {
+                Some((latest_bounds, latest_scale)) => (latest_bounds, latest_scale, 1),
+                None => (bounds, scale_factor, 0),
+            };
             guard.tabs.insert(
                 tab_id.clone(),
                 BrowserTabEntry {
-                    webview: created.clone(),
+                    webview: created,
                     last_used_seq: seq,
-                    last_bounds: bounds,
+                    last_bounds,
+                    last_scale_factor,
+                    bounds_version,
+                    applied_state,
+                    applying_bounds: false,
                     picker_gen: 0,
                     picker_poll_abort: None,
                 },
@@ -148,32 +187,55 @@ impl BrowserPreviewManager {
         if let Some(old) = replaced {
             dispose_tab_entry(old);
         }
-        self.reapply_latest_bounds(&tab_id, &created);
+        self.drain_bounds_apply(&tab_id).await;
         Ok(normalized)
     }
 
-    /// Updates a child WebView's position, size, and visibility without scrambling LRU on hide.
-    pub(crate) fn sync_bounds(
+    /// Updates a child WebView's bounds asynchronously using single-flight latest-wins coalescing.
+    pub(crate) async fn sync_bounds(
         &self,
         tab_id: &str,
-        bounds: &BrowserViewportBounds,
+        bounds: BrowserViewportBounds,
+        scale_factor: f64,
     ) -> Result<(), &'static str> {
         let _ = tab_id_to_webview_label(tab_id)?;
-        let mut guard = self.state.lock().expect("browser preview lock poisoned");
-        if !guard.tabs.contains_key(tab_id) {
-            return Ok(());
-        }
-        if bounds.visible {
-            guard.seq += 1;
-        }
-        let next_seq = guard.seq;
-        if let Some(entry) = guard.tabs.get_mut(tab_id) {
+        let work = {
+            let mut guard = self.state.lock().expect("browser preview lock poisoned");
+            if guard.creating.contains(tab_id) {
+                guard
+                    .pending_creation_bounds
+                    .insert(tab_id.to_string(), (bounds, scale_factor));
+                return Ok(());
+            }
+            if !guard.tabs.contains_key(tab_id) {
+                return Ok(());
+            }
+            if bounds.visible {
+                guard.seq += 1;
+            }
+            let next_seq = guard.seq;
+            let Some(entry) = guard.tabs.get_mut(tab_id) else {
+                return Ok(());
+            };
             if bounds.visible {
                 entry.last_used_seq = next_seq;
             }
-            entry.last_bounds = bounds.clone();
-            apply_webview_bounds(&entry.webview, bounds);
-        }
+            entry.last_bounds = bounds;
+            entry.last_scale_factor = scale_factor;
+            entry.bounds_version = entry.bounds_version.wrapping_add(1);
+            if entry.applying_bounds {
+                return Ok(());
+            }
+            entry.applying_bounds = true;
+            BoundsDrainWork {
+                webview: entry.webview.clone(),
+                applied_ver: entry.bounds_version,
+                bounds: entry.last_bounds.clone(),
+                scale: entry.last_scale_factor,
+                applied_state: entry.applied_state,
+            }
+        };
+        self.run_bounds_drain_loop(tab_id.to_string(), work).await;
         Ok(())
     }
 
@@ -260,12 +322,11 @@ impl BrowserPreviewManager {
     /// Closes the child WebView and aborts any picker poll belonging to `tab_id`.
     pub(crate) fn close_tab(&self, tab_id: &str) -> Result<(), &'static str> {
         let _ = tab_id_to_webview_label(tab_id)?;
-        let removed = self
-            .state
-            .lock()
-            .expect("browser preview lock poisoned")
-            .tabs
-            .remove(tab_id);
+        let removed = {
+            let mut guard = self.state.lock().expect("browser preview lock poisoned");
+            guard.pending_creation_bounds.remove(tab_id);
+            guard.tabs.remove(tab_id)
+        };
         if let Some(entry) = removed {
             dispose_tab_entry(entry);
         }
@@ -277,6 +338,7 @@ impl BrowserPreviewManager {
         let entries: Vec<BrowserTabEntry> = {
             let mut guard = self.state.lock().expect("browser preview lock poisoned");
             guard.creating.clear();
+            guard.pending_creation_bounds.clear();
             guard.tabs.drain().map(|(_, entry)| entry).collect()
         };
         for entry in entries {
@@ -294,7 +356,7 @@ impl BrowserPreviewManager {
     fn existing_webview_and_abort_picker(
         &self,
         tab_id: &str,
-        next_bounds: Option<&BrowserViewportBounds>,
+        next_bounds: Option<(&BrowserViewportBounds, f64)>,
     ) -> Option<Webview> {
         let mut guard = self.state.lock().expect("browser preview lock poisoned");
         if !guard.tabs.contains_key(tab_id) {
@@ -304,8 +366,10 @@ impl BrowserPreviewManager {
         let next_seq = guard.seq;
         let entry = guard.tabs.get_mut(tab_id)?;
         entry.last_used_seq = next_seq;
-        if let Some(bounds) = next_bounds {
+        if let Some((bounds, scale_factor)) = next_bounds {
             entry.last_bounds = bounds.clone();
+            entry.last_scale_factor = scale_factor;
+            entry.bounds_version = entry.bounds_version.wrapping_add(1);
         }
         entry.picker_gen = entry.picker_gen.wrapping_add(1);
         if let Some(abort) = entry.picker_poll_abort.take() {
@@ -314,17 +378,75 @@ impl BrowserPreviewManager {
         Some(entry.webview.clone())
     }
 
-    /// Re-applies the latest recorded bounds for `tab_id` so concurrent hides always win.
-    fn reapply_latest_bounds(&self, tab_id: &str, webview: &Webview) {
-        let latest = self
-            .state
-            .lock()
-            .expect("browser preview lock poisoned")
-            .tabs
-            .get(tab_id)
-            .map(|entry| entry.last_bounds.clone());
-        if let Some(bounds) = latest {
-            apply_webview_bounds(webview, &bounds);
+    /// Claims the bounds-applier slot if idle and applies any pending bounds for `tab_id`.
+    async fn drain_bounds_apply(&self, tab_id: &str) {
+        let work = {
+            let mut guard = self.state.lock().expect("browser preview lock poisoned");
+            let Some(entry) = guard.tabs.get_mut(tab_id) else {
+                return;
+            };
+            if entry.applying_bounds {
+                return;
+            }
+            let desired = compute_physical_bounds(&entry.last_bounds, entry.last_scale_factor);
+            let ops = plan_webview_bounds_ops(entry.applied_state, desired);
+            if ops.set_bounds.is_none() && !ops.show && !ops.hide {
+                return;
+            }
+            entry.applying_bounds = true;
+            BoundsDrainWork {
+                webview: entry.webview.clone(),
+                applied_ver: entry.bounds_version,
+                bounds: entry.last_bounds.clone(),
+                scale: entry.last_scale_factor,
+                applied_state: entry.applied_state,
+            }
+        };
+        self.run_bounds_drain_loop(tab_id.to_string(), work).await;
+    }
+
+    /// Applies queued bounds updates off-lock in a coalesced loop until `bounds_version` stabilizes.
+    async fn run_bounds_drain_loop(&self, tab_id: String, initial: BoundsDrainWork) {
+        let mut guard_drop = ApplyingBoundsGuard {
+            state: Arc::clone(&self.state),
+            tab_id: tab_id.clone(),
+            active: true,
+        };
+        let BoundsDrainWork {
+            webview,
+            mut applied_ver,
+            mut bounds,
+            mut scale,
+            mut applied_state,
+        } = initial;
+        loop {
+            let desired = compute_physical_bounds(&bounds, scale);
+            let ops = plan_webview_bounds_ops(applied_state, desired);
+            let next_applied = if ops.hide || ops.set_bounds.is_some() || ops.show {
+                let wv = webview.clone();
+                let prev = applied_state;
+                match tokio::task::spawn_blocking(move || apply_bounds_ops(&wv, prev, ops)).await {
+                    Ok(updated) => updated,
+                    Err(_) => applied_state,
+                }
+            } else {
+                ops.next_state
+            };
+            let mut state_guard = self.state.lock().expect("browser preview lock poisoned");
+            let Some(entry) = state_guard.tabs.get_mut(&tab_id) else {
+                guard_drop.active = false;
+                return;
+            };
+            entry.applied_state = next_applied;
+            if entry.bounds_version == applied_ver {
+                entry.applying_bounds = false;
+                guard_drop.active = false;
+                return;
+            }
+            applied_ver = entry.bounds_version;
+            bounds = entry.last_bounds.clone();
+            scale = entry.last_scale_factor;
+            applied_state = entry.applied_state;
         }
     }
 
@@ -367,7 +489,8 @@ fn create_child_webview(
     label: &str,
     parsed_url: Url,
     bounds: &BrowserViewportBounds,
-) -> Result<Webview, &'static str> {
+    scale_factor: f64,
+) -> Result<(Webview, AppliedWebviewState), &'static str> {
     let title_app = app_handle.clone();
     let title_tab_id = tab_id.to_string();
     let load_app = app_handle.clone();
@@ -398,32 +521,37 @@ fn create_child_webview(
             );
         });
 
-    let webview = window
-        .add_child(
+    let initial_phys = compute_physical_bounds(bounds, scale_factor);
+    let webview = match initial_phys {
+        Some(rect) => window.add_child(
             builder,
-            LogicalPosition::new(bounds.x, bounds.y),
-            LogicalSize::new(bounds.width.max(1.0), bounds.height.max(1.0)),
-        )
-        .map_err(|_| "Failed to create native browser preview WebView")?;
-    apply_webview_bounds(&webview, bounds);
-    Ok(webview)
-}
-
-/// Positions and shows or hides `webview` based on logical viewport bounds and occlusion state.
-fn apply_webview_bounds(webview: &Webview, bounds: &BrowserViewportBounds) {
-    let should_show = bounds.visible
-        && bounds.width >= MIN_VISIBLE_DIMENSION
-        && bounds.height >= MIN_VISIBLE_DIMENSION;
-    if !should_show {
-        let _ = webview.hide();
-        return;
+            PhysicalPosition::new(rect.x, rect.y),
+            PhysicalSize::new(rect.width, rect.height),
+        ),
+        None => window.add_child(
+            builder,
+            LogicalPosition::new(0.0, 0.0),
+            LogicalSize::new(1.0, 1.0),
+        ),
     }
-    let rect = Rect {
-        position: LogicalPosition::new(bounds.x, bounds.y).into(),
-        size: LogicalSize::new(bounds.width, bounds.height).into(),
+    .map_err(|_| "Failed to create native browser preview WebView")?;
+    let applied_state = match initial_phys {
+        Some(rect) => {
+            let _ = webview.show();
+            AppliedWebviewState {
+                rect: Some(rect),
+                visible: true,
+            }
+        }
+        None => {
+            let _ = webview.hide();
+            AppliedWebviewState {
+                rect: None,
+                visible: false,
+            }
+        }
     };
-    let _ = webview.set_bounds(rect);
-    let _ = webview.show();
+    Ok((webview, applied_state))
 }
 
 /// Polls the injected element picker via `eval_with_callback` until picked, cancelled, or timed out.

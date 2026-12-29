@@ -6,19 +6,31 @@ import { cn } from "cn";
 import {
   ArrowLeft,
   ArrowRight,
+  Code2,
   ExternalLink,
+  FolderOpen,
+  MoreHorizontal,
   MousePointerClick,
   RotateCw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
+  AppDropdownMenuContent,
+  AppDropdownMenuItem,
   AppTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import {
+  DropdownMenu,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { resolveRevealInFileManagerKey } from "@/lib/executionRoot";
 import { isImeComposing } from "@/lib/shortcuts";
+import { useSettingsStore } from "@/state";
 
 export interface BrowserToolbarProps {
   addressDraft: string;
@@ -34,6 +46,8 @@ export interface BrowserToolbarProps {
   onReload: () => void;
   onTogglePicker: () => void;
   onOpenExternal: () => void;
+  onViewSource?: () => void;
+  onRevealFile?: () => void;
 }
 
 // Renders one tooltip-wrapped square toolbar button matching the right-pane header density.
@@ -92,8 +106,11 @@ export function BrowserToolbar({
   onReload,
   onTogglePicker,
   onOpenExternal,
+  onViewSource,
+  onRevealFile,
 }: BrowserToolbarProps) {
   const { t } = useTranslation();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
 
   return (
     <div
@@ -162,13 +179,53 @@ export function BrowserToolbar({
       >
         <MousePointerClick />
       </ToolbarIconButton>
-      <ToolbarIconButton
-        label={t("browserPreview.openInSystemBrowser")}
-        disabled={!canInteractWithPage}
-        onClick={onOpenExternal}
-      >
-        <ExternalLink />
-      </ToolbarIconButton>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="browser-more-actions"
+              aria-label={t("browserPreview.moreActions")}
+              disabled={!canInteractWithPage && !onViewSource && !onRevealFile}
+            />
+          }
+        >
+          <MoreHorizontal />
+        </DropdownMenuTrigger>
+        <AppDropdownMenuContent align="end">
+          {onViewSource && (
+            <AppDropdownMenuItem
+              data-testid="browser-action-view-source"
+              onClick={onViewSource}
+            >
+              <Code2 />
+              <span>{t("browserPreview.viewSource")}</span>
+            </AppDropdownMenuItem>
+          )}
+          <AppDropdownMenuItem
+            disabled={!canInteractWithPage}
+            data-testid="browser-action-open-external"
+            onClick={onOpenExternal}
+          >
+            <ExternalLink />
+            <span>{t("browserPreview.openInSystemBrowser")}</span>
+          </AppDropdownMenuItem>
+          {onRevealFile && (
+            <>
+              <DropdownMenuSeparator />
+              <AppDropdownMenuItem
+                data-testid="browser-action-reveal-file"
+                onClick={onRevealFile}
+              >
+                <FolderOpen />
+                <span>{t(resolveRevealInFileManagerKey(platform))}</span>
+              </AppDropdownMenuItem>
+            </>
+          )}
+        </AppDropdownMenuContent>
+      </DropdownMenu>
       {isLoading && (
         <div
           aria-hidden="true"

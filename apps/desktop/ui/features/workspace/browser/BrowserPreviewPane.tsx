@@ -2,13 +2,19 @@
  * Right-pane container pairing `BrowserToolbar`, picker guidance, empty/error states, and the
  * measured DOM stage occupied by a native Tauri child WebView.
  */
+
 import { AlertCircle, Globe, MousePointerClick } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { revealWorkspacePath } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { ShortcutKbd } from "@/components/FormField";
 import { DEFAULT_BROWSER_URL } from "@/lib/browser-preview";
-import type { BrowserSidePaneTab } from "@/state";
+import {
+  buildExecutionRootKey,
+  extractPathBasename,
+} from "@/lib/executionRoot";
+import { appToast, type BrowserSidePaneTab, useLayoutStore } from "@/state";
 import { BrowserToolbar } from "./BrowserToolbar";
 import { useBrowserPaneController } from "./useBrowserPaneController";
 
@@ -22,6 +28,33 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
   const ctrl = useBrowserPaneController(tab);
   const isBlank = tab.url === DEFAULT_BROWSER_URL;
   const canInteractWithPage = !isBlank && ctrl.errorMessage === null;
+  const sourceFile = tab.sourceFile ?? null;
+  const handleViewSource = sourceFile
+    ? () => {
+        const rootKey = buildExecutionRootKey(
+          sourceFile.workspaceId,
+          sourceFile.worktreePath,
+        );
+        useLayoutStore.getState().openFileTab({
+          rootKey,
+          workspaceId: sourceFile.workspaceId,
+          worktreePath: sourceFile.worktreePath,
+          relativePath: sourceFile.relativePath,
+          title: extractPathBasename(sourceFile.relativePath),
+        });
+      }
+    : undefined;
+  const handleRevealFile = sourceFile
+    ? () => {
+        void revealWorkspacePath({
+          workspaceId: sourceFile.workspaceId,
+          worktreePath: sourceFile.worktreePath,
+          relativePath: sourceFile.relativePath,
+        }).catch((error) => {
+          appToast.errorFromUnknown(error, "errors.revealPathFailed");
+        });
+      }
+    : undefined;
 
   return (
     <section
@@ -43,6 +76,8 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
         onReload={ctrl.reload}
         onTogglePicker={ctrl.toggleElementPicker}
         onOpenExternal={ctrl.openCurrentExternal}
+        onViewSource={handleViewSource}
+        onRevealFile={handleRevealFile}
       />
 
       {ctrl.isPickingElement && (
