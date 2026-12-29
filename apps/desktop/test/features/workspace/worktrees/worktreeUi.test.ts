@@ -2,7 +2,7 @@
  * Static-markup component tests for the managed Worktree UI surface:
  * Home Worktree toggle & start-ref/reuse picker, creation progress & 3-way failure recovery stage,
  * Sidebar Worktree indicator & hover card, TitleBar `FolderGit2` badge & info popover,
- * and Missing Worktree read-only banner + ThreadComposerArea recovery footer.
+ * and ThreadComposerArea missing-worktree read-only recovery footer.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -25,7 +25,6 @@ import {
   HomeWorktreePickerPanel,
   HomeWorktreeToggle,
 } from "@/features/workspace/worktree-creation/HomeWorktreeControls";
-import { MissingWorktreeBanner } from "@/features/workspace/worktree-creation/MissingWorktreeBanner";
 import { WorktreeCreationStage } from "@/features/workspace/worktree-creation/WorktreeCreationStage";
 import {
   SidebarWorktreeIndicator,
@@ -647,27 +646,77 @@ describe("Sidebar & TitleBar Worktree indicators and popovers", () => {
   });
 });
 
-describe("MissingWorktreeBanner and ThreadComposerArea read-only recovery", () => {
-  test("renders MissingWorktreeBanner with rebuild action, failure Pamu Error ID, and no-branch fallback", async () => {
+describe("ThreadComposerArea missing-worktree read-only recovery", () => {
+  test("renders inline rebuild error and hides rebuild button when no preserved branch exists", async () => {
     const missingWithBranch = makeThread({
       executionRootAvailable: false,
       worktreeBranch: "pamu/a1b2c3d4",
     });
-    const bannerHtml = await renderInLocale(
+    const activity = deriveThreadActivity({
+      isArchived: false,
+      isInstanceDeleted: false,
+      activeTurn: null,
+      hasPendingInteraction: false,
+      hasPendingRecovery: false,
+      workspaceMissing: false,
+      worktreeMissing: true,
+      exitSettling: false,
+      isSubmitting: false,
+      isConfirmingRecovery: false,
+      isInterrupting: false,
+      latestTurnId: null,
+      retriedFailedTurnId: null,
+      hasSubmitContent: false,
+      attachmentsCanSubmit: true,
+    });
+    const errorHtml = await renderInLocale(
       "zh-CN",
-      createElement(MissingWorktreeBanner, {
+      createElement(ThreadComposerArea, {
         thread: missingWithBranch,
-        rebuilding: false,
-        rebuildError:
-          "该会话记录的本地分支已不存在。\nPamu 错误编号：ERR-WT-404",
-        onRebuild: NOOP,
+        workspace: {
+          path: missingWithBranch.worktreePath,
+          id: "ws-1",
+          worktreePath: missingWithBranch.worktreePath,
+        },
+        provider: { label: "Claude Code" },
+        activity,
+        draftState: {
+          draft: "",
+          truncated: false,
+          sendError: null,
+          onChange: NOOP,
+          onDismissTruncated: NOOP,
+          onDismissSendError: NOOP,
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          onPermissionModeChange: NOOP,
+          onInterrupt: NOOP,
+          onSend: NOOP,
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: NOOP,
+          canRebuildWorktree: true,
+          isRebuildingWorktree: false,
+          rebuildWorktreeError:
+            "该会话记录的本地分支已不存在。\nPamu 错误编号：ERR-WT-404",
+          onRebuildWorktree: NOOP,
+        },
       }),
     );
-    expect(bannerHtml).toContain('data-testid="missing-worktree-banner"');
-    expect(bannerHtml).toContain('data-testid="rebuild-worktree-button"');
-    expect(bannerHtml).toContain("从分支重建工作副本");
-    expect(bannerHtml).toContain('data-testid="rebuild-worktree-error"');
-    expect(bannerHtml).toContain("ERR-WT-404");
+    expect(errorHtml).toContain(
+      'data-testid="missing-worktree-composer-readonly"',
+    );
+    expect(errorHtml).toContain(
+      'data-testid="missing-worktree-composer-rebuild"',
+    );
+    expect(errorHtml).toContain("从分支重建工作副本");
+    expect(errorHtml).toContain('data-testid="rebuild-worktree-error"');
+    expect(errorHtml).toContain("ERR-WT-404");
 
     const missingNoBranch = makeThread({
       executionRootAvailable: false,
@@ -675,15 +724,47 @@ describe("MissingWorktreeBanner and ThreadComposerArea read-only recovery", () =
     });
     const noBranchHtml = await renderInLocale(
       "en-US",
-      createElement(MissingWorktreeBanner, {
+      createElement(ThreadComposerArea, {
         thread: missingNoBranch,
-        rebuilding: false,
-        rebuildError: null,
-        onRebuild: NOOP,
+        workspace: {
+          path: missingNoBranch.worktreePath,
+          id: "ws-1",
+          worktreePath: missingNoBranch.worktreePath,
+        },
+        provider: { label: "Claude Code" },
+        activity,
+        draftState: {
+          draft: "",
+          truncated: false,
+          sendError: null,
+          onChange: NOOP,
+          onDismissTruncated: NOOP,
+          onDismissSendError: NOOP,
+        },
+        execution: {
+          exitSettling: false,
+          isSubmitting: false,
+          permissionModeUpdating: false,
+          onPermissionModeChange: NOOP,
+          onInterrupt: NOOP,
+          onSend: NOOP,
+        },
+        lifecycle: {
+          canRestoreArchived: false,
+          isRestoringArchive: false,
+          onRestoreArchived: NOOP,
+          canRebuildWorktree: false,
+          isRebuildingWorktree: false,
+          onRebuildWorktree: NOOP,
+        },
       }),
     );
-    expect(noBranchHtml).toContain('data-testid="missing-worktree-banner"');
-    expect(noBranchHtml).not.toContain('data-testid="rebuild-worktree-button"');
+    expect(noBranchHtml).toContain(
+      'data-testid="missing-worktree-composer-readonly"',
+    );
+    expect(noBranchHtml).not.toContain(
+      'data-testid="missing-worktree-composer-rebuild"',
+    );
   });
 
   test("renders read-only ThreadComposerArea footer with export and rebuild action when worktree is missing", async () => {

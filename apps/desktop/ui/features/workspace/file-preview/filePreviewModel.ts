@@ -10,6 +10,9 @@ import type {
 import { HIGH_LINE_COUNT_THRESHOLD } from "@/components/code-view/codeViewModel";
 import { encodeUtf8ToBase64, formatByteSize } from "@/lib/format";
 
+/** Mirrors the leading prefix byte cap returned for truncated text/diff previews in `core/runtime/`. */
+export const TRUNCATED_PREVIEW_PREFIX_BYTES = 262_144;
+
 export type PreviewViewMode = "rendered" | "source";
 
 export type ClassifiedFilePreview =

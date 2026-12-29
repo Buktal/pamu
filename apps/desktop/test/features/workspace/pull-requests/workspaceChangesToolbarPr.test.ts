@@ -126,7 +126,7 @@ afterEach(async () => {
 });
 
 describe("WorkspaceChangesToolbar Push & PR integration", () => {
-  test("renders Push button with aheadCount badge and Create PR trigger when no branch PR exists", async () => {
+  test("renders Push button with aheadCount badge and overflow menu when no branch PR exists", async () => {
     const html = await renderToolbar("en-US", makeToolbarProps());
 
     expect(extractButtonTag(html, "git-changes-push-trigger")).not.toContain(
@@ -134,14 +134,11 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
     );
     expect(html).toContain('data-testid="git-changes-push-ahead-badge"');
     expect(html).toContain("↑2");
-    expect(
-      extractButtonTag(html, "git-changes-create-pr-trigger"),
-    ).not.toContain('disabled=""');
-    expect(html).toContain(i18n.t("pullRequests.createTriggerShort"));
+    expect(html).toContain('data-testid="git-changes-more-actions"');
     expect(html).not.toContain('data-testid="git-changes-pr-status-trigger"');
   });
 
-  test("disables Push when tracked & up-to-date, allows Publish on alias upstream (origin/main) with aheadCount === 0 (S6), and disables when detached", async () => {
+  test("hides Push when tracked & up-to-date, allows Publish on alias upstream (origin/main) with aheadCount === 0 (S6), and disables when detached", async () => {
     const upToDateHtml = await renderToolbar(
       "en-US",
       makeToolbarProps({
@@ -150,12 +147,10 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
         upstreamBranch: "origin/feat/pr-panel",
       }),
     );
-    expect(
-      extractButtonTag(upToDateHtml, "git-changes-push-trigger"),
-    ).toContain('disabled=""');
-    expect(
-      extractButtonTag(upToDateHtml, "git-changes-create-pr-trigger"),
-    ).not.toContain('disabled=""');
+    expect(upToDateHtml).not.toContain(
+      'data-testid="git-changes-push-trigger"',
+    );
+    expect(upToDateHtml).toContain('data-testid="git-changes-more-actions"');
 
     // Alias-upstream feature branch (`feat/foo` tracking `origin/main`) with 0 ahead MUST keep Push enabled.
     const aliasUpstreamHtml = await renderToolbar(
@@ -176,9 +171,6 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
     );
     expect(
       extractButtonTag(detachedHtml, "git-changes-push-trigger"),
-    ).toContain('disabled=""');
-    expect(
-      extractButtonTag(detachedHtml, "git-changes-create-pr-trigger"),
     ).toContain('disabled=""');
   });
 

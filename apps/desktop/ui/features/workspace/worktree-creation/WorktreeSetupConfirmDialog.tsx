@@ -34,7 +34,7 @@ export function WorktreeSetupConfirmDialogBody({
     <div className="flex flex-col gap-3">
       <div
         data-testid="worktree-setup-command"
-        className="max-h-32 overflow-auto rounded-xl bg-surface px-3.5 py-2.5 font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
+        className="max-h-32 overflow-auto rounded-xl bg-surface-recessed px-3.5 py-2.5 font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
       >
         {command}
       </div>

@@ -93,7 +93,7 @@ export function GitBranchSwitcher({
       className={cn(
         "inline-flex min-w-0 cursor-pointer items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
         variant === "home"
-          ? "h-7 max-w-48 rounded-full pr-2 pl-3 text-base text-foreground hover:bg-hover"
+          ? "h-7 max-w-48 rounded-lg pr-2 pl-3 text-base text-foreground hover:bg-hover"
           : "h-6 max-w-44 rounded-md border border-border-subtle bg-surface px-2 text-xs text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground",
         className,
       )}
@@ -136,7 +136,7 @@ export function GitBranchSwitcher({
         align={variant === "home" ? "start" : "end"}
         sideOffset={6}
         data-testid="git-branch-switcher-popover"
-        className="w-76 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-composer-soft"
+        className="w-76 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-md"
       >
         <GitBranchListPanel onSelectComplete={() => setOpen(false)} />
       </AppPopoverContent>

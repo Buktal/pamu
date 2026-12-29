@@ -4,7 +4,6 @@
  * rollup, merge conflict indicator, branch range, and one-click browser or live-checks navigation.
  */
 import type {
-  PullRequestLinkSource,
   PullRequestSnapshot,
   ThreadPullRequestLink,
 } from "@pamu/contracts";
@@ -26,7 +25,6 @@ import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import type { TranslationKey } from "@/i18n";
 import { appToast, useLayoutStore } from "@/state";
 import {
   resolveChecksStateMeta,
@@ -70,19 +68,7 @@ export function isMatchingActiveBranchPullRequest(
   );
 }
 
-// Maps persisted PR link provenance (`created` / `discovered` / `linked`) to its i18n label key.
-function linkSourceLabelKey(source: PullRequestLinkSource): TranslationKey {
-  switch (source) {
-    case "created":
-      return "pullRequests.threadLinkSourceCreated";
-    case "discovered":
-      return "pullRequests.threadLinkSourceDiscovered";
-    case "linked":
-      return "pullRequests.threadLinkSourceLinked";
-  }
-}
-
-// Renders one associated pull-request card with state, review, CI checks, conflict, and jump actions.
+// Renders one associated pull-request row with state, review, CI checks, conflict, and jump actions.
 function ThreadPullRequestCard({
   link,
   matchesActiveBranchPr,
@@ -105,19 +91,16 @@ function ThreadPullRequestCard({
   return (
     <div
       data-testid={`thread-linked-pr-card-${link.prNumber}`}
-      className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-2"
+      className="flex flex-col gap-1.5 py-2.5"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <span className="shrink-0 font-mono text-xs font-medium text-muted-foreground tabular-nums">
             #{link.prNumber}
           </span>
-          <StatusBadge tone={stateMeta.tone} shape="pill">
+          <StatusBadge tone={stateMeta.tone}>
             {t(stateMeta.labelKey)}
           </StatusBadge>
-          <span className="rounded-md bg-panel px-1.5 py-0.5 text-xs text-subtle-foreground">
-            {t(linkSourceLabelKey(link.source))}
-          </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
             {link.title}
           </span>
@@ -131,7 +114,7 @@ function ThreadPullRequestCard({
               size="xs"
               data-testid={`thread-linked-pr-inspect-${link.prNumber}`}
               onClick={onInspectActivePullRequest}
-              className="gap-1 rounded-md bg-card"
+              className="gap-1 rounded-md"
             >
               <ListChecks className="size-3" />
               <span>{t("pullRequests.viewStatusAndChecksAction")}</span>
@@ -143,7 +126,7 @@ function ThreadPullRequestCard({
             size="xs"
             data-testid={`thread-linked-pr-open-${link.prNumber}`}
             onClick={() => onOpenExternalUrl(link.url)}
-            className="gap-1 rounded-md bg-card"
+            className="gap-1 rounded-md"
           >
             <ExternalLink className="size-3" />
             <span>{t("pullRequests.openInBrowserAction")}</span>
@@ -306,7 +289,7 @@ export function ThreadPullRequestsPanelBody({
             )}
 
             {!collapsed && (
-              <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto [scrollbar-gutter:stable]">
+              <div className="flex max-h-56 flex-col divide-y divide-border-subtle overflow-y-auto border-t border-border-subtle">
                 {links.map((link) => (
                   <ThreadPullRequestCard
                     key={`${link.host}|${link.repositoryKey}|${link.prNumber}`}

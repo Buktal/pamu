@@ -5,6 +5,7 @@
  */
 
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
+import { WORKSPACE_DIR_MAX_ENTRIES } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import {
@@ -231,10 +232,12 @@ function WorkspaceFileTreeRow({
         {node.truncated && (
           <StatusBadge
             tone="neutral"
-            title={t("files.directoryTruncatedHint")}
+            title={t("files.directoryTruncatedHint", {
+              max: WORKSPACE_DIR_MAX_ENTRIES,
+            })}
             className="ml-1 shrink-0 font-mono"
           >
-            2000+
+            {`${WORKSPACE_DIR_MAX_ENTRIES}+`}
           </StatusBadge>
         )}
 
@@ -543,13 +546,15 @@ export function WorkspaceFileTree({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {rootTruncated && (
-        <div className="shrink-0 border-b border-border-subtle px-2 py-1.5">
-          <StatusAlert
-            tone="warning"
-            density="compact"
-            description={t("files.directoryTruncatedHint")}
-          />
-        </div>
+        <StatusAlert
+          flush
+          tone="warning"
+          density="compact"
+          description={t("files.directoryTruncatedHint", {
+            max: WORKSPACE_DIR_MAX_ENTRIES,
+          })}
+          className="shrink-0 border-b border-border-subtle"
+        />
       )}
       <ContextMenu
         open={contextEntry !== null}
@@ -576,7 +581,7 @@ export function WorkspaceFileTree({
             aria-activedescendant={activeDescendantId}
             data-testid="workspace-file-tree"
             onKeyDown={handleKeyDown}
-            className="min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset [scrollbar-gutter:stable]"
+            className="min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
           >
             <div
               className="relative w-full"

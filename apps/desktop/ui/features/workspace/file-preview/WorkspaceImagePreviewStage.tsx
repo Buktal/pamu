@@ -31,8 +31,9 @@ export function WorkspaceImagePreviewStage({
   onImageDimensionsChange,
 }: WorkspaceImagePreviewStageProps) {
   const { t } = useTranslation();
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [lightboxEditing, setLightboxEditing] = useState(false);
+  const [lightboxMode, setLightboxMode] = useState<"view" | "annotate" | null>(
+    null,
+  );
 
   return (
     <div
@@ -48,7 +49,7 @@ export function WorkspaceImagePreviewStage({
           type="button"
           data-testid="workspace-image-preview-trigger"
           aria-label={t("imageAnnotation.openPreview")}
-          onClick={() => setLightboxOpen(true)}
+          onClick={() => setLightboxMode("view")}
           className="inline-flex max-h-full max-w-full cursor-zoom-in items-center justify-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {/* Security: always render SVG via sandboxed <img> base64 data URI, never inline DOM/HTML. */}
@@ -74,17 +75,23 @@ export function WorkspaceImagePreviewStage({
         </Pressable>
       </div>
       <footer className="flex h-8 shrink-0 items-center justify-between border-t border-border-subtle px-3 font-mono text-xs text-muted-foreground">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span>{mimeType ?? "image/svg+xml"}</span>
           {imageDimensions && (
-            <span className="tabular-nums">
-              {imageDimensions.width} × {imageDimensions.height}
-            </span>
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {imageDimensions.width} × {imageDimensions.height}
+              </span>
+            </>
           )}
           {typeof byteLength === "number" && (
-            <span className="tabular-nums">
-              {formatFileByteSize(byteLength)}
-            </span>
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {formatFileByteSize(byteLength)}
+              </span>
+            </>
           )}
         </div>
         <div className="flex items-center gap-1 font-sans">
@@ -94,10 +101,7 @@ export function WorkspaceImagePreviewStage({
             size="icon-sm"
             data-testid="workspace-image-annotate-button"
             aria-label={t("imageAnnotation.annotate")}
-            onClick={() => {
-              setLightboxEditing(true);
-              setLightboxOpen(true);
-            }}
+            onClick={() => setLightboxMode("annotate")}
           >
             <Pencil className="size-3.5" />
           </Button>
@@ -106,19 +110,18 @@ export function WorkspaceImagePreviewStage({
             variant="ghost"
             size="icon-sm"
             aria-label={t("imageAnnotation.openPreview")}
-            onClick={() => {
-              setLightboxEditing(false);
-              setLightboxOpen(true);
-            }}
+            onClick={() => setLightboxMode("view")}
           >
             <Maximize2 className="size-3.5" />
           </Button>
         </div>
       </footer>
       <ImageLightboxDialog
-        open={lightboxOpen}
-        onOpenChange={setLightboxOpen}
-        defaultEditing={lightboxEditing}
+        open={lightboxMode !== null}
+        onOpenChange={(open) => {
+          if (!open) setLightboxMode(null);
+        }}
+        defaultEditing={lightboxMode === "annotate"}
         src={src}
         title={fileName}
       />

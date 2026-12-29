@@ -430,8 +430,12 @@ describe("Git remote delivery cross-feature wiring", () => {
           onDismissMutationError: NOOP,
         }),
       );
+      // Create PR lives inside the overflow `···` menu when no branch PR exists.
       expect(initialToolbarHtml).toContain(
-        'data-testid="git-changes-create-pr-trigger"',
+        'data-testid="git-changes-more-actions"',
+      );
+      expect(initialToolbarHtml).not.toContain(
+        'data-testid="git-changes-pr-status-trigger"',
       );
 
       // 2. GitCommitDialog executes Commit & Push -> commit succeeds, push fails with `non_fast_forward`,

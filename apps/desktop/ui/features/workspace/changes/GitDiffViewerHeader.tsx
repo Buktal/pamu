@@ -73,7 +73,6 @@ export function GitDiffViewerHeader({
   const isStagedScope = scope === "staged";
   const stageDisabled = mutating;
   const stageLabel = isStagedScope ? t("git.unstageFile") : t("git.stageFile");
-  const stageTooltip = stageLabel;
 
   return (
     <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
@@ -118,9 +117,22 @@ export function GitDiffViewerHeader({
         )}
 
         {highLineMode && (
-          <StatusBadge tone="neutral" className="shrink-0 font-normal">
-            {t("files.plainTextHighLineBadge")}
-          </StatusBadge>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="shrink-0">
+                  <StatusBadge tone="neutral" className="font-normal">
+                    {t("files.plainTextHighLineBadge")}
+                  </StatusBadge>
+                </span>
+              }
+            />
+            <AppTooltipContent side="bottom">
+              <span className="text-sm">
+                {t("files.plainTextHighLineTooltip")}
+              </span>
+            </AppTooltipContent>
+          </Tooltip>
         )}
       </div>
 
@@ -177,26 +189,17 @@ export function GitDiffViewerHeader({
           </Tooltip>
         )}
 
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid="git-diff-stage-button"
-                disabled={stageDisabled}
-                onClick={() => onToggleStageEntry(entry)}
-              />
-            }
-          >
-            {isStagedScope ? <Minus /> : <Plus />}
-            <span>{stageLabel}</span>
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{stageTooltip}</span>
-          </AppTooltipContent>
-        </Tooltip>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="git-diff-stage-button"
+          disabled={stageDisabled}
+          onClick={() => onToggleStageEntry(entry)}
+        >
+          {isStagedScope ? <Minus /> : <Plus />}
+          <span>{stageLabel}</span>
+        </Button>
 
         {canOpenWorkspaceFile && (
           <Tooltip>

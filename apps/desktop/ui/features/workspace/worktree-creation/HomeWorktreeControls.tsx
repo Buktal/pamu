@@ -20,7 +20,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -43,6 +43,11 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { formatWorktreeLabel } from "@/features/workspace/worktreeShared";
+import {
+  createImeCompositionGuard,
+  handleImeSafeSearchEscape,
+} from "@/lib/ime";
+import { isImeComposing } from "@/lib/shortcuts";
 import { useHomeWorktreeOptions } from "./useHomeWorktreeOptions";
 import {
   type HomeWorktreeSelection,
@@ -78,7 +83,7 @@ export function HomeWorktreeToggle({
           <label
             htmlFor="home-worktree-toggle-checkbox"
             className={cn(
-              "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-full px-3 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
+              "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-2 rounded-lg px-3 text-base text-muted-foreground transition-colors hover:bg-hover hover:text-foreground",
               checked && "text-foreground",
               disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
               className,
@@ -372,6 +377,8 @@ function NewWorktreeSection({
 }) {
   const { t } = useTranslation();
   const [branchFilter, setBranchFilter] = useState("");
+  const imeGuardRef = useRef(createImeCompositionGuard());
+  const listRef = useRef<HTMLDivElement | null>(null);
   const needle = branchFilter.trim().toLowerCase();
   const localBranches = useMemo(
     () =>
@@ -410,7 +417,38 @@ function NewWorktreeSection({
             data-testid="worktree-start-ref-filter"
             aria-label={t("worktreeFlow.branchFilterPlaceholder")}
             placeholder={t("worktreeFlow.branchFilterPlaceholder")}
+            onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
+            onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}
             onChange={(event) => setBranchFilter(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" || event.key === "Process") {
+                handleImeSafeSearchEscape(event, branchFilter, () =>
+                  setBranchFilter(""),
+                );
+                return;
+              }
+              if (
+                isImeComposing(event.nativeEvent) ||
+                imeGuardRef.current.isComposingOrRecentlyEnded()
+              ) {
+                return;
+              }
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                const buttons = Array.from(
+                  listRef.current?.querySelectorAll<HTMLButtonElement>(
+                    "button",
+                  ) ?? [],
+                );
+                if (buttons.length === 0) return;
+                event.preventDefault();
+                const target =
+                  event.key === "ArrowDown"
+                    ? buttons[0]
+                    : buttons[buttons.length - 1];
+                target?.focus();
+                target?.scrollIntoView({ block: "nearest" });
+              }
+            }}
             className="text-sm"
           />
           {branchFilter.length > 0 && (
@@ -430,7 +468,7 @@ function NewWorktreeSection({
         </AppInputGroup>
       </div>
 
-      <div className="max-h-56 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
+      <div ref={listRef} className="max-h-56 overflow-y-auto p-1.5">
         <div className="px-2 py-1 text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.startRefHeading")}
         </div>
@@ -598,7 +636,7 @@ function ExistingWorktreeSection({
 
   return (
     <div className="flex flex-col">
-      <div className="max-h-60 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
+      <div className="max-h-60 overflow-y-auto p-1.5">
         <div className="px-2 py-1 text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.existingWorktreesHeading")}
         </div>
@@ -684,7 +722,7 @@ export function HomeWorktreePicker({
             disabled={disabled}
             aria-label={t("worktreeFlow.pickerAria")}
             className={cn(
-              "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-full pr-2 pl-3 text-base text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+              "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg pr-2 pl-3 text-base text-foreground transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
               branchInvalid && "text-destructive-surface-foreground",
               className,
             )}
@@ -705,7 +743,7 @@ export function HomeWorktreePicker({
         align="start"
         sideOffset={6}
         data-testid="home-worktree-picker-popover"
-        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-composer-soft"
+        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-md"
       >
         <HomeWorktreePickerPanel
           selection={selection}

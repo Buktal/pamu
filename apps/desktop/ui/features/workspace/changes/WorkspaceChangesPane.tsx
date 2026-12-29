@@ -5,6 +5,7 @@
  */
 
 import type { GitChangeEntry } from "@pamu/contracts";
+import { Trash2, Undo2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -110,7 +111,7 @@ function ChangesSplitLayout({
   return listSection;
 }
 
-// Renders the destructive confirmation modal before discarding unstaged modifications or untracked files.
+// Renders the destructive confirmation modal before discarding unstaged modifications or deleting untracked files.
 function DiscardChangeConfirmDialog({
   entry,
   busy,
@@ -123,6 +124,8 @@ function DiscardChangeConfirmDialog({
   onConfirm: () => void;
 }) {
   const { t } = useTranslation();
+  const isUntracked = entry?.kind === "untracked";
+  const path = entry ? (entry.workspaceRelativePath ?? entry.path) : "";
   return (
     <ConfirmDialog
       open={entry !== null}
@@ -132,21 +135,23 @@ function DiscardChangeConfirmDialog({
       tone="destructive"
       busy={busy}
       locked={busy}
+      icon={isUntracked ? <Trash2 /> : <Undo2 />}
       contentTestId="git-discard-confirm-dialog"
-      title={t("git.discardConfirmTitle")}
+      title={
+        isUntracked
+          ? t("git.discardUntrackedConfirmTitle")
+          : t("git.discardConfirmTitle")
+      }
       description={
-        entry
-          ? t("git.discardConfirmDescription", {
-              path: entry.workspaceRelativePath ?? entry.path,
-            })
-          : undefined
+        isUntracked
+          ? t("git.discardUntrackedConfirmDescription")
+          : t("git.discardTrackedConfirmDescription")
       }
       footer={
         <>
           <Button
             type="button"
             variant="outline"
-            size="sm"
             disabled={busy}
             onClick={onClose}
           >
@@ -155,16 +160,23 @@ function DiscardChangeConfirmDialog({
           <Button
             type="button"
             variant="destructive"
-            size="sm"
             data-testid="git-discard-confirm-button"
             disabled={busy}
             onClick={onConfirm}
           >
-            {t("git.discardConfirmAction")}
+            {isUntracked
+              ? t("git.discardUntrackedConfirmAction")
+              : t("git.discardConfirmAction")}
           </Button>
         </>
       }
-    />
+    >
+      {entry && (
+        <div className="rounded-lg bg-surface-recessed px-3 py-2 font-mono text-xs break-all text-foreground">
+          {path}
+        </div>
+      )}
+    </ConfirmDialog>
   );
 }
 

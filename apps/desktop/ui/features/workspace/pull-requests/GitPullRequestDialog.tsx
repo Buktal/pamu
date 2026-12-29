@@ -8,7 +8,13 @@ import type {
   CreatePullRequestResult,
   PreparePullRequestResult,
 } from "@pamu/contracts";
-import { AlertCircle, GitPullRequest, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  ExternalLink,
+  Eye,
+  GitPullRequest,
+  RefreshCw,
+} from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
@@ -36,7 +42,10 @@ import {
   GitPullRequestSuccessCard,
   GitPullRequestUnavailableSection,
 } from "./GitPullRequestDialogSections";
-import { evaluatePullRequestCreateGuard } from "./pullRequestModel";
+import {
+  evaluatePullRequestCreateGuard,
+  resolveUnavailableGuidance,
+} from "./pullRequestModel";
 import { pullRequestStore, usePullRequestStore } from "./pullRequestStore";
 
 export interface GitPullRequestDialogBodyProps {
@@ -86,7 +95,7 @@ function GitPullRequestPrepareBanners({
       {preparing && !prepareResult && (
         <div
           data-testid="pr-preparing-loading"
-          className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-sm text-muted-foreground"
+          className="flex items-center justify-center gap-2 rounded-xl bg-surface-recessed py-8 text-sm text-muted-foreground"
         >
           <AppSpinner className="size-4" />
           <span>{t("pullRequests.preparingMessage")}</span>
@@ -123,25 +132,38 @@ function GitPullRequestPrepareBanners({
   );
 }
 
-// Renders the modal footer actions matching whether the PR creation form is active.
+// Renders the unified modal footer actions matching the active PR lifecycle state.
 function GitPullRequestDialogFooter({
+  prepareResult,
+  createResult,
+  showUnavailable,
   showCreateForm,
   creating,
   draft,
   hasCreateError,
   canSubmit,
+  onRecheck,
+  onOpenInBrowser,
+  onViewStatus,
   onClose,
   onSubmit,
 }: {
+  prepareResult: PreparePullRequestResult | null;
+  createResult: CreatePullRequestResult | null;
+  showUnavailable: boolean;
   showCreateForm: boolean;
   creating: boolean;
   draft: boolean;
   hasCreateError: boolean;
   canSubmit: boolean;
+  onRecheck: () => void;
+  onOpenInBrowser: (url: string) => void;
+  onViewStatus: () => void;
   onClose: () => void;
   onSubmit: () => void;
 }) {
   const { t } = useTranslation();
+  const existingPr = prepareResult?.existingPullRequest ?? null;
   const submitLabel = creating
     ? t("pullRequests.creatingAction")
     : draft
@@ -150,10 +172,106 @@ function GitPullRequestDialogFooter({
         ? t("pullRequests.createRetryAction")
         : t("pullRequests.createAction");
 
+  if (createResult) {
+    return (
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 flex-row items-center justify-end gap-2 bg-transparent"
+      >
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="pr-success-view-status"
+          onClick={onViewStatus}
+        >
+          <Eye />
+          <span>{t("pullRequests.viewStatusAndChecksAction")}</span>
+        </Button>
+        <Button
+          type="button"
+          data-testid="pr-success-open-browser"
+          onClick={() => onOpenInBrowser(createResult.pullRequest.url)}
+        >
+          <ExternalLink />
+          <span>{t("pullRequests.openInBrowserAction")}</span>
+        </Button>
+      </AppDialogFooter>
+    );
+  }
+
+  if (existingPr) {
+    return (
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 flex-row items-center justify-end gap-2 bg-transparent"
+      >
+        <Button
+          type="button"
+          variant="outline"
+          data-testid="pr-existing-view-status"
+          onClick={onViewStatus}
+        >
+          <Eye />
+          <span>{t("pullRequests.viewStatusAndChecksAction")}</span>
+        </Button>
+        <Button
+          type="button"
+          data-testid="pr-existing-open-browser"
+          onClick={() => onOpenInBrowser(existingPr.url)}
+        >
+          <ExternalLink />
+          <span>{t("pullRequests.openInBrowserAction")}</span>
+        </Button>
+      </AppDialogFooter>
+    );
+  }
+
+  if (showUnavailable && prepareResult) {
+    const guidance = prepareResult.unavailableReason
+      ? resolveUnavailableGuidance(
+          prepareResult.unavailableReason,
+          prepareResult.host,
+          prepareResult.compareUrl,
+        )
+      : null;
+    return (
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 flex-row items-center justify-end gap-2 bg-transparent"
+      >
+        <Button type="button" variant="outline" onClick={onClose}>
+          {t("pullRequests.closeAction")}
+        </Button>
+        {guidance?.showCompareLink && prepareResult.compareUrl && (
+          <Button
+            type="button"
+            variant="default"
+            data-testid="pr-open-compare-url"
+            onClick={() => onOpenInBrowser(prepareResult.compareUrl as string)}
+          >
+            <ExternalLink />
+            <span>{t("pullRequests.openCompareLinkAction")}</span>
+          </Button>
+        )}
+        {guidance?.canRecheck && (
+          <Button
+            type="button"
+            variant="outline"
+            data-testid="pr-recheck-action"
+            onClick={onRecheck}
+          >
+            <RefreshCw />
+            <span>{t("pullRequests.recheckAction")}</span>
+          </Button>
+        )}
+      </AppDialogFooter>
+    );
+  }
+
   return (
     <AppDialogFooter
       flush={false}
-      className="shrink-0 flex-row items-center justify-end gap-2"
+      className="shrink-0 flex-row items-center justify-end gap-2 bg-transparent"
     >
       <Button
         type="button"
@@ -201,25 +319,13 @@ function GitPullRequestDialogSectionsBody(props: {
         onRecheck={dialogProps.onRecheck}
       />
       {dialogProps.createResult && (
-        <GitPullRequestSuccessCard
-          result={dialogProps.createResult}
-          onViewStatus={dialogProps.onViewStatus}
-          onOpenInBrowser={dialogProps.onOpenInBrowser}
-        />
+        <GitPullRequestSuccessCard result={dialogProps.createResult} />
       )}
       {!dialogProps.createResult && existingPr && (
-        <GitPullRequestExistingCard
-          pullRequest={existingPr}
-          onViewStatus={dialogProps.onViewStatus}
-          onOpenInBrowser={dialogProps.onOpenInBrowser}
-        />
+        <GitPullRequestExistingCard pullRequest={existingPr} />
       )}
       {showUnavailable && dialogProps.prepareResult && (
-        <GitPullRequestUnavailableSection
-          prepare={dialogProps.prepareResult}
-          onRecheck={dialogProps.onRecheck}
-          onOpenInBrowser={dialogProps.onOpenInBrowser}
-        />
+        <GitPullRequestUnavailableSection prepare={dialogProps.prepareResult} />
       )}
       {showCreateForm && dialogProps.prepareResult && (
         <>
@@ -283,17 +389,16 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
 
   return (
     <>
-      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
-        <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
-          <GitPullRequest className="size-4 text-muted-foreground" />
-          <span>{t("pullRequests.dialogTitle")}</span>
+      <AppDialogHeader flush>
+        <AppDialogTitle className="text-xl font-semibold">
+          {t("pullRequests.dialogTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
           {t("pullRequests.dialogDescription")}
         </AppDialogDescription>
       </AppDialogHeader>
 
-      <AppDialogBody className="flex flex-col gap-3.5 px-5 pb-5">
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 py-4">
         <GitPullRequestDialogSectionsBody
           dialogProps={props}
           showUnavailable={showUnavailable}
@@ -303,11 +408,17 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
       </AppDialogBody>
 
       <GitPullRequestDialogFooter
+        prepareResult={props.prepareResult}
+        createResult={props.createResult}
+        showUnavailable={showUnavailable}
         showCreateForm={showCreateForm}
         creating={props.creating}
         draft={props.draft}
         hasCreateError={Boolean(props.createError)}
         canSubmit={guard.canSubmit}
+        onRecheck={props.onRecheck}
+        onOpenInBrowser={props.onOpenInBrowser}
+        onViewStatus={props.onViewStatus}
         onClose={props.onClose}
         onSubmit={props.onSubmit}
       />

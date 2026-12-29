@@ -26,7 +26,10 @@ import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { formatFileByteSize } from "@/features/workspace/file-preview";
+import {
+  formatFileByteSize,
+  TRUNCATED_PREVIEW_PREFIX_BYTES,
+} from "@/features/workspace/file-preview";
 import {
   type GitDiffViewStyle,
   splitChangePath,
@@ -193,6 +196,7 @@ export function GitDiffViewerPane({
             className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8"
           >
             <EmptyState
+              compact
               icon={
                 <WorkspaceFileIcon
                   name={fileName}
@@ -226,7 +230,7 @@ export function GitDiffViewerPane({
                   </div>
                 ) : undefined
               }
-              className="w-full max-w-sm flex-none rounded-xl border border-border-subtle bg-panel p-6"
+              className="w-full max-w-sm flex-none"
             />
           </div>
         ) : classified.kind === "truncated" ? (
@@ -234,30 +238,33 @@ export function GitDiffViewerPane({
             data-testid="git-diff-truncated"
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
-            <div className="shrink-0 border-b border-border-subtle px-3 py-2">
-              <StatusAlert
-                tone="warning"
-                icon={<AlertTriangle />}
-                title={t("git.truncatedDiffTitle")}
-                description={t("git.truncatedDiffDescription", {
-                  size: formatFileByteSize(classified.byteLength),
-                  limit: formatFileByteSize(classified.limitBytes),
-                })}
-                action={
-                  canOpenWorkspaceFile ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => onOpenExternal(entry)}
-                    >
-                      <ExternalLink />
-                      <span>{t("files.openExternal")}</span>
-                    </Button>
-                  ) : undefined
-                }
-              />
-            </div>
+            <StatusAlert
+              flush
+              tone="warning"
+              icon={<AlertTriangle />}
+              title={t("git.truncatedDiffTitle", {
+                limit: formatFileByteSize(classified.limitBytes),
+              })}
+              description={t("git.truncatedDiffDescription", {
+                size: formatFileByteSize(classified.byteLength),
+                limit: formatFileByteSize(classified.limitBytes),
+                prefix: formatFileByteSize(TRUNCATED_PREVIEW_PREFIX_BYTES),
+              })}
+              className="shrink-0 border-b border-border-subtle"
+              action={
+                canOpenWorkspaceFile ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => onOpenExternal(entry)}
+                  >
+                    <ExternalLink />
+                    <span>{t("files.openExternal")}</span>
+                  </Button>
+                ) : undefined
+              }
+            />
             <div className="pamu-code-body min-h-0 flex-1 overflow-auto bg-background px-3.5 py-2.5 font-mono text-foreground">
               <pre
                 data-testid="git-diff-truncated-preview"

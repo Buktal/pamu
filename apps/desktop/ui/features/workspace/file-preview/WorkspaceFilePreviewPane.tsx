@@ -34,7 +34,7 @@ function EmptyFilePreview({
       data-testid="workspace-file-preview-empty"
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <header className="flex h-10 shrink-0 items-center border-b border-border-subtle px-2.5">
+      <header className="flex h-9 shrink-0 items-center border-b border-border-subtle px-2.5">
         <FileTreeToggleButton collapsed={collapsed} onToggle={onToggle} />
       </header>
       <EmptyState
@@ -76,14 +76,14 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
       <WorkspaceFileTabBar
         tabs={model.slice.tabs}
         activeTabPath={activePath}
+        fileTreeCollapsed={model.fileTreeCollapsed}
+        onToggleFileTree={model.toggleTree}
         onSelectTab={(path) => void actions.selectFileTab(rootKey, path)}
         onCloseTab={(path) => actions.closeFileTab(rootKey, path)}
       />
       <WorkspaceFilePreviewHeader
         fileName={display.fileName}
         segments={display.segments}
-        fileTreeCollapsed={model.fileTreeCollapsed}
-        onToggleFileTree={model.toggleTree}
         highLineMode={classified?.kind === "code" && classified.highLineMode}
         supportsModeToggle={display.modeToggle}
         viewMode={tab.viewMode}

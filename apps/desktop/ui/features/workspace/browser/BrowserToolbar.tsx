@@ -2,6 +2,7 @@
  * Compact browser navigation toolbar with IME-safe URL input, history/reload actions,
  * element-picker toggle, and system-browser handoff.
  */
+import { cn } from "cn";
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,6 +22,7 @@ import { isImeComposing } from "@/lib/shortcuts";
 
 export interface BrowserToolbarProps {
   addressDraft: string;
+  addressError?: boolean;
   canInteractWithPage: boolean;
   isLoading: boolean;
   isPickingElement: boolean;
@@ -78,6 +80,7 @@ function ToolbarIconButton({
 // Renders the compact top control strip for one built-in browser preview tab.
 export function BrowserToolbar({
   addressDraft,
+  addressError = false,
   canInteractWithPage,
   isLoading,
   isPickingElement,
@@ -95,7 +98,7 @@ export function BrowserToolbar({
   return (
     <div
       data-testid="browser-toolbar"
-      className="flex h-10 shrink-0 items-center gap-1 border-b border-border/50 px-2"
+      className="relative flex h-10 shrink-0 items-center gap-1 border-b border-border/50 px-2"
     >
       <ToolbarIconButton
         label={t("browserPreview.back")}
@@ -116,12 +119,13 @@ export function BrowserToolbar({
         disabled={!canInteractWithPage}
         onClick={onReload}
       >
-        <RotateCw className={isLoading ? "animate-spin" : undefined} />
+        <RotateCw />
       </ToolbarIconButton>
 
       <Input
         data-testid="browser-address-input"
         aria-label={t("browserPreview.addressAriaLabel")}
+        aria-invalid={addressError}
         value={addressDraft}
         spellCheck={false}
         autoComplete="off"
@@ -137,7 +141,12 @@ export function BrowserToolbar({
             onResetAddress();
           }
         }}
-        className="h-7 min-w-0 flex-1 rounded-md border-input-border bg-input px-2.5 font-mono text-base"
+        className={cn(
+          "h-7 min-w-0 flex-1 rounded-md bg-input px-2.5 font-mono text-sm",
+          addressError
+            ? "border-destructive focus-visible:ring-destructive"
+            : "border-input-border",
+        )}
       />
 
       <ToolbarIconButton
@@ -160,6 +169,12 @@ export function BrowserToolbar({
       >
         <ExternalLink />
       </ToolbarIconButton>
+      {isLoading && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 animate-pulse bg-primary/60 motion-reduce:animate-none"
+        />
+      )}
     </div>
   );
 }

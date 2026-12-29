@@ -141,7 +141,7 @@ function GitChangeRow({
         >
           <span
             className={cn(
-              "min-w-0 truncate text-base font-normal",
+              "max-w-[65%] shrink-0 truncate text-base font-normal",
               entry.kind === "deleted"
                 ? "text-muted-foreground line-through"
                 : "text-foreground",
@@ -156,39 +156,81 @@ function GitChangeRow({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 font-mono text-sm tabular-nums">
-          {entry.isBinary ? (
-            <span className="text-subtle-foreground">
-              {t("git.binaryShort")}
-            </span>
-          ) : (
-            <>
-              {entry.additions > 0 && (
-                <span className="text-git-added">+{entry.additions}</span>
-              )}
-              {entry.deletions > 0 && (
-                <span className="text-git-deleted">-{entry.deletions}</span>
-              )}
-            </>
-          )}
-
-          <span
-            title={t(statusLabelKey(entry.kind))}
-            className={cn("w-3.5 text-center font-semibold", badge.colorClass)}
-          >
-            {badge.letter}
-          </span>
-        </div>
-
         <div
           className={cn(
-            "shrink-0 items-center gap-0.5",
-            isSelected
-              ? "flex"
-              : "hidden group-hover:flex group-focus-within:flex",
+            "relative flex shrink-0 items-center justify-end",
+            !isStagedScope && onDiscardEntry ? "min-w-13" : "min-w-7",
           )}
         >
-          {!isStagedScope && onDiscardEntry && (
+          <div
+            className={cn(
+              "flex items-center gap-1.5 font-mono text-sm tabular-nums transition-opacity",
+              isSelected
+                ? "pointer-events-none opacity-0"
+                : "group-hover:pointer-events-none group-hover:opacity-0 group-focus-within:pointer-events-none group-focus-within:opacity-0",
+            )}
+          >
+            {entry.isBinary ? (
+              <span className="text-subtle-foreground">
+                {t("git.binaryShort")}
+              </span>
+            ) : (
+              <>
+                {entry.additions > 0 && (
+                  <span className="text-git-added">+{entry.additions}</span>
+                )}
+                {entry.deletions > 0 && (
+                  <span className="text-git-deleted">-{entry.deletions}</span>
+                )}
+              </>
+            )}
+
+            <span
+              title={t(statusLabelKey(entry.kind))}
+              className={cn(
+                "w-3.5 text-center font-semibold",
+                badge.colorClass,
+              )}
+            >
+              {badge.letter}
+            </span>
+          </div>
+
+          <div
+            className={cn(
+              "absolute right-0 flex shrink-0 items-center gap-0.5 transition-opacity",
+              isSelected
+                ? "opacity-100"
+                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+            )}
+          >
+            {!isStagedScope && onDiscardEntry && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      data-testid={`git-row-discard-action-${entry.path}`}
+                      aria-label={`${t("git.discardFile")}: ${displayPath}`}
+                      disabled={stageDisabled}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onDiscardEntry(entry);
+                      }}
+                      className="shrink-0 text-muted-foreground hover:bg-surface hover:text-destructive-surface-foreground"
+                    />
+                  }
+                >
+                  <Undo2 className="size-3.5" />
+                </TooltipTrigger>
+                <AppTooltipContent side="left">
+                  <span className="text-sm">{t("git.discardFileTooltip")}</span>
+                </AppTooltipContent>
+              </Tooltip>
+            )}
+
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -196,53 +238,28 @@ function GitChangeRow({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    data-testid={`git-row-discard-action-${entry.path}`}
-                    aria-label={`${t("git.discardFile")}: ${displayPath}`}
+                    data-testid={`git-row-stage-action-${entry.path}`}
+                    aria-label={`${stageActionLabel}: ${displayPath}`}
                     disabled={stageDisabled}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onDiscardEntry(entry);
+                      onToggleStageEntry(entry);
                     }}
-                    className="shrink-0 text-muted-foreground hover:bg-surface hover:text-destructive-surface-foreground"
+                    className="shrink-0 text-muted-foreground hover:bg-surface"
                   />
                 }
               >
-                <Undo2 className="size-3.5" />
+                {isStagedScope ? (
+                  <Minus className="size-3.5" />
+                ) : (
+                  <Plus className="size-3.5" />
+                )}
               </TooltipTrigger>
               <AppTooltipContent side="left">
-                <span className="text-sm">{t("git.discardFileTooltip")}</span>
+                <span className="text-sm">{stageTooltip}</span>
               </AppTooltipContent>
             </Tooltip>
-          )}
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  data-testid={`git-row-stage-action-${entry.path}`}
-                  aria-label={`${stageActionLabel}: ${displayPath}`}
-                  disabled={stageDisabled}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onToggleStageEntry(entry);
-                  }}
-                  className="shrink-0 text-muted-foreground hover:bg-surface"
-                />
-              }
-            >
-              {isStagedScope ? (
-                <Minus className="size-3.5" />
-              ) : (
-                <Plus className="size-3.5" />
-              )}
-            </TooltipTrigger>
-            <AppTooltipContent side="left">
-              <span className="text-sm">{stageTooltip}</span>
-            </AppTooltipContent>
-          </Tooltip>
+          </div>
         </div>
       </ContextMenuTrigger>
 
@@ -250,7 +267,6 @@ function GitChangeRow({
         <AppContextMenuItem
           disabled={stageDisabled}
           onClick={() => onToggleStageEntry(entry)}
-          className="text-sm"
         >
           {isStagedScope ? (
             <Minus className="size-3.5" />
@@ -263,7 +279,7 @@ function GitChangeRow({
           <AppContextMenuItem
             disabled={stageDisabled}
             onClick={() => onDiscardEntry(entry)}
-            className="text-sm text-destructive-surface-foreground focus:text-destructive-surface-foreground"
+            className="text-destructive-surface-foreground focus:text-destructive-surface-foreground"
           >
             <Undo2 className="size-3.5" />
             <span>{t("git.discardFile")}</span>
@@ -273,7 +289,6 @@ function GitChangeRow({
         <AppContextMenuItem
           disabled={!canRevealInWorkspace}
           onClick={() => onRevealInTree(entry)}
-          className="text-sm"
         >
           <FolderTree className="size-3.5" />
           <span>{t("git.revealInFileTree")}</span>
@@ -281,23 +296,16 @@ function GitChangeRow({
         <AppContextMenuItem
           disabled={!canRevealInWorkspace}
           onClick={() => onRevealInFileManager(entry)}
-          className="text-sm"
         >
           <FolderOpen className="size-3.5" />
           <span>{t("files.revealInFileManager")}</span>
         </AppContextMenuItem>
         <ContextMenuSeparator />
-        <AppContextMenuItem
-          onClick={() => onCopyRelativePath(entry)}
-          className="text-sm"
-        >
+        <AppContextMenuItem onClick={() => onCopyRelativePath(entry)}>
           <Copy className="size-3.5" />
           <span>{t("files.copyRelativePath")}</span>
         </AppContextMenuItem>
-        <AppContextMenuItem
-          onClick={() => onCopyAbsolutePath(entry)}
-          className="text-sm"
-        >
+        <AppContextMenuItem onClick={() => onCopyAbsolutePath(entry)}>
           <Copy className="size-3.5" />
           <span>{t("files.copyAbsolutePath")}</span>
         </AppContextMenuItem>
@@ -343,7 +351,7 @@ export function GitChangeList({
     <div
       ref={scrollRef}
       data-testid="git-change-list"
-      className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1 [scrollbar-gutter:stable]"
+      className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1"
     >
       <div
         className="relative w-full"

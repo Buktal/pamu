@@ -33,7 +33,7 @@ export function FileTreeToggleButton({
           <Button
             type="button"
             variant="ghost"
-            size="icon-xs"
+            size="icon-sm"
             data-testid="workspace-files-toggle-tree"
             aria-label={label}
             aria-pressed={collapsed}

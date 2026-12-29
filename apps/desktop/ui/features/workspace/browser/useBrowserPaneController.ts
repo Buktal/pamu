@@ -28,6 +28,7 @@ import {
   normalizeBrowserAddressInput,
 } from "@/lib/browser-preview";
 import {
+  appToast,
   type BrowserSidePaneTab,
   selectIsNativeWebviewOccluded,
   useDialogStore,
@@ -207,6 +208,7 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
   const [addressDraft, setAddressDraft] = useState(
     tab.url === DEFAULT_BROWSER_URL ? "" : tab.url,
   );
+  const [addressError, setAddressError] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const activeView = useNavigationStore((state) => state.activeView);
@@ -239,6 +241,7 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
 
   useEffect(() => {
     setAddressDraft(tab.url === DEFAULT_BROWSER_URL ? "" : tab.url);
+    setAddressError(false);
   }, [tab.url]);
 
   const navigateToRaw = useCallback(
@@ -251,10 +254,13 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
             : normalized.reason === "unsupported_protocol"
               ? "browserPreview.errorUnsupportedProtocol"
               : "browserPreview.errorInvalidUrl";
-        setErrorMessage(t(key));
+        // Surface typos non-destructively so an active native WebView keeps rendering.
+        setAddressError(true);
+        appToast.error(t(key));
         return;
       }
       explicitNavCounter += 1;
+      setAddressError(false);
       setErrorMessage(null);
       picker.setIsPickingElement(false);
       setAddressDraft(
@@ -271,12 +277,18 @@ export function useBrowserPaneController(tab: BrowserSidePaneTab) {
   return {
     viewportRef,
     addressDraft,
-    setAddressDraft,
+    addressError,
+    setAddressDraft: (value: string) => {
+      setAddressDraft(value);
+      if (addressError) setAddressError(false);
+    },
     errorMessage,
     isPickingElement: picker.isPickingElement,
     submitAddress: () => navigateToRaw(addressDraft),
-    resetAddress: () =>
-      setAddressDraft(tab.url === DEFAULT_BROWSER_URL ? "" : tab.url),
+    resetAddress: () => {
+      setAddressDraft(tab.url === DEFAULT_BROWSER_URL ? "" : tab.url);
+      setAddressError(false);
+    },
     retry: () => navigateToRaw(addressDraft || tab.url),
     goBack: () => void browserPreviewGoBack(tab.tabId).catch(() => {}),
     goForward: () => void browserPreviewGoForward(tab.tabId).catch(() => {}),

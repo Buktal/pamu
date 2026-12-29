@@ -107,7 +107,7 @@ function GitPushDialogFooter({
     return (
       <AppDialogFooter
         flush={false}
-        className="shrink-0 flex-row items-center justify-end gap-2"
+        className="shrink-0 flex-row items-center justify-end gap-2 bg-transparent"
       >
         <Button type="button" variant="outline" onClick={onClose}>
           {t("git.pushCloseAction")}
@@ -132,7 +132,7 @@ function GitPushDialogFooter({
     return (
       <AppDialogFooter
         flush={false}
-        className="shrink-0 flex-row items-center justify-end gap-2"
+        className="shrink-0 flex-row items-center justify-end gap-2 bg-transparent"
       >
         <Button
           type="button"
@@ -250,7 +250,7 @@ function GitPushOutcomeBanners({
   return (
     <>
       {previewLoading && !preview && (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-sm text-muted-foreground">
+        <div className="flex items-center justify-center gap-2 rounded-xl bg-surface-recessed py-8 text-sm text-muted-foreground">
           <AppSpinner className="size-4" />
           <span>{t("git.pushPreviewLoading")}</span>
         </div>
@@ -408,10 +408,9 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
 
   return (
     <>
-      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
-        <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
-          <CloudUpload className="size-4 text-muted-foreground" />
-          <span>{t("git.pushDialogTitle")}</span>
+      <AppDialogHeader flush>
+        <AppDialogTitle className="text-xl font-semibold">
+          {t("git.pushDialogTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
           {props.preview?.setUpstream
@@ -420,7 +419,7 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
         </AppDialogDescription>
       </AppDialogHeader>
 
-      <AppDialogBody className="flex flex-col gap-3.5 px-5 pb-5">
+      <AppDialogBody className="flex flex-col gap-3.5 px-5 py-4">
         <GitPushOutcomeBanners
           preview={props.preview}
           previewLoading={props.previewLoading}

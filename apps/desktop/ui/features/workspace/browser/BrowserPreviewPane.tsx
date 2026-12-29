@@ -6,6 +6,7 @@ import { AlertCircle, Globe, MousePointerClick } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { ShortcutKbd } from "@/components/FormField";
 import { DEFAULT_BROWSER_URL } from "@/lib/browser-preview";
 import type { BrowserSidePaneTab } from "@/state";
 import { BrowserToolbar } from "./BrowserToolbar";
@@ -30,6 +31,7 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
     >
       <BrowserToolbar
         addressDraft={ctrl.addressDraft}
+        addressError={ctrl.addressError}
         canInteractWithPage={canInteractWithPage}
         isLoading={tab.isLoading}
         isPickingElement={ctrl.isPickingElement}
@@ -53,6 +55,9 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
             <span className="truncate">
               {t("browserPreview.pickerActiveHint")}
             </span>
+            <ShortcutKbd className="h-4 border-0 bg-info/15 px-1 font-mono text-xs text-info-surface-foreground">
+              Esc
+            </ShortcutKbd>
           </span>
           <Button
             type="button"
@@ -75,7 +80,9 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
           <EmptyState
             compact
             data-testid="browser-preview-error"
-            icon={<AlertCircle className="size-4 text-destructive" />}
+            icon={
+              <AlertCircle className="size-4 text-destructive-surface-foreground" />
+            }
             title={t("browserPreview.errorTitle")}
             description={ctrl.errorMessage}
             action={

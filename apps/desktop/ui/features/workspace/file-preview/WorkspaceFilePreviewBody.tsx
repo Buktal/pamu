@@ -38,6 +38,7 @@ import {
   formatFileByteSize,
   type PreviewViewMode,
   resolvePendingPreviewLineScroll,
+  TRUNCATED_PREVIEW_PREFIX_BYTES,
 } from "./filePreviewModel";
 import { usePreviewSelectionActions } from "./usePreviewSelectionActions";
 import { WorkspaceImagePreviewStage } from "./WorkspaceImagePreviewStage";
@@ -86,7 +87,7 @@ function PreviewMarkdownContent({
       data-testid="workspace-file-preview-markdown"
       data-conversation-selectable="file"
       data-selection-source-path={relativePath}
-      className="min-h-0 flex-1 overflow-y-auto px-5 py-4 [scrollbar-gutter:stable]"
+      className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
     >
       <MarkdownWorkspaceContext.Provider value={markdownPreviewCtx}>
         <MarkdownContent content={content} />
@@ -147,6 +148,7 @@ function PreviewFallbackCard({
       className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8"
     >
       <EmptyState
+        compact
         icon={
           <WorkspaceFileIcon name={fileName} kind="file" className="size-5" />
         }
@@ -174,7 +176,7 @@ function PreviewFallbackCard({
             </Button>
           </div>
         }
-        className="w-full max-w-sm flex-none rounded-xl border border-border-subtle bg-panel p-6"
+        className="w-full max-w-sm flex-none"
       />
     </div>
   );
@@ -342,28 +344,29 @@ export function WorkspaceFilePreviewBody({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {classified.truncated ? (
-        <div className="shrink-0 border-b border-border-subtle px-3 py-2">
-          <StatusAlert
-            tone="warning"
-            icon={<AlertTriangle />}
-            title={t("files.truncatedBannerTitle")}
-            description={t("files.truncatedBannerDescription", {
-              size: formatFileByteSize(classified.byteLength),
-              limit: formatFileByteSize(classified.limitBytes),
-            })}
-            action={
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={onOpenExternal}
-              >
-                <ExternalLink />
-                <span>{t("files.openExternal")}</span>
-              </Button>
-            }
-          />
-        </div>
+        <StatusAlert
+          flush
+          tone="warning"
+          icon={<AlertTriangle />}
+          title={t("files.truncatedBannerTitle")}
+          description={t("files.truncatedBannerDescription", {
+            size: formatFileByteSize(classified.byteLength),
+            limit: formatFileByteSize(classified.limitBytes),
+            prefix: formatFileByteSize(TRUNCATED_PREVIEW_PREFIX_BYTES),
+          })}
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={onOpenExternal}
+            >
+              <ExternalLink />
+              <span>{t("files.openExternal")}</span>
+            </Button>
+          }
+          className="shrink-0 border-b border-border-subtle"
+        />
       ) : null}
 
       {classified.kind === "markdown" && viewMode === "rendered" ? (

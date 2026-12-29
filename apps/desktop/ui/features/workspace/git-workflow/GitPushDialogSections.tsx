@@ -125,7 +125,7 @@ export function GitPushVerificationCard({
       : (preview.upstreamBranch ?? preview.targetBranch ?? "");
 
   return (
-    <div className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
+    <div className="divide-y divide-border-subtle rounded-xl bg-surface-recessed">
       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
         <span className="text-sm font-medium text-muted-foreground">
           {t("git.pushRemoteLabel")}
@@ -257,7 +257,7 @@ export function GitPushCommitsSection({
       </span>
       <div
         data-testid="git-push-commits-list"
-        className="max-h-40 divide-y divide-border-subtle overflow-y-auto rounded-xl border border-border-subtle bg-card [scrollbar-gutter:stable]"
+        className="max-h-40 divide-y divide-border-subtle overflow-y-auto rounded-xl bg-surface-recessed"
       >
         {visibleCommits.map((commit) => {
           const authored = formatCommitAuthoredAt(
@@ -423,7 +423,7 @@ export function GitPushFailureSection({
               </span>
             </Button>
           </div>
-          <pre className="m-0 max-h-36 min-h-16 w-full overflow-y-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground [scrollbar-gutter:stable]">
+          <pre className="m-0 max-h-36 min-h-16 w-full overflow-y-auto rounded-lg bg-surface-recessed px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
             {details}
           </pre>
         </div>
