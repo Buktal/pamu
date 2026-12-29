@@ -100,7 +100,7 @@ function SidebarPrimaryActions({
           <MessageCirclePlus className="size-4 shrink-0 text-sidebar-foreground" />
           <span className="truncate">{t("sidebar.newThread")}</span>
         </span>
-        <span className="font-sans text-xs font-normal text-placeholder-foreground">
+        <span className="font-sans text-xs font-normal text-subtle-foreground">
           {newThreadShortcut}
         </span>
       </Button>
@@ -172,11 +172,11 @@ function SidebarThreadListHeader({
   );
 }
 
-// Renders the quiet single-line empty workspace notice inside the sidebar scroll viewport.
+// Renders the quiet empty workspace notice inside the sidebar scroll viewport.
 function SidebarEmptyWorkspaces() {
   const { t } = useTranslation();
   return (
-    <div className="py-2 pr-4 pl-5 text-sm text-placeholder-foreground">
+    <div className="py-2 pr-4 pl-5 text-sm text-subtle-foreground">
       {t("sidebar.emptyTitle")}
     </div>
   );
@@ -229,7 +229,7 @@ function SidebarWorkspaceList({
   onRequestDeleteThread: (thread: Thread) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1.5 pb-2">
+    <div className="flex flex-col gap-3 pb-2">
       {groups.map(({ workspace, threads: ownedThreads }) => (
         <WorkspaceSidebarGroup
           key={workspace.id}
@@ -324,7 +324,7 @@ export function Sidebar({
   const sidebarOpen = useLayoutStore((state) => state.sidebarOpen);
   const toggleSidebar = useLayoutStore((state) => state.toggleSidebar);
   const theme = useSettingsStore((state) => state.settings.theme);
-  const cycleTheme = useSettingsStore((state) => state.cycleTheme);
+  const setTheme = useSettingsStore((state) => state.setTheme);
 
   const { instances } = useProviderInstances();
   const availableInstanceIds = useMemo(
@@ -536,7 +536,7 @@ export function Sidebar({
 
       <ShellSidebarFooter
         theme={theme}
-        onCycleTheme={() => void cycleTheme()}
+        onSelectTheme={(nextTheme) => void setTheme(nextTheme)}
         settingsActive={false}
         onOpenSettings={() => setActiveView("settings")}
       />

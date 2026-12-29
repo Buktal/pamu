@@ -11,6 +11,7 @@ import {
   Check,
   ChevronDown,
   Folder,
+  FolderGit2,
   FolderPlus,
   GitBranch,
   RefreshCw,
@@ -86,12 +87,14 @@ function HomeWorkspacePopover({
             variant="ghost"
             size="default"
             data-testid="home-workspace-picker-trigger"
-            className="h-7 max-w-60 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover data-popup-open:bg-hover"
+            className="h-7 max-w-60 gap-1.5 rounded-lg pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover data-popup-open:bg-hover"
           />
         }
       >
         {workspaceMissing ? (
           <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
+        ) : activeWorkspace?.isGitRepo ? (
+          <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
         ) : (
           <Folder className="size-4 shrink-0 text-muted-foreground" />
         )}
@@ -166,10 +169,12 @@ function HomeWorkspacePopover({
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    {ws.available ? (
-                      <Folder className="size-4 shrink-0 text-muted-foreground" />
-                    ) : (
+                    {!ws.available ? (
                       <AlertTriangle className="size-4 shrink-0 text-warning-surface-foreground" />
+                    ) : ws.isGitRepo ? (
+                      <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <Folder className="size-4 shrink-0 text-muted-foreground" />
                     )}
                     <span className="truncate">{ws.name}</span>
                   </span>
@@ -259,7 +264,7 @@ export function HomeHeaderControls({
             size="xs"
             disabled={!hostActionsAvailable}
             onClick={() => onRelocateWorkspace(activeWorkspace.id)}
-            className="h-7 gap-1.5 rounded-md px-2 font-medium text-warning-surface-foreground hover:text-warning-surface-foreground"
+            className="h-7 gap-1.5 rounded-lg px-2 font-medium text-warning-surface-foreground hover:text-warning-surface-foreground"
           >
             <RefreshCw />
             <span>{t("home.workspaceMissingChip")}</span>
@@ -279,7 +284,7 @@ export function HomeHeaderControls({
           ) : activeWorkspace.isGitRepo && activeWorkspace.gitBranch ? (
             <span
               title={activeWorkspace.path}
-              className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-full pr-2 pl-3 font-mono text-base text-muted-foreground"
+              className="inline-flex h-7 max-w-48 items-center gap-1.5 rounded-lg pr-2 pl-3 font-mono text-base text-muted-foreground"
             >
               <GitBranch className="size-4 shrink-0 text-subtle-foreground" />
               <span className="truncate">{activeWorkspace.gitBranch}</span>
@@ -292,7 +297,7 @@ export function HomeHeaderControls({
             size="default"
             disabled={!hostActionsAvailable}
             onClick={onOpenWorkspacePicker}
-            className="h-7 gap-1.5 rounded-full pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover"
+            className="h-7 gap-1.5 rounded-lg pr-2 pl-3 text-base font-normal text-foreground hover:bg-hover"
           >
             <FolderPlus className="size-4 text-muted-foreground" />
             <span>{t("sidebar.openWorkspace")}</span>
@@ -301,13 +306,13 @@ export function HomeHeaderControls({
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {needsSetup ? (
+        {needsSetup && !workspaceMissing ? (
           <Button
             type="button"
             variant="ghost"
             size="xs"
             onClick={() => onOpenProviderSettings(activeInstance.instance.id)}
-            className="h-7 gap-1 rounded-md px-2 font-medium text-warning-surface-foreground hover:text-warning-surface-foreground"
+            className="h-7 gap-1 rounded-lg px-2 font-medium text-warning-surface-foreground hover:text-warning-surface-foreground"
           >
             <span>
               {activeInstance.readiness.kind === "unauthenticated"
@@ -317,7 +322,8 @@ export function HomeHeaderControls({
             <ArrowRight />
           </Button>
         ) : (
-          noticeVisible && (
+          noticeVisible &&
+          !workspaceMissing && (
             <span className="truncate text-xs text-warning-surface-foreground">
               {noticeText}
             </span>

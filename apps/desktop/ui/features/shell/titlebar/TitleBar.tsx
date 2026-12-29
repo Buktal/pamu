@@ -387,10 +387,6 @@ export function TitleBar({
       <div data-tauri-drag-region className="h-full min-w-8 flex-1" />
 
       <div className="flex shrink-0 items-center gap-0.5">
-        {!threadChrome && breadcrumb && (
-          <TitleBarBreadcrumb items={breadcrumb} />
-        )}
-
         {threadChrome && (
           <div className="mr-1.5 flex items-center gap-1.5">
             <div className="flex shrink-0 items-center @max-[620px]/titlebar:hidden">

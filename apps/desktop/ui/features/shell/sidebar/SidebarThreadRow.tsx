@@ -13,7 +13,7 @@ import {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { Archive, Pin } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { threadProjectionStore } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
@@ -22,6 +22,7 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import { AppSpinner } from "@/components/Spinner";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Input } from "@/components/ui/input";
 import {
@@ -38,6 +39,7 @@ import { createImeCompositionGuard, type ImeCompositionGuard } from "@/lib/ime";
 import { providerDisplayLabel } from "@/lib/providerDescriptors";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
+  appToast,
   resolveThreadLiveStatus,
   type ThreadLiveStatus,
   useThreadActivityStore,
@@ -60,7 +62,7 @@ const LIVE_STATUS_INDICATOR: Record<
   },
   running: {
     labelKey: "sidebar.statusRunning",
-    dotClassName: "animate-pulse bg-info",
+    dotClassName: "bg-info",
   },
   "unread-failed": {
     labelKey: "sidebar.statusUnreadFailed",
@@ -104,6 +106,28 @@ function SidebarThreadLeadingIcon({
   isPinned: boolean;
 }) {
   const { t } = useTranslation();
+  if (liveStatus === "running") {
+    const label = t(LIVE_STATUS_INDICATOR.running.labelKey);
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              role="img"
+              data-testid="thread-status-dot-running"
+              aria-label={label}
+              className="flex size-3.5 shrink-0 items-center justify-center text-info"
+            />
+          }
+        >
+          <AppSpinner className="size-3" />
+        </TooltipTrigger>
+        <AppTooltipContent side="right">
+          <span className="text-sm">{label}</span>
+        </AppTooltipContent>
+      </Tooltip>
+    );
+  }
   if (liveStatus !== "idle") {
     const indicator = LIVE_STATUS_INDICATOR[liveStatus];
     const label = t(indicator.labelKey);
@@ -139,13 +163,12 @@ function SidebarThreadLeadingIcon({
   return null;
 }
 
-// Renders the inline rename input with validation feedback for a thread row.
+// Renders the inline rename input; validation errors surface via toast so row height stays fixed.
 function SidebarThreadRenameInput({
   inputRef,
-  errorId,
   draftTitle,
   savingRename,
-  renameError,
+  hasError,
   onChangeTitle,
   onCompositionStart,
   onCompositionEnd,
@@ -153,10 +176,9 @@ function SidebarThreadRenameInput({
   onBlur,
 }: {
   inputRef: React.RefObject<HTMLInputElement | null>;
-  errorId: string;
   draftTitle: string;
   savingRename: boolean;
-  renameError: string | null;
+  hasError: boolean;
   onChangeTitle: (value: string) => void;
   onCompositionStart: () => void;
   onCompositionEnd: () => void;
@@ -165,7 +187,7 @@ function SidebarThreadRenameInput({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-col gap-1 px-1 py-0.5">
+    <div className="px-1 py-0.5">
       <Input
         ref={inputRef}
         type="text"
@@ -173,8 +195,7 @@ function SidebarThreadRenameInput({
         maxLength={MAX_THREAD_TITLE_CHARS + 20}
         disabled={savingRename}
         aria-label={t("sidebar.renameInputLabel")}
-        aria-invalid={renameError !== null}
-        aria-describedby={renameError ? errorId : undefined}
+        aria-invalid={hasError}
         onChange={(event) => onChangeTitle(event.target.value)}
         onCompositionStart={onCompositionStart}
         onCompositionEnd={onCompositionEnd}
@@ -182,20 +203,11 @@ function SidebarThreadRenameInput({
         onBlur={onBlur}
         className={cn(
           "h-8 w-full min-w-0 rounded-md border bg-input px-2 text-base text-foreground md:text-base focus-visible:ring-1",
-          renameError
+          hasError
             ? "border-destructive focus-visible:ring-destructive"
             : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
         )}
       />
-      {renameError && (
-        <span
-          id={errorId}
-          role="alert"
-          className="px-1 text-xs text-destructive-surface-foreground"
-        >
-          {renameError}
-        </span>
-      )}
     </div>
   );
 }
@@ -284,11 +296,10 @@ export function SidebarThreadRow({
   onRequestDelete,
 }: SidebarThreadRowProps) {
   const { t } = useTranslation();
-  const renameErrorId = useId();
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
-  const [renameError, setRenameError] = useState<string | null>(null);
+  const [hasRenameError, setHasRenameError] = useState(false);
   const [savingRename, setSavingRename] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const imeGuardRef = useRef<ImeCompositionGuard>(createImeCompositionGuard());
@@ -324,7 +335,7 @@ export function SidebarThreadRow({
     renameSettledRef.current = false;
     setContextMenuOpen(false);
     setDraftTitle(thread.title ?? "");
-    setRenameError(null);
+    setHasRenameError(false);
     setEditing(true);
   };
 
@@ -332,7 +343,7 @@ export function SidebarThreadRow({
   const cancelRename = () => {
     renameSettledRef.current = true;
     setEditing(false);
-    setRenameError(null);
+    setHasRenameError(false);
   };
 
   // Validates and persists the inline rename input, returning focus on validation failure.
@@ -344,10 +355,11 @@ export function SidebarThreadRow({
         cancelRename();
         return;
       }
-      setRenameError(
+      setHasRenameError(true);
+      appToast.error(
         validation.reason === "empty"
           ? t("sidebar.renameEmptyError")
-          : t("sidebar.renameTooLongError"),
+          : t("sidebar.renameTooLongError", { max: MAX_THREAD_TITLE_CHARS }),
       );
       inputRef.current?.focus();
       return;
@@ -360,14 +372,15 @@ export function SidebarThreadRow({
 
     renameSettledRef.current = true;
     setSavingRename(true);
-    setRenameError(null);
+    setHasRenameError(false);
     const saved = await onRename(thread, validation.title);
     setSavingRename(false);
     if (saved) {
       setEditing(false);
     } else {
       renameSettledRef.current = false;
-      setRenameError(t("errors.renameThreadFailed"));
+      setHasRenameError(true);
+      appToast.error(t("errors.renameThreadFailed"));
       inputRef.current?.focus();
     }
   };
@@ -397,13 +410,12 @@ export function SidebarThreadRow({
     return (
       <SidebarThreadRenameInput
         inputRef={inputRef}
-        errorId={renameErrorId}
         draftTitle={draftTitle}
         savingRename={savingRename}
-        renameError={renameError}
+        hasError={hasRenameError}
         onChangeTitle={(value) => {
           setDraftTitle(value);
-          if (renameError) setRenameError(null);
+          if (hasRenameError) setHasRenameError(false);
         }}
         onCompositionStart={() => imeGuardRef.current.onCompositionStart()}
         onCompositionEnd={() => imeGuardRef.current.onCompositionEnd()}

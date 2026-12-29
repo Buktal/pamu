@@ -85,29 +85,46 @@ export interface WorkspaceSidebarGroupProps {
 
 interface WorkspaceActionFlags {
   showManageWorktrees: boolean;
+  showRelocate: boolean;
+  hostActionsAvailable: boolean;
 }
 
 // Renders the workspace header right-click context menu matching the overflow actions menu.
 function WorkspaceContextMenuContent({
   flags,
   onManageWorktrees,
+  onRelocate,
   onRequestRemove,
 }: {
   flags: WorkspaceActionFlags;
   onManageWorktrees?: () => void;
+  onRelocate: () => void;
   onRequestRemove: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <AppContextMenuContent className="min-w-52">
       <ContextMenuGroup>
+        {flags.showRelocate && (
+          <>
+            <AppContextMenuItem
+              disabled={!flags.hostActionsAvailable}
+              data-testid="workspace-context-relocate"
+              onClick={onRelocate}
+            >
+              <RefreshCw className="text-muted-foreground" />
+              <span>{t("sidebar.relocateWorkspace")}</span>
+            </AppContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
         {flags.showManageWorktrees && (
           <>
             <AppContextMenuItem
               data-testid="workspace-context-manage-worktrees"
               onClick={() => onManageWorktrees?.()}
             >
-              <FolderGit2 />
+              <FolderGit2 className="text-muted-foreground" />
               <span>{t("sidebar.manageWorktrees")}</span>
             </AppContextMenuItem>
             <ContextMenuSeparator />
@@ -133,6 +150,7 @@ function WorkspaceOverflowMenu({
   menuOpen,
   onMenuOpenChange,
   onManageWorktrees,
+  onRelocate,
   onRequestRemove,
 }: {
   flags: WorkspaceActionFlags;
@@ -140,6 +158,7 @@ function WorkspaceOverflowMenu({
   menuOpen: boolean;
   onMenuOpenChange: (open: boolean) => void;
   onManageWorktrees?: () => void;
+  onRelocate: () => void;
   onRequestRemove: () => void;
 }) {
   const { t } = useTranslation();
@@ -167,6 +186,22 @@ function WorkspaceOverflowMenu({
       </DropdownMenuTrigger>
       <AppDropdownMenuContent align="end" sideOffset={4}>
         <DropdownMenuGroup>
+          {flags.showRelocate && (
+            <>
+              <AppDropdownMenuItem
+                disabled={!flags.hostActionsAvailable}
+                data-testid="workspace-menu-relocate"
+                onClick={() => {
+                  onMenuOpenChange(false);
+                  onRelocate();
+                }}
+              >
+                <RefreshCw className="text-muted-foreground" />
+                <span>{t("sidebar.relocateWorkspace")}</span>
+              </AppDropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           {flags.showManageWorktrees && (
             <>
               <AppDropdownMenuItem
@@ -176,7 +211,7 @@ function WorkspaceOverflowMenu({
                   onManageWorktrees?.();
                 }}
               >
-                <FolderGit2 />
+                <FolderGit2 className="text-muted-foreground" />
                 <span>{t("sidebar.manageWorktrees")}</span>
               </AppDropdownMenuItem>
               <DropdownMenuSeparator />
@@ -240,6 +275,8 @@ export function WorkspaceSidebarGroup({
   const flags: WorkspaceActionFlags = {
     showManageWorktrees:
       workspace.available && workspace.isGitRepo && Boolean(onManageWorktrees),
+    showRelocate: !workspace.available,
+    hostActionsAvailable,
   };
 
   const headerRow = (
@@ -318,6 +355,7 @@ export function WorkspaceSidebarGroup({
           menuOpen={menuOpen}
           onMenuOpenChange={setMenuOpen}
           onManageWorktrees={onManageWorktrees}
+          onRelocate={onRelocate}
           onRequestRemove={onRequestRemove}
         />
       </div>
@@ -335,13 +373,14 @@ export function WorkspaceSidebarGroup({
         <WorkspaceContextMenuContent
           flags={flags}
           onManageWorktrees={onManageWorktrees}
+          onRelocate={onRelocate}
           onRequestRemove={onRequestRemove}
         />
       </ContextMenu>
 
       <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 pt-1 pr-1.5 pl-2.5">
         {visible.length === 0 ? (
-          <span className="pl-8.5 pr-2 py-1.5 text-sm text-placeholder-foreground">
+          <span className="pl-8.5 pr-2 py-1.5 text-sm text-subtle-foreground">
             {t("sidebar.noThreadsInWorkspace")}
           </span>
         ) : (

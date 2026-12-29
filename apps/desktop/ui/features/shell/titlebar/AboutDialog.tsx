@@ -11,7 +11,9 @@ import {
 import {
   AlertCircle,
   Bug,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   RefreshCw,
 } from "lucide-react";
@@ -37,6 +39,7 @@ import {
   resolveTargetUpdateVersion,
   useUpdaterStore,
 } from "@/features/settings/updater";
+import { useCopyFeedback } from "@/lib/clipboard";
 import {
   appToast,
   openBugReport,
@@ -54,18 +57,31 @@ function AboutUpdateStatusText({
 }) {
   const { t } = useTranslation();
 
+  const [copiedErrorId, copyErrorId] = useCopyFeedback();
+
   if (hasUpdaterError(updateState)) {
     return (
       <div className="flex min-w-0 items-start gap-2 text-left text-sm text-destructive-surface-foreground">
         <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="break-words">
             {t(getUpdateErrorContextKey(updateState.errorContext))}
           </span>
           {updateState.errorId && (
-            <span className="truncate font-mono text-xs tabular-nums text-subtle-foreground">
-              {t("updater.errorIdLabel")}: {updateState.errorId}
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs tabular-nums text-subtle-foreground">
+              <span className="break-all">
+                {t("updater.errorIdLabel")}: {updateState.errorId}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("updater.copyErrorIdAction")}
+                onClick={() => void copyErrorId(updateState.errorId ?? "")}
+              >
+                {copiedErrorId ? <Check className="text-success" /> : <Copy />}
+              </Button>
+            </div>
           )}
         </div>
       </div>
@@ -174,7 +190,7 @@ function AboutUpdateStatusRow({
   const showChecking = viewModel.isChecking || actionPending;
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl bg-surface px-3.5 py-2.5">
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-recessed px-3.5 py-2.5">
       <AboutUpdateStatusText
         updateState={updateState}
         summary={viewModel.statusSummary}
@@ -314,7 +330,7 @@ export function AboutDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setAboutOpen}>
-      <AppDialogContent className="gap-5 p-6 sm:max-w-md">
+      <AppDialogContent className="gap-5 p-6 max-w-md">
         <AboutDialogBody
           hostInfo={hostInfo}
           updateState={updateState}
@@ -327,7 +343,7 @@ export function AboutDialog() {
           }}
           onOpenReleases={() =>
             void openExternalUrl(DEFAULT_RELEASES_PAGE_URL).catch((error) => {
-              appToast.errorFromUnknown(error, "errors.openDocsFailed");
+              appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
             })
           }
           onReportBug={() =>

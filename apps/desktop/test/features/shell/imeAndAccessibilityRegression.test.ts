@@ -302,7 +302,7 @@ describe("Core shell accessibility landmarks and ARIA contracts", () => {
     );
 
     expect(html).toContain("<aside");
-    expect(html).toContain('aria-label="全局设置"');
+    expect(html).toContain('aria-label="设置"');
     expect(html).toContain("<nav");
     expect(html).toContain('aria-label="搜索设置"');
     expect(html).toContain('aria-current="page"');

@@ -167,7 +167,7 @@ export function HomeView() {
             className="relative flex flex-col gap-3 rounded-2xl border-[0.5px] border-input-border bg-input p-3 transition-colors hover:border-input-border-hover focus-within:border-input-border-focused"
             topNotices={
               <>
-                {noticeVisible && needsSetup ? (
+                {noticeVisible && needsSetup && !workspaceMissing ? (
                   <div className="border-b border-border-subtle pb-2 text-xs text-warning-surface-foreground">
                     {noticeText}
                   </div>
@@ -214,7 +214,7 @@ export function HomeView() {
                     <Button
                       type="button"
                       variant="default"
-                      size="icon"
+                      size="icon-md"
                       aria-label={t("home.send")}
                       disabled={
                         busy ||

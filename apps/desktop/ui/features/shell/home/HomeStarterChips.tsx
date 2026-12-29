@@ -3,10 +3,11 @@
  * with staggered 260ms waterfall entrance (`65ms` step) and 70% -> 100% content hover contrast.
  */
 import { cn } from "cn";
-import { Bug, FileText, Layers, Sparkles } from "lucide-react";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { Bug, FileText, GitCompareArrows, Layers } from "lucide-react";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { useHorizontalScrollFade } from "@/components/motion";
 
 export interface HomeStarterChipsProps {
   onSelectPrompt: (prompt: string) => void;
@@ -37,34 +38,16 @@ export function HomeStarterChips({
   className,
 }: HomeStarterChipsProps) {
   const { t } = useTranslation();
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [overflowRight, setOverflowRight] = useState(false);
-
-  // Shows a soft right-edge fade cue whenever starter chips overflow horizontally on narrow viewports.
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const update = () => {
-      setOverflowRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
-    };
-    update();
-    el.addEventListener("scroll", update, { passive: true });
-    const observer =
-      typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    observer?.observe(el);
-    return () => {
-      el.removeEventListener("scroll", update);
-      observer?.disconnect();
-    };
-  }, []);
+  const { scrollRef, fadeLeft, fadeRight } = useHorizontalScrollFade();
 
   return (
     <div
       ref={scrollRef}
       data-testid="home-starter-chips"
+      data-fade-left={String(fadeLeft)}
+      data-fade-right={String(fadeRight)}
       className={cn(
-        "pamu-scrollbar-hidden w-full min-w-0 overflow-x-auto",
-        overflowRight && "pamu-sidebar-fade-mask",
+        "pamu-scrollbar-hidden pamu-scroll-fade-x w-full min-w-0 overflow-x-auto",
         className,
       )}
     >
@@ -94,7 +77,7 @@ export function HomeStarterChips({
           className={STARTER_CHIP_CLASS}
         >
           <span className={STARTER_CHIP_ICON_CLASS}>
-            <Sparkles className="size-4" />
+            <GitCompareArrows className="size-4" />
           </span>
           <span className={STARTER_CHIP_LABEL_CLASS}>
             {t("home.pillReview")}

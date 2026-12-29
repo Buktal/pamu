@@ -336,7 +336,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     expect(withTerminalsHtml).toContain(
       'data-testid="delete-thread-worktree-auto-close-terminals"',
     );
-    expect(withTerminalsHtml).toContain("2 bound terminal(s)");
+    expect(withTerminalsHtml).toContain("2 bound terminals");
     expect(withTerminalsHtml).not.toContain(
       'data-testid="delete-thread-worktree-blockers"',
     );

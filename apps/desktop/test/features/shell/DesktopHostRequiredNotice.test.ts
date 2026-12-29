@@ -39,12 +39,20 @@ describe("DesktopHostRequiredNotice", () => {
     expect(zhHtml).toContain('data-testid="desktop-host-required-notice"');
     expect(zhHtml).toContain("Pamu");
     expect(zhHtml).toContain("请在 Pamu 桌面应用中运行");
-    expect(zhHtml).toContain("bun run tauri dev");
+    if (import.meta.env.DEV) {
+      expect(zhHtml).toContain("bun run tauri dev");
+    } else {
+      expect(zhHtml).not.toContain("bun run tauri dev");
+    }
 
     const enHtml = await renderNotice("en-US");
     expect(enHtml).toContain('data-testid="desktop-host-required-notice"');
     expect(enHtml).toContain("Pamu");
     expect(enHtml).toContain("Desktop app required");
-    expect(enHtml).toContain("bun run tauri dev");
+    if (import.meta.env.DEV) {
+      expect(enHtml).toContain("bun run tauri dev");
+    } else {
+      expect(enHtml).not.toContain("bun run tauri dev");
+    }
   });
 });

@@ -217,6 +217,7 @@ describe("unified Mod+K Command Palette", () => {
             workspaceId: "ws-alpha",
             name: "Alpha Repo",
             path: "/projects/alpha",
+            isGitRepo: true,
             isActive: true,
             execute: () => {},
           }}

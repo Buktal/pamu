@@ -26,42 +26,40 @@ export function UncleanExitRecoveryBannerView({
     <div
       data-testid="unclean-exit-recovery-banner"
       role="status"
-      className="shrink-0 px-4 pt-2"
+      className="flex shrink-0 min-w-0 items-center gap-2 border-b border-border-subtle bg-surface px-4 py-1.5 text-sm text-muted-foreground"
     >
-      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-border/50 bg-surface/80 py-1 pr-1 pl-3 text-sm text-muted-foreground">
-        <AlertTriangle
-          aria-hidden="true"
-          className="size-3.5 shrink-0 text-warning-surface-foreground"
-        />
-        <span
-          title={t("uncleanExit.message")}
-          className="min-w-0 flex-1 truncate"
-        >
-          {t("uncleanExit.message")}
-        </span>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="unclean-exit-export-diagnostics"
-          onClick={onExportDiagnostics}
-        >
-          <FileArchive />
-          <span>{t("uncleanExit.exportDiagnostic")}</span>
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          data-testid="unclean-exit-dismiss"
-          aria-label={t("uncleanExit.dismiss")}
-          title={t("uncleanExit.dismiss")}
-          onClick={onDismiss}
-          className="text-muted-foreground"
-        >
-          <X />
-        </Button>
-      </div>
+      <AlertTriangle
+        aria-hidden="true"
+        className="size-3.5 shrink-0 text-warning-surface-foreground"
+      />
+      <span
+        title={t("uncleanExit.message")}
+        className="min-w-0 flex-1 truncate"
+      >
+        {t("uncleanExit.message")}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-testid="unclean-exit-export-diagnostics"
+        onClick={onExportDiagnostics}
+      >
+        <FileArchive />
+        <span>{t("uncleanExit.exportDiagnostic")}</span>
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        data-testid="unclean-exit-dismiss"
+        aria-label={t("uncleanExit.dismiss")}
+        title={t("uncleanExit.dismiss")}
+        onClick={onDismiss}
+        className="text-muted-foreground"
+      >
+        <X />
+      </Button>
     </div>
   );
 }

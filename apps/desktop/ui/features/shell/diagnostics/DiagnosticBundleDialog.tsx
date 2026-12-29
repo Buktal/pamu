@@ -228,15 +228,7 @@ function DiagnosticBundleExportFeedback({
     );
   }
   if (exportPhase.kind === "cancelled") {
-    return (
-      <StatusAlert
-        tone="neutral"
-        role="status"
-        data-testid="diagnostic-bundle-export-cancelled"
-        description={t("diagnostics.exportCancelledNotice")}
-        className="rounded-xl px-3.5 py-2.5 text-muted-foreground"
-      />
-    );
+    return null;
   }
   if (exportPhase.kind === "error") {
     return (
@@ -289,7 +281,7 @@ export function DiagnosticBundleDialogBody({
         onReportIssue={onReportIssue}
       />
 
-      <div className="grid grid-cols-1 divide-y divide-border-subtle rounded-xl border border-border bg-surface dark:bg-background/45 sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+      <div className="grid grid-cols-1 divide-y divide-border-subtle rounded-lg bg-surface-recessed sm:grid-cols-2 sm:divide-x sm:divide-y-0">
         <ScopeInventoryColumn
           headingId={includedHeadingId}
           title={t("diagnostics.includedListTitle")}

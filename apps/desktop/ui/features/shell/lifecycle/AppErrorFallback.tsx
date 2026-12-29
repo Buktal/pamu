@@ -25,19 +25,14 @@ export function AppErrorFallback({ resetErrorBoundary }: FallbackProps) {
         <WindowControls />
       </div>
 
-      <section className="flex w-full max-w-md flex-col gap-5 rounded-xl border border-border-subtle bg-card p-6">
-        <div className="flex items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-destructive-surface text-destructive-surface-foreground">
-            <AlertTriangle className="size-5" aria-hidden="true" />
+      <section className="flex w-full max-w-md flex-col gap-6 rounded-xl border border-border-subtle bg-card p-6">
+        <div className="flex items-center gap-3">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-destructive-surface text-destructive-surface-foreground">
+            <AlertTriangle className="size-4" aria-hidden="true" />
           </div>
-          <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-xs font-medium tracking-wide text-subtle-foreground">
-              {t("app.name")} · {t("renderError.eyebrow")}
-            </p>
-            <h1 className="text-xl font-semibold text-foreground">
-              {t("renderError.title")}
-            </h1>
-          </div>
+          <h1 className="text-xl font-semibold text-foreground">
+            {t("renderError.title")}
+          </h1>
         </div>
 
         <p className="text-base leading-relaxed text-muted-foreground">

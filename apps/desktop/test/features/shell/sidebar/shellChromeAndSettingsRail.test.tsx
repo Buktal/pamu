@@ -211,7 +211,7 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
         </TooltipProvider>
       </I18nextProvider>,
     );
-    expect(macPaneHtml).toContain("shadow-xs rounded-xl");
+    expect(macPaneHtml).toContain("rounded-xl");
 
     const closingPaneHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>

@@ -4,8 +4,12 @@
  * active-chat FTS5, and active-workspace file results.
  */
 
-import type { ThreadSearchHit, WorkspaceFileEntry } from "@pamu/contracts";
-import { AlertTriangle, Search, X } from "lucide-react";
+import {
+  SEARCH_MAX_RESULTS,
+  type ThreadSearchHit,
+  type WorkspaceFileEntry,
+} from "@pamu/contracts";
+import { Search, X } from "lucide-react";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -141,7 +145,7 @@ export function CommandPaletteDialog() {
       <AppDialogContent
         showCloseButton={false}
         data-testid="thread-search-dialog"
-        className="top-14 flex max-h-[calc(100dvh-6rem)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden border-border-hover p-0 shadow-lg sm:top-20 sm:max-w-xl"
+        className="top-14 flex max-h-[calc(100dvh-6rem)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden border-border-hover p-0 shadow-md sm:top-20"
       >
         <AppDialogTitle className="sr-only">
           {t("threadSearch.title")}
@@ -208,14 +212,13 @@ export function CommandPaletteDialog() {
         />
 
         {shouldSearchThreads && response?.truncated && (
-          <StatusAlert
-            tone="warning"
-            density="compact"
+          <p
+            role="status"
             data-testid="thread-search-truncated-notice"
-            icon={<AlertTriangle />}
-            description={t("threadSearch.truncatedNotice")}
-            className="rounded-none border-0 border-b border-border-subtle px-4"
-          />
+            className="m-0 border-b border-border-subtle px-4.5 py-1.5 text-xs text-subtle-foreground"
+          >
+            {t("threadSearch.truncatedNotice", { max: SEARCH_MAX_RESULTS })}
+          </p>
         )}
 
         <div
