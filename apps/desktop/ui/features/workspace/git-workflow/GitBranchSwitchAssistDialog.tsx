@@ -92,8 +92,8 @@ function SwitchAssistBlockedStep({
 
   return (
     <>
-      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
-        <AppDialogTitle className="text-lg font-medium">
+      <AppDialogHeader flush>
+        <AppDialogTitle className="text-xl font-semibold">
           {t("git.switchAssistBlockedTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
@@ -107,7 +107,7 @@ function SwitchAssistBlockedStep({
         </AppDialogDescription>
       </AppDialogHeader>
 
-      <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
+      <AppDialogBody className="flex flex-col gap-4 px-5 py-4">
         <StatusAlert
           tone="warning"
           icon={<AlertTriangle />}
@@ -121,7 +121,7 @@ function SwitchAssistBlockedStep({
           operationInProgress={null}
         />
 
-        <div className="overflow-hidden rounded-xl border border-border-subtle bg-panel">
+        <div className="overflow-hidden rounded-xl bg-surface-recessed">
           <div className="flex items-center justify-between border-b border-border-subtle px-3.5 py-2">
             <span className="text-sm font-medium text-foreground">
               {t("git.switchAssistAffectedFilesLabel")}
@@ -133,7 +133,7 @@ function SwitchAssistBlockedStep({
             </span>
           </div>
 
-          <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto p-1.5 [scrollbar-gutter:stable]">
+          <div className="flex max-h-52 flex-col divide-y divide-border-subtle overflow-y-auto">
             {context.affectedFiles.map((file) => {
               const displayPath = file.workspaceRelativePath ?? file.path;
               const { fileName, parentDir } = splitChangePath(displayPath);
@@ -141,7 +141,7 @@ function SwitchAssistBlockedStep({
               return (
                 <div
                   key={file.path}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1.5"
+                  className="flex items-center justify-between gap-2 px-3.5 py-2"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     <WorkspaceFileIcon
@@ -191,7 +191,7 @@ function SwitchAssistBlockedStep({
         </div>
       </AppDialogBody>
 
-      <AppDialogFooter flush={false} className="shrink-0">
+      <AppDialogFooter flush={false} className="shrink-0 bg-transparent">
         <Button
           type="button"
           variant="outline"
@@ -286,8 +286,8 @@ function SwitchAssistCommitStep({
 
   return (
     <>
-      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
-        <AppDialogTitle className="text-lg font-medium">
+      <AppDialogHeader flush>
+        <AppDialogTitle className="text-xl font-semibold">
           {t("git.switchAssistCommitTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
@@ -301,8 +301,8 @@ function SwitchAssistCommitStep({
         onSubmit={handleSubmit}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
-        <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
-          <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
+        <AppDialogBody className="flex flex-col gap-4 px-5 py-4">
+          <div className="divide-y divide-border-subtle overflow-hidden rounded-xl bg-surface-recessed">
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
               <span className="text-muted-foreground">
                 {t("git.switchAssistRouteLabel")}
@@ -386,7 +386,7 @@ function SwitchAssistCommitStep({
 
         <AppDialogFooter
           flush={false}
-          className="shrink-0 flex-row items-center justify-between sm:justify-between"
+          className="shrink-0 flex-row items-center justify-between bg-transparent sm:justify-between"
         >
           <Button
             type="button"
@@ -441,13 +441,13 @@ function SwitchAssistRetryStep({
 
   return (
     <>
-      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
-        <AppDialogTitle className="text-lg font-medium">
+      <AppDialogHeader flush>
+        <AppDialogTitle className="text-xl font-semibold">
           {t("git.switchAssistRetryTitle")}
         </AppDialogTitle>
       </AppDialogHeader>
 
-      <AppDialogBody className="flex flex-col gap-4 px-5 pb-5">
+      <AppDialogBody className="flex flex-col gap-4 px-5 py-4">
         <StatusAlert
           tone="success"
           icon={<CheckCircle2 />}
@@ -457,7 +457,7 @@ function SwitchAssistRetryStep({
           className="rounded-xl py-2.5"
         />
 
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5 text-sm">
+        <div className="flex items-center justify-between gap-2 rounded-xl bg-surface-recessed px-3.5 py-2.5 text-sm">
           <span className="text-muted-foreground">
             {t("git.switchAssistRouteLabel")}
           </span>
@@ -486,7 +486,7 @@ function SwitchAssistRetryStep({
         )}
       </AppDialogBody>
 
-      <AppDialogFooter flush={false} className="shrink-0">
+      <AppDialogFooter flush={false} className="shrink-0 bg-transparent">
         <Button
           type="button"
           variant="outline"

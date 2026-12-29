@@ -241,7 +241,7 @@ export function ComposerGitChangesPill() {
         align="center"
         sideOffset={8}
         data-testid="composer-git-changes-popover"
-        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-lg [scrollbar-gutter:stable]"
+        className="max-h-[60dvh] w-80 max-w-[calc(100vw-1.5rem)] gap-0 overflow-y-auto rounded-xl p-2 shadow-md"
       >
         {view === "branches" ? (
           <GitBranchListPanel

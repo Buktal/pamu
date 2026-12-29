@@ -276,7 +276,7 @@ export function WorktreeInfoPopoverBody(props: WorktreeInfoPopoverBodyProps) {
         </span>
         <div
           title={props.executionPath}
-          className="truncate rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground select-text"
+          className="truncate rounded-lg bg-surface-recessed px-2.5 py-1.5 font-mono text-xs text-foreground select-text"
         >
           {truncatePathMiddle(props.executionPath, 54)}
         </div>
@@ -446,7 +446,7 @@ export function TitleBarWorkspaceBadge({
         align="end"
         sideOffset={6}
         data-testid="titlebar-workspace-popover"
-        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-composer-soft"
+        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-md"
       >
         <WorktreeInfoPopoverBody
           workspaceId={workspaceId}

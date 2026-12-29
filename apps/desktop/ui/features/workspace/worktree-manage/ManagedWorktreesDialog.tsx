@@ -17,11 +17,12 @@ import { EmptyState } from "@/components/EmptyState";
 import {
   AppDialogContent,
   AppDialogDescription,
+  AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
-import { Dialog, DialogHeader } from "@/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 
 import { useWorkspacesQuery } from "@/features/workspace";
 import {
@@ -62,14 +63,11 @@ function ManagedWorktreesDialogHeader({
 }) {
   const { t } = useTranslation();
   return (
-    <DialogHeader className="pr-8">
+    <AppDialogHeader flush>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <FolderGit2 className="size-5 shrink-0 text-muted-foreground" />
-          <AppDialogTitle className="truncate">
-            {t("worktreeManage.dialogTitle")}
-          </AppDialogTitle>
-        </div>
+        <AppDialogTitle className="truncate text-xl font-semibold">
+          {t("worktreeManage.dialogTitle")}
+        </AppDialogTitle>
         <Button
           type="button"
           variant="ghost"
@@ -88,7 +86,7 @@ function ManagedWorktreesDialogHeader({
           workspace: workspaceName,
         })}
       </AppDialogDescription>
-    </DialogHeader>
+    </AppDialogHeader>
   );
 }
 
@@ -120,7 +118,7 @@ export function ManagedWorktreesDialogBody({
         onReload={onReload}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4">
         {loadError && (
           <StatusAlert
             tone="destructive"
@@ -160,14 +158,14 @@ export function ManagedWorktreesDialogBody({
             icon={<FolderGit2 />}
             title={t("worktreeManage.emptyTitle")}
             description={t("worktreeManage.emptyDescription")}
-            className="rounded-xl border border-border-subtle bg-surface py-10"
+            className="py-10"
           />
         )}
 
         {worktrees.length > 0 && (
           <ul
             data-testid="managed-worktrees-list"
-            className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-surface"
+            className="divide-y divide-border-subtle rounded-lg bg-surface-recessed"
           >
             {worktrees.map((worktree) => (
               <WorktreeManageRow
@@ -219,7 +217,7 @@ export function ManagedWorktreesDialog() {
         <AppDialogContent
           data-testid="managed-worktrees-dialog"
           showCloseButton={!busy}
-          className="flex max-h-[85vh] flex-col gap-4 sm:max-w-2xl"
+          className="flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         >
           <ManagedWorktreesDialogBody
             workspaceName={workspaceName}

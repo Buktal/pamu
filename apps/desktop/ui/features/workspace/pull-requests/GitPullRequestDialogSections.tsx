@@ -16,8 +16,6 @@ import {
   ArrowRight,
   CheckCircle2,
   CloudUpload,
-  ExternalLink,
-  Eye,
   GitPullRequest,
   RefreshCw,
   Terminal,
@@ -41,12 +39,8 @@ import {
 // Renders the "Open PR already exists" continuation card preventing duplicate PR creation.
 export function GitPullRequestExistingCard({
   pullRequest,
-  onViewStatus,
-  onOpenInBrowser,
 }: {
   pullRequest: PullRequestSnapshot;
-  onViewStatus: () => void;
-  onOpenInBrowser: (url: string) => void;
 }) {
   const { t } = useTranslation();
   const stateMeta = resolvePullRequestStateMeta(
@@ -57,38 +51,39 @@ export function GitPullRequestExistingCard({
   const checksMeta = resolveChecksStateMeta(pullRequest.checksState);
 
   return (
-    <div
-      data-testid="pr-existing-card"
-      className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4"
-    >
+    <div data-testid="pr-existing-card" className="flex flex-col gap-3">
       <StatusAlert
         tone="info"
         icon={<GitPullRequest />}
         title={t("pullRequests.existingPrTitle")}
         description={t("pullRequests.existingPrDescription")}
-        className="rounded-lg py-2"
+        className="rounded-xl py-2.5"
       />
 
-      <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-card p-3">
+      <div className="flex flex-col gap-2 rounded-lg bg-surface-recessed px-3.5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 font-mono text-sm font-medium text-muted-foreground">
               #{pullRequest.number}
             </span>
-            <span className="min-w-0 truncate text-base font-medium text-card-foreground">
+            <span className="min-w-0 truncate text-base font-medium text-foreground">
               {pullRequest.title}
             </span>
           </div>
-          <StatusBadge tone={stateMeta.tone} shape="pill">
+          <StatusBadge tone={stateMeta.tone}>
             {t(stateMeta.labelKey)}
           </StatusBadge>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
-            <span className="truncate">{pullRequest.headBranch}</span>
+            <span title={pullRequest.headBranch} className="truncate">
+              {pullRequest.headBranch}
+            </span>
             <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
-            <span className="truncate">{pullRequest.baseBranch}</span>
+            <span title={pullRequest.baseBranch} className="truncate">
+              {pullRequest.baseBranch}
+            </span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1.5 font-mono tabular-nums">
             <span className="text-git-added">+{pullRequest.additions}</span>
@@ -105,26 +100,6 @@ export function GitPullRequestExistingCard({
           </StatusBadge>
         </div>
       </div>
-
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          data-testid="pr-existing-view-status"
-          onClick={onViewStatus}
-        >
-          <Eye />
-          <span>{t("pullRequests.viewStatusAndChecksAction")}</span>
-        </Button>
-        <Button
-          type="button"
-          data-testid="pr-existing-open-browser"
-          onClick={() => onOpenInBrowser(pullRequest.url)}
-        >
-          <ExternalLink />
-          <span>{t("pullRequests.openInBrowserAction")}</span>
-        </Button>
-      </div>
     </div>
   );
 }
@@ -132,12 +107,8 @@ export function GitPullRequestExistingCard({
 // Renders pre-flight unavailable blockers (`gh` CLI/auth/permission or non-GitHub downgrade with compare link).
 export function GitPullRequestUnavailableSection({
   prepare,
-  onRecheck,
-  onOpenInBrowser,
 }: {
   prepare: PreparePullRequestResult;
-  onRecheck: () => void;
-  onOpenInBrowser: (url: string) => void;
 }) {
   const { t } = useTranslation();
   if (!prepare.unavailableReason) return null;
@@ -184,41 +155,16 @@ export function GitPullRequestUnavailableSection({
       />
 
       {guidance.commandHint && (
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-3">
+        <div className="flex flex-col gap-1.5 rounded-lg bg-surface-recessed px-3.5 py-3">
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Terminal className="size-3.5" />
             <span>{t("pullRequests.commandHintLabel")}</span>
           </span>
-          <code className="block rounded-lg border border-border-subtle bg-card px-2.5 py-2 font-mono text-xs text-card-foreground select-all">
+          <code className="block font-mono text-xs text-foreground select-all">
             {guidance.commandHint}
           </code>
         </div>
       )}
-
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {guidance.showCompareLink && prepare.compareUrl && (
-          <Button
-            type="button"
-            variant="default"
-            data-testid="pr-open-compare-url"
-            onClick={() => onOpenInBrowser(prepare.compareUrl as string)}
-          >
-            <ExternalLink />
-            <span>{t("pullRequests.openCompareLinkAction")}</span>
-          </Button>
-        )}
-        {guidance.canRecheck && (
-          <Button
-            type="button"
-            variant="outline"
-            data-testid="pr-recheck-action"
-            onClick={onRecheck}
-          >
-            <RefreshCw />
-            <span>{t("pullRequests.recheckAction")}</span>
-          </Button>
-        )}
-      </div>
     </div>
   );
 }
@@ -282,7 +228,7 @@ export function GitPullRequestBranchGuards({
         />
       )}
 
-      {!prepare.branchPushed && (
+      {!headEqualsBase && !prepare.branchPushed && (
         <StatusAlert
           tone="warning"
           data-testid="pr-branch-not-pushed-alert"
@@ -358,13 +304,15 @@ function GitPullRequestBranchRangeFields({
   const { t } = useTranslation();
 
   return (
-    <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-border-subtle bg-panel p-3 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-1">
         <FormFieldLabel className="text-xs text-muted-foreground">
           {t("pullRequests.headBranchLabel")}
         </FormFieldLabel>
-        <div className="flex h-8 items-center rounded-lg border border-border-subtle bg-card px-2.5 font-mono text-sm text-card-foreground">
-          <span className="truncate">{headBranch ?? "—"}</span>
+        <div className="flex h-8 items-center rounded-lg bg-surface-recessed px-2.5 font-mono text-sm text-foreground">
+          <span title={headBranch ?? undefined} className="truncate">
+            {headBranch ?? "—"}
+          </span>
         </div>
       </div>
       <div className="flex min-w-0 flex-col gap-1">
@@ -516,7 +464,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
         />
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-3 border-t border-border-subtle pt-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <FormFieldLabel
             htmlFor="pr-draft-switch"
@@ -550,15 +498,11 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
   );
 }
 
-// Renders the post-create / opened-existing success card with one-click status and browser actions.
+// Renders the post-create / opened-existing success card with branch summary details.
 export function GitPullRequestSuccessCard({
   result,
-  onViewStatus,
-  onOpenInBrowser,
 }: {
   result: CreatePullRequestResult;
-  onViewStatus: () => void;
-  onOpenInBrowser: (url: string) => void;
 }) {
   const { t } = useTranslation();
   const pr = result.pullRequest;
@@ -568,48 +512,26 @@ export function GitPullRequestSuccessCard({
       : "pullRequests.createSuccessCreatedTitle";
 
   return (
-    <div
-      data-testid="pr-create-success"
-      className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4"
-    >
+    <div data-testid="pr-create-success" className="flex flex-col gap-3">
       <StatusAlert
         tone="success"
         icon={<CheckCircle2 />}
         title={t(titleKey, { number: pr.number })}
         description={t("pullRequests.createSuccessDescription")}
-        className="rounded-lg py-2.5"
+        className="rounded-xl py-2.5"
       />
-      <div className="flex flex-col gap-1 rounded-lg border border-border-subtle bg-card px-3 py-2.5">
+      <div className="flex flex-col gap-1 rounded-lg bg-surface-recessed px-3.5 py-2.5">
         <div className="flex items-center gap-2">
           <span className="font-mono text-sm font-medium text-muted-foreground">
             #{pr.number}
           </span>
-          <span className="truncate text-base font-medium text-card-foreground">
+          <span className="truncate text-base font-medium text-foreground">
             {pr.title}
           </span>
         </div>
         <span className="font-mono text-xs text-muted-foreground">
           {pr.headBranch} → {pr.baseBranch}
         </span>
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          data-testid="pr-success-view-status"
-          onClick={onViewStatus}
-        >
-          <Eye />
-          <span>{t("pullRequests.viewStatusAndChecksAction")}</span>
-        </Button>
-        <Button
-          type="button"
-          data-testid="pr-success-open-browser"
-          onClick={() => onOpenInBrowser(pr.url)}
-        >
-          <ExternalLink />
-          <span>{t("pullRequests.openInBrowserAction")}</span>
-        </Button>
       </div>
     </div>
   );

@@ -58,7 +58,7 @@ export function WorkspaceTrustDialogBody({
     <>
       <DialogHeader>
         <div className="flex items-center gap-2.5 pr-9">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-surface text-foreground">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-foreground">
             <FolderOpen className="size-4" aria-hidden="true" />
           </span>
           <AppDialogTitle>
@@ -72,7 +72,7 @@ export function WorkspaceTrustDialogBody({
 
       <div
         data-testid="workspace-trust-path"
-        className="max-h-28 overflow-auto rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
+        className="max-h-28 overflow-auto rounded-lg bg-surface-recessed px-3.5 py-2.5 font-mono text-sm break-words [overflow-wrap:anywhere] text-foreground select-all"
       >
         {workspacePath}
       </div>

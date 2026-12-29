@@ -176,7 +176,7 @@ function RemoveWorktreeConfirmDetails({
 
   return (
     <div className="flex flex-col gap-3 py-1">
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5">
+      <div className="flex flex-col gap-1.5 rounded-xl bg-surface-recessed px-3.5 py-2.5">
         {branch && (
           <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground">
             <GitBranch className="size-3.5 shrink-0" />

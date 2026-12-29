@@ -54,6 +54,7 @@ export function GitBranchListPanel({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const listboxRef = useRef<HTMLDivElement | null>(null);
   const imeGuardRef = useRef(createImeCompositionGuard());
 
   const status = useWorkspaceGitStore((state) => state.status);
@@ -101,6 +102,16 @@ export function GitBranchListPanel({
   const activeBranch =
     clampedActiveIndex >= 0 ? filteredBranches[clampedActiveIndex] : null;
   const actionsDisabled = mutationPending;
+
+  // Keeps the active keyboard-selected branch visible inside the scrollable listbox.
+  useEffect(() => {
+    if (activeBranch && listboxRef.current) {
+      const node = listboxRef.current.querySelector<HTMLElement>(
+        `[id="${CSS.escape(`git-branch-option-${activeBranch.name}`)}"]`,
+      );
+      node?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeBranch]);
 
   // Handles selecting a local branch to switch HEAD.
   const handleSelectBranch = (branchName: string) => {
@@ -181,6 +192,12 @@ export function GitBranchListPanel({
                     ? filteredBranches.length - 1
                     : clampedActiveIndex - 1,
                 );
+              } else if (event.key === "Home") {
+                event.preventDefault();
+                setActiveIndex(0);
+              } else if (event.key === "End") {
+                event.preventDefault();
+                setActiveIndex(filteredBranches.length - 1);
               } else if (
                 event.key === "Enter" &&
                 activeBranch &&
@@ -223,9 +240,10 @@ export function GitBranchListPanel({
 
       {/* Branch list */}
       <div
+        ref={listboxRef}
         id="git-branch-listbox"
         role="listbox"
-        className="flex max-h-60 flex-col gap-0.5 overflow-y-auto p-1 [scrollbar-gutter:stable]"
+        className="flex max-h-60 flex-col gap-0.5 overflow-y-auto p-1"
       >
         {loadingBranches && !branchesResult ? (
           <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">

@@ -117,7 +117,7 @@ interface ChangesDeliveryActionsProps {
   onOpenCreatePullRequest: () => void;
 }
 
-// Renders compact Push (with ahead count badge) and PR (Create PR or `#number` status popover) toolbar controls.
+// Renders conditional Push (with ahead count badge) and existing PR `#number` status popover.
 function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
   const { t } = useTranslation();
   const hasMatchingUpstream = hasMatchingBranchUpstream(
@@ -132,25 +132,26 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
     detachedHead: props.detachedHead,
     mutating: props.mutating,
   });
+  const showPush =
+    props.aheadCount > 0 || (props.hasRemotes && !hasMatchingUpstream);
 
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="git-changes-push-trigger"
-              disabled={guards.pushDisabled}
-              onClick={props.onOpenPushDialog}
-              className="gap-1"
-            />
-          }
+      {showPush && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="git-changes-push-trigger"
+          disabled={guards.pushDisabled}
+          title={guards.pushDisabled ? t(guards.pushTooltipKey) : undefined}
+          onClick={props.onOpenPushDialog}
+          className="gap-1"
         >
           <CloudUpload />
-          <span>{t("pullRequests.pushTriggerShort")}</span>
+          <span className="@max-[420px]/changes-toolbar:hidden">
+            {t("pullRequests.pushTriggerShort")}
+          </span>
           {props.aheadCount > 0 && (
             <span
               data-testid="git-changes-push-ahead-badge"
@@ -159,35 +160,11 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
               {t("git.composerPillAheadBadge", { count: props.aheadCount })}
             </span>
           )}
-        </TooltipTrigger>
-        <AppTooltipContent side="bottom">
-          <span className="text-sm">{t(guards.pushTooltipKey)}</span>
-        </AppTooltipContent>
-      </Tooltip>
+        </Button>
+      )}
 
-      {props.branchPullRequest ? (
+      {props.branchPullRequest && (
         <PullRequestStatusPopover pullRequest={props.branchPullRequest} />
-      ) : (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid="git-changes-create-pr-trigger"
-                disabled={guards.createPrDisabled}
-                onClick={props.onOpenCreatePullRequest}
-              />
-            }
-          >
-            <GitPullRequest />
-            <span>{t("pullRequests.createTriggerShort")}</span>
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t(guards.createPrTooltipKey)}</span>
-          </AppTooltipContent>
-        </Tooltip>
       )}
     </>
   );
@@ -252,29 +229,27 @@ function ChangesToolbarStatusBanners({
   if (!displayedMutationError) return null;
 
   return (
-    <div
+    <StatusAlert
+      flush
       data-testid="git-mutation-error-banner"
-      className="shrink-0 border-b border-border-subtle px-2.5 py-2"
-    >
-      <StatusAlert
-        tone="destructive"
-        density="compact"
-        icon={<AlertCircle />}
-        description={displayedMutationError}
-        action={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label={t("errors.dismiss")}
-            onClick={onDismissMutationError}
-            className="text-destructive-surface-foreground"
-          >
-            <X />
-          </Button>
-        }
-      />
-    </div>
+      tone="destructive"
+      density="compact"
+      icon={<AlertCircle />}
+      description={displayedMutationError}
+      className="shrink-0 border-b border-border-subtle"
+      action={
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("errors.dismiss")}
+          onClick={onDismissMutationError}
+          className="text-destructive-surface-foreground"
+        >
+          <X />
+        </Button>
+      }
+    />
   );
 }
 
@@ -313,16 +288,17 @@ function ChangesStageAndCommitButtons({
             render={
               <Button
                 type="button"
-                variant="outline"
-                size="sm"
+                variant="ghost"
+                size="icon-sm"
                 data-testid="git-batch-stage-action"
+                aria-label={batchLabel}
                 disabled={batchDisabled}
                 onClick={onBatchStageAction}
+                className="text-muted-foreground"
               />
             }
           >
             {isStagedSource ? <Minus /> : <Plus />}
-            <span>{batchLabel}</span>
           </TooltipTrigger>
           <AppTooltipContent side="bottom">
             <span className="text-sm">{batchTooltip}</span>
@@ -330,26 +306,45 @@ function ChangesStageAndCommitButtons({
         </Tooltip>
       )}
 
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="git-changes-commit-trigger"
-              disabled={commitDisabled}
-              onClick={onOpenCommitDialog}
-            />
-          }
+      {commitDisabled ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span className="inline-flex">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="git-changes-commit-trigger"
+                  disabled
+                  onClick={onOpenCommitDialog}
+                >
+                  <GitCommitHorizontal />
+                  <span className="@max-[360px]/changes-toolbar:hidden">
+                    {t("git.commitActionShort")}
+                  </span>
+                </Button>
+              </span>
+            }
+          />
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">{commitTooltip}</span>
+          </AppTooltipContent>
+        </Tooltip>
+      ) : (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="git-changes-commit-trigger"
+          onClick={onOpenCommitDialog}
         >
           <GitCommitHorizontal />
-          <span>{t("git.commitActionShort")}</span>
-        </TooltipTrigger>
-        <AppTooltipContent side="bottom">
-          <span className="text-sm">{commitTooltip}</span>
-        </AppTooltipContent>
-      </Tooltip>
+          <span className="@max-[360px]/changes-toolbar:hidden">
+            {t("git.commitActionShort")}
+          </span>
+        </Button>
+      )}
     </>
   );
 }
@@ -358,9 +353,12 @@ function ChangesStageAndCommitButtons({
 export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
   const { t } = useTranslation();
 
+  const createPrDisabled =
+    props.mutating || props.detachedHead || !props.hasRemotes;
+
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-border-subtle px-2.5 py-2">
+      <div className="@container/changes-toolbar flex h-10 shrink-0 flex-nowrap items-center justify-between gap-1.5 border-b border-border-subtle px-2.5">
         <ChangesSourceToggle
           activeSource={props.activeSource}
           unstagedCount={props.unstagedCount}
@@ -368,7 +366,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
           onSourceChange={props.onSourceChange}
         />
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1">
           <ChangesStageAndCommitButtons
             activeSource={props.activeSource}
             visibleCount={props.visibleCount}
@@ -413,67 +411,75 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             </AppTooltipContent>
           </Tooltip>
 
-          {(props.onFetchRemote ||
-            props.onPullRemote ||
-            props.onStashPush ||
-            props.onStashPop) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    data-testid="git-changes-more-actions"
-                    aria-label={t("git.moreActionsLabel")}
-                    disabled={props.mutating}
-                    className="shrink-0 text-muted-foreground"
-                  />
-                }
-              >
-                <MoreHorizontal />
-              </DropdownMenuTrigger>
-              <AppDropdownMenuContent align="end" className="min-w-56">
-                {props.onFetchRemote && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-testid="git-changes-more-actions"
+                  aria-label={t("git.moreActionsLabel")}
+                  disabled={props.mutating}
+                  className="shrink-0 text-muted-foreground"
+                />
+              }
+            >
+              <MoreHorizontal />
+            </DropdownMenuTrigger>
+            <AppDropdownMenuContent align="end" className="min-w-56">
+              {!props.branchPullRequest && (
+                <>
                   <AppDropdownMenuItem
-                    disabled={!props.hasRemotes}
-                    onClick={props.onFetchRemote}
+                    data-testid="git-changes-create-pr-trigger"
+                    disabled={createPrDisabled}
+                    onClick={props.onOpenCreatePullRequest}
                   >
-                    <CloudDownload className="size-3.5" />
-                    <span>{t("git.fetchRemoteAction")}</span>
+                    <GitPullRequest className="size-3.5" />
+                    <span>{t("git.createPullRequestAction")}</span>
                   </AppDropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {props.onFetchRemote && (
+                <AppDropdownMenuItem
+                  disabled={!props.hasRemotes}
+                  onClick={props.onFetchRemote}
+                >
+                  <CloudDownload className="size-3.5" />
+                  <span>{t("git.fetchRemoteAction")}</span>
+                </AppDropdownMenuItem>
+              )}
+              {props.onPullRemote && (
+                <AppDropdownMenuItem
+                  disabled={!props.hasRemotes || props.detachedHead}
+                  onClick={props.onPullRemote}
+                >
+                  <CloudDownload className="size-3.5" />
+                  <span>{t("git.pullRemoteAction")}</span>
+                </AppDropdownMenuItem>
+              )}
+              {(props.onFetchRemote || props.onPullRemote) &&
+                (props.onStashPush || props.onStashPop) && (
+                  <DropdownMenuSeparator />
                 )}
-                {props.onPullRemote && (
-                  <AppDropdownMenuItem
-                    disabled={!props.hasRemotes || props.detachedHead}
-                    onClick={props.onPullRemote}
-                  >
-                    <CloudDownload className="size-3.5" />
-                    <span>{t("git.pullRemoteAction")}</span>
-                  </AppDropdownMenuItem>
-                )}
-                {(props.onFetchRemote || props.onPullRemote) &&
-                  (props.onStashPush || props.onStashPop) && (
-                    <DropdownMenuSeparator />
-                  )}
-                {props.onStashPush && (
-                  <AppDropdownMenuItem
-                    disabled={props.totalChangeCount === 0}
-                    onClick={props.onStashPush}
-                  >
-                    <Archive className="size-3.5" />
-                    <span>{t("git.stashPushAction")}</span>
-                  </AppDropdownMenuItem>
-                )}
-                {props.onStashPop && (
-                  <AppDropdownMenuItem onClick={props.onStashPop}>
-                    <ArchiveRestore className="size-3.5" />
-                    <span>{t("git.stashPopAction")}</span>
-                  </AppDropdownMenuItem>
-                )}
-              </AppDropdownMenuContent>
-            </DropdownMenu>
-          )}
+              {props.onStashPush && (
+                <AppDropdownMenuItem
+                  disabled={props.totalChangeCount === 0}
+                  onClick={props.onStashPush}
+                >
+                  <Archive className="size-3.5" />
+                  <span>{t("git.stashPushAction")}</span>
+                </AppDropdownMenuItem>
+              )}
+              {props.onStashPop && (
+                <AppDropdownMenuItem onClick={props.onStashPop}>
+                  <ArchiveRestore className="size-3.5" />
+                  <span>{t("git.stashPopAction")}</span>
+                </AppDropdownMenuItem>
+              )}
+            </AppDropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 

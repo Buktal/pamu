@@ -157,7 +157,7 @@ export function PullRequestLinkedThreads({
   return (
     <div
       data-testid="pr-linked-threads-section"
-      className="flex max-h-40 flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]"
+      className="flex max-h-40 flex-col gap-0.5 overflow-y-auto"
     >
       {threads.map((thread) => (
         <PullRequestLinkedThreadRow

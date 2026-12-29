@@ -7,7 +7,6 @@ export {
   HomeWorktreePicker,
   HomeWorktreeToggle,
 } from "./HomeWorktreeControls";
-export { MissingWorktreeBanner } from "./MissingWorktreeBanner";
 export {
   type StartNewWorktreeCreationRequest,
   useHomeWorktreeState,

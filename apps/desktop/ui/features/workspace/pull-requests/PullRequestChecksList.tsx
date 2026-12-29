@@ -179,7 +179,7 @@ export function PullRequestChecksList({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex max-h-52 flex-col gap-2 overflow-y-auto [scrollbar-gutter:stable]">
+      <div className="flex max-h-52 flex-col gap-2 overflow-y-auto">
         <PullRequestChecksGroupSection
           testId="pr-checks-group-attention"
           heading={t("pullRequests.checksGroupAttention", {

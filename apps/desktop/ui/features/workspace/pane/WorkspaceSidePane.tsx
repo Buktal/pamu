@@ -7,13 +7,12 @@ import type { HostPlatform } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   Bot,
-  ExternalLink,
   FolderOpen,
   FolderTree,
-  GitBranch,
   GitCompareArrows,
   Globe,
   MessageSquareMore,
+  SquareCode,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,10 +28,10 @@ import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
 import {
   AppTooltipContent,
+  ShortcutTooltipContent,
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
-import { StatusBadge } from "@/components/StatusBadge";
 import {
   resolveRightHeaderReserveClass,
   WindowControls,
@@ -113,24 +112,6 @@ function SidePanePlaceholder({
               name: executionRoot.workspaceName,
             })
       }
-      action={
-        <StatusBadge
-          tone="neutral"
-          title={executionRoot.executionPath}
-          className="max-w-full gap-1.5 px-2 py-1 font-normal"
-        >
-          <span className="truncate">{executionRoot.workspaceName}</span>
-          {executionRoot.isGitRepo && executionRoot.gitBranch ? (
-            <>
-              <span className="text-subtle-foreground">/</span>
-              <GitBranch className="size-3 shrink-0" />
-              <span className="truncate font-mono">
-                {executionRoot.gitBranch}
-              </span>
-            </>
-          ) : null}
-        </StatusBadge>
-      }
       className="min-h-0 flex-1"
     />
   );
@@ -159,6 +140,7 @@ function SidePaneHeaderActions({
   showCloseButton,
   showWindowControls,
   shortcutLabel,
+  isMac,
   onOpenBrowserTab,
   onClosePane,
 }: {
@@ -166,6 +148,7 @@ function SidePaneHeaderActions({
   showCloseButton: boolean;
   showWindowControls: boolean;
   shortcutLabel: string;
+  isMac: boolean;
   onOpenBrowserTab: () => void;
   onClosePane: () => void;
 }) {
@@ -217,7 +200,7 @@ function SidePaneHeaderActions({
               />
             }
           >
-            <ExternalLink />
+            <SquareCode />
           </TooltipTrigger>
           <AppTooltipContent side="bottom">
             <span className="text-sm">
@@ -245,9 +228,11 @@ function SidePaneHeaderActions({
             <PanelRightExpandedIcon />
           </TooltipTrigger>
           <AppTooltipContent side="bottom">
-            <span className="text-sm">
-              {t("sidePane.close")} ({shortcutLabel})
-            </span>
+            <ShortcutTooltipContent
+              label={t("sidePane.close")}
+              shortcut={shortcutLabel}
+              isMac={isMac}
+            />
           </AppTooltipContent>
         </Tooltip>
       )}
@@ -406,6 +391,7 @@ export function WorkspaceSidePaneView({
 }: WorkspaceSidePaneViewProps) {
   const { t } = useTranslation();
   const tabStripRef = useRef<HTMLDivElement | null>(null);
+  const [tabsOverflowLeft, setTabsOverflowLeft] = useState(false);
   const [tabsOverflowRight, setTabsOverflowRight] = useState(false);
 
   const shortcutLabel = formatShortcutLabel(TOGGLE_SIDE_PANE_SPEC, platform);
@@ -415,6 +401,7 @@ export function WorkspaceSidePaneView({
     const el = tabStripRef.current;
     if (!el) return;
     const update = () => {
+      setTabsOverflowLeft(el.scrollLeft > 2);
       setTabsOverflowRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
     };
     update();
@@ -460,7 +447,7 @@ export function WorkspaceSidePaneView({
       data-testid="workspace-side-pane"
       aria-label={t("titlebar.toggleSidePane")}
       className={cn(
-        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-[0.5px] border-border bg-background text-foreground shadow-xs",
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-[0.5px] border-border bg-background text-foreground",
         shellChrome.sheetRadiusClass,
       )}
     >
@@ -477,10 +464,9 @@ export function WorkspaceSidePaneView({
         >
           <div
             ref={tabStripRef}
-            className={cn(
-              "pamu-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1",
-              tabsOverflowRight && "pamu-sidebar-fade-mask",
-            )}
+            data-fade-left={String(tabsOverflowLeft)}
+            data-fade-right={String(tabsOverflowRight)}
+            className="pamu-scrollbar-hidden pamu-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
           >
             <ClosableTabs
               value={resolvedTabId}
@@ -526,6 +512,7 @@ export function WorkspaceSidePaneView({
             showCloseButton={showCloseButton}
             showWindowControls={showWindowControls}
             shortcutLabel={shortcutLabel}
+            isMac={platform === "macos"}
             onOpenBrowserTab={onOpenBrowserTab}
             onClosePane={onClosePane}
           />

@@ -11,10 +11,10 @@ import type {
 import { cn } from "cn";
 import { debounce } from "es-toolkit";
 import { CaseSensitive, ExternalLink, Regex, Search, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { grepWorkspaceFiles } from "@/agent/workspaceClient";
-import { Button, Pressable } from "@/components/Button";
+import { Pressable } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
@@ -28,8 +28,54 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
+import { StatusBadge } from "@/components/StatusBadge";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { handleImeSafeSearchEscape } from "@/lib/ime";
+
+// Highlights up to 8 literal or regex occurrences of `query` inside a matched grep line.
+function highlightGrepLine(
+  text: string,
+  query: string,
+  caseSensitive: boolean,
+  useRegex: boolean,
+): ReactNode {
+  const trimmed = query.trim();
+  if (!trimmed) return text;
+  let pattern: RegExp | null = null;
+  try {
+    const flags = caseSensitive ? "g" : "gi";
+    const source = useRegex
+      ? trimmed
+      : trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    pattern = new RegExp(source, flags);
+  } catch {
+    return text;
+  }
+  const nodes: ReactNode[] = [];
+  let lastIndex = 0;
+  let count = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index === undefined || match[0].length === 0) break;
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    nodes.push(
+      <mark
+        key={`${match.index}-${count}`}
+        className="rounded-xs bg-find-highlight text-foreground"
+      >
+        {match[0]}
+      </mark>,
+    );
+    lastIndex = match.index + match[0].length;
+    count += 1;
+    if (count >= 8) break;
+  }
+  if (count === 0) return text;
+  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  return nodes;
+}
 
 export interface GrepFileGroup {
   relativePath: string;
@@ -64,29 +110,45 @@ export interface WorkspaceGrepPanelProps {
 // Renders one file group of grep matches with clickable line jump and external editor actions.
 export function GrepMatchGroupCard({
   group,
+  query = "",
+  caseSensitive = false,
+  regex = false,
   onSelectFile,
   onOpenLineExternal,
 }: {
   group: GrepFileGroup;
+  query?: string;
+  caseSensitive?: boolean;
+  regex?: boolean;
   onSelectFile: (relativePath: string, lineNumber?: number) => void;
   onOpenLineExternal: (relativePath: string, line: number) => void;
 }) {
   const { t } = useTranslation();
+  const lastSlash = group.relativePath.lastIndexOf("/");
+  const parentDir =
+    lastSlash >= 0 ? group.relativePath.slice(0, lastSlash) : null;
   return (
-    <div className="flex flex-col gap-0.5 rounded-lg border border-border-subtle bg-panel p-1.5">
+    <div className="flex flex-col gap-0.5 py-1.5">
       <Pressable
         type="button"
         onClick={() => onSelectFile(group.relativePath)}
         title={group.relativePath}
-        className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-medium text-foreground hover:bg-surface-hover"
+        className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-surface-hover"
       >
         <WorkspaceFileIcon
           kind="file"
           name={group.fileName}
           className="size-3.5 shrink-0"
         />
-        <span className="truncate">{group.relativePath}</span>
-        <span className="ml-auto shrink-0 font-mono text-subtle-foreground">
+        <span className="max-w-[65%] shrink-0 truncate font-medium text-foreground">
+          {group.fileName}
+        </span>
+        {parentDir && (
+          <span className="min-w-0 truncate font-mono text-subtle-foreground">
+            {parentDir}
+          </span>
+        )}
+        <span className="ml-auto shrink-0 font-mono tabular-nums text-subtle-foreground">
           {group.matches.length}
         </span>
       </Pressable>
@@ -105,7 +167,12 @@ export function GrepMatchGroupCard({
               {match.lineNumber}
             </span>
             <span className="min-w-0 truncate text-muted-foreground">
-              {match.lineText.trim()}
+              {highlightGrepLine(
+                match.lineText.trim(),
+                query,
+                caseSensitive,
+                regex,
+              )}
             </span>
           </Pressable>
           <Tooltip>
@@ -230,12 +297,15 @@ export function WorkspaceGrepPanel({
               setComposing(false);
             }}
             onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) =>
+              handleImeSafeSearchEscape(event, query, () => setQuery(""))
+            }
             placeholder={t("files.grepPlaceholder")}
             aria-label={t("files.grepToggleLabel")}
             className="text-sm"
           />
-          {query && (
-            <InputGroupAddon align="inline-end">
+          <InputGroupAddon align="inline-end" className="gap-0.5 pr-0.5">
+            {query && (
               <InputGroupButton
                 type="button"
                 variant="ghost"
@@ -245,80 +315,76 @@ export function WorkspaceGrepPanel({
                   setQuery("");
                   inputRef.current?.focus();
                 }}
-                className="size-6 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                className="size-5.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               >
                 <X className="size-3.5" />
               </InputGroupButton>
-            </InputGroupAddon>
-          )}
+            )}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <InputGroupButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t("files.grepCaseSensitive")}
+                    aria-pressed={caseSensitive}
+                    onClick={() => setCaseSensitive((v) => !v)}
+                    className={cn(
+                      "size-5.5 text-muted-foreground",
+                      caseSensitive && "bg-selected text-foreground",
+                    )}
+                  />
+                }
+              >
+                <CaseSensitive className="size-3.5" />
+              </TooltipTrigger>
+              <AppTooltipContent side="bottom">
+                <span className="text-sm">{t("files.grepCaseSensitive")}</span>
+              </AppTooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <InputGroupButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t("files.grepRegex")}
+                    aria-pressed={regex}
+                    onClick={() => setRegex((v) => !v)}
+                    className={cn(
+                      "size-5.5 text-muted-foreground",
+                      regex && "bg-selected text-foreground",
+                    )}
+                  />
+                }
+              >
+                <Regex className="size-3.5" />
+              </TooltipTrigger>
+              <AppTooltipContent side="bottom">
+                <span className="text-sm">{t("files.grepRegex")}</span>
+              </AppTooltipContent>
+            </Tooltip>
+          </InputGroupAddon>
         </AppInputGroup>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("files.grepCaseSensitive")}
-                aria-pressed={caseSensitive}
-                onClick={() => setCaseSensitive((v) => !v)}
-                className={cn(
-                  "text-muted-foreground",
-                  caseSensitive && "bg-selected text-foreground",
-                )}
-              />
-            }
-          >
-            <CaseSensitive className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("files.grepCaseSensitive")}</span>
-          </AppTooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t("files.grepRegex")}
-                aria-pressed={regex}
-                onClick={() => setRegex((v) => !v)}
-                className={cn(
-                  "text-muted-foreground",
-                  regex && "bg-selected text-foreground",
-                )}
-              />
-            }
-          >
-            <Regex className="size-3.5" />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">{t("files.grepRegex")}</span>
-          </AppTooltipContent>
-        </Tooltip>
       </div>
 
       {response && !loading && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-xs text-muted-foreground">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
           <span>
-            {t("files.grepSummary", {
-              matches: response.matches.length,
-              files: response.filesScanned,
-            })}
+            {t("files.grepMatchesCount", { count: response.matches.length })} ·{" "}
+            {t("files.grepFilesCount", { count: groups.length })}
           </span>
           {response.truncated && (
-            <span className="rounded-sm bg-warning-surface px-1.5 py-0.5 text-xs text-warning-surface-foreground">
+            <StatusBadge tone="warning">
               {t("files.grepTruncatedBadge")}
-            </span>
+            </StatusBadge>
           )}
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2 [scrollbar-gutter:stable]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
             <AppSpinner className="size-3.5" />
@@ -337,11 +403,14 @@ export function WorkspaceGrepPanel({
             {t("files.grepNoMatches")}
           </p>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col divide-y divide-border-subtle">
             {groups.map((group) => (
               <GrepMatchGroupCard
                 key={group.relativePath}
                 group={group}
+                query={query}
+                caseSensitive={caseSensitive}
+                regex={regex}
                 onSelectFile={onSelectFile}
                 onOpenLineExternal={onOpenLineExternal}
               />

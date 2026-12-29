@@ -68,7 +68,7 @@ function FilesTreeHeader({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex shrink-0 items-center gap-1.5 border-b border-border-subtle px-2.5 py-2">
+    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border-subtle px-2.5">
       {grepOpen ? (
         <span className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-foreground">
           {t("files.grepToggleLabel")}
@@ -104,27 +104,29 @@ function FilesTreeHeader({
           <span className="text-sm">{t("files.grepToggleLabel")}</span>
         </AppTooltipContent>
       </Tooltip>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              data-testid="workspace-files-refresh"
-              aria-label={t("files.refresh")}
-              disabled={isRefreshing}
-              onClick={onRefresh}
-              className="shrink-0 text-muted-foreground"
-            />
-          }
-        >
-          <RefreshCw className={cn(isRefreshing && "animate-spin")} />
-        </TooltipTrigger>
-        <AppTooltipContent side="bottom">
-          <span className="text-sm">{t("files.refresh")}</span>
-        </AppTooltipContent>
-      </Tooltip>
+      {!grepOpen && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="workspace-files-refresh"
+                aria-label={t("files.refresh")}
+                disabled={isRefreshing}
+                onClick={onRefresh}
+                className="shrink-0 text-muted-foreground"
+              />
+            }
+          >
+            <RefreshCw className={cn(isRefreshing && "animate-spin")} />
+          </TooltipTrigger>
+          <AppTooltipContent side="bottom">
+            <span className="text-sm">{t("files.refresh")}</span>
+          </AppTooltipContent>
+        </Tooltip>
+      )}
     </div>
   );
 }

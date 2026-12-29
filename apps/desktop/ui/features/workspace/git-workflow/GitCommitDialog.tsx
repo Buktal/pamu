@@ -15,7 +15,6 @@ import {
   AlertCircle,
   AlertTriangle,
   CloudUpload,
-  GitCommitHorizontal,
   RefreshCw,
 } from "lucide-react";
 import {
@@ -171,7 +170,7 @@ function GitCommitScopeCard({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5">
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-surface-recessed px-3.5 py-2.5">
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="text-sm font-medium text-foreground">
           {includeUnstaged
@@ -244,7 +243,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
         />
 
         {details && (
-          <pre className="m-0 max-h-32 overflow-y-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground [scrollbar-gutter:stable]">
+          <pre className="m-0 max-h-32 overflow-y-auto rounded-lg bg-surface-recessed px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words text-foreground">
             {details}
           </pre>
         )}
@@ -252,7 +251,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
 
       <AppDialogFooter
         flush={false}
-        className="shrink-0 flex-row flex-wrap items-center justify-end gap-2"
+        className="shrink-0 flex-row flex-wrap items-center justify-end gap-2 bg-transparent"
       >
         {props.pushing ? (
           <GitCommitCancelPushButton
@@ -428,10 +427,10 @@ function GitCommitFormInputs({
       <label
         htmlFor="git-commit-include-unstaged"
         className={cn(
-          "flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm transition-colors",
+          "flex items-center justify-between gap-3 border-t border-border-subtle pt-3 text-sm transition-colors",
           busy || !scope.hasUnstaged
             ? "cursor-default text-muted-foreground"
-            : "cursor-pointer text-foreground hover:bg-surface-hover",
+            : "cursor-pointer text-foreground",
         )}
       >
         <span className="flex min-w-0 items-center gap-2.5">
@@ -590,11 +589,10 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
 
   return (
     <>
-      <AppDialogHeader className="shrink-0 gap-1.5 px-5 pt-5 pb-4 pr-12">
+      <AppDialogHeader flush>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
-            <GitCommitHorizontal className="size-4 text-muted-foreground" />
-            <span>{t("git.commitDialogTitle")}</span>
+          <AppDialogTitle className="text-xl font-semibold">
+            {t("git.commitDialogTitle")}
           </AppDialogTitle>
           {props.branchSwitcherSlot}
         </div>

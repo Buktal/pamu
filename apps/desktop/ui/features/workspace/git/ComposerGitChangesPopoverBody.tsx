@@ -259,7 +259,7 @@ function ComposerGitFilesSummary({
 
   if (combinedFiles.length > 0) {
     return (
-      <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto [scrollbar-gutter:stable]">
+      <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto">
         {combinedFiles.map((entry) => (
           <ComposerGitFileRow
             key={entry.path}
@@ -318,11 +318,8 @@ function derivePopoverActionGuards(params: {
   hasRemotes: boolean;
   isDetached: boolean;
 }) {
-  const { isDirty, aheadCount, hasMatchingUpstream, hasRemotes, isDetached } =
-    params;
+  const { aheadCount, hasMatchingUpstream, hasRemotes, isDetached } = params;
   return {
-    commitDisabled: !isDirty,
-    commitTooltipKey: "git.composerPillCommitCleanTooltip" as const,
     pushDisabled:
       isDetached || !hasRemotes || (hasMatchingUpstream && aheadCount === 0),
     pushTooltipKey: isDetached
@@ -370,9 +367,11 @@ function ComposerGitPopoverActionRows(
         icon={<FileDiff />}
         label={t("git.viewAllChanges")}
         trailing={
-          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-            {props.fileCount}
-          </span>
+          props.fileCount > 0 ? (
+            <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+              {props.fileCount}
+            </span>
+          ) : null
         }
         onClick={props.onViewAllChanges}
       />
@@ -390,8 +389,6 @@ function ComposerGitPopoverActionRows(
           testId="composer-git-commit-action"
           icon={<GitCommitHorizontal />}
           label={t("git.commitChangesAction")}
-          disabled={guards.commitDisabled}
-          disabledTooltip={t(guards.commitTooltipKey)}
           onClick={props.onOpenCommitDialog}
         />
       )}

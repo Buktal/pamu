@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   FolderGit2,
   FolderOpen,
-  GitBranch,
   RefreshCw,
   Terminal,
 } from "lucide-react";
@@ -123,7 +122,7 @@ export function ChangesUnavailableState({
   );
 }
 
-// Renders the clean working tree empty state with optional current branch pill.
+// Renders the clean working tree empty state naming the current branch in description.
 export function ChangesCleanTreeState({
   currentBranch,
 }: {
@@ -140,14 +139,6 @@ export function ChangesCleanTreeState({
         currentBranch
           ? t("git.cleanTreeDescriptionBranch", { branch: currentBranch })
           : t("git.cleanTreeDescription")
-      }
-      action={
-        currentBranch ? (
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 py-1 font-mono text-xs text-muted-foreground">
-            <GitBranch className="size-3 shrink-0" />
-            <span>{currentBranch}</span>
-          </div>
-        ) : undefined
       }
     />
   );

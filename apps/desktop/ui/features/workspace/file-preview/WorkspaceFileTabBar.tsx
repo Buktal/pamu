@@ -3,11 +3,14 @@ import { AlertCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { FileTreeToggleButton } from "@/features/workspace/file-tree/FileTreeToggleButton";
 import type { WorkspaceFilePreviewTab } from "./filePreviewStore";
 
 export interface WorkspaceFileTabBarProps {
   tabs: readonly WorkspaceFilePreviewTab[];
   activeTabPath: string | null;
+  fileTreeCollapsed: boolean;
+  onToggleFileTree: () => void;
   onSelectTab: (relativePath: string) => void;
   onCloseTab: (relativePath: string) => void;
 }
@@ -16,6 +19,8 @@ export interface WorkspaceFileTabBarProps {
 export function WorkspaceFileTabBar({
   tabs,
   activeTabPath,
+  fileTreeCollapsed,
+  onToggleFileTree,
   onSelectTab,
   onCloseTab,
 }: WorkspaceFileTabBarProps) {
@@ -24,8 +29,12 @@ export function WorkspaceFileTabBar({
   return (
     <div
       data-testid="workspace-file-tab-bar"
-      className="flex h-9 shrink-0 items-center border-b border-border-subtle bg-background px-2 select-none"
+      className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border-subtle bg-background px-2 select-none"
     >
+      <FileTreeToggleButton
+        collapsed={fileTreeCollapsed}
+        onToggle={onToggleFileTree}
+      />
       <ClosableTabs
         value={activeTabPath}
         onValueChange={onSelectTab}

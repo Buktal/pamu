@@ -26,6 +26,7 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import { WorkspaceFileIcon } from "@/components/file-icon";
+import { AppPopoverContent } from "@/components/Overlays";
 import { AppSpinner } from "@/components/Spinner";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
@@ -122,7 +123,9 @@ function WorkspaceFileSearchResults({
           className="size-3.5"
         />
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="truncate text-sm font-medium">{entry.label}</span>
+          <span className="max-w-[65%] shrink-0 truncate text-sm font-medium">
+            {entry.label}
+          </span>
           {parentDir && (
             <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
               {parentDir}
@@ -343,35 +346,29 @@ export function WorkspaceFileSearchBar({
           )}
         </AppInputGroup>
 
-        <Popover.Portal>
-          <Popover.Positioner
-            anchor={containerRef}
-            side="bottom"
-            align="start"
-            sideOffset={4}
-            className="isolate z-50"
-          >
-            <Popover.Popup
-              initialFocus={false}
-              finalFocus={false}
-              id={listboxId}
-              role="listbox"
-              data-testid="workspace-files-search-results"
-              aria-label={t("files.searchResultsLabel")}
-              className="max-h-72 w-[var(--anchor-width)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none [scrollbar-gutter:stable]"
-            >
-              <WorkspaceFileSearchResults
-                listboxId={listboxId}
-                loading={loading}
-                searchError={searchError}
-                results={results}
-                activeIndex={activeIndex}
-                onHoverIndex={setActiveIndex}
-                onSelectEntry={handleSelectEntry}
-              />
-            </Popover.Popup>
-          </Popover.Positioner>
-        </Popover.Portal>
+        <AppPopoverContent
+          anchor={containerRef}
+          side="bottom"
+          align="start"
+          sideOffset={4}
+          initialFocus={false}
+          finalFocus={false}
+          id={listboxId}
+          role="listbox"
+          data-testid="workspace-files-search-results"
+          aria-label={t("files.searchResultsLabel")}
+          className="max-h-72 w-[var(--anchor-width)] overflow-y-auto rounded-lg p-1"
+        >
+          <WorkspaceFileSearchResults
+            listboxId={listboxId}
+            loading={loading}
+            searchError={searchError}
+            results={results}
+            activeIndex={activeIndex}
+            onHoverIndex={setActiveIndex}
+            onSelectEntry={handleSelectEntry}
+          />
+        </AppPopoverContent>
       </div>
     </Popover.Root>
   );

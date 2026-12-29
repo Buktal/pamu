@@ -19,16 +19,20 @@ export const gitLocale = defineLocaleBundle({
       unstageFile: "取消暂存",
       discardFile: "放弃更改",
       discardFileTooltip: "放弃此文件的未暂存更改（未跟踪文件将被删除）",
-      discardConfirmTitle: "确认放弃此文件的本地更改？",
-      discardConfirmDescription:
-        "即将放弃「{{path}}」的未暂存更改。已跟踪文件将恢复为上次暂存/提交状态，未跟踪文件将被永久删除且无法撤销。",
-      discardConfirmAction: "确认放弃",
+      discardConfirmTitle: "放弃此文件的更改？",
+      discardTrackedConfirmDescription:
+        "将恢复到上次暂存或提交时的状态，此操作不可撤销。",
+      discardUntrackedConfirmTitle: "删除未跟踪文件？",
+      discardUntrackedConfirmDescription:
+        "将从磁盘永久删除此文件，此操作不可撤销。",
+      discardConfirmAction: "放弃更改",
+      discardUntrackedConfirmAction: "删除文件",
       discardConfirmCancel: "取消",
       moreActionsLabel: "更多本地 Git 操作",
-      fetchRemoteAction: "拉取远端更新 (Fetch)",
-      pullRemoteAction: "快进拉取当前分支 (Pull --ff-only)",
-      stashPushAction: "储藏全部本地变更 (Stash)",
-      stashPopAction: "恢复最近一条储藏 (Stash Pop)",
+      fetchRemoteAction: "拉取远端信息",
+      pullRemoteAction: "快进拉取更新",
+      stashPushAction: "储藏全部本地变更",
+      stashPopAction: "恢复最近一条储藏",
       fetchedRemoteNotice: "已完成远端 Fetch",
       pulledRemoteNotice: "已完成快进 Pull",
       stashedChangesNotice: "已将当前变更储藏到 Git Stash",
@@ -76,9 +80,9 @@ export const gitLocale = defineLocaleBundle({
       diffErrorTitle: "无法加载文件差异",
       binaryDiffDescription:
         "检测到二进制文件变更，不支持文本差异对比，可通过外部应用或文件管理器查看。",
-      truncatedDiffTitle: "文件差异超出 8 MB 预览上限，已截取安全前段",
+      truncatedDiffTitle: "文件差异超出 {{limit}} 预览上限，已截取开头部分",
       truncatedDiffDescription:
-        "完整差异大小 {{size}}（上限 {{limit}}），以下仅展示前 256 KB 纯文本内容。",
+        "完整差异大小 {{size}}（上限 {{limit}}），以下仅展示前 {{prefix}} 纯文本内容。",
       emptyDiffTitle: "无文本差异内容",
       emptyDiffDescription:
         "该文件未产生可展示的文本差异（可能仅变更了文件模式或为空文件）。",
@@ -301,10 +305,14 @@ export const gitLocale = defineLocaleBundle({
       discardFile: "Discard changes",
       discardFileTooltip:
         "Discard unstaged changes for this file (deletes untracked files)",
-      discardConfirmTitle: "Discard local changes for this file?",
-      discardConfirmDescription:
-        'Unstaged changes in "{{path}}" will be discarded. Tracked files revert to the last staged/committed state and untracked files are permanently deleted.',
+      discardConfirmTitle: "Discard changes to this file?",
+      discardTrackedConfirmDescription:
+        "Reverts this file to its last staged or committed state. This cannot be undone.",
+      discardUntrackedConfirmTitle: "Delete untracked file?",
+      discardUntrackedConfirmDescription:
+        "Permanently deletes this file from disk. This cannot be undone.",
       discardConfirmAction: "Discard changes",
+      discardUntrackedConfirmAction: "Delete file",
       discardConfirmCancel: "Cancel",
       moreActionsLabel: "More local Git actions",
       fetchRemoteAction: "Fetch remote (prune)",
@@ -358,9 +366,10 @@ export const gitLocale = defineLocaleBundle({
       diffErrorTitle: "Unable to load diff",
       binaryDiffDescription:
         "Binary file change detected. Built-in text diff is unavailable; open it externally or in your file manager.",
-      truncatedDiffTitle: "Diff exceeds 8 MB limit; showing safe prefix",
+      truncatedDiffTitle:
+        "Diff exceeds {{limit}} limit; showing opening prefix",
       truncatedDiffDescription:
-        "Total diff size is {{size}} (limit {{limit}}). Showing the first 256 KB as plain text.",
+        "Total diff size is {{size}} (limit {{limit}}). Showing the first {{prefix}} as plain text.",
       emptyDiffTitle: "No textual diff",
       emptyDiffDescription:
         "This entry has no displayable text diff (for example, an empty file or mode-only change).",

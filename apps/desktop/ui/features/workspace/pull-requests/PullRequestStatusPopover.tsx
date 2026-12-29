@@ -125,7 +125,7 @@ function PullRequestPopoverHeader({
             <span className="font-mono text-xs font-medium text-muted-foreground">
               #{pullRequest.number}
             </span>
-            <StatusBadge tone={stateMeta.tone} shape="pill">
+            <StatusBadge tone={stateMeta.tone}>
               {t(stateMeta.labelKey)}
             </StatusBadge>
           </div>
@@ -393,7 +393,7 @@ export function PullRequestStatusPopover({
         align="end"
         sideOffset={6}
         data-testid="pr-status-popover"
-        className="max-h-[min(70dvh,32rem)] w-96 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-0 shadow-composer-soft [scrollbar-gutter:stable]"
+        className="max-h-[min(70dvh,32rem)] w-96 max-w-[calc(100vw-2rem)] gap-0 overflow-y-auto p-0 shadow-md"
       >
         <PullRequestStatusPopoverBody
           pullRequest={pullRequest}
