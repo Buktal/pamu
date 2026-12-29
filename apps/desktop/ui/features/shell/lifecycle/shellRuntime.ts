@@ -64,7 +64,9 @@ export function registerGlobalShellShortcuts(
       dialogs.setCommandPaletteOpen(!dialogs.commandPaletteOpen);
     }),
     registry.register("toggle-sidebar", () => {
-      useLayoutStore.getState().toggleSidebar();
+      useLayoutStore
+        .getState()
+        .toggleSidebarForView(useNavigationStore.getState().activeView);
     }),
     registry.register("toggle-side-pane", () => {
       useLayoutStore.getState().toggleSidePane();
@@ -127,7 +129,9 @@ export function subscribeHostMenuActions(): () => void {
       } else if (action === "open-about") {
         useDialogStore.getState().setAboutOpen(true);
       } else if (action === "toggle-sidebar") {
-        useLayoutStore.getState().toggleSidebar();
+        useLayoutStore
+          .getState()
+          .toggleSidebarForView(useNavigationStore.getState().activeView);
       }
     }),
   );

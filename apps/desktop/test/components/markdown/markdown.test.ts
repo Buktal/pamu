@@ -3,6 +3,8 @@
  * bounded Shiki syntax highlight caching, and controlled external content rendering.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
@@ -18,6 +20,8 @@ import { MarkdownContent } from "@/components/markdown/MarkdownContent";
 import {
   buildMarkdownTableText,
   computeHorizontalEdgeShadow,
+  MarkdownTableDataCell,
+  MarkdownTableHeaderCell,
 } from "@/components/markdown/MarkdownTable";
 import {
   computeTextRunMatchRanges,
@@ -235,6 +239,37 @@ describe("markdownTableUtils", () => {
         scrollWidth: 700,
       }),
     ).toBe("left");
+  });
+
+  test("aligns table cell leading code chips and fullscreen dialog header/column rails", () => {
+    const headerHtml = renderToStaticMarkup(
+      createElement(MarkdownTableHeaderCell, null, "目录"),
+    );
+    const cellHtml = renderToStaticMarkup(
+      createElement(MarkdownTableDataCell, null, "D:\\Project"),
+    );
+    expect(headerHtml).toContain("[&amp;&gt;code:first-child]:ml-0");
+    expect(headerHtml).toContain(
+      "[&amp;&gt;[data-markdown-inline-file-link]:first-child]:ml-0",
+    );
+    expect(cellHtml).toContain("[&amp;&gt;code:first-child]:ml-0");
+    expect(cellHtml).toContain(
+      "[&amp;&gt;[data-markdown-inline-file-link]:first-child]:ml-0",
+    );
+
+    const tableSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../ui/components/markdown/MarkdownTable.tsx",
+      ),
+      "utf8",
+    );
+    expect(tableSource).toContain("py-3.5 pr-12");
+    expect(tableSource).toContain("[scrollbar-gutter:auto]");
+    expect(tableSource).toContain("[&_th:first-child]:pl-5");
+    expect(tableSource).toContain("[&_td:first-child]:pl-5");
+    expect(tableSource).toContain("[&_th:last-child]:pr-5");
+    expect(tableSource).toContain("[&_td:last-child]:pr-5");
   });
 });
 

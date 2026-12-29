@@ -17,9 +17,12 @@ import { WorkspaceSidePaneView } from "@/features/workspace/pane/WorkspaceSidePa
 import i18n from "@/i18n";
 import {
   INITIAL_HOST_INFO,
+  resolveSettingsSidebarCompact,
+  SETTINGS_COMPACT_RAIL_QUERY,
   useLayoutStore,
   useNavigationStore,
   useSettingsStore,
+  WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
 
 afterEach(() => {
@@ -28,7 +31,7 @@ afterEach(() => {
     sidebarOpen: true,
     sidebarWidth: 264,
     sidePaneOpen: false,
-    sidePaneTab: "files",
+    settingsSidebarCompactOverride: null,
   });
   useNavigationStore.setState({
     activeView: "home",
@@ -37,53 +40,112 @@ afterEach(() => {
 });
 
 describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows", () => {
-  test("SettingsSidebar supports expanded desktop rail and compact 68px icon rail below lg", () => {
-    const html = renderToStaticMarkup(
+  test("SettingsSidebar renders expanded desktop rail and compact 68px icon rail explicitly", () => {
+    const expandedHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TooltipProvider delay={300}>
-          <SettingsSidebar />
+          <SettingsSidebar compact={false} />
         </TooltipProvider>
       </I18nextProvider>,
     );
 
-    expect(html).toContain('data-testid="settings-sidebar"');
-    expect(html).toContain('data-testid="shell-sidebar-header"');
-    expect(html).toContain('data-testid="settings-back-to-workspace"');
-    expect(html).toContain("bg-surface");
-    expect(html).toContain('data-testid="settings-nav-general"');
-    expect(html).toContain('aria-current="page"');
-    expect(html).toContain("max-lg:sr-only");
-    expect(html).toContain("pl-3.5");
-    expect(html).toContain("pr-2.5");
-    expect(html).toContain("max-lg:px-2");
-    expect(html).toContain("pamu-scrollbar-hidden");
-    expect(html).toContain("max-lg:rounded-xl");
-    expect(html).toContain("max-lg:text-foreground");
-    expect(html).not.toContain("[scrollbar-gutter:stable]");
-    expect(html).toContain('data-testid="settings-search-trigger-compact"');
-    expect(html).toContain('data-testid="shell-sidebar-footer"');
-    expect(html).toContain('data-testid="sidebar-theme-toggle"');
-    expect(html).toContain('data-testid="sidebar-settings-button"');
-    expect(html.match(/data-testid="brand-badge"/g)?.length ?? 0).toBe(1);
+    expect(expandedHtml).toContain('data-testid="settings-sidebar"');
+    expect(expandedHtml).toContain('data-compact="false"');
+    expect(expandedHtml).toContain('data-testid="shell-sidebar-header"');
+    expect(expandedHtml).toContain('data-testid="settings-back-to-workspace"');
+    expect(expandedHtml).toContain("bg-surface");
+    expect(expandedHtml).toContain('data-testid="settings-nav-general"');
+    expect(expandedHtml).toContain('aria-current="page"');
+    expect(expandedHtml).toContain("pl-3.5");
+    expect(expandedHtml).toContain("pr-2.5");
+    expect(expandedHtml).toContain("pamu-scrollbar-hidden");
+    expect(expandedHtml).not.toContain("[scrollbar-gutter:stable]");
+    expect(expandedHtml).not.toContain(
+      'data-testid="settings-search-trigger-compact"',
+    );
+    expect(expandedHtml).toContain('data-testid="shell-sidebar-footer"');
+    expect(expandedHtml).toContain('data-testid="sidebar-theme-toggle"');
+    expect(expandedHtml).toContain('data-testid="sidebar-settings-button"');
+    expect(expandedHtml.match(/data-testid="brand-badge"/g)?.length ?? 0).toBe(
+      1,
+    );
+
+    const compactHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider delay={300}>
+          <SettingsSidebar compact />
+        </TooltipProvider>
+      </I18nextProvider>,
+    );
+    expect(compactHtml).toContain('data-compact="true"');
+    expect(compactHtml).toContain("sr-only");
+    expect(compactHtml).toContain("px-2");
+    expect(compactHtml).toContain("rounded-xl");
+    expect(compactHtml).toContain("text-foreground");
+    expect(compactHtml).toContain(
+      'data-testid="settings-search-trigger-compact"',
+    );
+    expect(compactHtml).not.toContain('data-testid="shell-sidebar-footer"');
   });
 
-  test("ResizableSidebarFrame binds Workspace to sidebarWidth and collapses Settings to 68px below lg", () => {
-    const settingsFrameHtml = renderToStaticMarkup(
+  test("Settings compact rail breakpoint is 1120px and supports manual toggle overrides", () => {
+    expect(WORKSPACE_LAYOUT_CONSTRAINTS.settingsCompactRailBreakpoint).toBe(
+      1120,
+    );
+    expect(SETTINGS_COMPACT_RAIL_QUERY).toBe("(max-width: 1119px)");
+    expect(resolveSettingsSidebarCompact(null, true)).toBe(true);
+    expect(resolveSettingsSidebarCompact(null, false)).toBe(false);
+    expect(resolveSettingsSidebarCompact(false, true)).toBe(false);
+    expect(resolveSettingsSidebarCompact(true, false)).toBe(true);
+
+    useLayoutStore.getState().toggleSettingsSidebarCompact(true);
+    expect(useLayoutStore.getState().settingsSidebarCompactOverride).toBe(
+      false,
+    );
+    useLayoutStore.getState().toggleSettingsSidebarCompact(true);
+    expect(useLayoutStore.getState().settingsSidebarCompactOverride).toBe(true);
+    useLayoutStore.getState().setSettingsSidebarCompactOverride(null);
+    expect(useLayoutStore.getState().settingsSidebarCompactOverride).toBeNull();
+  });
+
+  test("ResizableSidebarFrame binds Workspace to sidebarWidth and Settings compact mode to 68px", () => {
+    const settingsCompactHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <ResizableSidebarFrame
           open
           resizable={false}
-          compactBelowLg
+          compact
           platform="windows"
         >
           <div>rail</div>
         </ResizableSidebarFrame>
       </I18nextProvider>,
     );
-    expect(settingsFrameHtml).toContain('data-testid="sidebar-static-spacer"');
-    expect(settingsFrameHtml).toContain("--sidebar-frame-width:264px");
-    expect(settingsFrameHtml).toContain("max-lg:w-17");
-    expect(settingsFrameHtml).toContain("max-lg:min-w-17");
+    expect(settingsCompactHtml).toContain(
+      'data-testid="sidebar-static-spacer"',
+    );
+    expect(settingsCompactHtml).toContain('data-compact="true"');
+    expect(settingsCompactHtml).toContain("width:68px");
+    expect(settingsCompactHtml).toContain("min-width:68px;width:68px");
+
+    const settingsExpandedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ResizableSidebarFrame
+          open
+          resizable={false}
+          compact={false}
+          platform="windows"
+        >
+          <div>rail</div>
+        </ResizableSidebarFrame>
+      </I18nextProvider>,
+    );
+    expect(settingsExpandedHtml).toContain(
+      'data-testid="sidebar-static-spacer"',
+    );
+    expect(settingsExpandedHtml).not.toContain('data-compact="true"');
+    expect(settingsExpandedHtml).toContain("width:264px");
+    expect(settingsExpandedHtml).toContain("min-width:264px;width:264px");
 
     const workspaceFrameHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -175,18 +237,25 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
   test("WorkspaceSidePaneView keeps full-width header, icon-md active close toggle, body-only width lock, and platform sheet radii", () => {
     const commonProps = {
       executionRoot: null,
-      sidePaneTab: "files" as const,
-      activeSidePaneTabId: "files",
+      activeSidePaneTabId: "new-tab",
+      sidePaneTabOrder: [],
+      fileTabs: [],
+      diffTabs: [],
+      recentClosedTabs: [],
       subagentTabs: [],
       sideChatTabs: [],
       browserTabs: [],
       subagentDirectoryThreadId: null,
+      builtinTabOpenedAt: {},
+      sidePaneFullView: false,
       onSelectTab: () => {},
-      onCloseSubagentTab: () => {},
-      onCloseSubagentDirectoryTab: () => {},
-      onCloseSideChatTab: () => {},
-      onOpenBrowserTab: () => {},
-      onCloseBrowserTab: () => {},
+      onOpenNewTabLauncher: () => {},
+      onCloseTab: () => {},
+      onCloseOtherTabs: () => {},
+      onCloseAllTabs: () => {},
+      onReopenClosedTab: () => {},
+      onToggleFullView: () => {},
+      onReturnToConversation: () => {},
       onClosePane: () => {},
     };
     const winPaneHtml = renderToStaticMarkup(
@@ -199,6 +268,9 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
     expect(winPaneHtml).toContain("h-12 w-full min-w-0");
     expect(winPaneHtml).toContain("rounded-md");
     expect(winPaneHtml).toContain('data-testid="side-pane-close"');
+    expect(winPaneHtml).toContain('data-testid="side-pane-tab-overview"');
+    expect(winPaneHtml).toContain('data-testid="side-pane-full-view-toggle"');
+    expect(winPaneHtml).toContain('data-testid="side-pane-new-tab-button"');
     expect(winPaneHtml).toContain("bg-selected");
     expect(winPaneHtml).toContain("size-7");
     expect(winPaneHtml).toContain('data-testid="side-pane-body-frame"');
@@ -233,11 +305,18 @@ describe("shell chrome, zero-shift sidebar, right pane, and compact palette rows
       ),
       "utf8",
     );
+    const sidePaneContentSource = readFileSync(
+      resolve(
+        import.meta.dir,
+        "../../../../ui/features/shell/ShellSidePaneContent.tsx",
+      ),
+      "utf8",
+    );
     expect(canvasSource).not.toContain(
       "w-[var(--pamu-pane-locked-width,100%)]",
     );
-    expect(canvasSource).toContain("showCloseButton={false}");
-    expect(canvasSource).toContain("showWindowControls={false}");
+    expect(sidePaneContentSource).toContain("showCloseButton={false}");
+    expect(sidePaneContentSource).toContain("showWindowControls={false}");
     expect(canvasSource).toContain("suppressSidePaneAnimation");
   });
 

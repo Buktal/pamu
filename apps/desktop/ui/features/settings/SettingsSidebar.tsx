@@ -1,8 +1,8 @@
 /**
  * Renders the settings navigation sidebar that replaces the workspace rail in Settings mode.
- * Shares top/bottom chrome coordinates with the workspace sidebar on `lg+`, aligns the recessed
+ * Shares top/bottom chrome coordinates with the workspace sidebar when expanded, aligns the recessed
  * back button and inline search input along a single 10px rail, and collapses smoothly to a 68px
- * icon rail with right-side hover tooltips and a search popover below `lg` (`< 1024px`).
+ * icon rail with right-side hover tooltips and a search popover below 1120px or when toggled.
  */
 
 import { cn } from "cn";
@@ -262,7 +262,7 @@ function CompactSettingsSearchPopover({
   const [popoverOpen, setPopoverOpen] = useState(false);
 
   return (
-    <div className="hidden max-lg:flex max-lg:justify-center">
+    <div className="flex justify-center">
       <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
         <RailTooltip
           enabled={isCompact}
@@ -353,17 +353,24 @@ function SettingsNavGroup({
     <section
       aria-labelledby={groupLabelId}
       data-testid="settings-nav-group"
-      className="flex flex-col items-stretch gap-1 max-lg:gap-1.5"
+      className={cn(
+        "flex flex-col items-stretch",
+        isCompact ? "gap-1.5" : "gap-1",
+      )}
     >
-      {showCompactDivider && (
+      {isCompact && showCompactDivider && (
         <div
           aria-hidden="true"
-          className="hidden max-lg:mx-1.5 max-lg:my-1.5 max-lg:block max-lg:border-t max-lg:border-border/50"
+          className="mx-1.5 my-1.5 border-t border-border/50"
         />
       )}
       <div
         id={groupLabelId}
-        className="px-2.5 pb-1 text-xs font-medium text-muted-foreground max-lg:sr-only"
+        className={
+          isCompact
+            ? "sr-only"
+            : "px-2.5 pb-1 text-xs font-medium text-muted-foreground"
+        }
       >
         {title}
       </div>
@@ -381,15 +388,21 @@ function SettingsNavGroup({
               onClick={() => onSelect(item.id)}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "h-8 w-full justify-start gap-2 rounded-lg px-2.5 text-base font-normal transition-colors",
-                "max-lg:mx-auto max-lg:size-10 max-lg:justify-center max-lg:rounded-xl max-lg:px-0 max-lg:text-foreground",
+                "text-base font-normal transition-colors",
+                isCompact
+                  ? "mx-auto size-10 justify-center rounded-xl px-0 text-foreground"
+                  : "h-8 w-full justify-start gap-2 rounded-lg px-2.5",
                 active
                   ? "bg-selected text-foreground hover:bg-selected"
-                  : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+                  : isCompact
+                    ? "hover:bg-sidebar-accent hover:text-foreground"
+                    : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
               )}
             >
               <Icon className="size-4 shrink-0" />
-              <span className="truncate max-lg:sr-only">{label}</span>
+              <span className={cn("truncate", isCompact && "sr-only")}>
+                {label}
+              </span>
             </Button>
           </RailTooltip>
         );
@@ -398,14 +411,17 @@ function SettingsNavGroup({
   );
 }
 
-// Left navigation sidebar displayed when Settings mode is active, collapsing smoothly below `lg`.
+// Left navigation sidebar displayed when Settings mode is active, collapsing smoothly in compact mode.
 export function SettingsSidebar({
   hideBrandBadge = false,
+  compact,
 }: {
   hideBrandBadge?: boolean;
+  compact?: boolean;
 } = {}) {
   const { t } = useTranslation();
-  const isCompact = useCompactSettingsRail();
+  const hookCompact = useCompactSettingsRail();
+  const isCompact = compact ?? hookCompact;
   const platform = useSettingsStore((state) => state.hostInfo.platform);
   const theme = useSettingsStore((state) => state.settings.theme);
   const setTheme = useSettingsStore((state) => state.setTheme);
@@ -457,16 +473,22 @@ export function SettingsSidebar({
   return (
     <aside
       data-testid="settings-sidebar"
+      data-compact={isCompact ? "true" : "false"}
       aria-label={t("sidebar.settings")}
       className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
       <ShellSidebarHeader
         platform={platform}
         hideBrandBadge={hideBrandBadge}
-        className={cn(platform === "macos" && "max-lg:h-16")}
+        className={cn(platform === "macos" && isCompact && "h-16")}
       />
 
-      <div className="flex flex-col gap-2 pt-3 pr-2.5 pb-2 pl-3.5 max-lg:gap-3 max-lg:px-2 max-lg:pb-3">
+      <div
+        className={cn(
+          "flex flex-col",
+          isCompact ? "gap-3 px-2 pt-3 pb-3" : "gap-2 pt-3 pr-2.5 pb-2 pl-3.5",
+        )}
+      >
         <RailTooltip enabled={isCompact} label={t("settings.backToWorkspace")}>
           <Button
             type="button"
@@ -475,38 +497,42 @@ export function SettingsSidebar({
             aria-label={t("settings.backToWorkspace")}
             onClick={() => setActiveView("home")}
             className={cn(
-              "h-8 w-full justify-start gap-2 rounded-lg bg-surface px-2.5 text-base font-normal text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-              "max-lg:mx-auto max-lg:size-10 max-lg:justify-center max-lg:rounded-xl max-lg:px-0",
+              "bg-surface text-base font-normal text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+              isCompact
+                ? "mx-auto size-10 justify-center rounded-xl px-0"
+                : "h-8 w-full justify-start gap-2 rounded-lg px-2.5",
             )}
           >
             <ArrowLeft className="size-4 shrink-0" />
-            <span className="truncate max-lg:sr-only">
+            <span className={cn("truncate", isCompact && "sr-only")}>
               {t("settings.backToWorkspace")}
             </span>
           </Button>
         </RailTooltip>
 
-        <SettingsSearchField
-          search={searchController}
-          className="max-lg:hidden"
-        />
-
-        <CompactSettingsSearchPopover
-          isCompact={isCompact}
-          search={searchController}
-          filtered={filtered}
-          activeSection={settingsSection}
-          onSelect={setSettingsSection}
-        />
+        {isCompact ? (
+          <CompactSettingsSearchPopover
+            isCompact={isCompact}
+            search={searchController}
+            filtered={filtered}
+            activeSection={settingsSection}
+            onSelect={setSettingsSection}
+          />
+        ) : (
+          <SettingsSearchField search={searchController} />
+        )}
       </div>
 
       <ScrollFadeViewport
         hideScrollbar
-        className="min-h-0 flex-1 py-2 pr-2.5 pl-3.5 max-lg:px-2 max-lg:py-0 max-lg:pb-3"
+        className={cn(
+          "min-h-0 flex-1",
+          isCompact ? "px-2 py-0 pb-3" : "py-2 pr-2.5 pl-3.5",
+        )}
       >
         <nav
           aria-label={t("sidebar.settings")}
-          className="flex flex-col gap-4 max-lg:gap-1.5"
+          className={cn("flex flex-col", isCompact ? "gap-1.5" : "gap-4")}
         >
           {groups.map((group, groupIndex) => (
             <SettingsNavGroup
@@ -521,22 +547,22 @@ export function SettingsSidebar({
             />
           ))}
 
-          {groups.length === 0 && (
-            <p className="px-2.5 py-2 text-sm text-subtle-foreground max-lg:hidden">
+          {!isCompact && groups.length === 0 && (
+            <p className="px-2.5 py-2 text-sm text-subtle-foreground">
               {t("settings.noSearchMatch")}
             </p>
           )}
         </nav>
       </ScrollFadeViewport>
 
-      <div className="max-lg:hidden">
+      {!isCompact && (
         <ShellSidebarFooter
           theme={theme}
           onSelectTheme={(nextTheme) => void setTheme(nextTheme)}
           settingsActive
           onOpenSettings={() => setActiveView("home")}
         />
-      </div>
+      )}
     </aside>
   );
 }

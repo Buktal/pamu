@@ -17,12 +17,14 @@ import {
   useLayoutStore,
 } from "@/state";
 
+const COMPACT_RAIL_WIDTH_PX = 68;
+
 export interface ResizableSidebarFrameProps {
   open: boolean;
   resizable: boolean;
   platform: HostPlatform;
-  /** Collapses the sidebar smoothly to a 68px icon rail below `lg` (`< 1024px`). */
-  compactBelowLg?: boolean;
+  /** Collapses the sidebar smoothly to a 68px icon rail when true (Settings compact mode). */
+  compact?: boolean;
   children: ReactNode;
 }
 
@@ -36,7 +38,7 @@ export function ResizableSidebarFrame({
   open,
   resizable,
   platform,
-  compactBelowLg = false,
+  compact = false,
   children,
 }: ResizableSidebarFrameProps) {
   const { t } = useTranslation();
@@ -165,28 +167,23 @@ export function ResizableSidebarFrame({
   };
 
   const clampedWidth = clampSidebarWidth(sidebarWidth, viewportWidth);
-  const effectiveWidth = open ? `${clampedWidth}px` : "0px";
+  const railWidthPx = compact ? COMPACT_RAIL_WIDTH_PX : clampedWidth;
+  const effectiveWidth = open ? `${railWidthPx}px` : "0px";
   const maxNow = resolveMaxSidebarWidth(viewportWidth);
 
   return (
     <>
       <div
         ref={containerRef}
+        data-shell-region="shell-sidebar-frame"
         data-testid="shell-sidebar-frame"
         data-platform={platform}
         data-open={open ? "true" : "false"}
         data-resizing={dragging ? "true" : "false"}
-        data-compact-below-lg={compactBelowLg ? "true" : undefined}
-        style={
-          compactBelowLg && open
-            ? ({
-                "--sidebar-frame-width": `${clampedWidth}px`,
-              } as React.CSSProperties)
-            : { width: effectiveWidth }
-        }
+        data-compact={compact ? "true" : undefined}
+        style={{ width: effectiveWidth }}
         className={cn(
           "relative flex h-full shrink-0 overflow-hidden",
-          compactBelowLg && open && "w-(--sidebar-frame-width) max-lg:w-17",
           dragging || viewSwapping
             ? "transition-none"
             : "transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none",
@@ -197,17 +194,8 @@ export function ResizableSidebarFrame({
           ref={innerRef}
           aria-hidden={!open}
           inert={!open || undefined}
-          className={cn(
-            "flex h-full min-w-0 flex-1 overflow-hidden",
-            compactBelowLg &&
-              open &&
-              "w-(--sidebar-frame-width) min-w-(--sidebar-frame-width) max-lg:w-17 max-lg:min-w-17",
-          )}
-          style={
-            compactBelowLg && open
-              ? undefined
-              : { minWidth: `${clampedWidth}px`, width: `${clampedWidth}px` }
-          }
+          className="flex h-full min-w-0 flex-1 overflow-hidden"
+          style={{ minWidth: `${railWidthPx}px`, width: `${railWidthPx}px` }}
         >
           {children}
         </div>
