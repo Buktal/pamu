@@ -97,7 +97,6 @@ function makeSubagentItem(
 afterEach(() => {
   useLayoutStore.setState({
     sidePaneOpen: false,
-    sidePaneTab: "files",
     activeSidePaneTabId: "files",
     subagentTabs: [],
     subagentDirectoryThreadId: null,
@@ -164,11 +163,11 @@ describe("Single-source subagent capacity contracts and LRU side-pane tab manage
       buildSubagentTabId("thread-1", "id-8"),
     );
 
-    // Switching to another thread prunes all thread-1 subagent tabs and restores built-in tab.
+    // Switching to another thread prunes all thread-1 subagent tabs and falls back to the new-tab launcher.
     state.pruneDynamicTabsForThread("thread-2");
     state = useLayoutStore.getState();
     expect(state.subagentTabs).toHaveLength(0);
-    expect(state.activeSidePaneTabId).toBe("files");
+    expect(state.activeSidePaneTabId).toBe("new-tab");
   });
 });
 
@@ -363,7 +362,7 @@ describe("SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and Wo
     );
   });
 
-  test("renders WorkspaceSidePaneView with permanent Files/Changes tabs and closable subagent tab slot", () => {
+  test("renders WorkspaceSidePaneView with dynamic tab strip and closable subagent tab slot", () => {
     const tabId = useLayoutStore.getState().openSubagentTab({
       threadId: "thread-1",
       turnId: "turn-1",
@@ -377,19 +376,26 @@ describe("SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and Wo
     const html = renderHtml(
       <WorkspaceSidePaneView
         executionRoot={null}
-        sidePaneTab={state.sidePaneTab}
         activeSidePaneTabId={tabId}
+        sidePaneTabOrder={state.sidePaneTabOrder}
+        fileTabs={state.fileTabs}
+        diffTabs={state.diffTabs}
+        recentClosedTabs={state.recentClosedTabs}
         subagentTabs={state.subagentTabs}
         sideChatTabs={state.sideChatTabs}
         browserTabs={[]}
         subagentDirectoryThreadId={null}
+        builtinTabOpenedAt={state.builtinTabOpenedAt}
+        sidePaneFullView={false}
         platform="windows"
         onSelectTab={() => {}}
-        onCloseSubagentTab={() => {}}
-        onCloseSubagentDirectoryTab={() => {}}
-        onCloseSideChatTab={() => {}}
-        onOpenBrowserTab={() => {}}
-        onCloseBrowserTab={() => {}}
+        onOpenNewTabLauncher={() => {}}
+        onCloseTab={() => {}}
+        onCloseOtherTabs={() => {}}
+        onCloseAllTabs={() => {}}
+        onReopenClosedTab={() => {}}
+        onToggleFullView={() => {}}
+        onReturnToConversation={() => {}}
         onClosePane={() => {}}
         renderSubagentDetailPane={(tab) => (
           <div data-testid="injected-subagent-slot">{tab.title}</div>
@@ -397,8 +403,9 @@ describe("SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and Wo
       />,
     );
 
-    expect(html).toContain('data-testid="side-pane-tab-files"');
-    expect(html).toContain('data-testid="side-pane-tab-changes"');
+    expect(html).toContain('data-testid="side-pane-tab-overview"');
+    expect(html).not.toContain('data-testid="side-pane-tab-files"');
+    expect(html).not.toContain('data-testid="side-pane-tab-changes"');
     expect(html).toContain('data-testid="side-pane-tab-subagent-uuid-1"');
     expect(html).toContain('data-testid="side-pane-close-subagent-uuid-1"');
     expect(html).toContain('data-testid="injected-subagent-slot"');
@@ -415,21 +422,26 @@ describe("SubagentSummaryRow, SubagentsStatusCapsule, SubagentDetailPane, and Wo
     const paneHtml = renderHtml(
       <WorkspaceSidePaneView
         executionRoot={null}
-        sidePaneTab={state.sidePaneTab}
         activeSidePaneTabId={dirTabId}
+        sidePaneTabOrder={state.sidePaneTabOrder}
+        fileTabs={state.fileTabs}
+        diffTabs={state.diffTabs}
+        recentClosedTabs={state.recentClosedTabs}
         subagentTabs={state.subagentTabs}
         sideChatTabs={state.sideChatTabs}
         browserTabs={[]}
         subagentDirectoryThreadId={state.subagentDirectoryThreadId}
+        builtinTabOpenedAt={state.builtinTabOpenedAt}
+        sidePaneFullView={false}
         platform="windows"
         onSelectTab={() => {}}
-        onCloseSubagentTab={() => {}}
-        onCloseSubagentDirectoryTab={() =>
-          useLayoutStore.getState().closeSubagentDirectoryTab()
-        }
-        onCloseSideChatTab={() => {}}
-        onOpenBrowserTab={() => {}}
-        onCloseBrowserTab={() => {}}
+        onOpenNewTabLauncher={() => {}}
+        onCloseTab={() => useLayoutStore.getState().closeSubagentDirectoryTab()}
+        onCloseOtherTabs={() => {}}
+        onCloseAllTabs={() => {}}
+        onReopenClosedTab={() => {}}
+        onToggleFullView={() => {}}
+        onReturnToConversation={() => {}}
         onClosePane={() => {}}
         renderSubagentDirectoryPane={(threadId) => (
           <div data-testid="injected-directory-slot">{threadId}</div>

@@ -330,26 +330,27 @@ describe("settingsStore provider execution defaults persistence and reset-to-Def
 });
 
 describe("layoutStore right sibling side-pane state", () => {
-  test("toggles open state, switches files/changes tabs, and clamps resize width", () => {
+  test("toggles open state, opens files/changes tabs, and clamps resize width", () => {
     const store = useLayoutStore.getState();
     store.setSidePaneOpen(false);
-    store.setSidePaneTab("files");
+    store.openSidePaneTab("files");
     store.setSidePaneSize(DEFAULT_SIDE_PANE_SIZE);
+    store.setSidePaneOpen(false);
 
     expect(useLayoutStore.getState().sidePaneOpen).toBe(false);
-    expect(useLayoutStore.getState().sidePaneTab).toBe("files");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("files");
     expect(useLayoutStore.getState().sidePaneSize).toBe(DEFAULT_SIDE_PANE_SIZE);
 
     useLayoutStore.getState().toggleSidePane();
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
 
-    useLayoutStore.getState().setSidePaneTab("changes");
-    expect(useLayoutStore.getState().sidePaneTab).toBe("changes");
+    useLayoutStore.getState().openSidePaneTab("changes");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("changes");
 
     useLayoutStore.getState().setSidePaneOpen(false);
     useLayoutStore.getState().openSidePaneTab("files");
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
-    expect(useLayoutStore.getState().sidePaneTab).toBe("files");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("files");
 
     useLayoutStore.getState().setSidePaneSize(5);
     expect(useLayoutStore.getState().sidePaneSize).toBe(MIN_SIDE_PANE_SIZE);
@@ -358,9 +359,219 @@ describe("layoutStore right sibling side-pane state", () => {
     expect(clampSidePaneSize(Number.NaN)).toBe(DEFAULT_SIDE_PANE_SIZE);
 
     // Restore clean default state.
+    useLayoutStore.getState().closeAllSidePaneTabs();
     useLayoutStore.getState().setSidePaneOpen(false);
-    useLayoutStore.getState().setSidePaneTab("files");
     useLayoutStore.getState().setSidePaneSize(DEFAULT_SIDE_PANE_SIZE);
+  });
+
+  test("manages dynamic tab order, bulk close, recently closed reopen, and Full View surface", () => {
+    const store = useLayoutStore.getState();
+    store.closeAllSidePaneTabs();
+    useLayoutStore.setState({ recentClosedTabs: [] });
+    store.setSidePaneOpen(true);
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("new-tab");
+
+    const fileA = store.openFileTab({
+      rootKey: "ws-1",
+      workspaceId: "ws-1",
+      worktreePath: null,
+      relativePath: "src/a.ts",
+    });
+    const fileB = store.openFileTab({
+      rootKey: "ws-1",
+      workspaceId: "ws-1",
+      worktreePath: null,
+      relativePath: "src/b.ts",
+    });
+    const diffA = store.openDiffTab({
+      threadId: "t-1",
+      turnId: "turn-1",
+      file: {
+        path: "src/a.ts",
+        oldPath: null,
+        kind: "modified",
+        additions: 1,
+        deletions: 0,
+        isBinary: false,
+        beforeBlob: "b",
+        afterBlob: "a",
+      },
+    });
+    expect(useLayoutStore.getState().sidePaneTabOrder).toEqual([
+      fileA,
+      fileB,
+      diffA,
+    ]);
+
+    store.toggleSidePaneFullView();
+    expect(useLayoutStore.getState().sidePaneFullView).toBe(true);
+    expect(useLayoutStore.getState().fullViewSurface).toBe("side-pane");
+    store.setFullViewSurface("conversation");
+    expect(useLayoutStore.getState().fullViewSurface).toBe("conversation");
+
+    store.closeOtherSidePaneTabs(fileB);
+    expect(useLayoutStore.getState().sidePaneTabOrder).toEqual([fileB]);
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe(fileB);
+    expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(2);
+
+    const closedDiff = useLayoutStore
+      .getState()
+      .recentClosedTabs.find((entry) => entry.tabId === diffA);
+    expect(closedDiff).toBeDefined();
+    if (closedDiff) {
+      store.reopenClosedSidePaneTab(closedDiff.closedId);
+      expect(useLayoutStore.getState().activeSidePaneTabId).toBe(diffA);
+    }
+
+    store.setSidePaneOpen(false);
+    expect(useLayoutStore.getState().sidePaneFullView).toBe(false);
+    expect(useLayoutStore.getState().fullViewSurface).toBe("side-pane");
+    store.closeAllSidePaneTabs();
+  });
+
+  test("enforces LRU bounds for file tabs (16), diff tabs (16), and recent closed tabs (16), resets fullViewSurface, and records builtinTabOpenedAt", () => {
+    const store = useLayoutStore.getState();
+    store.closeAllSidePaneTabs();
+    useLayoutStore.setState({ recentClosedTabs: [], builtinTabOpenedAt: {} });
+
+    store.openSidePaneTab("files");
+    expect(useLayoutStore.getState().builtinTabOpenedAt.files).toBeNumber();
+    store.openSidePaneTab("changes");
+    expect(useLayoutStore.getState().builtinTabOpenedAt.changes).toBeNumber();
+    store.openSubagentDirectoryTab("thread-b");
+    expect(
+      useLayoutStore.getState().builtinTabOpenedAt["subagent-dir"],
+    ).toBeNumber();
+
+    store.setSidePaneFullView(true);
+    store.setFullViewSurface("conversation");
+    store.openFileTab({
+      rootKey: "ws-b",
+      workspaceId: "ws-b",
+      worktreePath: null,
+      relativePath: "src/f0.ts",
+    });
+    expect(useLayoutStore.getState().fullViewSurface).toBe("side-pane");
+
+    // Opening 17 file tabs evicts the oldest non-active tab and stays capped at 16.
+    const fileIds: string[] = [];
+    for (let i = 1; i <= 17; i += 1) {
+      fileIds.push(
+        store.openFileTab({
+          rootKey: "ws-b",
+          workspaceId: "ws-b",
+          worktreePath: null,
+          relativePath: `src/f${i}.ts`,
+        }),
+      );
+    }
+    expect(useLayoutStore.getState().fileTabs).toHaveLength(16);
+    expect(
+      useLayoutStore.getState().fileTabs.some((t) => t.tabId === fileIds[16]),
+    ).toBe(true);
+
+    // Opening 17 diff tabs stays capped at 16.
+    for (let i = 0; i < 17; i += 1) {
+      store.openDiffTab({
+        threadId: "thread-b",
+        turnId: "turn-b",
+        file: {
+          path: `src/d${i}.ts`,
+          oldPath: null,
+          kind: "modified",
+          additions: 1,
+          deletions: 0,
+          isBinary: false,
+          beforeBlob: "b",
+          afterBlob: "a",
+        },
+      });
+    }
+    expect(useLayoutStore.getState().diffTabs).toHaveLength(16);
+
+    // Closing 35 tabs caps recentClosedTabs at 16 newest entries.
+    store.closeAllSidePaneTabs();
+    expect(useLayoutStore.getState().recentClosedTabs).toHaveLength(16);
+    expect(useLayoutStore.getState().builtinTabOpenedAt).toEqual({});
+  });
+
+  test("prunes stale thread-bound recently closed snapshots while preserving shared tabs", () => {
+    const store = useLayoutStore.getState();
+    store.closeAllSidePaneTabs();
+    useLayoutStore.setState({ recentClosedTabs: [] });
+
+    store.openSidePaneTab("files");
+    store.openFileTab({
+      rootKey: "ws-r",
+      workspaceId: "ws-r",
+      worktreePath: null,
+      relativePath: "README.md",
+    });
+    store.openBrowserTab({ url: "http://localhost:5173/" });
+    store.openDiffTab({
+      threadId: "thread-del",
+      turnId: "turn-1",
+      file: {
+        path: "src/deleted.ts",
+        oldPath: null,
+        kind: "modified",
+        additions: 1,
+        deletions: 0,
+        isBinary: false,
+        beforeBlob: "b",
+        afterBlob: "a",
+      },
+    });
+    store.openSubagentTab({
+      threadId: "thread-del",
+      turnId: "turn-1",
+      itemId: "item-1",
+      subagentId: "sub-1",
+      nativeSubagentId: "native-1",
+      title: "Worker",
+    });
+    store.openSubagentDirectoryTab("thread-del");
+    store.openSideChatTab({
+      parentThreadId: "thread-keep",
+      childThreadId: "thread-del",
+      title: "Child chat",
+    });
+    store.openDiffTab({
+      threadId: "thread-keep",
+      turnId: "turn-2",
+      file: {
+        path: "src/kept.ts",
+        oldPath: null,
+        kind: "modified",
+        additions: 1,
+        deletions: 0,
+        isBinary: false,
+        beforeBlob: "b",
+        afterBlob: "a",
+      },
+    });
+    store.closeAllSidePaneTabs();
+
+    store.closeTabsForThread("thread-del");
+    const afterDeleteKinds = useLayoutStore
+      .getState()
+      .recentClosedTabs.map((item) => item.kind);
+    expect(afterDeleteKinds).toContain("files");
+    expect(afterDeleteKinds).toContain("file");
+    expect(afterDeleteKinds).toContain("browser");
+    expect(afterDeleteKinds).toContain("diff");
+    expect(afterDeleteKinds).not.toContain("subagent");
+    expect(afterDeleteKinds).not.toContain("subagent-dir");
+    expect(afterDeleteKinds).not.toContain("side-chat");
+
+    store.pruneDynamicTabsForThread("other-thread");
+    const afterPruneKinds = useLayoutStore
+      .getState()
+      .recentClosedTabs.map((item) => item.kind);
+    expect(afterPruneKinds).toContain("files");
+    expect(afterPruneKinds).toContain("file");
+    expect(afterPruneKinds).toContain("browser");
+    expect(afterPruneKinds).not.toContain("diff");
   });
 });
 
