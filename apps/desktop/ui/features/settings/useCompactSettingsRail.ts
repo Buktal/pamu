@@ -1,23 +1,25 @@
 /**
- * Tracks whether the viewport matches the narrow settings icon-rail breakpoint (`< 1024px` / `max-lg`).
- * Defaults to `false` during SSR so server renders match the expanded desktop sidebar.
+ * Tracks whether the Settings sidebar should render as a compact 68px icon rail, combining the
+ * `< 1120px` auto-collapse breakpoint with an ephemeral manual toggle override that resets whenever
+ * the viewport crosses the breakpoint.
  */
 
 import { useEffect, useState } from "react";
+import {
+  isSettingsViewportCompact,
+  resolveSettingsSidebarCompact,
+  SETTINGS_COMPACT_RAIL_QUERY,
+  useLayoutStore,
+} from "@/state";
 
-const COMPACT_SETTINGS_RAIL_QUERY = "(max-width: 1023px)";
-
-// Returns true while the viewport is narrower than `lg` (`1024px`) so compact tooltips and popovers mount only in icon-rail mode.
+// Returns effective Settings icon-rail state driven by `< 1120px` auto-collapse and manual override.
 export function useCompactSettingsRail(): boolean {
-  const [isCompact, setIsCompact] = useState<boolean>(() => {
-    if (
-      typeof window === "undefined" ||
-      typeof window.matchMedia !== "function"
-    ) {
-      return false;
-    }
-    return window.matchMedia(COMPACT_SETTINGS_RAIL_QUERY).matches;
-  });
+  const [viewportCompact, setViewportCompact] = useState<boolean>(
+    isSettingsViewportCompact,
+  );
+  const override = useLayoutStore(
+    (state) => state.settingsSidebarCompactOverride,
+  );
 
   useEffect(() => {
     if (
@@ -26,12 +28,15 @@ export function useCompactSettingsRail(): boolean {
     ) {
       return;
     }
-    const mediaQuery = window.matchMedia(COMPACT_SETTINGS_RAIL_QUERY);
-    const syncMatch = () => setIsCompact(mediaQuery.matches);
-    syncMatch();
-    mediaQuery.addEventListener("change", syncMatch);
-    return () => mediaQuery.removeEventListener("change", syncMatch);
+    const mediaQuery = window.matchMedia(SETTINGS_COMPACT_RAIL_QUERY);
+    setViewportCompact(mediaQuery.matches);
+    const handleChange = () => {
+      setViewportCompact(mediaQuery.matches);
+      useLayoutStore.getState().setSettingsSidebarCompactOverride(null);
+    };
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
   }, []);
 
-  return isCompact;
+  return resolveSettingsSidebarCompact(override, viewportCompact);
 }

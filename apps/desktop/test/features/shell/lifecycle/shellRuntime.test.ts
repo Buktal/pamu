@@ -128,7 +128,6 @@ afterEach(() => {
   useLayoutStore.setState({
     sidebarOpen: true,
     sidePaneOpen: false,
-    sidePaneTab: "files",
   });
 });
 
@@ -396,16 +395,23 @@ describe("ShellLifecycleCoordinator, modal scope ownership, & subscribeHostMenuA
 
     // Blocking modal scopes (including open About dialog) suppress native menu actions.
     menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().settingsSidebarCompactOverride).toBeNull();
     expect(useLayoutStore.getState().sidebarOpen).toBe(true);
     useDialogStore.setState({ aboutOpen: false });
 
+    // In Settings mode, toggle-sidebar toggles the compact icon rail override instead of hiding the rail.
+    menuChannel.emit("toggle-sidebar");
+    expect(useLayoutStore.getState().settingsSidebarCompactOverride).toBe(true);
+    expect(useLayoutStore.getState().sidebarOpen).toBe(true);
+
+    // Returning to Home restores standard workspace sidebar open/collapse toggling.
+    useNavigationStore.setState({ activeView: "home" });
     menuChannel.emit("toggle-sidebar");
     expect(useLayoutStore.getState().sidebarOpen).toBe(false);
 
     const releaseModal = activateModalScope("overlay-dialog:menu-guard");
     menuChannel.emit("toggle-sidebar");
     expect(useLayoutStore.getState().sidebarOpen).toBe(false);
-    useNavigationStore.setState({ activeView: "home" });
     menuChannel.emit("open-settings");
     expect(useNavigationStore.getState().activeView).toBe("home");
     useDialogStore.setState({ aboutOpen: false });

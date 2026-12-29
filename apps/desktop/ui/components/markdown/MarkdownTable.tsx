@@ -412,7 +412,7 @@ export function MarkdownTable({
         <AppDialogContent className="flex max-h-[85dvh] max-w-[min(92vw,72rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(92vw,72rem)]">
           <AppDialogHeader
             flush
-            className="flex-row items-center justify-between gap-3 pr-12"
+            className="flex-row items-center justify-between gap-3 py-3.5 pr-12"
           >
             <AppDialogTitle className="text-base font-medium">
               {t("markdown.tableTitle")}
@@ -444,8 +444,8 @@ export function MarkdownTable({
               </Tooltip>
             </div>
           </AppDialogHeader>
-          <AppDialogBody className="max-h-[72dvh] overflow-auto px-0 py-0">
-            <table className="w-max min-w-full border-separate border-spacing-0 text-base [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-popover">
+          <AppDialogBody className="max-h-[72dvh] overflow-auto px-0 py-0 [scrollbar-gutter:auto]">
+            <table className="w-max min-w-full border-separate border-spacing-0 text-base [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-10 [&_thead_th]:bg-popover [&_th:first-child]:pl-5 [&_td:first-child]:pl-5 [&_th:last-child]:pr-5 [&_td:last-child]:pr-5">
               {children}
             </table>
           </AppDialogBody>
@@ -501,7 +501,7 @@ export function MarkdownTableHeaderCell({
   return (
     <th
       className={cn(
-        "min-w-16 max-w-md border-b border-border bg-surface/40 px-3 py-2 text-left text-base font-medium whitespace-normal break-words text-muted-foreground",
+        "min-w-16 max-w-md border-b border-border bg-surface/40 px-3 py-2 text-left text-base font-medium whitespace-normal break-words text-muted-foreground [&>code:first-child]:ml-0 [&>[data-markdown-inline-file-link]:first-child]:ml-0",
         className,
       )}
       {...props}
@@ -518,7 +518,7 @@ export function MarkdownTableDataCell({
   return (
     <td
       className={cn(
-        "min-w-16 max-w-md border-b border-border px-3 py-2 align-top text-base whitespace-normal break-words text-foreground",
+        "min-w-16 max-w-md border-b border-border px-3 py-2 align-top text-base whitespace-normal break-words text-foreground [&>code:first-child]:ml-0 [&>[data-markdown-inline-file-link]:first-child]:ml-0",
         className,
       )}
       {...props}
