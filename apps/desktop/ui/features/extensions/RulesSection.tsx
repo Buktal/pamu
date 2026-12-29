@@ -107,7 +107,7 @@ function RuleDetailDialog({
       <AppDialogContent className="flex max-h-[min(80vh,640px)] flex-col gap-0 overflow-hidden p-0 max-w-xl">
         {rule && (
           <>
-            <AppDialogHeader className="border-b border-border px-5 pt-4 pb-3.5 pr-12">
+            <AppDialogHeader flush>
               <AppDialogTitle className="truncate">{rule.title}</AppDialogTitle>
             </AppDialogHeader>
 
@@ -165,7 +165,7 @@ function RuleDetailDialog({
                   </div>
                   <pre
                     data-testid="rule-detail-preview"
-                    className="m-0 max-h-72 overflow-auto rounded-lg border border-border-subtle bg-surface p-3.5 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-foreground"
+                    className="m-0 max-h-72 overflow-auto rounded-lg bg-surface-recessed p-3.5 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-foreground"
                   >
                     {rule.preview}
                   </pre>

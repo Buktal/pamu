@@ -273,7 +273,7 @@ function ExtractedConfigPreviewCard({
   return (
     <div
       data-testid="native-import-config-preview"
-      className="flex flex-col gap-2.5 rounded-xl border border-border-subtle bg-surface p-3.5 text-sm"
+      className="flex flex-col gap-2.5 rounded-lg bg-surface-recessed p-3.5 text-sm"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <span className="font-medium text-foreground">
@@ -404,7 +404,7 @@ export function NativeMcpImportDialogBody({
       data-testid="native-mcp-import-dialog-body"
       className="flex min-h-0 flex-1 flex-col"
     >
-      <AppDialogHeader className="shrink-0 border-b border-border px-5 pt-4 pb-3.5 pr-12">
+      <AppDialogHeader flush className="shrink-0">
         <AppDialogTitle>
           {t("extensions.mcp.importDialog.title")}
         </AppDialogTitle>

@@ -150,7 +150,7 @@ function createXtermInstance(
   });
   const webLinksAddon = new WebLinksAddon((_event, uri) => {
     void openTerminalWebLink(uri, openExternalUrl).catch((error) => {
-      appToast.errorFromUnknown(error, "errors.openDocsFailed");
+      appToast.errorFromUnknown(error, "errors.openExternalUrlFailed");
     });
   });
 
@@ -245,50 +245,36 @@ function TerminalContextMenuItems({
   const { t } = useTranslation();
   return (
     <AppContextMenuContent>
-      <AppContextMenuItem
-        disabled={!menuHasSelection}
-        onClick={onCopy}
-        className="text-sm"
-      >
+      <AppContextMenuItem disabled={!menuHasSelection} onClick={onCopy}>
         {t("terminal.contextCopy")}
       </AppContextMenuItem>
       <AppContextMenuItem
         data-testid="terminal-context-quote"
         disabled={!menuHasSelection}
         onClick={onQuoteSelection}
-        className="text-sm"
       >
         {t("terminal.contextQuoteSelection")}
       </AppContextMenuItem>
-      <AppContextMenuItem
-        disabled={!isRunning}
-        onClick={onPaste}
-        className="text-sm"
-      >
+      <AppContextMenuItem disabled={!isRunning} onClick={onPaste}>
         {t("terminal.contextPaste")}
       </AppContextMenuItem>
       <ContextMenuSeparator />
       <AppContextMenuItem
         data-testid="terminal-context-find"
         onClick={onOpenSearch}
-        className="text-sm"
       >
         {t("terminal.contextFind")}
       </AppContextMenuItem>
-      <AppContextMenuItem onClick={onClear} className="text-sm">
+      <AppContextMenuItem onClick={onClear}>
         {t("terminal.contextClear")}
       </AppContextMenuItem>
       <ContextMenuSeparator />
       {isRunning ? (
-        <AppContextMenuItem
-          variant="destructive"
-          onClick={onStop}
-          className="text-sm"
-        >
+        <AppContextMenuItem variant="destructive" onClick={onStop}>
           {t("terminal.contextStop")}
         </AppContextMenuItem>
       ) : (
-        <AppContextMenuItem onClick={onRestart} className="text-sm">
+        <AppContextMenuItem onClick={onRestart}>
           {t("terminal.contextRestart")}
         </AppContextMenuItem>
       )}
@@ -669,7 +655,9 @@ export function TerminalViewport({
           aria-live="polite"
           className="pointer-events-none absolute right-3 bottom-2 z-20 rounded-md border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground shadow-sm"
         >
-          {t("terminal.pathLinkHoverHint")}
+          {platform === "macos"
+            ? t("terminal.pathLinkHoverHintMac")
+            : t("terminal.pathLinkHoverHint")}
         </div>
       )}
     </div>

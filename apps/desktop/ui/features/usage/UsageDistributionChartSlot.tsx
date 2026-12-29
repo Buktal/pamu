@@ -61,7 +61,7 @@ export function UsageDistributionChartSlot({
             onValueChange={setDimension}
             ariaLabel={t("usage.modelChartTitle")}
             size="sm"
-            variant="pill"
+            variant="recessed"
             testId="usage-distribution-mode-control"
             options={DIMENSIONS.map((opt) => ({
               value: opt.value,

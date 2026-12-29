@@ -32,7 +32,7 @@ export interface UsageTrendChartProps {
   anchorDate?: Date;
 }
 
-const CHART_MARGIN = { top: 8, right: 24, left: 24, bottom: 0 } as const;
+const CHART_MARGIN = { top: 8, right: 16, left: 0, bottom: 0 } as const;
 
 type TooltipContentProps = ComponentProps<typeof ChartTooltipContent>;
 
@@ -118,6 +118,7 @@ export default function UsageTrendChart({
         indicator="line"
         labelFormatter={formatLabel}
         formatter={formatItem}
+        className="border-border bg-popover shadow-md"
       />
     ),
     [formatItem, formatLabel],
@@ -158,7 +159,13 @@ export default function UsageTrendChart({
             minTickGap={8}
             tickMargin={8}
           />
-          <YAxis hide domain={[0, Math.max(1, maxSeriesTokens)]} />
+          <YAxis
+            width={40}
+            tickLine={false}
+            axisLine={false}
+            tickFormatter={(v) => formatCompactTokens(Number(v ?? 0))}
+            domain={[0, Math.max(1, maxSeriesTokens)]}
+          />
           <ChartTooltip cursor={false} content={tooltipContent} />
           {series.map((s) => (
             <Line

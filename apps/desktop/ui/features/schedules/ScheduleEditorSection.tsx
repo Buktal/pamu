@@ -32,8 +32,10 @@ import { Input } from "@/components/ui/input";
 import { ScheduleRunHistoryCard } from "./ScheduleRunHistoryCard";
 import { ScheduleTimezoneSelect } from "./ScheduleTimezoneSelect";
 import {
+  formatScheduleTimestamp,
   type IntervalUnit,
   normalizeIsoWeekdays,
+  previewNextRunMs,
   type ScheduleDetailTab,
   type ScheduleEditorDraft,
   type SchedulePromptComposerProps,
@@ -81,7 +83,7 @@ function ScheduleCadenceCard({
   disabled: boolean;
   onChangeDraft: (next: ScheduleEditorDraft) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const weekdayOptions = WEEKDAY_KEYS.map(({ day, key }) => ({
     value: String(day),
     label: t(key),
@@ -90,6 +92,7 @@ function ScheduleCadenceCard({
   const isWeekly = draft.repeatMode === "weekly";
   const isInterval = draft.repeatMode === "interval";
   const clockValue = isOnce ? draft.onceTime : draft.timeOfDay;
+  const nextRunMs = previewNextRunMs(draft, Date.now());
 
   return (
     <SettingsCard title={t("schedules.scheduleCardTitle")}>
@@ -253,6 +256,17 @@ function ScheduleCadenceCard({
             </div>
           }
         />
+      )}
+
+      {nextRunMs !== null && (
+        <div
+          data-testid="schedule-next-run-preview"
+          className="px-4 py-2.5 text-xs text-subtle-foreground tabular-nums"
+        >
+          {t("schedules.statusNextRun", {
+            time: formatScheduleTimestamp(nextRunMs, i18n.language),
+          })}
+        </div>
       )}
     </SettingsCard>
   );

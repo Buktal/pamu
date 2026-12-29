@@ -688,11 +688,17 @@ export function formatRunMetrics(run: ScheduledTaskRun, t: TFunction): string {
   const parts: string[] = [];
   if (run.durationMs !== null) {
     const secs = Math.max(0, Math.round(run.durationMs / 1000));
-    parts.push(
-      secs >= 60
-        ? t("schedules.minutesFormat", { count: Math.round(secs / 60) })
-        : t("schedules.secondsFormat", { count: secs }),
-    );
+    if (secs >= 60) {
+      const mins = Math.floor(secs / 60);
+      const rem = secs % 60;
+      parts.push(
+        rem > 0
+          ? `${t("schedules.minutesFormat", { count: mins })} ${t("schedules.secondsFormat", { count: rem })}`
+          : t("schedules.minutesFormat", { count: mins }),
+      );
+    } else {
+      parts.push(t("schedules.secondsFormat", { count: secs }));
+    }
   }
   if (run.totalTokens !== null) {
     parts.push(

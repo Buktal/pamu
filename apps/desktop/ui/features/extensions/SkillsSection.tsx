@@ -116,7 +116,7 @@ function SkillDetailDialog({
       <AppDialogContent className="flex max-h-[min(80vh,640px)] flex-col gap-0 overflow-hidden p-0 max-w-xl">
         {skill && (
           <>
-            <AppDialogHeader className="border-b border-border px-5 pt-4 pb-3.5 pr-12">
+            <AppDialogHeader flush>
               <AppDialogTitle className="truncate">{skill.name}</AppDialogTitle>
             </AppDialogHeader>
 

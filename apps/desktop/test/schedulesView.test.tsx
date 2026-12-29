@@ -447,7 +447,9 @@ describe("scheduled tasks IPC bindings and model helpers", () => {
         </TooltipProvider>
       </I18nextProvider>,
     );
-    expect(breadcrumbHtml).toContain("titlebar-breadcrumb");
+    expect(
+      breadcrumbHtml.match(/data-testid="titlebar-breadcrumb"/g)?.length ?? 0,
+    ).toBe(1);
     expect(breadcrumbHtml).toContain("schedules-breadcrumb-root");
     expect(breadcrumbHtml).toContain("schedules-breadcrumb-current");
     expect(breadcrumbHtml).toContain('aria-current="page"');

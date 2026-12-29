@@ -57,7 +57,7 @@ export function McpToolsListPanel({ serverId, tools }: McpToolsListPanelProps) {
   return (
     <div
       data-testid={`mcp-tools-list-${serverId}`}
-      className="rounded-lg border border-border-subtle bg-surface p-2.5"
+      className="rounded-lg bg-surface-recessed p-2.5"
     >
       <div className="mb-1.5 text-xs font-medium text-muted-foreground">
         {t("extensions.mcp.toolsListTitle", {
@@ -69,7 +69,7 @@ export function McpToolsListPanel({ serverId, tools }: McpToolsListPanelProps) {
           {t("extensions.mcp.toolsListEmpty")}
         </p>
       ) : (
-        <ul className="flex max-h-56 flex-col divide-y divide-border/50 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
+        <ul className="flex max-h-56 flex-col divide-y divide-border/50 overflow-y-auto pr-1">
           {tools.map((tool) => (
             <li
               key={tool.name}
@@ -182,7 +182,7 @@ function ExternalMcpRowActions({
           })}
           data-testid={`mcp-tool-count-${server.id}`}
           onClick={onToggleTools}
-          className="gap-1 bg-surface font-normal text-muted-foreground hover:text-foreground"
+          className="gap-1 font-normal text-muted-foreground hover:text-foreground"
         >
           {toolsExpanded ? (
             <ChevronDown className="size-3 shrink-0" />

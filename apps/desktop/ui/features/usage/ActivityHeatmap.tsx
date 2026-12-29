@@ -174,7 +174,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
           }}
           ariaLabel={t("usage.heatmapTitle")}
           size="sm"
-          variant="pill"
+          variant="recessed"
           testId="usage-heatmap-mode-control"
           options={HEATMAP_MODES.map((opt) => ({
             value: opt.value,
@@ -258,7 +258,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
                         handleCellKeyDown(event, weekIdx, dayIdx)
                       }
                       className={cn(
-                        "block aspect-square w-full min-w-0 rounded-sm border p-0 transition-transform duration-150 hover:scale-110 hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:scale-100",
+                        "block aspect-square w-full min-w-0 rounded-sm border p-0 transition-colors duration-150 hover:border-border-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
                         isColumnHighlighted || cell.hasUsage
                           ? isColumnHighlighted
                             ? "border-border-hover"

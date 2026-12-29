@@ -8,12 +8,14 @@ import type { ScheduledTaskRun } from "@pamu/contracts";
 import { cn } from "cn";
 import { ArrowUpRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
+import { AppPopoverContent } from "@/components/Overlays";
 import {
   SettingsCard,
   SettingsDashedEmptyState,
 } from "@/components/SettingsLayout";
 import { AppSpinner } from "@/components/Spinner";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
   Table,
   TableBody,
@@ -170,9 +172,25 @@ export function ScheduleRunHistoryCard({
                     </span>
                   </div>
                   {detail && (
-                    <div className="mt-0.5 max-w-sm truncate text-xs text-subtle-foreground">
-                      {detail}
-                    </div>
+                    <Popover>
+                      <PopoverTrigger
+                        render={
+                          <Pressable
+                            type="button"
+                            className="mt-0.5 block max-w-sm cursor-pointer truncate text-left text-xs text-subtle-foreground hover:text-foreground"
+                          />
+                        }
+                      >
+                        {detail}
+                      </PopoverTrigger>
+                      <AppPopoverContent
+                        align="start"
+                        side="bottom"
+                        className="w-96 max-w-[calc(100vw-2rem)] break-words p-3 text-xs text-popover-foreground shadow-md"
+                      >
+                        {detail}
+                      </AppPopoverContent>
+                    </Popover>
                   )}
                 </TableCell>
                 <TableCell className="px-4 py-3 whitespace-nowrap text-subtle-foreground tabular-nums">

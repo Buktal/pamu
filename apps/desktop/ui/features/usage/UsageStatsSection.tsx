@@ -51,7 +51,7 @@ function UsageStatsHeader({
             }
             ariaLabel={t("usage.workspaceFilterLabel")}
             testId="usage-workspace-filter"
-            triggerClassName="w-52"
+            triggerClassName="w-48"
             options={[
               {
                 value: ALL_WORKSPACES_VALUE,
