@@ -8,11 +8,11 @@
 
 ### 统一退出屏障
 
-- `ExitCoordinator` + `RuntimeExitSummary` 总预算 `15 s`（优雅窗口 `9 s`），覆盖活跃线程、待审批、终端 PTY、本地 Git 写、CLI 安装与外部动作；用 `tokio-util` `CancellationToken`/`TaskTracker` 与 `process-wrap`（Win `KILL_ON_JOB_CLOSE` / POSIX `KillOnDrop` + `killpg`）。锁收敛为 `single-instance` + `running`；`finalize_on_host_exit` 主线程同步保存几何，独立 OS 线程超时看门狗 `pamu-exit-watchdog`（防 Tokio worker 饥饿/死锁）在退出前清理 `RunMarker` 并卸载托盘图标。
+- `ExitCoordinator` + `RuntimeExitSummary` 总预算 `15 s`（优雅窗口 `9 s`）。`RuntimeExitSummary::has_pending_work()` 仅汇总真正运行中或不可逆的活跃任务（活跃轮次、待处理交互、在途 Worktree 创建、检查点恢复、远端 Git 推送、上下文压缩、CLI 安装、外部动作与数据动作），**排除空闲终端 PTY、短时本地 Git 写与定时任务预检等待**；退出结算期仍通过 `tokio-util` `CancellationToken`/`TaskTracker` 与 `process-wrap`（Win `KILL_ON_JOB_CLOSE` / POSIX `KillOnDrop` + `killpg`）在 `15 s` 预算内优雅回收全部 PTY 与子进程树。锁收敛为 `single-instance` + `running`；`finalize_on_host_exit` 主线程同步保存几何，独立 OS 线程超时看门狗 `pamu-exit-watchdog`（防 Tokio worker 饥饿/死锁）在退出前清理 `RunMarker` 并卸载托盘图标。
 
 ### SQLite 一致性快照与冷替换
 
-- 统一 `rusqlite::backup::Backup`（仅含 `agent.sqlite3`，不混 `settings.json`/`secrets.enc`），写 `.pamu-backup-*.tmp` 经 `PRAGMA integrity_check` 后原子发布。导出目标须在数据目录之外（按 `realpath` 拦应用目录、运行中主库、symlink 与大小写别名）；句柄释放后拒导；导出/恢复/重置单飞互斥（`DataActionInProgress`）。`backups/` 上限 `5` 份且 `<= 1 GiB`（永不淘汰最新与当前恢复源，超预算报 `SnapshotRetentionExceeded` 并撤回新建安全点）；启动清 `> 24 h` `.tmp`。恢复前校验体积（含 WAL `<= 2 GiB`）、魔数、`integrity_check`、17 必需表与 `user_version = CURRENT`。
+- 统一 `rusqlite::backup::Backup`（仅含 `agent.sqlite3`，不混 `settings.json`/`secrets.enc`），写 `.pamu-backup-*.tmp` 经 `PRAGMA integrity_check` 后原子发布。导出目标须在数据目录之外（按 `realpath` 拦应用目录、运行中主库、symlink 与大小写别名）；句柄释放后拒导；导出/恢复/重置单飞互斥（`DataActionInProgress`）。`backups/` 上限 `5` 份且 `<= 1 GiB`（永不淘汰最新与当前恢复源，超预算报 `SnapshotRetentionExceeded` 并撤回新建安全点）；启动清 `> 24 h` `.tmp`。恢复前校验体积（含 WAL `<= 2 GiB`）、魔数、`integrity_check`、17 张必需基线表与 `user_version = CURRENT`。
 - 设置页「数据与备份」提供「导出数据快照 / 从快照恢复 / 导入外部对话 / 清除用量统计 / 清除已保存凭据 / 重置本地数据」（破坏性操作按影响范围递增排序并均需二次确认；恢复与重置本地数据保留设置与凭据；清除已保存凭据仅删 `secrets.enc` 并清悬空 `sec_*`），并附带 O(1) 只读 `agent.sqlite3`（含 `-wal`/`-shm`）体积与 `<data_dir>` 路径摘要及「复制路径」「打开目录」入口。运行中恢复/重置严格走 `退出屏障 → 句柄释放 → 冷替换 → app.restart() / app.exit(0)`。
 
 ### 启动故障处置与卸载边界
