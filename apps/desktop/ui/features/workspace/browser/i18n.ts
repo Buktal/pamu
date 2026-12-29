@@ -17,6 +17,8 @@ export const browserPreviewLocale = defineLocaleBundle({
       cancelPickElement: "取消拾取",
       pickerActiveHint: "点击页面元素引用到输入框",
       openInSystemBrowser: "在系统浏览器中打开",
+      moreActions: "更多操作",
+      viewSource: "查看源码",
       closeTabAria: "关闭 {{title}}",
       emptyTitle: "输入地址或打开本地预览",
       emptyDescription:
@@ -45,6 +47,8 @@ export const browserPreviewLocale = defineLocaleBundle({
       cancelPickElement: "Cancel picking",
       pickerActiveHint: "Click an element to quote it into the composer",
       openInSystemBrowser: "Open in system browser",
+      moreActions: "More actions",
+      viewSource: "View source",
       closeTabAria: "Close {{title}}",
       emptyTitle: "Enter a URL or open a local preview",
       emptyDescription:

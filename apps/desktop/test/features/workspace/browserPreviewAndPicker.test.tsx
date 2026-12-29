@@ -15,6 +15,14 @@ import {
 import { BrowserPreviewPane } from "@/features/workspace/browser";
 import { BrowserToolbar } from "@/features/workspace/browser/BrowserToolbar";
 import {
+  clipViewportRectToContainer,
+  createBrowserBoundsPump,
+  doesFloatingOverlayOccludeRect,
+  HIDDEN_BROWSER_BOUNDS,
+  type OverlayRectNode,
+} from "@/features/workspace/browser/browserViewportSync";
+import { tryParseQuickUrl } from "@/features/workspace/pane/SidePaneNewTabLauncher";
+import {
   buildWebElementSelectionQuote,
   formatBrowserTabTitle,
   isHtmlWorkspacePath,
@@ -27,7 +35,7 @@ import {
   parsePromptSelectionQuotes,
   serializePromptWithQuotes,
 } from "@/lib/selection-quotes";
-import { useLayoutStore } from "@/state";
+import { useDialogStore, useLayoutStore } from "@/state";
 
 afterEach(() => {
   resetAppStateForTests();
@@ -196,6 +204,28 @@ describe("browser tab store slice", () => {
     expect(
       useLayoutStore.getState().browserTabs.map((tab) => tab.tabId),
     ).not.toContain(t5);
+
+    const htmlTab = store.openBrowserTab({
+      url: "http://127.0.0.1:4173/demo.html",
+      title: "demo.html",
+      sourceFile: {
+        workspaceId: "ws-1",
+        worktreePath: null,
+        relativePath: "demo.html",
+      },
+    });
+    expect(
+      useLayoutStore.getState().browserTabs.find((tab) => tab.tabId === htmlTab)
+        ?.sourceFile?.relativePath,
+    ).toBe("demo.html");
+    store.updateBrowserTabState(htmlTab, {
+      url: "https://example.com/",
+      sourceFile: null,
+    });
+    expect(
+      useLayoutStore.getState().browserTabs.find((tab) => tab.tabId === htmlTab)
+        ?.sourceFile,
+    ).toBeNull();
   });
 });
 
@@ -281,6 +311,7 @@ describe("browser UI and Markdown external link routing SSR", () => {
       />,
     );
     expect(toolbarHtml).toContain('aria-pressed="true"');
+    expect(toolbarHtml).toContain('data-testid="browser-more-actions"');
   });
 
   test("marks localhost links for built-in browser and public URLs for system browser", () => {
@@ -304,5 +335,216 @@ describe("browser UI and Markdown external link routing SSR", () => {
       </MarkdownExternalLink>,
     );
     expect(bundleHtml).toContain('data-link-open-target="system-browser"');
+  });
+});
+
+function fakeRectElement(rect: {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}): HTMLElement {
+  return {
+    getBoundingClientRect: () => ({
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.right - rect.left,
+      height: rect.bottom - rect.top,
+      x: rect.left,
+      y: rect.top,
+      toJSON: () => ({}),
+    }),
+  } as HTMLElement;
+}
+
+describe("browser viewport geometry, overlay occlusion, and bounds pump", () => {
+  test("occludes native browser viewport only when floating overlays intersect or are unmeasured", () => {
+    const viewport = { left: 700, top: 88, right: 1200, bottom: 780 };
+    const leftPopover = fakeRectElement({
+      left: 160,
+      top: 320,
+      right: 480,
+      bottom: 690,
+    });
+    const rightMenu = fakeRectElement({
+      left: 699,
+      top: 120,
+      right: 880,
+      bottom: 240,
+    });
+    const zeroRect = fakeRectElement({
+      left: 720,
+      top: 120,
+      right: 720,
+      bottom: 120,
+    });
+
+    expect(
+      doesFloatingOverlayOccludeRect(new Map([["p", leftPopover]]), viewport),
+    ).toBe(false);
+    expect(
+      doesFloatingOverlayOccludeRect(new Map([["z", zeroRect]]), viewport),
+    ).toBe(false);
+    expect(
+      doesFloatingOverlayOccludeRect(new Map([["m", rightMenu]]), viewport),
+    ).toBe(true);
+    expect(
+      doesFloatingOverlayOccludeRect(new Map([["u", null]]), viewport),
+    ).toBe(true);
+
+    const dialogStore = useDialogStore.getState();
+    dialogStore.enterFloatingOverlay("pop:1", leftPopover);
+    expect(useDialogStore.getState().activeFloatingOverlays.get("pop:1")).toBe(
+      leftPopover,
+    );
+    dialogStore.leaveFloatingOverlay("pop:1");
+    expect(useDialogStore.getState().activeFloatingOverlays.size).toBe(0);
+  });
+
+  test("clips viewport rects to side-pane container and window bounds", () => {
+    const clipped = clipViewportRectToContainer(
+      { left: 680, top: 88, right: 1320, bottom: 820 },
+      { left: 700, top: 48, right: 1180, bottom: 790 },
+      { left: 0, top: 0, right: 1200, bottom: 800 },
+    );
+    expect(clipped).toEqual({ left: 700, top: 88, right: 1180, bottom: 790 });
+
+    const collapsed = clipViewportRectToContainer(
+      { left: 100, top: 100, right: 300, bottom: 300 },
+      { left: 500, top: 0, right: 800, bottom: 600 },
+      { left: 0, top: 0, right: 1200, bottom: 800 },
+    );
+    expect(collapsed).toBeNull();
+  });
+
+  test("coalesces concurrent bounds updates with single-flight latest-wins re-measurement", async () => {
+    let liveRect = { x: 700, y: 88, width: 480, height: 680, visible: true };
+    const sent: (typeof liveRect)[] = [];
+    const resolvers: Array<() => void> = [];
+
+    const pump = createBrowserBoundsPump({
+      measure: () => liveRect,
+      send: (bounds) => {
+        sent.push(bounds);
+        return new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+      },
+    });
+
+    // Dispatches immediately while idle and deduplicates equal measurements.
+    pump.syncNow();
+    pump.syncNow();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.x).toBe(700);
+
+    // Multiple changes arriving while in flight collapse into one fresh measurement on drain.
+    liveRect = { x: 660, y: 88, width: 520, height: 680, visible: true };
+    pump.syncNow();
+    liveRect = { x: 620, y: 88, width: 560, height: 680, visible: true };
+    pump.syncNow();
+    expect(sent).toHaveLength(1);
+
+    resolvers.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.x).toBe(620);
+
+    resolvers.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Hides cleanly when requested.
+    pump.hideNow();
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toEqual(HIDDEN_BROWSER_BOUNDS);
+    resolvers.shift()?.();
+    pump.dispose();
+  });
+
+  test("detects occlusion from cascading submenu dialogs inside a non-overlapping popup", () => {
+    const viewport = { left: 700, top: 88, right: 1200, bottom: 760 };
+    const submenu: OverlayRectNode = {
+      getBoundingClientRect: () => ({
+        left: 650,
+        top: 260,
+        right: 880,
+        bottom: 520,
+        width: 230,
+        height: 260,
+      }),
+    };
+    const farSubmenu: OverlayRectNode = {
+      getBoundingClientRect: () => ({
+        left: 300,
+        top: 260,
+        right: 520,
+        bottom: 520,
+        width: 220,
+        height: 260,
+      }),
+    };
+    const makePopup = (nested: OverlayRectNode): OverlayRectNode => ({
+      getBoundingClientRect: () => ({
+        left: 200,
+        top: 200,
+        right: 600,
+        bottom: 600,
+        width: 400,
+        height: 400,
+      }),
+      querySelectorAll: () => [nested],
+    });
+
+    expect(
+      doesFloatingOverlayOccludeRect(
+        new Map([["picker", makePopup(submenu)]]),
+        viewport,
+      ),
+    ).toBe(true);
+    expect(
+      doesFloatingOverlayOccludeRect(
+        new Map([["picker", makePopup(farSubmenu)]]),
+        viewport,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("tryParseQuickUrl", () => {
+  test("rejects workspace filenames and accepts explicit URLs, loopback, ports, and known TLDs", () => {
+    for (const filename of [
+      "package.json",
+      "App.tsx",
+      "README.md",
+      "index.html",
+      "main.rs",
+      "Cargo.toml",
+      "report.pdf",
+      "styles.css",
+      "notes.txt",
+      "data.xlsx",
+    ]) {
+      expect(tryParseQuickUrl(filename)).toBeNull();
+    }
+
+    expect(tryParseQuickUrl("http://localhost:5173/app")).toBe(
+      "http://localhost:5173/app",
+    );
+    expect(tryParseQuickUrl("https://example.com/docs")).toBe(
+      "https://example.com/docs",
+    );
+    expect(tryParseQuickUrl("localhost:5173")).toBe("http://localhost:5173/");
+    expect(tryParseQuickUrl("127.0.0.1:8080/api")).toBe(
+      "http://127.0.0.1:8080/api",
+    );
+    expect(tryParseQuickUrl("example.com")).toBe("https://example.com/");
+    expect(tryParseQuickUrl("docs.example.dev/guide")).toBe(
+      "https://docs.example.dev/guide",
+    );
+    expect(tryParseQuickUrl("my-host:3000")).toBe("http://my-host:3000/");
   });
 });

@@ -8,7 +8,8 @@ import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { Check, ChevronDown } from "lucide-react";
-import { type ComponentProps, useId } from "react";
+import type { ComponentProps } from "react";
+import { FloatingOverlayScope } from "@/components/floating-overlay";
 import {
   Field,
   FieldContent,
@@ -19,15 +20,7 @@ import {
 } from "@/components/ui/field";
 import { InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
-import { useFloatingOverlayScope } from "@/state";
 import { Button, type ButtonProps } from "./Button";
-
-// Renders an open Select popup so native child WebViews yield beneath it.
-function SelectFloatingOverlayScope() {
-  const overlayScopeId = useId();
-  useFloatingOverlayScope(`overlay-select:${overlayScopeId}`, true);
-  return null;
-}
 
 // Renders a FieldGroup with consistent vertical spacing for forms and settings sections.
 export function FormFieldGroup({
@@ -314,7 +307,7 @@ export function AppSelect<T extends string>({
               popupClassName,
             )}
           >
-            <SelectFloatingOverlayScope />
+            <FloatingOverlayScope prefix="overlay-select" />
             <SelectPrimitive.List className="flex flex-col gap-0.5">
               {options.map((opt) => (
                 <SelectPrimitive.Item

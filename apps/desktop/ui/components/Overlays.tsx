@@ -11,6 +11,7 @@ import { cn } from "cn";
 import { X } from "lucide-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
+import { FloatingOverlayScope } from "@/components/floating-overlay";
 import {
   ContextMenuContent as UiContextMenuContent,
   ContextMenuItem as UiContextMenuItem,
@@ -40,7 +41,7 @@ import {
   TooltipTrigger,
   TooltipContent as UiTooltipContent,
 } from "@/components/ui/tooltip";
-import { useFloatingOverlayScope, useModalScope } from "@/state";
+import { useModalScope } from "@/state";
 import { Button } from "./Button";
 import { ShortcutKbd } from "./FormField";
 
@@ -56,13 +57,6 @@ export {
 function OverlayModalScope() {
   const modalScopeId = React.useId();
   useModalScope(`overlay-dialog:${modalScopeId}`, true);
-  return null;
-}
-
-// Registers a floating overlay strictly while mounted so native child WebViews yield beneath it.
-function FloatingOverlayScope() {
-  const overlayScopeId = React.useId();
-  useFloatingOverlayScope(`overlay-floating:${overlayScopeId}`, true);
   return null;
 }
 
@@ -288,6 +282,7 @@ export function AppPopoverContent({
 // Renders a HoverCardContent styled with DESIGN.md popover tokens and 0ms trigger ergonomics.
 export function AppHoverCardContent({
   className,
+  children,
   side = "top",
   sideOffset = 2,
   ...props
@@ -301,7 +296,10 @@ export function AppHoverCardContent({
         className,
       )}
       {...props}
-    />
+    >
+      <FloatingOverlayScope />
+      {children}
+    </UiHoverCardContent>
   );
 }
 
@@ -421,6 +419,7 @@ export function AppDropdownMenuSubTrigger({
 // Renders a DropdownMenuSubContent styled with DESIGN.md menu shell radius, surface, and border tokens.
 export function AppDropdownMenuSubContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof UiDropdownMenuSubContent>) {
   return (
@@ -430,7 +429,10 @@ export function AppDropdownMenuSubContent({
         className,
       )}
       {...props}
-    />
+    >
+      <FloatingOverlayScope />
+      {children}
+    </UiDropdownMenuSubContent>
   );
 }
 
@@ -489,6 +491,7 @@ export function AppContextMenuSubTrigger({
 // Renders a ContextMenuSubContent matching AppDropdownMenuSubContent shell surface and border tokens.
 export function AppContextMenuSubContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof UiContextMenuSubContent>) {
   return (
@@ -498,6 +501,9 @@ export function AppContextMenuSubContent({
         className,
       )}
       {...props}
-    />
+    >
+      <FloatingOverlayScope />
+      {children}
+    </UiContextMenuSubContent>
   );
 }
