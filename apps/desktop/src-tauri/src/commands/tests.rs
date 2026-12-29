@@ -13,8 +13,8 @@ mod entry_tests {
 
     use log::{Level, LevelFilter, Log, Metadata, Record};
     use pamu_agent_runtime::{
-        CommandFailureCode, CommandFailureEnvelope, DiagnosticBundleError, GitError,
-        RuntimeCoreError, RuntimeError, TerminalError,
+        CommandFailureCode, CommandFailureEnvelope, DiagnosticBundleError, RuntimeCoreError,
+        RuntimeError, TerminalError,
         diagnostics::{LOG_TARGET, stage},
     };
 
@@ -136,13 +136,6 @@ mod entry_tests {
         let logged_terminal = find_logged_failure(terminal_err.error_id()).expect("logged");
         assert_eq!(logged_terminal.stage.as_deref(), Some(stage::RUNTIME));
         assert_eq!(logged_terminal.summary, TerminalError::NotFound.summary());
-
-        let busy = HostCommandError::from(RuntimeError::Git(GitError::WriteLeaseBusy));
-        assert_eq!(busy.envelope().code, CommandFailureCode::GitWriteLeaseBusy);
-        assert_eq!(
-            serde_json::to_value(&busy).unwrap()["code"],
-            "git_write_lease_busy"
-        );
 
         let secret_path = r"C:\Users\Alice\.ssh\id_rsa_sk-ant-api03-secretvalue1234567890";
         let io_err = HostCommandError::from(RuntimeError::from(io::Error::new(

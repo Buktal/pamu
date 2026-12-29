@@ -1,5 +1,5 @@
 //! Main-window-guarded desktop IPC commands for user external MCP CRUD,
-//! workspace extension discovery, digest-anchored trust grants/revocation, overrides, and probing.
+//! workspace extension discovery, overrides, and probing.
 
 use std::sync::Arc;
 
@@ -7,11 +7,9 @@ use pamu_agent_runtime::{
     CommandFailureCode,
     diagnostics::stage,
     extensions::{
-        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
-        ImportNativeMcpServerRequest, ImportNativeMcpServerResult, McpProbeResult,
-        ProbeExternalMcpRequest, RevokeWorkspaceExtensionTrustRequest,
-        SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
-        WorkspaceExtensionTrustRecord, WorkspaceExtensionsSnapshot,
+        GetWorkspaceExtensionsRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
+        McpProbeResult, ProbeExternalMcpRequest, SetWorkspaceExtensionOverrideRequest,
+        WorkspaceExtensionOverride, WorkspaceExtensionsSnapshot,
     },
 };
 use pamu_provider_api::{
@@ -176,34 +174,6 @@ pub async fn agent_get_workspace_extensions(
     host.require_services()?
         .runtime
         .get_workspace_extensions(request)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Grants single or batch digest-anchored trust on a workspace (normalized across managed worktrees).
-#[tauri::command]
-pub async fn agent_grant_workspace_extension_trust(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    request: GrantWorkspaceExtensionTrustRequest,
-) -> HostResult<Vec<WorkspaceExtensionTrustRecord>> {
-    host.require_services()?
-        .runtime
-        .grant_workspace_extension_trust(request)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Revokes a single extension trust grant or all trust grants for a workspace.
-#[tauri::command]
-pub async fn agent_revoke_workspace_extension_trust(
-    _main: MainWindow,
-    host: State<'_, DesktopHost>,
-    request: RevokeWorkspaceExtensionTrustRequest,
-) -> HostResult<()> {
-    host.require_services()?
-        .runtime
-        .revoke_workspace_extension_trust(request)
         .await
         .map_err(HostCommandError::from)
 }

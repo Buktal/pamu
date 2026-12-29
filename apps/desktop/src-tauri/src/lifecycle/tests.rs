@@ -1045,7 +1045,6 @@ mod exit_tests {
                 active_checkpoint_restores: Vec::new(),
                 active_git_deliveries: Vec::new(),
                 active_compactions: Vec::new(),
-                ..RuntimeExitSummary::default()
             },
             true,
         );
@@ -1089,7 +1088,6 @@ mod exit_tests {
                 active_checkpoint_restores: vec![restore.clone()],
                 active_git_deliveries: Vec::new(),
                 active_compactions: Vec::new(),
-                ..RuntimeExitSummary::default()
             },
             true,
         );
@@ -1135,7 +1133,6 @@ mod exit_tests {
                 active_checkpoint_restores: Vec::new(),
                 active_git_deliveries: vec![delivery.clone()],
                 active_compactions: Vec::new(),
-                ..RuntimeExitSummary::default()
             },
             true,
         );
@@ -1159,14 +1156,9 @@ mod exit_tests {
         );
     }
 
-    // Verifies complete exit barrier prompts on active terminals and local Git writes, while
-    // exiting immediately when no active blockers are present.
+    // Verifies idle exit summary allows immediate exit without confirmation prompts.
     #[test]
     fn exit_coordinator_handles_complete_blockers_and_allows_idle_exit() {
-        use pamu_agent_runtime::model::{
-            ActiveLocalGitWriteSummary, ActiveTerminalSummary, LocalGitWriteKind,
-        };
-
         let coordinator = ExitCoordinator::default();
 
         // Empty exit summary MUST NOT trigger confirmation.
@@ -1174,62 +1166,6 @@ mod exit_tests {
             coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
             ExitRequestDecision::ShutdownImmediately
         );
-
-        let terminal = ActiveTerminalSummary {
-            terminal_id: uuid::Uuid::new_v4(),
-            workspace_id: uuid::Uuid::new_v4(),
-            workspace_name: Some("Pamu".into()),
-            title: "pwsh".into(),
-            shell: "pwsh.exe".into(),
-        };
-        assert!(matches!(
-            coordinator.evaluate_exit_request(
-                RuntimeExitSummary {
-                    active_terminals: vec![terminal],
-                    ..RuntimeExitSummary::default()
-                },
-                true,
-            ),
-            ExitRequestDecision::Prompt(summary) if summary.active_terminals.len() == 1
-        ));
-        coordinator.cancel_prompt();
-
-        let local_git = ActiveLocalGitWriteSummary {
-            operation_id: "git-1".into(),
-            workspace_id: uuid::Uuid::new_v4(),
-            workspace_name: Some("Pamu".into()),
-            kind: LocalGitWriteKind::Commit,
-            detail: None,
-        };
-        assert!(matches!(
-            coordinator.evaluate_exit_request(
-                RuntimeExitSummary {
-                    active_local_git_writes: vec![local_git],
-                    ..RuntimeExitSummary::default()
-                },
-                true,
-            ),
-            ExitRequestDecision::Prompt(summary) if summary.active_local_git_writes.len() == 1
-        ));
-        coordinator.cancel_prompt();
-
-        let pre_turn = pamu_agent_runtime::ActiveScheduledPreTurnSummary {
-            run_id: uuid::Uuid::new_v4(),
-            task_id: uuid::Uuid::new_v4(),
-            task_title: "Morning check".into(),
-            workspace_id: uuid::Uuid::new_v4(),
-        };
-        assert!(matches!(
-            coordinator.evaluate_exit_request(
-                RuntimeExitSummary {
-                    active_scheduled_pre_turns: vec![pre_turn],
-                    ..RuntimeExitSummary::default()
-                },
-                true,
-            ),
-            ExitRequestDecision::Prompt(summary) if summary.active_scheduled_pre_turns.len() == 1
-        ));
-        coordinator.cancel_prompt();
     }
 
     // Verifies tracked lifecycle background tasks cancel cleanly via shutdown_token and drain before timeout.

@@ -60,8 +60,7 @@ export const OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES = 15360;
 export const MAX_THREAD_DRAFT_BYTES = 262144;
 export const MAX_THREAD_DRAFTS = 64;
 export const MAX_STAGING_CONCURRENCY_PER_SCOPE = 2;
-export const MAX_TERMINALS_PER_EXECUTION_ROOT = 4;
-export const MAX_ACTIVE_TERMINALS_GLOBAL = 8;
+export const MAX_ACTIVE_TERMINALS_GLOBAL = 64;
 export const TERMINAL_SCROLLBACK_MAX_LINES = 10000;
 export const TERMINAL_SCROLLBACK_MAX_BYTES = 4194304;
 export const TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES = 131072;
@@ -105,7 +104,6 @@ export const SCHEDULED_TASK_RUN_RETENTION_DAYS = 90;
 export const MIN_SCHEDULE_INTERVAL_MS = 60000;
 export const SCHEDULED_TASK_MISFIRE_GRACE_MS = 900000;
 export const SCHEDULED_TASK_WAKE_SETTLE_MS = 15000;
-export const MAX_CONCURRENT_SCHEDULED_DISPATCHES = 3;
 export const SCHEDULED_TASK_GATE_TIMEOUT_MS = 60000;
 export const SCHEDULED_TASK_GATE_OUTPUT_MAX_BYTES = 8192;
 export const MAX_SCHEDULED_TASK_TITLE_CHARS = 120;
@@ -143,7 +141,6 @@ export const MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS = 10000;
 export const MARKETPLACE_PROBE_MAX_CONCURRENCY = 6;
 export const MAX_USER_EXTERNAL_MCP_SERVERS = 64;
 export const MAX_WORKSPACE_EXTERNAL_MCP_SERVERS = 64;
-export const MAX_WORKSPACE_EXTENSION_TRUST_RECORDS = 256;
 export const MAX_WORKSPACE_PROJECT_RULES = 32;
 export const MAX_PROJECT_RULE_PREVIEW_BYTES = 102400;
 export const MAX_WORKSPACE_SKILLS = 128;
@@ -241,7 +238,6 @@ export const COMMAND_FAILURE_CODES = [
   "active_turn_cannot_archive",
   "archived_thread_read_only",
   "workspace_not_found",
-  "workspace_has_threads",
   "workspace_limit_reached",
   "invalid_worktree_directory",
   "invalid_execution_root",
@@ -285,13 +281,11 @@ export const COMMAND_FAILURE_CODES = [
   "attachment_not_found",
   "attachment_cancelled",
   "attachment_invalid",
-  "invalid_workspace_reference",
   "invalid_workspace_path",
   "workspace_entry_not_found",
   "workspace_path_not_directory",
   "workspace_path_not_file",
   "workspace_entry_unreadable",
-  "git_write_lease_busy",
   "git_unavailable",
   "git_not_repository",
   "git_invalid_path",
@@ -325,7 +319,6 @@ export const COMMAND_FAILURE_CODES = [
   "checkpoint_restore_failed",
   "terminal_not_found",
   "terminal_not_running",
-  "terminal_execution_root_limit_reached",
   "terminal_global_limit_reached",
   "terminal_write_too_large",
   "terminal_invalid_size",
@@ -362,12 +355,9 @@ export const COMMAND_FAILURE_CODES = [
   "external_mcp_limit_reached",
   "external_mcp_not_found",
   "external_mcp_invalid_config",
-  "external_mcp_untrusted",
   "external_mcp_disabled",
   "external_mcp_probe_failed",
   "external_mcp_probe_timeout",
-  "workspace_extension_trust_limit_reached",
-  "workspace_extension_trust_corrupt",
   "workspace_extension_not_ready",
   "scheduled_task_not_found",
   "scheduled_task_limit_reached",
