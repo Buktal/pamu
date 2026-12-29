@@ -963,6 +963,91 @@ mod paths {
         ));
     }
 
+    /// Verifies `is_network_path` catches UNC, verbatim UNC, device namespace, and GLOBALROOT paths
+    /// while permitting local drive, verbatim local disk, and POSIX paths.
+    #[test]
+    fn is_network_path_classifies_unc_and_local_paths() {
+        for network in [
+            r"\\server\share\file.txt",
+            "//server/share/file.txt",
+            r"\\?\UNC\server\share\file.txt",
+            r"\\?\unc\server\share\file.txt",
+            r"\\.\UNC\server\share\file.txt",
+            r"\\?\GLOBALROOT\Device\Mup\server\share",
+        ] {
+            assert!(
+                is_network_path(Path::new(network)),
+                "expected network path to be blocked: {network}"
+            );
+        }
+
+        for local in [
+            r"C:\Projects\pamu\README.md",
+            r"\\?\C:\Projects\pamu\README.md",
+            "/tmp/workspace/src/main.rs",
+            "relative/path/file.txt",
+        ] {
+            assert!(
+                !is_network_path(Path::new(local)),
+                "expected local path to be permitted: {local}"
+            );
+        }
+    }
+
+    /// Verifies `resolve_local_canonical_path` resolves local symlinks/junctions, blocks network
+    /// paths immediately without probing the network, and terminates cleanly on cyclic links.
+    #[test]
+    fn resolve_local_canonical_path_allows_local_links_and_blocks_cycles_and_unc() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(workspace.join("sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("shared.txt"), "local-shared").unwrap();
+
+        let ext_link = workspace.join("shared");
+        let cycle_link = workspace.join("sub").join("cycle");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, &ext_link).unwrap();
+            std::os::unix::fs::symlink(&workspace, &cycle_link).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            crate::process::create_windows_junction(&ext_link, &outside).unwrap();
+            crate::process::create_windows_junction(&cycle_link, &workspace).unwrap();
+        }
+
+        let canonical_outside = dunce::canonicalize(&outside).unwrap();
+        let canonical_ws = dunce::canonicalize(&workspace).unwrap();
+        let (resolved, saw_link) =
+            resolve_local_canonical_path_from_base(&canonical_ws, Path::new("shared/shared.txt"))
+                .unwrap();
+        assert!(saw_link);
+        assert_eq!(resolved, canonical_outside.join("shared.txt"));
+
+        // Self-referential path traversing through the cycle link terminates with `TooManyHops`.
+        let mut cyclic_rel = std::path::PathBuf::new();
+        for _ in 0..45 {
+            cyclic_rel.push("sub");
+            cyclic_rel.push("cycle");
+        }
+        cyclic_rel.push("sub");
+        let cycle_err =
+            resolve_local_canonical_path_from_base(&canonical_ws, &cyclic_rel).unwrap_err();
+        assert!(matches!(cycle_err, LocalPathError::TooManyHops));
+
+        // Direct network/UNC paths fail fast with `NetworkPath`.
+        assert!(matches!(
+            resolve_local_canonical_path(Path::new(r"\\nonexistent.invalid\share\file.txt")),
+            Err(LocalPathError::NetworkPath)
+        ));
+        assert!(matches!(
+            resolve_local_canonical_path(Path::new(r"\\?\UNC\nonexistent.invalid\share\file.txt")),
+            Err(LocalPathError::NetworkPath)
+        ));
+    }
+
     /// Verifies `ensure_dir_link` creates links, is idempotent, replaces stale links, and preserves real directories.
     #[test]
     fn ensure_dir_link_manages_links_without_touching_real_dirs() {

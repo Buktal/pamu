@@ -13,6 +13,36 @@ use std::{
 /// Maximum symlink or NTFS junction hops resolved before failing closed on a cycle.
 const MAX_SYMLINK_HOPS: usize = 40;
 
+/// Typed error returned when resolving a local non-network canonical filesystem path.
+#[derive(Debug)]
+pub enum LocalPathError {
+    NetworkPath,
+    TooManyHops,
+    AboveRoot,
+    Io(io::Error),
+}
+
+impl From<LocalPathError> for io::Error {
+    /// Converts a `LocalPathError` into an equivalent `std::io::Error`.
+    fn from(error: LocalPathError) -> Self {
+        match error {
+            LocalPathError::NetworkPath => io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "network path is not allowed",
+            ),
+            LocalPathError::TooManyHops => io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "too many symlink levels while canonicalizing path",
+            ),
+            LocalPathError::AboveRoot => io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path traverses above filesystem root",
+            ),
+            LocalPathError::Io(err) => err,
+        }
+    }
+}
+
 /// Owned path component used during iterative symlink-aware canonicalization.
 enum PathStep {
     Prefix(OsString),
@@ -112,6 +142,68 @@ pub fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
     }
 }
 
+/// Returns whether `path` targets a network/UNC/SMB share or non-disk device namespace.
+pub fn is_network_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        if let Some(Component::Prefix(prefix)) = path.components().next() {
+            match prefix.kind() {
+                Prefix::UNC(..) | Prefix::VerbatimUNC(..) | Prefix::DeviceNS(..) => return true,
+                Prefix::Verbatim(name) => {
+                    let lower = name.to_string_lossy().to_ascii_lowercase();
+                    if lower.starts_with("globalroot") || lower.starts_with("unc") {
+                        return true;
+                    }
+                }
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => {}
+            }
+        }
+    }
+    let raw = path.to_string_lossy();
+    let normalized = raw.replace('/', "\\");
+    if let Some(rest) = normalized.strip_prefix("\\\\") {
+        if rest.starts_with("?\\") || rest.starts_with(".\\") {
+            let after = rest[2..].to_ascii_lowercase();
+            return after.starts_with("unc\\")
+                || after == "unc"
+                || after.starts_with("globalroot\\")
+                || after == "globalroot";
+        }
+        return !rest.is_empty() && !rest.starts_with('\\');
+    }
+    false
+}
+
+/// Resolves an existing path's canonical target without crossing into network/UNC paths,
+/// returning `(canonical_path, traversed_link_or_reparse)`.
+pub fn resolve_local_canonical_path(path: &Path) -> Result<(PathBuf, bool), LocalPathError> {
+    if is_network_path(path) {
+        return Err(LocalPathError::NetworkPath);
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::path::absolute(path).map_err(LocalPathError::Io)?
+    };
+    let queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
+    resolve_steps_iterative(PathBuf::new(), queue, false, true)
+}
+
+/// Resolves an existing `relative_path` starting from an already-canonicalized local `canonical_base`
+/// without touching network/UNC targets referenced by intermediate symlinks or NTFS junctions,
+/// returning `(canonical_path, traversed_link_or_reparse)`.
+pub fn resolve_local_canonical_path_from_base(
+    canonical_base: &Path,
+    relative_path: &Path,
+) -> Result<(PathBuf, bool), LocalPathError> {
+    if is_network_path(canonical_base) || is_network_path(relative_path) {
+        return Err(LocalPathError::NetworkPath);
+    }
+    let queue: VecDeque<PathStep> = path_to_steps(relative_path).into();
+    resolve_steps_iterative(canonical_base.to_path_buf(), queue, false, true)
+}
+
 /// Resolves an existing path or future (not-yet-created) path component-by-component, re-canonicalizing
 /// every existing segment and expanding symlinks/NTFS junctions even after `..` steps cancel missing
 /// segments, while rejecting attempts to traverse above the filesystem root.
@@ -121,105 +213,132 @@ pub fn canonicalize_future_path(path: &Path) -> io::Result<PathBuf> {
     } else {
         std::path::absolute(path)?
     };
-    let mut queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
-    let mut resolved = PathBuf::new();
-    let mut symlink_hops = 0usize;
-    let mut missing_depth = 0usize;
+    let queue: VecDeque<PathStep> = path_to_steps(dunce::simplified(&absolute)).into();
+    let (resolved, _) =
+        resolve_steps_iterative(PathBuf::new(), queue, true, false).map_err(io::Error::from)?;
+    Ok(resolved)
+}
 
-    while let Some(step) = queue.pop_front() {
+/// Context tracked across iterative segment canonicalization.
+struct StepResolveState {
+    resolved: PathBuf,
+    queue: VecDeque<PathStep>,
+    symlink_hops: usize,
+    missing_depth: usize,
+    saw_link: bool,
+    allow_missing: bool,
+    reject_network: bool,
+}
+
+/// Walks `queue` iteratively from `resolved`, expanding symlinks/junctions with hop bounds and
+/// optional fail-fast network/UNC path rejection.
+fn resolve_steps_iterative(
+    resolved: PathBuf,
+    queue: VecDeque<PathStep>,
+    allow_missing: bool,
+    reject_network: bool,
+) -> Result<(PathBuf, bool), LocalPathError> {
+    let mut state = StepResolveState {
+        resolved,
+        queue,
+        symlink_hops: 0,
+        missing_depth: 0,
+        saw_link: false,
+        allow_missing,
+        reject_network,
+    };
+
+    while let Some(step) = state.queue.pop_front() {
         match step {
-            PathStep::Prefix(prefix) => resolved.push(prefix),
+            PathStep::Prefix(prefix) => state.resolved.push(prefix),
             PathStep::RootDir => {
-                resolved.push(Component::RootDir.as_os_str());
-                if let Ok(canonical) = dunce::canonicalize(&resolved) {
-                    resolved = canonical;
+                state.resolved.push(Component::RootDir.as_os_str());
+                if let Ok(canonical) = dunce::canonicalize(&state.resolved) {
+                    state.resolved = canonical;
                 }
             }
             PathStep::CurDir => {}
-            PathStep::ParentDir => {
-                if !resolved.pop() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "path traverses above filesystem root",
-                    ));
-                }
-                missing_depth = missing_depth.saturating_sub(1);
-                if missing_depth == 0 {
-                    match dunce::canonicalize(&resolved) {
-                        Ok(canonical) => resolved = canonical,
-                        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                        Err(err) => return Err(err),
-                    }
-                }
-            }
+            PathStep::ParentDir => apply_parent_step(&mut state)?,
             PathStep::Normal(part) => {
-                resolved.push(part);
-                if missing_depth > 0 {
-                    missing_depth += 1;
+                state.resolved.push(part);
+                if state.missing_depth > 0 {
+                    state.missing_depth += 1;
                     continue;
                 }
-                resolve_existing_segment(
-                    &mut resolved,
-                    &mut queue,
-                    &mut symlink_hops,
-                    &mut missing_depth,
-                )?;
+                resolve_existing_segment(&mut state)?;
             }
         }
     }
 
-    match dunce::canonicalize(&resolved) {
-        Ok(canonical) => Ok(canonical),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            Ok(dunce::simplified(&resolved).to_path_buf())
+    let final_path = match dunce::canonicalize(&state.resolved) {
+        Ok(canonical) => canonical,
+        Err(err) if state.allow_missing && err.kind() == io::ErrorKind::NotFound => {
+            dunce::simplified(&state.resolved).to_path_buf()
         }
-        Err(err) => Err(err),
+        Err(err) => return Err(LocalPathError::Io(err)),
+    };
+    if state.reject_network && is_network_path(&final_path) {
+        return Err(LocalPathError::NetworkPath);
     }
+    Ok((final_path, state.saw_link))
 }
 
-/// Inspects the newly pushed segment in `resolved`, expanding symlinks/junctions into `queue`,
-/// canonicalizing existing real entries, or entering missing-suffix mode on `NotFound`.
-fn resolve_existing_segment(
-    resolved: &mut PathBuf,
-    queue: &mut VecDeque<PathStep>,
-    symlink_hops: &mut usize,
-    missing_depth: &mut usize,
-) -> io::Result<()> {
-    match fs::symlink_metadata(&*resolved) {
+/// Applies one `..` component, failing on root escape and re-canonicalizing existing ancestors.
+fn apply_parent_step(state: &mut StepResolveState) -> Result<(), LocalPathError> {
+    if !state.resolved.pop() {
+        return Err(LocalPathError::AboveRoot);
+    }
+    state.missing_depth = state.missing_depth.saturating_sub(1);
+    if state.missing_depth == 0 {
+        match dunce::canonicalize(&state.resolved) {
+            Ok(canonical) => state.resolved = canonical,
+            Err(err) if state.allow_missing && err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(LocalPathError::Io(err)),
+        }
+    }
+    Ok(())
+}
+
+/// Inspects the newly pushed segment in `state.resolved`, expanding symlinks/junctions into
+/// `state.queue`, canonicalizing existing real entries, or handling `NotFound`.
+fn resolve_existing_segment(state: &mut StepResolveState) -> Result<(), LocalPathError> {
+    match fs::symlink_metadata(&state.resolved) {
         Ok(meta) => {
-            if let Ok(target) = fs::read_link(&*resolved) {
-                if *symlink_hops >= MAX_SYMLINK_HOPS {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "too many symlink levels while canonicalizing path",
-                    ));
+            if let Ok(target) = fs::read_link(&state.resolved) {
+                if state.reject_network && is_network_path(&target) {
+                    return Err(LocalPathError::NetworkPath);
                 }
-                *symlink_hops += 1;
+                if state.symlink_hops >= MAX_SYMLINK_HOPS {
+                    return Err(LocalPathError::TooManyHops);
+                }
+                state.symlink_hops += 1;
+                state.saw_link = true;
                 let simplified_target = dunce::simplified(&target);
                 let next_steps = path_to_steps(simplified_target);
                 if simplified_target.is_absolute() {
-                    resolved.clear();
+                    state.resolved.clear();
                 } else {
-                    resolved.pop();
+                    state.resolved.pop();
                 }
                 for next in next_steps.into_iter().rev() {
-                    queue.push_front(next);
+                    state.queue.push_front(next);
                 }
             } else if is_symlink_or_reparse_point(&meta) {
-                return Err(io::Error::new(
+                return Err(LocalPathError::Io(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "unreadable symlink or reparse point while canonicalizing path",
-                ));
+                )));
             } else {
-                *resolved = dunce::canonicalize(&*resolved)?;
+                state.resolved =
+                    dunce::canonicalize(&state.resolved).map_err(LocalPathError::Io)?;
             }
             Ok(())
         }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            *missing_depth = 1;
+        Err(err) if state.allow_missing && err.kind() == io::ErrorKind::NotFound => {
+            state.missing_depth = 1;
             Ok(())
         }
-        Err(err) => Err(err),
+        Err(err) => Err(LocalPathError::Io(err)),
     }
 }
 
