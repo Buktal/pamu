@@ -12,10 +12,6 @@
   },
   "scripts": {
     "dev": "vite",
-    "preview": "vite preview",
-    "tauri:dev": "cargo tauri dev",
-    "tauri:build": "cargo tauri build",
-    "tauri": "cargo tauri",
     "build": "vite build"
   },
   "dependencies": {
