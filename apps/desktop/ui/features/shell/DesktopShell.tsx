@@ -154,7 +154,7 @@ function ShellTopLeftChrome({
     >
       {showStaticBadge ? (
         <span className="flex size-7 items-center justify-center">
-          <BrandBadge />
+          <BrandBadge variant="monochrome" />
         </span>
       ) : (
         <>

@@ -44,7 +44,7 @@ export function ShellSidebarHeader({
       {children ??
         (!hideBrandBadge && (
           <span className="flex size-7 items-center justify-center">
-            <BrandBadge />
+            <BrandBadge variant="monochrome" />
           </span>
         ))}
     </div>
