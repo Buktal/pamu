@@ -1,5 +1,5 @@
 /**
- * Component and seam tests for `CheckpointDiffDialog` / `CheckpointDiffDialogBody` and its
+ * Component and seam tests for `CheckpointDiffPane` / `CheckpointDiffPaneBody` and its
  * `fetchTurnCheckpointDiff` helper. Verifies `mode: "turn"` IPC payload construction, loading,
  * error + retry, binary file notice, 8 MiB truncation warning, empty diff notice, and unified
  * `<CodeView type="diff" />` rendering in both `zh-CN` and `en-US`.
@@ -19,10 +19,8 @@ import {
   installTestTransports,
   resetTestTransports,
 } from "#test/support/transportHarness";
-import { Dialog } from "@/components/ui/dialog";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  CheckpointDiffDialogBody,
+  CheckpointDiffPaneBody,
   fetchTurnCheckpointDiff,
 } from "@/features/threads/checkpoints";
 import i18n from "@/i18n";
@@ -65,25 +63,17 @@ const SAMPLE_PATCH = [
   "",
 ].join("\n");
 
-// Renders a Dialog body inside I18nextProvider, TooltipProvider, and Dialog for static markup assertions.
-async function renderDialogBody(
+// Renders a diff pane body inside I18nextProvider for static markup assertions.
+async function renderPaneBody(
   locale: "zh-CN" | "en-US",
-  props: Parameters<typeof CheckpointDiffDialogBody>[0],
+  props: Parameters<typeof CheckpointDiffPaneBody>[0],
 ): Promise<string> {
   await i18n.changeLanguage(locale);
   return renderToStaticMarkup(
     createElement(
       I18nextProvider,
       { i18n },
-      createElement(
-        TooltipProvider,
-        { delay: 0 },
-        createElement(
-          Dialog,
-          { open: true },
-          createElement(CheckpointDiffDialogBody, props),
-        ),
-      ),
+      createElement(CheckpointDiffPaneBody, props),
     ),
   );
 }
@@ -93,7 +83,7 @@ afterEach(async () => {
   await i18n.changeLanguage("zh-CN");
 });
 
-describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
+describe("CheckpointDiffPaneBody and fetchTurnCheckpointDiff", () => {
   test("fetchTurnCheckpointDiff invokes transport with mode='turn', scope='turn', and target file path", async () => {
     const calls: CheckpointDiffRequest[] = [];
     const expected: CheckpointDiffResult = {
@@ -136,8 +126,8 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
     }
   });
 
-  test("renders unified CodeView diff, header metadata, layout toggle, and line stats", async () => {
-    const html = await renderDialogBody("zh-CN", {
+  test("renders unified CodeView diff, header metadata, layout toggle, open menu, and line stats", async () => {
+    const html = await renderPaneBody("zh-CN", {
       file: TEXT_FILE,
       diff: {
         threadId: "thread-1",
@@ -152,13 +142,15 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       error: null,
       diffStyle: "unified",
       wrapLines: false,
+      openMenuItems: [{ id: "copy", label: "复制相对路径", onSelect: NOOP }],
+      onPrimaryOpen: NOOP,
       onDiffStyleChange: NOOP,
       onToggleWrapLines: NOOP,
       onRetry: NOOP,
-      onClose: NOOP,
     });
 
-    expect(html).toContain('data-testid="checkpoint-diff-dialog-body"');
+    expect(html).toContain('data-testid="checkpoint-diff-pane"');
+    expect(html).toContain('data-testid="checkpoint-diff-open"');
     expect(html).toContain("app.ts");
     expect(html).toContain("src/features");
     expect(html).toContain("+5");
@@ -179,7 +171,7 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       totalBytes: CHECKPOINT_DIFF_MAX_BYTES + 1024 * 1024,
     };
 
-    const zhHtml = await renderDialogBody("zh-CN", {
+    const zhHtml = await renderPaneBody("zh-CN", {
       file: TEXT_FILE,
       diff: truncatedDiff,
       loading: false,
@@ -189,13 +181,12 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       onDiffStyleChange: NOOP,
       onToggleWrapLines: NOOP,
       onRetry: NOOP,
-      onClose: NOOP,
     });
     expect(zhHtml).toContain('data-testid="checkpoint-diff-truncated"');
     expect(zhHtml).toContain("8 MiB");
     expect(zhHtml).toContain("[truncated]");
 
-    const enHtml = await renderDialogBody("en-US", {
+    const enHtml = await renderPaneBody("en-US", {
       file: TEXT_FILE,
       diff: truncatedDiff,
       loading: false,
@@ -205,7 +196,6 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       onDiffStyleChange: NOOP,
       onToggleWrapLines: NOOP,
       onRetry: NOOP,
-      onClose: NOOP,
     });
     expect(enHtml).toContain('data-testid="checkpoint-diff-truncated"');
     expect(enHtml).toContain("8 MiB");
@@ -213,7 +203,7 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
   });
 
   test("renders binary file notice, loading state, error with retry, and empty diff cleanly", async () => {
-    const binaryHtml = await renderDialogBody("en-US", {
+    const binaryHtml = await renderPaneBody("en-US", {
       file: BINARY_FILE,
       diff: {
         threadId: "thread-1",
@@ -231,12 +221,11 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       onDiffStyleChange: NOOP,
       onToggleWrapLines: NOOP,
       onRetry: NOOP,
-      onClose: NOOP,
     });
     expect(binaryHtml).toContain('data-testid="checkpoint-diff-binary"');
     expect(binaryHtml).toContain("icon.png");
 
-    const loadingHtml = await renderDialogBody("zh-CN", {
+    const loadingHtml = await renderPaneBody("zh-CN", {
       file: TEXT_FILE,
       diff: null,
       loading: true,
@@ -246,11 +235,10 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       onDiffStyleChange: NOOP,
       onToggleWrapLines: NOOP,
       onRetry: NOOP,
-      onClose: NOOP,
     });
     expect(loadingHtml).toContain('data-testid="checkpoint-diff-loading"');
 
-    const errorHtml = await renderDialogBody("zh-CN", {
+    const errorHtml = await renderPaneBody("zh-CN", {
       file: TEXT_FILE,
       diff: null,
       loading: false,
@@ -260,13 +248,12 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       onDiffStyleChange: NOOP,
       onToggleWrapLines: NOOP,
       onRetry: NOOP,
-      onClose: NOOP,
     });
     expect(errorHtml).toContain('data-testid="checkpoint-diff-error"');
     expect(errorHtml).toContain("Snapshot ref missing");
     expect(errorHtml).toContain('data-testid="checkpoint-diff-retry"');
 
-    const emptyHtml = await renderDialogBody("zh-CN", {
+    const emptyHtml = await renderPaneBody("zh-CN", {
       file: TEXT_FILE,
       diff: {
         threadId: "thread-1",
@@ -284,8 +271,46 @@ describe("CheckpointDiffDialogBody and fetchTurnCheckpointDiff", () => {
       onDiffStyleChange: NOOP,
       onToggleWrapLines: NOOP,
       onRetry: NOOP,
-      onClose: NOOP,
     });
     expect(emptyHtml).toContain('data-testid="checkpoint-diff-empty"');
+  });
+
+  test("disables primary Open button for deleted files while keeping dropdown trigger enabled", async () => {
+    const deletedFile: CheckpointFileSummary = {
+      ...TEXT_FILE,
+      kind: "deleted",
+      additions: 0,
+      deletions: 4,
+      afterBlob: null,
+    };
+    const html = await renderPaneBody("zh-CN", {
+      file: deletedFile,
+      diff: {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        mode: "turn",
+        path: deletedFile.path,
+        diff: SAMPLE_PATCH,
+        truncated: false,
+        totalBytes: SAMPLE_PATCH.length,
+      },
+      loading: false,
+      error: null,
+      diffStyle: "unified",
+      wrapLines: false,
+      openMenuItems: [{ id: "copy", label: "复制相对路径", onSelect: NOOP }],
+      onPrimaryOpen: undefined,
+      onDiffStyleChange: NOOP,
+      onToggleWrapLines: NOOP,
+      onRetry: NOOP,
+    });
+    const primaryMatch = html.match(
+      /<button[^>]*data-testid="checkpoint-diff-open-primary"[^>]*>/,
+    );
+    const menuMatch = html.match(
+      /<button[^>]*data-testid="checkpoint-diff-open-menu"[^>]*>/,
+    );
+    expect(primaryMatch?.[0]).toContain('disabled=""');
+    expect(menuMatch?.[0]).not.toContain('disabled=""');
   });
 });

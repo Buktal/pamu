@@ -221,6 +221,9 @@ describe("TurnCheckpointCard", () => {
         "turn-checkpoint-review-src/features/app.ts",
       ),
     ).not.toContain('disabled=""');
+    expect(expandedHtml).toContain(
+      'data-testid="turn-checkpoint-open-src/features/app.ts"',
+    );
   });
 
   test("renders calm status badges for restored, partially_restored, pruned, skipped_timeout, and error checkpoints", async () => {
@@ -518,5 +521,39 @@ describe("TurnCheckpointCard", () => {
       expect(html).toContain('data-testid="turn-checkpoint-empty-detail"');
       expect(html).not.toMatch(/[\u4e00-\u9fff]/);
     }
+  });
+
+  test("disables primary Open button for deleted files while keeping dropdown trigger enabled", async () => {
+    const deletedFile: CheckpointFileSummary = {
+      path: "src/removed.ts",
+      oldPath: null,
+      kind: "deleted",
+      additions: 0,
+      deletions: 12,
+      isBinary: false,
+      beforeBlob: "b-old",
+      afterBlob: null,
+    };
+    const html = await renderInLocale(
+      "zh-CN",
+      createElement(TurnCheckpointCard, {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        turnStatus: "completed",
+        checkpoint: makeCheckpoint({
+          files: [deletedFile],
+          fileCount: 1,
+          additionCount: 0,
+          deletionCount: 12,
+        }),
+        defaultOpen: true,
+      }),
+    );
+    expect(
+      extractButtonTag(html, "turn-checkpoint-open-src/removed.ts-primary"),
+    ).toContain('disabled=""');
+    expect(
+      extractButtonTag(html, "turn-checkpoint-open-src/removed.ts-menu"),
+    ).not.toContain('disabled=""');
   });
 });

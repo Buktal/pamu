@@ -164,7 +164,9 @@ describe("Markdown workspace links, inline-code chips, alerts, and fence titles"
       endLine: 20,
     });
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
-    expect(useLayoutStore.getState().sidePaneTab).toBe("files");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe(
+      `file:${routeCtx.rootKey}:apps/desktop/ui/App.tsx`,
+    );
     expect(useWorkbenchSyncStore.getState().pendingFileOpen).toMatchObject({
       rootKey: routeCtx.rootKey,
       relativePath: "apps/desktop/ui/App.tsx",
@@ -192,7 +194,7 @@ describe("Markdown workspace links, inline-code chips, alerts, and fence titles"
       },
       { preferChangesDiff: true },
     );
-    expect(useLayoutStore.getState().sidePaneTab).toBe("changes");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("changes");
     expect(
       useWorkbenchSyncStore.getState().pendingChangesFileOpen,
     ).toMatchObject({

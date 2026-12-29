@@ -303,7 +303,7 @@ function isBinaryDiffPayload(diff: string): boolean {
   );
 }
 
-// Classifies a backend `CheckpointDiffResult` into a deterministic UI route for `<CheckpointDiffDialog>`.
+// Classifies a backend `CheckpointDiffResult` into a deterministic UI route for `<CheckpointDiffPane>`.
 export function classifyCheckpointDiff(
   result: CheckpointDiffResult,
   fileSummary?: Pick<CheckpointFileSummary, "isBinary" | "path"> | null,

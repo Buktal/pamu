@@ -8,7 +8,10 @@ export { useSelectionSafeHighlight } from "./code/useSelectionSafeHighlight";
 export {
   MarkdownWorkspaceContext,
   type MarkdownWorkspaceContextValue,
+  openWorkspaceHtmlInBrowser,
   openWorkspaceLinkTarget,
+  openWorkspaceTargetExternal,
+  revealWorkspaceTargetInFileManager,
   useMarkdownWorkspaceContext,
   WorkspaceReferenceChip,
 } from "./links";

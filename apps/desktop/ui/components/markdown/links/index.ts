@@ -15,6 +15,9 @@ export { WorkspaceReferenceChip } from "./WorkspaceReferenceChip";
 export {
   getWorkspaceLinkResolutionCacheSize,
   MAX_LINK_RESOLUTION_CACHE,
+  openWorkspaceHtmlInBrowser,
   openWorkspaceLinkTarget,
+  openWorkspaceTargetExternal,
   resolveWorkspaceLinkEntry,
+  revealWorkspaceTargetInFileManager,
 } from "./workspaceLinkOpener";

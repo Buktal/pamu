@@ -81,25 +81,41 @@ export function WorkspaceTargetContextMenu({
     resolvedKind !== "directory" &&
     isHtmlWorkspacePath(target.relativePath);
 
-  const openHtmlPreview = () =>
-    openWorkspaceHtmlInBrowser({
-      workspaceId: ctx.workspaceId,
-      relativePath: target.relativePath,
-      worktreePath: ctx.worktreePath,
+  const openHtmlPreview = () => {
+    void resolveWorkspaceLinkEntry(ctx, target).then((resolved) => {
+      openWorkspaceHtmlInBrowser({
+        workspaceId: ctx.workspaceId,
+        relativePath: resolved.resolvedPath || target.relativePath,
+        worktreePath: ctx.worktreePath,
+      });
     });
+  };
 
   return (
     <AppContextMenuContent>
-      <AppContextMenuItem
-        onClick={() => void openWorkspaceLinkTarget(ctx, target)}
-      >
-        <PanelRightOpen />
-        <span>{t("markdown.openInSidePane")}</span>
-      </AppContextMenuItem>
-      {canPreviewHtml && (
-        <AppContextMenuItem onClick={openHtmlPreview}>
-          <Globe />
-          <span>{t("markdown.previewHtmlInBrowser")}</span>
+      {canPreviewHtml ? (
+        <>
+          <AppContextMenuItem onClick={openHtmlPreview}>
+            <Globe />
+            <span>{t("markdown.previewHtmlInBrowser")}</span>
+          </AppContextMenuItem>
+          <AppContextMenuItem
+            onClick={() =>
+              void openWorkspaceLinkTarget(ctx, target, {
+                preferSourcePreview: true,
+              })
+            }
+          >
+            <PanelRightOpen />
+            <span>{t("markdown.viewSource")}</span>
+          </AppContextMenuItem>
+        </>
+      ) : (
+        <AppContextMenuItem
+          onClick={() => void openWorkspaceLinkTarget(ctx, target)}
+        >
+          <PanelRightOpen />
+          <span>{t("markdown.openInSidePane")}</span>
         </AppContextMenuItem>
       )}
       {canViewChanges && (

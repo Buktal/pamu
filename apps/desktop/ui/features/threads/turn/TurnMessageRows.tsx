@@ -36,6 +36,7 @@ import {
   ForkDestinationMenu,
   type ThreadForkContext,
 } from "@/features/threads/fork";
+import { AssistantPreviewCards } from "@/features/threads/preview-cards";
 import { SentSelectionQuotesList } from "@/features/threads/selection-quotes";
 import type { EditAndResendSource } from "@/features/threads/submission/editAndResend";
 import { interruptedReasonKey } from "@/features/threads/submission/recoveryModel";
@@ -600,10 +601,18 @@ export function AssistantMessageRow({
     [hasPendingInteraction, providedPresentation, turn],
   );
   const failureDetail = useMemo(() => resolveTurnFailure(turn), [turn]);
-  const assistantMarkdown = useMemo(
+  const settledAssistantMarkdown = useMemo(
     () =>
-      turn.status === "completed" ? extractAssistantTurnMarkdown(turn) : "",
-    [turn],
+      !active || turn.status === "completed"
+        ? extractAssistantTurnMarkdown(turn)
+        : "",
+    [active, turn],
+  );
+  const assistantMarkdown =
+    turn.status === "completed" ? settledAssistantMarkdown : "";
+  const checkpointFilePaths = useMemo(
+    () => turn.checkpoint?.files.map((file) => file.path) ?? [],
+    [turn.checkpoint],
   );
   const codeCommentCards = useMemo(() => {
     const texts: string[] = [];
@@ -741,6 +750,12 @@ export function AssistantMessageRow({
           <span>{interruptedNotice}</span>
         </div>
       )}
+
+      <AssistantPreviewCards
+        markdown={settledAssistantMarkdown}
+        changedPaths={checkpointFilePaths}
+        enabled={!active && turn.kind === "standard"}
+      />
 
       <TurnCheckpointCard
         threadId={threadId}
