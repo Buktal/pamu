@@ -23,8 +23,14 @@ import {
   Tooltip,
   TooltipTrigger,
 } from "@/components/Overlays";
+import {
+  OpenSplitButton,
+  type OpenSplitButtonMenuItem,
+} from "@/components/open-split-button";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
+import { resolveRevealInFileManagerKey } from "@/lib/executionRoot";
+import { useSettingsStore } from "@/state";
 import type { PreviewViewMode } from "./filePreviewModel";
 
 export interface WorkspaceFilePreviewHeaderProps {
@@ -89,6 +95,7 @@ export function WorkspaceFilePreviewHeader(
   props: WorkspaceFilePreviewHeaderProps,
 ) {
   const { t } = useTranslation();
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
   const breadcrumbRef = useRef<HTMLDivElement | null>(null);
   const [fadeLeft, setFadeLeft] = useState(false);
   const [fadeRight, setFadeRight] = useState(false);
@@ -207,26 +214,37 @@ export function WorkspaceFilePreviewHeader(
             {props.copied ? <Check className="text-success" /> : <Copy />}
           </PreviewAction>
         )}
-        {props.onPreviewInBrowser && (
-          <PreviewAction
-            label={t("markdown.previewHtmlInBrowser")}
-            onClick={props.onPreviewInBrowser}
-          >
-            <Globe />
-          </PreviewAction>
-        )}
-        <PreviewAction
-          label={t("files.revealInFileManager")}
-          onClick={props.onRevealInFileManager}
-        >
-          <FolderOpen />
-        </PreviewAction>
-        <PreviewAction
-          label={t("files.openExternal")}
-          onClick={props.onOpenExternal}
-        >
-          <ExternalLink />
-        </PreviewAction>
+        <OpenSplitButton
+          label={t("previewCards.openAction")}
+          size="xs"
+          primaryAction={props.onPreviewInBrowser ?? props.onOpenExternal}
+          menuTriggerAriaLabel={t("previewCards.moreOpenOptions")}
+          testId="file-preview-open-menu"
+          items={[
+            ...(props.onPreviewInBrowser
+              ? [
+                  {
+                    id: "preview-html",
+                    label: t("markdown.previewHtmlInBrowser"),
+                    icon: <Globe />,
+                    onSelect: props.onPreviewInBrowser,
+                  } satisfies OpenSplitButtonMenuItem,
+                ]
+              : []),
+            {
+              id: "open-external",
+              label: t("files.openExternal"),
+              icon: <ExternalLink />,
+              onSelect: props.onOpenExternal,
+            },
+            {
+              id: "reveal",
+              label: t(resolveRevealInFileManagerKey(platform)),
+              icon: <FolderOpen />,
+              onSelect: props.onRevealInFileManager,
+            },
+          ]}
+        />
       </div>
     </header>
   );

@@ -21,6 +21,7 @@ import {
 
 export interface WorkspaceFilePreviewPaneProps {
   executionRoot: ExecutionRootContext;
+  relativePath?: string;
   previewStore?: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
@@ -67,21 +68,22 @@ function describeActivePreview(
   };
 }
 
-// Binds shared preview state and root-scoped path actions to local image dimensions.
+// Binds shared preview state and root-scoped path actions for a single top-level file tab.
 export function usePreviewPaneModel({
   executionRoot,
+  relativePath,
   previewStore = useWorkspaceFilePreviewStore,
   onNotice,
   onError,
 }: WorkspaceFilePreviewPaneProps) {
   const byRoot = previewStore((state) => state.byRoot);
-  const fileTreeCollapsed = previewStore((state) => state.fileTreeCollapsed);
   const actions = previewStore.getState();
   const { rootKey } = executionRoot;
   const slice = getExecutionRootFilePreviewSlice(byRoot, rootKey);
-  const activeTab = slice.tabs.find(
-    (tab) => tab.relativePath === slice.activeTabPath,
-  );
+  const targetPath = relativePath ?? slice.activeTabPath;
+  const activeTab = targetPath
+    ? slice.tabs.find((tab) => tab.relativePath === targetPath)
+    : undefined;
   const preview =
     activeTab?.status.kind === "ready" ? activeTab.status.preview : null;
   const classified = useMemo(
@@ -93,7 +95,37 @@ export function usePreviewPaneModel({
     height: number;
   } | null>(null);
   const paths = useWorkspacePathActions({ executionRoot, onNotice, onError });
-  const toggleTree = () => actions.setFileTreeCollapsed(!fileTreeCollapsed);
+
+  // Loads missing or LRU-evicted preview content when a top-level file tab is shown or reopened.
+  useEffect(() => {
+    if (!relativePath) return;
+    if (!activeTab) {
+      void actions.openFileTab({
+        workspaceId: executionRoot.workspaceId,
+        worktreePath: executionRoot.worktreePath,
+        rootKey: executionRoot.rootKey,
+        executionRootKey: executionRoot.executionRootKey,
+        workspaceName: executionRoot.workspaceName,
+        workspacePath: executionRoot.workspacePath,
+        executionPath: executionRoot.executionPath,
+        relativePath,
+      });
+      return;
+    }
+    if (
+      activeTab.status.kind === "evicted" ||
+      slice.activeTabPath !== relativePath
+    ) {
+      void actions.selectFileTab(rootKey, relativePath);
+    }
+  }, [
+    actions,
+    activeTab,
+    executionRoot,
+    relativePath,
+    rootKey,
+    slice.activeTabPath,
+  ]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: preview identity resets dimensions from the previous image.
   useEffect(() => {
@@ -107,8 +139,6 @@ export function usePreviewPaneModel({
     slice,
     actions,
     classified,
-    fileTreeCollapsed,
-    toggleTree,
     paths,
     imageDimensions,
     setImageDimensions,

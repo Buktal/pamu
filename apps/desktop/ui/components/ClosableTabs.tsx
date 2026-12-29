@@ -8,6 +8,7 @@ import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "cn";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "./Button";
 
@@ -37,7 +38,10 @@ export interface ClosableTabItemProps {
   closeAriaLabel: string;
   onClose: () => void;
   leading?: ReactNode;
+  badge?: ReactNode;
   trailing?: ReactNode;
+  contextMenu?: ReactNode;
+  dataSidePaneTabId?: string;
   children?: ReactNode;
   className?: string;
 }
@@ -122,7 +126,10 @@ export function ClosableTabItem({
   closeAriaLabel,
   onClose,
   leading,
+  badge,
   trailing,
+  contextMenu,
+  dataSidePaneTabId,
   children,
   className,
 }: ClosableTabItemProps) {
@@ -160,8 +167,9 @@ export function ClosableTabItem({
     };
   }, []);
 
-  return (
+  const itemNode = (
     <div
+      data-side-pane-tab-id={dataSidePaneTabId}
       onAuxClick={(event) => {
         if (event.button !== 1) return;
         event.preventDefault();
@@ -183,6 +191,7 @@ export function ClosableTabItem({
         className="h-full min-w-0 flex-1 cursor-pointer justify-start gap-1.5 overflow-hidden rounded-lg border-0 bg-transparent pr-0.5 pl-2 text-left text-base font-medium text-inherit shadow-none after:hidden hover:text-inherit focus-visible:ring-1 focus-visible:ring-ring data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
       >
         {leading}
+        {badge}
         <span
           ref={labelRef}
           data-overflow={isOverflowing ? "true" : "false"}
@@ -208,5 +217,13 @@ export function ClosableTabItem({
         <X className="size-3" />
       </Button>
     </div>
+  );
+
+  if (!contextMenu) return itemNode;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={itemNode} />
+      {contextMenu}
+    </ContextMenu>
   );
 }

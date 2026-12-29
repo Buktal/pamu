@@ -83,9 +83,10 @@ test("renders read-only Markdown tabs and external path actions in both language
       ),
     );
     expect(html).toContain("Read-only contents");
-    expect(html).toContain('data-testid="file-tab-close-README.md"');
-    expect(html).toContain(i18n.t("files.openExternal"));
+    expect(html).toContain('data-testid="file-preview-open-menu"');
+    expect(html).toContain(i18n.t("previewCards.openAction"));
     expect(html).toContain(i18n.t("files.copyContent"));
+    expect(html).not.toContain('data-testid="workspace-file-tab-bar"');
     expect(html).not.toContain("contenteditable");
     expect(html).not.toContain("file-save");
     expect(html).not.toContain("codemirror");

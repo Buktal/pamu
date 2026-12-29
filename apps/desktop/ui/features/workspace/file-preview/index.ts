@@ -5,6 +5,11 @@ export {
   formatFileByteSize,
   TRUNCATED_PREVIEW_PREFIX_BYTES,
 } from "./filePreviewModel";
-export { useWorkspaceFilePreviewStore } from "./filePreviewStore";
+export {
+  getExecutionRootFilePreviewSlice,
+  openWorkspaceFileTabInSidePane,
+  useWorkspaceFilePreviewStore,
+  type WorkspaceFilePreviewStoreState,
+} from "./filePreviewStore";
 
 export { useWorkspaceFileExternalSync } from "./workspaceFileSync";

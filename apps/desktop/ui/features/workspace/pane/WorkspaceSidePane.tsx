@@ -1,29 +1,22 @@
 /**
- * Right sibling sheet shell hosting permanent `Files` and `Changes` tabs alongside up to 8 dynamic
- * closable read-only subagent detail tabs (injected via slot to keep `features/workspace` decoupled).
+ * Single-layer dynamic right sibling sheet hosting on-demand `Files`, `Changes`, `File`, `Diff`,
+ * `Browser`, `Subagent` directory/detail, and `Side chat` tabs behind a `⌄` overview popover,
+ * `+` new-tab launcher, and Full View toggle.
  */
-
 import type { HostPlatform } from "@pamu/contracts";
 import { cn } from "cn";
 import {
-  Bot,
   FolderOpen,
   FolderTree,
   GitCompareArrows,
-  Globe,
-  MessageSquareMore,
-  SquareCode,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Plus,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { openInExternalEditor } from "@/agent/shell";
-import { AgentAvatar } from "@/components/agent-avatar";
 import { Button } from "@/components/Button";
-import {
-  ClosableTabItem,
-  ClosableTabs,
-  StaticTabItem,
-} from "@/components/ClosableTabs";
 import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
 import {
@@ -39,9 +32,12 @@ import {
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { formatShortcutLabel, getShortcutSpec } from "@/lib/shortcuts";
 import {
-  appToast,
   type BrowserSidePaneTab,
   buildSubagentDirectoryTabId,
+  type DiffSidePaneTab,
+  type FileSidePaneTab,
+  NEW_TAB_SIDE_PANE_ID,
+  type RecentClosedSidePaneTab,
   resolvePlatformShellChrome,
   type SideChatSidePaneTab,
   type SidePaneTab,
@@ -49,6 +45,8 @@ import {
   useLayoutStore,
   useSettingsStore,
 } from "@/state";
+import { SidePaneDynamicTabStrip } from "./SidePaneDynamicTabStrip";
+import { SidePaneTabOverview } from "./SidePaneTabOverview";
 
 const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
 
@@ -59,6 +57,9 @@ export interface WorkspaceSidePaneProps {
   executionRoot: ExecutionRootContext | null;
   filesSlot?: ReactNode;
   changesSlot?: ReactNode;
+  renderFileTabPane?: (tab: FileSidePaneTab) => ReactNode;
+  renderDiffTabPane?: (tab: DiffSidePaneTab) => ReactNode;
+  renderNewTabLauncher?: () => ReactNode;
   renderSubagentTabIcon?: (tab: SubagentSidePaneTab) => ReactNode;
   renderSubagentDetailPane?: (tab: SubagentSidePaneTab) => ReactNode;
   renderSubagentDirectoryPane?: (threadId: string) => ReactNode;
@@ -118,43 +119,86 @@ function SidePanePlaceholder({
 }
 
 export interface WorkspaceSidePaneViewProps extends WorkspaceSidePaneProps {
-  sidePaneTab: SidePaneTab;
   activeSidePaneTabId: string;
+  sidePaneTabOrder: readonly string[];
+  fileTabs: readonly FileSidePaneTab[];
+  diffTabs: readonly DiffSidePaneTab[];
+  recentClosedTabs: readonly RecentClosedSidePaneTab[];
   subagentTabs: readonly SubagentSidePaneTab[];
   sideChatTabs: readonly SideChatSidePaneTab[];
   browserTabs: readonly BrowserSidePaneTab[];
   subagentDirectoryThreadId: string | null;
+  builtinTabOpenedAt: Partial<
+    Record<"files" | "changes" | "subagent-dir", number>
+  >;
+  sidePaneFullView: boolean;
   platform: HostPlatform;
   onSelectTab: (tabId: string) => void;
-  onCloseSubagentTab: (tabId: string) => void;
-  onCloseSideChatTab: (tabId: string) => void;
-  onOpenBrowserTab: () => void;
-  onCloseBrowserTab: (tabId: string) => void;
-  onCloseSubagentDirectoryTab: () => void;
+  onOpenNewTabLauncher: () => void;
+  onCloseTab: (tabId: string) => void;
+  onCloseOtherTabs: (tabId: string) => void;
+  onCloseAllTabs: () => void;
+  onReopenClosedTab: (closedId: string) => void;
+  onToggleFullView: () => void;
+  onReturnToConversation: () => void;
   onClosePane: () => void;
 }
 
-// Right-aligned header controls for opening a browser tab, external editor, and pane close/window chrome.
+// Shared tooltip-wrapped `+` button used inline in the strip and in the trailing overflow slot.
+function NewTabIconButton({ onClick }: { onClick: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-md"
+            data-testid="side-pane-new-tab-button"
+            aria-label={t("sidePane.newTab")}
+            onClick={onClick}
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          />
+        }
+      >
+        <Plus />
+      </TooltipTrigger>
+      <AppTooltipContent side="bottom">
+        <span className="text-sm">{t("sidePane.newTab")}</span>
+      </AppTooltipContent>
+    </Tooltip>
+  );
+}
+
+// Trailing controls: overflow `+`, Full View toggle, and optional standalone pane close/window chrome.
 function SidePaneHeaderActions({
-  executionRoot,
+  showOverflowNewTab,
+  sidePaneFullView,
   showCloseButton,
   showWindowControls,
   shortcutLabel,
   isMac,
-  onOpenBrowserTab,
+  onOpenNewTabLauncher,
+  onToggleFullView,
   onClosePane,
 }: {
-  executionRoot: ExecutionRootContext | null;
+  showOverflowNewTab: boolean;
+  sidePaneFullView: boolean;
   showCloseButton: boolean;
   showWindowControls: boolean;
   shortcutLabel: string;
   isMac: boolean;
-  onOpenBrowserTab: () => void;
+  onOpenNewTabLauncher: () => void;
+  onToggleFullView: () => void;
   onClosePane: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <div className="flex shrink-0 items-center gap-0.5">
+      {showOverflowNewTab && (
+        <NewTabIconButton onClick={onOpenNewTabLauncher} />
+      )}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -162,53 +206,30 @@ function SidePaneHeaderActions({
               type="button"
               variant="ghost"
               size="icon-md"
-              data-testid="side-pane-open-browser"
-              aria-label={t("browserPreview.newTab")}
-              onClick={onOpenBrowserTab}
+              data-testid="side-pane-full-view-toggle"
+              aria-label={t(
+                sidePaneFullView
+                  ? "sidePane.exitFullView"
+                  : "sidePane.enterFullView",
+              )}
+              aria-pressed={sidePaneFullView}
+              onClick={onToggleFullView}
               className="text-muted-foreground hover:text-foreground"
             />
           }
         >
-          <Globe />
+          {sidePaneFullView ? <Minimize2 /> : <Maximize2 />}
         </TooltipTrigger>
         <AppTooltipContent side="bottom">
-          <span className="text-sm">{t("browserPreview.newTab")}</span>
+          <span className="text-sm">
+            {t(
+              sidePaneFullView
+                ? "sidePane.exitFullView"
+                : "sidePane.enterFullView",
+            )}
+          </span>
         </AppTooltipContent>
       </Tooltip>
-      {executionRoot && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-md"
-                data-testid="side-pane-open-external-editor"
-                aria-label={t("sidePane.openInExternalEditor")}
-                onClick={() => {
-                  void openInExternalEditor({
-                    workspaceId: executionRoot.workspaceId,
-                    worktreePath: executionRoot.worktreePath,
-                  }).catch((error) => {
-                    appToast.errorFromUnknown(
-                      error,
-                      "errors.openExternalEditorFailed",
-                    );
-                  });
-                }}
-                className="text-muted-foreground hover:text-foreground"
-              />
-            }
-          >
-            <SquareCode />
-          </TooltipTrigger>
-          <AppTooltipContent side="bottom">
-            <span className="text-sm">
-              {t("sidePane.openInExternalEditor")}
-            </span>
-          </AppTooltipContent>
-        </Tooltip>
-      )}
       {showCloseButton && (
         <Tooltip>
           <TooltipTrigger
@@ -241,163 +262,87 @@ function SidePaneHeaderActions({
   );
 }
 
-// Renders closable subagent directory, subagent, side-chat, and browser tab items inside the header strip.
-function SidePaneDynamicTabItems({
-  resolvedTabId,
-  directoryTabId,
-  subagentDirectoryThreadId,
-  subagentTabs,
-  sideChatTabs,
-  browserTabs,
-  renderSubagentTabIcon,
-  onCloseSubagentDirectoryTab,
-  onCloseSubagentTab,
-  onCloseSideChatTab,
-  onCloseBrowserTab,
-}: {
-  resolvedTabId: string;
-  directoryTabId: string | null;
-  subagentDirectoryThreadId: string | null;
-  subagentTabs: readonly SubagentSidePaneTab[];
-  sideChatTabs: readonly SideChatSidePaneTab[];
-  browserTabs: readonly BrowserSidePaneTab[];
-  renderSubagentTabIcon?: (tab: SubagentSidePaneTab) => ReactNode;
-  onCloseSubagentDirectoryTab: () => void;
-  onCloseSubagentTab: (tabId: string) => void;
-  onCloseSideChatTab: (tabId: string) => void;
-  onCloseBrowserTab: (tabId: string) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <>
-      {directoryTabId && subagentDirectoryThreadId && (
-        <ClosableTabItem
-          key={directoryTabId}
-          value={directoryTabId}
-          selected={resolvedTabId === directoryTabId}
-          title={t("subagents.directoryTitle")}
-          tabTestId="side-pane-tab-subagent-directory"
-          closeTestId="side-pane-close-subagent-directory"
-          closeAriaLabel={t("subagents.closeTabAria", {
-            title: t("subagents.directoryTitle"),
-          })}
-          onClose={onCloseSubagentDirectoryTab}
-          leading={
-            <AgentAvatar
-              color="slate"
-              motionPaused
-              className="size-4 shrink-0"
-            />
-          }
-          className="min-w-0 max-w-36"
-        >
-          {t("subagents.directoryTitle")}
-        </ClosableTabItem>
-      )}
-      {subagentTabs.map((tab) => (
-        <ClosableTabItem
-          key={tab.tabId}
-          value={tab.tabId}
-          selected={resolvedTabId === tab.tabId}
-          title={tab.title}
-          tabTestId={`side-pane-tab-subagent-${tab.subagentId}`}
-          closeTestId={`side-pane-close-subagent-${tab.subagentId}`}
-          closeAriaLabel={t("subagents.closeTabAria", { title: tab.title })}
-          onClose={() => onCloseSubagentTab(tab.tabId)}
-          leading={
-            renderSubagentTabIcon ? (
-              renderSubagentTabIcon(tab)
-            ) : (
-              <Bot className="size-4 shrink-0 text-info-surface-foreground" />
-            )
-          }
-          className="min-w-0 max-w-36"
-        >
-          {tab.title}
-        </ClosableTabItem>
-      ))}
-      {sideChatTabs.map((tab) => (
-        <ClosableTabItem
-          key={tab.tabId}
-          value={tab.tabId}
-          selected={resolvedTabId === tab.tabId}
-          title={tab.title}
-          tabTestId={`side-pane-tab-side-chat-${tab.tabId}`}
-          closeTestId={`side-pane-close-side-chat-${tab.tabId}`}
-          closeAriaLabel={t("sideChat.closeTabAria", { title: tab.title })}
-          onClose={() => onCloseSideChatTab(tab.tabId)}
-          leading={
-            <MessageSquareMore className="size-4 shrink-0 text-muted-foreground" />
-          }
-          className="min-w-0 max-w-36"
-        >
-          {tab.title}
-        </ClosableTabItem>
-      ))}
-      {browserTabs.map((tab) => {
-        const displayTitle = tab.title || t("browserPreview.defaultTabTitle");
-        return (
-          <ClosableTabItem
-            key={tab.tabId}
-            value={tab.tabId}
-            selected={resolvedTabId === tab.tabId}
-            title={displayTitle}
-            tabTestId={`side-pane-tab-browser-${tab.tabId}`}
-            closeTestId={`side-pane-close-browser-${tab.tabId}`}
-            closeAriaLabel={t("browserPreview.closeTabAria", {
-              title: displayTitle,
-            })}
-            onClose={() => onCloseBrowserTab(tab.tabId)}
-            leading={
-              <Globe className="size-3.5 shrink-0 text-muted-foreground" />
-            }
-            className="min-w-0 max-w-36"
-          >
-            {displayTitle}
-          </ClosableTabItem>
-        );
-      })}
-    </>
-  );
+// Resolves and renders the body matching the currently active side-pane tab.
+function WorkspaceSidePaneBody(props: WorkspaceSidePaneViewProps) {
+  const directoryTabId = props.subagentDirectoryThreadId
+    ? buildSubagentDirectoryTabId(props.subagentDirectoryThreadId)
+    : null;
+  const activeFileTab =
+    props.fileTabs.find((tab) => tab.tabId === props.activeSidePaneTabId) ??
+    null;
+  const activeDiffTab =
+    props.diffTabs.find((tab) => tab.tabId === props.activeSidePaneTabId) ??
+    null;
+  const activeSubagentTab =
+    props.subagentTabs.find((tab) => tab.tabId === props.activeSidePaneTabId) ??
+    null;
+  const activeSideChatTab =
+    props.sideChatTabs.find((tab) => tab.tabId === props.activeSidePaneTabId) ??
+    null;
+  const activeBrowserTab =
+    props.browserTabs.find((tab) => tab.tabId === props.activeSidePaneTabId) ??
+    null;
+  const isDirectoryActive =
+    directoryTabId !== null && props.activeSidePaneTabId === directoryTabId;
+  const isLauncherActive =
+    props.activeSidePaneTabId === NEW_TAB_SIDE_PANE_ID ||
+    props.sidePaneTabOrder.length === 0;
+
+  if (activeFileTab) return props.renderFileTabPane?.(activeFileTab) ?? null;
+  if (activeDiffTab) return props.renderDiffTabPane?.(activeDiffTab) ?? null;
+  if (activeSubagentTab) {
+    return props.renderSubagentDetailPane?.(activeSubagentTab) ?? null;
+  }
+  if (activeSideChatTab) {
+    return props.renderSideChatPane?.(activeSideChatTab) ?? null;
+  }
+  if (activeBrowserTab) {
+    return props.renderBrowserPane?.(activeBrowserTab) ?? null;
+  }
+  if (isDirectoryActive && props.subagentDirectoryThreadId) {
+    return (
+      props.renderSubagentDirectoryPane?.(props.subagentDirectoryThreadId) ??
+      null
+    );
+  }
+  if (!isLauncherActive && props.activeSidePaneTabId === "files") {
+    return (
+      props.filesSlot ?? (
+        <SidePanePlaceholder tab="files" executionRoot={props.executionRoot} />
+      )
+    );
+  }
+  if (!isLauncherActive && props.activeSidePaneTabId === "changes") {
+    return (
+      props.changesSlot ?? (
+        <SidePanePlaceholder
+          tab="changes"
+          executionRoot={props.executionRoot}
+        />
+      )
+    );
+  }
+  return props.renderNewTabLauncher?.() ?? null;
 }
 
-// Pure controlled presentation for the right sibling workspace sheet and multi-tab header.
-export function WorkspaceSidePaneView({
-  executionRoot,
-  filesSlot,
-  changesSlot,
-  renderSubagentTabIcon,
-  renderSubagentDetailPane,
-  renderSubagentDirectoryPane,
-  renderSideChatPane,
-  renderBrowserPane,
-  showCloseButton = true,
-  showWindowControls = true,
-  reservedRightSlot = "none",
-  sidePaneTab,
-  activeSidePaneTabId,
-  subagentTabs,
-  sideChatTabs,
-  browserTabs,
-  subagentDirectoryThreadId,
-  platform,
-  onSelectTab,
-  onCloseSubagentTab,
-  onCloseSideChatTab,
-  onOpenBrowserTab,
-  onCloseBrowserTab,
-  onCloseSubagentDirectoryTab,
-  onClosePane,
-}: WorkspaceSidePaneViewProps) {
+// Pure controlled presentation for the single-layer dynamic right sibling workspace sheet.
+export function WorkspaceSidePaneView(props: WorkspaceSidePaneViewProps) {
   const { t } = useTranslation();
   const tabStripRef = useRef<HTMLDivElement | null>(null);
   const [tabsOverflowLeft, setTabsOverflowLeft] = useState(false);
   const [tabsOverflowRight, setTabsOverflowRight] = useState(false);
 
-  const shortcutLabel = formatShortcutLabel(TOGGLE_SIDE_PANE_SPEC, platform);
-  const rightReserveClass = resolveRightHeaderReserveClass(reservedRightSlot);
+  const shortcutLabel = formatShortcutLabel(
+    TOGGLE_SIDE_PANE_SPEC,
+    props.platform,
+  );
+  const rightReserveClass = resolveRightHeaderReserveClass(
+    props.reservedRightSlot ?? "none",
+  );
 
+  const tabCount = props.sidePaneTabOrder.length;
   useEffect(() => {
+    void tabCount;
     const el = tabStripRef.current;
     if (!el) return;
     const update = () => {
@@ -409,41 +354,20 @@ export function WorkspaceSidePaneView({
     const observer =
       typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
     observer?.observe(el);
-    if (el.firstElementChild) observer?.observe(el.firstElementChild);
+    const tablistNode =
+      el.querySelector('[role="tablist"]') ?? el.firstElementChild;
+    if (tablistNode) observer?.observe(tablistNode);
     return () => {
       el.removeEventListener("scroll", update);
       observer?.disconnect();
     };
-  }, []);
+  }, [tabCount]);
 
-  const directoryTabId = subagentDirectoryThreadId
-    ? buildSubagentDirectoryTabId(subagentDirectoryThreadId)
-    : null;
-  const activeSubagentTab =
-    subagentTabs.find((tab) => tab.tabId === activeSidePaneTabId) ?? null;
-  const activeSideChatTab =
-    sideChatTabs.find((tab) => tab.tabId === activeSidePaneTabId) ?? null;
-  const activeBrowserTab =
-    browserTabs.find((tab) => tab.tabId === activeSidePaneTabId) ?? null;
-  const isDirectoryActive =
-    directoryTabId !== null && activeSidePaneTabId === directoryTabId;
-  const resolvedTabId = activeSubagentTab
-    ? activeSubagentTab.tabId
-    : activeSideChatTab
-      ? activeSideChatTab.tabId
-      : activeBrowserTab
-        ? activeBrowserTab.tabId
-        : isDirectoryActive && directoryTabId
-          ? directoryTabId
-          : activeSidePaneTabId === "changes" ||
-              (activeSidePaneTabId !== "files" && sidePaneTab === "changes")
-            ? "changes"
-            : "files";
-
-  const shellChrome = resolvePlatformShellChrome(platform);
+  const shellChrome = resolvePlatformShellChrome(props.platform);
 
   return (
     <aside
+      data-shell-region="workspace-side-pane"
       data-testid="workspace-side-pane"
       aria-label={t("titlebar.toggleSidePane")}
       className={cn(
@@ -458,88 +382,82 @@ export function WorkspaceSidePaneView({
         <header
           data-tauri-drag-region
           className={cn(
-            "flex h-12 w-full min-w-0 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-2 select-none",
+            "flex h-12 w-full min-w-0 shrink-0 items-center justify-between gap-1 border-b border-border/50 px-2 select-none",
             rightReserveClass,
           )}
         >
+          <SidePaneTabOverview
+            activeSidePaneTabId={props.activeSidePaneTabId}
+            sidePaneTabOrder={props.sidePaneTabOrder}
+            fileTabs={props.fileTabs}
+            diffTabs={props.diffTabs}
+            browserTabs={props.browserTabs}
+            subagentTabs={props.subagentTabs}
+            sideChatTabs={props.sideChatTabs}
+            subagentDirectoryThreadId={props.subagentDirectoryThreadId}
+            builtinTabOpenedAt={props.builtinTabOpenedAt}
+            recentClosedTabs={props.recentClosedTabs}
+            renderSubagentTabIcon={props.renderSubagentTabIcon}
+            onSelectTab={props.onSelectTab}
+            onCloseTab={props.onCloseTab}
+            onReopenClosedTab={props.onReopenClosedTab}
+          />
+
+          {props.sidePaneFullView && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="side-pane-return-to-conversation"
+              onClick={props.onReturnToConversation}
+              className="h-7 shrink-0 gap-1.5 rounded-lg px-2 text-muted-foreground hover:text-foreground"
+            >
+              <MessageSquare className="size-3.5" />
+              <span>{t("sidePane.conversationChip")}</span>
+            </Button>
+          )}
+
           <div
             ref={tabStripRef}
             data-fade-left={String(tabsOverflowLeft)}
             data-fade-right={String(tabsOverflowRight)}
             className="pamu-scrollbar-hidden pamu-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-1"
           >
-            <ClosableTabs
-              value={resolvedTabId}
-              onValueChange={onSelectTab}
-              ariaLabel={t("titlebar.toggleSidePane")}
-              className="min-w-0"
-              listClassName="flex-nowrap gap-1"
-            >
-              <StaticTabItem
-                value="files"
-                selected={resolvedTabId === "files"}
-                tabTestId="side-pane-tab-files"
-              >
-                <FolderTree className="size-4 shrink-0" />
-                <span>{t("sidePane.tabFiles")}</span>
-              </StaticTabItem>
-              <StaticTabItem
-                value="changes"
-                selected={resolvedTabId === "changes"}
-                tabTestId="side-pane-tab-changes"
-              >
-                <GitCompareArrows className="size-4 shrink-0" />
-                <span>{t("sidePane.tabChanges")}</span>
-              </StaticTabItem>
-              <SidePaneDynamicTabItems
-                resolvedTabId={resolvedTabId}
-                directoryTabId={directoryTabId}
-                subagentDirectoryThreadId={subagentDirectoryThreadId}
-                subagentTabs={subagentTabs}
-                sideChatTabs={sideChatTabs}
-                browserTabs={browserTabs}
-                renderSubagentTabIcon={renderSubagentTabIcon}
-                onCloseSubagentDirectoryTab={onCloseSubagentDirectoryTab}
-                onCloseSubagentTab={onCloseSubagentTab}
-                onCloseSideChatTab={onCloseSideChatTab}
-                onCloseBrowserTab={onCloseBrowserTab}
-              />
-            </ClosableTabs>
+            <SidePaneDynamicTabStrip
+              activeSidePaneTabId={props.activeSidePaneTabId}
+              sidePaneTabOrder={props.sidePaneTabOrder}
+              fileTabs={props.fileTabs}
+              diffTabs={props.diffTabs}
+              browserTabs={props.browserTabs}
+              subagentTabs={props.subagentTabs}
+              sideChatTabs={props.sideChatTabs}
+              subagentDirectoryThreadId={props.subagentDirectoryThreadId}
+              renderSubagentTabIcon={props.renderSubagentTabIcon}
+              onSelectTab={props.onSelectTab}
+              onCloseTab={props.onCloseTab}
+              onCloseOtherTabs={props.onCloseOtherTabs}
+              onCloseAllTabs={props.onCloseAllTabs}
+            />
+            {!tabsOverflowRight && (
+              <NewTabIconButton onClick={props.onOpenNewTabLauncher} />
+            )}
             <div data-tauri-drag-region className="h-8 min-w-4 flex-1" />
           </div>
+
           <SidePaneHeaderActions
-            executionRoot={executionRoot}
-            showCloseButton={showCloseButton}
-            showWindowControls={showWindowControls}
+            showOverflowNewTab={tabsOverflowRight}
+            sidePaneFullView={props.sidePaneFullView}
+            showCloseButton={props.showCloseButton ?? true}
+            showWindowControls={props.showWindowControls ?? true}
             shortcutLabel={shortcutLabel}
-            isMac={platform === "macos"}
-            onOpenBrowserTab={onOpenBrowserTab}
-            onClosePane={onClosePane}
+            isMac={props.platform === "macos"}
+            onOpenNewTabLauncher={props.onOpenNewTabLauncher}
+            onToggleFullView={props.onToggleFullView}
+            onClosePane={props.onClosePane}
           />
         </header>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {activeSubagentTab
-            ? (renderSubagentDetailPane?.(activeSubagentTab) ?? null)
-            : activeSideChatTab
-              ? (renderSideChatPane?.(activeSideChatTab) ?? null)
-              : activeBrowserTab
-                ? (renderBrowserPane?.(activeBrowserTab) ?? null)
-                : isDirectoryActive && subagentDirectoryThreadId
-                  ? (renderSubagentDirectoryPane?.(subagentDirectoryThreadId) ??
-                    null)
-                  : resolvedTabId === "files"
-                    ? (filesSlot ?? (
-                        <SidePanePlaceholder
-                          tab="files"
-                          executionRoot={executionRoot}
-                        />
-                      ))
-                    : (changesSlot ?? (
-                        <SidePanePlaceholder
-                          tab="changes"
-                          executionRoot={executionRoot}
-                        />
-                      ))}
+          <WorkspaceSidePaneBody {...props} />
         </div>
       </div>
     </aside>
@@ -548,26 +466,44 @@ export function WorkspaceSidePaneView({
 
 // Right sibling rounded workspace sheet connected to layout and host settings stores.
 export function WorkspaceSidePane(props: WorkspaceSidePaneProps) {
-  const { t } = useTranslation();
-  const sidePaneTab = useLayoutStore((state) => state.sidePaneTab);
   const activeSidePaneTabId = useLayoutStore(
     (state) => state.activeSidePaneTabId,
   );
+  const sidePaneTabOrder = useLayoutStore((state) => state.sidePaneTabOrder);
+  const fileTabs = useLayoutStore((state) => state.fileTabs);
+  const diffTabs = useLayoutStore((state) => state.diffTabs);
+  const recentClosedTabs = useLayoutStore((state) => state.recentClosedTabs);
   const subagentTabs = useLayoutStore((state) => state.subagentTabs);
   const sideChatTabs = useLayoutStore((state) => state.sideChatTabs);
   const browserTabs = useLayoutStore((state) => state.browserTabs);
   const subagentDirectoryThreadId = useLayoutStore(
     (state) => state.subagentDirectoryThreadId,
   );
+  const builtinTabOpenedAt = useLayoutStore(
+    (state) => state.builtinTabOpenedAt,
+  );
+  const sidePaneFullView = useLayoutStore((state) => state.sidePaneFullView);
   const setActiveSidePaneTabId = useLayoutStore(
     (state) => state.setActiveSidePaneTabId,
   );
-  const closeSubagentTab = useLayoutStore((state) => state.closeSubagentTab);
-  const closeSideChatTab = useLayoutStore((state) => state.closeSideChatTab);
-  const openBrowserTab = useLayoutStore((state) => state.openBrowserTab);
-  const closeBrowserTab = useLayoutStore((state) => state.closeBrowserTab);
-  const closeSubagentDirectoryTab = useLayoutStore(
-    (state) => state.closeSubagentDirectoryTab,
+  const openNewTabLauncher = useLayoutStore(
+    (state) => state.openNewTabLauncher,
+  );
+  const closeSidePaneTab = useLayoutStore((state) => state.closeSidePaneTab);
+  const closeOtherSidePaneTabs = useLayoutStore(
+    (state) => state.closeOtherSidePaneTabs,
+  );
+  const closeAllSidePaneTabs = useLayoutStore(
+    (state) => state.closeAllSidePaneTabs,
+  );
+  const reopenClosedSidePaneTab = useLayoutStore(
+    (state) => state.reopenClosedSidePaneTab,
+  );
+  const toggleSidePaneFullView = useLayoutStore(
+    (state) => state.toggleSidePaneFullView,
+  );
+  const setFullViewSurface = useLayoutStore(
+    (state) => state.setFullViewSurface,
   );
   const setSidePaneOpen = useLayoutStore((state) => state.setSidePaneOpen);
   const platform = useSettingsStore((state) => state.hostInfo.platform);
@@ -575,21 +511,26 @@ export function WorkspaceSidePane(props: WorkspaceSidePaneProps) {
   return (
     <WorkspaceSidePaneView
       {...props}
-      sidePaneTab={sidePaneTab}
       activeSidePaneTabId={activeSidePaneTabId}
+      sidePaneTabOrder={sidePaneTabOrder}
+      fileTabs={fileTabs}
+      diffTabs={diffTabs}
+      recentClosedTabs={recentClosedTabs}
       subagentTabs={subagentTabs}
       sideChatTabs={sideChatTabs}
       browserTabs={browserTabs}
       subagentDirectoryThreadId={subagentDirectoryThreadId}
+      builtinTabOpenedAt={builtinTabOpenedAt}
+      sidePaneFullView={sidePaneFullView}
       platform={platform}
       onSelectTab={setActiveSidePaneTabId}
-      onCloseSubagentTab={closeSubagentTab}
-      onCloseSideChatTab={closeSideChatTab}
-      onOpenBrowserTab={() =>
-        openBrowserTab({ title: t("browserPreview.defaultTabTitle") })
-      }
-      onCloseBrowserTab={closeBrowserTab}
-      onCloseSubagentDirectoryTab={closeSubagentDirectoryTab}
+      onOpenNewTabLauncher={openNewTabLauncher}
+      onCloseTab={closeSidePaneTab}
+      onCloseOtherTabs={closeOtherSidePaneTabs}
+      onCloseAllTabs={closeAllSidePaneTabs}
+      onReopenClosedTab={reopenClosedSidePaneTab}
+      onToggleFullView={toggleSidePaneFullView}
+      onReturnToConversation={() => setFullViewSurface("conversation")}
       onClosePane={() => setSidePaneOpen(false)}
     />
   );
