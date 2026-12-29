@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::model::Workspace;
+use pamu_agent_runtime::model::{Workspace, WorkspaceRemovePreview};
 use pamu_provider_api::PermissionMode;
 use tauri::State;
 use uuid::Uuid;
@@ -76,7 +76,36 @@ pub async fn agent_update_workspace_defaults(
         .map_err(HostCommandError::from)
 }
 
-/// Removes an empty workspace from the recent list while refusing workspaces that hold threads.
+/// Updates the workspace-level preference controlling automatic worktree setup script execution.
+#[tauri::command]
+pub async fn agent_set_workspace_auto_run_worktree_setup(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+    auto_run_worktree_setup: bool,
+) -> HostResult<Workspace> {
+    host.require_services()?
+        .runtime
+        .set_workspace_auto_run_worktree_setup(workspace_id, auto_run_worktree_setup)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Returns affected active thread, archived thread, and scheduled task counts before removing a workspace.
+#[tauri::command]
+pub async fn agent_preview_workspace_remove(
+    _main: MainWindow,
+    host: State<'_, DesktopHost>,
+    workspace_id: Uuid,
+) -> HostResult<WorkspaceRemovePreview> {
+    host.require_services()?
+        .runtime
+        .preview_workspace_remove(workspace_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Removes a registered workspace and cascades its threads, scheduled tasks, attachments, and checkpoint refs.
 #[tauri::command]
 pub async fn agent_remove_workspace(
     _main: MainWindow,

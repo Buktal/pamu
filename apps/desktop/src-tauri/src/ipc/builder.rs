@@ -89,8 +89,6 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::extensions::shell_delete_external_mcp_server,
             commands::extensions::shell_import_native_mcp_server,
             commands::extensions::agent_get_workspace_extensions,
-            commands::extensions::agent_grant_workspace_extension_trust,
-            commands::extensions::agent_revoke_workspace_extension_trust,
             commands::extensions::agent_set_workspace_extension_override,
             commands::extensions::agent_probe_external_mcp,
             // Updater
@@ -161,6 +159,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::workspaces::agent_register_workspace,
             commands::runtime::workspaces::agent_relocate_workspace,
             commands::runtime::workspaces::agent_update_workspace_defaults,
+            commands::runtime::workspaces::agent_set_workspace_auto_run_worktree_setup,
+            commands::runtime::workspaces::agent_preview_workspace_remove,
             commands::runtime::workspaces::agent_remove_workspace,
             // Runtime: threads
             commands::runtime::threads::agent_threads,
