@@ -862,7 +862,7 @@ describe("Git remote delivery cross-feature wiring", () => {
     //    grouped CI checks (`attention`, `running`, collapsed `completed`), and navigates on Linked Thread click.
     await openPullRequestAction({ preferStatusPopover: true });
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
-    expect(useLayoutStore.getState().sidePaneTab).toBe("changes");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("changes");
     expect(pullRequestStore.getState().statusPopoverOpen).toBe(true);
 
     await pullRequestStore.getState().loadLinkedThreads(createdPr);

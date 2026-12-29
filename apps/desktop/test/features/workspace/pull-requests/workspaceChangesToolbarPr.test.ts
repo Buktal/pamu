@@ -258,7 +258,7 @@ describe("WorkspaceChangesToolbar Push & PR integration", () => {
       .refreshBranchStatus({ forceRefresh: true });
     await openPullRequestAction({ preferStatusPopover: true });
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
-    expect(useLayoutStore.getState().sidePaneTab).toBe("changes");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("changes");
     expect(pullRequestStore.getState().statusPopoverOpen).toBe(true);
     expect(pullRequestStore.getState().dialogOpen).toBe(false);
   });

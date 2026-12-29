@@ -23,8 +23,9 @@ afterEach(() => {
     sidebarOpen: true,
     sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
     sidePaneOpen: false,
-    sidePaneTab: "files",
     sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
+    sidePaneFullView: false,
+    fullViewSurface: "side-pane",
   });
 });
 
@@ -103,15 +104,19 @@ describe("layoutStore shell geometry and responsive collapse", () => {
       }),
     ).toEqual({ collapseSidePane: true, collapseSidebar: true });
 
-    // Store action updates flags sequentially.
+    // Store action updates flags sequentially and clears Full View on side-pane collapse.
     useLayoutStore.setState({
       sidebarOpen: true,
       sidebarWidth: 264,
       sidePaneOpen: true,
       sidePaneSize: 44,
+      sidePaneFullView: true,
+      fullViewSurface: "conversation",
     });
     useLayoutStore.getState().applyNarrowViewportCollapse(960);
     expect(useLayoutStore.getState().sidePaneOpen).toBe(false);
+    expect(useLayoutStore.getState().sidePaneFullView).toBe(false);
+    expect(useLayoutStore.getState().fullViewSurface).toBe("side-pane");
     expect(useLayoutStore.getState().sidebarOpen).toBe(true);
 
     useLayoutStore.getState().applyNarrowViewportCollapse(600);

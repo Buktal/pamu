@@ -8,18 +8,25 @@ import { clamp } from "es-toolkit";
 import { z } from "zod";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import type { ShellView } from "./navigationStore";
 import {
   type BrowserSidePaneTab,
   buildSubagentDirectoryTabId,
   buildSubagentTabId,
   createDynamicSidePaneTabActions,
+  type DiffSidePaneTab,
+  type FileSidePaneTab,
+  type FullViewSurface,
+  NEW_TAB_SIDE_PANE_ID,
   type OpenBrowserTabInput,
+  type OpenDiffTabInput,
+  type OpenFileTabInput,
   type OpenSideChatTabInput,
   type OpenSubagentTabInput,
+  type RecentClosedSidePaneTab,
   type SideChatSidePaneTab,
   type SubagentSidePaneTab,
-} from "./layoutSidePaneTabs";
-import type { ShellView } from "./navigationStore";
+} from "./side-pane";
 
 export type BuiltinSidePaneTab = "files" | "changes";
 export type SidePaneTab = BuiltinSidePaneTab;
@@ -27,8 +34,12 @@ export {
   type BrowserSidePaneTab,
   buildSubagentDirectoryTabId,
   buildSubagentTabId,
+  type DiffSidePaneTab,
+  type FileSidePaneTab,
+  NEW_TAB_SIDE_PANE_ID,
   type OpenSideChatTabInput,
   type OpenSubagentTabInput,
+  type RecentClosedSidePaneTab,
   type SideChatSidePaneTab,
   type SubagentSidePaneTab,
 };
@@ -52,10 +63,33 @@ export const WORKSPACE_LAYOUT_CONSTRAINTS = {
   minSidePaneWidth: 240,
   autoCollapseSidePaneMainWidth: 480,
   autoCollapseSidebarMainWidth: 360,
+  settingsCompactRailBreakpoint: 1120,
   resizeHandleSize: 4,
   narrowViewportWidth: 800,
   narrowViewportHeight: 560,
 } as const;
+
+/** Media query matching viewports where the Settings sidebar auto-collapses to the 68px icon rail. */
+export const SETTINGS_COMPACT_RAIL_QUERY = `(max-width: ${WORKSPACE_LAYOUT_CONSTRAINTS.settingsCompactRailBreakpoint - 1}px)`;
+
+// Reads whether the current viewport matches the compact Settings icon-rail breakpoint.
+export function isSettingsViewportCompact(): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return false;
+  }
+  return window.matchMedia(SETTINGS_COMPACT_RAIL_QUERY).matches;
+}
+
+// Resolves effective Settings icon-rail state, letting a manual toggle override the responsive default.
+export function resolveSettingsSidebarCompact(
+  override: boolean | null,
+  viewportCompact: boolean,
+): boolean {
+  return override ?? viewportCompact;
+}
 
 const LAYOUT_STORAGE_KEY = "pamu.sidePaneState.v1";
 
@@ -63,9 +97,16 @@ export interface LayoutStoreState {
   sidebarOpen: boolean;
   sidebarWidth: number;
   sidePaneOpen: boolean;
-  sidePaneTab: SidePaneTab;
-  /** Currently active tab ID in the side pane (`files`, `changes`, or `subagent:<threadId>:<subagentId>`). */
+  /** Currently active tab ID in the side pane (`new-tab`, `files`, `changes`, or dynamic tab ID). */
   activeSidePaneTabId: string;
+  /** Unified open tab ordering across built-in and dynamic side-pane tabs. */
+  sidePaneTabOrder: string[];
+  /** Dynamic closable top-level file preview tabs capped at `MAX_OPEN_FILE_TABS` (LRU eviction). */
+  fileTabs: FileSidePaneTab[];
+  /** Dynamic closable checkpoint diff review tabs capped at `MAX_OPEN_DIFF_TABS` (LRU eviction). */
+  diffTabs: DiffSidePaneTab[];
+  /** Bounded recently closed tab snapshots enabling quick restoration from the overview popover. */
+  recentClosedTabs: RecentClosedSidePaneTab[];
   /** Dynamic closable read-only subagent tabs capped at `MAX_OPEN_SUBAGENT_TABS` (LRU eviction). */
   subagentTabs: SubagentSidePaneTab[];
   /** Dynamic closable read-only side-chat tabs capped at `MAX_OPEN_SIDE_CHAT_TABS` (LRU eviction). */
@@ -74,22 +115,36 @@ export interface LayoutStoreState {
   browserTabs: BrowserSidePaneTab[];
   /** Optional open subagent directory tab owned by the active thread. */
   subagentDirectoryThreadId: string | null;
+  /** Opening timestamps for built-in (`files`, `changes`, `subagent-dir`) tabs currently open. */
+  builtinTabOpenedAt: Partial<
+    Record<"files" | "changes" | "subagent-dir", number>
+  >;
   sidePaneSize: number;
+  sidePaneFullView: boolean;
+  fullViewSurface: FullViewSurface;
   sidebarResizing: boolean;
   sidePaneResizing: boolean;
+  settingsSidebarCompactOverride: boolean | null;
   windowMaximized: boolean;
   setSidebarResizing: (resizing: boolean) => void;
   setSidePaneResizing: (resizing: boolean) => void;
+  setSettingsSidebarCompactOverride: (override: boolean | null) => void;
+  toggleSettingsSidebarCompact: (viewportCompact?: boolean) => void;
   setWindowMaximized: (maximized: boolean) => void;
   toggleSidebar: () => void;
+  toggleSidebarForView: (activeView: ShellView) => void;
   setSidebarOpen: (open: boolean) => void;
   setSidebarWidth: (width: number, viewportWidth?: number) => void;
   stepSidebarWidth: (deltaPx: number, viewportWidth?: number) => void;
   toggleSidePane: () => void;
   setSidePaneOpen: (open: boolean) => void;
-  setSidePaneTab: (tab: SidePaneTab) => void;
   setActiveSidePaneTabId: (tabId: string) => void;
+  openNewTabLauncher: () => void;
   openSidePaneTab: (tab: SidePaneTab) => void;
+  openFileTab: (input: OpenFileTabInput) => string;
+  closeFileTab: (tabId: string) => void;
+  openDiffTab: (input: OpenDiffTabInput) => string;
+  closeDiffTab: (tabId: string) => void;
   openSubagentTab: (input: OpenSubagentTabInput) => string;
   closeSubagentTab: (tabId: string) => void;
   openSideChatTab: (input: OpenSideChatTabInput) => string;
@@ -104,15 +159,25 @@ export interface LayoutStoreState {
   updateBrowserTabState: (
     tabId: string,
     patch: Partial<
-      Pick<BrowserSidePaneTab, "url" | "title" | "isLoading" | "navigationSeq">
+      Pick<
+        BrowserSidePaneTab,
+        "url" | "title" | "isLoading" | "navigationSeq" | "sourceFile"
+      >
     >,
   ) => void;
   closeBrowserTab: (tabId: string) => void;
   openSubagentDirectoryTab: (threadId: string) => string;
   closeSubagentDirectoryTab: () => void;
+  closeSidePaneTab: (tabId: string) => void;
+  closeOtherSidePaneTabs: (tabId: string) => void;
+  closeAllSidePaneTabs: () => void;
+  reopenClosedSidePaneTab: (closedId: string) => void;
   closeTabsForThread: (threadId: string) => SideChatSidePaneTab[];
   pruneDynamicTabsForThread: (activeThreadId: string | null) => void;
   setSidePaneSize: (size: number) => void;
+  toggleSidePaneFullView: () => void;
+  setSidePaneFullView: (fullView: boolean) => void;
+  setFullViewSurface: (surface: FullViewSurface) => void;
   applyNarrowViewportCollapse: (viewportWidth: number) => void;
 }
 
@@ -240,9 +305,95 @@ const PersistedLayoutStateSchema = z.object({
   sidebarOpen: z.boolean().optional(),
   sidebarWidth: z.number().optional(),
   sidePaneOpen: z.boolean().optional(),
-  sidePaneTab: z.enum(["files", "changes"]).optional(),
   sidePaneSize: z.number().optional(),
 });
+
+// Resolves the active tab ID when opening the side pane (launcher if empty, else existing or last tab).
+function resolveActiveOnOpen(state: LayoutStoreState): string {
+  if (state.sidePaneTabOrder.length === 0) return NEW_TAB_SIDE_PANE_ID;
+  const hasActive =
+    state.activeSidePaneTabId === NEW_TAB_SIDE_PANE_ID ||
+    state.sidePaneTabOrder.includes(state.activeSidePaneTabId);
+  return hasActive
+    ? state.activeSidePaneTabId
+    : state.sidePaneTabOrder[state.sidePaneTabOrder.length - 1];
+}
+
+// Builds side-pane visibility, built-in tab activation, and Full View surface actions.
+function createSidePaneVisibilityActions(
+  set: (
+    partial:
+      | Partial<LayoutStoreState>
+      | ((state: LayoutStoreState) => Partial<LayoutStoreState>),
+  ) => void,
+) {
+  return {
+    toggleSidePane: () =>
+      set((state) =>
+        state.sidePaneOpen
+          ? {
+              sidePaneOpen: false,
+              sidePaneFullView: false,
+              fullViewSurface: "side-pane",
+            }
+          : {
+              sidePaneOpen: true,
+              activeSidePaneTabId: resolveActiveOnOpen(state),
+            },
+      ),
+    setSidePaneOpen: (sidePaneOpen: boolean) =>
+      set((state) =>
+        sidePaneOpen
+          ? {
+              sidePaneOpen: true,
+              activeSidePaneTabId: resolveActiveOnOpen(state),
+            }
+          : {
+              sidePaneOpen: false,
+              sidePaneFullView: false,
+              fullViewSurface: "side-pane",
+            },
+      ),
+    openSidePaneTab: (sidePaneTab: SidePaneTab) =>
+      set((state) => {
+        const alreadyOpen = state.sidePaneTabOrder.includes(sidePaneTab);
+        return {
+          sidePaneOpen: true,
+          activeSidePaneTabId: sidePaneTab,
+          fullViewSurface: "side-pane",
+          sidePaneTabOrder: alreadyOpen
+            ? state.sidePaneTabOrder
+            : [...state.sidePaneTabOrder, sidePaneTab],
+          ...(!alreadyOpen
+            ? {
+                builtinTabOpenedAt: {
+                  ...state.builtinTabOpenedAt,
+                  [sidePaneTab]: Date.now(),
+                },
+              }
+            : {}),
+        };
+      }),
+    toggleSidePaneFullView: () =>
+      set((state) =>
+        state.sidePaneFullView
+          ? { sidePaneFullView: false, fullViewSurface: "side-pane" }
+          : {
+              sidePaneOpen: true,
+              sidePaneFullView: true,
+              fullViewSurface: "side-pane",
+            },
+      ),
+    setSidePaneFullView: (sidePaneFullView: boolean) =>
+      set({
+        sidePaneFullView,
+        fullViewSurface: "side-pane",
+        ...(sidePaneFullView ? { sidePaneOpen: true } : {}),
+      }),
+    setFullViewSurface: (fullViewSurface: FullViewSurface) =>
+      set({ fullViewSurface }),
+  };
+}
 
 export const useLayoutStore = create<LayoutStoreState>()(
   persist(
@@ -250,15 +401,22 @@ export const useLayoutStore = create<LayoutStoreState>()(
       sidebarOpen: true,
       sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
       sidePaneOpen: false,
-      sidePaneTab: "files",
-      activeSidePaneTabId: "files",
+      activeSidePaneTabId: NEW_TAB_SIDE_PANE_ID,
+      sidePaneTabOrder: [],
+      fileTabs: [],
+      diffTabs: [],
+      recentClosedTabs: [],
       subagentTabs: [],
       sideChatTabs: [],
       browserTabs: [],
       subagentDirectoryThreadId: null,
+      builtinTabOpenedAt: {},
       sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
+      sidePaneFullView: false,
+      fullViewSurface: "side-pane",
       sidebarResizing: false,
       sidePaneResizing: false,
+      settingsSidebarCompactOverride: null,
       windowMaximized: false,
 
       // Tracks transient left-sidebar pointer drag state so downstream canvases throttle reflows.
@@ -267,12 +425,35 @@ export const useLayoutStore = create<LayoutStoreState>()(
       // Tracks transient right side-pane drag/animation state so downstream canvases throttle reflows.
       setSidePaneResizing: (sidePaneResizing) => set({ sidePaneResizing }),
 
+      // Sets or clears the temporary manual override for the Settings icon-rail compact mode.
+      setSettingsSidebarCompactOverride: (settingsSidebarCompactOverride) =>
+        set({ settingsSidebarCompactOverride }),
+
+      // Toggles Settings sidebar between expanded rail and 68px icon rail until the breakpoint crosses.
+      toggleSettingsSidebarCompact: (viewportCompact) =>
+        set((state) => {
+          const current = resolveSettingsSidebarCompact(
+            state.settingsSidebarCompactOverride,
+            viewportCompact ?? isSettingsViewportCompact(),
+          );
+          return { settingsSidebarCompactOverride: !current };
+        }),
+
       // Tracks transient native window maximize state across TitleBar/WorkspaceSidePane remounts.
       setWindowMaximized: (windowMaximized) => set({ windowMaximized }),
 
       // Toggles left sidebar visibility while preserving current search state.
       toggleSidebar: () =>
         set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+
+      // Toggles Settings compact rail when in Settings view, or left sidebar visibility elsewhere.
+      toggleSidebarForView: (activeView) => {
+        if (activeView === "settings") {
+          get().toggleSettingsSidebarCompact();
+          return;
+        }
+        get().toggleSidebar();
+      },
 
       // Explicitly sets left sidebar visibility.
       setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
@@ -290,25 +471,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
           ),
         })),
 
-      // Toggles right sibling workspace side-pane visibility and persists the preference.
-      toggleSidePane: () =>
-        set((state) => ({ sidePaneOpen: !state.sidePaneOpen })),
-
-      // Sets right sibling workspace side-pane visibility explicitly and persists the preference.
-      setSidePaneOpen: (sidePaneOpen) => set({ sidePaneOpen }),
-
-      // Switches the active right side-pane tab (`files` or `changes`) and persists the selection.
-      setSidePaneTab: (sidePaneTab) =>
-        set({ sidePaneTab, activeSidePaneTabId: sidePaneTab }),
-
-      // Opens the right sibling side pane directly on a target built-in tab and persists both flags.
-      openSidePaneTab: (sidePaneTab) =>
-        set({
-          sidePaneOpen: true,
-          sidePaneTab,
-          activeSidePaneTabId: sidePaneTab,
-        }),
-
+      ...createSidePaneVisibilityActions(set),
       ...createDynamicSidePaneTabActions(set),
 
       // Persists a clamped right sibling side-pane percentage width after user drag resizing.
@@ -338,7 +501,13 @@ export const useLayoutStore = create<LayoutStoreState>()(
         }
         set({
           ...(widthChanged ? { sidebarWidth: clampedSidebarWidth } : {}),
-          ...(decision.collapseSidePane ? { sidePaneOpen: false } : {}),
+          ...(decision.collapseSidePane
+            ? {
+                sidePaneOpen: false,
+                sidePaneFullView: false,
+                fullViewSurface: "side-pane",
+              }
+            : {}),
           ...(decision.collapseSidebar ? { sidebarOpen: false } : {}),
         });
       },
@@ -350,7 +519,6 @@ export const useLayoutStore = create<LayoutStoreState>()(
         sidebarOpen: state.sidebarOpen,
         sidebarWidth: state.sidebarWidth,
         sidePaneOpen: state.sidePaneOpen,
-        sidePaneTab: state.sidePaneTab,
         sidePaneSize: state.sidePaneSize,
       }),
       merge: (persisted, current) => {
@@ -366,9 +534,10 @@ export const useLayoutStore = create<LayoutStoreState>()(
               ? clampSidebarWidth(parsed.data.sidebarWidth, viewportWidth)
               : current.sidebarWidth,
           sidePaneOpen: parsed.data.sidePaneOpen ?? current.sidePaneOpen,
-          sidePaneTab: parsed.data.sidePaneTab ?? current.sidePaneTab,
           activeSidePaneTabId:
-            parsed.data.sidePaneTab ?? current.activeSidePaneTabId,
+            current.sidePaneTabOrder.length === 0
+              ? NEW_TAB_SIDE_PANE_ID
+              : current.activeSidePaneTabId,
           sidePaneSize:
             parsed.data.sidePaneSize !== undefined
               ? clampSidePaneSize(parsed.data.sidePaneSize)

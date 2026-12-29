@@ -13,14 +13,14 @@ export interface DialogStoreState {
   aboutOpen: boolean;
   diagnosticBundleOpen: boolean;
   activeModalScopes: ReadonlySet<string>;
-  activeFloatingOverlays: ReadonlySet<string>;
+  activeFloatingOverlays: ReadonlyMap<string, HTMLElement | null>;
   setCommandPaletteOpen: (open: boolean) => void;
   setAboutOpen: (open: boolean) => void;
   setDiagnosticBundleOpen: (open: boolean) => void;
   enterModalScope: (scopeId: string) => void;
   leaveModalScope: (scopeId: string) => void;
   setModalScope: (scopeId: string, open: boolean) => void;
-  enterFloatingOverlay: (scopeId: string) => void;
+  enterFloatingOverlay: (scopeId: string, element?: HTMLElement | null) => void;
   leaveFloatingOverlay: (scopeId: string) => void;
 }
 
@@ -31,15 +31,6 @@ export function selectIsBlockingModalOpen(state: DialogStoreState): boolean {
     state.aboutOpen ||
     state.diagnosticBundleOpen ||
     state.activeModalScopes.size > 0
-  );
-}
-
-// Reusable selector checking whether any blocking modal or floating menu/popover occludes native child WebViews.
-export function selectIsNativeWebviewOccluded(
-  state: DialogStoreState,
-): boolean {
-  return (
-    selectIsBlockingModalOpen(state) || state.activeFloatingOverlays.size > 0
   );
 }
 
@@ -54,7 +45,7 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
   aboutOpen: false,
   diagnosticBundleOpen: false,
   activeModalScopes: new Set<string>(),
-  activeFloatingOverlays: new Set<string>(),
+  activeFloatingOverlays: new Map<string, HTMLElement | null>(),
 
   // Opens or closes the global Mod+K command palette and thread/file search dialog.
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
@@ -98,12 +89,17 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
       return { activeModalScopes: next };
     }),
 
-  // Marks one floating popover, select, or menu overlay open to hide native child WebViews beneath it.
-  enterFloatingOverlay: (scopeId) =>
+  // Tracks one open floating overlay element so native child WebViews yield only when overlapped.
+  enterFloatingOverlay: (scopeId, element = null) =>
     set((state) => {
-      if (state.activeFloatingOverlays.has(scopeId)) return state;
-      const next = new Set(state.activeFloatingOverlays);
-      next.add(scopeId);
+      if (
+        state.activeFloatingOverlays.has(scopeId) &&
+        state.activeFloatingOverlays.get(scopeId) === element
+      ) {
+        return state;
+      }
+      const next = new Map(state.activeFloatingOverlays);
+      next.set(scopeId, element);
       return { activeFloatingOverlays: next };
     }),
 
@@ -111,7 +107,7 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
   leaveFloatingOverlay: (scopeId) =>
     set((state) => {
       if (!state.activeFloatingOverlays.has(scopeId)) return state;
-      const next = new Set(state.activeFloatingOverlays);
+      const next = new Map(state.activeFloatingOverlays);
       next.delete(scopeId);
       return { activeFloatingOverlays: next };
     }),
@@ -134,15 +130,20 @@ export function useModalScope(scopeId: string, open: boolean): void {
   }, [instanceId, open, scopeId]);
 }
 
-// React hook registering an open floating overlay (popover/menu/select) without blocking global shortcuts.
-export function useFloatingOverlayScope(scopeId: string, open: boolean): void {
+// React hook registering an open floating overlay element (popover/menu/select/hovercard) for geometric occlusion checks.
+export function useFloatingOverlayScope(
+  scopeId: string,
+  open: boolean,
+  resolveElement?: () => HTMLElement | null,
+): void {
   const instanceId = useId();
   useEffect(() => {
     if (!open) return;
     const token = `${scopeId}:${instanceId}`;
-    useDialogStore.getState().enterFloatingOverlay(token);
+    const element = resolveElement ? resolveElement() : null;
+    useDialogStore.getState().enterFloatingOverlay(token, element);
     return () => {
       useDialogStore.getState().leaveFloatingOverlay(token);
     };
-  }, [instanceId, open, scopeId]);
+  }, [instanceId, open, resolveElement, scopeId]);
 }

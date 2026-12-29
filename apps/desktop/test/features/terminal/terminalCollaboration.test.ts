@@ -473,7 +473,7 @@ describe("terminal collaboration enhancements", () => {
       preferExternalEditor: false,
     });
     expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
-    expect(useLayoutStore.getState().sidePaneTab).toBe("files");
+    expect(useLayoutStore.getState().activeSidePaneTabId).toBe("files");
     expect(useWorkbenchSyncStore.getState().pendingFileOpen).toMatchObject({
       workspaceId: root.workspaceId,
       rootKey: root.rootKey,
