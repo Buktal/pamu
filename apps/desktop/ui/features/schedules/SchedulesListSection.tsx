@@ -202,7 +202,7 @@ function ScheduleTaskRow({
                 variant="ghost"
                 size="icon-md"
                 data-testid="schedule-row-menu-button"
-                aria-label={task.title}
+                aria-label={`${task.title} · ${t("extensions.mcp.moreActions")}`}
                 className="text-muted-foreground hover:text-foreground"
               />
             }
@@ -396,7 +396,10 @@ export function SchedulesListSection(props: SchedulesListSectionProps) {
                   onClick={props.onRefresh}
                 >
                   <RefreshCw
-                    className={cn(props.refreshing && "animate-spin")}
+                    className={cn(
+                      props.refreshing &&
+                        "animate-spin motion-reduce:animate-none",
+                    )}
                   />
                 </Button>
                 <Button
@@ -417,6 +420,25 @@ export function SchedulesListSection(props: SchedulesListSectionProps) {
               testId="schedules-search-empty"
               title={t("schedules.emptySearchTitle")}
               description={t("schedules.emptySearchDescription")}
+              action={
+                (props.searchQuery.trim().length > 0 ||
+                  props.workspaceFilter !== "all" ||
+                  props.statusFilter !== "all") && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="schedules-clear-filters"
+                    onClick={() => {
+                      props.onSearchChange("");
+                      props.onWorkspaceFilterChange("all");
+                      props.onStatusFilterChange("all");
+                    }}
+                  >
+                    {t("archive.clearFiltersAction")}
+                  </Button>
+                )
+              }
             />
           ) : (
             <SettingsCard testId="schedules-list-card">

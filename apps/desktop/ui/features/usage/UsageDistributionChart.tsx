@@ -125,6 +125,7 @@ export default function UsageDistributionChart({
                   hideLabel
                   indicator="line"
                   formatter={formatTooltipItem}
+                  className="border-border bg-popover shadow-md"
                 />
               }
             />
@@ -135,8 +136,8 @@ export default function UsageDistributionChart({
               innerRadius="56%"
               outerRadius="86%"
               paddingAngle={slices.length > 1 ? 2 : 0}
-              stroke="var(--surface)"
-              strokeWidth={2}
+              stroke="none"
+              strokeWidth={0}
               isAnimationActive={!prefersReducedMotion}
             >
               {slices.map((slice) => (

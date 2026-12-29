@@ -44,38 +44,63 @@ export function McpFailureDiagnosticBody({
         <span className="text-base font-medium text-foreground">
           {t("extensions.mcp.diagnosticTitle")}
         </span>
-        <span
-          data-testid="mcp-diagnostic-error-id"
-          className="rounded-md bg-destructive-surface px-2 py-0.5 font-mono text-xs font-medium text-destructive-surface-foreground"
-        >
-          {diagnostic.errorId}
-        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            data-testid="mcp-diagnostic-error-id"
+            className="rounded-md bg-destructive-surface px-2 py-0.5 font-mono text-xs font-medium text-destructive-surface-foreground"
+          >
+            {diagnostic.errorId}
+          </span>
+          {onCopyStderr && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="mcp-diagnostic-copy-stderr"
+              onClick={onCopyStderr}
+              className="h-6 gap-1 px-2 text-xs"
+            >
+              {copied ? (
+                <Check className="size-3 text-success" />
+              ) : (
+                <Copy className="size-3" />
+              )}
+              <span>
+                {copied
+                  ? t("extensions.mcp.copiedDiagnostic")
+                  : t("extensions.mcp.copyDiagnostic")}
+              </span>
+            </Button>
+          )}
+        </div>
       </div>
 
-      <p className="rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs break-words text-foreground">
+      <p className="rounded-md bg-surface-recessed px-2.5 py-1.5 font-mono text-xs break-words text-foreground">
         {cleanedSummary}
       </p>
 
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-muted-foreground">
-          {t("extensions.mcp.diagnosticStageLabel")}
-        </span>
-        <span
-          data-testid="mcp-diagnostic-stage"
-          className="font-medium text-foreground"
-        >
-          {t(`extensions.mcp.stageLabel.${diagnostic.failedStage}`)}
-        </span>
-      </div>
+      <dl className="flex flex-col divide-y divide-border/50">
+        <div className="flex items-baseline justify-between gap-2 py-1.5 first:pt-0">
+          <dt className="text-muted-foreground">
+            {t("extensions.mcp.diagnosticStageLabel")}
+          </dt>
+          <dd
+            data-testid="mcp-diagnostic-stage"
+            className="font-medium text-foreground"
+          >
+            {t(`extensions.mcp.stageLabel.${diagnostic.failedStage}`)}
+          </dd>
+        </div>
 
-      <div className="flex flex-col gap-1">
-        <span className="font-medium text-muted-foreground">
-          {t("extensions.mcp.diagnosticHintLabel")}
-        </span>
-        <p className="text-muted-foreground">
-          {t(failureHintKeyForKind(diagnostic.kind))}
-        </p>
-      </div>
+        <div className="flex flex-col gap-1 py-1.5 last:pb-0">
+          <dt className="font-medium text-muted-foreground">
+            {t("extensions.mcp.diagnosticHintLabel")}
+          </dt>
+          <dd className="text-muted-foreground">
+            {t(failureHintKeyForKind(diagnostic.kind))}
+          </dd>
+        </div>
+      </dl>
 
       {diagnostic.missingEnvVars.length > 0 && (
         <div className="flex flex-col gap-1">
@@ -97,35 +122,12 @@ export function McpFailureDiagnosticBody({
 
       {diagnostic.stderrTail && (
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-muted-foreground">
-              {t("extensions.mcp.diagnosticStderrLabel")}
-            </span>
-            {onCopyStderr && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                data-testid="mcp-diagnostic-copy-stderr"
-                onClick={onCopyStderr}
-                className="h-6 gap-1 px-2 text-xs"
-              >
-                {copied ? (
-                  <Check className="size-3 text-success" />
-                ) : (
-                  <Copy className="size-3" />
-                )}
-                <span>
-                  {copied
-                    ? t("extensions.mcp.copiedDiagnostic")
-                    : t("extensions.mcp.copyDiagnostic")}
-                </span>
-              </Button>
-            )}
-          </div>
+          <span className="font-medium text-muted-foreground">
+            {t("extensions.mcp.diagnosticStderrLabel")}
+          </span>
           <pre
             data-testid="mcp-diagnostic-stderr"
-            className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg border border-border-subtle bg-surface p-2.5 font-mono text-xs text-foreground"
+            className="max-h-36 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-lg bg-surface-recessed p-2.5 font-mono text-xs text-foreground"
           >
             {diagnostic.stderrTail}
           </pre>

@@ -20,11 +20,7 @@ import {
 } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { CommandArgsEditor } from "@/components/command-args";
-import {
-  AppSelect,
-  FormFieldError,
-  FormFieldLabel,
-} from "@/components/FormField";
+import { FormFieldError, FormFieldLabel } from "@/components/FormField";
 import {
   AppDialogBody,
   AppDialogContent,
@@ -32,6 +28,7 @@ import {
   AppDialogHeader,
   AppDialogTitle,
 } from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
 import { SecretField, type SecretFieldDraft } from "@/components/secret-field";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Dialog } from "@/components/ui/dialog";
@@ -353,17 +350,12 @@ function RemoteTransportFields({
         />
       </div>
 
-      <div className="flex flex-col gap-1.5">
-        <FormFieldLabel htmlFor="mcp-form-auth">
-          {t("extensions.mcp.form.authLabel")}
-        </FormFieldLabel>
-        <AppSelect<ExternalMcpFormDraft["authKind"]>
-          id="mcp-form-auth"
+      <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-4">
+        <FormFieldLabel>{t("extensions.mcp.form.authLabel")}</FormFieldLabel>
+        <SegmentedControl<ExternalMcpFormDraft["authKind"]>
           testId="mcp-form-auth"
           value={draft.authKind}
           ariaLabel={t("extensions.mcp.form.authLabel")}
-          align="start"
-          triggerClassName="w-full"
           onValueChange={(authKind) => onPatch({ authKind })}
           options={[
             { value: "none", label: t("extensions.mcp.form.authNone") },
@@ -460,9 +452,9 @@ export function ExternalMcpFormDialogBody({
     <form
       onSubmit={handleSubmit}
       data-testid="external-mcp-form-body"
-      className="flex min-h-0 flex-1 flex-col gap-4"
+      className="flex min-h-0 flex-1 flex-col"
     >
-      <AppDialogHeader>
+      <AppDialogHeader flush>
         <AppDialogTitle>
           {mode === "edit"
             ? t("extensions.mcp.editServer")
@@ -470,7 +462,7 @@ export function ExternalMcpFormDialogBody({
         </AppDialogTitle>
       </AppDialogHeader>
 
-      <AppDialogBody className="-mx-5 flex flex-col gap-4 px-5 py-1">
+      <AppDialogBody className="flex flex-col gap-4 px-5 py-4">
         <div className="flex flex-col gap-1.5">
           <FormFieldLabel htmlFor="mcp-form-name">
             {t("extensions.mcp.form.nameLabel")}
@@ -485,17 +477,14 @@ export function ExternalMcpFormDialogBody({
           />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <FormFieldLabel htmlFor="mcp-form-transport">
+        <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-4">
+          <FormFieldLabel>
             {t("extensions.mcp.form.transportLabel")}
           </FormFieldLabel>
-          <AppSelect<ExternalMcpTransportKind>
-            id="mcp-form-transport"
+          <SegmentedControl<ExternalMcpTransportKind>
             testId="mcp-form-transport"
             value={draft.transportKind}
             ariaLabel={t("extensions.mcp.form.transportLabel")}
-            align="start"
-            triggerClassName="w-full"
             onValueChange={(transportKind) => patchDraft({ transportKind })}
             options={[
               {
@@ -514,26 +503,31 @@ export function ExternalMcpFormDialogBody({
           />
         </div>
 
-        {draft.transportKind === "stdio" ? (
-          <StdioTransportFields
-            draft={draft}
-            hostActionsAvailable={hostActionsAvailable}
-            onBrowseExecutable={onBrowseExecutable}
-            onBrowseDirectory={onBrowseDirectory}
-            onPatch={patchDraft}
-          />
-        ) : (
-          <RemoteTransportFields draft={draft} onPatch={patchDraft} />
+        <div className="flex flex-col gap-4 border-t border-border-subtle pt-4">
+          {draft.transportKind === "stdio" ? (
+            <StdioTransportFields
+              draft={draft}
+              hostActionsAvailable={hostActionsAvailable}
+              onBrowseExecutable={onBrowseExecutable}
+              onBrowseDirectory={onBrowseDirectory}
+              onPatch={patchDraft}
+            />
+          ) : (
+            <RemoteTransportFields draft={draft} onPatch={patchDraft} />
+          )}
+        </div>
+
+        {validationError && (
+          <FormFieldError data-testid="mcp-form-validation-error">
+            {validationError}
+          </FormFieldError>
         )}
       </AppDialogBody>
 
-      {validationError && (
-        <FormFieldError data-testid="mcp-form-validation-error">
-          {validationError}
-        </FormFieldError>
-      )}
-
-      <AppDialogFooter className="shrink-0 items-center gap-2 sm:justify-between">
+      <AppDialogFooter
+        flush={false}
+        className="shrink-0 items-center gap-2 sm:justify-between"
+      >
         <div className="inline-flex items-center gap-2">
           <ToggleSwitch
             checked={draft.enabled}
@@ -596,7 +590,7 @@ export function ExternalMcpFormDialog({
         if (!nextOpen) onClose();
       }}
     >
-      <AppDialogContent className="flex max-h-[85dvh] flex-col gap-4 overflow-hidden sm:max-w-xl">
+      <AppDialogContent className="flex max-h-[85dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         <ExternalMcpFormDialogBody
           key={buildExternalMcpFormKey(open, editingConfig)}
           mode={editingConfig ? "edit" : "create"}

@@ -90,15 +90,29 @@ function UsageSummaryStrip({
     `${t("usage.bucketReasoning")}: ${summary.tokens.reasoningTokens.toLocaleString()}`,
   ].join(" · ");
 
+  const mixedConfidenceParts = [
+    summary.cost.knownCostTurns > 0
+      ? t("usage.cardMixedKnownPart", { count: summary.cost.knownCostTurns })
+      : null,
+    summary.cost.estimatedCostTurns > 0
+      ? t("usage.cardMixedEstimatedPart", {
+          count: summary.cost.estimatedCostTurns,
+        })
+      : null,
+    summary.cost.unknownCostTurns > 0
+      ? t("usage.cardMixedUnknownPart", {
+          count: summary.cost.unknownCostTurns,
+        })
+      : null,
+  ].filter(Boolean);
+
   const costTitle =
     summary.cost.confidence === "unknown"
       ? t("usage.cardUnknownCostHint")
       : [
-          t("usage.cardMixedConfidenceHint", {
-            known: summary.cost.knownCostTurns,
-            estimated: summary.cost.estimatedCostTurns,
-            unknown: summary.cost.unknownCostTurns,
-          }),
+          mixedConfidenceParts.length > 0
+            ? mixedConfidenceParts.join(" · ")
+            : null,
           summary.cost.cacheSavingsNanodollars > 0
             ? t("usage.cardCacheSavings", {
                 amount: formatSavingsUsd(summary.cost.cacheSavingsNanodollars),
@@ -256,7 +270,7 @@ export function UsageDashboardBody({
 
       <ActivityHeatmap days={lifetime.heatmapDays} anchorDate={anchorDate} />
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-6">
         <h2 className="text-base font-medium text-foreground">
           {t("usage.timeRangeTitle")}
         </h2>
@@ -265,7 +279,7 @@ export function UsageDashboardBody({
           onValueChange={onDateRangeChange}
           ariaLabel={t("usage.timeRangeTitle")}
           size="sm"
-          variant="pill"
+          variant="recessed"
           testId="usage-date-range-control"
           options={DATE_RANGES.map((opt) => ({
             value: opt.value,

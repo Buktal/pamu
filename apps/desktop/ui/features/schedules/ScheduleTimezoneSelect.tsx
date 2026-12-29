@@ -5,7 +5,7 @@
  */
 
 import { cn } from "cn";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown, Search, X } from "lucide-react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
@@ -13,6 +13,7 @@ import {
   AppInputGroup,
   AppInputGroupInput,
   InputGroupAddon,
+  InputGroupButton,
 } from "@/components/FormField";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
@@ -136,6 +137,20 @@ export function ScheduleTimezoneSelect({
               onKeyDown={picker.handleKeyDown}
               className="text-sm"
             />
+            {picker.query.length > 0 && (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={t("sidebar.clearSearch")}
+                  onClick={() => {
+                    picker.handleSearchChange("");
+                    picker.inputRef.current?.focus();
+                  }}
+                >
+                  <X className="size-3" />
+                </InputGroupButton>
+              </InputGroupAddon>
+            )}
           </AppInputGroup>
         </div>
 

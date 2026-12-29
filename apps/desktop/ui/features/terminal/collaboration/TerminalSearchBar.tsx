@@ -9,6 +9,7 @@ import {
   CaseSensitive,
   ChevronDown,
   ChevronUp,
+  CircleX,
   Regex,
   Search,
   X,
@@ -131,7 +132,7 @@ export function TerminalSearchBar({
     <search
       data-testid="terminal-search-bar"
       aria-label={t("terminal.searchLabel")}
-      className="flex max-w-full items-center gap-0.5 overflow-hidden rounded-xl border border-border bg-popover px-2 py-1 text-popover-foreground shadow-composer-soft focus-within:border-border-hover focus-within:ring-2 focus-within:ring-ring/50"
+      className="flex max-w-full items-center gap-0.5 overflow-hidden rounded-xl border border-border bg-popover px-2 py-1 text-popover-foreground shadow-md focus-within:border-border-hover focus-within:ring-2 focus-within:ring-ring/50"
     >
       <Search className="size-3.5 shrink-0 text-subtle-foreground" />
       <Input
@@ -152,6 +153,7 @@ export function TerminalSearchBar({
         onKeyDown={handleKeyDown}
         placeholder={t("terminal.searchPlaceholder")}
         aria-label={t("terminal.searchLabel")}
+        aria-invalid={hasQuery && !regexValid}
         className="h-7 w-28 min-w-16 flex-1 border-0 bg-transparent px-0.5 text-sm text-foreground shadow-none placeholder:text-subtle-foreground focus-visible:ring-0 sm:w-44 dark:bg-transparent"
       />
 
@@ -168,7 +170,7 @@ export function TerminalSearchBar({
           }}
           className="shrink-0 text-muted-foreground hover:text-foreground"
         >
-          <X />
+          <CircleX />
         </Button>
       )}
 

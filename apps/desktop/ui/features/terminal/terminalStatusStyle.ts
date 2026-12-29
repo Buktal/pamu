@@ -14,46 +14,30 @@ import type { TerminalConnectionState } from "./terminalViewportController";
 
 export interface TerminalStatusTokens {
   dotClass: string;
-  badgeClass: string;
 }
 
-// Maps one terminal session lifecycle state to semantic dot and badge token classes from App.css.
+// Maps one terminal session lifecycle state to semantic dot token classes from App.css.
 export function getTerminalStatusTokens(
   session: TerminalSessionInfo,
   isReconnecting: boolean,
 ): TerminalStatusTokens {
   if (isReconnecting) {
-    return {
-      dotClass: "bg-info",
-      badgeClass: "bg-info-surface text-info-surface-foreground",
-    };
+    return { dotClass: "bg-info" };
   }
   if (session.status === "starting") {
-    return {
-      dotClass: "bg-info",
-      badgeClass: "bg-surface text-muted-foreground",
-    };
+    return { dotClass: "bg-info" };
   }
   if (session.status === "running") {
-    return {
-      dotClass: "bg-success",
-      badgeClass: "bg-success-surface text-success-surface-foreground",
-    };
+    return { dotClass: "bg-success" };
   }
   const hasFailureExit =
     session.status === "error" ||
     Boolean(session.exitSignal) ||
     (session.exitCode !== null && session.exitCode !== 0);
   if (hasFailureExit) {
-    return {
-      dotClass: "bg-destructive",
-      badgeClass: "bg-destructive-surface text-destructive-surface-foreground",
-    };
+    return { dotClass: "bg-destructive" };
   }
-  return {
-    dotClass: "bg-muted-foreground",
-    badgeClass: "bg-surface text-muted-foreground",
-  };
+  return { dotClass: "bg-muted-foreground" };
 }
 
 // Formats the localized inline notice message for global capacity limit, write-size limit, or action errors.

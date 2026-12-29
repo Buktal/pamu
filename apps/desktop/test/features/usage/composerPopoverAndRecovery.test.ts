@@ -4,7 +4,7 @@
  * auto-dismiss logic, and `TurnFailureCard` rate-limit reset hint.
  */
 import { describe, expect, test } from "bun:test";
-import type { FailureDetail, ThreadUsageSummary, Turn } from "@pamu/contracts";
+import type { FailureDetail, ThreadUsageSummary } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -12,37 +12,8 @@ import {
   ContextUsagePopoverBody,
   deriveContextUsageRingModel,
 } from "@/features/threads/composer";
-import {
-  findLatestRecoverableTurnFailure,
-  TurnFailureRecoveryBanner,
-} from "@/features/threads/TurnFailureRecoveryBanner";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import i18n from "@/i18n";
-
-function makeTurn(overrides: Partial<Turn> = {}): Turn {
-  return {
-    id: "turn-1",
-    kind: "standard",
-    ordinal: 1,
-    instanceId: "claude",
-    provider: "claude",
-    modelId: "claude-sonnet-4-6",
-    prompt: "Explain this diff",
-    response: "",
-    status: "failed",
-    permissionMode: "ask",
-    attachments: [],
-    references: [],
-    error: "Rate limit hit",
-    items: [],
-    failure: null,
-    checkpoint: null,
-    startedAt: 1_765_000_000_000,
-    completedAt: 1_765_000_002_000,
-    skills: [],
-    ...overrides,
-  };
-}
 
 function makeFailure(overrides: Partial<FailureDetail> = {}): FailureDetail {
   return {
@@ -183,68 +154,37 @@ describe("Composer Context + Thread Usage Popover", () => {
   });
 });
 
-describe("In-thread TurnFailureRecoveryBanner and TurnFailureCard", () => {
-  test("findLatestRecoverableTurnFailure filters by category, dismiss state, and auto-clears on newer turns", () => {
-    const failedRl = makeTurn({
-      id: "turn-rl",
-      status: "failed",
-      failure: makeFailure({ category: "rate_limit" }),
-    });
-    expect(findLatestRecoverableTurnFailure(failedRl, new Set())?.turn.id).toBe(
-      "turn-rl",
-    );
-    expect(
-      findLatestRecoverableTurnFailure(failedRl, new Set(["turn-rl"])),
-    ).toBeNull();
-
-    const failedInternal = makeTurn({
-      id: "turn-int",
-      status: "failed",
-      failure: makeFailure({ category: "internal" }),
-    });
-    expect(
-      findLatestRecoverableTurnFailure(failedInternal, new Set()),
-    ).toBeNull();
-
-    const newerRunning = makeTurn({
-      id: "turn-next",
-      status: "running",
-      failure: null,
-    });
-    expect(
-      findLatestRecoverableTurnFailure(newerRunning, new Set()),
-    ).toBeNull();
-  });
-
-  test("renders rate_limit banner with countdown, manual Retry, and Switch Provider CTA", async () => {
+describe("In-thread TurnFailureCard recovery", () => {
+  test("renders rate_limit failure card with countdown, manual Retry, and Switch Provider CTA", async () => {
     const failure = makeFailure({
       category: "rate_limit",
       resetAtMs: 1_765_000_120_000,
     });
     const html = await renderInLocale(
       "en-US",
-      createElement(TurnFailureRecoveryBanner, {
-        turn: makeTurn({ failure }),
-        failure,
-        instanceId: "claude",
-        canSwitchProvider: true,
+      createElement(TurnFailureCard, {
+        detail: failure,
+        canRetry: true,
         retryDisabled: false,
         onRetry: () => {},
-        onSwitchProvider: () => {},
-        onOpenMarketplace: () => {},
-        onDismiss: () => {},
+        recovery: {
+          instanceId: "claude",
+          canSwitchProvider: true,
+          onSwitchProvider: () => {},
+          onOpenMarketplace: () => {},
+        },
         nowMs: 1_765_000_000_000,
       }),
     );
 
     expect(html).toContain('data-failure-category="rate_limit"');
     expect(html).toContain("Resets in ~2m");
-    expect(html).toContain('data-testid="recovery-banner-retry"');
-    expect(html).toContain('data-testid="recovery-banner-switch-provider"');
-    expect(html).not.toContain('data-testid="recovery-banner-reprobe"');
+    expect(html).toContain('data-testid="turn-failure-retry-button"');
+    expect(html).toContain('data-testid="turn-failure-switch-provider-button"');
+    expect(html).not.toContain('data-testid="turn-failure-reprobe-button"');
   });
 
-  test("renders network/auth banner with Pamu Error ID, Retry, Re-probe, and Agent Marketplace actions", async () => {
+  test("renders auth failure card with Retry, Re-probe, and Agent Marketplace actions", async () => {
     const failure = makeFailure({
       category: "auth",
       summary: "OAuth session expired",
@@ -253,24 +193,24 @@ describe("In-thread TurnFailureRecoveryBanner and TurnFailureCard", () => {
     });
     const html = await renderInLocale(
       "en-US",
-      createElement(TurnFailureRecoveryBanner, {
-        turn: makeTurn({ failure }),
-        failure,
-        instanceId: "codex",
-        canSwitchProvider: true,
+      createElement(TurnFailureCard, {
+        detail: failure,
+        canRetry: true,
         retryDisabled: false,
         onRetry: () => {},
-        onSwitchProvider: () => {},
-        onOpenMarketplace: () => {},
-        onDismiss: () => {},
+        recovery: {
+          instanceId: "codex",
+          canSwitchProvider: true,
+          onSwitchProvider: () => {},
+          onOpenMarketplace: () => {},
+        },
       }),
     );
 
     expect(html).toContain('data-failure-category="auth"');
-    expect(html).toContain("PM-AUTH-7777");
     expect(html).toContain("OAuth session expired");
-    expect(html).toContain('data-testid="recovery-banner-reprobe"');
-    expect(html).toContain('data-testid="recovery-banner-open-marketplace"');
+    expect(html).toContain('data-testid="turn-failure-reprobe-button"');
+    expect(html).toContain('data-testid="turn-failure-marketplace-button"');
   });
 
   test("TurnFailureCard displays rate-limit reset hint when future resetAtMs is present", async () => {

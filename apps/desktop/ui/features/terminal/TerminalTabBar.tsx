@@ -22,6 +22,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
+import { useHorizontalScrollFade } from "@/components/motion";
 import {
   AppTooltipContent,
   Tooltip,
@@ -331,10 +332,16 @@ export function TerminalTabBar({
 }: TerminalTabBarProps) {
   const { t } = useTranslation();
   const isReconnecting = connectionState === "reconnecting";
+  const { scrollRef, fadeLeft, fadeRight } = useHorizontalScrollFade();
 
   return (
     <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-terminal-background px-2.5 select-none">
-      <div className="pamu-scrollbar-hidden flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div
+        ref={scrollRef}
+        data-fade-left={String(fadeLeft)}
+        data-fade-right={String(fadeRight)}
+        className="pamu-scrollbar-hidden pamu-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+      >
         <ClosableTabs
           value={activeSession?.terminalId ?? null}
           onValueChange={onSelectTab}

@@ -87,7 +87,7 @@ export function ExtensionsDiagnosticsAlert({
       </CollapsibleTrigger>
 
       <SmoothCollapsibleContent>
-        <ul className="flex max-h-44 flex-col gap-2 overflow-y-auto border-t border-warning/25 px-3 py-2.5 text-sm [scrollbar-gutter:stable]">
+        <ul className="flex max-h-44 flex-col gap-2 overflow-y-auto border-t border-warning/25 px-3 py-2.5 text-sm">
           {diagnostics.map((item, index) => {
             const labelKey = DIAGNOSTIC_CODE_LABEL_KEYS[item.code];
             const codeLabel = labelKey ? t(labelKey) : item.code;

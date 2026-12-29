@@ -102,7 +102,7 @@ export const extensionsLocale = defineLocaleBundle({
       composerSkillSearchHint: "输入内容以搜索技能",
       skillIncompatibleWithAgent: "当前所选智能体不支持技能 {{token}}",
       skillScopeInline: {
-        user_global: "用户",
+        user_global: "全局",
         workspace: "工作区",
         provider_native: "内置",
       },
@@ -270,7 +270,7 @@ export const extensionsLocale = defineLocaleBundle({
       workspaceTrust: {
         title: "信任此工作区？",
         description:
-          "智能体将按对话权限读写此目录，并默认加载工作区内的项目配置、Hooks、扩展与外部 MCP。",
+          "智能体将按对话权限读写此目录，并自动执行或加载工作区内的项目配置、钩子、扩展与工作区 MCP 服务。",
         cancel: "取消",
         confirm: "信任工作区",
       },
@@ -373,7 +373,7 @@ export const extensionsLocale = defineLocaleBundle({
       skillIncompatibleWithAgent:
         "Skill {{token}} is not available for the selected agent",
       skillScopeInline: {
-        user_global: "User",
+        user_global: "Global",
         workspace: "Workspace",
         provider_native: "Built-in",
       },
@@ -553,7 +553,7 @@ export const extensionsLocale = defineLocaleBundle({
       workspaceTrust: {
         title: "Trust this workspace?",
         description:
-          "Agents can access this folder under each chat's permission mode and natively load project configs, hooks, extensions, and workspace MCP servers.",
+          "Agents can access this folder under each chat's permission mode and automatically load or run project configs, hooks, extensions, and workspace MCP servers.",
         cancel: "Cancel",
         confirm: "Trust workspace",
       },
