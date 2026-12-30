@@ -40,6 +40,7 @@ import {
 import { CommandFailure } from "@/agent/errors";
 import {
   closeWindow,
+  isWindowMinimized,
   minimizeWindow,
   openExternalUrl,
   requestUnfocusedAttention,
@@ -371,6 +372,12 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
             detail: "minimize denied",
             errorId: "err-win-1",
           }),
+        isMinimized: () =>
+          Promise.reject({
+            code: "host_command_failed",
+            detail: "isMinimized denied",
+            errorId: "err-win-6",
+          }),
         toggleMaximize: () =>
           Promise.reject({
             code: "host_command_failed",
@@ -401,6 +408,7 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
 
     for (const [fn, expectedId] of [
       [() => minimizeWindow(), "err-win-1"],
+      [() => isWindowMinimized(), "err-win-6"],
       [() => toggleMaximizeWindow(), "err-win-2"],
       [() => closeWindow(), "err-win-4"],
       [() => subscribeWindowMaximized(() => {}), "err-win-3"],

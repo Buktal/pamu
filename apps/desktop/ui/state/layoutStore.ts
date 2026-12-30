@@ -178,7 +178,10 @@ export interface LayoutStoreState {
   toggleSidePaneFullView: () => void;
   setSidePaneFullView: (fullView: boolean) => void;
   setFullViewSurface: (surface: FullViewSurface) => void;
-  applyNarrowViewportCollapse: (viewportWidth: number) => void;
+  applyNarrowViewportCollapse: (
+    viewportWidth: number,
+    viewportHeight?: number,
+  ) => void;
 }
 
 export interface ShellPaneVisibility {
@@ -247,16 +250,38 @@ export function clampSidebarWidth(
   return Math.round(clamp(width, MIN_SIDEBAR_WIDTH, max));
 }
 
+// Returns whether viewport dimensions represent a real, non-zero visible window suitable for responsive collapse.
+function isValidCollapseViewport(
+  viewportWidth: number,
+  viewportHeight?: number,
+): boolean {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return false;
+  if (
+    viewportHeight !== undefined &&
+    (!Number.isFinite(viewportHeight) || viewportHeight <= 0)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 // Evaluates sequential narrow-window auto-collapse: close side pane if main < 480px, then sidebar if still < 360px.
 export function evaluateNarrowViewportCollapse(params: {
   viewportWidth: number;
+  viewportHeight?: number;
   sidebarOpen: boolean;
   sidebarWidth: number;
   sidePaneOpen: boolean;
   sidePaneSize: number;
 }): NarrowCollapseDecision {
-  const { viewportWidth, sidebarOpen, sidebarWidth, sidePaneOpen } = params;
-  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+  const {
+    viewportWidth,
+    viewportHeight,
+    sidebarOpen,
+    sidebarWidth,
+    sidePaneOpen,
+  } = params;
+  if (!isValidCollapseViewport(viewportWidth, viewportHeight)) {
     return { collapseSidePane: false, collapseSidebar: false };
   }
   const activeSidebarPx = sidebarOpen
@@ -478,7 +503,10 @@ export const useLayoutStore = create<LayoutStoreState>()(
       setSidePaneSize: (size) => set({ sidePaneSize: clampSidePaneSize(size) }),
 
       // Applies narrow-window auto-collapse in priority order (side pane first, then sidebar) and clamps sidebar width.
-      applyNarrowViewportCollapse: (viewportWidth) => {
+      applyNarrowViewportCollapse: (viewportWidth, viewportHeight) => {
+        if (!isValidCollapseViewport(viewportWidth, viewportHeight)) {
+          return;
+        }
         const state = get();
         const clampedSidebarWidth = clampSidebarWidth(
           state.sidebarWidth,
@@ -486,6 +514,7 @@ export const useLayoutStore = create<LayoutStoreState>()(
         );
         const decision = evaluateNarrowViewportCollapse({
           viewportWidth,
+          viewportHeight,
           sidebarOpen: state.sidebarOpen,
           sidebarWidth: clampedSidebarWidth,
           sidePaneOpen: state.sidePaneOpen,

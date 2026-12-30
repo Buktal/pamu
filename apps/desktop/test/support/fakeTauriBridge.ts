@@ -29,6 +29,7 @@ export type FakeCommandHandler = (
 export interface FakeTauriBridgeOptions {
   isTauri?: boolean;
   initialMaximized?: boolean;
+  initialMinimized?: boolean;
   handlers?: Record<string, FakeCommandHandler>;
 }
 
@@ -38,6 +39,7 @@ export interface FakeTauriBridge {
   invokes: RecordedInvoke[];
   windowCalls: string[];
   setMaximized(next: boolean): void;
+  setMinimized(next: boolean): void;
   emitResize(): Promise<void>;
   emitDragDrop(event: TauriWindowDragDropEvent): void;
   emit(event: string, payload: unknown): void;
@@ -115,19 +117,28 @@ function runMockTauriCallback(
   });
 }
 
-// Builds the in-memory TauriWindowPort plus its manual resize/drag-drop/maximize controls.
-function createFakeWindowPort(initialMaximized: boolean) {
+// Builds the in-memory TauriWindowPort plus its manual resize/drag-drop/maximize/minimize controls.
+function createFakeWindowPort(
+  initialMaximized: boolean,
+  initialMinimized: boolean,
+) {
   const windowCalls: string[] = [];
   const resizeListeners = new Set<() => void | Promise<void>>();
   const dragDropListeners = new Set<
     (event: TauriWindowDragDropEvent) => void
   >();
   let maximized = initialMaximized;
+  let minimized = initialMinimized;
 
   const port: TauriWindowPort = {
-    // Records a minimize call without touching the tracked maximized state.
+    // Records a minimize call and marks the tracked minimized state without touching maximized state.
     async minimize() {
       windowCalls.push("minimize");
+      minimized = true;
+    },
+    // Returns the tracked minimized state.
+    async isMinimized() {
+      return minimized;
     },
     // Records a toggle call and flips the tracked maximized state.
     async toggleMaximize() {
@@ -165,6 +176,10 @@ function createFakeWindowPort(initialMaximized: boolean) {
     setMaximized(next: boolean) {
       maximized = next;
     },
+    // Overrides the tracked minimized state reported by the fake window port.
+    setMinimized(next: boolean) {
+      minimized = next;
+    },
     // Invokes every registered resize listener in registration order.
     async emitResize() {
       for (const listener of [...resizeListeners]) {
@@ -187,7 +202,10 @@ function createFakeTauriRuntime(
   const invokes: RecordedInvoke[] = [];
   const eventListeners = new Map<string, Set<number>>();
   const handlers = options.handlers ?? {};
-  const fakeWindow = createFakeWindowPort(options.initialMaximized ?? false);
+  const fakeWindow = createFakeWindowPort(
+    options.initialMaximized ?? false,
+    options.initialMinimized ?? false,
+  );
   let uuidSeq = 0;
 
   const bridge: TauriBridge = {
@@ -252,6 +270,7 @@ function createFakeTauriRuntime(
     invokes,
     windowCalls: fakeWindow.windowCalls,
     setMaximized: fakeWindow.setMaximized,
+    setMinimized: fakeWindow.setMinimized,
     emitResize: fakeWindow.emitResize,
     emitDragDrop: fakeWindow.emitDragDrop,
     // Delivers one payload synchronously through `@tauri-apps/api/mocks` callbacks for every active listener.
