@@ -80,6 +80,9 @@ interface ExternalMcpDialogsProps {
   snapshot: WorkspaceExtensionsSnapshot;
   busy: boolean;
   onSubmitCreate: (input: CreateExternalMcpServerInput) => Promise<void>;
+  onSubmitCreateBatch: (
+    inputs: CreateExternalMcpServerInput[],
+  ) => Promise<void>;
   onSubmitUpdate: (input: UpdateExternalMcpServerInput) => Promise<void>;
   onCloseForm: () => void;
   onSubmitImport: (request: ImportNativeMcpServerRequest) => Promise<void>;
@@ -98,6 +101,7 @@ function ExternalMcpDialogs({
   snapshot,
   busy,
   onSubmitCreate,
+  onSubmitCreateBatch,
   onSubmitUpdate,
   onCloseForm,
   onSubmitImport,
@@ -114,6 +118,7 @@ function ExternalMcpDialogs({
         editingConfig={editingConfig}
         submitting={busy}
         onSubmitCreate={onSubmitCreate}
+        onSubmitCreateBatch={onSubmitCreateBatch}
         onSubmitUpdate={onSubmitUpdate}
         onClose={onCloseForm}
       />
@@ -241,6 +246,15 @@ export function ExternalMcpSection({
   const handleCreate = (input: CreateExternalMcpServerInput) =>
     runBusyMutation(async () => {
       await createExternalMcpServer(input);
+      setFormOpen(false);
+      await invalidateAll();
+    });
+
+  const handleCreateBatch = (inputs: CreateExternalMcpServerInput[]) =>
+    runBusyMutation(async () => {
+      for (const input of inputs) {
+        await createExternalMcpServer(input);
+      }
       setFormOpen(false);
       await invalidateAll();
     });
@@ -374,6 +388,7 @@ export function ExternalMcpSection({
         snapshot={snapshot}
         busy={busy}
         onSubmitCreate={handleCreate}
+        onSubmitCreateBatch={handleCreateBatch}
         onSubmitUpdate={handleUpdate}
         onCloseForm={() => {
           setFormOpen(false);

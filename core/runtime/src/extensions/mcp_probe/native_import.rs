@@ -42,7 +42,10 @@ pub fn resolve_native_mcp_import_input_with_roots(
     let discovered = discover_provider_native_mcps_with_roots(roots, Some(&provider));
     let entry = discovered
         .iter()
-        .find(|item| item.name.eq_ignore_ascii_case(source_name))
+        .find(|item| {
+            item.provider.eq_ignore_ascii_case(&provider)
+                && item.name.eq_ignore_ascii_case(source_name)
+        })
         .ok_or_else(|| ExtensionsError::NotFound(format!("native:{provider}:{source_name}")))?;
     let preview = build_native_import_preview(entry, false);
     build_native_mcp_import_input(&preview, request)

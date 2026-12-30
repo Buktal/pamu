@@ -72,6 +72,7 @@ pub enum ProjectRuleScope {
 pub enum ProjectRuleEffectiveness {
     Active,
     OtherProvider,
+    DiscoveredOnly,
     Unreadable,
 }
 

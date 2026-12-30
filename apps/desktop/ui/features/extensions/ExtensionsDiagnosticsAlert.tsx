@@ -27,6 +27,9 @@ const DIAGNOSTIC_CODE_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
     "extensions.diagnosticCode.skill_frontmatter_invalid",
   skills_truncated: "extensions.diagnosticCode.skills_truncated",
   symlink_escape: "extensions.diagnosticCode.symlink_escape",
+  native_mcp_parse_failed: "extensions.diagnosticCode.native_mcp_parse_failed",
+  native_mcp_too_large: "extensions.diagnosticCode.native_mcp_too_large",
+  native_mcp_unreadable: "extensions.diagnosticCode.native_mcp_unreadable",
 };
 
 export interface ExtensionsDiagnosticsAlertProps {

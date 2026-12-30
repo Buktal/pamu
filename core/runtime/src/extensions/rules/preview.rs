@@ -129,11 +129,23 @@ fn read_bounded_utf8_preview(path: &Path, max_bytes: usize) -> io::Result<(Strin
     Ok((preview, size_bytes, exceeded))
 }
 
-/// Determines whether a readable rule is active for `active_provider` or recognized only by others.
+/// Returns whether `recognized_by` contains exclusively external IDE identifiers not injected by Pamu.
+pub(super) fn is_ide_only_rule(recognized_by: &[&str]) -> bool {
+    !recognized_by.is_empty()
+        && recognized_by
+            .iter()
+            .all(|item| matches!(*item, "cursor" | "windsurf" | "copilot"))
+}
+
+/// Determines whether a readable rule is active for `active_provider`, recognized by another Pamu
+/// provider, or discovered-only from an external IDE without prompt injection.
 fn compute_rule_effectiveness(
     recognized_by: &[&str],
     active_provider: Option<&str>,
 ) -> ProjectRuleEffectiveness {
+    if is_ide_only_rule(recognized_by) {
+        return ProjectRuleEffectiveness::DiscoveredOnly;
+    }
     match active_provider.map(str::trim).filter(|s| !s.is_empty()) {
         Some(provider) => {
             if recognized_by

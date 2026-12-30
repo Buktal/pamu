@@ -254,7 +254,11 @@ export function ExternalMcpSectionBody({
   );
   const mcpDiagnostics = useMemo(
     () =>
-      selectedWorkspaceId ? filterMcpDiagnostics(snapshot.diagnostics) : [],
+      filterMcpDiagnostics(snapshot.diagnostics).filter(
+        (diag) =>
+          selectedWorkspaceId !== null ||
+          !diag.code.startsWith("workspace_mcp_"),
+      ),
     [selectedWorkspaceId, snapshot.diagnostics],
   );
 

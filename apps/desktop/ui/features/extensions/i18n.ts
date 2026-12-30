@@ -34,6 +34,9 @@ export const extensionsLocale = defineLocaleBundle({
         skill_frontmatter_invalid: "技能元数据格式无效",
         skills_truncated: "技能超过 128 个上限，其余已省略",
         symlink_escape: "已拦截网络或受限符号链接",
+        native_mcp_parse_failed: "外部 IDE MCP 配置文件解析失败",
+        native_mcp_too_large: "外部 IDE MCP 配置文件超过 1 MiB 上限",
+        native_mcp_unreadable: "外部 IDE MCP 配置文件无法读取",
       },
       rulePreviewTruncated: "内容过长，仅读取部分",
       skills: {
@@ -93,6 +96,7 @@ export const extensionsLocale = defineLocaleBundle({
       effectivenessBadge: {
         active: "当前生效",
         other_provider: "仅其他智能体使用",
+        discovered_only: "仅发现（不注入提示词）",
         unreadable: "读取失败",
       },
       shadowsUserGlobal: "替代同名全局技能",
@@ -230,6 +234,16 @@ export const extensionsLocale = defineLocaleBundle({
           confirmOverwriteAction: "确认覆盖并导入",
         },
         form: {
+          modeLabel: "添加方式",
+          modeForm: "表单",
+          modeJson: "粘贴 JSON",
+          jsonLabel: "MCP JSON 配置",
+          jsonPlaceholder:
+            '{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]\n    }\n  }\n}',
+          jsonHint: `支持 mcpServers、servers 或单服务 JSON；明文凭据会自动加密保存，\${env:VAR} 引用将原样保留。`,
+          jsonPreviewSummary: "已识别 {{count}} 个 MCP 服务",
+          jsonSensitiveNotice: "{{count}} 项凭据将加密保存",
+          createMultiple: "创建 {{count}} 个服务",
           nameLabel: "服务名称",
           namePlaceholder: "例如：github、postgres-readonly",
           enabledLabel: "启用该服务",
@@ -270,6 +284,11 @@ export const extensionsLocale = defineLocaleBundle({
           validationNameRequired: "请填写服务名称。",
           validationCommandRequired: "请填写本地命令。",
           validationUrlRequired: "请填写有效的 http(s) 地址。",
+          validationJsonRequired: "请粘贴 MCP JSON 配置。",
+          validationJsonInvalid: "JSON 语法无效，请检查括号与引号。",
+          validationJsonEmpty: "未在 JSON 中找到任何 MCP 服务条目。",
+          validationJsonEntryInvalid:
+            "服务「{{name}}」缺少有效的命令或 http(s) 地址。",
         },
         externalMcpUnsupportedTitle: "当前智能体暂不支持外部 MCP 服务",
         externalMcpUnsupportedDescription:
@@ -312,6 +331,9 @@ export const extensionsLocale = defineLocaleBundle({
         skill_frontmatter_invalid: "Invalid skill frontmatter",
         skills_truncated: "More than 128 skills; remaining entries omitted",
         symlink_escape: "Blocked network or restricted symlink",
+        native_mcp_parse_failed: "External IDE MCP config failed to parse",
+        native_mcp_too_large: "External IDE MCP config exceeds 1 MiB limit",
+        native_mcp_unreadable: "External IDE MCP config unreadable",
       },
       rulePreviewTruncated: "Too long; partially read",
       skills: {
@@ -373,6 +395,7 @@ export const extensionsLocale = defineLocaleBundle({
       effectivenessBadge: {
         active: "Active",
         other_provider: "Other agents only",
+        discovered_only: "Discovered only (not injected)",
         unreadable: "Unreadable",
       },
       shadowsUserGlobal: "Replaces global skill",
@@ -522,6 +545,17 @@ export const extensionsLocale = defineLocaleBundle({
           confirmOverwriteAction: "Overwrite & import",
         },
         form: {
+          modeLabel: "Input mode",
+          modeForm: "Form",
+          modeJson: "Paste JSON",
+          jsonLabel: "MCP JSON snippet",
+          jsonPlaceholder:
+            '{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]\n    }\n  }\n}',
+          jsonHint: `Supports mcpServers, servers, or server map JSON. Literal credentials are saved encrypted while \${env:VAR} references stay plaintext.`,
+          jsonPreviewSummary: "Detected {{count}} MCP server(s)",
+          jsonSensitiveNotice:
+            "{{count}} credential(s) will be saved encrypted",
+          createMultiple: "Create {{count}} servers",
           nameLabel: "Server name",
           namePlaceholder: "e.g. github, postgres-readonly",
           enabledLabel: "Enable server",
@@ -562,6 +596,12 @@ export const extensionsLocale = defineLocaleBundle({
           validationNameRequired: "Please enter a server name.",
           validationCommandRequired: "Please enter a launch command.",
           validationUrlRequired: "Please enter a valid http(s) URL.",
+          validationJsonRequired: "Please paste an MCP JSON snippet.",
+          validationJsonInvalid:
+            "Invalid JSON syntax. Check brackets and quotes.",
+          validationJsonEmpty: "No MCP server entries were found in the JSON.",
+          validationJsonEntryInvalid:
+            'Server "{{name}}" is missing a valid command or http(s) URL.',
         },
         externalMcpUnsupportedTitle:
           "This agent does not support external MCP servers",

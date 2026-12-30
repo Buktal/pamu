@@ -755,6 +755,7 @@ setTimeout(() => process.exit(0), 15000);
 
         let decl = WorkspaceMcpDeclaration {
             name: "ws-rel".into(),
+            source_path: ".mcp.json".into(),
             transport_kind: ExternalMcpTransportKind::Stdio,
             command: Some(node.to_string_lossy().into_owned()),
             args: vec![
@@ -1916,5 +1917,305 @@ setTimeout(() => process.exit(0), 15000);
         };
         let exp_user = expand_resolved_server(&user_server).unwrap();
         assert!(exp_user.secret_values.is_empty());
+    }
+
+    /// Verifies user-global Cursor, Windsurf, and VS Code MCP discovery, malformed config isolation,
+    /// and secret-safe import preview / resolution without mutating source files.
+    #[test]
+    fn user_global_ide_mcp_discovery_diagnostics_and_secret_safe_import() {
+        use std::fs;
+
+        use pamu_provider_api::ExternalMcpTransportInput;
+
+        use crate::extensions::{
+            ExtensionDiagnosticDomain, ImportNativeMcpServerRequest,
+            NativeMcpImportConflictStrategy, ProviderConfigRoots, build_native_import_preview,
+            discover_provider_native_mcps_with_diagnostics,
+            resolve_native_mcp_import_input_with_roots,
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let roots = ProviderConfigRoots::from_home(Some(home.path()));
+
+        // Cursor: valid stdio entry with one literal secret and one ${env:VAR} reference.
+        let cursor_dir = home.path().join(".cursor");
+        fs::create_dir_all(&cursor_dir).unwrap();
+        let cursor_path = cursor_dir.join("mcp.json");
+        let cursor_original = r#"{
+  "mcpServers": {
+    "cursor-gh": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_TOKEN": "ghp_1234567890abcdef1234567890abcdef",
+        "ORG_NAME": "${env:MY_ORG}"
+      }
+    }
+  }
+}"#;
+        fs::write(&cursor_path, cursor_original).unwrap();
+
+        // Windsurf: malformed JSON to verify isolated diagnostic without suppressing Cursor/VS Code.
+        let windsurf_dir = home.path().join(".codeium").join("windsurf");
+        fs::create_dir_all(&windsurf_dir).unwrap();
+        fs::write(windsurf_dir.join("mcp_config.json"), "{ invalid json").unwrap();
+
+        // VS Code user mcp.json using `servers` key.
+        let vscode_dir = roots.effective_vscode_user_dir().unwrap();
+        fs::create_dir_all(&vscode_dir).unwrap();
+        fs::write(
+            vscode_dir.join("mcp.json"),
+            r#"{
+  "servers": {
+    "vscode-remote": {
+      "type": "http",
+      "url": "https://mcp.example.com/v1",
+      "headers": {
+        "Authorization": "Bearer ${env:VSCODE_MCP_TOKEN}"
+      }
+    }
+  }
+}"#,
+        )
+        .unwrap();
+
+        let (discovered, diagnostics) =
+            discover_provider_native_mcps_with_diagnostics(&roots, Some("claude"));
+        assert!(
+            discovered
+                .iter()
+                .any(|s| s.provider == "cursor" && s.name == "cursor-gh")
+        );
+        assert!(
+            discovered
+                .iter()
+                .any(|s| s.provider == "vscode" && s.name == "vscode-remote")
+        );
+        assert!(diagnostics.iter().any(|d| {
+            d.domain == ExtensionDiagnosticDomain::Mcp
+                && d.code == "native_mcp_parse_failed"
+                && d.path
+                    .as_deref()
+                    .is_some_and(|p| p.ends_with("mcp_config.json"))
+        }));
+
+        let cursor_entry = discovered
+            .iter()
+            .find(|s| s.provider == "cursor" && s.name == "cursor-gh")
+            .unwrap();
+        let preview = build_native_import_preview(cursor_entry, false);
+        assert!(preview.redacted_fields.iter().any(|f| f == "GITHUB_TOKEN"));
+        assert!(
+            preview
+                .env
+                .iter()
+                .any(|e| e.name == "ORG_NAME" && e.value.as_deref() == Some("${env:MY_ORG}"))
+        );
+
+        let import_request = ImportNativeMcpServerRequest {
+            provider: "cursor".into(),
+            source_name: "cursor-gh".into(),
+            target_name: Some("cursor-gh".into()),
+            enabled: true,
+            conflict_strategy: NativeMcpImportConflictStrategy::FailOnConflict,
+            provider_instance_id: None,
+            env_fills: vec![],
+            header_fills: vec![],
+        };
+        let (resolved, remaining_redacted) =
+            resolve_native_mcp_import_input_with_roots(&roots, &import_request).unwrap();
+        assert_eq!(resolved.name, "cursor-gh");
+        assert!(remaining_redacted.iter().any(|k| k == "GITHUB_TOKEN"));
+        match resolved.transport {
+            ExternalMcpTransportInput::Stdio { command, env, .. } => {
+                assert_eq!(command, "npx");
+                assert!(env.iter().any(|e| e.name == "ORG_NAME" && !e.sensitive));
+            }
+            _ => panic!("expected stdio transport"),
+        }
+        // Source file remains untouched.
+        assert_eq!(fs::read_to_string(&cursor_path).unwrap(), cursor_original);
+    }
+
+    /// Verifies multi-file workspace MCP discovery precedence (`.mcp.json` > `.cursor/mcp.json` >
+    /// `.vscode/mcp.json`), VS Code `servers` parsing, and malformed file isolation.
+    #[test]
+    fn workspace_multi_file_mcp_precedence_and_isolation() {
+        use std::fs;
+
+        use crate::extensions::discover_workspace_mcp_declarations;
+
+        let ws = tempfile::tempdir().unwrap();
+        fs::create_dir_all(ws.path().join(".cursor")).unwrap();
+        fs::create_dir_all(ws.path().join(".vscode")).unwrap();
+
+        fs::write(
+            ws.path().join(".mcp.json"),
+            r#"{
+  "mcpServers": {
+    "shared": { "command": "from-root" },
+    "only-root": { "command": "root-cmd" }
+  }
+}"#,
+        )
+        .unwrap();
+        fs::write(
+            ws.path().join(".cursor").join("mcp.json"),
+            r#"{
+  "mcpServers": {
+    "SHARED": { "command": "from-cursor-shadowed" },
+    "cursor-and-vscode": { "command": "from-cursor" }
+  }
+}"#,
+        )
+        .unwrap();
+        fs::write(
+            ws.path().join(".vscode").join("mcp.json"),
+            r#"{
+  "servers": {
+    "cursor-and-vscode": { "command": "from-vscode-shadowed" },
+    "only-vscode": { "type": "http", "url": "https://vscode.example.com/mcp" }
+  }
+}"#,
+        )
+        .unwrap();
+
+        let result = discover_workspace_mcp_declarations(ws.path());
+        assert!(result.diagnostics.is_empty());
+        assert_eq!(result.declarations.len(), 4);
+
+        let shared = result
+            .declarations
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case("shared"))
+            .unwrap();
+        assert_eq!(shared.source_path, ".mcp.json");
+
+        let cursor_winner = result
+            .declarations
+            .iter()
+            .find(|d| d.name == "cursor-and-vscode")
+            .unwrap();
+        assert_eq!(cursor_winner.source_path, ".cursor/mcp.json");
+
+        let vscode_only = result
+            .declarations
+            .iter()
+            .find(|d| d.name == "only-vscode")
+            .unwrap();
+        assert_eq!(vscode_only.source_path, ".vscode/mcp.json");
+
+        // Malformed `.cursor/mcp.json` emits a diagnostic without suppressing `.mcp.json` or `.vscode/mcp.json`.
+        fs::write(ws.path().join(".cursor").join("mcp.json"), "{ broken").unwrap();
+        let broken_result = discover_workspace_mcp_declarations(ws.path());
+        assert!(
+            broken_result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "workspace_mcp_parse_failed"
+                    && d.path.as_deref() == Some(".cursor/mcp.json"))
+        );
+        assert!(
+            broken_result
+                .declarations
+                .iter()
+                .any(|d| d.name == "only-root" && d.source_path == ".mcp.json")
+        );
+        assert!(
+            broken_result
+                .declarations
+                .iter()
+                .any(|d| d.name == "only-vscode" && d.source_path == ".vscode/mcp.json")
+        );
+    }
+
+    /// Verifies IDE project rules discovery (`.cursorrules`, `.windsurfrules`,
+    /// `.github/copilot-instructions.md`, `.cursor/rules/**/*.{mdc,md}`) and honest
+    /// `ProjectRuleEffectiveness::DiscoveredOnly` attribution.
+    #[test]
+    fn ide_project_rules_discovery_and_honest_effectiveness() {
+        use std::fs;
+
+        use crate::extensions::{
+            ProjectRuleEffectiveness, ProviderConfigRoots, discover_project_rules_with_roots,
+        };
+
+        let ws = tempfile::tempdir().unwrap();
+        fs::write(ws.path().join("CLAUDE.md"), "# Claude instructions").unwrap();
+        fs::write(ws.path().join(".cursorrules"), "Always write Rust tests.").unwrap();
+        fs::write(ws.path().join(".windsurfrules"), "Prefer small functions.").unwrap();
+        fs::create_dir_all(ws.path().join(".github")).unwrap();
+        fs::write(
+            ws.path().join(".github").join("copilot-instructions.md"),
+            "# Copilot instructions",
+        )
+        .unwrap();
+        fs::create_dir_all(ws.path().join(".cursor").join("rules").join("nested")).unwrap();
+        fs::write(
+            ws.path().join(".cursor").join("rules").join("style.mdc"),
+            "---\ndescription: Style\n---\nUse semantic tokens.",
+        )
+        .unwrap();
+        fs::write(
+            ws.path()
+                .join(".cursor")
+                .join("rules")
+                .join("nested")
+                .join("guide.md"),
+            "# Nested Cursor rule",
+        )
+        .unwrap();
+        // Exceeding depth limit (5 subdirectories) must be skipped.
+        let deep = ws
+            .path()
+            .join(".cursor")
+            .join("rules")
+            .join("a")
+            .join("b")
+            .join("c")
+            .join("d")
+            .join("e");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("too-deep.mdc"), "# Too deep").unwrap();
+
+        let result = discover_project_rules_with_roots(
+            None,
+            Some(ws.path()),
+            Some("claude"),
+            &ProviderConfigRoots::default(),
+        );
+
+        let claude = result
+            .rules
+            .iter()
+            .find(|r| r.display_path == "CLAUDE.md")
+            .unwrap();
+        assert_eq!(claude.effectiveness, ProjectRuleEffectiveness::Active);
+
+        for expected_path in [
+            ".cursorrules",
+            ".windsurfrules",
+            ".github/copilot-instructions.md",
+            ".cursor/rules/style.mdc",
+            ".cursor/rules/nested/guide.md",
+        ] {
+            let entry = result
+                .rules
+                .iter()
+                .find(|r| r.display_path == expected_path)
+                .unwrap_or_else(|| panic!("missing expected IDE rule {expected_path}"));
+            assert_eq!(
+                entry.effectiveness,
+                ProjectRuleEffectiveness::DiscoveredOnly,
+                "IDE rule {expected_path} must report DiscoveredOnly"
+            );
+        }
+
+        assert!(
+            !result
+                .rules
+                .iter()
+                .any(|r| r.display_path.contains("too-deep.mdc"))
+        );
     }
 }

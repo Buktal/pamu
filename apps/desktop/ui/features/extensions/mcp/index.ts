@@ -17,6 +17,7 @@ export {
   runMcpBusyMutation,
   validateExternalMcpDraft,
 } from "./mcpHelpers";
+export { parseMcpJsonSnippet } from "./mcpJsonPaste";
 export {
   buildNativeImportRequest,
   deriveNativeImportConflictContext,

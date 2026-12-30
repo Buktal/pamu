@@ -102,10 +102,22 @@ export function isBuiltinProviderId(
   );
 }
 
-// Returns the canonical display label for a known provider ID while preserving unknown identifiers.
+/** Canonical display names for IDE-only discovery sources shown in Rules and MCP settings. */
+const IDE_SOURCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  cursor: "Cursor",
+  windsurf: "Windsurf",
+  copilot: "GitHub Copilot",
+  vscode: "VS Code",
+};
+
+// Returns the canonical display label for a known provider or IDE ID while preserving unknown identifiers.
 export function providerDisplayLabel(providerId: string): string {
   if (providerId in PROVIDER_DISPLAY_NAMES) {
     return PROVIDER_DISPLAY_NAMES[providerId as ProviderKind];
+  }
+  const ideLabel = IDE_SOURCE_DISPLAY_NAMES[providerId];
+  if (ideLabel) {
+    return ideLabel;
   }
   return providerId;
 }
