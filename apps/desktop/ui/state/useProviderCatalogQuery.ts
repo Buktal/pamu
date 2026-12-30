@@ -6,14 +6,27 @@
  */
 
 import type {
+  ModelInfo,
   ProviderCatalogSnapshot,
+  ProviderInstanceConfig,
   ProviderLaunchSpec,
 } from "@pamu/contracts";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  type QueryClient,
+  useQuery,
+} from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { listProviderCatalog } from "@/agent/client";
+import {
+  buildInstanceProviderSettings,
+  computeInstanceEnvironmentFingerprint,
+} from "@/lib/providerDescriptors";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { providerCatalogQueryKey } from "./queries";
+import {
+  PROVIDER_CATALOG_QUERY_PREFIX,
+  providerCatalogQueryKey,
+} from "./queries";
 
 const EMPTY_CATALOG_SNAPSHOT: ProviderCatalogSnapshot = {
   models: [],
@@ -24,10 +37,10 @@ const EMPTY_CATALOG_SNAPSHOT: ProviderCatalogSnapshot = {
 };
 
 /** React Query freshness window for provider model/command catalogs (5 minutes). */
-const PROVIDER_CATALOG_STALE_MS = 5 * 60 * 1000;
+export const PROVIDER_CATALOG_STALE_MS = 5 * 60 * 1000;
 
 /** Bounded React Query garbage-collection window for inactive catalog entries (15 minutes). */
-const PROVIDER_CATALOG_GC_MS = 15 * 60 * 1000;
+export const PROVIDER_CATALOG_GC_MS = 15 * 60 * 1000;
 
 // Merges a fresh catalog snapshot with any previous non-empty snapshot so passive transient
 // failures never wipe lists, while explicit forceRefresh failures clear stale models.
@@ -50,6 +63,113 @@ function mergeCatalogSnapshots(
     stale: next.stale,
     error: next.error,
   };
+}
+
+// Builds the canonical React Query key for a provider instance including its environment fingerprint.
+export function buildProviderCatalogKeyForInstance(
+  instance: ProviderInstanceConfig,
+  workspacePath: string | null,
+) {
+  return providerCatalogQueryKey(
+    buildInstanceProviderSettings(instance),
+    workspacePath,
+    computeInstanceEnvironmentFingerprint(instance.environment),
+  );
+}
+
+// Reads cached non-empty models for one instance and workspace while strictly preserving
+// config and Official Login vs API Key environment-fingerprint isolation.
+export function readCachedProviderModels(
+  queryClient: QueryClient,
+  instance: ProviderInstanceConfig | undefined,
+  workspacePath: string | null,
+): readonly ModelInfo[] | undefined {
+  if (!instance) return undefined;
+  const exactKey = buildProviderCatalogKeyForInstance(instance, workspacePath);
+  const exact = queryClient.getQueryData<ProviderCatalogSnapshot>(exactKey);
+  if (exact && exact.models.length > 0) {
+    return exact.models;
+  }
+  if (workspacePath !== null) {
+    const unscoped = queryClient.getQueryData<ProviderCatalogSnapshot>(
+      buildProviderCatalogKeyForInstance(instance, null),
+    );
+    if (unscoped && unscoped.models.length > 0) {
+      return unscoped.models;
+    }
+  }
+  const entries = queryClient.getQueriesData<ProviderCatalogSnapshot>({
+    queryKey: PROVIDER_CATALOG_QUERY_PREFIX,
+  });
+  for (const [key, snapshot] of entries) {
+    if (!snapshot || snapshot.models.length === 0) continue;
+    if (
+      Array.isArray(key) &&
+      key.length === exactKey.length &&
+      key[1] === exactKey[1] &&
+      key[2] === exactKey[2] &&
+      key[3] === exactKey[3] &&
+      key[4] === exactKey[4] &&
+      key[5] === exactKey[5] &&
+      key[7] === exactKey[7]
+    ) {
+      return snapshot.models;
+    }
+  }
+  return undefined;
+}
+
+// Proactively prefetches one provider instance's catalog into the shared React Query cache,
+// deduplicating in-flight/fresh entries and degrading silently on startup errors without poisoning cache.
+export async function prefetchProviderCatalog(
+  queryClient: QueryClient,
+  params: {
+    instance: ProviderInstanceConfig;
+    workspacePath: string | null;
+  },
+): Promise<ProviderCatalogSnapshot | null> {
+  const { instance, workspacePath } = params;
+  const queryKey = buildProviderCatalogKeyForInstance(instance, workspacePath);
+  const state = queryClient.getQueryState<ProviderCatalogSnapshot>(queryKey);
+  if (state?.fetchStatus === "fetching") {
+    return state.data ?? null;
+  }
+  const existing = state?.data;
+  const isFresh =
+    existing !== undefined &&
+    existing.error === null &&
+    !existing.stale &&
+    (existing.models.length > 0 || existing.fetchedAt !== null) &&
+    Date.now() - (state?.dataUpdatedAt ?? 0) < PROVIDER_CATALOG_STALE_MS;
+  if (isFresh) {
+    return existing;
+  }
+
+  const targetWorkspace = workspacePath?.trim() ?? "";
+  await queryClient.prefetchQuery<ProviderCatalogSnapshot>({
+    queryKey,
+    staleTime: PROVIDER_CATALOG_STALE_MS,
+    gcTime: PROVIDER_CATALOG_GC_MS,
+    retry: false,
+    queryFn: async () => {
+      const previous =
+        queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey);
+      const next = await listProviderCatalog({
+        instanceId: instance.id,
+        workspacePath: targetWorkspace || null,
+        forceRefresh: false,
+      });
+      if (
+        next.error !== null &&
+        next.models.length === 0 &&
+        next.slashCommands.length === 0
+      ) {
+        throw new Error(next.error);
+      }
+      return mergeCatalogSnapshots(previous, next, false);
+    },
+  });
+  return queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey) ?? null;
 }
 
 interface UseProviderCatalogQueryParams {

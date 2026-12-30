@@ -122,6 +122,11 @@ impl AgentRuntime {
             }
         }
 
+        let probe_token = {
+            let mut cache = self.inner.catalog_cache.lock().expect("lock poisoned");
+            cache.begin_probe(&key, force_refresh)
+        };
+
         // Probe external provider CLIs outside the catalog lock so active turns and reads stay responsive.
         let secret_values = normalized.runtime.secret_values.clone();
         let normalized_for_cache = normalized.clone();
@@ -130,6 +135,30 @@ impl AgentRuntime {
             probe_result.is_ok() && adapter.load_cached_catalog(&normalized_for_cache).is_some();
 
         let mut cache = self.inner.catalog_cache.lock().expect("lock poisoned");
+        if cache.is_probe_stale(&key, probe_token) {
+            if let Some(fresh) = cache.get_fresh(&key) {
+                return Ok(fresh);
+            }
+            return Ok(match probe_result {
+                Ok(catalog) => ProviderCatalogSnapshot {
+                    models: catalog.models,
+                    slash_commands: catalog.slash_commands,
+                    fetched_at: None,
+                    stale: true,
+                    error: None,
+                },
+                Err(error) => ProviderCatalogSnapshot {
+                    models: Vec::new(),
+                    slash_commands: Vec::new(),
+                    fetched_at: None,
+                    stale: true,
+                    error: Some(crate::redaction::redact_secrets_with_values(
+                        &error.to_string(),
+                        &secret_values,
+                    )),
+                },
+            });
+        }
         let snapshot = match probe_result {
             Ok(catalog) => cache.record_probe_success(&key, catalog, has_disk_cache),
             Err(error) => {

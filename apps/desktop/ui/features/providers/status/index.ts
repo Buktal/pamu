@@ -23,3 +23,4 @@ export {
   useProviderInstances,
   useProviderTerminalRoot,
 } from "./useProviderInstances";
+export { useStartupModelCatalogPrefetch } from "./useStartupModelCatalogPrefetch";

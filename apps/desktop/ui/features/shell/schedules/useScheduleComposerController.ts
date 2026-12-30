@@ -8,7 +8,6 @@ import type {
   ModelInfo,
   PermissionMode,
   ProviderCapabilities,
-  ProviderCatalogSnapshot,
   ProviderInstanceConfig,
   ScheduledTaskWorktreeConfig,
   Workspace,
@@ -23,7 +22,7 @@ import {
   validateWorktreeCustomBranchName,
 } from "@/features/workspace/worktree-creation";
 import {
-  providerCatalogQueryKey,
+  readCachedProviderModels,
   resolveWorkspaceExecutionPreset,
 } from "@/state";
 
@@ -32,29 +31,13 @@ export interface ScheduleProviderInstanceEntry {
   capabilities: Pick<ProviderCapabilities, "modelCatalog">;
 }
 
-// Reads any cached provider model catalog for a workspace, falling back to the unscoped cache.
+// Reads any cached provider model catalog for a workspace while preserving environment-fingerprint isolation.
 export function resolveCachedProviderModels(
   queryClient: QueryClient,
   instance: ProviderInstanceConfig | undefined,
   workspacePath: string | null,
 ): readonly ModelInfo[] | undefined {
-  if (!instance) return undefined;
-  const launchSpec = buildInstanceProviderSettings(instance);
-  const scoped = queryClient.getQueryData<ProviderCatalogSnapshot>(
-    providerCatalogQueryKey(launchSpec, workspacePath),
-  );
-  if (scoped && scoped.models.length > 0) {
-    return scoped.models;
-  }
-  if (workspacePath !== null) {
-    const unscoped = queryClient.getQueryData<ProviderCatalogSnapshot>(
-      providerCatalogQueryKey(launchSpec, null),
-    );
-    if (unscoped && unscoped.models.length > 0) {
-      return unscoped.models;
-    }
-  }
-  return undefined;
+  return readCachedProviderModels(queryClient, instance, workspacePath);
 }
 
 // Resolves workspace execution defaults for scheduled task creation, falling back cleanly if a saved model is unavailable.

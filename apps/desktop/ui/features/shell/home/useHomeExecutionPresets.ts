@@ -3,8 +3,8 @@
  * FIFO-serialized `updateWorkspaceDefaults` persistence, and sequence-guarded optimistic rollback.
  */
 
-import type { PermissionMode, Workspace } from "@pamu/contracts";
-import { useQueryClient } from "@tanstack/react-query";
+import type { ModelInfo, PermissionMode, Workspace } from "@pamu/contracts";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { LRUCache } from "lru-cache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import {
 } from "@/features/providers/status";
 import type { ProviderInstanceSwitchControl } from "@/features/threads/composer";
 import { WORKSPACES_QUERY_KEY } from "@/features/workspace/workspaceCommands";
+import { computeInstanceEnvironmentFingerprint } from "@/lib/providerDescriptors";
 import {
   appToast,
   type BoundedOverrideMap,
@@ -29,8 +30,10 @@ import {
   MAX_TRACKED_PERSISTED_WORKSPACES,
   persistWorkspaceDefaultsSerialized,
   pruneBoundedOverrides,
+  readCachedProviderModels,
   resolveWorkspaceExecutionPreset,
   setBoundedOverrideEntry,
+  useProviderCatalogQuery,
   useSettingsStore,
 } from "@/state";
 
@@ -121,6 +124,7 @@ function buildHomeProviderSwitcher(params: {
   busy: boolean;
   enabledInstances: EnabledProviderEntries;
   settings: ReturnType<typeof useSettingsStore.getState>["settings"];
+  queryClient: QueryClient;
   persistWorkspacePreset: (
     patch: {
       instanceId?: string;
@@ -143,6 +147,7 @@ function buildHomeProviderSwitcher(params: {
     busy,
     enabledInstances,
     settings,
+    queryClient,
     persistWorkspacePreset,
     selectDefaultInstance,
     workspaceInstanceOverrides,
@@ -166,6 +171,11 @@ function buildHomeProviderSwitcher(params: {
         enabledInstanceIds,
         targetInstanceId: entry.instance.id,
         settings,
+        availableModels: readCachedProviderModels(
+          queryClient,
+          entry.instance,
+          activeWorkspace?.path ?? null,
+        ),
       });
       return {
         instanceId: entry.instance.id,
@@ -203,12 +213,46 @@ function buildHomeProviderSwitcher(params: {
   };
 }
 
+// Resolves the target provider instance for a workspace before reading its cached model catalog.
+function resolveTargetHomeInstance(params: {
+  activeWorkspace: Workspace | null;
+  activeInstance: ActiveProviderEntry;
+  enabledInstances: EnabledProviderEntries;
+  workspaceInstanceOverrides: Record<string, string>;
+}): ActiveProviderEntry {
+  const {
+    activeWorkspace,
+    activeInstance,
+    enabledInstances,
+    workspaceInstanceOverrides,
+  } = params;
+  const enabledInstanceIds = new Set(
+    enabledInstances.map((entry) => entry.instance.id),
+  );
+  const overrideInstanceId =
+    workspaceInstanceOverrides[activeWorkspace?.id ?? ""] ?? null;
+  const preferredInstanceId = activeWorkspace?.defaultInstanceId ?? null;
+  const baselineInstanceId =
+    preferredInstanceId && enabledInstanceIds.has(preferredInstanceId)
+      ? preferredInstanceId
+      : activeInstance.instance.id;
+  const targetInstanceId =
+    overrideInstanceId && enabledInstanceIds.has(overrideInstanceId)
+      ? overrideInstanceId
+      : baselineInstanceId;
+  return (
+    enabledInstances.find((entry) => entry.instance.id === targetInstanceId) ??
+    activeInstance
+  );
+}
+
 // Resolves effective provider instance, permission mode, model, and reasoning effort for a workspace.
 function resolveWorkspaceExecutionDefaults(params: {
   activeWorkspace: Workspace | null;
   activeInstance: ActiveProviderEntry;
   enabledInstances: EnabledProviderEntries;
   settings: ReturnType<typeof useSettingsStore.getState>["settings"];
+  availableModels?: readonly ModelInfo[];
   workspaceInstanceOverrides: Record<string, string>;
   permissionOverrides: Record<string, PermissionMode>;
   modelOverrides: Record<string, string | null>;
@@ -219,6 +263,7 @@ function resolveWorkspaceExecutionDefaults(params: {
     activeInstance,
     enabledInstances,
     settings,
+    availableModels,
     workspaceInstanceOverrides,
     permissionOverrides,
     modelOverrides,
@@ -236,6 +281,7 @@ function resolveWorkspaceExecutionDefaults(params: {
     enabledInstanceIds,
     targetInstanceId: overrideInstanceId,
     settings,
+    availableModels,
   });
   const resolvedActiveInstance =
     enabledInstances.find(
@@ -507,6 +553,52 @@ function useHomeOverrideMaps() {
   };
 }
 
+// Passively subscribes to the shared React Query catalog entry so New Conversation
+// immediately reconciles default models as soon as startup prefetching completes.
+function useActiveInstanceCachedModels(
+  targetInstance: ActiveProviderEntry["instance"],
+  workspacePath: string | null,
+  queryClient: QueryClient,
+): readonly ModelInfo[] | undefined {
+  const targetProviderSettings = useMemo(
+    () => buildInstanceProviderSettings(targetInstance),
+    [targetInstance],
+  );
+  const activeCatalog = useProviderCatalogQuery({
+    settings: targetProviderSettings,
+    workspacePath,
+    environmentFingerprint: computeInstanceEnvironmentFingerprint(
+      targetInstance.environment,
+    ),
+    enabled: false,
+    allowNullWorkspace: true,
+  });
+  return activeCatalog.snapshot.models.length > 0
+    ? activeCatalog.snapshot.models
+    : readCachedProviderModels(queryClient, targetInstance, workspacePath);
+}
+
+// Derives display badge, short label, and launch settings for the active Home provider instance.
+function resolveActiveProviderPresentation(
+  resolvedActiveInstance: ActiveProviderEntry,
+  enabledInstances: EnabledProviderEntries,
+  t: HomeTranslator,
+) {
+  return {
+    activeProviderSettings: buildInstanceProviderSettings(
+      resolvedActiveInstance.instance,
+    ),
+    activeBadge: readinessBadgeSpec(resolvedActiveInstance.readiness.kind),
+    activeShortName:
+      resolvedActiveInstance.instance.displayName.trim() ||
+      resolveInstanceSwitcherLabel(
+        resolvedActiveInstance.instance,
+        enabledInstances.map((entry) => entry.instance),
+        t(resolvedActiveInstance.meta.shortNameKey),
+      ).label,
+  };
+}
+
 // Manages workspace-scoped provider instance, model, reasoning, and permission overrides with SQLite persistence.
 export function useHomeExecutionPresets(params: {
   activeWorkspace: Workspace | null;
@@ -515,37 +607,40 @@ export function useHomeExecutionPresets(params: {
   t: HomeTranslator;
 }) {
   const { activeWorkspace, hostActionsAvailable, busy, t } = params;
+  const queryClient = useQueryClient();
   const settings = useSettingsStore((state) => state.settings);
   const { enabledInstances, activeInstance, selectDefaultInstance } =
     useProviderInstances();
-  const {
-    permissionOverrides,
-    setPermissionOverrides,
-    modelOverrides,
-    setModelOverrides,
-    reasoningOverrides,
-    setReasoningOverrides,
-    workspaceInstanceOverrides,
-    setWorkspaceInstanceOverrides,
-    rollbackSequencer,
-  } = useHomeOverrideMaps();
+  const overrides = useHomeOverrideMaps();
 
   useSyncPersistedWorkspaceOverrides({
     activeWorkspace,
-    setWorkspaceInstanceOverrides,
-    setModelOverrides,
-    setPermissionOverrides,
-    setReasoningOverrides,
+    setWorkspaceInstanceOverrides: overrides.setWorkspaceInstanceOverrides,
+    setModelOverrides: overrides.setModelOverrides,
+    setPermissionOverrides: overrides.setPermissionOverrides,
+    setReasoningOverrides: overrides.setReasoningOverrides,
   });
+  const targetActiveInstance = resolveTargetHomeInstance({
+    activeWorkspace,
+    activeInstance,
+    enabledInstances,
+    workspaceInstanceOverrides: overrides.workspaceInstanceOverrides.entries,
+  });
+  const activeAvailableModels = useActiveInstanceCachedModels(
+    targetActiveInstance.instance,
+    activeWorkspace?.path ?? null,
+    queryClient,
+  );
   const defaults = resolveWorkspaceExecutionDefaults({
     activeWorkspace,
     activeInstance,
     enabledInstances,
     settings,
-    workspaceInstanceOverrides: workspaceInstanceOverrides.entries,
-    permissionOverrides: permissionOverrides.entries,
-    modelOverrides: modelOverrides.entries,
-    reasoningOverrides: reasoningOverrides.entries,
+    availableModels: activeAvailableModels,
+    workspaceInstanceOverrides: overrides.workspaceInstanceOverrides.entries,
+    permissionOverrides: overrides.permissionOverrides.entries,
+    modelOverrides: overrides.modelOverrides.entries,
+    reasoningOverrides: overrides.reasoningOverrides.entries,
   });
   const persistWorkspacePreset = usePersistWorkspacePreset({
     activeWorkspace,
@@ -554,21 +649,15 @@ export function useHomeExecutionPresets(params: {
     selectedModelId: defaults.selectedModelId,
     selectedPermissionMode: defaults.selectedPermissionMode,
   });
-  const activeProviderSettings = useMemo(
+  const presentation = useMemo(
     () =>
-      buildInstanceProviderSettings(defaults.resolvedActiveInstance.instance),
-    [defaults.resolvedActiveInstance.instance],
+      resolveActiveProviderPresentation(
+        defaults.resolvedActiveInstance,
+        enabledInstances,
+        t,
+      ),
+    [defaults.resolvedActiveInstance, enabledInstances, t],
   );
-  const activeBadge = readinessBadgeSpec(
-    defaults.resolvedActiveInstance.readiness.kind,
-  );
-  const activeShortName =
-    defaults.resolvedActiveInstance.instance.displayName.trim() ||
-    resolveInstanceSwitcherLabel(
-      defaults.resolvedActiveInstance.instance,
-      enabledInstances.map((entry) => entry.instance),
-      t(defaults.resolvedActiveInstance.meta.shortNameKey),
-    ).label;
   const providerSwitcher = useMemo(
     () =>
       buildHomeProviderSwitcher({
@@ -577,11 +666,13 @@ export function useHomeExecutionPresets(params: {
         busy,
         enabledInstances,
         settings,
+        queryClient,
         persistWorkspacePreset,
         selectDefaultInstance,
-        workspaceInstanceOverrides: workspaceInstanceOverrides.entries,
-        sequencer: rollbackSequencer,
-        setWorkspaceInstanceOverrides,
+        workspaceInstanceOverrides:
+          overrides.workspaceInstanceOverrides.entries,
+        sequencer: overrides.rollbackSequencer,
+        setWorkspaceInstanceOverrides: overrides.setWorkspaceInstanceOverrides,
         t,
       }),
     [
@@ -590,11 +681,12 @@ export function useHomeExecutionPresets(params: {
       busy,
       enabledInstances,
       settings,
+      queryClient,
       persistWorkspacePreset,
       selectDefaultInstance,
-      workspaceInstanceOverrides.entries,
-      rollbackSequencer,
-      setWorkspaceInstanceOverrides,
+      overrides.workspaceInstanceOverrides.entries,
+      overrides.rollbackSequencer,
+      overrides.setWorkspaceInstanceOverrides,
       t,
     ],
   );
@@ -604,20 +696,18 @@ export function useHomeExecutionPresets(params: {
     activeInstanceId: defaults.activeInstanceId,
     overrideScopeKey: defaults.overrideScopeKey,
     selectedModelId: defaults.selectedModelId,
-    permissionOverrides: permissionOverrides.entries,
-    modelOverrides: modelOverrides.entries,
-    sequencer: rollbackSequencer,
-    setPermissionOverrides,
-    setModelOverrides,
-    setReasoningOverrides,
+    permissionOverrides: overrides.permissionOverrides.entries,
+    modelOverrides: overrides.modelOverrides.entries,
+    sequencer: overrides.rollbackSequencer,
+    setPermissionOverrides: overrides.setPermissionOverrides,
+    setModelOverrides: overrides.setModelOverrides,
+    setReasoningOverrides: overrides.setReasoningOverrides,
     persistWorkspacePreset,
   });
 
   return {
     ...defaults,
-    activeProviderSettings,
-    activeBadge,
-    activeShortName,
+    ...presentation,
     providerSwitcher,
     ...handlers,
   };

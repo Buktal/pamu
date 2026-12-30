@@ -477,3 +477,141 @@ async fn apply_on_next_turn_and_restart_resume_preserve_native_session_and_threa
 
     runtime.shutdown().await;
 }
+
+/// Scripted adapter that blocks the first `list_catalog` call behind a `Notify` gate so tests
+/// can race a slow background probe against a newer `force_refresh` or `invalidate_provider_catalog`.
+struct GatedCatalogAdapter {
+    id: &'static str,
+    calls: AtomicUsize,
+    first_started: Arc<Notify>,
+    release_first: Arc<Notify>,
+}
+
+impl ProviderAdapter for GatedCatalogAdapter {
+    fn description(&self) -> ProviderDescription {
+        ProviderDescription {
+            id: self.id,
+            name: "Gated Catalog Provider",
+            supports_server_url: false,
+            capabilities: ProviderCapabilities::default().with_overrides(|caps| {
+                caps.model_catalog = true;
+            }),
+        }
+    }
+
+    fn probe(
+        &self,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<ProviderStatus> {
+        Box::pin(async { ProviderStatus::unavailable("test") })
+    }
+
+    fn list_catalog(
+        &self,
+        _workspace: PathBuf,
+        _settings: pamu_provider_api::ResolvedProviderLaunch,
+    ) -> ProviderFuture<Result<ProviderCatalog, pamu_provider_api::ProviderError>> {
+        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
+        let first_started = Arc::clone(&self.first_started);
+        let release_first = Arc::clone(&self.release_first);
+        Box::pin(async move {
+            if call_index == 0 {
+                first_started.notify_one();
+                release_first.notified().await;
+                return Ok(ProviderCatalog {
+                    models: vec![ModelInfo {
+                        id: "stale-startup-model".into(),
+                        display_name: "Stale Startup Model".into(),
+                        description: None,
+                        supports_vision: false,
+                        effort_levels: Vec::new(),
+                        default_effort: None,
+                        context_window: None,
+                    }],
+                    slash_commands: Vec::new(),
+                });
+            }
+            Ok(ProviderCatalog {
+                models: vec![ModelInfo {
+                    id: "fresh-manual-model".into(),
+                    display_name: "Fresh Manual Model".into(),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: vec!["high".into()],
+                    default_effort: Some("high".into()),
+                    context_window: None,
+                }],
+                slash_commands: Vec::new(),
+            })
+        })
+    }
+
+    fn connect(
+        &self,
+        _context: SessionContext,
+    ) -> ProviderFuture<Result<ProviderSession, pamu_provider_api::ProviderError>> {
+        Box::pin(async {
+            Err(pamu_provider_api::ProviderError::ConnectionFailed(
+                "unused".into(),
+            ))
+        })
+    }
+}
+
+#[tokio::test]
+async fn stale_background_probe_does_not_overwrite_newer_force_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let first_started = Arc::new(Notify::new());
+    let release_first = Arc::new(Notify::new());
+    let adapter = Arc::new(GatedCatalogAdapter {
+        id: "gated-catalog",
+        calls: AtomicUsize::new(0),
+        first_started: Arc::clone(&first_started),
+        release_first: Arc::clone(&release_first),
+    });
+
+    let db = dir.path().join("runtime.sqlite3");
+    let runtime = Arc::new(
+        pamu_agent_runtime::RuntimeBuilder::new(&db, [adapter as Arc<dyn ProviderAdapter>])
+            .build()
+            .unwrap(),
+    );
+    let settings = ProviderLaunchSpec::new("gated-catalog");
+
+    // Start a slow passive (startup-like) catalog probe.
+    let slow_runtime = Arc::clone(&runtime);
+    let slow_settings = settings.clone();
+    let slow_ws = ws.clone();
+    let slow_handle = tokio::spawn(async move {
+        slow_runtime
+            .list_provider_catalog(slow_settings, slow_ws, false)
+            .await
+            .unwrap()
+    });
+    first_started.notified().await;
+
+    // Run a newer manual `force_refresh = true` probe that completes first.
+    let fresh = runtime
+        .list_provider_catalog(settings.clone(), ws.clone(), true)
+        .await
+        .unwrap();
+    assert_eq!(fresh.models.len(), 1);
+    assert_eq!(fresh.models[0].id, "fresh-manual-model");
+
+    // Release the slow passive probe and confirm it does not overwrite the newer cache entry.
+    release_first.notify_one();
+    let slow_result = slow_handle.await.unwrap();
+    assert_eq!(slow_result.models[0].id, "fresh-manual-model");
+
+    let cached = runtime
+        .list_provider_catalog(settings, ws, false)
+        .await
+        .unwrap();
+    assert_eq!(cached.models.len(), 1);
+    assert_eq!(cached.models[0].id, "fresh-manual-model");
+
+    runtime.shutdown().await;
+}
