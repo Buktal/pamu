@@ -2,7 +2,7 @@
 //! and bounded 8 MiB unified diff queries (`turn` and `restore_preview` modes).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -24,6 +24,7 @@ use super::{
         load_complete_checkpoint_files, normalize_rel_path,
     },
     diff_ops::{BoundedDiffOutput, compute_restore_preview_diff, compute_turn_diff},
+    git_batch::batch_commit_contains_paths,
     service::CheckpointService,
     types::{
         CHECKPOINT_DIFF_TRUNCATED_MARKER, CheckpointDiffMode, CheckpointDiffRequest,
@@ -87,9 +88,7 @@ pub(super) struct ComputedRestorePlan {
 /// Groups one cumulative diff spec into `(before_commit, after_commit)` buckets while preserving
 /// chained renames (`a -> b -> c`) in a single pair whenever the final destination did not exist in `target_before`.
 fn group_cumulative_diff_spec(
-    cli: &GitCli,
-    repo_root: &Path,
-    timeout: std::time::Duration,
+    existing_dest_paths: &HashSet<(String, String)>,
     spec: super::classify::AggregatedFileSpec,
     pair_order: &mut Vec<(String, String)>,
     paths_by_pair: &mut HashMap<(String, String), Vec<String>>,
@@ -114,13 +113,8 @@ fn group_cumulative_diff_spec(
         .old_path_before_commit
         .unwrap_or_else(|| spec.target_before_commit.clone());
     if old_before != spec.target_before_commit {
-        let dest_existed = super::classify::commit_contains_path(
-            cli,
-            repo_root,
-            &spec.target_before_commit,
-            &spec.path,
-            timeout,
-        );
+        let dest_existed =
+            existing_dest_paths.contains(&(spec.target_before_commit.clone(), spec.path.clone()));
         if !dest_existed {
             push(
                 old_before.clone(),
@@ -357,19 +351,34 @@ impl CheckpointService {
                 return Err(RuntimeError::Checkpoint(CheckpointError::Unavailable));
             }
             let aggregated = aggregate_scope_file_specs(&cli, &repo_root, &included)?;
+            let filtered_specs: Vec<_> = aggregated
+                .specs
+                .into_iter()
+                .filter(|spec| {
+                    req_path.as_ref().is_none_or(|wanted| {
+                        spec.path == *wanted || spec.old_path.as_deref() == Some(wanted.as_str())
+                    })
+                })
+                .collect();
+            let dest_checks: Vec<(String, String)> = filtered_specs
+                .iter()
+                .filter(|spec| {
+                    spec.old_path.is_some()
+                        && spec
+                            .old_path_before_commit
+                            .as_deref()
+                            .is_some_and(|old_b| old_b != spec.target_before_commit)
+                })
+                .map(|spec| (spec.target_before_commit.clone(), spec.path.clone()))
+                .collect();
+            let existing_dest_paths =
+                batch_commit_contains_paths(&cli, &repo_root, &dest_checks, timeout)?;
+
             let mut pair_order: Vec<(String, String)> = Vec::new();
             let mut paths_by_pair: HashMap<(String, String), Vec<String>> = HashMap::new();
-            for spec in aggregated.specs {
-                if let Some(ref wanted) = req_path
-                    && spec.path != *wanted
-                    && spec.old_path.as_deref() != Some(wanted.as_str())
-                {
-                    continue;
-                }
+            for spec in filtered_specs {
                 group_cumulative_diff_spec(
-                    &cli,
-                    &repo_root,
-                    timeout,
+                    &existing_dest_paths,
                     spec,
                     &mut pair_order,
                     &mut paths_by_pair,

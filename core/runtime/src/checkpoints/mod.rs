@@ -7,6 +7,7 @@ mod capture_lifecycle;
 mod classify;
 mod cleanup;
 pub(crate) mod diff_ops;
+mod git_batch;
 pub(crate) mod git_capture;
 mod preview;
 mod restore;

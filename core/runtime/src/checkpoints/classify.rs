@@ -16,12 +16,12 @@ use uuid::Uuid;
 use crate::{RuntimeError, git::cli::GitCli, storage::StoredTurnCheckpoint};
 
 use super::{
-    diff_ops::resolve_checkpoint_ref,
+    git_batch::{batch_check_object_types, batch_read_tree_entries},
     git_capture::{TimedGitSpec, run_git_timed},
     types::{
         CheckpointFileChangeKind, CheckpointRestoreFileClassification, CheckpointRestoreFileReason,
     },
-    worktree_apply::{hash_symlink_target, hash_worktree_files_batch, read_tree_entries_for_paths},
+    worktree_apply::{hash_symlink_target, hash_worktree_files_batch},
 };
 
 pub(super) use super::scope_aggregate::{
@@ -170,25 +170,46 @@ pub(super) fn collect_missing_commits(
     checkpoints: &[StoredTurnCheckpoint],
     timeout: Duration,
 ) -> Result<HashSet<String>, RuntimeError> {
-    let mut missing = HashSet::new();
-    let mut valid = HashSet::new();
+    let mut unique_specs = HashSet::new();
+    let mut ordered_specs = Vec::new();
+    let mut push_spec = |target: String| {
+        if unique_specs.insert(target.clone()) {
+            ordered_specs.push(target);
+        }
+    };
     for cp in checkpoints {
         for commit in [cp.before_commit.as_deref(), cp.after_commit.as_deref()]
             .into_iter()
             .flatten()
         {
-            if valid.contains(commit) || missing.contains(commit) {
-                continue;
-            }
-            if verify_commit_present(cli, repo_root, commit, timeout) {
-                valid.insert(commit.to_string());
-            } else {
+            push_spec(format!("{commit}^{{commit}}"));
+        }
+        if let Some(ref b_ref) = cp.before_ref {
+            push_spec(format!("{b_ref}^{{commit}}"));
+        }
+    }
+    if ordered_specs.is_empty() {
+        return Ok(HashSet::new());
+    }
+
+    let object_types = batch_check_object_types(cli, repo_root, &ordered_specs, timeout)?;
+    let is_commit =
+        |target: &str| object_types.get(target).and_then(Option::as_deref) == Some("commit");
+
+    let mut missing = HashSet::new();
+    for cp in checkpoints {
+        for commit in [cp.before_commit.as_deref(), cp.after_commit.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let target = format!("{commit}^{{commit}}");
+            if !is_commit(&target) {
                 missing.insert(commit.to_string());
             }
         }
         if let Some(ref b_ref) = cp.before_ref
-            && resolve_checkpoint_ref(cli, repo_root, b_ref)?.is_none()
             && let Some(ref b_commit) = cp.before_commit
+            && !is_commit(&format!("{b_ref}^{{commit}}"))
         {
             missing.insert(b_commit.clone());
         }
@@ -196,7 +217,7 @@ pub(super) fn collect_missing_commits(
     Ok(missing)
 }
 
-/// Loads `git ls-tree -r -z` entries for every referenced `(commit, path)` pair in batched calls.
+/// Loads tree entries for every referenced `(commit, path)` pair via batched `git cat-file --batch` calls.
 fn load_needed_trees(
     cli: &GitCli,
     repo_root: &Path,
@@ -228,13 +249,7 @@ fn load_needed_trees(
             }
         }
     }
-    let mut result = HashMap::new();
-    for (commit, path_set) in paths_by_commit {
-        let paths: Vec<String> = path_set.into_iter().collect();
-        let entries = read_tree_entries_for_paths(cli, repo_root, &commit, &paths, timeout)?;
-        result.insert(commit, entries);
-    }
-    Ok(result)
+    batch_read_tree_entries(cli, repo_root, paths_by_commit, timeout)
 }
 
 /// Computes repo-filtered Git blob hashes for all existing regular files referenced in `specs`,
@@ -489,20 +504,6 @@ pub(super) fn commit_contains_path(
     timeout: Duration,
 ) -> bool {
     let target = format!("{commit_oid}:{rel_path}");
-    let spec = TimedGitSpec {
-        cwd,
-        stdin: None,
-        extra_env: &[],
-        timeout,
-        max_stdout_bytes: 256,
-        cancel: None,
-    };
-    run_git_timed(cli, &["cat-file", "-e", &target], spec).is_ok_and(|out| out.succeeded())
-}
-
-/// Verifies that `commit_oid` exists as a commit object in `repo_root`.
-fn verify_commit_present(cli: &GitCli, cwd: &Path, commit_oid: &str, timeout: Duration) -> bool {
-    let target = format!("{commit_oid}^{{commit}}");
     let spec = TimedGitSpec {
         cwd,
         stdin: None,
