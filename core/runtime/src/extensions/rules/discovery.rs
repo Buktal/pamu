@@ -79,8 +79,19 @@ const WORKSPACE_RULE_SPECS: &[RuleFileSpec] = &[
     },
 ];
 
+/// Returns whether a rule recognized by `recognized_by` applies to `active_provider`
+/// (or matches all rules when no provider filter is specified).
+fn rule_matches_provider(recognized_by: &[&str], active_provider: Option<&str>) -> bool {
+    match active_provider.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(provider) => recognized_by
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case(provider)),
+        None => true,
+    }
+}
+
 /// Discovers read-only project rules for an optional workspace execution root and user global scope,
-/// attributing effectiveness against `active_provider` (`"claude"`, `"codex"`, etc.).
+/// scoped to `active_provider` (`"claude"`, `"codex"`, etc.) when specified.
 pub fn discover_project_rules(
     workspace_id: Option<Uuid>,
     execution_root: Option<&Path>,
@@ -148,9 +159,13 @@ pub fn discover_project_rules_with_roots(
         active_provider,
     };
 
+    let scan_claude_rules = rule_matches_provider(&["claude"], active_provider);
     for dir in &scan_dirs {
         let is_root_dir = dir == &boundary_root;
         for spec in WORKSPACE_RULE_SPECS {
+            if !rule_matches_provider(spec.recognized_by, active_provider) {
+                continue;
+            }
             let candidate = dir.join(spec.file_name);
             if !path_entry_exists(&candidate) {
                 continue;
@@ -171,25 +186,27 @@ pub fn discover_project_rules_with_roots(
             }
         }
 
-        let claude_nested = dir.join(".claude").join("CLAUDE.md");
-        if path_entry_exists(&claude_nested) {
-            if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
-                mark_rules_truncated(&mut state.out);
+        if scan_claude_rules {
+            let claude_nested = dir.join(".claude").join("CLAUDE.md");
+            if path_entry_exists(&claude_nested) {
+                if state.workspace_rule_count >= MAX_WORKSPACE_PROJECT_RULES {
+                    mark_rules_truncated(&mut state.out);
+                    return state.out;
+                }
+                let scope = if is_root_dir {
+                    ProjectRuleScope::RepoRoot
+                } else {
+                    ProjectRuleScope::Subdirectory
+                };
+                if record_workspace_rule(&claude_nested, &ctx, scope, &["claude"], &mut state) {
+                    state.workspace_rule_count += 1;
+                }
+            }
+
+            scan_workspace_claude_rules_dir(dir, &ctx, is_root_dir, &mut state);
+            if state.out.truncated {
                 return state.out;
             }
-            let scope = if is_root_dir {
-                ProjectRuleScope::RepoRoot
-            } else {
-                ProjectRuleScope::Subdirectory
-            };
-            if record_workspace_rule(&claude_nested, &ctx, scope, &["claude"], &mut state) {
-                state.workspace_rule_count += 1;
-            }
-        }
-
-        scan_workspace_claude_rules_dir(dir, &ctx, is_root_dir, &mut state);
-        if state.out.truncated {
-            return state.out;
         }
     }
 
@@ -312,6 +329,9 @@ fn scan_user_global_rules(
     ];
 
     for (base_opt, file_name, rel_path, recognized_by) in candidates {
+        if !rule_matches_provider(recognized_by, active_provider) {
+            continue;
+        }
         let Some(base_dir) = base_opt else {
             continue;
         };

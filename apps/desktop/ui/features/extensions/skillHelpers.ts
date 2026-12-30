@@ -92,6 +92,73 @@ export function filterMcpDiagnostics(
   return diagnostics.filter((item) => item.domain === "mcp");
 }
 
+// Scopes project rules to the active provider when specified, excluding rules recognized only by other agents.
+export function scopeProjectRulesForProvider(
+  rules: readonly ProjectRuleEntry[],
+  activeProvider: string | null | undefined,
+): ProjectRuleEntry[] {
+  const normalized = activeProvider?.trim().toLowerCase();
+  if (!normalized) {
+    return [...rules];
+  }
+  return rules.filter((rule) => {
+    if (rule.effectiveness === "other_provider") {
+      return false;
+    }
+    return (
+      rule.recognizedBy.length === 0 ||
+      rule.recognizedBy.some(
+        (provider) => provider.toLowerCase() === normalized,
+      )
+    );
+  });
+}
+
+export interface ProviderRulePathHints {
+  workspace: string;
+  userGlobal: string;
+}
+
+const PROVIDER_RULE_PATH_HINTS: Readonly<
+  Record<string, ProviderRulePathHints>
+> = {
+  claude: {
+    workspace: "CLAUDE.md / .claude/rules/*.md",
+    userGlobal: "~/.claude/CLAUDE.md",
+  },
+  codex: {
+    workspace: "AGENTS.md / AGENTS.override.md",
+    userGlobal: "~/.codex/AGENTS.md",
+  },
+  opencode: {
+    workspace: "AGENTS.md",
+    userGlobal: "~/.config/opencode/AGENTS.md",
+  },
+  pi: {
+    workspace: "AGENTS.md",
+    userGlobal: "~/.pi/agent/AGENTS.md",
+  },
+  antigravity: {
+    workspace: "AGENTS.md / GEMINI.md",
+    userGlobal: "~/.gemini/GEMINI.md",
+  },
+  acp: {
+    workspace: "AGENTS.md / GEMINI.md",
+    userGlobal: "~/.gemini/GEMINI.md",
+  },
+};
+
+// Returns expected workspace and user-global rule paths for a known provider kind.
+export function resolveProviderRuleHints(
+  providerKind: string | null | undefined,
+): ProviderRulePathHints | null {
+  const normalized = providerKind?.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+  return PROVIDER_RULE_PATH_HINTS[normalized] ?? null;
+}
+
 // Filters and ranks project rules against a fuzzy search query.
 export function filterProjectRules(
   rules: readonly ProjectRuleEntry[],

@@ -34,6 +34,8 @@ export {
   filterSkills,
   groupProjectRules,
   groupSkills,
+  resolveProviderRuleHints,
+  scopeProjectRulesForProvider,
   summarizeDiagnostics,
 } from "./skillHelpers";
 export { resolveSelectedExtensionsProviderId } from "./useWorkspaceExtensions";

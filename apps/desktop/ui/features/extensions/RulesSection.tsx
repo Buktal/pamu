@@ -51,6 +51,8 @@ import {
   filterProjectRules,
   filterRuleDiagnostics,
   groupProjectRules,
+  resolveProviderRuleHints,
+  scopeProjectRulesForProvider,
 } from "./skillHelpers";
 import { useExtensionsScope } from "./useWorkspaceExtensions";
 
@@ -306,9 +308,21 @@ export function RulesSectionBody({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
 
+  const activeProviderKind = useMemo(() => {
+    const selectedInstance = selectedProviderInstanceId
+      ? providerInstances?.find(
+          (inst) => inst.id === selectedProviderInstanceId,
+        )
+      : undefined;
+    return selectedInstance?.providerKind ?? snapshot.activeProvider ?? null;
+  }, [providerInstances, selectedProviderInstanceId, snapshot.activeProvider]);
+  const scopedRules = useMemo(
+    () => scopeProjectRulesForProvider(snapshot.rules, activeProviderKind),
+    [activeProviderKind, snapshot.rules],
+  );
   const filteredRules = useMemo(
-    () => filterProjectRules(snapshot.rules, searchQuery),
-    [searchQuery, snapshot.rules],
+    () => filterProjectRules(scopedRules, searchQuery),
+    [scopedRules, searchQuery],
   );
   const grouped = useMemo(
     () => groupProjectRules(filteredRules),
@@ -320,8 +334,22 @@ export function RulesSectionBody({
   );
   const isSearching = searchQuery.trim().length > 0;
   const selectedRule = selectedRuleId
-    ? (snapshot.rules.find((item) => item.id === selectedRuleId) ?? null)
+    ? (scopedRules.find((item) => item.id === selectedRuleId) ?? null)
     : null;
+  const providerRuleHints = useMemo(
+    () => resolveProviderRuleHints(activeProviderKind),
+    [activeProviderKind],
+  );
+  const emptyWorkspaceDescription = providerRuleHints
+    ? t("extensions.rules.emptyWorkspaceForProviderDescription", {
+        paths: providerRuleHints.workspace,
+      })
+    : t("extensions.rules.emptyWorkspaceDescription");
+  const emptyGlobalDescription = providerRuleHints
+    ? t("extensions.rules.emptyGlobalForProviderDescription", {
+        paths: providerRuleHints.userGlobal,
+      })
+    : t("extensions.rules.emptyGlobalDescription");
 
   const showWorkspaceSection =
     selectedWorkspaceId !== null &&
@@ -411,7 +439,7 @@ export function RulesSectionBody({
                 <SettingsDashedEmptyState
                   testId="rules-workspace-empty"
                   title={t("extensions.rules.emptyWorkspaceTitle")}
-                  description={t("extensions.rules.emptyWorkspaceDescription")}
+                  description={emptyWorkspaceDescription}
                 />
               )}
             </section>
@@ -432,7 +460,7 @@ export function RulesSectionBody({
                 <SettingsDashedEmptyState
                   testId="rules-global-empty"
                   title={t("extensions.rules.emptyGlobalTitle")}
-                  description={t("extensions.rules.emptyGlobalDescription")}
+                  description={emptyGlobalDescription}
                 />
               )}
             </section>

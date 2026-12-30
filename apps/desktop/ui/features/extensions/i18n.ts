@@ -62,9 +62,11 @@ export const extensionsLocale = defineLocaleBundle({
         emptyWorkspaceTitle: "暂无工作区规则",
         emptyWorkspaceDescription:
           "在工作区根目录放置 AGENTS.md、CLAUDE.md 或 GEMINI.md。",
+        emptyWorkspaceForProviderDescription: "在工作区根目录放置 {{paths}}。",
         emptyGlobalTitle: "暂无全局规则",
         emptyGlobalDescription:
           "在用户配置目录放置 ~/.claude/CLAUDE.md 或 ~/.codex/AGENTS.md。",
+        emptyGlobalForProviderDescription: "在用户配置目录放置 {{paths}}。",
         previewLabel: "文件内容预览",
         diagnosticsBanner:
           "规则加载诊断：{{errors}} 个错误，{{warnings}} 个警告",
@@ -338,9 +340,13 @@ export const extensionsLocale = defineLocaleBundle({
         emptyWorkspaceTitle: "No workspace rules",
         emptyWorkspaceDescription:
           "Add AGENTS.md, CLAUDE.md, or GEMINI.md at the workspace root.",
+        emptyWorkspaceForProviderDescription:
+          "Add {{paths}} at the workspace root.",
         emptyGlobalTitle: "No global rules",
         emptyGlobalDescription:
           "Add ~/.claude/CLAUDE.md or ~/.codex/AGENTS.md in your home directory.",
+        emptyGlobalForProviderDescription:
+          "Add {{paths}} in your home directory.",
         previewLabel: "File preview",
         diagnosticsBanner:
           "Rule diagnostics: {{errors}} errors, {{warnings}} warnings",
