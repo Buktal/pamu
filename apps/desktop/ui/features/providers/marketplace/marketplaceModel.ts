@@ -33,6 +33,13 @@ export interface MarketplaceVersionBadgeSpec {
   dotClass: string;
 }
 
+export interface GroupedMarketplaceEntries {
+  builtin: MarketplaceAgentEntry[];
+  external: MarketplaceAgentEntry[];
+  externalDirect: MarketplaceAgentEntry[];
+  externalWebsite: MarketplaceAgentEntry[];
+}
+
 const ALLOWED_ICON_EXTENSIONS = [".svg", ".png"] as const;
 
 // Validates whether an icon URL strictly matches the official ACP Registry CDN allowlist and `.svg`/`.png` suffix.
@@ -94,6 +101,13 @@ export function resolveConfiguredInstanceIds(
   return [...ids];
 }
 
+// Determines whether an entry requires manual website installation (uninstalled and lacks a CLI install command).
+export function isMarketplaceWebsiteOnlyInstall(
+  entry: MarketplaceAgentEntry,
+): boolean {
+  return entry.versionState === "not_installed" && !entry.hasCliCommand;
+}
+
 // Computes the single deterministic primary action for a discovery card based on local state and Pamu membership.
 export function resolveMarketplaceCardAction(
   entry: MarketplaceAgentEntry,
@@ -101,7 +115,7 @@ export function resolveMarketplaceCardAction(
 ): MarketplaceCardPrimaryAction {
   const hasInstance = configuredInstanceIds.length > 0;
   if (entry.versionState === "not_installed") {
-    return entry.hasCliCommand ? "install" : "website";
+    return isMarketplaceWebsiteOnlyInstall(entry) ? "website" : "install";
   }
   if (hasInstance) {
     return "manage";
@@ -202,18 +216,20 @@ export function filterMarketplaceEntries(
   });
 }
 
-// Partitions filtered catalog entries into Native Integrations (always first) and External Ecosystem groups.
+// Partitions filtered catalog entries into Native Integrations (always first) and External Ecosystem groups,
+// separating direct-installable/installed ACP entries from website-only entries.
 export function groupMarketplaceEntries(
   entries: readonly MarketplaceAgentEntry[],
-): {
-  builtin: MarketplaceAgentEntry[];
-  external: MarketplaceAgentEntry[];
-} {
+): GroupedMarketplaceEntries {
   const [builtin, external] = partition(
     entries,
     (entry) => entry.origin === "builtin",
   );
-  return { builtin, external };
+  const [externalWebsite, externalDirect] = partition(
+    external,
+    isMarketplaceWebsiteOnlyInstall,
+  );
+  return { builtin, external, externalDirect, externalWebsite };
 }
 
 // Computes filter pill counts against the full unfiltered catalog so badge numbers stay stable while filtering.

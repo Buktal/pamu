@@ -193,6 +193,43 @@ function MarketplaceFilterBar({
   );
 }
 
+// Renders the responsive 2-column grid of Marketplace discovery cards.
+function MarketplaceCardGrid({
+  entries,
+  configuredInstances,
+  busyAgentIds,
+  onOpenDetail,
+  onCardPrimaryAction,
+}: {
+  entries: readonly MarketplaceAgentEntry[];
+  configuredInstances: readonly ProviderInstanceConfig[];
+  busyAgentIds: ReadonlySet<string>;
+  onOpenDetail: (agentId: string) => void;
+  onCardPrimaryAction: (
+    entry: MarketplaceAgentEntry,
+    action: MarketplaceCardPrimaryAction,
+  ) => void;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
+      {entries.map((entry) => (
+        <MarketplaceCard
+          key={entry.id}
+          entry={entry}
+          configuredInstanceIds={resolveConfiguredInstanceIds(
+            entry,
+            configuredInstances,
+          )}
+          busy={busyAgentIds.has(entry.id)}
+          showOriginBadge={false}
+          onOpenDetail={onOpenDetail}
+          onPrimaryAction={onCardPrimaryAction}
+        />
+      ))}
+    </div>
+  );
+}
+
 // Pure Agent Marketplace discovery grid view (exported for deterministic SSR & interaction tests).
 export function MarketplaceStoreView({
   snapshot,
@@ -438,22 +475,13 @@ export function MarketplaceStoreView({
                 title={t("marketplace.sectionBuiltinTitle")}
                 count={grouped.builtin.length}
               />
-              <div className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
-                {grouped.builtin.map((entry) => (
-                  <MarketplaceCard
-                    key={entry.id}
-                    entry={entry}
-                    configuredInstanceIds={resolveConfiguredInstanceIds(
-                      entry,
-                      configuredInstances,
-                    )}
-                    busy={busyAgentIds.has(entry.id)}
-                    showOriginBadge={false}
-                    onOpenDetail={onOpenDetail}
-                    onPrimaryAction={onCardPrimaryAction}
-                  />
-                ))}
-              </div>
+              <MarketplaceCardGrid
+                entries={grouped.builtin}
+                configuredInstances={configuredInstances}
+                busyAgentIds={busyAgentIds}
+                onOpenDetail={onOpenDetail}
+                onCardPrimaryAction={onCardPrimaryAction}
+              />
             </section>
           )}
 
@@ -461,27 +489,60 @@ export function MarketplaceStoreView({
             <section
               data-testid="marketplace-section-external"
               aria-label={t("marketplace.sectionExternalTitle")}
-              className="flex flex-col gap-2"
+              className="flex flex-col gap-3"
             >
               <SettingsResourceGroupHeader
                 title={t("marketplace.sectionExternalTitle")}
                 count={grouped.external.length}
               />
-              <div className="grid grid-cols-1 gap-x-6 gap-y-1 @2xl:grid-cols-2">
-                {grouped.external.map((entry) => (
-                  <MarketplaceCard
-                    key={entry.id}
-                    entry={entry}
-                    configuredInstanceIds={resolveConfiguredInstanceIds(
-                      entry,
-                      configuredInstances,
+              <div className="flex flex-col gap-5">
+                {grouped.externalDirect.length > 0 && (
+                  <div
+                    data-testid="marketplace-section-external-direct"
+                    className="flex flex-col gap-2"
+                  >
+                    {grouped.externalWebsite.length > 0 && (
+                      <h3 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+                        <span>
+                          {t("marketplace.sectionExternalDirectTitle")}
+                        </span>
+                        <span className="font-mono text-xs font-normal tabular-nums text-subtle-foreground">
+                          {grouped.externalDirect.length}
+                        </span>
+                      </h3>
                     )}
-                    busy={busyAgentIds.has(entry.id)}
-                    showOriginBadge={false}
-                    onOpenDetail={onOpenDetail}
-                    onPrimaryAction={onCardPrimaryAction}
-                  />
-                ))}
+                    <MarketplaceCardGrid
+                      entries={grouped.externalDirect}
+                      configuredInstances={configuredInstances}
+                      busyAgentIds={busyAgentIds}
+                      onOpenDetail={onOpenDetail}
+                      onCardPrimaryAction={onCardPrimaryAction}
+                    />
+                  </div>
+                )}
+
+                {grouped.externalWebsite.length > 0 && (
+                  <div
+                    data-testid="marketplace-section-external-website"
+                    className="flex flex-col gap-2"
+                  >
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+                      <span>
+                        {t("marketplace.sectionExternalWebsiteTitle")}
+                      </span>
+                      <span className="font-mono text-xs font-normal tabular-nums text-subtle-foreground">
+                        {grouped.externalWebsite.length}
+                      </span>
+                    </h3>
+                    <MarketplaceCardGrid
+                      entries={grouped.externalWebsite}
+                      configuredInstances={configuredInstances}
+                      busyAgentIds={busyAgentIds}
+                      onOpenDetail={onOpenDetail}
+                      onCardPrimaryAction={onCardPrimaryAction}
+                    />
+                  </div>
+                )}
               </div>
             </section>
           )}

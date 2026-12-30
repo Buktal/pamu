@@ -27,6 +27,7 @@ import {
   filterMarketplaceEntries,
   groupMarketplaceEntries,
   isAllowedMarketplaceIconUrl,
+  isMarketplaceWebsiteOnlyInstall,
   MarketplaceManageView,
   MarketplacePage,
   MarketplaceStoreView,
@@ -330,6 +331,192 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
       "kimi-cli",
       "binary-only-agent",
     ]);
+    expect(grouped.externalDirect.map((e) => e.id)).toEqual([
+      "goose",
+      "kimi-cli",
+    ]);
+    expect(grouped.externalWebsite.map((e) => e.id)).toEqual([
+      "binary-only-agent",
+    ]);
+  });
+
+  test("separates direct-install and website-only ACP entries cleanly across model and UI", async () => {
+    const cliInstallable = makeEntry({
+      id: "cli-agent",
+      name: "CLI Agent",
+      versionState: "not_installed",
+      hasCliCommand: true,
+    });
+    const websiteOnly = makeEntry({
+      id: "standalone-web",
+      name: "Standalone Web",
+      versionState: "not_installed",
+      hasCliCommand: false,
+    });
+    const installedWebsiteDist = makeEntry({
+      id: "installed-web-agent",
+      name: "Installed Web Agent",
+      versionState: "up_to_date",
+      localVersion: "1.0.0",
+      hasCliCommand: false,
+      binaryPath: "/usr/local/bin/web-agent",
+    });
+
+    expect(isMarketplaceWebsiteOnlyInstall(cliInstallable)).toBe(false);
+    expect(isMarketplaceWebsiteOnlyInstall(websiteOnly)).toBe(true);
+    expect(isMarketplaceWebsiteOnlyInstall(installedWebsiteDist)).toBe(false);
+
+    // Interleaved order in catalog should be cleanly partitioned while preserving order within each group.
+    const catalog = makeSampleCatalog({
+      entries: [websiteOnly, cliInstallable, installedWebsiteDist],
+    });
+    const grouped = groupMarketplaceEntries(catalog.entries);
+    expect(grouped.externalDirect.map((e) => e.id)).toEqual([
+      "cli-agent",
+      "installed-web-agent",
+    ]);
+    expect(grouped.externalWebsite.map((e) => e.id)).toEqual([
+      "standalone-web",
+    ]);
+
+    // zh-CN renders both sub-groups with distinct headers and keeps cards in their respective containers.
+    await i18n.changeLanguage("zh-CN");
+    const zhHtml = renderMarkup(
+      createElement(MarketplaceStoreView, {
+        snapshot: catalog,
+        configuredInstances: [],
+        isLoading: false,
+        isError: false,
+        isCheckingUpdates: false,
+        busyAgentIds: new Set<string>(),
+        activeFilter: "external",
+        searchQuery: "",
+        statusBanner: null,
+        onFilterChange: () => {},
+        onSearchChange: () => {},
+        onCheckUpdates: () => {},
+        onRetry: () => {},
+        onOpenManage: () => {},
+        onOpenDetail: () => {},
+        onCardPrimaryAction: () => {},
+      }),
+    );
+    expect(zhHtml).toContain(
+      'data-testid="marketplace-section-external-direct"',
+    );
+    expect(zhHtml).toContain(
+      'data-testid="marketplace-section-external-website"',
+    );
+    expect(zhHtml).toContain("直接安装");
+    expect(zhHtml).toContain("官网安装");
+    const directIdx = zhHtml.indexOf(
+      'data-testid="marketplace-section-external-direct"',
+    );
+    const websiteIdx = zhHtml.indexOf(
+      'data-testid="marketplace-section-external-website"',
+    );
+    const cliCardIdx = zhHtml.indexOf(
+      'data-testid="marketplace-card-cli-agent"',
+    );
+    const installedWebCardIdx = zhHtml.indexOf(
+      'data-testid="marketplace-card-installed-web-agent"',
+    );
+    const webCardIdx = zhHtml.indexOf(
+      'data-testid="marketplace-card-standalone-web"',
+    );
+    expect(directIdx).toBeGreaterThan(-1);
+    expect(websiteIdx).toBeGreaterThan(directIdx);
+    expect(cliCardIdx).toBeGreaterThan(directIdx);
+    expect(cliCardIdx).toBeLessThan(websiteIdx);
+    expect(installedWebCardIdx).toBeGreaterThan(directIdx);
+    expect(installedWebCardIdx).toBeLessThan(websiteIdx);
+    expect(webCardIdx).toBeGreaterThan(websiteIdx);
+
+    // en-US renders localized sub-group headings.
+    await i18n.changeLanguage("en-US");
+    const enHtml = renderMarkup(
+      createElement(MarketplaceStoreView, {
+        snapshot: catalog,
+        configuredInstances: [],
+        isLoading: false,
+        isError: false,
+        isCheckingUpdates: false,
+        busyAgentIds: new Set<string>(),
+        activeFilter: "all",
+        searchQuery: "",
+        statusBanner: null,
+        onFilterChange: () => {},
+        onSearchChange: () => {},
+        onCheckUpdates: () => {},
+        onRetry: () => {},
+        onOpenManage: () => {},
+        onOpenDetail: () => {},
+        onCardPrimaryAction: () => {},
+      }),
+    );
+    expect(enHtml).toContain("Direct Install");
+    expect(enHtml).toContain("Website Install");
+
+    // Installed filter omits the website-only sub-group and redundant Direct Install sub-heading.
+    const installedHtml = renderMarkup(
+      createElement(MarketplaceStoreView, {
+        snapshot: catalog,
+        configuredInstances: [],
+        isLoading: false,
+        isError: false,
+        isCheckingUpdates: false,
+        busyAgentIds: new Set<string>(),
+        activeFilter: "installed",
+        searchQuery: "",
+        statusBanner: null,
+        onFilterChange: () => {},
+        onSearchChange: () => {},
+        onCheckUpdates: () => {},
+        onRetry: () => {},
+        onOpenManage: () => {},
+        onOpenDetail: () => {},
+        onCardPrimaryAction: () => {},
+      }),
+    );
+    expect(installedHtml).toContain(
+      'data-testid="marketplace-section-external-direct"',
+    );
+    expect(installedHtml).not.toContain(
+      'data-testid="marketplace-section-external-website"',
+    );
+    expect(installedHtml).not.toContain("Direct Install");
+    expect(installedHtml).toContain(
+      'data-testid="marketplace-card-installed-web-agent"',
+    );
+
+    // Search matching only website-only entries renders only the website sub-group.
+    const websiteSearchHtml = renderMarkup(
+      createElement(MarketplaceStoreView, {
+        snapshot: catalog,
+        configuredInstances: [],
+        isLoading: false,
+        isError: false,
+        isCheckingUpdates: false,
+        busyAgentIds: new Set<string>(),
+        activeFilter: "all",
+        searchQuery: "standalone",
+        statusBanner: null,
+        onFilterChange: () => {},
+        onSearchChange: () => {},
+        onCheckUpdates: () => {},
+        onRetry: () => {},
+        onOpenManage: () => {},
+        onOpenDetail: () => {},
+        onCardPrimaryAction: () => {},
+      }),
+    );
+    expect(websiteSearchHtml).not.toContain(
+      'data-testid="marketplace-section-external-direct"',
+    );
+    expect(websiteSearchHtml).toContain(
+      'data-testid="marketplace-section-external-website"',
+    );
+    expect(websiteSearchHtml).toContain("Website Install");
   });
 
   test("validates official CDN icon allowlist strictly and computes clean monograms", () => {

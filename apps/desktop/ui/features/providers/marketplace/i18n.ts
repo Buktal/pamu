@@ -34,6 +34,8 @@ export const marketplaceLocale = defineLocaleBundle({
       dismissBanner: "关闭提示",
       sectionBuiltinTitle: "内置智能体",
       sectionExternalTitle: "扩展生态",
+      sectionExternalDirectTitle: "直接安装",
+      sectionExternalWebsiteTitle: "官网安装",
       emptyResultsTitle: "暂无匹配结果",
       emptyResultsDescription:
         "请尝试调整筛选条件或关键词，或在「已配置」中添加自定义工具。",
@@ -126,6 +128,8 @@ export const marketplaceLocale = defineLocaleBundle({
       dismissBanner: "Dismiss notice",
       sectionBuiltinTitle: "Built-in Agents",
       sectionExternalTitle: "Ecosystem",
+      sectionExternalDirectTitle: "Direct Install",
+      sectionExternalWebsiteTitle: "Website Install",
       emptyResultsTitle: "No matching results",
       emptyResultsDescription:
         "Adjust filters or search terms, or add a custom tool under Configured.",
