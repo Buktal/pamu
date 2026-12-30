@@ -9,13 +9,14 @@ pub(crate) use self::registry::{
     ActiveGitDeliveryEntry, ActiveGitDeliveryGuard, ActiveGitDeliveryRegistry,
 };
 pub use self::remote_url::{
-    ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, infer_forge_kind,
-    parse_remote_repository,
+    ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, build_compare_url_for_head,
+    infer_forge_kind, parse_remote_repository,
 };
 pub use self::types::{
     ActiveGitDeliverySummary, GIT_PUSH_MAX_OUTPUT_BYTES, GIT_PUSH_PREVIEW_MAX_COMMITS,
-    GIT_PUSH_TIMEOUT_MS, GitDeliveryKind, GitPushBounds, GitPushBranchRequest,
-    GitPushCommitSummary, GitPushFailureKind, GitPushPreview, GitPushPreviewRequest,
-    PullRequestForgeKind,
+    GIT_PUSH_TIMEOUT_MS, GIT_REMOTE_SYNC_TIMEOUT_MS, GitDeliveryKind, GitPullStrategy,
+    GitPushBounds, GitPushBranchRequest, GitPushCommitSummary, GitPushFailureKind, GitPushPreview,
+    GitPushPreviewRequest, GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult,
+    GitRemoteSyncStatus, PullRequestForgeKind,
 };
 pub(crate) use self::types::{LocalPrGitContext, PushInvalidationTargets};

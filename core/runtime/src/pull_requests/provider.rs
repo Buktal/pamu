@@ -4,8 +4,8 @@ use std::{future::Future, pin::Pin};
 
 use crate::RuntimeError;
 pub use crate::git_delivery::{
-    ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, infer_forge_kind,
-    parse_remote_repository,
+    ParsedRemoteRepository, PullRequestBranchRef, build_compare_url, build_compare_url_for_head,
+    infer_forge_kind, parse_remote_repository,
 };
 
 use super::types::PullRequestSnapshot;
@@ -29,6 +29,7 @@ pub struct CreateProviderPullRequestParams {
     pub host: String,
     pub repository_key: String,
     pub head_branch: String,
+    pub head_owner: Option<String>,
     pub base_branch: String,
     pub title: String,
     pub body: String,

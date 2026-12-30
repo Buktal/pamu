@@ -548,6 +548,7 @@ mod service_and_cache_tests {
             },
             is_draft: draft,
             head_branch: head_branch.into(),
+            head_owner: None,
             base_branch: base_branch.into(),
             author_login: Some("buktal".into()),
             review_decision: PullRequestReviewDecision::Approved,
@@ -874,6 +875,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: None,
+                target_remote: None,
             })
             .await
             .unwrap();
@@ -886,6 +888,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: None,
+                target_remote: None,
                 base_branch: "main".into(),
                 title: "Invalid self PR".into(),
                 body: String::new(),
@@ -922,6 +925,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: None,
+                target_remote: None,
             })
             .await
             .unwrap();
@@ -943,6 +947,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: None,
+                target_remote: None,
             })
             .await
             .unwrap();
@@ -1009,6 +1014,7 @@ mod service_and_cache_tests {
                     workspace_id: ws.id,
                     worktree_path: None,
                     thread_id: Some(thread_a.id),
+                    target_remote: None,
                     base_branch: "release/v1".into(),
                     title: "Implement PR service".into(),
                     body: "Body text".into(),
@@ -1053,6 +1059,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: Some(thread_a.id),
+                target_remote: None,
                 base_branch: "release/v1".into(),
                 title: "Duplicate attempt".into(),
                 body: String::new(),
@@ -1223,6 +1230,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: None,
+                target_remote: None,
             })
             .await
             .unwrap();
@@ -1244,6 +1252,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: None,
+                target_remote: None,
             })
             .await
             .unwrap();
@@ -1261,6 +1270,7 @@ mod service_and_cache_tests {
                 workspace_id: ws.id,
                 worktree_path: None,
                 thread_id: Some(thread_a.id),
+                target_remote: None,
                 base_branch: "release/v1".into(),
                 title: "Race test".into(),
                 body: String::new(),
@@ -1473,5 +1483,312 @@ mod service_and_cache_tests {
             cache.lookup(&untouched, 6_001_000),
             PullRequestCacheLookup::Hit(Some(_))
         ));
+    }
+
+    /// Verifies `parse_gh_auth_status_text` handles multi-account `Active account:` flags,
+    /// inline host fallbacks without unindented headers, and legacy `gh < 2.40` output.
+    #[test]
+    fn parses_gh_auth_status_text_multi_account_inline_host_and_legacy() {
+        use super::super::github_cli::parse_gh_auth_status_text;
+        let multi = "\
+github.com
+  ✓ Logged in to github.com account inactive-user (keyring)
+  - Active account: false
+  ✓ Logged in to github.com account active-user (keyring)
+  - Active account: true
+";
+        let multi_status = parse_gh_auth_status_text(multi);
+        assert_eq!(
+            multi_status
+                .active_account_for_host("github.com")
+                .map(|acc| acc.login.as_str()),
+            Some("active-user")
+        );
+
+        let inline = "  ✓ Logged in to ghe.corp.example as alice (oauth_token)\n";
+        let inline_status = parse_gh_auth_status_text(inline);
+        assert_eq!(
+            inline_status
+                .active_account_for_host("ghe.corp.example")
+                .map(|acc| acc.login.as_str()),
+            Some("alice")
+        );
+
+        let legacy = "\
+github.com
+  ✓ Logged in to github.com as first-legacy (token)
+  ✓ Logged in to github.com as second-legacy (token)
+";
+        let legacy_status = parse_gh_auth_status_text(legacy);
+        assert_eq!(legacy_status.accounts.len(), 2);
+        assert!(legacy_status.accounts[0].active);
+        assert!(!legacy_status.accounts[1].active);
+    }
+
+    /// Verifies dual-remote cross-repo fork handling: `upstream` target selection, literal `:`
+    /// compare URL, fork `main -> upstream:main` allowed, `format_gh_head_arg`, case-insensitive
+    /// `head_owner` collision filtering, and upstream cache invalidation on fork push.
+    #[tokio::test]
+    async fn cross_repo_fork_dual_remote_compare_head_collision_and_invalidation() {
+        use super::super::github_provider::{format_gh_head_arg, select_best_branch_pr};
+
+        let (root, work) = setup_github_repo("https://github.com/fork-owner/pamu.git");
+        run_git(
+            &work,
+            &[
+                "remote",
+                "add",
+                "upstream",
+                "https://github.com/org/pamu.git",
+            ],
+        );
+        run_git(&work, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        run_git(&work, &["update-ref", "refs/remotes/upstream/main", "HEAD"]);
+
+        let fake_provider = Arc::new(FakePullRequestProvider::default());
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
+            [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
+        )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(fake_provider.clone())
+        .build_services()
+        .unwrap();
+        let ws = services
+            .runtime
+            .register_workspace(work.clone())
+            .await
+            .unwrap();
+        let pr_service = PullRequestService::new(
+            services.runtime.clone(),
+            services.git.clone(),
+            fake_provider,
+        );
+
+        let prepared = pr_service
+            .prepare_pull_request(PreparePullRequestRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                target_remote: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(prepared.target_remote_name.as_deref(), Some("upstream"));
+        assert_eq!(prepared.push_remote_name.as_deref(), Some("origin"));
+        assert!(prepared.is_cross_repo_fork);
+        assert_eq!(prepared.head_owner.as_deref(), Some("fork-owner"));
+        assert!(
+            !prepared.head_equals_base,
+            "cross-repo fork main -> upstream:main must not be rejected as head_equals_base"
+        );
+        assert!(
+            prepared
+                .compare_url
+                .as_deref()
+                .is_some_and(|u| u.contains("fork-owner:main") && !u.contains("%3A"))
+        );
+
+        assert_eq!(
+            format_gh_head_arg("org/pamu", "feat/x", Some("fork-owner")),
+            "fork-owner:feat/x"
+        );
+        assert_eq!(
+            format_gh_head_arg("org/pamu", "feat/x", Some("org")),
+            "feat/x"
+        );
+
+        let mut other = sample_snapshot(10, "feat/x", "main", false);
+        other.head_owner = Some("someone-else".into());
+        let mut ours = sample_snapshot(11, "feat/x", "main", false);
+        ours.head_owner = Some("Fork-Owner".into());
+        let picked = select_best_branch_pr(vec![other, ours], "feat/x", Some("fork-owner"), true);
+        assert_eq!(picked.map(|pr| pr.number), Some(11));
+
+        // Verify fork push invalidates target `upstream` cache entry too.
+        let upstream_key = PullRequestCacheKey::new("github.com", "org/pamu", "main");
+        pr_service.inner.cache.lock().unwrap().record_success(
+            upstream_key.clone(),
+            Some(sample_snapshot(20, "main", "main", false)),
+            1_000,
+        );
+        let hook = pr_service.weak_push_succeeded_hook();
+        hook(&crate::git_delivery::PushInvalidationTargets {
+            remote_urls: vec![
+                "https://github.com/fork-owner/pamu.git".into(),
+                "https://github.com/org/pamu.git".into(),
+            ],
+            branches: vec!["main".into()],
+        });
+        assert_eq!(
+            pr_service
+                .inner
+                .cache
+                .lock()
+                .unwrap()
+                .lookup(&upstream_key, 1_500),
+            PullRequestCacheLookup::Miss
+        );
+    }
+
+    /// Verifies renamed non-default upstreams mark `branch_pushed = true` with `pushed_remote_branch`,
+    /// while tracking `origin/main` keeps `branch_pushed = false`.
+    #[tokio::test]
+    async fn renamed_non_default_upstream_marks_branch_pushed_while_origin_main_stays_false() {
+        let (root, work) = setup_github_repo("https://github.com/Buktal/pamu.git");
+        run_git(&work, &["checkout", "-b", "feat/renamed"]);
+        run_git(
+            &work,
+            &["update-ref", "refs/remotes/origin/custom-remote", "HEAD"],
+        );
+        run_git(&work, &["config", "branch.feat/renamed.remote", "origin"]);
+        run_git(
+            &work,
+            &[
+                "config",
+                "branch.feat/renamed.merge",
+                "refs/heads/custom-remote",
+            ],
+        );
+
+        let services = crate::RuntimeBuilder::new(
+            root.path().join("agent.sqlite3"),
+            [Arc::new(DummyProvider) as Arc<dyn ProviderAdapter>],
+        )
+        .services_options(RuntimeServicesOptions::default())
+        .pull_request_provider(Arc::new(FakePullRequestProvider::default()))
+        .build_services()
+        .unwrap();
+        let ws = services
+            .runtime
+            .register_workspace(work.clone())
+            .await
+            .unwrap();
+        let pr_service = PullRequestService::new(
+            services.runtime.clone(),
+            services.git.clone(),
+            Arc::new(FakePullRequestProvider::default()),
+        );
+
+        let renamed = pr_service
+            .prepare_pull_request(PreparePullRequestRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                target_remote: None,
+            })
+            .await
+            .unwrap();
+        assert!(renamed.branch_pushed);
+        assert_eq!(
+            renamed.pushed_remote_branch.as_deref(),
+            Some("custom-remote")
+        );
+
+        run_git(&work, &["checkout", "-b", "feat/tracks-main", "main"]);
+        run_git(
+            &work,
+            &["config", "branch.feat/tracks-main.remote", "origin"],
+        );
+        run_git(
+            &work,
+            &["config", "branch.feat/tracks-main.merge", "refs/heads/main"],
+        );
+        run_git(&work, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let tracks_main = pr_service
+            .prepare_pull_request(PreparePullRequestRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: None,
+                target_remote: None,
+            })
+            .await
+            .unwrap();
+        assert!(!tracks_main.branch_pushed);
+        assert!(tracks_main.pushed_remote_branch.is_none());
+    }
+
+    /// Verifies fork `upstream/main` tracking does not falsely report pushed to `origin`,
+    /// `origin:main -> upstream:main` computes `commits_since_base` from `refs/remotes/upstream/main`,
+    /// and `target_remote` override switches `default_branch` / `commits_since_base`.
+    #[test]
+    fn fork_upstream_tracking_and_target_remote_override_compute_accurate_context() {
+        let root = tempfile::tempdir().unwrap();
+        let origin_bare = root.path().join("origin.git");
+        let upstream_bare = root.path().join("upstream.git");
+        let work = root.path().join("work");
+        run_git(root.path(), &["init", "--bare", "origin.git"]);
+        run_git(root.path(), &["init", "--bare", "upstream.git"]);
+        run_git(root.path(), &["init", "-b", "main", "work"]);
+        run_git(&work, &["config", "user.name", "Tester"]);
+        run_git(&work, &["config", "user.email", "tester@example.com"]);
+        run_git(
+            &work,
+            &["remote", "add", "origin", origin_bare.to_str().unwrap()],
+        );
+        run_git(
+            &work,
+            &["remote", "add", "upstream", upstream_bare.to_str().unwrap()],
+        );
+        fs::write(work.join("base.txt"), "base\n").unwrap();
+        run_git(&work, &["add", "base.txt"]);
+        run_git(&work, &["commit", "-m", "base commit"]);
+        run_git(&work, &["push", "upstream", "main"]);
+        run_git(
+            &work,
+            &[
+                "symbolic-ref",
+                "refs/remotes/upstream/HEAD",
+                "refs/remotes/upstream/main",
+            ],
+        );
+        // Create an alternate `develop` branch on `origin` to prove `target_remote` override switches base.
+        run_git(&work, &["checkout", "-b", "develop"]);
+        fs::write(work.join("dev.txt"), "dev\n").unwrap();
+        run_git(&work, &["add", "dev.txt"]);
+        run_git(&work, &["commit", "-m", "origin develop base"]);
+        run_git(&work, &["push", "origin", "develop"]);
+        run_git(
+            &work,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/develop",
+            ],
+        );
+
+        // Return to local `main`, track `upstream/main`, and add one local unpushed commit.
+        run_git(&work, &["checkout", "main"]);
+        run_git(&work, &["config", "branch.main.remote", "upstream"]);
+        run_git(&work, &["config", "branch.main.merge", "refs/heads/main"]);
+        run_git(&work, &["config", "remote.pushDefault", "origin"]);
+        fs::write(work.join("fork.txt"), "fork change\n").unwrap();
+        run_git(&work, &["add", "fork.txt"]);
+        run_git(&work, &["commit", "-m", "fork unique commit"]);
+
+        let git_cli = crate::git::cli::GitCli::new(crate::git::cli::GitBinaryPolicy::Auto);
+        let ctx_upstream =
+            crate::git::remote::collect_local_pr_git_context(&git_cli, &work, Some("upstream"))
+                .unwrap();
+        assert!(
+            !ctx_upstream.branch_pushed,
+            "upstream/main tracking must not falsely report pushed to origin"
+        );
+        assert_eq!(ctx_upstream.pr_target_remote.as_deref(), Some("upstream"));
+        assert_eq!(ctx_upstream.default_branch.as_deref(), Some("main"));
+        assert!(
+            ctx_upstream
+                .commits_since_base
+                .iter()
+                .any(|c| c.subject == "fork unique commit"),
+            "origin:main -> upstream:main must diff against refs/remotes/upstream/main: {:?}",
+            ctx_upstream.commits_since_base
+        );
+
+        let ctx_origin =
+            crate::git::remote::collect_local_pr_git_context(&git_cli, &work, Some("origin"))
+                .unwrap();
+        assert_eq!(ctx_origin.pr_target_remote.as_deref(), Some("origin"));
+        assert_eq!(ctx_origin.default_branch.as_deref(), Some("develop"));
     }
 }

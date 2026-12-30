@@ -9,16 +9,17 @@ use std::{
     sync::{Arc, RwLock as StdRwLock},
 };
 
-use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
+use tokio::sync::{OwnedMutexGuard, broadcast};
 use uuid::Uuid;
 
 use crate::{
     GitError, RuntimeError,
     git_delivery::{
         ActiveGitDeliveryRegistry, GitPushBounds, GitPushBranchRequest, GitPushPreview,
-        GitPushPreviewRequest, LocalPrGitContext, PushInvalidationTargets,
+        GitPushPreviewRequest, GitRemoteFetchRequest, GitRemotePullRequest, GitRemoteSyncResult,
+        LocalPrGitContext, PushInvalidationTargets,
     },
-    workspace::{ExecutionRoot, ResolvedExecutionRoot, WorkspaceRoots},
+    workspace::{ExecutionRoot, ResolvedExecutionRoot, WorkspaceRoots, normalize_identity_key},
     worktrees::WorktreeRemovalGate,
 };
 
@@ -26,8 +27,8 @@ use super::{
     branch,
     cli::{GitBinaryPolicy, GitCli, run_git_blocking},
     commit, diff,
-    locks::WeakKeyedLocks,
-    remote, remote_push, status,
+    locks::GitLockCoordinator,
+    remote, remote_delivery, status,
     types::{
         GitBranchListResult, GitChangedEvent, GitCommitRequest, GitCommitResult, GitDiffResult,
         GitDiffScope, GitPushBranchResult, GitStatusSnapshot, GitStatusSummary,
@@ -53,7 +54,7 @@ pub(crate) struct GitServiceInner {
     removal_gate: Arc<WorktreeRemovalGate>,
     delivery_registry: Arc<ActiveGitDeliveryRegistry>,
     push_bounds: StdRwLock<GitPushBounds>,
-    pub(super) repo_write_locks: WeakKeyedLocks,
+    pub(crate) locks: Arc<GitLockCoordinator>,
     events_tx: broadcast::Sender<GitChangedEvent>,
     branch_sync_hook: Arc<StdRwLock<Option<WorktreeBranchSyncHook>>>,
     push_succeeded_hook: StdRwLock<Option<PushSucceededHook>>,
@@ -76,17 +77,19 @@ impl GitService {
             Arc::new(WorktreeRemovalGate::default()),
             Arc::new(ActiveGitDeliveryRegistry::default()),
             GitPushBounds::default(),
+            Arc::new(GitLockCoordinator::default()),
         )
     }
 
     /// Creates a `GitService` coordinated with a shared `Arc<GitCli>`, `WorktreeRemovalGate`,
-    /// `ActiveGitDeliveryRegistry`, and explicit push bounds.
+    /// `ActiveGitDeliveryRegistry`, explicit push bounds, and `GitLockCoordinator`.
     pub(crate) fn with_shared_dependencies(
         cli: Arc<GitCli>,
         workspace_roots: WorkspaceRoots,
         removal_gate: Arc<WorktreeRemovalGate>,
         delivery_registry: Arc<ActiveGitDeliveryRegistry>,
         push_bounds: GitPushBounds,
+        locks: Arc<GitLockCoordinator>,
     ) -> Self {
         let (events_tx, _) = broadcast::channel(GIT_EVENT_CAPACITY);
         let branch_sync_hook = Arc::new(StdRwLock::new(None));
@@ -98,7 +101,7 @@ impl GitService {
                 removal_gate,
                 delivery_registry,
                 push_bounds: StdRwLock::new(push_bounds),
-                repo_write_locks: WeakKeyedLocks::default(),
+                locks,
                 events_tx,
                 branch_sync_hook,
                 push_succeeded_hook: StdRwLock::new(None),
@@ -374,30 +377,72 @@ impl GitService {
         .await
     }
 
-    /// Fetches remote refs with `--prune` for `target`.
+    /// Fetches remote refs with `--prune` lock-free under the active delivery cancellation barrier.
     pub async fn fetch_remote(
         &self,
-        target: ExecutionRoot,
-    ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(
-            target,
-            "git fetch task failed",
-            commit::fetch_workspace_remote,
+        request: GitRemoteFetchRequest,
+    ) -> Result<GitRemoteSyncResult, RuntimeError> {
+        let operation_id = resolve_operation_id(request.operation_id.as_deref());
+        let target = ExecutionRoot::new(request.workspace_id, request.worktree_path);
+        let resolved_root = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root_for_write(target)
+            .await?;
+        let removal_guard = self
+            .inner
+            .removal_gate
+            .enter_operation(&resolved_root.execution_path)?;
+
+        let report = remote_delivery::run_fetch_for_resolved_root(
+            Arc::clone(&self.inner.cli),
+            Arc::clone(&self.inner.delivery_registry),
+            &resolved_root,
+            operation_id,
         )
-        .await
+        .await;
+        drop(removal_guard);
+        let report = report?;
+
+        if report.should_notify_changed {
+            self.emit_git_changed(&resolved_root, report.repo_root_str, &report.result.summary);
+        }
+        Ok(report.result)
     }
 
-    /// Fast-forward pulls the current branch (`git pull --ff-only`) for `target`.
+    /// Runs a two-phase cancellable `git pull` (lock-free fetch, short `git_dir`-locked integration).
     pub async fn pull_remote(
         &self,
-        target: ExecutionRoot,
-    ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(
-            target,
-            "git pull task failed",
-            commit::pull_workspace_remote,
+        request: GitRemotePullRequest,
+    ) -> Result<GitRemoteSyncResult, RuntimeError> {
+        let operation_id = resolve_operation_id(request.operation_id.as_deref());
+        let target = ExecutionRoot::new(request.workspace_id, request.worktree_path);
+        let resolved_root = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root_for_write(target)
+            .await?;
+        let removal_guard = self
+            .inner
+            .removal_gate
+            .enter_operation(&resolved_root.execution_path)?;
+
+        let report = remote_delivery::run_pull_for_resolved_root(
+            Arc::clone(&self.inner.cli),
+            Arc::clone(&self.inner.locks),
+            Arc::clone(&self.inner.delivery_registry),
+            &resolved_root,
+            operation_id,
+            request.strategy,
         )
-        .await
+        .await;
+        drop(removal_guard);
+        let report = report?;
+
+        if report.should_notify_changed {
+            self.emit_git_changed(&resolved_root, report.repo_root_str, &report.result.summary);
+        }
+        Ok(report.result)
     }
 
     /// Commits changes in `request`'s execution root, serialized per physical repository.
@@ -457,13 +502,7 @@ impl GitService {
             )));
         }
 
-        let operation_id = request
-            .operation_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let operation_id = resolve_operation_id(request.operation_id.as_deref());
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
         let resolved_root = self
             .inner
@@ -476,7 +515,7 @@ impl GitService {
             .enter_operation(&resolved_root.execution_path)?;
         let bounds = *self.inner.push_bounds.read().expect("lock poisoned");
 
-        let report = remote_push::run_push_for_resolved_root(
+        let report = remote_delivery::run_push_for_resolved_root(
             Arc::clone(&self.inner.cli),
             Arc::clone(&self.inner.delivery_registry),
             bounds,
@@ -493,16 +532,7 @@ impl GitService {
             self.notify_push_succeeded(invalidation);
         }
         if report.result.ok {
-            let revision = self.inner.watcher.next_revision();
-            let _ = self.inner.events_tx.send(GitChangedEvent {
-                workspace_id: resolved_root.workspace_id,
-                worktree_path: resolved_root.worktree_path,
-                execution_root_key: resolved_root.execution_root_key,
-                repo_root: report.repo_root_str,
-                current_branch: report.result.summary.current_branch.clone(),
-                detached_head: report.result.summary.detached_head,
-                revision,
-            });
+            self.emit_git_changed(&resolved_root, report.repo_root_str, &report.result.summary);
         }
         Ok(report.result)
     }
@@ -512,10 +542,16 @@ impl GitService {
         self.inner.delivery_registry.cancel(operation_id)
     }
 
+    /// Signals cancellation for an in-flight controlled `git fetch` or `git pull`, reclaiming its process tree.
+    pub fn cancel_git_remote_sync(&self, operation_id: &str) -> bool {
+        self.inner.delivery_registry.cancel(operation_id)
+    }
+
     /// Collects pure-local Git metadata needed by `PullRequestService` without network I/O.
     pub(crate) async fn collect_pr_git_context(
         &self,
         target: ExecutionRoot,
+        target_remote_override: Option<String>,
     ) -> Result<
         (
             ResolvedExecutionRoot,
@@ -538,6 +574,7 @@ impl GitService {
                 Ok(Ok(remote::collect_local_pr_git_context(
                     &cli,
                     &repo.repo_root,
+                    target_remote_override.as_deref(),
                 )?))
             })
             .await?;
@@ -574,8 +611,28 @@ impl GitService {
         }
     }
 
-    /// Acquires the short per-repository async mutex preventing concurrent local `git` CLI writes
-    /// from racing on `.git/index.lock`, guarded against concurrent worktree removal.
+    /// Broadcasts a `GitChangedEvent` after a successful push, fetch, or pull mutation.
+    fn emit_git_changed(
+        &self,
+        resolved_root: &ResolvedExecutionRoot,
+        repo_root: String,
+        summary: &GitStatusSummary,
+    ) {
+        let revision = self.inner.watcher.next_revision();
+        let _ = self.inner.events_tx.send(GitChangedEvent {
+            workspace_id: resolved_root.workspace_id,
+            worktree_path: resolved_root.worktree_path.clone(),
+            execution_root_key: resolved_root.execution_root_key.clone(),
+            repo_root,
+            current_branch: summary.current_branch.clone(),
+            detached_head: summary.detached_head,
+            revision,
+        });
+    }
+
+    /// Acquires the short per-worktree `git_dir` mutex preventing concurrent local `git` CLI writes
+    /// from racing on `index.lock`, guarded against concurrent worktree removal. (Checkpoints use a
+    /// separate `checkpoint_capture_locks` tier.)
     pub(crate) async fn acquire_repo_write_lock(
         &self,
         target: ExecutionRoot,
@@ -596,9 +653,11 @@ impl GitService {
             .inner
             .removal_gate
             .enter_operation(&resolved_root.execution_path)?;
-        let (_scope_key, repo_lock) = self.resolve_repo_lock(&resolved_root.execution_path).await;
-        let repo_guard = repo_lock.lock_owned().await;
-        Ok((resolved_root, removal_guard, repo_guard))
+        let (_common_dir_key, git_dir_key) = self
+            .resolve_git_lock_keys(&resolved_root.execution_path)
+            .await;
+        let dir_guard = self.inner.locks.lock_git_dir(&git_dir_key).await;
+        Ok((resolved_root, removal_guard, dir_guard))
     }
 
     /// Runs a blocking Git command on Tokio's blocking pool with unified join-error mapping.
@@ -615,7 +674,7 @@ impl GitService {
         run_git_blocking(task_label, move || operation(cli)).await
     }
 
-    /// Executes a mutating local Git subprocess under the short per-repo write mutex and
+    /// Executes a mutating local Git subprocess under the per-worktree `git_dir` lock and
     /// `WorktreeRemovalGate`.
     pub(super) async fn run_write<T, F>(
         &self,
@@ -627,32 +686,97 @@ impl GitService {
         T: Send + 'static,
         F: FnOnce(Arc<GitCli>, ResolvedExecutionRoot) -> Result<T, RuntimeError> + Send + 'static,
     {
-        let (resolved_root, _removal_guard, _repo_guard) =
+        let (resolved_root, _removal_guard, _dir_guard) =
             self.acquire_repo_write_lock(target).await?;
         self.run_blocking(task_label, move |cli| operation(cli, resolved_root))
             .await
     }
 
-    /// Resolves the canonical repository scope key and weak-referenced per-repository async write mutex
-    /// preventing `index.lock` races, pruning dead entries once no write operation holds them.
-    pub(super) async fn resolve_repo_lock(
+    /// Executes a local branch-switch mutation under `read_common_dir -> git_dir` lock ordering
+    /// so concurrent `prune`/`remove`/`create_branch` cannot race with `git switch`.
+    pub(super) async fn run_common_read_and_dir_write<T, F>(
         &self,
-        workspace_path: &Path,
-    ) -> (String, Arc<Mutex<()>>) {
-        let scope_key = self.resolve_repo_scope_key(workspace_path).await;
-        let lock = self.inner.repo_write_locks.get_or_create(&scope_key).await;
-        (scope_key, lock)
+        target: ExecutionRoot,
+        task_label: &'static str,
+        operation: F,
+    ) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<GitCli>, ResolvedExecutionRoot) -> Result<T, RuntimeError> + Send + 'static,
+    {
+        let resolved_root = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root_for_write(target)
+            .await?;
+        let _removal_guard = self
+            .inner
+            .removal_gate
+            .enter_operation(&resolved_root.execution_path)?;
+        let (common_dir_key, git_dir_key) = self
+            .resolve_git_lock_keys(&resolved_root.execution_path)
+            .await;
+        let _common_read = self.inner.locks.read_common_dir(&common_dir_key).await;
+        let _dir_guard = self.inner.locks.lock_git_dir(&git_dir_key).await;
+        self.run_blocking(task_label, move |cli| operation(cli, resolved_root))
+            .await
     }
 
-    /// Resolves the canonical `repo_root` identity key for `workspace_path`, falling back to workspace identity outside Git repos.
-    async fn resolve_repo_scope_key(&self, workspace_path: &Path) -> String {
+    /// Executes a shared-metadata mutation (such as `create_branch`) under strict `common_dir -> git_dir`
+    /// lock ordering and `WorktreeRemovalGate`.
+    pub(super) async fn run_common_and_dir_write<T, F>(
+        &self,
+        target: ExecutionRoot,
+        task_label: &'static str,
+        operation: F,
+    ) -> Result<T, RuntimeError>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<GitCli>, ResolvedExecutionRoot) -> Result<T, RuntimeError> + Send + 'static,
+    {
+        let resolved_root = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root_for_write(target)
+            .await?;
+        let _removal_guard = self
+            .inner
+            .removal_gate
+            .enter_operation(&resolved_root.execution_path)?;
+        let (common_dir_key, git_dir_key) = self
+            .resolve_git_lock_keys(&resolved_root.execution_path)
+            .await;
+        let _common_guard = self.inner.locks.write_common_dir(&common_dir_key).await;
+        let _dir_guard = self.inner.locks.lock_git_dir(&git_dir_key).await;
+        self.run_blocking(task_label, move |cli| operation(cli, resolved_root))
+            .await
+    }
+
+    /// Resolves `(common_dir_key, git_dir_key)` for `workspace_path`, falling back to workspace identity outside Git repos.
+    pub(super) async fn resolve_git_lock_keys(&self, workspace_path: &Path) -> (String, String) {
         self.inner
             .cli
             .resolve_repository_async(workspace_path)
             .await
-            .map(|repo| repo.repo_lock_key)
-            .unwrap_or_else(|_| fallback_workspace_scope_key(workspace_path))
+            .map(|repo| {
+                (
+                    normalize_identity_key(&repo.git_common_dir.to_string_lossy()),
+                    normalize_identity_key(&repo.git_dir.to_string_lossy()),
+                )
+            })
+            .unwrap_or_else(|_| {
+                let fallback = fallback_workspace_scope_key(workspace_path);
+                (fallback.clone(), fallback)
+            })
     }
+}
+
+/// Returns the caller-supplied `operation_id` when non-blank, otherwise mints a fresh UUID v4.
+fn resolve_operation_id(raw: Option<&str>) -> String {
+    raw.map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| Uuid::new_v4().to_string())
 }
 
 /// Computes the normalized workspace identity key used when a directory is not inside a Git repository.

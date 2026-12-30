@@ -4,7 +4,6 @@
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use tempfile::TempDir;
@@ -20,7 +19,7 @@ use super::{
     },
     diff::unavailable_reason_to_error,
     status::{collect_status_for_resolved, parse_status_porcelain_v2, read_optional_git_config},
-    types::{GitCommitResult, GitStatusSnapshot},
+    types::{GitCommitResult, GitOperationInProgress, GitStatusSnapshot},
 };
 
 /// RAII temporary directory guard that deletes its isolated `GIT_INDEX_FILE` directory on drop.
@@ -134,9 +133,31 @@ pub(crate) fn commit_workspace_changes(
         .map_err(unavailable_reason_to_error)?;
 
     let pre_status = collect_status_for_resolved(cli, workspace_id, &repo)?;
+    if matches!(
+        pre_status.summary.operation_in_progress,
+        Some(GitOperationInProgress::Rebase | GitOperationInProgress::Bisect)
+    ) {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            "Finish or abort the active rebase/bisect before creating a normal commit".into(),
+        )));
+    }
     if pre_status.summary.conflicted_count > 0 {
         return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
             "仓库存在未解决的合并冲突，请先解决冲突后再提交".into(),
+        )));
+    }
+    let active_completion_op = pre_status.summary.operation_in_progress.filter(|op| {
+        matches!(
+            op,
+            GitOperationInProgress::Merge
+                | GitOperationInProgress::CherryPick
+                | GitOperationInProgress::Revert
+        )
+    });
+    if active_completion_op.is_some() && paths.is_some() {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            "Partial commits are not supported while completing a merge, cherry-pick, or revert"
+                .into(),
         )));
     }
 
@@ -159,9 +180,15 @@ pub(crate) fn commit_workspace_changes(
     };
 
     let commit_oid = if include_unstaged {
-        commit_including_unstaged(cli, &repo, trimmed_message, &repo_paths)?
+        commit_including_unstaged(
+            cli,
+            &repo,
+            trimmed_message,
+            &repo_paths,
+            active_completion_op,
+        )?
     } else if repo_paths.is_empty() {
-        commit_all_staged(cli, &repo, trimmed_message)?
+        commit_all_staged(cli, &repo, trimmed_message, active_completion_op)?
     } else {
         commit_staged_subset_via_temp_index(cli, &repo, trimmed_message, &repo_paths)?
     };
@@ -180,6 +207,7 @@ fn commit_including_unstaged(
     repo: &ResolvedRepository,
     message: &str,
     repo_paths: &[String],
+    active_completion_op: Option<GitOperationInProgress>,
 ) -> Result<String, RuntimeError> {
     if repo_paths.is_empty() {
         let add_out = cli.run(
@@ -192,7 +220,7 @@ fn commit_including_unstaged(
         if !add_out.succeeded() {
             return Err(map_git_command_error("git add -A", &add_out));
         }
-        return commit_all_staged(cli, repo, message);
+        return commit_all_staged(cli, repo, message, active_completion_op);
     }
 
     // Stage the selected paths first, then commit only those paths via the temporary index
@@ -217,16 +245,28 @@ fn commit_all_staged(
     cli: &GitCli,
     repo: &ResolvedRepository,
     message: &str,
+    active_completion_op: Option<GitOperationInProgress>,
 ) -> Result<String, RuntimeError> {
-    if !has_staged_changes(cli, &repo.repo_root, &[])? {
+    let has_staged = has_staged_changes(cli, &repo.repo_root, &[])?;
+    if active_completion_op.is_none() && !has_staged {
         return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
             "没有已暂存的变更可供提交".into(),
         )));
     }
+    let needs_allow_empty = !has_staged
+        && matches!(
+            active_completion_op,
+            Some(GitOperationInProgress::CherryPick | GitOperationInProgress::Revert)
+        );
+    let commit_args: Vec<&str> = if needs_allow_empty {
+        vec!["commit", "--allow-empty", "-m", message]
+    } else {
+        vec!["commit", "-m", message]
+    };
 
     let commit_out = cli.run(
         &repo.repo_root,
-        &["commit", "-m", message],
+        &commit_args,
         &[],
         DEFAULT_GIT_METADATA_MAX_BYTES,
         None,
@@ -562,9 +602,6 @@ fn parse_staged_index_entries(stdout: &str) -> Result<Vec<StagedIndexEntry>, Run
     Ok(entries)
 }
 
-/// Timeout budget applied to network-bound `git fetch` and `git pull --ff-only` operations.
-const REMOTE_SYNC_TIMEOUT: Duration = Duration::from_secs(60);
-
 /// Discards working-tree edits for tracked paths (`git checkout --`) and removes untracked paths (`git clean -f -d --`).
 pub(crate) fn discard_workspace_files(
     cli: &GitCli,
@@ -682,54 +719,6 @@ pub(crate) fn stash_pop_workspace_changes(
     )?;
     if !out.succeeded() {
         return Err(map_git_command_error("git stash pop", &out));
-    }
-    collect_status_for_resolved(cli, workspace_id, &repo)
-}
-
-/// Fetches remote refs with `--prune` under a bounded timeout and returns refreshed repository status.
-pub(crate) fn fetch_workspace_remote(
-    cli: &GitCli,
-    workspace_id: Uuid,
-    workspace_path: &Path,
-) -> Result<GitStatusSnapshot, RuntimeError> {
-    let repo = cli
-        .resolve_repository(workspace_path)
-        .map_err(unavailable_reason_to_error)?;
-    let out = cli.run_with_options(GitRunOptions {
-        cwd: &repo.repo_root,
-        args: &["fetch", "--prune"],
-        stdin: None,
-        extra_env: &[],
-        timeout: Some(REMOTE_SYNC_TIMEOUT),
-        max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
-        truncate_prefix_bytes: None,
-    })?;
-    if !out.succeeded() {
-        return Err(map_git_command_error("git fetch --prune", &out));
-    }
-    collect_status_for_resolved(cli, workspace_id, &repo)
-}
-
-/// Fast-forward pulls the current branch (`git pull --ff-only`) under a bounded timeout and returns refreshed status.
-pub(crate) fn pull_workspace_remote(
-    cli: &GitCli,
-    workspace_id: Uuid,
-    workspace_path: &Path,
-) -> Result<GitStatusSnapshot, RuntimeError> {
-    let repo = cli
-        .resolve_repository(workspace_path)
-        .map_err(unavailable_reason_to_error)?;
-    let out = cli.run_with_options(GitRunOptions {
-        cwd: &repo.repo_root,
-        args: &["pull", "--ff-only"],
-        stdin: None,
-        extra_env: &[],
-        timeout: Some(REMOTE_SYNC_TIMEOUT),
-        max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
-        truncate_prefix_bytes: None,
-    })?;
-    if !out.succeeded() {
-        return Err(map_git_command_error("git pull --ff-only", &out));
     }
     collect_status_for_resolved(cli, workspace_id, &repo)
 }

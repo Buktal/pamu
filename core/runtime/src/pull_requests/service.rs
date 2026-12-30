@@ -23,9 +23,10 @@ use super::{
     cache::{PullRequestCache, PullRequestCacheKey, PullRequestCacheLookup},
     provider::{CreateProviderPullRequestParams, PullRequestProvider},
     support::{
-        extract_branch_and_remote, git_unavailable_message, is_already_exists_pr_error,
-        is_host_claimed_by_probe, is_known_unsupported_forge, map_git_unavailable_to_error,
-        map_provider_error, unavailable_branch_status,
+        ResolvedPrRemotes, extract_branch_and_remote, git_unavailable_message,
+        is_already_exists_pr_error, is_host_claimed_by_probe, is_known_unsupported_forge,
+        map_git_unavailable_to_error, map_provider_error, resolve_pr_remotes,
+        unavailable_branch_status,
     },
     types::{
         BranchPullRequestStatus, BranchPullRequestStatusRequest, CreatePullRequestOutcome,
@@ -53,6 +54,8 @@ struct BranchStatusLookupContext {
     key: PullRequestCacheKey,
     repo: ParsedRemoteRepository,
     branch: String,
+    lookup_head: String,
+    head_owner: Option<String>,
     compare_url: Option<String>,
     thread_id: Option<Uuid>,
     now_ms: i64,
@@ -121,6 +124,7 @@ impl BranchStatusLookupContext {
 struct CreateExecutionParams<'a> {
     repo: &'a ParsedRemoteRepository,
     head_branch: &'a str,
+    head_owner: Option<&'a str>,
     base_branch: &'a str,
     title: String,
     body: String,
@@ -242,7 +246,7 @@ impl PullRequestService {
     ) -> Result<BranchPullRequestStatus, RuntimeError> {
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
         let (_resolved_root, context_result) =
-            self.inner.git.collect_pr_git_context(target).await?;
+            self.inner.git.collect_pr_git_context(target, None).await?;
         let ctx = match context_result {
             Ok(ctx) => ctx,
             Err(reason) => {
@@ -256,10 +260,11 @@ impl PullRequestService {
             }
         };
 
-        let (branch, repo, compare_url) = match extract_branch_and_remote(&ctx) {
+        let (branch, remotes, compare_url) = match extract_branch_and_remote(&ctx) {
             Ok(parts) => parts,
             Err(status) => return Ok(*status),
         };
+        let repo = remotes.target_repo;
         if is_known_unsupported_forge(repo.forge_kind) {
             return Ok(unavailable_branch_status(
                 PullRequestUnavailableReason::UnsupportedHost,
@@ -269,11 +274,17 @@ impl PullRequestService {
                 compare_url,
             ));
         }
+        let lookup_head = ctx
+            .pushed_remote_branch
+            .clone()
+            .unwrap_or_else(|| branch.clone());
 
         let mut lookup = BranchStatusLookupContext {
-            key: PullRequestCacheKey::new(&repo.host, &repo.repository_key, &branch),
+            key: PullRequestCacheKey::new(&repo.host, &repo.repository_key, &lookup_head),
             repo,
             branch,
+            lookup_head,
+            head_owner: remotes.head_owner,
             compare_url,
             thread_id: request.thread_id,
             now_ms: (self.inner.clock)(),
@@ -333,17 +344,28 @@ impl PullRequestService {
         }
 
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
-        let (resolved_root, context_result) = self.inner.git.collect_pr_git_context(target).await?;
+        let (resolved_root, context_result) = self
+            .inner
+            .git
+            .collect_pr_git_context(target, request.target_remote.clone())
+            .await?;
         let ctx = context_result.map_err(map_git_unavailable_to_error)?;
 
         if ctx.detached_head || ctx.current_branch.is_none() {
             return Err(RuntimeError::Git(GitError::DetachedHead));
         }
-        let head_branch = ctx.current_branch.clone().unwrap_or_default();
-        if head_branch == base_branch {
+        let head_branch = ctx
+            .pushed_remote_branch
+            .clone()
+            .or_else(|| ctx.current_branch.clone())
+            .unwrap_or_default();
+        let remotes = self
+            .resolve_supported_repo_for_create(&ctx, request.target_remote.as_deref())
+            .await?;
+        if !remotes.is_cross_repo_fork && head_branch == base_branch {
             return Err(RuntimeError::PullRequest(PullRequestError::HeadEqualsBase));
         }
-        let repo = self.resolve_supported_repo_for_create(&ctx).await?;
+        let repo = remotes.target_repo;
 
         let delivery_guard = self
             .inner
@@ -354,12 +376,13 @@ impl PullRequestService {
                 workspace_id: resolved_root.workspace_id,
                 execution_root: resolved_root.execution_path.to_string_lossy().into_owned(),
                 branch_name: Some(head_branch.clone()),
-                remote_name: ctx.primary_remote.clone(),
+                remote_name: Some(remotes.target_remote_name.clone()),
             });
 
         let create_future = self.execute_create_or_reuse(CreateExecutionParams {
             repo: &repo,
             head_branch: &head_branch,
+            head_owner: remotes.head_owner.as_deref(),
             base_branch: &base_branch,
             title,
             body: request.body,
@@ -464,7 +487,12 @@ impl PullRequestService {
         match self
             .inner
             .provider
-            .find_branch_pull_request(lookup.repo.branch_ref(&lookup.branch))
+            .find_branch_pull_request(
+                lookup
+                    .repo
+                    .branch_ref(&lookup.lookup_head)
+                    .with_head_owner(lookup.head_owner.as_deref()),
+            )
             .await
         {
             Ok(snapshot) => {
@@ -548,29 +576,30 @@ impl PullRequestService {
     async fn resolve_supported_repo_for_create(
         &self,
         ctx: &LocalPrGitContext,
-    ) -> Result<ParsedRemoteRepository, RuntimeError> {
-        if ctx.available_remotes.is_empty() || ctx.raw_remote_url.is_none() {
+        target_remote_override: Option<&str>,
+    ) -> Result<ResolvedPrRemotes, RuntimeError> {
+        if ctx.available_remotes.is_empty() || ctx.push_remote_url.is_none() {
             return Err(RuntimeError::Git(GitError::NoRemote));
         }
-        let Some(mut repo) = ctx
-            .raw_remote_url
-            .as_deref()
-            .and_then(parse_remote_repository)
-        else {
-            return Err(RuntimeError::PullRequest(PullRequestError::UnsupportedHost));
-        };
-        if is_known_unsupported_forge(repo.forge_kind) {
+        let mut remotes = resolve_pr_remotes(ctx, target_remote_override)
+            .map_err(|msg| RuntimeError::PullRequest(PullRequestError::CommandFailed(msg)))?
+            .ok_or(RuntimeError::PullRequest(PullRequestError::UnsupportedHost))?;
+        if is_known_unsupported_forge(remotes.target_repo.forge_kind) {
             return Err(RuntimeError::PullRequest(PullRequestError::UnsupportedHost));
         }
-        if repo.forge_kind == PullRequestForgeKind::Unknown {
-            let probe = self.inner.provider.probe_auth(&repo.host).await?;
-            if is_host_claimed_by_probe(&probe, &repo.host) {
-                repo.forge_kind = PullRequestForgeKind::GitHubEnterprise;
+        if remotes.target_repo.forge_kind == PullRequestForgeKind::Unknown {
+            let probe = self
+                .inner
+                .provider
+                .probe_auth(&remotes.target_repo.host)
+                .await?;
+            if is_host_claimed_by_probe(&probe, &remotes.target_repo.host) {
+                remotes.target_repo.forge_kind = PullRequestForgeKind::GitHubEnterprise;
             } else {
                 return Err(RuntimeError::PullRequest(PullRequestError::UnsupportedHost));
             }
         }
-        Ok(repo)
+        Ok(remotes)
     }
 
     /// Checks for an existing open PR before creating a new one, falling back to `opened_existing` on races.
@@ -581,7 +610,12 @@ impl PullRequestService {
         if let Some(existing) = self
             .inner
             .provider
-            .find_open_pull_request(params.repo.branch_ref(params.head_branch))
+            .find_open_pull_request(
+                params
+                    .repo
+                    .branch_ref(params.head_branch)
+                    .with_head_owner(params.head_owner),
+            )
             .await?
         {
             return Ok(CreatePullRequestResult {
@@ -601,6 +635,7 @@ impl PullRequestService {
                 host: params.repo.host.clone(),
                 repository_key: params.repo.repository_key.clone(),
                 head_branch: params.head_branch.to_string(),
+                head_owner: params.head_owner.map(str::to_string),
                 base_branch: params.base_branch.to_string(),
                 title: params.title,
                 body: params.body,
@@ -616,7 +651,12 @@ impl PullRequestService {
                 if let Some(existing) = self
                     .inner
                     .provider
-                    .find_open_pull_request(params.repo.branch_ref(params.head_branch))
+                    .find_open_pull_request(
+                        params
+                            .repo
+                            .branch_ref(params.head_branch)
+                            .with_head_owner(params.head_owner),
+                    )
                     .await?
                 {
                     return Ok(CreatePullRequestResult {

@@ -20,10 +20,10 @@ use super::{
 
 /// JSON field list requested from `gh pr list --json` for fast branch PR discovery.
 const GH_PR_LIST_FIELDS: &str =
-    "number,url,title,state,isDraft,baseRefName,headRefName,author,updatedAt";
+    "number,url,title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,author,updatedAt";
 
 /// Complete JSON field list requested from `gh pr view --json` including reviews and CI checks.
-const GH_PR_VIEW_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,author,reviewDecision,reviews,latestReviews,statusCheckRollup,mergeable,mergeStateStatus,additions,deletions,changedFiles,updatedAt";
+const GH_PR_VIEW_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,headRepositoryOwner,author,reviewDecision,reviews,latestReviews,statusCheckRollup,mergeable,mergeStateStatus,additions,deletions,changedFiles,updatedAt";
 
 /// RAII temporary markdown file holding a pull-request body passed to `gh pr create --body-file`.
 struct TempBodyFile {
@@ -74,13 +74,15 @@ impl GitHubCliProvider {
         Self { runner }
     }
 
-    /// Lists pull requests for `branch` filtered by `state` (`open` or `all`).
+    /// Lists pull requests for `branch` filtered by `state` (`open` or `all`), passing `owner:branch` for forks.
     async fn list_branch_prs(
         &self,
         branch: PullRequestBranchRef<'_>,
         state: &str,
     ) -> Result<Vec<PullRequestSnapshot>, RuntimeError> {
         let repo_arg = format_gh_repo_arg(branch.host, branch.repository_key);
+        let head_arg =
+            format_gh_head_arg(branch.repository_key, branch.head_branch, branch.head_owner);
         let output = self
             .runner
             .run(
@@ -91,7 +93,7 @@ impl GitHubCliProvider {
                     "--repo",
                     &repo_arg,
                     "--head",
-                    branch.head_branch,
+                    &head_arg,
                     "--state",
                     state,
                     "--limit",
@@ -159,7 +161,9 @@ impl PullRequestProvider for GitHubCliProvider {
     ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>> {
         Box::pin(async move {
             let candidates = self.list_branch_prs(branch, "open").await?;
-            let Some(chosen) = select_best_branch_pr(candidates, branch.head_branch, true) else {
+            let Some(chosen) =
+                select_best_branch_pr(candidates, branch.head_branch, branch.head_owner, true)
+            else {
                 return Ok(None);
             };
             let detailed = self
@@ -176,7 +180,9 @@ impl PullRequestProvider for GitHubCliProvider {
     ) -> PullRequestProviderFuture<'a, Result<Option<PullRequestSnapshot>, RuntimeError>> {
         Box::pin(async move {
             let candidates = self.list_branch_prs(branch, "all").await?;
-            let Some(chosen) = select_best_branch_pr(candidates, branch.head_branch, false) else {
+            let Some(chosen) =
+                select_best_branch_pr(candidates, branch.head_branch, branch.head_owner, false)
+            else {
                 return Ok(None);
             };
             let detailed = self
@@ -229,6 +235,11 @@ impl PullRequestProvider for GitHubCliProvider {
             let body_file = TempBodyFile::create(&params.body)?;
             let body_path = body_file.path().to_string_lossy().into_owned();
             let repo_arg = format_gh_repo_arg(&params.host, &params.repository_key);
+            let head_arg = format_gh_head_arg(
+                &params.repository_key,
+                &params.head_branch,
+                params.head_owner.as_deref(),
+            );
 
             let mut args: Vec<&str> = vec![
                 "pr",
@@ -238,7 +249,7 @@ impl PullRequestProvider for GitHubCliProvider {
                 "--base",
                 &params.base_branch,
                 "--head",
-                &params.head_branch,
+                &head_arg,
                 "--title",
                 &params.title,
                 "--body-file",
@@ -261,11 +272,14 @@ impl PullRequestProvider for GitHubCliProvider {
                     .view_pull_request(&params.host, &params.repository_key, pr_number)
                     .await;
             }
-            self.find_open_pull_request(PullRequestBranchRef::new(
-                &params.host,
-                &params.repository_key,
-                &params.head_branch,
-            ))
+            self.find_open_pull_request(
+                PullRequestBranchRef::new(
+                    &params.host,
+                    &params.repository_key,
+                    &params.head_branch,
+                )
+                .with_head_owner(params.head_owner.as_deref()),
+            )
             .await?
             .ok_or_else(|| {
                 RuntimeError::PullRequest(PullRequestError::CommandFailed(
@@ -305,13 +319,39 @@ pub(crate) fn parse_pr_number_from_url(stdout: &str) -> Option<u64> {
     None
 }
 
-/// Selects the highest-priority pull request matching `head_branch` (open first, then newest `updated_at`).
+/// Formats `--head` as `<owner>:<branch>` when targeting a cross-repository fork PR.
+pub(crate) fn format_gh_head_arg(
+    target_repository_key: &str,
+    head_branch: &str,
+    head_owner: Option<&str>,
+) -> String {
+    let target_owner = target_repository_key.trim().split('/').next().unwrap_or("");
+    if let Some(owner) = head_owner.map(str::trim).filter(|s| !s.is_empty())
+        && !owner.eq_ignore_ascii_case(target_owner)
+    {
+        return format!("{owner}:{head_branch}");
+    }
+    head_branch.to_string()
+}
+
+/// Selects the highest-priority pull request matching `head_branch` and optional case-insensitive `head_owner`.
 pub(crate) fn select_best_branch_pr(
     mut candidates: Vec<PullRequestSnapshot>,
     head_branch: &str,
+    head_owner: Option<&str>,
     open_only: bool,
 ) -> Option<PullRequestSnapshot> {
-    candidates.retain(|pr| pr.head_branch == head_branch && (!open_only || pr.state.is_open()));
+    let owner_filter = head_owner.map(str::trim).filter(|s| !s.is_empty());
+    candidates.retain(|pr| {
+        if pr.head_branch != head_branch || (open_only && !pr.state.is_open()) {
+            return false;
+        }
+        match (owner_filter, pr.head_owner.as_deref()) {
+            (Some(expected), Some(actual)) => actual.eq_ignore_ascii_case(expected),
+            (Some(_), None) => false,
+            (None, _) => true,
+        }
+    });
     candidates.sort_by(|left, right| {
         pr_state_priority(left.state)
             .cmp(&pr_state_priority(right.state))

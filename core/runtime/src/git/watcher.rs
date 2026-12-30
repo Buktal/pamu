@@ -103,6 +103,11 @@ impl GitMetadataWatcher {
         if watch_roots.is_empty() {
             return Ok(());
         }
+        let working_tree_root = if cfg!(any(target_os = "windows", target_os = "macos")) {
+            Some(repo.repo_root.clone())
+        } else {
+            None
+        };
 
         let refresh_target = Arc::new(GitRefreshTarget {
             workspace_id,
@@ -114,7 +119,8 @@ impl GitMetadataWatcher {
             events_tx: self.events_tx.clone(),
             branch_sync_hook: Arc::clone(&self.branch_sync_hook),
         });
-        let debouncer = build_git_watch_debouncer(watch_roots, refresh_target).await?;
+        let debouncer =
+            build_git_watch_debouncer(watch_roots, working_tree_root, refresh_target).await?;
 
         *guard = Some(ActiveGitWatch {
             workspace_id,
@@ -154,13 +160,18 @@ impl GitMetadataWatcher {
     }
 }
 
-/// Spawns and configures the Git metadata `BatchingDebouncer` for `watch_roots`.
+/// Spawns and configures the Git metadata (plus Windows/macOS working-tree) `BatchingDebouncer`.
 async fn build_git_watch_debouncer(
     watch_roots: Vec<PathBuf>,
+    working_tree_root: Option<PathBuf>,
     refresh_target: Arc<GitRefreshTarget>,
 ) -> Result<BatchingDebouncer, RuntimeError> {
-    let raw_roots = watch_roots.clone();
-    let batch_roots = watch_roots.clone();
+    let raw_roots = normalize_watch_roots(&watch_roots);
+    let batch_roots = raw_roots.clone();
+    let raw_wt = working_tree_root
+        .as_deref()
+        .map(|p| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    let batch_wt = raw_wt.clone();
     let on_flush: FlushCallback = Arc::new(move || {
         let target = Arc::clone(&refresh_target);
         Box::pin(async move {
@@ -175,11 +186,15 @@ async fn build_git_watch_debouncer(
                 max_wait: GIT_WATCH_MAX_WAIT,
                 failure_label: "Git metadata watcher failed",
             },
-            move |path: &Path| !is_ignored_git_metadata_path(&raw_roots, path),
+            move |path: &Path| !is_ignored_watched_path(&raw_roots, raw_wt.as_deref(), path),
             move |events| {
-                events
-                    .iter()
-                    .any(|debounced| should_trigger_git_refresh(&batch_roots, &debounced.event))
+                events.iter().any(|debounced| {
+                    should_trigger_watch_refresh(
+                        &batch_roots,
+                        batch_wt.as_deref(),
+                        &debounced.event,
+                    )
+                })
             },
             on_flush,
         )
@@ -199,6 +214,15 @@ async fn build_git_watch_debouncer(
                         .map_err(watch_error)?;
                 }
             }
+        }
+        // On Windows/macOS, watch the working tree recursively with a single OS handle and O(1) noise filter.
+        // Linux skips recursive working-tree watching to avoid exhausting `fs.inotify.max_user_watches`.
+        if let Some(ref wt_root) = working_tree_root
+            && wt_root.is_dir()
+        {
+            debouncer
+                .watch(wt_root, RecursiveMode::Recursive)
+                .map_err(watch_error)?;
         }
         Ok(debouncer)
     })
@@ -244,30 +268,42 @@ fn collect_watch_roots(git_dir: &Path, git_common_dir: &Path) -> Vec<PathBuf> {
     roots
 }
 
-/// Filters raw `notify` events so `worktrees/`, `objects/`, `logs/`, `*.lock`, and access events are ignored.
-pub(crate) fn should_trigger_git_refresh(watch_roots: &[PathBuf], event: &Event) -> bool {
-    if matches!(event.kind, EventKind::Access(_)) {
-        return false;
-    }
-    if event.paths.is_empty() {
+/// Normalizes watch root paths via `dunce::canonicalize` so prefix stripping aligns symlinks and `/private`.
+fn normalize_watch_roots(watch_roots: &[PathBuf]) -> Vec<PathBuf> {
+    watch_roots
+        .iter()
+        .map(|root| dunce::canonicalize(root).unwrap_or_else(|_| root.clone()))
+        .collect()
+}
+
+/// Evaluates whether any path in `event` should trigger a Git status refresh.
+pub(super) fn should_trigger_watch_refresh(
+    watch_roots: &[PathBuf],
+    working_tree_root: Option<&Path>,
+    event: &Event,
+) -> bool {
+    if matches!(event.kind, EventKind::Access(_)) || event.paths.is_empty() {
         return false;
     }
     event
         .paths
         .iter()
-        .any(|path| !is_ignored_git_metadata_path(watch_roots, path))
+        .any(|path| !is_ignored_watched_path(watch_roots, working_tree_root, path))
 }
 
-/// Returns whether `path` falls under `worktrees/`, `objects/`, `logs/`, or represents a `*.lock` lockfile.
-fn is_ignored_git_metadata_path(watch_roots: &[PathBuf], path: &Path) -> bool {
-    if let Some(name) = path.file_name().and_then(|s| s.to_str())
-        && name.to_ascii_lowercase().ends_with(".lock")
-    {
-        return true;
-    }
-
+/// Checks whether `path` is ignored under either Git metadata roots or the working-tree root.
+fn is_ignored_watched_path(
+    watch_roots: &[PathBuf],
+    working_tree_root: Option<&Path>,
+    path: &Path,
+) -> bool {
     for root in watch_roots {
         if let Some(rel) = strip_root_prefix(root, path) {
+            if let Some(name) = path.file_name().and_then(|s| s.to_str())
+                && name.to_ascii_lowercase().ends_with(".lock")
+            {
+                return true;
+            }
             if let Some(Component::Normal(first)) = rel.components().next()
                 && let Some(segment) = first.to_str()
                 && is_noisy_git_subdir(segment)
@@ -278,12 +314,17 @@ fn is_ignored_git_metadata_path(watch_roots: &[PathBuf], path: &Path) -> bool {
         }
     }
 
-    // Fallback check when OS reports a non-canonical path alias.
-    path.components().any(|component| {
-        matches!(component, Component::Normal(part) if part
-            .to_str()
-            .is_some_and(is_noisy_git_subdir))
-    })
+    if let Some(wt_root) = working_tree_root
+        && let Some(rel) = strip_root_prefix(wt_root, path)
+    {
+        return rel.components().any(|component| match component {
+            Component::Normal(part) => part.to_str().is_some_and(is_noisy_working_tree_segment),
+            _ => false,
+        });
+    }
+
+    // Never scan arbitrary ancestor directories outside matched watch roots: allow through to debouncer.
+    false
 }
 
 /// Returns whether a first-level Git metadata subdirectory should be ignored to avoid watch churn.
@@ -293,12 +334,44 @@ fn is_noisy_git_subdir(segment: &str) -> bool {
         || segment.eq_ignore_ascii_case("logs")
 }
 
-/// Strips `root` from `path`, normalizing Windows `\\?\` prefixes and checking segment boundaries.
+/// Returns whether a relative working-tree segment represents build/cache/metadata noise.
+fn is_noisy_working_tree_segment(segment: &str) -> bool {
+    matches!(
+        segment.to_ascii_lowercase().as_str(),
+        ".git" | "node_modules" | "target" | ".next" | ".turbo" | "dist" | "build"
+    )
+}
+
+/// Strips `root` from `path`, handling Windows `\\?\` / case-insensitivity and macOS `/private` aliases.
 fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
     let clean_root = dunce::simplified(root);
     let clean_path = dunce::simplified(path);
     if let Ok(rel) = clean_path.strip_prefix(clean_root) {
         return Some(rel.to_path_buf());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let root_raw = clean_root.to_string_lossy();
+        let path_raw = clean_path.to_string_lossy();
+        let root_norm = root_raw
+            .strip_prefix("/private")
+            .filter(|rest| rest.starts_with('/'))
+            .unwrap_or(&root_raw);
+        let path_norm = path_raw
+            .strip_prefix("/private")
+            .filter(|rest| rest.starts_with('/'))
+            .unwrap_or(&path_raw);
+        let root_lower = root_norm.to_ascii_lowercase();
+        let path_lower = path_norm.to_ascii_lowercase();
+        if let Some(rest) = path_lower.strip_prefix(&root_lower) {
+            if rest.is_empty() {
+                return Some(PathBuf::new());
+            }
+            if rest.starts_with('/') {
+                return Some(PathBuf::from(&path_norm[root_norm.len() + 1..]));
+            }
+        }
+        return None;
     }
     #[cfg(windows)]
     {
@@ -315,7 +388,7 @@ fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
         }
         None
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         None
     }

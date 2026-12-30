@@ -5,10 +5,32 @@
 
 use std::path::Path;
 
+use crate::{
+    RuntimeError,
+    git_delivery::{LocalPrGitContext, PullRequestForgeKind, parse_remote_repository},
+};
+
 use super::{
     cli::GitCli,
+    remote::{
+        count_commits_on_head, count_commits_range, is_alias_of_upstream_head,
+        read_outgoing_commits, read_porcelain_branch_status, read_remote_url, split_upstream_ref,
+    },
     status::{ParsedPorcelainStatus, read_optional_git_config},
 };
+
+/// Maximum commit summaries collected when pre-filling a pull request title and body.
+const PR_SUGGESTION_MAX_COMMITS: usize = 20;
+
+/// Compact context struct supplying inputs to PR branch push-state evaluation.
+struct PrPushStateInputs<'a> {
+    branch: &'a str,
+    remote: &'a str,
+    parsed: &'a ParsedPorcelainStatus,
+    default_branch: Option<&'a str>,
+    pamu_merge_base: Option<&'a str>,
+    remotes: &'a [String],
+}
 
 /// Pure-local remote tracking metadata collected without network I/O during status refresh.
 #[derive(Debug, Default)]
@@ -219,13 +241,321 @@ fn count_commits_since_ref(cli: &GitCli, repo_root: &Path, base_ref: &str) -> Op
     output.stdout_lossy().trim().parse::<u32>().ok()
 }
 
-/// Counts total commits reachable from `HEAD` when publishing an initial branch to an empty remote.
-fn count_commits_on_head(cli: &GitCli, repo_root: &Path) -> Option<u32> {
-    let output = cli
-        .run(repo_root, &["rev-list", "--count", "HEAD"], &[], 4096, None)
-        .ok()?;
-    if !output.succeeded() {
+/// Resolved remote URLs and push/target remote pair for local PR Git context collection.
+struct PrRemoteUrls {
+    remote_urls: Vec<(String, String)>,
+    push_remote: Option<String>,
+    push_remote_url: Option<String>,
+    pr_target_remote: Option<String>,
+    pr_target_remote_url: Option<String>,
+}
+
+/// Reads configured remote URLs and resolves the push and PR target remote pair.
+fn read_pr_remote_urls(
+    cli: &GitCli,
+    repo_root: &Path,
+    available_remotes: &[String],
+    primary_remote: Option<&str>,
+    target_remote_override: Option<&str>,
+) -> PrRemoteUrls {
+    let remote_urls: Vec<(String, String)> = available_remotes
+        .iter()
+        .filter_map(|remote| {
+            read_remote_url(cli, repo_root, remote, false).map(|url| (remote.clone(), url))
+        })
+        .collect();
+    let push_remote = primary_remote.map(str::to_string);
+    let push_remote_url = primary_remote.and_then(|remote| {
+        remote_urls
+            .iter()
+            .find(|(name, _)| name == remote)
+            .map(|(_, url)| url.clone())
+    });
+    let overridden_target = target_remote_override
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && available_remotes.iter().any(|r| r == *name))
+        .map(str::to_string);
+    let pr_target_remote = overridden_target.or_else(|| {
+        resolve_pr_target_remote(
+            cli,
+            repo_root,
+            available_remotes,
+            &remote_urls,
+            push_remote.as_deref(),
+            push_remote_url.as_deref(),
+        )
+    });
+    let pr_target_remote_url = pr_target_remote.as_deref().and_then(|target| {
+        remote_urls
+            .iter()
+            .find(|(name, _)| name == target)
+            .map(|(_, url)| url.clone())
+    });
+    PrRemoteUrls {
+        remote_urls,
+        push_remote,
+        push_remote_url,
+        pr_target_remote,
+        pr_target_remote_url,
+    }
+}
+
+/// Collects pure-local Git metadata needed by `PullRequestService` without any network I/O.
+pub(crate) fn collect_local_pr_git_context(
+    cli: &GitCli,
+    repo_root: &Path,
+    target_remote_override: Option<&str>,
+) -> Result<LocalPrGitContext, RuntimeError> {
+    let parsed = read_porcelain_branch_status(cli, repo_root)?;
+    let available_remotes = read_local_remotes(cli, repo_root);
+    let primary_remote = resolve_primary_remote(
+        cli,
+        repo_root,
+        parsed.branch_name.as_deref(),
+        &available_remotes,
+    );
+    let remotes = read_pr_remote_urls(
+        cli,
+        repo_root,
+        &available_remotes,
+        primary_remote.as_deref(),
+        target_remote_override,
+    );
+    let target_or_primary = remotes
+        .pr_target_remote
+        .as_deref()
+        .or(primary_remote.as_deref());
+    let default_branch = read_default_branch(cli, repo_root, target_or_primary);
+
+    let pamu_merge_base = parsed
+        .branch_name
+        .as_deref()
+        .and_then(|branch| {
+            read_optional_git_config(cli, repo_root, &format!("branch.{branch}.pamu-merge-base"))
+        })
+        .map(|raw| normalize_base_branch_name(&raw, &available_remotes))
+        .filter(|value| !value.is_empty());
+
+    let (branch_pushed, ahead_count, behind_count, pushed_remote_branch) =
+        match (parsed.branch_name.as_deref(), primary_remote.as_deref()) {
+            (Some(branch), Some(remote)) if !parsed.detached_head => compute_pr_branch_push_state(
+                cli,
+                repo_root,
+                PrPushStateInputs {
+                    branch,
+                    remote,
+                    parsed: &parsed,
+                    default_branch: default_branch.as_deref(),
+                    pamu_merge_base: pamu_merge_base.as_deref(),
+                    remotes: &available_remotes,
+                },
+            ),
+            _ => (false, 0, 0, None),
+        };
+
+    let allow_same_branch_name =
+        remotes.pr_target_remote.as_deref() != remotes.push_remote.as_deref();
+    let base_ref = resolve_pr_base_ref(
+        cli,
+        repo_root,
+        target_or_primary,
+        pamu_merge_base.as_deref(),
+        parsed.branch_name.as_deref(),
+        allow_same_branch_name,
+    )
+    .or_else(|| {
+        resolve_pr_base_ref(
+            cli,
+            repo_root,
+            target_or_primary,
+            default_branch.as_deref(),
+            parsed.branch_name.as_deref(),
+            allow_same_branch_name,
+        )
+    });
+    let commits_since_base = if parsed.head_oid.is_some() && !parsed.detached_head {
+        let (commits, _) = read_outgoing_commits(
+            cli,
+            repo_root,
+            base_ref.as_deref(),
+            1,
+            PR_SUGGESTION_MAX_COMMITS,
+        );
+        commits
+    } else {
+        Vec::new()
+    };
+
+    Ok(LocalPrGitContext {
+        current_branch: parsed.branch_name,
+        detached_head: parsed.detached_head,
+        available_remotes,
+        remote_urls: remotes.remote_urls,
+        push_remote: remotes.push_remote,
+        push_remote_url: remotes.push_remote_url,
+        pr_target_remote: remotes.pr_target_remote,
+        pr_target_remote_url: remotes.pr_target_remote_url,
+        pushed_remote_branch,
+        default_branch,
+        pamu_merge_base,
+        branch_pushed,
+        ahead_count,
+        behind_count,
+        commits_since_base,
+    })
+}
+
+/// Resolves the default PR target remote: prefers `remote.<r>.gh-resolved = base`,
+/// then `upstream` on the same host as `push_remote`, else `push_remote`.
+fn resolve_pr_target_remote(
+    cli: &GitCli,
+    repo_root: &Path,
+    available_remotes: &[String],
+    remote_urls: &[(String, String)],
+    push_remote: Option<&str>,
+    push_remote_url: Option<&str>,
+) -> Option<String> {
+    for remote in available_remotes {
+        let key = format!("remote.{remote}.gh-resolved");
+        if read_optional_git_config(cli, repo_root, &key)
+            .is_some_and(|val| val.trim().eq_ignore_ascii_case("base"))
+        {
+            return Some(remote.clone());
+        }
+    }
+    if available_remotes.iter().any(|r| r == "upstream")
+        && let Some(push_repo) = push_remote_url.and_then(parse_remote_repository)
+        && let Some(upstream_repo) = remote_urls
+            .iter()
+            .find(|(name, _)| name == "upstream")
+            .and_then(|(_, url)| parse_remote_repository(url))
+        && upstream_repo.host.eq_ignore_ascii_case(&push_repo.host)
+        && matches!(
+            push_repo.forge_kind,
+            PullRequestForgeKind::GitHub
+                | PullRequestForgeKind::GitHubEnterprise
+                | PullRequestForgeKind::Unknown
+        )
+    {
+        return Some("upstream".to_string());
+    }
+    push_remote.map(str::to_string)
+}
+
+/// Evaluates whether the current branch has been pushed to its remote, ahead/behind counts,
+/// and the remote branch name (`pushed_remote_branch`), supporting renamed non-default upstreams.
+fn compute_pr_branch_push_state(
+    cli: &GitCli,
+    repo_root: &Path,
+    inputs: PrPushStateInputs<'_>,
+) -> (bool, u32, u32, Option<String>) {
+    if inputs.parsed.head_oid.is_none() {
+        return (false, 0, 0, None);
+    }
+    let configured_branch_remote =
+        read_optional_git_config(cli, repo_root, &format!("branch.{}.remote", inputs.branch));
+    if configured_branch_remote.as_deref() != Some(".")
+        && let Some(up_ref) = inputs.parsed.upstream_branch.as_deref()
+        && let Some((up_remote, up_branch)) = split_upstream_ref(up_ref, inputs.remotes)
+        && up_remote == inputs.remote
+    {
+        let is_own_alias = is_alias_of_upstream_head(inputs.branch, &up_branch, up_ref);
+        let is_renamed_non_default = inputs.default_branch != Some(up_branch.as_str())
+            && inputs.pamu_merge_base != Some(up_branch.as_str());
+        if is_own_alias || is_renamed_non_default {
+            return (
+                true,
+                inputs.parsed.ahead_count,
+                inputs.parsed.behind_count,
+                Some(up_branch),
+            );
+        }
+    }
+
+    let target_remote_ref = format!("refs/remotes/{}/{}", inputs.remote, inputs.branch);
+    if git_ref_exists(cli, repo_root, &target_remote_ref) {
+        let ahead = count_commits_range(cli, repo_root, &target_remote_ref, "HEAD").unwrap_or(0);
+        let behind = count_commits_range(cli, repo_root, "HEAD", &target_remote_ref).unwrap_or(0);
+        return (true, ahead, behind, Some(inputs.branch.to_string()));
+    }
+
+    let base_ref = resolve_pr_base_ref(
+        cli,
+        repo_root,
+        Some(inputs.remote),
+        inputs.pamu_merge_base,
+        Some(inputs.branch),
+        false,
+    )
+    .or_else(|| {
+        resolve_pr_base_ref(
+            cli,
+            repo_root,
+            Some(inputs.remote),
+            inputs.default_branch,
+            Some(inputs.branch),
+            false,
+        )
+    });
+    let ahead = match base_ref.as_deref() {
+        Some(base) => count_commits_range(cli, repo_root, base, "HEAD").unwrap_or(0),
+        None => count_commits_on_head(cli, repo_root).unwrap_or(0),
+    };
+    (false, ahead, 0, None)
+}
+
+/// Resolves an existing local or remote-tracking Git ref corresponding to `base_branch` for PR log comparison.
+fn resolve_pr_base_ref(
+    cli: &GitCli,
+    repo_root: &Path,
+    primary_remote: Option<&str>,
+    base_branch: Option<&str>,
+    current_branch: Option<&str>,
+    allow_same_branch_name: bool,
+) -> Option<String> {
+    let base = base_branch?.trim();
+    if base.is_empty() {
         return None;
     }
-    output.stdout_lossy().trim().parse::<u32>().ok()
+    let same_branch = current_branch == Some(base);
+    if same_branch && !allow_same_branch_name {
+        return None;
+    }
+    if let Some(remote) = primary_remote {
+        let remote_ref = format!("refs/remotes/{remote}/{base}");
+        if git_ref_exists(cli, repo_root, &remote_ref) {
+            return Some(remote_ref);
+        }
+    }
+    // For cross-repo forks with matching branch names (e.g. `fork:main -> upstream:main`),
+    // never fall back to local `refs/heads/<base>` which would diff `HEAD..HEAD`.
+    if same_branch {
+        return None;
+    }
+    let local_ref = format!("refs/heads/{base}");
+    if git_ref_exists(cli, repo_root, &local_ref) {
+        return Some(local_ref);
+    }
+    git_ref_exists(cli, repo_root, base).then(|| base.to_string())
+}
+
+/// Normalizes a stored `pamu-merge-base` ref (`origin/main`, `refs/heads/main`, `refs/remotes/origin/main`)
+/// into a plain remote branch name (`main`).
+pub(crate) fn normalize_base_branch_name(raw: &str, remotes: &[String]) -> String {
+    let trimmed = raw.trim();
+    if let Some(local) = trimmed.strip_prefix("refs/heads/") {
+        return local.to_string();
+    }
+    if let Some(remote_tail) = trimmed.strip_prefix("refs/remotes/") {
+        if let Some((_, branch)) = split_upstream_ref(remote_tail, remotes) {
+            return branch;
+        }
+        if let Some((_, branch)) = remote_tail.split_once('/') {
+            return branch.to_string();
+        }
+    }
+    if let Some((_, branch)) = split_upstream_ref(trimmed, remotes) {
+        return branch;
+    }
+    trimmed.to_string()
 }

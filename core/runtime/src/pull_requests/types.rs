@@ -283,6 +283,8 @@ pub struct PullRequestSnapshot {
     pub state: PullRequestState,
     pub is_draft: bool,
     pub head_branch: String,
+    #[serde(default)]
+    pub head_owner: Option<String>,
     pub base_branch: String,
     pub author_login: Option<String>,
     pub review_decision: PullRequestReviewDecision,
@@ -296,6 +298,17 @@ pub struct PullRequestSnapshot {
     pub changed_files: u32,
     pub updated_at: String,
     pub fetched_at: i64,
+}
+
+/// Candidate target remote exposed for dual-remote / fork pull-request creation.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestTargetRemote {
+    pub remote_name: String,
+    pub host: String,
+    pub repository_key: String,
+    pub forge_kind: PullRequestForgeKind,
+    pub is_cross_repo_fork: bool,
 }
 
 /// Request payload for querying the current branch's pull-request status and CI checks.
@@ -337,6 +350,8 @@ pub struct PreparePullRequestRequest {
     pub worktree_path: Option<String>,
     #[serde(default)]
     pub thread_id: Option<Uuid>,
+    #[serde(default)]
+    pub target_remote: Option<String>,
 }
 
 /// Pre-flight pull-request creation readiness payload including existing open PR detection and defaults.
@@ -349,7 +364,19 @@ pub struct PreparePullRequestResult {
     pub forge_kind: PullRequestForgeKind,
     pub host: Option<String>,
     pub repository_key: Option<String>,
+    #[serde(default)]
+    pub push_remote_name: Option<String>,
+    #[serde(default)]
+    pub target_remote_name: Option<String>,
+    #[serde(default)]
+    pub available_target_remotes: Vec<PullRequestTargetRemote>,
+    #[serde(default)]
+    pub is_cross_repo_fork: bool,
+    #[serde(default)]
+    pub head_owner: Option<String>,
     pub head_branch: Option<String>,
+    #[serde(default)]
+    pub pushed_remote_branch: Option<String>,
     pub default_base_branch: Option<String>,
     pub branch_pushed: bool,
     pub ahead_count: u32,
@@ -372,6 +399,8 @@ pub struct CreatePullRequestRequest {
     pub worktree_path: Option<String>,
     #[serde(default)]
     pub thread_id: Option<Uuid>,
+    #[serde(default)]
+    pub target_remote: Option<String>,
     pub base_branch: String,
     pub title: String,
     pub body: String,

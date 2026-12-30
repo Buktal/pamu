@@ -368,6 +368,51 @@ fn classify_branch_stderr_kind(lower: &str) -> (GitBranchMutationKind, &'static 
     )
 }
 
+/// Decodes a Git C-quoted path token (`"..."` with escapes and octal UTF-8 byte sequences).
+pub(crate) fn unescape_git_c_quoted_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return trimmed.to_string();
+    };
+    let bytes = inner.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        if bytes[idx] == b'\\' && idx + 1 < bytes.len() {
+            idx += 1;
+            match bytes[idx] {
+                b'a' => out.push(0x07),
+                b'b' => out.push(0x08),
+                b'f' => out.push(0x0c),
+                b'n' => out.push(b'\n'),
+                b'r' => out.push(b'\r'),
+                b't' => out.push(b'\t'),
+                b'v' => out.push(0x0b),
+                b'\\' => out.push(b'\\'),
+                b'"' => out.push(b'"'),
+                b'0'..=b'7' => {
+                    let mut val = u32::from(bytes[idx] - b'0');
+                    let mut digits = 1usize;
+                    while digits < 3
+                        && idx + 1 < bytes.len()
+                        && (b'0'..=b'7').contains(&bytes[idx + 1])
+                    {
+                        idx += 1;
+                        val = (val << 3) | u32::from(bytes[idx] - b'0');
+                        digits += 1;
+                    }
+                    out.push((val & 0xff) as u8);
+                }
+                other => out.push(other),
+            }
+        } else {
+            out.push(bytes[idx]);
+        }
+        idx += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Extracts indented file paths immediately following a Git overwrite-conflict header line.
 fn extract_indented_paths(lines: &[&str], header_needle: &str) -> Vec<String> {
     let Some(header_idx) = lines
@@ -384,9 +429,9 @@ fn extract_indented_paths(lines: &[&str], header_needle: &str) -> Vec<String> {
         if !line.starts_with([' ', '\t']) {
             break;
         }
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            paths.push(normalize_git_posix_path(trimmed));
+        let unescaped = unescape_git_c_quoted_path(line);
+        if !unescaped.is_empty() {
+            paths.push(normalize_git_posix_path(&unescaped));
         }
     }
     paths
@@ -454,11 +499,12 @@ fn mutation_failure(
 }
 
 impl super::service::GitService {
-    /// Executes a branch mutation under the per-repo write lock and syncs worktree branch state on change.
+    /// Executes a branch mutation under the required lock tier and syncs worktree branch state on change.
     async fn run_branch_write<F>(
         &self,
         target: crate::workspace::ExecutionRoot,
         task_label: &'static str,
+        lock_common_dir: bool,
         operation: F,
     ) -> Result<GitBranchMutationResult, RuntimeError>
     where
@@ -467,11 +513,17 @@ impl super::service::GitService {
             + 'static,
     {
         let wt_path = target.worktree_path.clone();
-        let result = self
-            .run_write(target, task_label, move |cli, root| {
+        let result = if lock_common_dir {
+            self.run_common_and_dir_write(target, task_label, move |cli, root| {
                 operation(&cli, root.workspace_id, &root.execution_path)
             })
-            .await?;
+            .await?
+        } else {
+            self.run_common_read_and_dir_write(target, task_label, move |cli, root| {
+                operation(&cli, root.workspace_id, &root.execution_path)
+            })
+            .await?
+        };
         if result.ok
             && result.did_change
             && let Some(wt) = wt_path
@@ -486,7 +538,7 @@ impl super::service::GitService {
         Ok(result)
     }
 
-    /// Switches branches in `target`, serialized per physical repository.
+    /// Switches branches in `target`, serialized under `read_common_dir -> git_dir`.
     pub async fn switch_branch(
         &self,
         target: crate::workspace::ExecutionRoot,
@@ -496,12 +548,13 @@ impl super::service::GitService {
         self.run_branch_write(
             target,
             "git switch branch task failed",
+            false,
             move |cli, id, root| switch_workspace_branch(cli, id, root, &name_for_op),
         )
         .await
     }
 
-    /// Creates and switches to a local branch in `target`, serialized per physical repository.
+    /// Creates and switches to a local branch in `target`, serialized under `common_dir -> git_dir`.
     pub async fn create_branch(
         &self,
         target: crate::workspace::ExecutionRoot,
@@ -512,6 +565,7 @@ impl super::service::GitService {
         self.run_branch_write(
             target,
             "git create branch task failed",
+            true,
             move |cli, id, root| {
                 create_workspace_branch(cli, id, root, &name_for_op, start_point.as_deref())
             },

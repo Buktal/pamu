@@ -16,14 +16,23 @@ impl ParsedRemoteRepository {
     pub fn branch_ref<'a>(&'a self, head_branch: &'a str) -> PullRequestBranchRef<'a> {
         PullRequestBranchRef::new(&self.host, &self.repository_key, head_branch)
     }
+
+    /// Returns the repository owner segment (before the first `/`) when present.
+    pub fn owner(&self) -> Option<&str> {
+        self.repository_key
+            .split('/')
+            .next()
+            .filter(|seg| !seg.is_empty())
+    }
 }
 
-/// Borrowed `(host, repository_key, head_branch)` coordinate shared across provider PR lookups.
+/// Borrowed `(host, repository_key, head_branch, head_owner)` coordinate shared across provider PR lookups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PullRequestBranchRef<'a> {
     pub host: &'a str,
     pub repository_key: &'a str,
     pub head_branch: &'a str,
+    pub head_owner: Option<&'a str>,
 }
 
 impl<'a> PullRequestBranchRef<'a> {
@@ -33,7 +42,14 @@ impl<'a> PullRequestBranchRef<'a> {
             host,
             repository_key,
             head_branch,
+            head_owner: None,
         }
+    }
+
+    /// Attaches an explicit head repository owner for cross-repository fork lookups.
+    pub const fn with_head_owner(mut self, head_owner: Option<&'a str>) -> Self {
+        self.head_owner = head_owner;
+        self
     }
 }
 
@@ -65,11 +81,30 @@ pub fn build_compare_url(
     base_branch: Option<&str>,
     head_branch: &str,
 ) -> Option<String> {
+    build_compare_url_for_head(repo, base_branch, None, head_branch)
+}
+
+/// Builds a browser compare / new-PR URL preserving a literal `owner:branch` separator on
+/// GitHub / GitHub Enterprise cross-repository forks.
+pub fn build_compare_url_for_head(
+    repo: &ParsedRemoteRepository,
+    base_branch: Option<&str>,
+    head_owner: Option<&str>,
+    head_branch: &str,
+) -> Option<String> {
     let head = head_branch.trim();
     if head.is_empty() || repo.host.is_empty() || repo.repository_key.is_empty() {
         return None;
     }
     let encoded_head = percent_encode_branch(head);
+    let encoded_owner = head_owner
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(percent_encode_branch);
+    let github_head = match encoded_owner {
+        Some(owner) => format!("{owner}:{encoded_head}"),
+        None => encoded_head.clone(),
+    };
     let encoded_base = base_branch
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -80,11 +115,11 @@ pub fn build_compare_url(
         {
             Some(base) => format!(
                 "https://{}/{}/compare/{}...{}?expand=1",
-                repo.host, repo.repository_key, base, encoded_head
+                repo.host, repo.repository_key, base, github_head
             ),
             None => format!(
                 "https://{}/{}/compare/{}?expand=1",
-                repo.host, repo.repository_key, encoded_head
+                repo.host, repo.repository_key, github_head
             ),
         },
         PullRequestForgeKind::GitLab => match encoded_base {
