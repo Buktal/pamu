@@ -243,10 +243,22 @@ function parseMatrixPlatforms(outputs: Record<string, string>): string[] {
   return parsed.map((entry) => entry.platform);
 }
 
-describe("ci.yml macOS cfg diff auto-routing", () => {
-  test("auto-enables macos-arm64 on pull_request when changed Rust files contain target_os = macos", () => {
-    const cases: Array<{ relPath: string; initial: string; updated: string }> =
-      [
+test("ci.yml plan script defines macOS target_os Rust diff auto-routing", () => {
+  const script = loadCiPlanScript();
+  expect(script).toContain("has_macos_rust_diff()");
+  expect(script).toContain('target_os[[:space:]]*=[[:space:]]*"macos"');
+  expect(script).toContain("Auto-enabled macos-arm64 CI");
+});
+
+describe.skipIf(process.platform === "win32")(
+  "ci.yml macOS cfg diff auto-routing",
+  () => {
+    test("auto-enables macos-arm64 on pull_request when changed Rust files contain target_os = macos", () => {
+      const cases: Array<{
+        relPath: string;
+        initial: string;
+        updated: string;
+      }> = [
         {
           relPath: "core/runtime/src/git/watcher.rs",
           initial: '#[cfg(target_os = "macos")]\nfn strip() {}\n',
@@ -277,80 +289,81 @@ describe("ci.yml macOS cfg diff auto-routing", () => {
         },
       ];
 
-    for (const tc of cases) {
+      for (const tc of cases) {
+        const root = createGitFixture();
+        writeFixture(root, tc.relPath, tc.initial);
+        runGitIn(root, ["add", "-A"]);
+        runGitIn(root, ["commit", "-qm", "seed"]);
+        const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
+
+        writeFixture(root, tc.relPath, tc.updated);
+        runGitIn(root, ["add", "-A"]);
+        runGitIn(root, ["commit", "-qm", "edit"]);
+
+        const outputs = runCiPlan(root, { baseSha, eventName: "pull_request" });
+        expect(outputs.rust_platform).toBe("true");
+        expect(parseMatrixPlatforms(outputs)).toContain("macos-arm64");
+      }
+    }, 60_000);
+
+    test("auto-enables macos-arm64 when a pull_request removes target_os = macos lines", () => {
       const root = createGitFixture();
-      writeFixture(root, tc.relPath, tc.initial);
+      writeFixture(
+        root,
+        "core/runtime/src/host_contracts/shell.rs",
+        '#[cfg(target_os = "macos")]\nfn mac_only() {}\n',
+      );
       runGitIn(root, ["add", "-A"]);
       runGitIn(root, ["commit", "-qm", "seed"]);
       const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
 
-      writeFixture(root, tc.relPath, tc.updated);
+      writeFixture(
+        root,
+        "core/runtime/src/host_contracts/shell.rs",
+        "fn cross_platform() {}\n",
+      );
       runGitIn(root, ["add", "-A"]);
-      runGitIn(root, ["commit", "-qm", "edit"]);
+      runGitIn(root, ["commit", "-qm", "remove macos cfg"]);
 
       const outputs = runCiPlan(root, { baseSha, eventName: "pull_request" });
       expect(outputs.rust_platform).toBe("true");
-      expect(parseMatrixPlatforms(outputs)).toContain("macos-arm64");
-    }
-  }, 60_000);
+      expect(parseMatrixPlatforms(outputs)).toEqual(["macos-arm64"]);
+    }, 45_000);
 
-  test("auto-enables macos-arm64 when a pull_request removes target_os = macos lines", () => {
-    const root = createGitFixture();
-    writeFixture(
-      root,
-      "core/runtime/src/host_contracts/shell.rs",
-      '#[cfg(target_os = "macos")]\nfn mac_only() {}\n',
-    );
-    runGitIn(root, ["add", "-A"]);
-    runGitIn(root, ["commit", "-qm", "seed"]);
-    const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
+    test("skips macos-arm64 for non-macOS Rust PRs unless run-macos label or push event applies", () => {
+      const root = createGitFixture();
+      writeFixture(root, "core/runtime/src/git/plain.rs", "fn a() {}\n");
+      runGitIn(root, ["add", "-A"]);
+      runGitIn(root, ["commit", "-qm", "seed"]);
+      const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
 
-    writeFixture(
-      root,
-      "core/runtime/src/host_contracts/shell.rs",
-      "fn cross_platform() {}\n",
-    );
-    runGitIn(root, ["add", "-A"]);
-    runGitIn(root, ["commit", "-qm", "remove macos cfg"]);
+      writeFixture(
+        root,
+        "core/runtime/src/git/plain.rs",
+        "fn a() { let _ = 1; }\n",
+      );
+      runGitIn(root, ["add", "-A"]);
+      runGitIn(root, ["commit", "-qm", "edit plain"]);
 
-    const outputs = runCiPlan(root, { baseSha, eventName: "pull_request" });
-    expect(outputs.rust_platform).toBe("true");
-    expect(parseMatrixPlatforms(outputs)).toEqual(["macos-arm64"]);
-  }, 45_000);
+      const prNoLabel = runCiPlan(root, { baseSha, eventName: "pull_request" });
+      expect(prNoLabel.rust_platform).toBe("true");
+      expect(parseMatrixPlatforms(prNoLabel)).toEqual(["windows-x64"]);
 
-  test("skips macos-arm64 for non-macOS Rust PRs unless run-macos label or push event applies", () => {
-    const root = createGitFixture();
-    writeFixture(root, "core/runtime/src/git/plain.rs", "fn a() {}\n");
-    runGitIn(root, ["add", "-A"]);
-    runGitIn(root, ["commit", "-qm", "seed"]);
-    const baseSha = runGitIn(root, ["rev-parse", "HEAD"]);
+      const prLabeled = runCiPlan(root, {
+        baseSha,
+        eventName: "pull_request",
+        prHasRunMacos: true,
+      });
+      expect(parseMatrixPlatforms(prLabeled)).toEqual([
+        "windows-x64",
+        "macos-arm64",
+      ]);
 
-    writeFixture(
-      root,
-      "core/runtime/src/git/plain.rs",
-      "fn a() { let _ = 1; }\n",
-    );
-    runGitIn(root, ["add", "-A"]);
-    runGitIn(root, ["commit", "-qm", "edit plain"]);
-
-    const prNoLabel = runCiPlan(root, { baseSha, eventName: "pull_request" });
-    expect(prNoLabel.rust_platform).toBe("true");
-    expect(parseMatrixPlatforms(prNoLabel)).toEqual(["windows-x64"]);
-
-    const prLabeled = runCiPlan(root, {
-      baseSha,
-      eventName: "pull_request",
-      prHasRunMacos: true,
-    });
-    expect(parseMatrixPlatforms(prLabeled)).toEqual([
-      "windows-x64",
-      "macos-arm64",
-    ]);
-
-    const mainPush = runCiPlan(root, { baseSha, eventName: "push" });
-    expect(parseMatrixPlatforms(mainPush)).toEqual([
-      "windows-x64",
-      "macos-arm64",
-    ]);
-  }, 45_000);
-});
+      const mainPush = runCiPlan(root, { baseSha, eventName: "push" });
+      expect(parseMatrixPlatforms(mainPush)).toEqual([
+        "windows-x64",
+        "macos-arm64",
+      ]);
+    }, 45_000);
+  },
+);
