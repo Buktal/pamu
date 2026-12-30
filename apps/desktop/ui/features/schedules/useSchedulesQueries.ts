@@ -21,7 +21,7 @@ import {
   updateScheduledTask,
 } from "@/agent/client";
 import { attachAsyncSubscription } from "@/lib/asyncSubscription";
-import { SCHEDULED_TASKS_QUERY_KEY } from "@/state";
+import { SCHEDULED_TASKS_QUERY_KEY, THREADS_QUERY_KEY } from "@/state";
 
 export { SCHEDULED_TASKS_QUERY_KEY };
 
@@ -50,29 +50,39 @@ export function useScheduledTaskRunsQuery(taskId: string | null) {
   });
 }
 
-// Subscribes to `pamu://scheduled-tasks-changed` and invalidates task/run queries on updates.
+// Subscribes to `pamu://scheduled-tasks-changed` and invalidates task, run-history, and active thread queries.
+export function subscribeScheduledTasksInvalidation(
+  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
+): () => void {
+  return attachAsyncSubscription((isActive) =>
+    onScheduledTasksChanged((event) => {
+      if (!isActive()) return;
+      void queryClient.invalidateQueries({
+        queryKey: SCHEDULED_TASKS_QUERY_KEY,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: THREADS_QUERY_KEY,
+      });
+      if (event.taskId) {
+        void queryClient.invalidateQueries({
+          queryKey: scheduledTaskRunsQueryKey(event.taskId),
+        });
+      } else {
+        void queryClient.invalidateQueries({
+          queryKey: ["scheduled-task-runs"],
+        });
+      }
+    }),
+  );
+}
+
+// Subscribes to `pamu://scheduled-tasks-changed` and invalidates task/run/thread queries on updates.
 export function useScheduledTasksSubscription(enabled = true): void {
   const queryClient = useQueryClient();
 
   useEffect(() => {
     if (!enabled) return;
-    return attachAsyncSubscription((isActive) =>
-      onScheduledTasksChanged((event) => {
-        if (!isActive()) return;
-        void queryClient.invalidateQueries({
-          queryKey: SCHEDULED_TASKS_QUERY_KEY,
-        });
-        if (event.taskId) {
-          void queryClient.invalidateQueries({
-            queryKey: scheduledTaskRunsQueryKey(event.taskId),
-          });
-        } else {
-          void queryClient.invalidateQueries({
-            queryKey: ["scheduled-task-runs"],
-          });
-        }
-      }),
-    );
+    return subscribeScheduledTasksInvalidation(queryClient);
   }, [enabled, queryClient]);
 }
 
