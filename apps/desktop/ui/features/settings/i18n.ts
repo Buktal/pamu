@@ -163,8 +163,6 @@ export const settingsLocale = defineLocaleBundle({
       autoArchiveLabel: "自动归档旧对话",
       autoArchiveDescription: "定时将超过保留时长且空闲未置顶的对话自动归档。",
       retentionLabel: "归档保留时长",
-      customRetentionLabel: "自定义自动归档保留天数",
-      customRetentionPlaceholder: "自定义",
       retentionDescription:
         "对话超过该时长未更新后进入自动归档候选，关闭时也可预设。",
       retentionOptionDays: "{{count}} 天后归档",
@@ -368,8 +366,6 @@ export const settingsLocale = defineLocaleBundle({
       autoArchiveDescription:
         "Periodically archive idle, unpinned chats older than the retention period.",
       retentionLabel: "Retention period",
-      customRetentionLabel: "Custom auto-archive retention days",
-      customRetentionPlaceholder: "Custom",
       retentionDescription:
         "Chats inactive beyond this period become eligible; you can set it while off.",
       retentionOptionDays: "After {{count}} days",

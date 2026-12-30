@@ -5,6 +5,7 @@
  */
 
 import {
+  AUTO_ARCHIVE_ALLOWED_DAYS,
   CURRENT_SETTINGS_VERSION,
   DEFAULT_AUTO_ARCHIVE_AFTER_DAYS,
   DEFAULT_CODE_FONT_SIZE,
@@ -12,10 +13,8 @@ import {
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
   type DesktopSettingsPatch,
-  MAX_AUTO_ARCHIVE_AFTER_DAYS,
   MAX_PREVIOUS_WORKTREE_DIRS,
   MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
-  MIN_AUTO_ARCHIVE_AFTER_DAYS,
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { uniq } from "es-toolkit";
@@ -27,16 +26,40 @@ import {
   PROVIDER_DISPLAY_NAMES,
 } from "@/lib/providerDescriptors";
 
-/** Supported auto-archive retention durations (in days: custom integer in `[1, 365]`). */
-export type AutoArchiveRetentionDays = number;
+/** Supported fixed auto-archive retention durations (in days). */
+export type AutoArchiveRetentionDays =
+  (typeof AUTO_ARCHIVE_ALLOWED_DAYS)[number];
 
-// Checks whether an integer falls within the allowed custom auto-archive retention range.
-export function isAutoArchiveRetentionDays(value: number): boolean {
-  return (
-    Number.isInteger(value) &&
-    value >= MIN_AUTO_ARCHIVE_AFTER_DAYS &&
-    value <= MAX_AUTO_ARCHIVE_AFTER_DAYS
-  );
+// Checks whether a value is one of the supported fixed auto-archive retention presets.
+export function isAutoArchiveRetentionDays(
+  value: number,
+): value is AutoArchiveRetentionDays {
+  return (AUTO_ARCHIVE_ALLOWED_DAYS as readonly number[]).includes(value);
+}
+
+// Maps any legacy or out-of-range retention duration to the nearest supported preset (breaking ties upward).
+export function normalizeAutoArchiveRetentionDays(
+  value: number,
+): AutoArchiveRetentionDays {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_AUTO_ARCHIVE_AFTER_DAYS;
+  }
+  if (isAutoArchiveRetentionDays(value)) {
+    return value;
+  }
+  let nearest: AutoArchiveRetentionDays = AUTO_ARCHIVE_ALLOWED_DAYS[0];
+  let minDistance = Math.abs(value - nearest);
+  for (const preset of AUTO_ARCHIVE_ALLOWED_DAYS) {
+    const distance = Math.abs(value - preset);
+    if (
+      distance < minDistance ||
+      (distance === minDistance && preset > nearest)
+    ) {
+      nearest = preset;
+      minDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 // Builds the 5 default built-in provider instances from `providerDescriptors.ts` mirroring core/provider-api::default_builtin_instances.

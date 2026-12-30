@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, HashSet};
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS,
     host_contracts::{
-        CURRENT_SETTINGS_VERSION, DesktopSettings, LanguagePreference, MAX_AUTO_ARCHIVE_AFTER_DAYS,
-        MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE,
-        MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_AUTO_ARCHIVE_AFTER_DAYS,
-        MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, OutboundProxySettings,
-        SettingsRecoveryKind, SettingsRecoveryNotice, ThemePreference, WindowState,
+        CURRENT_SETTINGS_VERSION, DesktopSettings, LanguagePreference, MAX_CODE_FONT_SIZE,
+        MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+        MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE,
+        MIN_UI_ZOOM_PERCENT, OutboundProxySettings, SettingsRecoveryKind, SettingsRecoveryNotice,
+        ThemePreference, WindowState, normalize_auto_archive_after_days,
     },
     is_valid_terminal_shell, is_valid_worktrees_directory,
 };
@@ -24,6 +24,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 const VERSION_FIELD: &str = "version";
+const LEGACY_MAX_AUTO_ARCHIVE_AFTER_DAYS: u64 = 365;
 
 /// Outcome of tolerant startup parsing for `settings.json`.
 pub(super) enum TolerantParseOutcome {
@@ -140,6 +141,27 @@ fn decode_clamped_u16(
     clamped
 }
 
+/// Reads `autoArchiveAfterDays`, silently mapping legacy custom values (`1..=365`) to the nearest
+/// supported preset and recording repair only for out-of-range or non-integer values.
+fn decode_auto_archive_after_days(
+    map: &Map<String, Value>,
+    fallback: u16,
+    tracker: &mut RecoveryTracker,
+) -> u16 {
+    let Some(raw) = map.get("autoArchiveAfterDays") else {
+        return fallback;
+    };
+    let Some(parsed) = raw.as_u64() else {
+        tracker.drop_key("autoArchiveAfterDays");
+        return fallback;
+    };
+    if parsed == 0 || parsed > LEGACY_MAX_AUTO_ARCHIVE_AFTER_DAYS {
+        tracker.drop_key("autoArchiveAfterDays");
+    }
+    let bounded = parsed.min(u64::from(u16::MAX)) as u16;
+    normalize_auto_archive_after_days(bounded)
+}
+
 /// Applies all scalar desktop shell preferences with per-key fallback and numeric clamping.
 fn apply_scalar_fields(
     map: &Map<String, Value>,
@@ -193,14 +215,8 @@ fn apply_shell_preferences(
     if let Some(v) = decode_field::<bool>(map, "autoArchiveEnabled", tracker) {
         settings.auto_archive_enabled = v;
     }
-    settings.auto_archive_after_days = decode_clamped_u16(
-        map,
-        "autoArchiveAfterDays",
-        MIN_AUTO_ARCHIVE_AFTER_DAYS,
-        MAX_AUTO_ARCHIVE_AFTER_DAYS,
-        settings.auto_archive_after_days,
-        tracker,
-    );
+    settings.auto_archive_after_days =
+        decode_auto_archive_after_days(map, settings.auto_archive_after_days, tracker);
     if let Some(dir) = decode_field::<Option<String>>(map, "worktreesDirectory", tracker) {
         if dir.as_deref().is_none_or(is_valid_worktrees_directory) {
             settings.worktrees_directory = dir;

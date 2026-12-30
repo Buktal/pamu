@@ -3,12 +3,8 @@
  * Keeps the retention period dropdown enabled while auto-archive is off so users can configure
  * the threshold before turning scanning on.
  */
-import {
-  AUTO_ARCHIVE_ALLOWED_DAYS,
-  MAX_AUTO_ARCHIVE_AFTER_DAYS,
-  MIN_AUTO_ARCHIVE_AFTER_DAYS,
-} from "@pamu/contracts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AUTO_ARCHIVE_ALLOWED_DAYS } from "@pamu/contracts";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { AppSelect } from "@/components/FormField";
 import {
@@ -17,18 +13,13 @@ import {
   SettingsRow,
 } from "@/components/SettingsLayout";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { Input } from "@/components/ui/input";
-import { isImeComposing } from "@/lib/shortcuts";
 import {
   type AutoArchiveRetentionDays,
   isAutoArchiveRetentionDays,
+  normalizeAutoArchiveRetentionDays,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import {
-  commitAutoArchiveCustomDays,
-  handleAutoArchiveCustomDaysKeyDown,
-} from "./archiveUtils";
 
 export interface AutoArchiveSettingsCardViewProps {
   autoArchiveEnabled: boolean;
@@ -38,7 +29,7 @@ export interface AutoArchiveSettingsCardViewProps {
   onSelectDays: (days: AutoArchiveRetentionDays) => void;
 }
 
-// Stateless flat SettingsCard for auto-archive toggle, presets (3..90d), and custom days (1..365d).
+// Stateless flat SettingsCard for auto-archive toggle and fixed retention presets (3..90d).
 export function AutoArchiveSettingsCardView({
   autoArchiveEnabled,
   autoArchiveAfterDays,
@@ -47,17 +38,7 @@ export function AutoArchiveSettingsCardView({
   onSelectDays,
 }: AutoArchiveSettingsCardViewProps) {
   const { t } = useTranslation();
-  const skipNextBlurCommitRef = useRef(false);
-  const [customDaysDraft, setCustomDaysDraft] = useState(
-    String(autoArchiveAfterDays),
-  );
-  useEffect(() => {
-    setCustomDaysDraft(String(autoArchiveAfterDays));
-  }, [autoArchiveAfterDays]);
-
-  const isPreset = (AUTO_ARCHIVE_ALLOWED_DAYS as readonly number[]).includes(
-    autoArchiveAfterDays,
-  );
+  const selectedDays = normalizeAutoArchiveRetentionDays(autoArchiveAfterDays);
   const dayOptions = useMemo(
     () =>
       AUTO_ARCHIVE_ALLOWED_DAYS.map((days) => ({
@@ -67,16 +48,6 @@ export function AutoArchiveSettingsCardView({
       })),
     [t],
   );
-
-  const commitCustomDays = () => {
-    commitAutoArchiveCustomDays({
-      draft: customDaysDraft,
-      currentDays: autoArchiveAfterDays,
-      skipFlag: skipNextBlurCommitRef,
-      onSelectDays,
-      onResetDraft: setCustomDaysDraft,
-    });
-  };
 
   return (
     <SettingsCard testId="archive-auto-archive-card">
@@ -118,45 +89,19 @@ export function AutoArchiveSettingsCardView({
           "自动归档",
         ])}
         control={
-          <div className="flex items-center gap-2">
-            <AppSelect
-              value={isPreset ? String(autoArchiveAfterDays) : ""}
-              onValueChange={(next) => {
-                const parsed = Number(next);
-                if (isAutoArchiveRetentionDays(parsed)) {
-                  onSelectDays(parsed);
-                }
-              }}
-              options={dayOptions}
-              placeholder={t("archive.customRetentionPlaceholder")}
-              ariaLabel={t("archive.retentionLabel")}
-              testId="archive-auto-archive-days"
-              triggerClassName="w-36"
-            />
-            <Input
-              type="number"
-              min={MIN_AUTO_ARCHIVE_AFTER_DAYS}
-              max={MAX_AUTO_ARCHIVE_AFTER_DAYS}
-              aria-label={t("archive.customRetentionLabel")}
-              data-testid="archive-auto-archive-custom-days"
-              value={customDaysDraft}
-              onChange={(event) => setCustomDaysDraft(event.target.value)}
-              onBlur={commitCustomDays}
-              onKeyDown={(event) => {
-                if (isImeComposing(event.nativeEvent)) return;
-                handleAutoArchiveCustomDaysKeyDown({
-                  event: event.nativeEvent,
-                  currentDays: autoArchiveAfterDays,
-                  skipFlag: skipNextBlurCommitRef,
-                  onResetDraft: setCustomDaysDraft,
-                  onBlur: () => event.currentTarget.blur(),
-                  onPreventDefault: () => event.preventDefault(),
-                  onStopPropagation: () => event.stopPropagation(),
-                });
-              }}
-              className="h-8 w-20 bg-input text-right font-mono text-sm tabular-nums"
-            />
-          </div>
+          <AppSelect
+            value={String(selectedDays)}
+            onValueChange={(next) => {
+              const parsed = Number(next);
+              if (isAutoArchiveRetentionDays(parsed)) {
+                onSelectDays(parsed);
+              }
+            }}
+            options={dayOptions}
+            ariaLabel={t("archive.retentionLabel")}
+            testId="archive-auto-archive-days"
+            triggerClassName="w-36"
+          />
         }
       />
     </SettingsCard>

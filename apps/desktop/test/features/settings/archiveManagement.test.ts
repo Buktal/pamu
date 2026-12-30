@@ -17,14 +17,12 @@ import {
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ArchiveManagementSection } from "@/features/settings/archive";
 import { AutoArchiveSettingsCardView } from "@/features/settings/archive/AutoArchiveSettingsCard";
-import {
-  commitAutoArchiveCustomDays,
-  handleAutoArchiveCustomDaysKeyDown,
-} from "@/features/settings/archive/archiveUtils";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import i18n from "@/i18n";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
+  isAutoArchiveRetentionDays,
+  normalizeAutoArchiveRetentionDays,
   useSettingsStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
@@ -182,6 +180,9 @@ describe("ArchiveManagementSection", () => {
     expect(html).toContain('data-testid="archive-auto-archive-card"');
     expect(html).toContain('data-testid="archive-auto-archive-switch"');
     expect(html).toContain('data-testid="archive-auto-archive-days"');
+    expect(html).not.toContain(
+      'data-testid="archive-auto-archive-custom-days"',
+    );
     expect(html).not.toMatch(
       /data-testid="archive-auto-archive-days"[^>]*disabled=""|disabled=""[^>]*data-testid="archive-auto-archive-days"/,
     );
@@ -344,8 +345,39 @@ describe("ArchiveManagementSection", () => {
     ).toContain("archive");
   });
 
-  test("reverts custom retention days on Escape without committing on the synchronous blur", async () => {
-    const html = await renderArchive(
+  test("validates and normalizes legacy non-preset retention days to the nearest preset", async () => {
+    for (const preset of [3, 7, 14, 30, 60, 90] as const) {
+      expect(isAutoArchiveRetentionDays(preset)).toBe(true);
+      expect(normalizeAutoArchiveRetentionDays(preset)).toBe(preset);
+    }
+    for (const nonPreset of [0, 1, 20, 45, 365, Number.NaN]) {
+      expect(isAutoArchiveRetentionDays(nonPreset)).toBe(false);
+    }
+    expect(normalizeAutoArchiveRetentionDays(1)).toBe(3);
+    expect(normalizeAutoArchiveRetentionDays(5)).toBe(7);
+    expect(normalizeAutoArchiveRetentionDays(20)).toBe(14);
+    expect(normalizeAutoArchiveRetentionDays(22)).toBe(30);
+    expect(normalizeAutoArchiveRetentionDays(45)).toBe(60);
+    expect(normalizeAutoArchiveRetentionDays(75)).toBe(90);
+    expect(normalizeAutoArchiveRetentionDays(365)).toBe(90);
+    expect(normalizeAutoArchiveRetentionDays(Number.NaN)).toBe(30);
+
+    const htmlLegacy20 = await renderArchive(
+      "en-US",
+      createElement(AutoArchiveSettingsCardView, {
+        autoArchiveEnabled: true,
+        autoArchiveAfterDays: 20,
+        searchQuery: "",
+        onToggleEnabled: () => {},
+        onSelectDays: () => {},
+      }),
+    );
+    expect(htmlLegacy20).not.toContain(
+      'data-testid="archive-auto-archive-custom-days"',
+    );
+    expect(htmlLegacy20).toContain("After 14 days");
+
+    const htmlLegacy45 = await renderArchive(
       "en-US",
       createElement(AutoArchiveSettingsCardView, {
         autoArchiveEnabled: true,
@@ -355,45 +387,6 @@ describe("ArchiveManagementSection", () => {
         onSelectDays: () => {},
       }),
     );
-    expect(html).toContain("Custom auto-archive retention days");
-
-    const skipFlag = { current: false };
-    let draft = "12";
-    const selected: number[] = [];
-    let prevented = false;
-    let stopped = false;
-
-    handleAutoArchiveCustomDaysKeyDown({
-      event: { key: "Escape", isComposing: false, keyCode: 27 },
-      currentDays: 45,
-      skipFlag,
-      onResetDraft: (next) => {
-        draft = next;
-      },
-      onBlur: () => {
-        // Simulates synchronous React blur seeing the stale edited draft value `12`.
-        commitAutoArchiveCustomDays({
-          draft: "12",
-          currentDays: 45,
-          skipFlag,
-          onSelectDays: (days) => selected.push(days),
-          onResetDraft: (next) => {
-            draft = next;
-          },
-        });
-      },
-      onPreventDefault: () => {
-        prevented = true;
-      },
-      onStopPropagation: () => {
-        stopped = true;
-      },
-    });
-
-    expect(prevented).toBe(true);
-    expect(stopped).toBe(true);
-    expect(draft).toBe("45");
-    expect(selected).toEqual([]);
-    expect(skipFlag.current).toBe(false);
+    expect(htmlLegacy45).toContain("After 60 days");
   });
 });
