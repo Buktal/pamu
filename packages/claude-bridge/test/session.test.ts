@@ -1095,4 +1095,255 @@ describe("ClaudeBridgeSession", () => {
       await session.close();
     }
   });
+
+  test("settles deferred background result as completed on normal stream EOF", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-bg-eof",
+        input: makeTurnInput({ prompt: "launch background worker" }),
+      });
+      const handle = handles[0];
+      expect(handle).toBeDefined();
+      handle?.push({
+        type: "system",
+        subtype: "init",
+        session_id: "sess-eof",
+      } as never);
+      handle?.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        session_id: "sess-eof",
+        uuid: "u-eof-a1",
+        message: {
+          id: "msg-eof-1",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu-eof-1",
+              name: "Agent",
+              input: {
+                description: "Long audit",
+                prompt: "Inspect files",
+                run_in_background: true,
+              },
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "user",
+        parent_tool_use_id: null,
+        session_id: "sess-eof",
+        tool_use_result: {
+          status: "async_launched",
+          isAsync: true,
+          agentId: "agent-eof-1",
+          description: "Long audit",
+        },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu-eof-1",
+              content: "Async agent launched successfully.",
+              is_error: false,
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Started background audit.",
+        duration_ms: 120,
+        usage: {},
+        modelUsage: {
+          "claude-sonnet-4-6": {
+            inputTokens: 40,
+            outputTokens: 15,
+            costUSD: 0.004,
+          },
+        },
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "textDelta" &&
+              ev.text === "Started background audit.",
+          ),
+        "deferred EOF acknowledgement text",
+      );
+      expect(events.some((ev) => ev.type === "turnFinished")).toBe(false);
+
+      // Stream ends normally before a follow-up result or idle frame arrives.
+      handle?.end();
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-bg-eof",
+          ),
+        "EOF deferred settlement",
+      );
+
+      const finished = events.find(
+        (ev) => ev.type === "turnFinished" && ev.turnId === "t-bg-eof",
+      );
+      expect(finished?.type === "turnFinished" && finished.status).toBe(
+        "completed",
+      );
+      expect(
+        events.filter(
+          (ev) => ev.type === "turnUsageRecorded" && ev.turnId === "t-bg-eof",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("keeps turn open for remote_launched workflow taskId until task_notification and follow-up result", async () => {
+    const events: BridgeEvent[] = [];
+    const { handles, queryFn } = createFakeQueryFactory();
+    const session = new ClaudeBridgeSession({
+      executable: "/usr/local/bin/claude",
+      emit: (ev) => events.push(ev),
+      queryFn,
+    });
+    try {
+      await session.handleCommand({
+        type: "start",
+        turnId: "t-bg-remote",
+        input: makeTurnInput({ prompt: "run remote workflow" }),
+      });
+      const handle = handles[0];
+      expect(handle).toBeDefined();
+      handle?.push({
+        type: "system",
+        subtype: "init",
+        session_id: "sess-remote",
+      } as never);
+      handle?.push({
+        type: "assistant",
+        parent_tool_use_id: null,
+        session_id: "sess-remote",
+        uuid: "u-rem-a1",
+        message: {
+          id: "msg-rem-1",
+          content: [
+            {
+              type: "tool_use",
+              id: "toolu-rem-1",
+              name: "Agent",
+              input: {
+                description: "Remote workflow",
+                prompt: "Run workflow",
+              },
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "user",
+        parent_tool_use_id: null,
+        session_id: "sess-remote",
+        tool_use_result: {
+          status: "remote_launched",
+          taskId: "workflow-task-1",
+          description: "Remote workflow",
+        },
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "toolu-rem-1",
+              content: "Launched remote workflow.",
+              is_error: false,
+            },
+          ],
+        },
+      } as never);
+      handle?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Waiting for remote workflow.",
+        duration_ms: 180,
+        usage: {},
+        modelUsage: {},
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) =>
+              ev.type === "textDelta" &&
+              ev.text === "Waiting for remote workflow.",
+          ),
+        "remote workflow acknowledgement text",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(events.some((ev) => ev.type === "turnFinished")).toBe(false);
+
+      handle?.push({
+        type: "system",
+        subtype: "task_notification",
+        task_id: "workflow-task-1",
+        tool_use_id: "toolu-rem-1",
+        status: "completed",
+        output_file: "",
+        summary: "Remote workflow completed",
+        uuid: "u-rem-tn",
+        session_id: "sess-remote",
+      } as never);
+      handle?.push({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Remote workflow succeeded with zero errors.",
+        duration_ms: 600,
+        usage: {},
+        modelUsage: {},
+      } as never);
+
+      await waitFor(
+        () =>
+          events.some(
+            (ev) => ev.type === "turnFinished" && ev.turnId === "t-bg-remote",
+          ),
+        "remote workflow final settlement",
+      );
+      const finished = events.find(
+        (ev) => ev.type === "turnFinished" && ev.turnId === "t-bg-remote",
+      );
+      expect(finished?.type === "turnFinished" && finished.status).toBe(
+        "completed",
+      );
+      const combinedText = events
+        .filter(
+          (ev): ev is Extract<BridgeEvent, { type: "textDelta" }> =>
+            ev.type === "textDelta" && ev.turnId === "t-bg-remote",
+        )
+        .map((ev) => ev.text)
+        .join("");
+      expect(combinedText).toContain("Waiting for remote workflow.");
+      expect(combinedText).toContain(
+        "Remote workflow succeeded with zero errors.",
+      );
+    } finally {
+      await session.close();
+    }
+  });
 });
