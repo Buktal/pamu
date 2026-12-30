@@ -71,23 +71,29 @@ function measureLiveTailRows(
 }
 
 // Resolves which turn-navigator item is currently anchored near the top of the scroll container.
-function findActiveNavIndexInViewport(
-  container: HTMLDivElement,
-  navItems: readonly TurnNavigatorItem[],
+export function findActiveNavIndexInViewport(
+  scrollContainer: HTMLElement,
+  frozenContainer: HTMLElement | null,
+  liveTailContainer: HTMLElement | null,
+  navIndexByRowKey: ReadonlyMap<string, number>,
 ): number {
-  const containerTop = container.getBoundingClientRect().top + 96;
+  if (navIndexByRowKey.size === 0) return -1;
+  const containerTop = scrollContainer.getBoundingClientRect().top + 96;
   let bestIndex = -1;
-  for (let index = 0; index < navItems.length; index += 1) {
-    const item = navItems[index];
-    if (!item) continue;
-    const rowEl = container.querySelector<HTMLElement>(
-      `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
-    );
-    if (!rowEl) continue;
-    if (rowEl.getBoundingClientRect().top <= containerTop) {
-      bestIndex = index;
-    } else if (bestIndex === -1) {
-      return index;
+  for (const container of [frozenContainer, liveTailContainer]) {
+    if (!container) continue;
+    for (let i = 0; i < container.children.length; i += 1) {
+      const rowEl = container.children[i];
+      if (!rowEl) continue;
+      const rowKey = rowEl.getAttribute(TIMELINE_ROW_KEY_ATTR);
+      if (!rowKey) continue;
+      const navIndex = navIndexByRowKey.get(rowKey);
+      if (navIndex === undefined) continue;
+      if (rowEl.getBoundingClientRect().top <= containerTop) {
+        bestIndex = navIndex;
+      } else {
+        return bestIndex === -1 ? navIndex : bestIndex;
+      }
     }
   }
   return bestIndex;
@@ -324,20 +330,38 @@ function useTimelineControllerSync(params: {
 // Tracks the active turn navigator indicator and dispatches smooth or instant jumps to selected user turns.
 function useTurnNavigatorState({
   navItems,
+  showTurnNavigator,
   pinnedToBottom,
   frozenCount,
   controller,
   virtualizer,
   scrollContainerRef,
+  frozenHistoryRef,
+  liveTailRef,
 }: {
   navItems: readonly TurnNavigatorItem[];
+  showTurnNavigator: boolean;
   pinnedToBottom: boolean;
   frozenCount: number;
   controller: TimelineViewportController;
   virtualizer: ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
+  frozenHistoryRef: RefObject<HTMLDivElement | null>;
+  liveTailRef: RefObject<HTMLDivElement | null>;
 }) {
   const [activeNavIndex, setActiveNavIndex] = useState(0);
+  const wasTurnNavigatorVisibleRef = useRef(showTurnNavigator);
+
+  const navIndexByRowKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let index = 0; index < navItems.length; index += 1) {
+      const item = navItems[index];
+      if (item) {
+        map.set(item.rowKey, index);
+      }
+    }
+    return map;
+  }, [navItems]);
 
   useEffect(() => {
     if (pinnedToBottom && navItems.length > 0) {
@@ -372,15 +396,31 @@ function useTurnNavigatorState({
   );
 
   const syncActiveNavFromViewport = useCallback(() => {
-    if (navItems.length < 2 || !scrollContainerRef.current) return;
+    if (!showTurnNavigator || !scrollContainerRef.current) return;
     const bestIndex = findActiveNavIndexInViewport(
       scrollContainerRef.current,
-      navItems,
+      frozenHistoryRef.current,
+      liveTailRef.current,
+      navIndexByRowKey,
     );
     if (bestIndex >= 0) {
       setActiveNavIndex((prev) => (prev === bestIndex ? prev : bestIndex));
     }
-  }, [navItems, scrollContainerRef]);
+  }, [
+    frozenHistoryRef,
+    liveTailRef,
+    navIndexByRowKey,
+    scrollContainerRef,
+    showTurnNavigator,
+  ]);
+
+  useEffect(() => {
+    const wasVisible = wasTurnNavigatorVisibleRef.current;
+    wasTurnNavigatorVisibleRef.current = showTurnNavigator;
+    if (!wasVisible && showTurnNavigator && !pinnedToBottom) {
+      syncActiveNavFromViewport();
+    }
+  }, [pinnedToBottom, showTurnNavigator, syncActiveNavFromViewport]);
 
   return { activeNavIndex, handleSelectNavTurn, syncActiveNavFromViewport };
 }
@@ -577,11 +617,14 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
   const { activeNavIndex, handleSelectNavTurn, syncActiveNavFromViewport } =
     useTurnNavigatorState({
       navItems,
+      showTurnNavigator,
       pinnedToBottom,
       frozenCount: frozenRows.length,
       controller,
       virtualizer,
       scrollContainerRef,
+      frozenHistoryRef,
+      liveTailRef,
     });
 
   const handleScroll = useRafTimelineScrollHandler({
