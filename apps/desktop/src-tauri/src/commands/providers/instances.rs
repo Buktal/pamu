@@ -28,7 +28,7 @@ async fn run_blocking_provider_op<T: Send + 'static>(
         summary,
         move || {
             op().map_err(|err| {
-                HostCommandError::host_with_message(err.code, stage::PROVIDER, summary, err.message)
+                HostCommandError::host_with_detail(err.code, stage::PROVIDER, summary, err.message)
             })
         },
     )

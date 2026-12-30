@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::model::{StreamMessage, Thread, ThreadChange, ThreadEvent, ThreadSnapshot};
+use pamu_agent_runtime::model::{
+    StreamCloseReason, StreamMessage, Thread, ThreadChange, ThreadEvent, ThreadSnapshot,
+};
 use pamu_provider_api::{PermissionMode, ProviderLaunchSpec};
 use uuid::Uuid;
 
@@ -53,6 +55,10 @@ fn stream_message_serializes_snapshot_and_event_variants() {
             plan: None,
             capabilities: None,
             notices: vec![],
+            compaction_starting: false,
+            queued_followups: vec![],
+            followup_pause_reason: None,
+            pending_immediate_followup_id: None,
             older_cursor: None,
             has_more_history: false,
             total_turn_count: 0,
@@ -76,6 +82,13 @@ fn stream_message_serializes_snapshot_and_event_variants() {
     assert_eq!(event_json["change"]["type"], "textDelta");
     assert_eq!(event_json["change"]["itemId"], "text-1");
     assert_eq!(event_json["change"]["text"], "hi");
+
+    let closed_msg = StreamMessage::Closed {
+        reason: StreamCloseReason::Shutdown,
+    };
+    let closed_json = serde_json::to_value(&closed_msg).unwrap();
+    assert_eq!(closed_json["type"], "closed");
+    assert_eq!(closed_json["reason"], "shutdown");
 }
 
 /// Verifies ThreadExecutionSettingsPatch distinguishes omitted fields, explicit JSON null, and string values.

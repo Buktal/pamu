@@ -502,41 +502,53 @@ fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
     use pamu_platform::http::{OutboundProxyConfig, OutboundProxyMode};
 
     assert!(
-        build_updater_proxy(&OutboundProxyConfig::default())
+        build_updater_proxy(&OutboundProxyConfig::default(), None)
             .unwrap()
             .is_none()
     );
     assert!(
-        build_updater_proxy(&OutboundProxyConfig {
-            mode: OutboundProxyMode::Direct,
-            ..OutboundProxyConfig::default()
-        })
+        build_updater_proxy(
+            &OutboundProxyConfig {
+                mode: OutboundProxyMode::Direct,
+                ..OutboundProxyConfig::default()
+            },
+            None,
+        )
         .unwrap()
         .is_none()
     );
 
     assert!(
-        build_updater_proxy(&OutboundProxyConfig {
-            mode: OutboundProxyMode::Custom,
-            custom_url: Some("   ".into()),
-            no_proxy: None,
-        })
+        build_updater_proxy(
+            &OutboundProxyConfig {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("   ".into()),
+                no_proxy: None,
+            },
+            None,
+        )
         .is_err()
     );
     assert!(
-        build_updater_proxy(&OutboundProxyConfig {
-            mode: OutboundProxyMode::Custom,
-            custom_url: Some("://not-a-valid-proxy".into()),
-            no_proxy: None,
-        })
+        build_updater_proxy(
+            &OutboundProxyConfig {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("://not-a-valid-proxy".into()),
+                no_proxy: None,
+            },
+            None,
+        )
         .is_err()
     );
     assert!(
-        build_updater_proxy(&OutboundProxyConfig {
-            mode: OutboundProxyMode::Custom,
-            custom_url: Some("http://127.0.0.1:8888".into()),
-            no_proxy: Some("localhost,127.0.0.1".into()),
-        })
+        build_updater_proxy(
+            &OutboundProxyConfig {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("http://127.0.0.1:8888".into()),
+                no_proxy: Some("localhost,127.0.0.1".into()),
+            },
+            None,
+        )
         .unwrap()
         .is_some()
     );
@@ -664,16 +676,16 @@ fn update_install_and_data_action_share_exit_coordinator_mutual_exclusion() {
     );
 }
 
-// Verifies auto-download/idle-install requires auto-check, opt-in, and in-app support across statuses.
+// Verifies auto-download requires auto-check, opt-in, and in-app support across statuses.
 #[test]
 fn gates_auto_download_behind_opt_in_and_in_app_support() {
     assert_eq!(
         resolve_auto_update_followup(true, true, DesktopUpdateStatus::Available, true),
-        AutoUpdateFollowup::DownloadThenInstall
+        AutoUpdateFollowup::DownloadOnly
     );
     assert_eq!(
         resolve_auto_update_followup(true, true, DesktopUpdateStatus::Downloaded, true),
-        AutoUpdateFollowup::InstallIfIdle
+        AutoUpdateFollowup::None
     );
     assert_eq!(
         resolve_auto_update_followup(false, true, DesktopUpdateStatus::Available, true),

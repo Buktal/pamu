@@ -73,6 +73,19 @@ fn linux_status_notifier_watcher_available() -> bool {
     reply.body().deserialize::<bool>().unwrap_or(false)
 }
 
+/// Idempotently mounts the native system tray icon on Windows/Linux when not already mounted.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn ensure_system_tray(app: &AppHandle) -> bool {
+    let Some(host) = app.try_state::<DesktopHost>() else {
+        return false;
+    };
+    if host.tray.is_available() && app.tray_by_id(TRAY_ID).is_some() {
+        return true;
+    }
+    install_system_tray(app);
+    host.tray.is_available()
+}
+
 /// Installs the native system tray icon on Windows/Linux and records availability in `TrayState`.
 #[cfg(not(target_os = "macos"))]
 pub(super) fn install_system_tray(app: &AppHandle) {
@@ -179,6 +192,12 @@ pub(crate) fn remove_system_tray(app: &AppHandle) {
             .lock()
             .expect("tray menu lock poisoned") = None;
     }
+}
+
+/// macOS uses Dock residency rather than a separate tray icon.
+#[cfg(target_os = "macos")]
+pub(crate) fn ensure_system_tray(_app: &AppHandle) -> bool {
+    false
 }
 
 /// macOS uses Dock residency rather than a separate tray icon.

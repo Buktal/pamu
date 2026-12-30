@@ -106,12 +106,12 @@ mod entry_tests {
             let wire = serde_json::to_value(&error).unwrap();
             assert_eq!(wire["code"], "main_window_required");
             assert_eq!(wire["errorId"], error.error_id().to_string());
-            assert_eq!(wire["message"], MAIN_WINDOW_REQUIRED_MESSAGE);
+            assert!(wire["detail"].is_null());
 
             let decoded: CommandFailureEnvelope = serde_json::from_value(wire).unwrap();
             assert_eq!(decoded.code, CommandFailureCode::MainWindowRequired);
             assert_eq!(decoded.error_id, error.error_id().to_string());
-            assert_eq!(decoded.message, MAIN_WINDOW_REQUIRED_MESSAGE);
+            assert_eq!(decoded.detail, None);
 
             let logged = find_logged_failure(error.error_id())
                 .expect("main-window rejection must emit a correlated diagnostic log");
@@ -131,13 +131,21 @@ mod entry_tests {
         let wire = serde_json::to_value(&terminal_err).unwrap();
         assert_eq!(wire["code"], "terminal_not_found");
         assert_eq!(wire["errorId"], terminal_err.error_id().to_string());
-        assert_eq!(wire["message"], TerminalError::NotFound.summary());
-        assert!(!wire["message"].as_str().unwrap().contains("[PAMU_"));
+        assert!(wire["detail"].is_null());
         let logged_terminal = find_logged_failure(terminal_err.error_id()).expect("logged");
         assert_eq!(logged_terminal.stage.as_deref(), Some(stage::RUNTIME));
         assert_eq!(logged_terminal.summary, TerminalError::NotFound.summary());
 
-        let secret_path = r"C:\Users\Alice\.ssh\id_rsa_sk-ant-api03-secretvalue1234567890";
+        let secret_path = pamu_platform::paths::user_home_dir()
+            .map(|p| {
+                p.join(".ssh")
+                    .join("id_rsa_sk-ant-api03-secretvalue1234567890")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_else(|| {
+                r"C:\Users\Alice\.ssh\id_rsa_sk-ant-api03-secretvalue1234567890".into()
+            });
         let io_err = HostCommandError::from(RuntimeError::from(io::Error::new(
             io::ErrorKind::PermissionDenied,
             secret_path,
@@ -145,10 +153,17 @@ mod entry_tests {
         let io_wire = serde_json::to_value(&io_err).unwrap();
         assert_eq!(io_wire["code"], "io_error");
         assert_eq!(io_wire["errorId"], io_err.error_id().to_string());
-        assert!(!io_wire["message"].as_str().unwrap().contains("Alice"));
-        assert!(!io_wire["message"].as_str().unwrap().contains("sk-ant-"));
+        let io_detail = io_wire["detail"].as_str().unwrap_or_default();
+        if let Some(home) = pamu_platform::paths::user_home_dir() {
+            let trimmed_home = home
+                .to_string_lossy()
+                .trim_end_matches(['\\', '/'])
+                .to_string();
+            assert!(!io_detail.contains(&trimmed_home));
+            assert!(io_detail.contains('~'));
+        }
+        assert!(!io_detail.contains("sk-ant-"));
         let logged_io = find_logged_failure(io_err.error_id()).expect("io logged");
-        assert!(!logged_io.summary.contains("Alice"));
         assert!(!logged_io.summary.contains("sk-ant-"));
 
         let missing_provider = HostCommandError::from(RuntimeError::Core(
@@ -156,12 +171,7 @@ mod entry_tests {
         ));
         let provider_wire = serde_json::to_value(&missing_provider).unwrap();
         assert_eq!(provider_wire["code"], "provider_instance_not_found");
-        assert!(
-            !provider_wire["message"]
-                .as_str()
-                .unwrap()
-                .contains("secret-id-123")
-        );
+        assert!(provider_wire["detail"].as_str().is_some());
         let logged_provider =
             find_logged_failure(missing_provider.error_id()).expect("provider logged");
         assert!(!logged_provider.summary.contains("secret-id-123"));
@@ -190,7 +200,7 @@ mod entry_tests {
         let logged_diag = find_logged_failure(diag_err.error_id()).expect("diag logged");
         assert_eq!(logged_diag.stage.as_deref(), Some(stage::DIAGNOSTICS));
 
-        let contextual = HostCommandError::host_with_message(
+        let contextual = HostCommandError::host_with_detail(
             CommandFailureCode::ProviderAuthFailed,
             stage::PROVIDER,
             "Provider 认证失败",
@@ -200,7 +210,7 @@ mod entry_tests {
         assert_eq!(ctx_wire["code"], "provider_auth_failed");
         assert_eq!(ctx_wire["errorId"], contextual.error_id().to_string());
         assert!(
-            !ctx_wire["message"]
+            !ctx_wire["detail"]
                 .as_str()
                 .unwrap()
                 .contains("sk-live-supersecret9876543210")
@@ -210,70 +220,62 @@ mod entry_tests {
         assert_eq!(logged_ctx.summary, "Provider 认证失败");
     }
 
-    /// Verifies `host_with_message` scrubbing of realistic installer and Antigravity resolver
-    /// messages proves no unredacted dynamic filesystem paths or credentials reach the envelope,
-    /// while static log summaries and non-path identifiers stay readable.
+    /// Verifies `host_with_detail` redacts secrets, folds the user's home directory prefix to `~`,
+    /// and caps `detail` at `MAX_IPC_ERROR_DETAIL_BYTES`.
     #[test]
     fn dynamic_host_messages_never_leak_raw_paths_or_credentials() {
         let _ = diagnostic_capture();
 
-        // Provider probe failure carrying a spaced Windows executable path.
-        let probe_err = HostCommandError::host_with_message(
-            CommandFailureCode::HostCommandFailed,
-            stage::PROVIDER,
-            "探测 Provider 状态失败",
-            format!(
-                "探测状态失败：无法启动程序 \"{}\"（os error 2）",
-                r"C:\Users\Alice\AppData\Local\Programs\Vendor App\claude.exe"
-            ),
-        );
-        let probe_wire = serde_json::to_value(&probe_err).unwrap();
-        let probe_message = probe_wire["message"].as_str().unwrap();
-        assert!(probe_message.contains("探测状态失败"));
-        assert!(!probe_message.contains("Alice"));
-        assert!(!probe_message.contains("C:\\"));
-        assert!(!probe_message.contains("claude.exe"));
-        assert!(!probe_message.contains("Vendor App"));
-
-        // Antigravity resolver / adapter message carrying a POSIX configured executable path.
-        let posix_err = HostCommandError::host_with_message(
-            CommandFailureCode::ProviderAuthFailed,
-            stage::PROVIDER,
-            "Antigravity 实例解析失败",
-            "找不到可执行的 agy：/Users/alice/.local/bin/agy（权限不足）",
-        );
-        let posix_wire = serde_json::to_value(&posix_err).unwrap();
-        let posix_message = posix_wire["message"].as_str().unwrap();
-        assert!(posix_message.contains("[PATH]"));
-        assert!(!posix_message.contains("alice"));
-        assert!(!posix_message.contains(".local/bin"));
+        let home_sample = pamu_platform::paths::user_home_dir()
+            .map(|p| {
+                p.join("bin")
+                    .join("claude.exe")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default();
+        if !home_sample.is_empty() {
+            let home_err = HostCommandError::host_with_detail(
+                CommandFailureCode::HostCommandFailed,
+                stage::PROVIDER,
+                "探测 Provider 状态失败",
+                format!("无法启动程序 {home_sample}"),
+            );
+            let home_wire = serde_json::to_value(&home_err).unwrap();
+            let home_detail = home_wire["detail"].as_str().unwrap();
+            assert!(
+                home_detail.contains('~'),
+                "home directory prefix must fold to ~: {home_detail}"
+            );
+        }
 
         // Auth rejection carrying both a bearer credential and a request URL that must stay readable.
-        let auth_err = HostCommandError::host_with_message(
+        let auth_err = HostCommandError::host_with_detail(
             CommandFailureCode::ProviderAuthFailed,
             stage::PROVIDER,
             "Provider 认证失败",
             "请求被拒绝：Authorization: Bearer sk-live-supersecret9876543210 at https://api.example.com/v1/chat",
         );
         let auth_wire = serde_json::to_value(&auth_err).unwrap();
-        let auth_message = auth_wire["message"].as_str().unwrap();
-        assert!(!auth_message.contains("sk-live-supersecret9876543210"));
+        let auth_detail = auth_wire["detail"].as_str().unwrap();
+        assert!(!auth_detail.contains("sk-live-supersecret9876543210"));
         assert!(
-            auth_message.contains("https://api.example.com/v1/chat"),
-            "URL must stay readable: {auth_message}"
+            auth_detail.contains("https://api.example.com/v1/chat"),
+            "URL must stay readable: {auth_detail}"
         );
 
-        // Non-path instance identifiers stay readable in resolver failures.
-        let resolver_err = HostCommandError::host_with_message(
-            CommandFailureCode::ProviderInstanceNotFound,
+        // Overlong detail is truncated cleanly within MAX_IPC_ERROR_DETAIL_BYTES.
+        let long_input = "中".repeat(600);
+        let long_err = HostCommandError::host_with_detail(
+            CommandFailureCode::HostCommandFailed,
             stage::PROVIDER,
-            "Antigravity 实例解析失败",
-            "找不到 Provider 实例：claude-work",
+            "超长诊断详情",
+            long_input,
         );
-        let resolver_wire = serde_json::to_value(&resolver_err).unwrap();
-        assert_eq!(
-            resolver_wire["message"].as_str().unwrap(),
-            "找不到 Provider 实例：claude-work"
+        let long_wire = serde_json::to_value(&long_err).unwrap();
+        let long_detail = long_wire["detail"].as_str().unwrap();
+        assert!(
+            long_detail.len() <= pamu_agent_runtime::host_contracts::MAX_IPC_ERROR_DETAIL_BYTES
         );
     }
 }
@@ -683,17 +685,17 @@ mod shell_tests {
             serde_json::from_str(r#"{"autoCheckUpdates":true}"#).unwrap();
         apply_desktop_settings_patch(&mut settings, enable_patch, None).unwrap();
         assert!(settings.auto_check_updates);
-        assert!(!settings.auto_download_and_install_updates);
+        assert!(!settings.auto_download_updates);
 
         let enable_download_patch: DesktopSettingsPatch =
-            serde_json::from_str(r#"{"autoDownloadAndInstallUpdates":true}"#).unwrap();
+            serde_json::from_str(r#"{"autoDownloadUpdates":true}"#).unwrap();
         apply_desktop_settings_patch(&mut settings, enable_download_patch, None).unwrap();
-        assert!(settings.auto_download_and_install_updates);
+        assert!(settings.auto_download_updates);
 
         let omit_download_patch: DesktopSettingsPatch =
             serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
         apply_desktop_settings_patch(&mut settings, omit_download_patch, None).unwrap();
-        assert!(settings.auto_download_and_install_updates);
+        assert!(settings.auto_download_updates);
         assert!(!settings.auto_archive_enabled);
         assert_eq!(settings.auto_archive_after_days, 30);
 
@@ -718,10 +720,11 @@ mod shell_tests {
 
         use pamu_agent_runtime::{
             CommandFailureCode,
-            host_contracts::{OutboundProxyMode, OutboundProxySettings},
+            host_contracts::{OutboundProxyMode, OutboundProxySettingsPatch},
         };
 
         use crate::host_store::{
+            secrets::InstanceSecretStore,
             settings::{SETTINGS_FILE_NAME, SettingsStore},
             settings_patch::{
                 commit_desktop_settings_patch, commit_desktop_settings_patch_with_proxy,
@@ -730,6 +733,7 @@ mod shell_tests {
 
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::new(dir.path(), "win.buktal.pamu.test");
         store
             .update(|s| s.theme = crate::host_store::settings::ThemePreference::Light)
             .unwrap();
@@ -740,12 +744,15 @@ mod shell_tests {
         let cred_url = "http://alice:supersecret@127.0.0.1:8080";
         let cred_err: HostCommandError = commit_desktop_settings_patch(
             &store,
+            &secrets,
             DesktopSettingsPatch {
                 theme: Some(crate::host_store::settings::ThemePreference::Dark),
-                outbound_proxy: Some(OutboundProxySettings {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
                     mode: OutboundProxyMode::Custom,
                     custom_url: Some(cred_url.into()),
                     no_proxy: None,
+                    username: None,
+                    password: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
@@ -757,8 +764,7 @@ mod shell_tests {
             cred_err.envelope().code,
             CommandFailureCode::InvalidSettings
         );
-        assert!(!cred_err.envelope().message.contains("supersecret"));
-        assert!(!cred_err.envelope().message.contains("127.0.0.1:8080"));
+        assert!(cred_err.envelope().detail.is_none());
         assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
         assert_eq!(
             store.current().theme,
@@ -768,16 +774,19 @@ mod shell_tests {
         // 2. Simulated HTTP client builder failure aborts BEFORE modifying settings.json or memory.
         let build_err: HostCommandError = commit_desktop_settings_patch_with_proxy(
             &store,
+            &secrets,
             DesktopSettingsPatch {
                 theme: Some(crate::host_store::settings::ThemePreference::Dark),
-                outbound_proxy: Some(OutboundProxySettings {
+                outbound_proxy: Some(OutboundProxySettingsPatch {
                     mode: OutboundProxyMode::Custom,
                     custom_url: Some("http://127.0.0.1:7890".into()),
                     no_proxy: Some("localhost".into()),
+                    username: None,
+                    password: None,
                 }),
                 ..DesktopSettingsPatch::default()
             },
-            |_| Err("simulated reqwest proxy client build failure".into()),
+            |_, _| Err("simulated reqwest proxy client build failure".into()),
         )
         .err()
         .expect("proxy build failure must abort settings commit")
@@ -806,18 +815,21 @@ mod shell_tests {
         use pamu_agent_runtime::CommandFailureCode;
 
         use crate::host_store::{
+            secrets::InstanceSecretStore,
             settings::{SETTINGS_FILE_NAME, SettingsStore},
             settings_patch::commit_desktop_settings_patch,
         };
 
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::new(dir.path(), "win.buktal.pamu.test");
         store.update(|_| {}).unwrap();
         let settings_path = dir.path().join(SETTINGS_FILE_NAME);
         let original_bytes = fs::read(&settings_path).unwrap();
 
         let unknown_default: HostCommandError = commit_desktop_settings_patch(
             &store,
+            &secrets,
             DesktopSettingsPatch {
                 default_provider_instance_id: Some("does-not-exist".into()),
                 ..DesktopSettingsPatch::default()
@@ -837,7 +849,7 @@ mod shell_tests {
         )
         .unwrap();
         let unknown_defaults: HostCommandError =
-            commit_desktop_settings_patch(&store, unknown_defaults_patch)
+            commit_desktop_settings_patch(&store, &secrets, unknown_defaults_patch)
                 .err()
                 .expect("unknown providerDefaults target must be rejected")
                 .into();
@@ -849,6 +861,7 @@ mod shell_tests {
 
         let ok_commit = commit_desktop_settings_patch(
             &store,
+            &secrets,
             DesktopSettingsPatch {
                 default_provider_instance_id: Some("codex".into()),
                 ..DesktopSettingsPatch::default()

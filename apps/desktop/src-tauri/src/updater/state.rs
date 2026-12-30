@@ -14,7 +14,7 @@ use pamu_agent_runtime::{
         UpdaterMessageCode,
     },
 };
-use pamu_platform::http::OutboundProxyConfig;
+use pamu_platform::http::{OutboundProxyConfig, OutboundProxyCredentials};
 
 use super::policy::PackagingCapabilities;
 
@@ -62,7 +62,7 @@ impl DownloadBudget {
 pub(crate) struct UpdaterData {
     pub state: DesktopUpdateState,
     pub discovered: Option<Arc<tauri_plugin_updater::Update>>,
-    pub discovered_proxy: Option<OutboundProxyConfig>,
+    pub discovered_proxy: Option<(OutboundProxyConfig, Option<OutboundProxyCredentials>)>,
     verified: Option<(String, Arc<Vec<u8>>)>,
 }
 

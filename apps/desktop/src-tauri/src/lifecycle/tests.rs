@@ -453,7 +453,11 @@ mod startup_tests {
         let raw = r#"{"version": 99}"#;
         fs::write(&settings_path, raw).unwrap();
 
-        let error = match open_storage_at(dir.path(), dir.path().join("claude-bridge.mjs")) {
+        let error = match open_storage_at(
+            dir.path(),
+            dir.path().join("claude-bridge.mjs"),
+            "win.buktal.pamu.test",
+        ) {
             Ok(_) => panic!("expected startup storage to reject newer settings version"),
             Err(failure) => failure,
         };
@@ -473,7 +477,7 @@ mod startup_tests {
         let bridge = dir.path().join("claude-bridge.mjs");
         {
             let (_settings, _secrets, _resolver, runtime) =
-                open_storage_at(dir.path(), bridge.clone()).unwrap();
+                open_storage_at(dir.path(), bridge.clone(), "win.buktal.pamu.test").unwrap();
             drop(runtime);
         }
         let db_path = dir.path().join(DATABASE_FILE_NAME);
@@ -485,7 +489,7 @@ mod startup_tests {
         let raw_settings = "{ corrupt before version gate";
         fs::write(&settings_path, raw_settings).unwrap();
 
-        let error = match open_storage_at(dir.path(), bridge) {
+        let error = match open_storage_at(dir.path(), bridge, "win.buktal.pamu.test") {
             Ok(_) => panic!("expected startup storage to reject newer database version"),
             Err(failure) => failure,
         };
@@ -509,7 +513,11 @@ mod startup_tests {
         let original = b"not a valid sqlite database header!!";
         fs::write(&db_path, original).unwrap();
 
-        let error = match open_storage_at(dir.path(), dir.path().join("claude-bridge.mjs")) {
+        let error = match open_storage_at(
+            dir.path(),
+            dir.path().join("claude-bridge.mjs"),
+            "win.buktal.pamu.test",
+        ) {
             Ok(_) => panic!("expected startup storage to classify corrupt database"),
             Err(failure) => failure,
         };
@@ -529,8 +537,12 @@ mod startup_tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join(SETTINGS_FILE_NAME), "not-json").unwrap();
 
-        let (settings, _secrets, _resolver, _runtime) =
-            open_storage_at(dir.path(), dir.path().join("claude-bridge.mjs")).unwrap();
+        let (settings, _secrets, _resolver, _runtime) = open_storage_at(
+            dir.path(),
+            dir.path().join("claude-bridge.mjs"),
+            "win.buktal.pamu.test",
+        )
+        .unwrap();
         assert_eq!(settings.current(), DesktopSettings::default());
         assert!(dir.path().join(DATABASE_FILE_NAME).exists());
     }
@@ -1018,7 +1030,7 @@ mod exit_tests {
     async fn os_sleep_guard_transitions_and_shuts_down_cleanly() {
         use super::super::keep_awake::OsSleepGuard;
 
-        let mut guard = OsSleepGuard::default();
+        let mut guard = OsSleepGuard::new("Pamu".to_string(), "win.buktal.pamu.test".to_string());
         guard.set_active(true).await;
         guard.set_active(false).await;
         guard.shutdown().await;
@@ -1613,5 +1625,83 @@ mod auto_archive_scheduler_tests {
             .await
             .unwrap();
         assert!(enabled_ids.is_empty());
+    }
+}
+
+mod lifecycle_health_and_exit_tests {
+    use std::time::Duration;
+
+    use pamu_agent_runtime::model::RuntimeExitSummary;
+
+    use super::super::exit::{ExitCoordinator, ExitRequestDecision};
+    use super::super::startup::Startup;
+
+    /// Verifies reversible UI health transitions: Waiting -> Fallback -> Ready -> Fallback -> Ready.
+    #[test]
+    fn startup_ui_health_transitions_reversibly_between_ready_and_fallback() {
+        let initial_crash = Startup::default();
+        assert!(initial_crash.mark_fallback());
+        assert!(!initial_crash.is_ready());
+        assert!(!initial_crash.mark_fallback());
+        assert_eq!(initial_crash.mark_ready(), Ok(false));
+        assert!(initial_crash.is_ready());
+
+        let startup = Startup::default();
+        assert!(!startup.is_ready());
+        assert_eq!(startup.mark_ready(), Ok(true));
+        assert!(startup.is_ready());
+        assert!(startup.mark_fallback());
+        assert!(!startup.is_ready());
+        assert!(!startup.mark_fallback());
+        assert_eq!(startup.mark_ready(), Ok(false));
+        assert!(startup.is_ready());
+        assert!(startup.mark_failed(false).is_some());
+        assert!(startup.mark_ready().is_err());
+    }
+
+    /// Verifies ExitCoordinator routes pending work with unready UI to NativePrompt and honors ACKs.
+    #[tokio::test]
+    async fn exit_coordinator_handles_native_fallback_and_async_acks() {
+        let coordinator = ExitCoordinator::default();
+        let mut summary = RuntimeExitSummary::default();
+        summary.active_worktree_creations.push(
+            pamu_agent_runtime::worktrees::ActiveWorktreeCreationSummary {
+                operation_id: uuid::Uuid::new_v4(),
+                workspace_id: uuid::Uuid::new_v4(),
+                workspace_name: Some("Pamu".into()),
+                branch_name: Some("pamu/deadbeef".into()),
+                worktree_path: Some(r"D:\Worktrees\deadbeef\Pamu".into()),
+            },
+        );
+        assert!(matches!(
+            coordinator.evaluate_exit_request(summary.clone(), false),
+            ExitRequestDecision::NativePrompt(_)
+        ));
+        assert!(coordinator.is_prompting());
+        assert!(matches!(
+            coordinator.evaluate_exit_request(summary, false),
+            ExitRequestDecision::AlreadyPrompting
+        ));
+
+        coordinator.reset_exit_prompt_ack();
+        coordinator.ack_exit_prompt();
+        assert!(
+            coordinator
+                .wait_for_exit_prompt_ack(Duration::from_millis(50))
+                .await
+        );
+
+        coordinator.reset_draft_flush_ack();
+        assert!(
+            !coordinator
+                .wait_for_draft_flush(Duration::from_millis(20))
+                .await
+        );
+        coordinator.ack_draft_flush();
+        assert!(
+            coordinator
+                .wait_for_draft_flush(Duration::from_millis(50))
+                .await
+        );
     }
 }

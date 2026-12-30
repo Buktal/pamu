@@ -50,9 +50,6 @@ const NONCE_BYTES: usize = 24;
 /// Minimum valid vault byte size (`header + 192-bit nonce + 128-bit Poly1305 tag`).
 const MIN_VAULT_BYTES: usize = VAULT_HEADER.len() + NONCE_BYTES + 16;
 
-/// OS keyring service name owning the Pamu secret vault master key.
-const KEYRING_SERVICE: &str = crate::APP_IDENTIFIER;
-
 /// OS keyring account label for the 32-byte v1 vault master key.
 const KEYRING_USER: &str = "master-key-v1";
 
@@ -201,9 +198,15 @@ pub trait MasterKeyProvider: Send + Sync {
 }
 
 /// Production master key provider backed by the OS credential store via `keyring`.
-struct OsKeyringMasterKeyProvider;
+struct OsKeyringMasterKeyProvider {
+    service: String,
+}
 
 impl OsKeyringMasterKeyProvider {
+    /// Creates a keyring provider scoped to the running app's bundle identifier.
+    fn new(service: String) -> Self {
+        Self { service }
+    }
     /// Classifies a `keyring::Error` into a stable diagnostic kind tag without secret or host payloads.
     fn classify_keyring_error(err: &keyring::Error) -> &'static str {
         match err {
@@ -246,15 +249,15 @@ impl OsKeyringMasterKeyProvider {
     }
 
     /// Opens the OS keyring entry bound to Pamu's vault service and account.
-    fn entry() -> Result<keyring::Entry, SecretStoreError> {
-        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+    fn entry(&self) -> Result<keyring::Entry, SecretStoreError> {
+        keyring::Entry::new(&self.service, KEYRING_USER)
             .map_err(|err| Self::log_keyring_error("open", "打开系统凭据库失败", &err))
     }
 }
 
 impl MasterKeyProvider for OsKeyringMasterKeyProvider {
     fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
-        let entry = Self::entry()?;
+        let entry = self.entry()?;
         let raw = match entry.get_password() {
             Ok(secret) => Zeroizing::new(secret),
             Err(keyring::Error::NoEntry) => return Ok(None),
@@ -271,7 +274,7 @@ impl MasterKeyProvider for OsKeyringMasterKeyProvider {
     }
 
     fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
-        let entry = Self::entry()?;
+        let entry = self.entry()?;
         let encoded = encode_hex_key(key);
         entry
             .set_password(&encoded)
@@ -279,7 +282,7 @@ impl MasterKeyProvider for OsKeyringMasterKeyProvider {
     }
 
     fn delete_key(&self) -> Result<(), SecretStoreError> {
-        let entry = Self::entry()?;
+        let entry = self.entry()?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(err) => Err(Self::log_keyring_error(
@@ -315,8 +318,11 @@ impl fmt::Debug for InstanceSecretStore {
 
 impl InstanceSecretStore {
     /// Initializes a vault handle targeting `<data_dir>/secrets.enc` backed by the OS keyring.
-    pub fn new(data_dir: &Path) -> Self {
-        Self::with_key_provider(data_dir, Arc::new(OsKeyringMasterKeyProvider))
+    pub fn new(data_dir: &Path, keyring_service: impl Into<String>) -> Self {
+        Self::with_key_provider(
+            data_dir,
+            Arc::new(OsKeyringMasterKeyProvider::new(keyring_service.into())),
+        )
     }
 
     /// Initializes a vault handle using a caller-supplied `MasterKeyProvider` seam.

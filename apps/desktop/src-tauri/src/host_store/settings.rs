@@ -15,11 +15,12 @@ use arc_swap::ArcSwap;
 use pamu_platform::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
-    AUTO_ARCHIVE_ALLOWED_DAYS, CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings,
-    LanguagePreference, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS,
-    MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES,
-    MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo,
-    ThemePreference, WindowState,
+    CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,
+    MAX_AUTO_ARCHIVE_AFTER_DAYS, MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS,
+    MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+    MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, MIN_AUTO_ARCHIVE_AFTER_DAYS, MIN_CODE_FONT_SIZE,
+    MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, SettingsRecoveryKind,
+    SettingsRecoveryNotice, ThemePreference, WindowState,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -38,7 +39,7 @@ use uuid::Uuid;
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 
 pub(super) const CORRUPT_PREFIX: &str = "settings.json.corrupt-";
-const VERSION_FIELD: &str = "version";
+pub(super) const BACKUP_PREFIX: &str = "settings.json.backup-";
 pub(super) const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 
 /// Describes failures returned when inspecting, loading, or saving desktop settings.
@@ -102,32 +103,47 @@ enum ReadOutcome {
     Bytes(Vec<u8>),
 }
 
-/// Outcome of validating the current settings version in memory.
-/// Produced without side effects so callers can gate startup before mutating disk.
-enum ParsedSettings {
-    Ready(Box<DesktopSettings>),
-    UnsupportedVersion,
-    Corrupt,
-}
-
 /// Deferred action selected during read-only inspection and applied on commit.
-/// Keeps corruption quarantine out of the version-check phase.
+/// Keeps corruption quarantine and backup writes out of the version-check phase.
 enum PendingAction {
     Ready(Box<DesktopSettings>),
+    Repaired {
+        settings: Box<DesktopSettings>,
+        original_bytes: Vec<u8>,
+        notice: SettingsRecoveryNotice,
+    },
     QuarantineCorrupt,
 }
 
-/// Deferred corrupt-file quarantine token produced by `PendingSettings::into_uncommitted_store`.
-/// Dropping without calling `commit` leaves any corrupt `settings.json` untouched on disk.
+/// Deferred backup/write payload for a partially repaired `settings.json`.
+struct PendingRepairWrite {
+    settings_path: PathBuf,
+    backup_path: PathBuf,
+    original_bytes: Vec<u8>,
+    repaired_settings: Box<DesktopSettings>,
+}
+
+/// Deferred disk commit token produced by `PendingSettings::into_uncommitted_store`.
+/// Dropping without calling `commit` leaves any original `settings.json` untouched on disk.
 pub struct PendingSettingsCommit {
-    quarantine_path: Option<PathBuf>,
+    quarantine: Option<(PathBuf, PathBuf)>,
+    repair: Option<PendingRepairWrite>,
 }
 
 impl PendingSettingsCommit {
-    /// Quarantines a corrupt `settings.json` on disk once all startup version gates have passed.
+    /// Quarantines a corrupt file or backs up and rewrites a partially repaired `settings.json`
+    /// once all startup version gates have passed.
     pub fn commit(self) -> Result<(), SettingsError> {
-        if let Some(path) = self.quarantine_path {
-            quarantine_corrupt(&path)?;
+        if let Some((path, backup)) = self.quarantine {
+            quarantine_corrupt(&path, &backup)?;
+        }
+        if let Some(repair) = self.repair {
+            if let Err(error) = write_bytes_atomic(&repair.backup_path, &repair.original_bytes) {
+                diagnostics::failure(stage::STORAGE, "设置文件部分修复前无法备份原件");
+                return Err(error.into());
+            }
+            write_atomic(&repair.settings_path, &repair.repaired_settings)?;
+            diagnostics::info(stage::STORAGE, "已按字段容错修复设置文件并保留原件备份");
         }
         Ok(())
     }
@@ -140,6 +156,15 @@ pub struct PendingSettings {
     action: PendingAction,
 }
 
+/// Builds a unique timestamped backup or quarantine sibling filename for `settings.json`.
+fn make_settings_backup_name(prefix: &str) -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let suffix = &Uuid::new_v4().simple().to_string()[..8];
+    format!("{prefix}{timestamp}-{suffix}")
+}
+
 impl PendingSettings {
     /// Inspects `settings.json` without modifying disk and rejects every unsupported version.
     pub fn inspect(data_directory: &Path) -> Result<Self, SettingsError> {
@@ -149,21 +174,54 @@ impl PendingSettings {
     }
 
     /// Splits the inspected settings into an immediately usable in-memory `SettingsStore` and a
-    /// deferred disk quarantine commit so startup can assemble services without `OnceLock` cycles.
+    /// deferred disk commit so startup can assemble services without `OnceLock` cycles.
     pub fn into_uncommitted_store(self) -> (SettingsStore, PendingSettingsCommit) {
-        let (settings, quarantine_path) = match self.action {
-            PendingAction::Ready(settings) => (*settings, None),
+        let (settings, quarantine, repair, recovery_notice) = match self.action {
+            PendingAction::Ready(settings) => (*settings, None, None, None),
+            PendingAction::Repaired {
+                settings,
+                original_bytes,
+                mut notice,
+            } => {
+                let backup_name = make_settings_backup_name(BACKUP_PREFIX);
+                let backup_path = self.path.with_file_name(&backup_name);
+                notice.backup_file = Some(backup_name);
+                (
+                    *settings.clone(),
+                    None,
+                    Some(PendingRepairWrite {
+                        settings_path: self.path.clone(),
+                        backup_path,
+                        original_bytes,
+                        repaired_settings: settings,
+                    }),
+                    Some(notice),
+                )
+            }
             PendingAction::QuarantineCorrupt => {
-                (DesktopSettings::default(), Some(self.path.clone()))
+                let backup_name = make_settings_backup_name(CORRUPT_PREFIX);
+                let backup_path = self.path.with_file_name(&backup_name);
+                (
+                    DesktopSettings::default(),
+                    Some((self.path.clone(), backup_path)),
+                    None,
+                    Some(SettingsRecoveryNotice {
+                        kind: SettingsRecoveryKind::Quarantined,
+                        dropped_keys: Vec::new(),
+                        dropped_entries: Vec::new(),
+                        backup_file: Some(backup_name),
+                    }),
+                )
             }
         };
         let store = SettingsStore {
             path: self.path,
             current: ArcSwap::from_pointee(settings),
+            recovery_notice: Mutex::new(recovery_notice),
             write_lock: Mutex::new(()),
             mutation_lock: Mutex::new(()),
         };
-        (store, PendingSettingsCommit { quarantine_path })
+        (store, PendingSettingsCommit { quarantine, repair })
     }
 }
 
@@ -172,11 +230,19 @@ impl PendingSettings {
 pub struct SettingsStore {
     path: PathBuf,
     current: ArcSwap<DesktopSettings>,
+    recovery_notice: Mutex<Option<SettingsRecoveryNotice>>,
     write_lock: Mutex<()>,
     mutation_lock: Mutex<()>,
 }
 
 impl SettingsStore {
+    /// Returns any startup tolerant settings recovery notice recorded for this process run.
+    pub fn recovery_notice(&self) -> Option<SettingsRecoveryNotice> {
+        self.recovery_notice
+            .lock()
+            .expect("recovery notice lock poisoned")
+            .clone()
+    }
     /// Serializes multi-step config and vault mutations across external MCP, settings, and provider instances.
     /// Callers must acquire locks strictly via `host_store::transaction` helpers.
     pub(super) fn lock_mutation(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -287,10 +353,23 @@ fn inspect_path(path: &Path) -> Result<PendingAction, SettingsError> {
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(PendingAction::QuarantineCorrupt);
     };
-    match parse_current_settings(value) {
-        ParsedSettings::Ready(settings) => Ok(PendingAction::Ready(settings)),
-        ParsedSettings::UnsupportedVersion => Err(SettingsError::UnsupportedVersion),
-        ParsedSettings::Corrupt => Ok(PendingAction::QuarantineCorrupt),
+    match super::settings_recovery::parse_settings_tolerant(value) {
+        super::settings_recovery::TolerantParseOutcome::Ready(settings) => {
+            Ok(PendingAction::Ready(settings))
+        }
+        super::settings_recovery::TolerantParseOutcome::Repaired { settings, notice } => {
+            Ok(PendingAction::Repaired {
+                settings,
+                original_bytes: bytes,
+                notice,
+            })
+        }
+        super::settings_recovery::TolerantParseOutcome::UnsupportedVersion => {
+            Err(SettingsError::UnsupportedVersion)
+        }
+        super::settings_recovery::TolerantParseOutcome::Corrupt => {
+            Ok(PendingAction::QuarantineCorrupt)
+        }
     }
 }
 
@@ -319,31 +398,6 @@ pub fn peek_persisted_language(data_directory: &Path) -> Option<LanguagePreferen
     let value = serde_json::from_slice::<Value>(&bytes).ok()?;
     let language_value = value.as_object()?.get("language")?.clone();
     serde_json::from_value::<LanguagePreference>(language_value).ok()
-}
-
-/// Checks the exact supported version before decoding or changing any persisted settings.
-fn parse_current_settings(value: Value) -> ParsedSettings {
-    let Some(version) = value
-        .as_object()
-        .and_then(|object| object.get(VERSION_FIELD))
-        .and_then(Value::as_u64)
-    else {
-        return ParsedSettings::Corrupt;
-    };
-    if version == 0 {
-        return ParsedSettings::Corrupt;
-    }
-    if version > u64::from(CURRENT_SETTINGS_VERSION) {
-        return ParsedSettings::UnsupportedVersion;
-    }
-
-    let Ok(settings) = serde_json::from_value::<DesktopSettings>(value) else {
-        return ParsedSettings::Corrupt;
-    };
-    if validate_settings(&settings).is_err() {
-        return ParsedSettings::Corrupt;
-    }
-    ParsedSettings::Ready(Box::new(settings))
 }
 
 /// Formats `<base>/.pamu/worktrees` consistently for managed root info and union resolution.
@@ -494,7 +548,9 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
         return Err(SettingsError::InvalidWorktreeDirectory);
     }
     validate_appearance_bounds(settings)?;
-    if !AUTO_ARCHIVE_ALLOWED_DAYS.contains(&settings.auto_archive_after_days) {
+    if !(MIN_AUTO_ARCHIVE_AFTER_DAYS..=MAX_AUTO_ARCHIVE_AFTER_DAYS)
+        .contains(&settings.auto_archive_after_days)
+    {
         return Err(SettingsError::InvalidSettings);
     }
     if let Some(editor) = settings.preferred_external_editor.as_deref() {
@@ -517,6 +573,11 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
     validate_user_preset_maps(settings)?;
 
     let mut seen_secret_refs = HashSet::new();
+    for secret_ref in settings.outbound_proxy.owned_secret_refs() {
+        if !seen_secret_refs.insert(secret_ref) {
+            return Err(SettingsError::InvalidSettings);
+        }
+    }
     for (key, instance) in &settings.provider_instances {
         if key != &instance.id {
             return Err(SettingsError::InvalidSettings);
@@ -575,13 +636,8 @@ fn validate_user_preset_maps(settings: &DesktopSettings) -> Result<(), SettingsE
 }
 
 /// Moves an unreadable settings file aside so the original bytes remain recoverable for inspection.
-fn quarantine_corrupt(path: &Path) -> Result<(), SettingsError> {
-    let timestamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs());
-    let suffix = &Uuid::new_v4().simple().to_string()[..8];
-    let backup = path.with_file_name(format!("{CORRUPT_PREFIX}{timestamp}-{suffix}"));
-    if let Err(error) = rename_with_retry(path, &backup) {
+fn quarantine_corrupt(path: &Path, backup: &Path) -> Result<(), SettingsError> {
+    if let Err(error) = rename_with_retry(path, backup) {
         diagnostics::failure(stage::STORAGE, "设置文件已损坏且无法隔离原件");
         return Err(error.into());
     }

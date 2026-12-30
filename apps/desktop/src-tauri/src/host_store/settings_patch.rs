@@ -2,20 +2,27 @@
 //! transaction, and provider catalog invalidation scope calculation.
 
 use pamu_agent_runtime::{
+    diagnostics::{self, stage},
     host_contracts::{
-        DesktopSettingsPatch, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, ProviderDefaultsPatch,
+        DesktopSettingsPatch, MAX_WORKSPACE_REASONING_EFFORT_ENTRIES, OutboundProxyMode,
+        OutboundProxySettings, OutboundProxySettingsPatch, ProviderDefaultsPatch,
         WorkspaceReasoningEffortPatch,
     },
     normalize_terminal_shell_input, strip_outer_quotes,
 };
-use pamu_platform::http::{OutboundProxyConfig, configure_outbound_proxy, current_outbound_proxy};
+use pamu_platform::http::{
+    OutboundProxyConfig, OutboundProxyCredentials, configure_outbound_proxy_with_credentials,
+    current_outbound_proxy_with_credentials,
+};
+use pamu_provider_api::PermissionMode;
 
 use super::{
+    secrets::{InstanceSecretStore, SecretBatchCommit, SecretBatchPatch, SecretStoreError},
     settings::{
         DesktopSettings, SettingsError, SettingsStore, apply_worktrees_directory_update,
         validate_settings,
     },
-    transaction::HostConfigEffects,
+    transaction::{HostConfigEffects, execute_two_store_mutation_locked, run_locked_host_mutation},
 };
 
 /// Committed settings update outcome carrying unified post-commit invalidation effects.
@@ -28,6 +35,7 @@ pub(crate) struct SettingsPatchCommit {
 #[derive(Debug)]
 pub(crate) enum SettingsPatchError {
     Settings(SettingsError),
+    SecretStore(SecretStoreError),
     ProviderInstanceNotFound(String),
     ProxyApplyFailed,
 }
@@ -38,57 +46,195 @@ impl From<SettingsError> for SettingsPatchError {
     }
 }
 
-/// Applies and persists `patch` using the production global outbound proxy builder.
-pub(crate) fn commit_desktop_settings_patch(
-    settings: &SettingsStore,
-    patch: DesktopSettingsPatch,
-) -> Result<SettingsPatchCommit, SettingsPatchError> {
-    commit_desktop_settings_patch_with_proxy(settings, patch, configure_outbound_proxy)
+impl From<SecretStoreError> for SettingsPatchError {
+    fn from(error: SecretStoreError) -> Self {
+        Self::SecretStore(error)
+    }
 }
 
-/// Applies, validates, builds any updated outbound proxy client BEFORE atomic disk persistence,
-/// rolls back proxy state on disk-write failure, and commits `patch` under the host mutation lock.
-pub(crate) fn commit_desktop_settings_patch_with_proxy(
+/// Hydrates runtime outbound proxy credentials from `InstanceSecretStore` when configured.
+pub(crate) fn hydrate_outbound_proxy_credentials(
+    proxy: &OutboundProxySettings,
+    secrets: &InstanceSecretStore,
+) -> Result<Option<OutboundProxyCredentials>, SecretStoreError> {
+    if proxy.mode != OutboundProxyMode::Custom {
+        return Ok(None);
+    }
+    let username = proxy.username.clone().unwrap_or_default();
+    let password = match proxy.password_secret_ref.as_deref() {
+        Some(secret_ref) => secrets
+            .get_many(&[secret_ref.to_string()])?
+            .get(secret_ref)
+            .map(|value| (**value).clone())
+            .unwrap_or_default(),
+        None => String::new(),
+    };
+    if username.is_empty() && password.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(OutboundProxyCredentials { username, password }))
+    }
+}
+
+/// Prepared outbound proxy update carrying staged vault secret mutations and runtime credentials.
+struct PreparedProxyPatch {
+    settings: OutboundProxySettings,
+    credentials: Option<OutboundProxyCredentials>,
+}
+
+/// Applies and persists `patch` using the production global outbound proxy builder and secret vault.
+pub(crate) fn commit_desktop_settings_patch(
     settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
     patch: DesktopSettingsPatch,
-    mut apply_proxy: impl FnMut(OutboundProxyConfig) -> Result<(), String>,
 ) -> Result<SettingsPatchCommit, SettingsPatchError> {
-    super::transaction::execute_locked_settings_mutation(settings, || {
-        let catalog_invalidation = resolve_catalog_invalidation(&patch);
-        let proxy_changed = patch.outbound_proxy.is_some();
-        let prev_proxy = proxy_changed.then(current_outbound_proxy);
-        let default_worktrees_base = settings.default_worktrees_base_directory();
-        let mut proxy_applied = false;
+    commit_desktop_settings_patch_with_proxy(
+        settings,
+        secrets,
+        patch,
+        configure_outbound_proxy_with_credentials,
+    )
+}
 
-        let result = settings.try_update::<(), SettingsPatchError>(|current| {
-            apply_desktop_settings_patch(current, patch, Some(&default_worktrees_base))?;
-            validate_settings(current)?;
-            if proxy_changed {
-                if apply_proxy(current.outbound_proxy.clone().into()).is_err() {
-                    return Err(SettingsPatchError::ProxyApplyFailed);
-                }
-                proxy_applied = true;
+/// Prepares `OutboundProxySettings` + `SecretBatchPatch` for an incoming proxy patch.
+fn prepare_proxy_patch(
+    current: &OutboundProxySettings,
+    secrets: &InstanceSecretStore,
+    patch: OutboundProxySettingsPatch,
+) -> Result<(SecretBatchPatch, Vec<String>, PreparedProxyPatch), SettingsPatchError> {
+    let mut batch = SecretBatchPatch::default();
+    let mut obsolete_refs = Vec::new();
+    let mut next_secret_ref = current.password_secret_ref.clone();
+    let next_password = match patch.password {
+        None if patch.mode != OutboundProxyMode::Custom => String::new(),
+        None => match next_secret_ref.as_deref() {
+            Some(existing_ref) => secrets
+                .get_many(&[existing_ref.to_string()])?
+                .get(existing_ref)
+                .map(|val| (**val).clone())
+                .unwrap_or_default(),
+            None => String::new(),
+        },
+        Some(None) => {
+            if let Some(old_ref) = next_secret_ref.take() {
+                obsolete_refs.push(old_ref);
             }
-            Ok(())
-        });
-
-        match result {
-            Ok((updated, ())) => {
-                let effects = match catalog_invalidation {
-                    Some(Some(id)) => HostConfigEffects::default().invalidate_instance(id),
-                    Some(None) => HostConfigEffects::default().invalidate_all_catalogs(),
-                    None => HostConfigEffects::default(),
-                };
-                Ok(SettingsPatchCommit { updated, effects })
+            String::new()
+        }
+        Some(Some(raw_password)) => {
+            if let Some(old_ref) = next_secret_ref.take() {
+                obsolete_refs.push(old_ref);
             }
-            Err(err) => {
-                if proxy_applied && let Some(prev) = prev_proxy {
-                    let _ = apply_proxy(prev);
-                }
-                Err(err)
+            if raw_password.is_empty() {
+                String::new()
+            } else {
+                next_secret_ref = Some(batch.stage_put(&raw_password)?);
+                raw_password
             }
         }
-    })
+    };
+    let next_settings = OutboundProxySettings {
+        mode: patch.mode,
+        custom_url: patch.custom_url,
+        no_proxy: patch.no_proxy,
+        username: patch.username,
+        password_secret_ref: next_secret_ref,
+    }
+    .normalize_and_validate()
+    .map_err(|_| SettingsPatchError::ProxyApplyFailed)?;
+    let username = next_settings.username.clone().unwrap_or_default();
+    let credentials = if next_settings.mode != OutboundProxyMode::Custom
+        || (username.is_empty() && next_password.is_empty())
+    {
+        None
+    } else {
+        Some(OutboundProxyCredentials {
+            username,
+            password: next_password,
+        })
+    };
+    Ok((
+        batch,
+        obsolete_refs,
+        PreparedProxyPatch {
+            settings: next_settings,
+            credentials,
+        },
+    ))
+}
+
+/// Applies, validates, stages any proxy secret changes into `secrets.enc`, builds any updated
+/// outbound proxy client BEFORE atomic disk persistence, rolls back proxy state on failure,
+/// and commits `patch` under the host mutation lock.
+pub(crate) fn commit_desktop_settings_patch_with_proxy(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    mut patch: DesktopSettingsPatch,
+    mut apply_proxy: impl FnMut(
+        OutboundProxyConfig,
+        Option<OutboundProxyCredentials>,
+    ) -> Result<(), String>,
+) -> Result<SettingsPatchCommit, SettingsPatchError> {
+    let catalog_invalidation = resolve_catalog_invalidation(&patch);
+    let proxy_patch = patch.outbound_proxy.take();
+    let default_worktrees_base = settings.default_worktrees_base_directory();
+
+    let result = run_locked_host_mutation(settings, |mutation_guard| {
+        let prev_proxy = proxy_patch
+            .as_ref()
+            .map(|_| current_outbound_proxy_with_credentials());
+        let mut proxy_applied = false;
+        let outcome = execute_two_store_mutation_locked(
+            mutation_guard,
+            settings,
+            secrets,
+            |snapshot| match proxy_patch {
+                Some(ref proxy_update) => {
+                    prepare_proxy_patch(&snapshot.outbound_proxy, secrets, proxy_update.clone())
+                        .map(|(batch, obsolete, prepared)| (batch, obsolete, Some(prepared)))
+                }
+                None => Ok((SecretBatchPatch::default(), Vec::new(), None)),
+            },
+            |current, _commit: &SecretBatchCommit, prepared_proxy: Option<PreparedProxyPatch>| {
+                apply_desktop_settings_patch(current, patch, Some(&default_worktrees_base))?;
+                if let Some(prepared) = prepared_proxy {
+                    current.outbound_proxy = prepared.settings;
+                    validate_settings(current)?;
+                    if apply_proxy(current.outbound_proxy.clone().into(), prepared.credentials)
+                        .is_err()
+                    {
+                        return Err(SettingsPatchError::ProxyApplyFailed);
+                    }
+                    proxy_applied = true;
+                } else {
+                    validate_settings(current)?;
+                }
+                Ok(())
+            },
+        );
+        if outcome.is_err()
+            && proxy_applied
+            && let Some((prev_cfg, prev_creds)) = prev_proxy
+        {
+            let _ = apply_proxy(prev_cfg, prev_creds);
+        }
+        outcome
+    });
+
+    match result {
+        Ok((updated, ())) => {
+            let effects = match catalog_invalidation {
+                Some(Some(id)) => HostConfigEffects::default().invalidate_instance(id),
+                Some(None) => HostConfigEffects::default().invalidate_all_catalogs(),
+                None => HostConfigEffects::default(),
+            };
+            Ok(SettingsPatchCommit { updated, effects })
+        }
+        Err(err) => {
+            diagnostics::info(stage::HOST, "桌面设置更新失败，已回滚");
+            Err(err)
+        }
+    }
 }
 
 /// Determines which provider catalog cache entry (or all entries) must be invalidated for `patch`.
@@ -146,8 +292,8 @@ pub(crate) fn apply_desktop_settings_patch(
     if let Some(auto_check_updates) = patch.auto_check_updates {
         settings.auto_check_updates = auto_check_updates;
     }
-    if let Some(auto_download) = patch.auto_download_and_install_updates {
-        settings.auto_download_and_install_updates = auto_download;
+    if let Some(auto_download) = patch.auto_download_updates {
+        settings.auto_download_updates = auto_download;
     }
     if let Some(auto_archive_enabled) = patch.auto_archive_enabled {
         settings.auto_archive_enabled = auto_archive_enabled;
@@ -180,11 +326,6 @@ pub(crate) fn apply_desktop_settings_patch(
             .map(strip_outer_quotes)
             .filter(|v| !v.is_empty())
             .map(str::to_string);
-    }
-    if let Some(proxy_update) = patch.outbound_proxy {
-        settings.outbound_proxy = proxy_update
-            .normalize_and_validate()
-            .map_err(|_| SettingsPatchError::ProxyApplyFailed)?;
     }
     if let Some(disabled_skills) = patch.disabled_user_skills {
         let mut normalized: Vec<String> = disabled_skills
@@ -273,7 +414,13 @@ pub(crate) fn apply_provider_defaults_patch(
         ));
     };
     if let Some(mode_update) = patch.last_permission_mode {
-        entry.last_permission_mode = mode_update;
+        entry.last_permission_mode = mode_update.map(|mode| {
+            if mode == PermissionMode::FullAccess {
+                PermissionMode::Ask
+            } else {
+                mode
+            }
+        });
     }
     if let Some(model_update) = patch.last_model_id {
         entry.last_model_id = model_update.and_then(|model_id| {

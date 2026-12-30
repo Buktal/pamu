@@ -47,7 +47,22 @@ pub fn shell_confirm_exit(main: MainWindow) -> HostResult<()> {
     Ok(())
 }
 
-/// Collects startup recovery state (reconciled interrupted turns + optional unclean exit info).
+/// Acknowledges that the frontend rendered the exit confirmation prompt.
+#[tauri::command]
+pub fn shell_ack_exit_prompt(_main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
+    host.exit.ack_exit_prompt();
+    Ok(())
+}
+
+/// Acknowledges that pending frontend composer drafts finished flushing before shutdown.
+#[tauri::command]
+pub fn shell_ack_drafts_flushed(_main: MainWindow, host: State<'_, DesktopHost>) -> HostResult<()> {
+    host.exit.ack_draft_flush();
+    Ok(())
+}
+
+/// Collects startup recovery state (reconciled interrupted turns, optional unclean exit info,
+/// and any tolerant `settings.json` recovery notice).
 pub(crate) fn collect_startup_recovery(host: &DesktopHost) -> StartupRecoveryState {
     host.services()
         .map(|services| StartupRecoveryState {
@@ -56,6 +71,7 @@ pub(crate) fn collect_startup_recovery(host: &DesktopHost) -> StartupRecoverySta
                 .run_marker
                 .as_ref()
                 .and_then(RunMarker::unclean_exit),
+            settings_recovery: services.settings.recovery_notice(),
         })
         .unwrap_or_default()
 }

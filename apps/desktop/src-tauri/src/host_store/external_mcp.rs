@@ -436,26 +436,28 @@ fn hydrate_server_config(
         .map_err(|err| ExternalMcpResolveError::InvalidConfig(err.summary().to_string()))?;
     let mut hydrator = SecretHydrator::new(&secret_map);
     let transport = match &config.transport {
-        ExternalMcpTransportConfig::Stdio {
-            command,
-            args,
-            cwd,
-            env,
-        } => {
+        ExternalMcpTransportConfig::Stdio { command, args, env } => {
             let mut resolved_env = Vec::with_capacity(env.len());
             for entry in env {
                 if entry.sensitive {
                     if let Some(val) = hydrator.lookup(entry.secret_ref.as_deref(), &entry.name) {
-                        resolved_env.push((entry.name.clone(), val));
+                        resolved_env.push(pamu_provider_api::HydratedMcpEnvEntry {
+                            name: entry.name.clone(),
+                            value: val,
+                            sensitive: true,
+                        });
                     }
                 } else if let Some(val) = &entry.value {
-                    resolved_env.push((entry.name.clone(), val.clone()));
+                    resolved_env.push(pamu_provider_api::HydratedMcpEnvEntry {
+                        name: entry.name.clone(),
+                        value: val.clone(),
+                        sensitive: false,
+                    });
                 }
             }
             HydratedExternalMcpTransport::Stdio {
                 command: command.clone(),
                 args: args.clone(),
-                cwd: cwd.clone(),
                 env: resolved_env,
             }
         }

@@ -43,15 +43,20 @@ pub async fn shell_update_settings(
 ) -> HostResult<DesktopSettings> {
     let services = host.require_services()?;
     let language_changed = patch.language.is_some();
-    let auto_download_turned_on = patch.auto_download_and_install_updates == Some(true);
+    let close_to_tray_update = patch.close_to_tray;
+    let auto_download_turned_on = patch.auto_download_updates == Some(true);
     let auto_archive_changed =
         patch.auto_archive_enabled.is_some() || patch.auto_archive_after_days.is_some();
     let settings = Arc::clone(&services.settings);
+    let secrets = Arc::clone(&services.secrets);
     let commit = run_blocking_command(
         CommandFailureCode::SettingsIoError,
         stage::HOST,
         "保存桌面设置失败",
-        move || commit_desktop_settings_patch(&settings, patch).map_err(HostCommandError::from),
+        move || {
+            commit_desktop_settings_patch(&settings, &secrets, patch)
+                .map_err(HostCommandError::from)
+        },
     )
     .await?;
 
@@ -60,6 +65,13 @@ pub async fn shell_update_settings(
     let _ = main
         .webview()
         .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
+    if let Some(enabled) = close_to_tray_update {
+        if enabled {
+            crate::lifecycle::tray::ensure_system_tray(main.app_handle());
+        } else {
+            crate::lifecycle::tray::remove_system_tray(main.app_handle());
+        }
+    }
     if language_changed {
         let english = resolve_is_english(updated.language);
         crate::lifecycle::tray::refresh_tray_menu_language(main.app_handle(), english);

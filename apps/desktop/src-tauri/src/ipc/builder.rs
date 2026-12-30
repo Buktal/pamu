@@ -1,4 +1,4 @@
-//! Single authoritative `tauri-specta` v2 IPC builder registering all 176 Tauri commands and 15 push events.
+//! Single authoritative `tauri-specta` v2 IPC builder registering all 188 Tauri commands and 15 push events.
 
 use pamu_provider_api::{ProviderCatalog, ProviderCommand, ProviderEvent};
 use tauri::Wry;
@@ -8,7 +8,7 @@ use super::events::collect_ipc_events;
 use crate::commands;
 
 /// Builds the single authoritative `tauri-specta` v2 IPC builder for runtime dispatch and contract export.
-// Houses the single declarative `collect_commands![]` registry for all 176 Tauri commands.
+// Houses the single declarative `collect_commands![]` registry for all 188 Tauri commands.
 #[expect(
     clippy::too_many_lines,
     reason = "test suites and Tauri IPC builder assemble long declarative fixtures or registrations"
@@ -27,6 +27,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::lifecycle::shell_request_exit,
             commands::lifecycle::shell_cancel_exit,
             commands::lifecycle::shell_confirm_exit,
+            commands::lifecycle::shell_ack_exit_prompt,
+            commands::lifecycle::shell_ack_drafts_flushed,
             commands::lifecycle::shell_startup_recovery,
             commands::lifecycle::shell_dismiss_unclean_exit,
             commands::lifecycle::shell_get_pending_exit_summary,
@@ -121,6 +123,7 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::git::agent_git_preview_push,
             commands::git::agent_git_push_branch,
             commands::git::agent_git_cancel_push,
+            commands::git::agent_git_cancel_remote_sync,
             // Pull requests
             commands::pull_requests::agent_pr_get_branch_status,
             commands::pull_requests::agent_pr_prepare_create,
@@ -135,6 +138,8 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::worktrees::agent_remove_managed_worktree,
             commands::worktrees::agent_prune_managed_worktrees,
             commands::worktrees::agent_rebuild_thread_worktree,
+            commands::worktrees::agent_start_worktree_setup,
+            commands::worktrees::agent_wait_worktree_setup,
             // Checkpoints
             commands::checkpoints::agent_get_checkpoint_diff,
             commands::checkpoints::agent_preview_checkpoint_restore,
@@ -193,6 +198,14 @@ pub fn ipc_builder() -> Builder<Wry> {
             commands::runtime::turns::agent_respond,
             commands::runtime::turns::agent_subscribe,
             commands::runtime::turns::agent_unsubscribe,
+            // Runtime: persistent follow-up queue
+            commands::runtime::followups::agent_enqueue_thread_followup,
+            commands::runtime::followups::agent_update_thread_followup,
+            commands::runtime::followups::agent_remove_thread_followup,
+            commands::runtime::followups::agent_reorder_thread_followup,
+            commands::runtime::followups::agent_promote_thread_followup,
+            commands::runtime::followups::agent_resume_thread_followups,
+            commands::runtime::followups::agent_set_thread_followup_editing,
             // Runtime: attachments
             commands::runtime::attachments::agent_stage_attachment,
             commands::runtime::attachments::agent_cancel_staged_attachment,

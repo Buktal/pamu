@@ -103,7 +103,7 @@ pub(super) fn map_antigravity_resolve_error(error: InstanceResolveError) -> Host
         InstanceResolveError::Disabled(_) => CommandFailureCode::ProviderInstanceDisabled,
         InstanceResolveError::Invalid(_) => CommandFailureCode::ProviderAuthFailed,
     };
-    HostCommandError::host_with_message(
+    HostCommandError::host_with_detail(
         code,
         stage::PROVIDER,
         "Antigravity 实例解析失败",
@@ -119,7 +119,7 @@ async fn resolve_antigravity_launch_async<R: ProviderInstanceResolver + 'static>
     tokio::task::spawn_blocking(move || resolve_antigravity_launch(resolver.as_ref(), &instance_id))
         .await
         .map_err(|err| {
-            HostCommandError::host_with_message(
+            HostCommandError::host_with_detail(
                 CommandFailureCode::ProviderAuthFailed,
                 stage::PROVIDER,
                 "Antigravity 实例解析失败",
@@ -151,7 +151,7 @@ impl AntigravityAuthManager {
         })
         .await
         .map_err(|err| {
-            HostCommandError::host_with_message(
+            HostCommandError::host_with_detail(
                 CommandFailureCode::ProviderAuthFailed,
                 stage::PROVIDER,
                 "启动 Antigravity 登录失败",
@@ -159,7 +159,7 @@ impl AntigravityAuthManager {
             )
         })?
         .map_err(|msg| {
-            HostCommandError::host_with_message(
+            HostCommandError::host_with_detail(
                 CommandFailureCode::ProviderAuthFailed,
                 stage::PROVIDER,
                 "启动 Antigravity 登录失败",
@@ -297,7 +297,7 @@ impl AntigravityAuthManager {
         let status = tokio::task::spawn_blocking(move || controller.logout(&launch))
             .await
             .map_err(|err| {
-                HostCommandError::host_with_message(
+                HostCommandError::host_with_detail(
                     CommandFailureCode::ProviderAuthFailed,
                     stage::PROVIDER,
                     "退出 Antigravity 登录失败",
@@ -305,7 +305,7 @@ impl AntigravityAuthManager {
                 )
             })?
             .map_err(|msg| {
-                HostCommandError::host_with_message(
+                HostCommandError::host_with_detail(
                     CommandFailureCode::ProviderAuthFailed,
                     stage::PROVIDER,
                     "退出 Antigravity 登录失败",

@@ -146,12 +146,13 @@ pub(crate) fn now_utc_iso8601() -> String {
     format_utc_iso8601_timestamp(secs)
 }
 
-/// Validates and constructs an optional `reqwest::Proxy` from `OutboundProxyConfig`, failing
-/// closed whenever `Custom` mode specifies an empty or malformed proxy URL.
+/// Validates and constructs an optional `reqwest::Proxy` from `OutboundProxyConfig` and optional
+/// hydrated credentials, failing closed whenever `Custom` mode specifies an empty or malformed URL.
 pub(crate) fn build_updater_proxy(
     proxy_cfg: &pamu_platform::http::OutboundProxyConfig,
+    credentials: Option<&pamu_platform::http::OutboundProxyCredentials>,
 ) -> Result<Option<reqwest::Proxy>, String> {
-    proxy_cfg.build_reqwest_proxy()
+    proxy_cfg.build_reqwest_proxy_with_credentials(credentials)
 }
 
 /// Decision produced by pre-install remote manifest re-verification before shutting down the host.
@@ -166,15 +167,15 @@ pub(crate) enum PreInstallReverifyDecision {
 }
 
 /// Follow-up action triggered after an update check or opt-in toggle when auto-download is enabled.
+/// Never performs unattended installation or restarts; downloads stop at `Status::Downloaded`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AutoUpdateFollowup {
     None,
-    DownloadThenInstall,
-    InstallIfIdle,
+    DownloadOnly,
 }
 
-/// Decides whether an automatic background download/install pass should run.
-/// Requires `auto_check_updates` to remain enabled alongside `auto_download_and_install_updates`
+/// Decides whether an automatic background download should run.
+/// Requires `auto_check_updates` to remain enabled alongside `auto_download_updates`
 /// so the host always matches the disabled dependent toggle in Settings -> About.
 pub(crate) fn resolve_auto_update_followup(
     auto_check_enabled: bool,
@@ -187,8 +188,7 @@ pub(crate) fn resolve_auto_update_followup(
         return AutoUpdateFollowup::None;
     }
     match status {
-        DesktopUpdateStatus::Available => AutoUpdateFollowup::DownloadThenInstall,
-        DesktopUpdateStatus::Downloaded => AutoUpdateFollowup::InstallIfIdle,
+        DesktopUpdateStatus::Available => AutoUpdateFollowup::DownloadOnly,
         _ => AutoUpdateFollowup::None,
     }
 }
@@ -217,8 +217,8 @@ pub(crate) fn format_install_failure_dialog(
 ) -> (&'static str, String) {
     if english {
         let title = "Pamu Update Failed";
-        let base = "Failed to install the update. Active threads have been safely settled; Pamu will restart once you confirm.";
-        let body = match error_id {
+        let base = "Failed to install the update. Active tasks have been safely settled; Pamu will restart once you confirm.";
+        let body = match error_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(id) => format!("{base}\n\nError ID: {id}"),
             None => base.to_string(),
         };
@@ -228,7 +228,7 @@ pub(crate) fn format_install_failure_dialog(
         let base = message
             .map(str::trim)
             .filter(|msg| !msg.is_empty())
-            .unwrap_or("安装更新失败，后台线程已安全结算，确认后将自动重启 Pamu。");
+            .unwrap_or("安装更新失败，后台任务已安全结算，确认后将自动重启 Pamu。");
         let body = match error_id.map(str::trim).filter(|id| !id.is_empty()) {
             Some(id) => format!("{base}\n\n错误编号：{id}"),
             None => base.to_string(),

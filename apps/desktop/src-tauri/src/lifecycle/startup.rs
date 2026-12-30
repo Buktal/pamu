@@ -55,38 +55,106 @@ pub(crate) const DATABASE_FILE_NAME: &str = "agent.sqlite3";
 const UI_TIMEOUT: Duration = Duration::from_secs(20);
 const WAITING: u8 = 0;
 pub(super) const READY: u8 = 1;
-const FAILED: u8 = 2;
+const FALLBACK: u8 = 2;
+const FAILED: u8 = 3;
 
-/// Shares readiness and activation state between the host and main WebView commands.
+/// Shares reversible UI health, page-load state, fullscreen hide intent, and activation state
+/// between the host and main WebView commands.
 #[derive(Default)]
 pub struct Startup {
     phase: AtomicU8,
     pending_activation: AtomicBool,
+    page_load_finished: AtomicBool,
+    pending_fullscreen_hide: AtomicBool,
 }
 
 impl Startup {
-    /// Returns whether this command performed the first successful readiness transition.
+    /// Transitions `WAITING -> READY` (returning `Ok(true)`) or `FALLBACK -> READY` (returning `Ok(false)`).
     pub(super) fn mark_ready(&self) -> Result<bool, &'static str> {
-        match self
-            .phase
-            .compare_exchange(WAITING, READY, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) => Ok(true),
-            Err(READY) => Ok(false),
-            Err(_) => Err("Pamu failed to start"),
+        let mut current = self.phase.load(Ordering::Acquire);
+        loop {
+            match current {
+                WAITING => match self.phase.compare_exchange_weak(
+                    WAITING,
+                    READY,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => return Ok(true),
+                    Err(observed) => current = observed,
+                },
+                FALLBACK => match self.phase.compare_exchange_weak(
+                    FALLBACK,
+                    READY,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => return Ok(false),
+                    Err(observed) => current = observed,
+                },
+                READY => return Ok(false),
+                _ => return Err("Pamu failed to start"),
+            }
         }
     }
 
-    /// Reports whether the main WebView has completed its first render readiness handshake.
+    /// Transitions `WAITING | READY -> FALLBACK` when the React error boundary renders a fallback.
+    pub(super) fn mark_fallback(&self) -> bool {
+        let mut current = self.phase.load(Ordering::Acquire);
+        loop {
+            match current {
+                WAITING | READY => match self.phase.compare_exchange_weak(
+                    current,
+                    FALLBACK,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => return true,
+                    Err(observed) => current = observed,
+                },
+                _ => return false,
+            }
+        }
+    }
+
+    /// Reports whether the main WebView is currently in the healthy `READY` state.
     pub fn is_ready(&self) -> bool {
         self.phase.load(Ordering::Acquire) == READY
+    }
+
+    /// Records whether the latest main-window navigation finished loading.
+    pub(super) fn set_page_load_finished(&self, finished: bool) {
+        self.page_load_finished.store(finished, Ordering::Release);
+    }
+
+    /// Returns whether the latest main-window navigation finished loading.
+    pub(super) fn page_load_finished(&self) -> bool {
+        self.page_load_finished.load(Ordering::Acquire)
+    }
+
+    /// Marks or clears a pending macOS hide-after-exiting-fullscreen transition.
+    pub(super) fn set_pending_fullscreen_hide(&self, pending: bool) {
+        self.pending_fullscreen_hide
+            .store(pending, Ordering::Release);
+    }
+
+    /// Peeks whether a macOS hide-after-exiting-fullscreen transition is pending.
+    pub(super) fn has_pending_fullscreen_hide(&self) -> bool {
+        self.pending_fullscreen_hide.load(Ordering::Acquire)
+    }
+
+    /// Atomically consumes a pending macOS hide-after-exiting-fullscreen transition.
+    pub(super) fn take_pending_fullscreen_hide(&self) -> bool {
+        self.pending_fullscreen_hide.swap(false, Ordering::AcqRel)
     }
 
     /// Claims a fatal failure once, optionally restricting it to startup.
     pub(super) fn mark_failed(&self, startup_only: bool) -> Option<u8> {
         let mut current = self.phase.load(Ordering::Acquire);
         loop {
-            if !(current == WAITING || (current == READY && !startup_only)) {
+            let allowed =
+                current == WAITING || (!startup_only && matches!(current, READY | FALLBACK));
+            if !allowed {
                 return None;
             }
             match self.phase.compare_exchange_weak(
@@ -190,9 +258,11 @@ fn open_storage(
             ))
         })?;
     let (settings, secrets, resolver, services) =
-        open_storage_at(&data, bridge).map_err(|failure| StartupStorageError::Storage {
-            data_dir: data.clone(),
-            failure: Box::new(failure),
+        open_storage_at(&data, bridge, &app.config().identifier).map_err(|failure| {
+            StartupStorageError::Storage {
+                data_dir: data.clone(),
+                failure: Box::new(failure),
+            }
         })?;
     antigravity_auth::sweep_startup_temp_dirs(&data);
 
@@ -245,6 +315,7 @@ impl ManagedWorktreeRootsProvider for DesktopManagedWorktreeRootsProvider {
 pub(super) fn open_storage_at(
     data: &std::path::Path,
     bridge: std::path::PathBuf,
+    app_identifier: &str,
 ) -> Result<OpenedStorage, StartupStorageFailure> {
     fs::create_dir_all(data).map_err(|err| {
         classify_host_io_open_failure(
@@ -259,7 +330,7 @@ pub(super) fn open_storage_at(
         PendingSettings::inspect(data).map_err(|error| classify_settings_open_failure(&error))?;
     let (settings, pending_commit) = pending_settings.into_uncommitted_store();
     let settings = Arc::new(settings);
-    let secrets = Arc::new(InstanceSecretStore::new(data));
+    let secrets = Arc::new(InstanceSecretStore::new(data, app_identifier));
     let resolver = Arc::new(DesktopInstanceResolver::new(
         data.to_path_buf(),
         settings.clone(),
@@ -283,8 +354,22 @@ pub(super) fn open_storage_at(
     pending_commit
         .commit()
         .map_err(|error| classify_settings_open_failure(&error))?;
-    if pamu_platform::http::configure_outbound_proxy(settings.current().outbound_proxy.into())
-        .is_err()
+    let proxy_settings = settings.current().outbound_proxy;
+    let proxy_creds = match crate::host_store::settings_patch::hydrate_outbound_proxy_credentials(
+        &proxy_settings,
+        &secrets,
+    ) {
+        Ok(creds) => creds,
+        Err(_) => {
+            diagnostics::failure(stage::HOST, "读取出站代理凭据失败，暂以无密码模式启动");
+            None
+        }
+    };
+    if pamu_platform::http::configure_outbound_proxy_with_credentials(
+        proxy_settings.into(),
+        proxy_creds,
+    )
+    .is_err()
     {
         diagnostics::failure(stage::HOST, "应用全局出站代理配置失败");
     }
@@ -359,7 +444,9 @@ fn create_main_window(
 
     #[cfg(target_os = "macos")]
     super::window::install_macos_menu(app);
-    super::tray::install_system_tray(app);
+    if initial.close_to_tray {
+        super::tray::install_system_tray(app);
+    }
     install_notification_action_listener(app);
 
     let config = app
@@ -424,7 +511,8 @@ fn spawn_ctrl_c_shutdown_listener(app: &AppHandle, exit: &exit::ExitCoordinator)
     });
 }
 
-/// Arms the 20-second first-render timeout that falls back to a native error dialog if the WebView stalls.
+/// Arms the 20-second first-render timeout: logs only in debug builds, and shows a non-destructive
+/// reload/keep-waiting native prompt in release builds without hiding the window or exiting.
 pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
     let host = app.state::<DesktopHost>();
     let shutdown = host.exit.shutdown_token();
@@ -436,17 +524,21 @@ pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
         }
         let host = app_handle.clone();
         let _ = app_handle.run_on_main_thread(move || {
-            fail_startup(
-                &host,
-                FailureNotice {
-                    stage: stage::UI,
-                    phase: LocalizedText::new("首屏就绪", "UI Readiness"),
-                    summary: LocalizedText::new(
-                        "等待 Pamu 首屏就绪超时",
-                        "Timed out waiting for the Pamu UI to become ready.",
-                    ),
+            let startup = &host.state::<DesktopHost>().startup;
+            if startup.phase.load(Ordering::Acquire) != WAITING {
+                return;
+            }
+            let page_load_finished = startup.page_load_finished();
+            diagnostics::failure(
+                stage::UI,
+                if page_load_finished {
+                    "等待 Pamu 首屏就绪超时（页面已加载完成）"
+                } else {
+                    "等待 Pamu 首屏就绪超时（页面仍在加载）"
                 },
             );
+            #[cfg(not(debug_assertions))]
+            super::native_failure::show_ui_ready_timeout_dialog(&host, page_load_finished);
         });
     });
 }
@@ -496,12 +588,13 @@ pub fn activate(app: &AppHandle) {
     let host = app.clone();
     let _ = app.run_on_main_thread(move || {
         let desktop = host.state::<DesktopHost>();
+        desktop.startup.set_pending_fullscreen_hide(false);
         match desktop.startup.phase.load(Ordering::Acquire) {
             WAITING => desktop
                 .startup
                 .pending_activation
                 .store(true, Ordering::Release),
-            READY => focus_main_window(&host),
+            READY | FALLBACK => focus_main_window(&host),
             _ => {}
         }
     });
@@ -509,6 +602,9 @@ pub fn activate(app: &AppHandle) {
 
 /// Restores and focuses the primary window using official Tauri window operations.
 pub(crate) fn focus_main_window(app: &AppHandle) {
+    if let Some(desktop) = app.try_state::<DesktopHost>() {
+        desktop.startup.set_pending_fullscreen_hide(false);
+    }
     if let Some(window) = app.get_window(MAIN_WINDOW) {
         if window
             .unminimize()
@@ -569,19 +665,28 @@ pub(crate) fn handle_report_ui_failure(app: &AppHandle, kind: UiFailure) -> Host
         UiFailure::Script => "Pamu 界面脚本发生异常",
         UiFailure::UnhandledRejection => "Pamu 界面异步操作发生异常",
     };
-    if matches!(kind, UiFailure::Render) {
-        let notice = FailureNotice {
-            stage: stage::UI,
-            phase: LocalizedText::new("界面渲染", "UI Rendering"),
-            summary: LocalizedText::new(summary, "Pamu failed to render its user interface."),
-        };
-        return fail_after_ready(app, notice).ok_or_else(|| {
-            HostCommandError::host(
-                CommandFailureCode::HostCommandFailed,
-                stage::UI,
-                "Pamu 已报告界面失败",
-            )
-        });
+    if matches!(kind, UiFailure::Render | UiFailure::Recoverable) {
+        let phase = app
+            .state::<DesktopHost>()
+            .startup
+            .phase
+            .load(Ordering::Acquire);
+        if matches!(kind, UiFailure::Render) && phase == WAITING {
+            let notice = FailureNotice {
+                stage: stage::UI,
+                phase: LocalizedText::new("界面渲染", "UI Rendering"),
+                summary: LocalizedText::new(summary, "Pamu failed to render its user interface."),
+            };
+            return fail_startup(app, notice).ok_or_else(|| {
+                HostCommandError::host(
+                    CommandFailureCode::HostCommandFailed,
+                    stage::UI,
+                    "Pamu 已报告界面失败",
+                )
+            });
+        }
+        let _ = app.state::<DesktopHost>().startup.mark_fallback();
+        return Ok(diagnostics::failure(stage::UI, summary));
     }
     Ok(diagnostics::failure(stage::UI, summary))
 }
@@ -589,11 +694,6 @@ pub(crate) fn handle_report_ui_failure(app: &AppHandle, kind: UiFailure) -> Host
 /// Makes a startup-phase failure fatal and visible once.
 pub(super) fn fail_startup(app: &AppHandle, notice: FailureNotice) -> Option<Uuid> {
     fail_once(app, notice, true)
-}
-
-/// Reports a UI failure that may arrive after the first screen became ready.
-fn fail_after_ready(app: &AppHandle, notice: FailureNotice) -> Option<Uuid> {
-    fail_once(app, notice, false)
 }
 
 /// Makes the first fatal failure visible even when no WebView or log file is available.
@@ -606,7 +706,7 @@ fn fail_once(app: &AppHandle, notice: FailureNotice, startup_only: bool) -> Opti
     if let Some(window) = app.get_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
-    let title = if previous == READY {
+    let title = if matches!(previous, READY | FALLBACK) {
         TITLE_UI_ERROR
     } else {
         TITLE_STARTUP_FAILURE

@@ -10,7 +10,7 @@ use pamu_agent_runtime::{AgentRuntime, ScheduledTaskService, diagnostics, diagno
 use tauri::{AppHandle, Manager};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::{APP_IDENTIFIER, host::DesktopHost};
+use crate::host::DesktopHost;
 
 /// Grace period kept awake after active turn count transitions from non-zero back to zero.
 pub const KEEP_AWAKE_GRACE_PERIOD: Duration = Duration::from_secs(60);
@@ -61,14 +61,26 @@ enum WorkerCommand {
 /// Cross-platform sleep-prevention controller pinned to a single dedicated OS thread.
 /// Pinning acquire and drop to one OS thread ensures Windows thread-local `SetThreadExecutionState`
 /// never expires prematurely on worker pool churn or leaks across threads.
-#[derive(Default)]
 pub(super) struct OsSleepGuard {
     active: bool,
+    app_name: String,
+    app_identifier: String,
     tx: Option<mpsc::Sender<WorkerCommand>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl OsSleepGuard {
+    /// Creates a sleep guard tagged with the running app's product name and bundle identifier.
+    pub(super) fn new(app_name: String, app_identifier: String) -> Self {
+        Self {
+            active: false,
+            app_name,
+            app_identifier,
+            tx: None,
+            worker: None,
+        }
+    }
+
     /// Drops a dead/closed worker handle so subsequent ticks can respawn cleanly.
     fn reset_closed_worker(&mut self) {
         self.tx = None;
@@ -82,6 +94,8 @@ impl OsSleepGuard {
     fn ensure_worker(&mut self) -> Option<&mpsc::Sender<WorkerCommand>> {
         if self.tx.is_none() {
             let (tx, mut rx) = mpsc::channel::<WorkerCommand>(4);
+            let app_name = self.app_name.clone();
+            let app_identifier = self.app_identifier.clone();
             let handle = thread::Builder::new()
                 .name("pamu-keep-awake".into())
                 .spawn(move || {
@@ -94,8 +108,8 @@ impl OsSleepGuard {
                                     match keepawake::Builder::default()
                                         .idle(true)
                                         .reason("Pamu agent turn in progress")
-                                        .app_name("Pamu")
-                                        .app_reverse_domain(APP_IDENTIFIER)
+                                        .app_name(&app_name)
+                                        .app_reverse_domain(&app_identifier)
                                         .create()
                                     {
                                         Ok(handle) => {
@@ -192,11 +206,17 @@ pub(super) fn spawn_keep_awake_monitor(
     runtime: AgentRuntime,
     scheduled_tasks: ScheduledTaskService,
 ) {
+    let app_identifier = app.config().identifier.clone();
+    let app_name = app
+        .config()
+        .product_name
+        .clone()
+        .unwrap_or_else(|| "Pamu".to_string());
     let host = app.state::<DesktopHost>();
     let shutdown = host.exit.shutdown_token();
     host.exit.track_background_task(async move {
         let mut tracker = KeepAwakeTracker::default();
-        let mut guard = OsSleepGuard::default();
+        let mut guard = OsSleepGuard::new(app_name, app_identifier);
         // Subscribe before reading initial active_turn_count so no transition is missed.
         let mut activity_rx = runtime.subscribe_thread_activity();
         let mut schedule_rx = scheduled_tasks.subscribe_changed();

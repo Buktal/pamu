@@ -9,7 +9,7 @@ use pamu_agent_runtime::{
         ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview, CreateThread,
         DeleteThreadResult, Thread, ThreadDeletePreview, ThreadDraftRecord, UpsertThreadDraftInput,
     },
-    worktrees::DeleteThreadOptions,
+    worktrees::{CreateThreadResult, DeleteThreadOptions},
 };
 use tauri::State;
 use uuid::Uuid;
@@ -111,7 +111,7 @@ pub async fn agent_create_thread(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     input: CreateThread,
-) -> HostResult<Thread> {
+) -> HostResult<CreateThreadResult> {
     host.require_services()?
         .worktrees
         .create_thread(input)

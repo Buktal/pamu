@@ -81,7 +81,7 @@ pub async fn agent_terminal_attach(
                     snapshot: snapshot.clone(),
                 })
                 .map_err(|error| {
-                    HostCommandError::host_with_message(
+                    HostCommandError::host_with_detail(
                         CommandFailureCode::HostCommandFailed,
                         stage::HOST,
                         "无法发送终端初始快照",
