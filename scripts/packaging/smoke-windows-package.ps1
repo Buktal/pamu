@@ -15,7 +15,10 @@ $ErrorActionPreference = 'Stop'
 $setup = (Resolve-Path -LiteralPath $SetupPath).Path
 $config = Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Encoding UTF8 -Raw | ConvertFrom-Json
 $defaultLocation = Join-Path $env:LOCALAPPDATA $config.productName
-$data = Join-Path $env:APPDATA 'pamu'
+$pamuRoot = Join-Path $env:USERPROFILE '.pamu'
+$data = Join-Path $pamuRoot 'data'
+$worktreesRoot = Join-Path $pamuRoot 'worktrees'
+$webviewCache = Join-Path $env:LOCALAPPDATA 'pamu-webview'
 $database = Join-Path $data 'agent.sqlite3'
 $startupLog = Join-Path $data 'logs/pamu.log'
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($config.productName)"
@@ -49,6 +52,8 @@ if ($RequireMissingWebView2) {
 if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $locationKey) -or
     (Test-Path -LiteralPath $defaultLocation) -or
     (Test-Path -LiteralPath $data) -or
+    (Test-Path -LiteralPath $worktreesRoot) -or
+    (Test-Path -LiteralPath $webviewCache) -or
     (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
     throw 'Use an account with no existing Pamu installation or user data.'
 }
@@ -203,21 +208,24 @@ try {
         Assert-StartMenuLaunch $customLocation -ExpectStorageFailure:($fixture -ne 'current') -ExpectedSha256 $fixtureSha
     }
 
-    # Seed a Managed Worktrees sentinel, an Antigravity temp bucket, and an NTFS junction
+    # Seed a Managed Worktrees sentinel, a WebView2 cache sentinel, an Antigravity temp bucket, and an NTFS junction
     # inside `providers/` pointing to an external directory so `/DELETEAPPDATA` proves Pamu-owned
-    # data is cleaned while protected Managed Worktrees and external junction targets survive.
-    $worktreeGuardDir = Join-Path $data 'worktrees\smoke-guard'
+    # data and WebView cache are cleaned while protected Managed Worktrees and external junction targets survive.
+    $worktreeGuardDir = Join-Path $worktreesRoot 'smoke-guard'
     $worktreeGuardFile = Join-Path $worktreeGuardDir 'keep.txt'
+    $webviewCacheFile = Join-Path $webviewCache 'smoke-cache.txt'
     $antigravityTmpDir = Join-Path $data 'antigravity-tmp\smoke-bucket\run-1'
     $externalSkillsDir = Join-Path $testRoot 'external-skills'
     $externalSkillFile = Join-Path $externalSkillsDir 'keep-skill.md'
     $providerProfileDir = Join-Path $data 'providers\antigravity\smoke-profile'
     $providerSkillsJunction = Join-Path $providerProfileDir 'skills'
     New-Item -ItemType Directory -Path $worktreeGuardDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $webviewCache -Force | Out-Null
     New-Item -ItemType Directory -Path $antigravityTmpDir -Force | Out-Null
     New-Item -ItemType Directory -Path $externalSkillsDir -Force | Out-Null
     New-Item -ItemType Directory -Path $providerProfileDir -Force | Out-Null
     Set-Content -LiteralPath $worktreeGuardFile -Value 'preserve-managed-worktree' -Encoding UTF8
+    Set-Content -LiteralPath $webviewCacheFile -Value 'clean-webview-cache' -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $antigravityTmpDir 'temp.txt') -Value 'clean-me' -Encoding UTF8
     Set-Content -LiteralPath $externalSkillFile -Value 'preserve-external-skills' -Encoding UTF8
     New-Item -ItemType Junction -Path $providerSkillsJunction -Target $externalSkillsDir | Out-Null
@@ -225,6 +233,9 @@ try {
     Wait-UninstallComplete
     if (Test-Path -LiteralPath $database -PathType Leaf) {
         throw 'Windows uninstaller with /DELETEAPPDATA did not remove Pamu-owned agent.sqlite3.'
+    }
+    if (Test-Path -LiteralPath $webviewCache) {
+        throw 'Windows uninstaller with /DELETEAPPDATA did not remove Pamu-owned WebView2 cache directory.'
     }
     if (Test-Path -LiteralPath (Join-Path $data 'antigravity-tmp')) {
         throw 'Windows uninstaller with /DELETEAPPDATA did not remove Pamu-owned antigravity-tmp.'
@@ -238,7 +249,7 @@ try {
     if (-not (Test-Path -LiteralPath $worktreeGuardFile -PathType Leaf)) {
         throw 'Windows uninstaller with /DELETEAPPDATA removed the protected Managed Worktrees directory.'
     }
-    Write-Output 'Windows uninstaller (/DELETEAPPDATA) cleaned Pamu-owned data while preserving Managed Worktrees and external junction targets.'
+    Write-Output 'Windows uninstaller (/DELETEAPPDATA) cleaned Pamu-owned data and WebView cache while preserving Managed Worktrees and external junction targets.'
 } finally {
     try {
         if (Test-Path -LiteralPath $uninstallKey) {
@@ -253,7 +264,7 @@ try {
         Write-Warning "Cleanup uninstall failed: $_"
     }
     if ($smokeStarted -and -not (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
-        foreach ($dir in @($testRoot, $data)) {
+        foreach ($dir in @($testRoot, $data, $worktreesRoot, $webviewCache, $pamuRoot)) {
             if (Test-Path -LiteralPath $dir) {
                 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
             }

@@ -1,8 +1,8 @@
 {
   "app": {
     "appDirectoriesOverride": {
-      "cache": "$CACHE/pamu",
-      "log": "$HOME/Library/Logs/pamu"
+      "localData": "$LOCALDATA/pamu",
+      "cache": "$CACHE/pamu"
     }
   },
   "bundle": {

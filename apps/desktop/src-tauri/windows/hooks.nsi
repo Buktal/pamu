@@ -2,20 +2,21 @@
 ; Referenced directly by `bundle.windows.nsis.installerHooks` in `tauri.windows.conf.json`.
 ;
 ; Guarantees:
-; 1. NSIS_HOOK_PREINSTALL blocks installation if `$INSTDIR` overlaps Pamu's user data directory
-;    (`$APPDATA\pamu`) in either direction
-;    (exact match, child directory, or parent directory such as `$APPDATA`) with strict `\` path
-;    boundary checks so sibling names like `pamu-custom` are not falsely rejected.
+; 1. NSIS_HOOK_PREINSTALL blocks installation if `$INSTDIR` overlaps Pamu's business data directory
+;    (`$PROFILE\.pamu\data`) or WebView2 cache directory (`$LOCALAPPDATA\pamu-webview`) in either
+;    direction (exact match, child directory, or parent directory) with strict `\` path boundary
+;    checks so sibling names like `pamu-custom` are not falsely rejected.
 ;    `$LOCALAPPDATA\Pamu` is intentionally the default NSIS install folder and holds no user data.
 ; 2. NSIS_HOOK_PREUNINSTALL records whether app-data cleanup was requested via the interactive
 ;    checkbox or official `/DELETEAPPDATA` state (`$DeleteAppDataCheckboxState = 1`, when `$UpdateMode <> 1`) into
 ;    `$PamuShouldCleanData`, then resets `$DeleteAppDataCheckboxState` to `0` so Tauri's built-in
-;    `RmDir /r "$APPDATA\${BUNDLEID}"` never blindly destroys Managed Worktrees (`worktrees\`).
+;    `RmDir /r "$APPDATA\${BUNDLEID}"` never blindly destroys Managed Worktrees (`worktrees\`) or
+;    development data (`dev\`).
 ; 3. NSIS_HOOK_POSTUNINSTALL runs AFTER Tauri's `CheckIfAppIsRunning` has closed any running
 ;    `pamu.exe` (releasing SQLite/file locks) and removes ONLY Pamu-owned database, backup,
 ;    attachment, cache, log, provider-profile, antigravity-tmp, secret, and WebView2 entries while
-;    never following NTFS junctions/symlinks (preserving external `~/.gemini/skills`, `worktrees\`,
-;    external workspaces, CLI binaries, and external credentials such as `~/.claude`, `~/.codex`).
+;    never following NTFS junctions/symlinks (preserving external `~/.gemini/skills`, `.pamu\worktrees\`,
+;    `.pamu\dev\`, external workspaces, CLI binaries, and external credentials such as `~/.claude`, `~/.codex`).
 
 Var PamuShouldCleanData
 
@@ -39,7 +40,7 @@ Var PamuShouldCleanData
     Abort
   ${EndIf}
 
-  ; Case B: `${DATA_DIR}` is nested inside `$INSTDIR` (e.g., `$INSTDIR = $APPDATA`).
+  ; Case B: `${DATA_DIR}` is nested inside `$INSTDIR` (e.g., `$INSTDIR = $PROFILE`).
   StrCpy $R9 "$R6" $R7
   ${If} $R9 == "$R5"
     MessageBox MB_ICONSTOP|MB_OK "Pamu installation folder ($INSTDIR) cannot enclose its user data directory (${DATA_DIR}). Please choose a separate program folder." /SD IDOK
@@ -62,7 +63,8 @@ Var PamuShouldCleanData
     StrCpy $R0 "$R0" -1
   ${Loop}
 
-  !insertmacro PAMU_REJECT_DIR_OVERLAP "$R0" "$APPDATA\pamu"
+  !insertmacro PAMU_REJECT_DIR_OVERLAP "$R0" "$PROFILE\.pamu\data"
+  !insertmacro PAMU_REJECT_DIR_OVERLAP "$R0" "$LOCALAPPDATA\pamu-webview"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
@@ -88,26 +90,29 @@ Var PamuShouldCleanData
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
 
     SetShellVarContext current
-    ; Clean Pamu-owned Roaming AppData files and subdirectories while preserving `worktrees\`.
-    Delete "$APPDATA\pamu\agent.sqlite3"
-    Delete "$APPDATA\pamu\agent.sqlite3-wal"
-    Delete "$APPDATA\pamu\agent.sqlite3-shm"
-    Delete "$APPDATA\pamu\agent.sqlite3-journal"
-    Delete "$APPDATA\pamu\agent.sqlite3.corrupt-*"
-    Delete "$APPDATA\pamu\.pamu-backup-*"
-    Delete "$APPDATA\pamu\*.tmp"
-    Delete "$APPDATA\pamu\running"
-    Delete "$APPDATA\pamu\settings.json"
-    Delete "$APPDATA\pamu\settings.json.corrupt-*"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\backups"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\attachments"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\cache"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\logs"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\providers"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\antigravity-tmp"
-    !insertmacro PAMU_REMOVE_DIR_SAFE "$APPDATA\pamu\EBWebView"
-    Delete "$APPDATA\pamu\secrets.enc"
-    ; Remove top directory only if completely empty (keeps `worktrees\` intact if present).
-    RMDir "$APPDATA\pamu"
+    ; Clean Pamu-owned business data files and subdirectories under `$PROFILE\.pamu\data`
+    ; plus WebView2 cache under `$LOCALAPPDATA\pamu-webview`, preserving `.pamu\worktrees\` and `.pamu\dev\`.
+    Delete "$PROFILE\.pamu\data\agent.sqlite3"
+    Delete "$PROFILE\.pamu\data\agent.sqlite3-wal"
+    Delete "$PROFILE\.pamu\data\agent.sqlite3-shm"
+    Delete "$PROFILE\.pamu\data\agent.sqlite3-journal"
+    Delete "$PROFILE\.pamu\data\agent.sqlite3.corrupt-*"
+    Delete "$PROFILE\.pamu\data\.pamu-backup-*"
+    Delete "$PROFILE\.pamu\data\*.tmp"
+    Delete "$PROFILE\.pamu\data\running"
+    Delete "$PROFILE\.pamu\data\settings.json"
+    Delete "$PROFILE\.pamu\data\settings.json.backup-*"
+    Delete "$PROFILE\.pamu\data\settings.json.corrupt-*"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\backups"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\attachments"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\cache"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\logs"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\providers"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$PROFILE\.pamu\data\antigravity-tmp"
+    Delete "$PROFILE\.pamu\data\secrets.enc"
+    !insertmacro PAMU_REMOVE_DIR_SAFE "$LOCALAPPDATA\pamu-webview"
+    ; Remove parent directories only if completely empty (keeps `.pamu\worktrees\` and `.pamu\dev\` intact).
+    RMDir "$PROFILE\.pamu\data"
+    RMDir "$PROFILE\.pamu"
   ${EndIf}
 !macroend
