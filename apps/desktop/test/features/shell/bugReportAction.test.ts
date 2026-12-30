@@ -242,6 +242,47 @@ describe("buildCurrentBugReportUrl and openBugReport", () => {
       "Pamu 0.1.0, Linux (AppImage), Error ID: PAMU-TURN-01",
     );
   });
+
+  test("openBugReport({ threadContext }) populates diagnostics without pre-filling description", () => {
+    const opened: string[] = [];
+    installTestTransports({
+      shell: {
+        openExternalUrl: async (url) => {
+          opened.push(url);
+        },
+      },
+    });
+    openBugReport(
+      {
+        threadContext: {
+          providerKind: "claude",
+          modelId: "claude-sonnet-4-6",
+          permissionMode: "full_access",
+          turnCount: 2,
+          latestTurnStatus: "completed",
+        },
+      },
+      {
+        version: "0.5.0",
+        platform: "windows",
+        packagingKind: "nsis",
+      },
+    );
+
+    expect(opened).toHaveLength(1);
+    const parsed = new URL(opened[0]);
+    expect([...parsed.searchParams.keys()].sort()).toEqual([
+      "diagnostics",
+      "environment",
+      "template",
+    ]);
+    expect(parsed.searchParams.get("environment")).toBe(
+      "Pamu 0.5.0, Windows (NSIS)",
+    );
+    expect(parsed.searchParams.get("diagnostics")).toContain("- Agent: claude");
+    expect(parsed.searchParams.get("diagnostics")).not.toContain("<!--");
+    expect(parsed.searchParams.has("description")).toBe(false);
+  });
 });
 
 describe("component click-to-URL Report Issue wiring", () => {

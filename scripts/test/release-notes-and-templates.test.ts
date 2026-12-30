@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+  BUG_REPORT_DIAGNOSTICS_FIELD_ID,
   BUG_REPORT_ENVIRONMENT_FIELD_ID,
   buildBugReportUrl,
 } from "@pamu/desktop/feedback-links";
@@ -50,6 +51,7 @@ describe("GitHub Issue Templates", () => {
     expect(interactiveFields.map((item) => item.id)).toEqual([
       "description",
       BUG_REPORT_ENVIRONMENT_FIELD_ID,
+      BUG_REPORT_DIAGNOSTICS_FIELD_ID,
       "attachments",
     ]);
 
@@ -66,6 +68,10 @@ describe("GitHub Issue Templates", () => {
     expect(environment?.type).toBe("input");
     expect(environment?.validations?.required).toBe(false);
 
+    const diagnostics = byId.get(BUG_REPORT_DIAGNOSTICS_FIELD_ID);
+    expect(diagnostics?.type).toBe("textarea");
+    expect(diagnostics?.validations?.required).toBe(false);
+
     const attachments = byId.get("attachments");
     expect(attachments?.type).toBe("upload");
     expect(attachments?.validations?.required).toBe(false);
@@ -79,7 +85,18 @@ describe("GitHub Issue Templates", () => {
         packagingKind: "nsis",
         errorId: "550e8400-e29b-41d4-a716-446655440000",
         title: "Test",
+        threadContext: {
+          providerKind: "claude",
+          modelId: "claude-sonnet-4-6",
+          permissionMode: "auto_edit",
+          turnCount: 2,
+          latestTurnStatus: "failed",
+        },
       }),
+    );
+    expect(sampleUrl.searchParams.has("description")).toBe(false);
+    expect(sampleUrl.searchParams.has(BUG_REPORT_DIAGNOSTICS_FIELD_ID)).toBe(
+      true,
     );
     for (const key of sampleUrl.searchParams.keys()) {
       if (key === "template" || key === "title") continue;

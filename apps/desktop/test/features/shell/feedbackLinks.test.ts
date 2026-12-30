@@ -6,12 +6,12 @@
 import { describe, expect, test } from "bun:test";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import {
-  BUG_REPORT_DESCRIPTION_FIELD_ID,
+  BUG_REPORT_DIAGNOSTICS_FIELD_ID,
   BUG_REPORT_ENVIRONMENT_FIELD_ID,
   buildBugReportUrl,
   formatFeedbackEnvironment,
-  formatThreadBugReportDescription,
-  MAX_BUG_REPORT_DESCRIPTION_CHARS,
+  formatThreadBugReportDiagnostics,
+  MAX_BUG_REPORT_DIAGNOSTICS_CHARS,
   PAMU_BUG_REPORT_BASE_URL,
   PAMU_DISCUSSIONS_IDEAS_URL,
   PAMU_INSTALL_GUIDE_URL,
@@ -38,8 +38,9 @@ describe("canonical feedback URLs", () => {
     }
   });
 
-  test("exports canonical environment field ID matching bug_report.yml", () => {
+  test("exports canonical field IDs matching bug_report.yml", () => {
     expect(BUG_REPORT_ENVIRONMENT_FIELD_ID).toBe("environment");
+    expect(BUG_REPORT_DIAGNOSTICS_FIELD_ID).toBe("diagnostics");
   });
 });
 
@@ -181,9 +182,9 @@ describe("buildBugReportUrl", () => {
     expect(href).not.toContain("Bearer");
   });
 
-  test("pre-fills bounded non-sensitive thread diagnostics into description and propagates errorId", () => {
-    expect(BUG_REPORT_DESCRIPTION_FIELD_ID).toBe("description");
-    const desc = formatThreadBugReportDescription({
+  test("pre-fills bounded non-sensitive thread diagnostics into diagnostics without touching description", () => {
+    expect(BUG_REPORT_DIAGNOSTICS_FIELD_ID).toBe("diagnostics");
+    const diagnostics = formatThreadBugReportDiagnostics({
       providerKind: "claude",
       modelId: "claude-sonnet-4-6",
       reasoningEffort: "high",
@@ -193,12 +194,15 @@ describe("buildBugReportUrl", () => {
       failureCategory: "provider",
       errorId: "ERR-TRACE-99",
     });
-    expect(desc).not.toBeNull();
-    expect(desc).toContain("- Agent: claude");
-    expect(desc).toContain("- Model: claude-sonnet-4-6 (effort: high)");
-    expect(desc).toContain("- Permission mode: auto_edit");
-    expect(desc).toContain("- Turns: 4 (latest: failed, category: provider)");
-    expect(desc).toContain("- Error ID: ERR-TRACE-99");
+    expect(diagnostics).not.toBeNull();
+    expect(diagnostics).toContain("- Agent: claude");
+    expect(diagnostics).toContain("- Model: claude-sonnet-4-6 (effort: high)");
+    expect(diagnostics).toContain("- Permission mode: auto_edit");
+    expect(diagnostics).toContain(
+      "- Turns: 4 (latest: failed, category: provider)",
+    );
+    expect(diagnostics).toContain("- Error ID: ERR-TRACE-99");
+    expect(diagnostics).not.toContain("<!--");
 
     const href = buildBugReportUrl({
       version: "0.3.0",
@@ -219,29 +223,35 @@ describe("buildBugReportUrl", () => {
     expect(parsed.searchParams.get(BUG_REPORT_ENVIRONMENT_FIELD_ID)).toBe(
       "Pamu 0.3.0, Windows (NSIS), Error ID: ERR-NET-7",
     );
-    expect(parsed.searchParams.get(BUG_REPORT_DESCRIPTION_FIELD_ID)).toContain(
+    expect(parsed.searchParams.get(BUG_REPORT_DIAGNOSTICS_FIELD_ID)).toContain(
       "ERR-NET-7",
     );
+    expect(
+      parsed.searchParams.get(BUG_REPORT_DIAGNOSTICS_FIELD_ID),
+    ).not.toContain("<!--");
+    expect(parsed.searchParams.has("description")).toBe(false);
 
-    const leakedDescriptionHref = buildBugReportUrl({
+    const leakedFieldsHref = buildBugReportUrl({
       description: "C:\\Users\\alice\\private\\prompt.txt",
+      diagnostics: "C:\\Users\\alice\\private\\trace.log",
     } as Parameters<typeof buildBugReportUrl>[0]);
-    const leakedParsed = new URL(leakedDescriptionHref);
-    expect(leakedParsed.searchParams.has(BUG_REPORT_DESCRIPTION_FIELD_ID)).toBe(
+    const leakedParsed = new URL(leakedFieldsHref);
+    expect(leakedParsed.searchParams.has("description")).toBe(false);
+    expect(leakedParsed.searchParams.has(BUG_REPORT_DIAGNOSTICS_FIELD_ID)).toBe(
       false,
     );
 
-    const boundedDesc = formatThreadBugReportDescription({
+    const boundedDiagnostics = formatThreadBugReportDiagnostics({
       providerKind: "p".repeat(100),
       modelId: "m".repeat(300),
       reasoningEffort: "e".repeat(100),
       errorId: "E".repeat(200),
     });
-    expect(boundedDesc).not.toBeNull();
-    expect((boundedDesc ?? "").length).toBeLessThanOrEqual(
-      MAX_BUG_REPORT_DESCRIPTION_CHARS,
+    expect(boundedDiagnostics).not.toBeNull();
+    expect((boundedDiagnostics ?? "").length).toBeLessThanOrEqual(
+      MAX_BUG_REPORT_DIAGNOSTICS_CHARS,
     );
 
-    expect(formatThreadBugReportDescription({})).toBeNull();
+    expect(formatThreadBugReportDiagnostics({})).toBeNull();
   });
 });

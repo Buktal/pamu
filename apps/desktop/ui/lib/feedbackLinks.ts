@@ -1,8 +1,8 @@
 /**
  * Pure, host-independent GitHub feedback URL builder and privacy boundary constants.
- * Mirrors `.github/ISSUE_TEMPLATE/bug_report.yml` (`description` and `environment` fields)
+ * Mirrors `.github/ISSUE_TEMPLATE/bug_report.yml` (`environment` and `diagnostics` fields)
  * and enforces an explicit allowlist of non-sensitive query parameters (`template`, `title`,
- * `environment`, `description`).
+ * `environment`, `diagnostics`).
  */
 import type {
   DesktopUpdatePackagingKind,
@@ -28,11 +28,11 @@ export const PAMU_DISCUSSIONS_IDEAS_URL =
 /** Canonical form field ID in `.github/ISSUE_TEMPLATE/bug_report.yml` for version, OS, and Error ID. */
 export const BUG_REPORT_ENVIRONMENT_FIELD_ID = "environment";
 
-/** Canonical form field ID in `.github/ISSUE_TEMPLATE/bug_report.yml` for structured issue context. */
-export const BUG_REPORT_DESCRIPTION_FIELD_ID = "description";
+/** Canonical form field ID in `.github/ISSUE_TEMPLATE/bug_report.yml` for auto-filled thread diagnostics. */
+export const BUG_REPORT_DIAGNOSTICS_FIELD_ID = "diagnostics";
 
-/** Upper character cap for pre-filled `description` content so encoded issue URLs stay compact. */
-export const MAX_BUG_REPORT_DESCRIPTION_CHARS = 1_600;
+/** Upper character cap for pre-filled `diagnostics` content so encoded issue URLs stay compact. */
+export const MAX_BUG_REPORT_DIAGNOSTICS_CHARS = 1_600;
 
 /** Strictly non-sensitive thread metadata allowed inside pre-filled bug report URLs. */
 export interface ThreadBugReportContext {
@@ -125,8 +125,8 @@ function sanitizeTitle(raw: string | null | undefined): string | null {
   return sanitizeSingleLineToken(raw, MAX_TITLE_CHARS);
 }
 
-// Formats strictly non-sensitive thread metadata into a bounded Markdown bug-report description block.
-export function formatThreadBugReportDescription(
+// Formats strictly non-sensitive thread metadata into a bounded Markdown diagnostics block.
+export function formatThreadBugReportDiagnostics(
   context: ThreadBugReportContext,
 ): string | null {
   const bullets: string[] = [];
@@ -184,15 +184,7 @@ export function formatThreadBugReportDescription(
 
   if (bullets.length === 0) return null;
 
-  const formatted = [
-    "<!-- Describe what went wrong and how to reproduce it above the line. -->",
-    "",
-    "---",
-    "**Chat diagnostics (auto-filled by Pamu)**",
-    ...bullets,
-  ].join("\n");
-
-  return formatted.slice(0, MAX_BUG_REPORT_DESCRIPTION_CHARS);
+  return bullets.join("\n").slice(0, MAX_BUG_REPORT_DIAGNOSTICS_CHARS);
 }
 
 // Formats non-empty version, OS/packaging label, and Pamu Error ID into a concise single-line summary.
@@ -244,11 +236,11 @@ export function buildBugReportUrl(options: BugReportUrlOptions = {}): string {
     url.searchParams.set(BUG_REPORT_ENVIRONMENT_FIELD_ID, environment);
   }
 
-  const description = options.threadContext
-    ? formatThreadBugReportDescription(options.threadContext)
+  const diagnostics = options.threadContext
+    ? formatThreadBugReportDiagnostics(options.threadContext)
     : null;
-  if (description) {
-    url.searchParams.set(BUG_REPORT_DESCRIPTION_FIELD_ID, description);
+  if (diagnostics) {
+    url.searchParams.set(BUG_REPORT_DIAGNOSTICS_FIELD_ID, diagnostics);
   }
 
   return url.toString();

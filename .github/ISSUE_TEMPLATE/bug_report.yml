@@ -29,6 +29,15 @@ body:
     validations:
       required: false
 
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Chat diagnostics (optional)
+      description: Optional. Auto-filled when opened from a Pamu thread (agent, model, permission mode, turn summary, and Error ID).
+      placeholder: Auto-filled by Pamu when reported from a chat thread.
+    validations:
+      required: false
+
   - type: upload
     id: attachments
     attributes:
