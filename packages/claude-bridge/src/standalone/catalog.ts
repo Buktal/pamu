@@ -18,7 +18,7 @@ import type {
 import { resolveBridgeRestrictedSettingsPath } from "@/policy";
 import { requireClaudeExecutable } from "@/state";
 
-const STANDALONE_CATALOG_TIMEOUT_MS = 10_000;
+const STANDALONE_CATALOG_TIMEOUT_MS = 20_000;
 
 // Maps Claude Agent SDK ModelInfo rows into Pamu ModelInfo contracts, skipping the synthetic "default" alias.
 export function mapClaudeModels(models: readonly SdkModelInfo[]): ModelInfo[] {

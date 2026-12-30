@@ -12,96 +12,40 @@ use serde_json::Value;
 use pamu_adapter_support::failure::CliProbeError;
 use pamu_platform::{paths as platform_paths, process};
 use pamu_provider_api::{
-    ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderStatus,
-    ResolvedProviderLaunch,
+    ProviderAuthStatus, ProviderDiagnosticCode, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
+    ProviderStatus, ResolvedProviderLaunch,
 };
 
-use crate::{check_bridge_file, env, resolve_claude_binary, resolve_node_runtime};
+use crate::{
+    check_bridge_file, env, resolve_claude_binary, resolve_node_runtime_for_launch,
+    runner::{BridgeFileError, NodeRuntimeError},
+};
 
-const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(6);
 const AUTH_STATUS_MAX_BYTES: u64 = 64 * 1024;
+
+/// Returns the bounded Claude auth status probe timeout (default 20 s).
+fn auth_status_timeout() -> Duration {
+    process::bounded_timeout_from_env(
+        "PAMU_CLAUDE_AUTH_TIMEOUT_SECS",
+        Duration::from_secs(20),
+        Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
 
 /// Probes system Node.js, bundled SDK bridge, Claude CLI binary, and isolated account auth status independently.
 pub(crate) async fn run_probe(bridge: &Path, launch: ResolvedProviderLaunch) -> ProviderStatus {
     let mut diagnostics = Vec::with_capacity(3);
     let mut first_error: Option<CliProbeError> = None;
 
-    // 1. Check system Node.js (>= 18.14.0) independently.
-    let node_path = match resolve_node_runtime().await {
-        Ok((path, version)) => {
-            diagnostics.push(ProviderDiagnosticItem {
-                code: "claude_node".into(),
-                severity: ProviderDiagnosticSeverity::Info,
-                summary: format!("Node.js ready ({version})"),
-                detail: Some(path.to_string_lossy().into_owned()),
-            });
-            Some(path)
-        }
-        Err(error) => {
-            diagnostics.push(ProviderDiagnosticItem {
-                code: "claude_node".into(),
-                severity: ProviderDiagnosticSeverity::Error,
-                summary: error.message.clone(),
-                detail: Some(
-                    "Install Node.js 18.14 or newer and ensure `node` is available on PATH.".into(),
-                ),
-            });
-            if first_error.is_none() {
-                // Keep missing Node.js classified as `Other` so it never masquerades as missing Claude CLI `NotOnPath`.
-                first_error = Some(CliProbeError::other(error.message));
-            }
-            None
-        }
-    };
-
-    // 2. Check bundled SDK bridge readability independently.
-    match check_bridge_file(bridge) {
-        Ok(()) => {
-            diagnostics.push(ProviderDiagnosticItem {
-                code: "claude_bridge".into(),
-                severity: ProviderDiagnosticSeverity::Info,
-                summary: "Claude SDK bridge ready".into(),
-                detail: Some(bridge.to_string_lossy().into_owned()),
-            });
-        }
-        Err(reason) => {
-            diagnostics.push(ProviderDiagnosticItem {
-                code: "claude_bridge".into(),
-                severity: ProviderDiagnosticSeverity::Error,
-                summary: reason.clone(),
-                detail: Some(bridge.to_string_lossy().into_owned()),
-            });
-            if first_error.is_none() {
-                first_error = Some(CliProbeError::other(reason));
-            }
-        }
-    }
-
-    // 3. Check Claude CLI executable and `--version` independently (with isolated env).
-    let cli_outcome = probe_claude_cli(node_path.as_deref(), &launch).await;
-    let ready_cli = match cli_outcome {
-        Ok((claude_path, version)) => {
-            diagnostics.push(ProviderDiagnosticItem {
-                code: "claude_cli".into(),
-                severity: ProviderDiagnosticSeverity::Info,
-                summary: format!("Claude CLI ready ({version})"),
-                detail: Some(claude_path.to_string_lossy().into_owned()),
-            });
-            Some((claude_path, version))
-        }
-        Err(error) => {
-            diagnostics.push(ProviderDiagnosticItem {
-                code: "claude_cli".into(),
-                severity: ProviderDiagnosticSeverity::Error,
-                summary: error.message.clone(),
-                detail: None,
-            });
-            if first_error.is_none() {
-                first_error = Some(error);
-            }
-            None
-        }
-    };
+    let node_path = probe_node_step(&launch, &mut diagnostics, &mut first_error).await;
+    probe_bridge_step(bridge, &mut diagnostics, &mut first_error);
+    let ready_cli = probe_cli_step(
+        node_path.as_deref(),
+        &launch,
+        &mut diagnostics,
+        &mut first_error,
+    )
+    .await;
 
     if let Some(error) = first_error {
         return ProviderStatus::Unavailable {
@@ -120,6 +64,121 @@ pub(crate) async fn run_probe(bridge: &Path, launch: ResolvedProviderLaunch) -> 
         diagnostics: Some(diagnostics),
         capabilities: None,
         auth_methods: None,
+    }
+}
+
+/// Checks system Node.js (>= 18.14.0), honoring instance `PATH` overrides, and appends its diagnostic.
+async fn probe_node_step(
+    launch: &ResolvedProviderLaunch,
+    diagnostics: &mut Vec<ProviderDiagnosticItem>,
+    first_error: &mut Option<CliProbeError>,
+) -> Option<PathBuf> {
+    match resolve_node_runtime_for_launch(launch).await {
+        Ok((path, version)) => {
+            diagnostics.push(ProviderDiagnosticItem {
+                code: ProviderDiagnosticCode::ClaudeNodeReady,
+                severity: ProviderDiagnosticSeverity::Info,
+                summary: format!("Node.js ready ({version})"),
+                detail: Some(path.to_string_lossy().into_owned()),
+            });
+            Some(path)
+        }
+        Err(error) => {
+            let code = match error {
+                NodeRuntimeError::TooOld { .. } => ProviderDiagnosticCode::ClaudeNodeTooOld,
+                NodeRuntimeError::Missing(_) => ProviderDiagnosticCode::ClaudeNodeMissing,
+                NodeRuntimeError::ProbeFailed(_) => ProviderDiagnosticCode::ClaudeNodeError,
+            };
+            let summary = error.message().to_string();
+            diagnostics.push(ProviderDiagnosticItem {
+                code,
+                severity: ProviderDiagnosticSeverity::Error,
+                summary: summary.clone(),
+                detail: Some(
+                    "Install Node.js 18.14 or newer and ensure `node` is available on PATH.".into(),
+                ),
+            });
+            if first_error.is_none() {
+                // Keep missing Node.js classified as `Other` so it never masquerades as missing Claude CLI `NotOnPath`.
+                *first_error = Some(CliProbeError::other(summary));
+            }
+            None
+        }
+    }
+}
+
+/// Checks bundled Claude SDK bridge readability and appends its diagnostic.
+fn probe_bridge_step(
+    bridge: &Path,
+    diagnostics: &mut Vec<ProviderDiagnosticItem>,
+    first_error: &mut Option<CliProbeError>,
+) {
+    match check_bridge_file(bridge) {
+        Ok(()) => {
+            diagnostics.push(ProviderDiagnosticItem {
+                code: ProviderDiagnosticCode::ClaudeBridgeReady,
+                severity: ProviderDiagnosticSeverity::Info,
+                summary: "Claude SDK bridge ready".into(),
+                detail: Some(bridge.to_string_lossy().into_owned()),
+            });
+        }
+        Err(error) => {
+            let code = match error {
+                BridgeFileError::Unreadable(_) => ProviderDiagnosticCode::ClaudeBridgeUnreadable,
+                BridgeFileError::Missing(_) => ProviderDiagnosticCode::ClaudeBridgeMissing,
+            };
+            let reason = error.message().to_string();
+            diagnostics.push(ProviderDiagnosticItem {
+                code,
+                severity: ProviderDiagnosticSeverity::Error,
+                summary: reason.clone(),
+                detail: Some(bridge.to_string_lossy().into_owned()),
+            });
+            if first_error.is_none() {
+                *first_error = Some(CliProbeError::other(reason));
+            }
+        }
+    }
+}
+
+/// Checks Claude CLI launchability and `--version` under isolated env, appending its diagnostic.
+async fn probe_cli_step(
+    node_path: Option<&Path>,
+    launch: &ResolvedProviderLaunch,
+    diagnostics: &mut Vec<ProviderDiagnosticItem>,
+    first_error: &mut Option<CliProbeError>,
+) -> Option<(PathBuf, String)> {
+    match probe_claude_cli(node_path, launch).await {
+        Ok((claude_path, version)) => {
+            diagnostics.push(ProviderDiagnosticItem {
+                code: ProviderDiagnosticCode::ClaudeCliReady,
+                severity: ProviderDiagnosticSeverity::Info,
+                summary: format!("Claude CLI ready ({version})"),
+                detail: Some(claude_path.to_string_lossy().into_owned()),
+            });
+            Some((claude_path, version))
+        }
+        Err(error) => {
+            let code = if matches!(
+                error.kind,
+                pamu_provider_api::ProviderUnavailableKind::NotOnPath
+                    | pamu_provider_api::ProviderUnavailableKind::ExecutableNotFound
+            ) {
+                ProviderDiagnosticCode::ClaudeCliMissing
+            } else {
+                ProviderDiagnosticCode::ClaudeCliError
+            };
+            diagnostics.push(ProviderDiagnosticItem {
+                code,
+                severity: ProviderDiagnosticSeverity::Error,
+                summary: error.message.clone(),
+                detail: None,
+            });
+            if first_error.is_none() {
+                *first_error = Some(error);
+            }
+            None
+        }
     }
 }
 
@@ -145,39 +204,86 @@ fn build_claude_command(
             Some(path) => path.to_path_buf(),
             None => process::resolve_executable("node", None, process::native_entry)?,
         };
-        let mut command = process::command(&node);
+        let mut command = process::probe_command(&node);
         command.arg(claude);
         Ok(command)
     } else {
-        Ok(process::command(claude))
+        Ok(process::probe_command(claude))
     }
 }
 
-/// Queries `claude auth status` with isolated `CLAUDE_CONFIG_DIR` and scrubbed env within a bounded timeout.
+/// Queries `claude auth status` with isolated `CLAUDE_CONFIG_DIR` and scrubbed env within a bounded timeout,
+/// falling back to instance API-key/Bedrock/Vertex env vars when CLI reports `Unauthenticated` or `Unknown`.
 async fn probe_auth(
     claude: &Path,
     node_path: Option<&Path>,
     launch: &ResolvedProviderLaunch,
 ) -> ProviderAuthStatus {
-    let Ok(mut command) = build_claude_command(claude, node_path) else {
-        return ProviderAuthStatus::Unknown { detail: None };
+    let status = match build_claude_command(claude, node_path) {
+        Ok(mut command) => {
+            command.args(["auth", "status"]);
+            env::apply_claude_env(&mut command, launch);
+            match process::read_bounded_output_within(
+                command,
+                "Claude CLI",
+                auth_status_timeout(),
+                AUTH_STATUS_MAX_BYTES,
+                true,
+            )
+            .await
+            {
+                Ok((stdout_bytes, stderr_bytes, exit_status)) => {
+                    let stdout = String::from_utf8_lossy(&stdout_bytes);
+                    let stderr = String::from_utf8_lossy(&stderr_bytes);
+                    parse_auth_status_output(exit_status.success(), &stdout, &stderr)
+                }
+                Err(_) => ProviderAuthStatus::Unknown { detail: None },
+            }
+        }
+        Err(_) => ProviderAuthStatus::Unknown { detail: None },
     };
-    command.args(["auth", "status"]);
-    env::apply_claude_env(&mut command, launch);
-    let Ok((stdout_bytes, stderr_bytes, status)) = process::read_bounded_output_within(
-        command,
-        "Claude CLI",
-        AUTH_STATUS_TIMEOUT,
-        AUTH_STATUS_MAX_BYTES,
-        true,
+    if matches!(
+        status,
+        ProviderAuthStatus::Unknown { .. } | ProviderAuthStatus::Unauthenticated { .. }
+    ) && let Some(env_auth) = detect_claude_instance_env_auth(&launch.runtime.environment)
+    {
+        return env_auth;
+    }
+    status
+}
+
+/// Returns whether a named environment variable is set to a truthy boolean flag (`1|true|yes|on`).
+fn is_truthy_env_flag(environment: &[(String, String)], key: &str) -> bool {
+    pamu_provider_api::lookup_env_non_empty(environment, key).is_some_and(|val| {
+        matches!(
+            val.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+/// Checks instance env vars for direct Claude API-key or cloud-backend authentication.
+pub(crate) fn detect_claude_instance_env_auth(
+    environment: &[(String, String)],
+) -> Option<ProviderAuthStatus> {
+    let label = if pamu_adapter_support::auth::detect_named_env_var(
+        environment,
+        &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
     )
-    .await
-    else {
-        return ProviderAuthStatus::Unknown { detail: None };
+    .is_some()
+    {
+        "Anthropic API Key"
+    } else if is_truthy_env_flag(environment, "CLAUDE_CODE_USE_BEDROCK") {
+        "AWS Bedrock"
+    } else if is_truthy_env_flag(environment, "CLAUDE_CODE_USE_VERTEX") {
+        "Google Vertex AI"
+    } else {
+        return None;
     };
-    let stdout = String::from_utf8_lossy(&stdout_bytes);
-    let stderr = String::from_utf8_lossy(&stderr_bytes);
-    parse_auth_status_output(status.success(), &stdout, &stderr)
+    Some(ProviderAuthStatus::Authenticated {
+        label: Some(label.into()),
+        account: None,
+    })
 }
 
 /// Parses `claude auth status` JSON or text output into a secret-free authentication status.

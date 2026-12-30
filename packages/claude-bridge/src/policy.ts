@@ -1,15 +1,15 @@
 // Claude Code permission policy resolver: maps Pamu's four PermissionModes to SDK query options,
-// enforces fail-closed bypass downgrade when local Claude settings forbid bypass, and derives
-// a deterministic policy key so mode changes trigger clean query restart-and-resume.
-import { homedir } from "node:os";
+// consults the official SDK `resolveSettings()` engine for bypass/auto restrictions (with a short
+// TTL cache so Windows registry checks do not repeat per turn), and derives deterministic policy keys.
 import path from "node:path";
-import type {
-  Options as ClaudeQueryOptions,
-  PermissionMode as SdkPermissionMode,
+import {
+  type Options as ClaudeQueryOptions,
+  resolveSettings,
+  type PermissionMode as SdkPermissionMode,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { PermissionMode, TurnInput } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { z } from "zod";
-import { readBoundedRegularFile } from "./attachments";
 
 // Read-only built-in Claude tools permitted while the thread is in `read_only` mode.
 export const CLAUDE_READ_ONLY_TOOLS = [
@@ -94,34 +94,15 @@ function extractBypassRestrictions(raw: unknown): ClaudeBypassAvailability {
   return { bypassDisabled, autoDisabled };
 }
 
-const MAX_CLAUDE_SETTINGS_BYTES = 1024 * 1024;
+export const BYPASS_CACHE_TTL_MS = 15_000;
+export const MAX_BYPASS_CACHE_ENTRIES = 32;
+const bypassCache = new LRUCache<string, ClaudeBypassAvailability>({
+  max: MAX_BYPASS_CACHE_ENTRIES,
+  ttl: BYPASS_CACHE_TTL_MS,
+});
 
-// Reads one optional Claude settings JSON file, failing closed (bypassDisabled: true) if corrupt or unreadable.
-async function readBypassFile(
-  filePath: string,
-): Promise<ClaudeBypassAvailability> {
-  try {
-    const result = await readBoundedRegularFile(
-      filePath,
-      MAX_CLAUDE_SETTINGS_BYTES,
-    );
-    if (!result.ok) {
-      return { bypassDisabled: true, autoDisabled: false };
-    }
-    const parsed: unknown = JSON.parse(result.bytes.toString("utf8"));
-    return extractBypassRestrictions(parsed);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      return { bypassDisabled: false, autoDisabled: false };
-    }
-    // Fail closed when an existing settings file cannot be parsed or read.
-    return { bypassDisabled: true, autoDisabled: false };
-  }
-}
-
-// Inspects user and workspace Claude settings for fail-closed bypass/auto disable flags.
-// Workspace files are read strictly as bounded JSON for downward-only restrictions.
+// Inspects effective Claude settings via the official SDK `resolveSettings()` helper, skipping
+// corrupt/empty files naturally instead of fail-closing `full_access`.
 export async function resolveClaudeBypassAvailability(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -137,19 +118,48 @@ export async function resolveClaudeBypassAvailability(
         envDisableAuto === "disable",
     };
   }
-  const configRoot =
-    env.CLAUDE_CONFIG_DIR?.trim() || path.join(homedir(), ".claude");
-  const candidates = [
-    path.join(configRoot, "settings.json"),
-    path.join(configRoot, "remote-settings.json"),
-    path.join(cwd, ".claude", "settings.json"),
-    path.join(cwd, ".claude", "settings.local.json"),
-  ];
-  const results = await Promise.all(candidates.map(readBypassFile));
-  return {
-    bypassDisabled: results.some((item) => item.bypassDisabled),
-    autoDisabled: results.some((item) => item.autoDisabled),
+  const resolvedCwd = path.resolve(cwd);
+  const envConfigDir = env.CLAUDE_CONFIG_DIR?.trim() ?? "";
+  const processConfigDir = process.env.CLAUDE_CONFIG_DIR?.trim() ?? "";
+  // SDK `resolveSettings()` reads `process.env.CLAUDE_CONFIG_DIR`, so skip caching on divergent overrides.
+  const canUseCache = envConfigDir === processConfigDir;
+  const cacheKey = `${resolvedCwd}::${envConfigDir}`;
+  if (canUseCache) {
+    const cached = bypassCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
+
+  let value: ClaudeBypassAvailability = {
+    bypassDisabled: false,
+    autoDisabled: false,
   };
+  try {
+    const resolved = await resolveSettings({
+      cwd: resolvedCwd,
+      settingSources: ["user", "project", "local"],
+    });
+    const effective = extractBypassRestrictions(resolved.effective);
+    const sourceFlags = resolved.sources.map((src) =>
+      extractBypassRestrictions(src.settings),
+    );
+    value = {
+      bypassDisabled:
+        effective.bypassDisabled ||
+        sourceFlags.some((item) => item.bypassDisabled),
+      autoDisabled:
+        effective.autoDisabled || sourceFlags.some((item) => item.autoDisabled),
+    };
+  } catch {
+    // Do not cache transient inspection failures as fail-open; let CLI `system/init` stay authoritative.
+    return { bypassDisabled: false, autoDisabled: false };
+  }
+
+  if (canUseCache) {
+    bypassCache.set(cacheKey, value);
+  }
+  return value;
 }
 
 // Validates an optional reasoning effort string against the Claude SDK's supported effort levels.
@@ -172,7 +182,46 @@ function normalizeClaudeEffort(
   }
 }
 
-// Compiles a Pamu TurnInput into a concrete Claude SDK query policy with fail-closed downgrade protection.
+// Maps an effective Claude SDK permission mode back to Pamu's canonical PermissionMode.
+export function sdkPermissionModeToPamuMode(
+  sdkMode: SdkPermissionMode,
+): PermissionMode {
+  switch (sdkMode) {
+    case "bypassPermissions":
+      return "full_access";
+    case "acceptEdits":
+      return "auto_edit";
+    case "plan":
+      return "read_only";
+    default:
+      return "ask";
+  }
+}
+
+// Builds deterministic policy cache keys for idle-query reuse and permission hot-switch checks.
+export function buildClaudePolicyKeys(params: {
+  mode: PermissionMode;
+  sdkPermissionMode: SdkPermissionMode;
+  readOnly: boolean;
+  allowDangerouslySkipPermissions: boolean;
+  effort: ClaudeQueryOptions["effort"] | undefined;
+  modelId: string | undefined;
+}): { baseKey: string; key: string } {
+  const baseKey = JSON.stringify({
+    mode: params.mode,
+    sdkPermissionMode: params.sdkPermissionMode,
+    readOnly: params.readOnly,
+    allowDangerouslySkipPermissions: params.allowDangerouslySkipPermissions,
+    effort: params.effort ?? null,
+  });
+  const key = JSON.stringify({
+    baseKey,
+    modelId: params.modelId ?? null,
+  });
+  return { baseKey, key };
+}
+
+// Compiles a Pamu TurnInput into a concrete Claude SDK query policy with bypass downgrade checks.
 export async function resolveClaudeQueryPolicy(
   input: TurnInput,
   cwd: string,
@@ -213,23 +262,22 @@ export async function resolveClaudeQueryPolicy(
     }
   }
 
-  const baseKey = JSON.stringify({
-    mode,
+  const effectiveMode: PermissionMode = downgradedFromBypass
+    ? sdkPermissionModeToPamuMode(sdkPermissionMode)
+    : mode;
+  const { baseKey, key } = buildClaudePolicyKeys({
+    mode: effectiveMode,
     sdkPermissionMode,
     readOnly,
     allowDangerouslySkipPermissions,
-    effort: effort ?? null,
-  });
-
-  const key = JSON.stringify({
-    baseKey,
-    modelId: modelId ?? null,
+    effort,
+    modelId,
   });
 
   return {
     key,
     baseKey,
-    mode,
+    mode: effectiveMode,
     sdkPermissionMode,
     readOnly,
     allowDangerouslySkipPermissions,

@@ -1,9 +1,6 @@
 // Instance-scoped Claude bridge session owning command dispatch, policy reconciliation,
 // atomic turn activation, and deterministic shutdown without process-global mutable state.
-import type {
-  SDKUserMessage,
-  PermissionMode as SdkPermissionMode,
-} from "@anthropic-ai/claude-agent-sdk";
+import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type {
   ProviderCommand as Command,
   PermissionMode,
@@ -21,22 +18,6 @@ import {
 } from "./context";
 import { openQuery, reconcileIdleQueryForPolicy } from "./query";
 
-// Maps an effective Claude SDK permission mode back to Pamu's canonical PermissionMode.
-function sdkPermissionModeToPamuMode(
-  sdkMode: SdkPermissionMode,
-): PermissionMode {
-  switch (sdkMode) {
-    case "bypassPermissions":
-      return "full_access";
-    case "acceptEdits":
-      return "auto_edit";
-    case "plan":
-      return "read_only";
-    default:
-      return "ask";
-  }
-}
-
 // Emits a structured notice whenever local/enterprise policy downgrades bypass mode.
 function emitPermissionDowngradeNotice(
   ctx: BridgeSessionState,
@@ -51,7 +32,7 @@ function emitPermissionDowngradeNotice(
     notice: {
       kind: "permission_downgraded",
       requestedMode,
-      effectiveMode: sdkPermissionModeToPamuMode(policy.sdkPermissionMode),
+      effectiveMode: policy.mode,
     },
   });
 }
@@ -251,7 +232,14 @@ export class ClaudeBridgeSession {
           ctx.cwd,
           ctx.env,
         );
-        return { requestedMode, policy, content: compactPrompt };
+        return {
+          requestedMode,
+          policy,
+          content: compactPrompt,
+          afterActivate: (activePolicy) => {
+            ctx.activePermissionMode = activePolicy.mode;
+          },
+        };
       },
     });
   }

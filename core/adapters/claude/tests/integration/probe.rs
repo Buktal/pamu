@@ -143,20 +143,18 @@ async fn reports_independent_node_bridge_and_cli_diagnostics() {
             diagnostics: Some(items),
             ..
         } => {
-            let by_code: std::collections::HashMap<_, _> = items
-                .iter()
-                .map(|i| (i.code.as_str(), i.severity))
-                .collect();
+            let by_code: std::collections::HashMap<_, _> =
+                items.iter().map(|i| (i.code, i.severity)).collect();
             assert_eq!(
-                by_code.get("claude_node"),
+                by_code.get(&pamu_provider_api::ProviderDiagnosticCode::ClaudeNodeReady),
                 Some(&ProviderDiagnosticSeverity::Info)
             );
             assert_eq!(
-                by_code.get("claude_bridge"),
+                by_code.get(&pamu_provider_api::ProviderDiagnosticCode::ClaudeBridgeMissing),
                 Some(&ProviderDiagnosticSeverity::Error)
             );
             assert_eq!(
-                by_code.get("claude_cli"),
+                by_code.get(&pamu_provider_api::ProviderDiagnosticCode::ClaudeCliReady),
                 Some(&ProviderDiagnosticSeverity::Info)
             );
         }
@@ -183,20 +181,18 @@ async fn reports_independent_node_bridge_and_cli_diagnostics() {
             diagnostics: Some(items),
             ..
         } => {
-            let by_code: std::collections::HashMap<_, _> = items
-                .iter()
-                .map(|i| (i.code.as_str(), i.severity))
-                .collect();
+            let by_code: std::collections::HashMap<_, _> =
+                items.iter().map(|i| (i.code, i.severity)).collect();
             assert_eq!(
-                by_code.get("claude_node"),
+                by_code.get(&pamu_provider_api::ProviderDiagnosticCode::ClaudeNodeReady),
                 Some(&ProviderDiagnosticSeverity::Info)
             );
             assert_eq!(
-                by_code.get("claude_bridge"),
+                by_code.get(&pamu_provider_api::ProviderDiagnosticCode::ClaudeBridgeReady),
                 Some(&ProviderDiagnosticSeverity::Info)
             );
             assert_eq!(
-                by_code.get("claude_cli"),
+                by_code.get(&pamu_provider_api::ProviderDiagnosticCode::ClaudeCliReady),
                 Some(&ProviderDiagnosticSeverity::Info)
             );
         }

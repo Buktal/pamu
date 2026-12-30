@@ -18,7 +18,7 @@ import type { QueryRun } from "./query";
 /** Narrow structural subset of the Claude SDK `Query` handle consumed by `ClaudeBridgeSession`. */
 export type ClaudeQueryLike = AsyncIterable<SDKMessage> &
   Pick<Query, "setModel" | "supportedModels" | "supportedCommands"> &
-  Partial<Pick<Query, "stopTask">>;
+  Partial<Pick<Query, "stopTask" | "setPermissionMode">>;
 
 /** Injectable factory signature matching `@anthropic-ai/claude-agent-sdk`'s `query`. */
 export type ClaudeQueryFn = (

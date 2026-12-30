@@ -23,10 +23,13 @@ pub(crate) fn build_claude_mcp_servers_value(policy: &SessionMcpPolicy) -> Optio
     }
     let mut map = Map::new();
     for server in &policy.external_mcp_servers {
+        // Skip workspace `.mcp.json` entries so Claude's native `settingSources: ["project"]`
+        // remains their single loader (disabled/shadowed entries are blocked via `disabledMcpjsonServers`).
+        if server.id.starts_with("workspace:") {
+            continue;
+        }
         let entry = match &server.transport {
-            HydratedExternalMcpTransport::Stdio {
-                command, args, env, ..
-            } => {
+            HydratedExternalMcpTransport::Stdio { command, args, env } => {
                 let mut obj = Map::new();
                 obj.insert("type".into(), json!("stdio"));
                 obj.insert("command".into(), json!(command));
@@ -36,7 +39,7 @@ pub(crate) fn build_claude_mcp_servers_value(policy: &SessionMcpPolicy) -> Optio
                 if !env.is_empty() {
                     let env_map: Map<String, Value> = env
                         .iter()
-                        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                        .map(|entry| (entry.name.clone(), Value::String(entry.value.clone())))
                         .collect();
                     obj.insert("env".into(), Value::Object(env_map));
                 }
@@ -49,7 +52,7 @@ pub(crate) fn build_claude_mcp_servers_value(policy: &SessionMcpPolicy) -> Optio
         };
         map.insert(server.name.clone(), entry);
     }
-    Some(Value::Object(map))
+    (!map.is_empty()).then_some(Value::Object(map))
 }
 
 /// Builds one Claude SDK `http` or `sse` MCP server config object with optional Bearer header.
