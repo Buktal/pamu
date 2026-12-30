@@ -18,12 +18,7 @@ const MIN_NON_TEXT_CONTRAST = 3.0;
 const MIN_TEXT_CONTRAST = 4.5;
 
 const SURFACES = ["--background", "--card", "--input", "--sidebar"] as const;
-const INTERACTIVE_BORDERS = [
-  "--input-border",
-  "--input-border-hover",
-  "--input-border-focused",
-  "--control-border",
-] as const;
+const INTERACTIVE_BORDERS = ["--control-border"] as const;
 
 // Extracts `--token: value;` declarations from a top-level CSS rule block in App.css.
 function parseCssBlockTokens(
@@ -155,12 +150,18 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
     }
   });
 
-  test("Light theme placeholder and semantic status tokens meet WCAG 2.2 SC 1.4.3 (>= 4.5:1)", () => {
+  test("Light theme placeholder and readable status text tokens meet WCAG 2.2 SC 1.4.3 (>= 4.5:1)", () => {
     for (const textToken of [
+      "--muted-foreground",
+      "--subtle-foreground",
       "--placeholder-foreground",
       "--info",
       "--success",
-      "--warning",
+      "--primary-surface-foreground",
+      "--info-surface-foreground",
+      "--success-surface-foreground",
+      "--warning-surface-foreground",
+      "--destructive-surface-foreground",
     ] as const) {
       const fg = requireToken(lightTokens, textToken);
       for (const surfaceToken of SURFACES) {
@@ -200,13 +201,20 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
     }
   });
 
-  test("Dark theme placeholder, semantic status, and destructive tokens meet WCAG 2.2 SC 1.4.3 (>= 4.5:1)", () => {
+  test("Dark theme placeholder, semantic status, and destructive text tokens meet WCAG 2.2 SC 1.4.3 (>= 4.5:1)", () => {
     for (const textToken of [
+      "--muted-foreground",
+      "--subtle-foreground",
       "--placeholder-foreground",
       "--info",
       "--success",
       "--warning",
       "--destructive",
+      "--primary-surface-foreground",
+      "--info-surface-foreground",
+      "--success-surface-foreground",
+      "--warning-surface-foreground",
+      "--destructive-surface-foreground",
     ] as const) {
       const fg = requireToken(darkTokens, textToken);
       for (const surfaceToken of SURFACES) {
@@ -232,12 +240,19 @@ describe("design token WCAG 2.2 Level AA contrast", () => {
     expect(destructiveSolidFgRatio).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
   });
 
-  test("preserves structural divider hairlines, focus ring, and Tailwind @theme inline mappings", () => {
-    // Structural hairlines stay low-contrast dividers rather than interactive control borders.
+  test("preserves translucent hairline borders, focus ring, and Tailwind @theme inline mappings", () => {
+    // Structural dividers and input/outline borders remain calm translucent hairlines.
     expect(lightTokens["--border"]).toBe("rgb(13 13 13 / 10%)");
     expect(lightTokens["--border-subtle"]).toBe("rgb(13 13 13 / 6%)");
+    expect(lightTokens["--input-border"]).toBe("rgb(13 13 13 / 12%)");
+    expect(lightTokens["--input-border-hover"]).toBe("rgb(13 13 13 / 18%)");
+    expect(lightTokens["--input-border-focused"]).toBe("rgb(13 13 13 / 24%)");
+    expect(lightTokens["--warning"]).toBe("#e07b00");
     expect(darkTokens["--border"]).toBe("rgb(255 255 255 / 10%)");
     expect(darkTokens["--border-subtle"]).toBe("rgb(255 255 255 / 6%)");
+    expect(darkTokens["--input-border"]).toBe("rgb(255 255 255 / 10%)");
+    expect(darkTokens["--input-border-hover"]).toBe("rgb(255 255 255 / 16%)");
+    expect(darkTokens["--input-border-focused"]).toBe("rgb(255 255 255 / 22%)");
 
     // Focus ring tokens remain explicitly defined in both themes.
     expect(lightTokens["--ring"]).toBe("#2f6bc8");

@@ -136,9 +136,8 @@ describe("components/ composition layer", () => {
       createElement(Button, { type: "button", variant: "outline" }, "Add"),
     );
     expect(outline).toContain("bg-transparent");
-    expect(outline).toContain("border-control-border");
-    expect(outline).toContain("hover:border-input-border-hover");
-    expect(outline).not.toContain("border-border");
+    expect(outline).toContain("border-border");
+    expect(outline).toContain("hover:border-border-hover");
     expect(outline).toContain("hover:bg-hover");
     expect(outline).not.toContain("bg-primary");
 
