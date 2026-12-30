@@ -379,4 +379,35 @@ describe("ArchiveManagementSection", () => {
     );
     expect(htmlInvalid45).toContain("After 30 days");
   });
+
+  test("renders workspace groups inside one unified SettingsCard with a warning badge strictly for unavailable workspaces", async () => {
+    const unavailableWorkspace: Workspace = {
+      ...WS_TWO,
+      available: false,
+    };
+    const html = await renderArchive(
+      "zh-CN",
+      createElement(ArchiveManagementSection),
+      {
+        workspaces: [WS_ONE, unavailableWorkspace],
+        archivedThreads: [
+          makeArchivedThread({ id: "t-1", workspaceId: "ws-1" }),
+          makeArchivedThread({
+            id: "t-2",
+            workspaceId: "ws-2",
+            workspace: unavailableWorkspace.path,
+          }),
+        ],
+      },
+    );
+
+    expect(html).toContain('data-testid="archive-groups-card"');
+    expect(html).toContain('data-slot="badge"');
+    expect(html).toContain("路径已失效");
+    const toggleMarkup =
+      html.match(/<button[^>]*data-testid="archive-group-toggle"[^>]*>/)?.[0] ??
+      "";
+    expect(toggleMarkup).not.toBe("");
+    expect(toggleMarkup).not.toContain("aria-expanded:bg-hover");
+  });
 });

@@ -27,6 +27,7 @@ import {
 } from "@/agent/client";
 import { Button } from "@/components/Button";
 import {
+  SettingsCard,
   SettingsDashedEmptyState,
   SettingsPageHeader,
   SettingsResourceGroupHeader,
@@ -160,7 +161,7 @@ function ArchiveResults({
     );
   }
   return (
-    <div className="flex flex-col gap-4">
+    <SettingsCard testId="archive-groups-card" className="divide-border">
       {groups.map((group) => (
         <ArchiveGroupCard
           key={group.key}
@@ -192,7 +193,7 @@ function ArchiveResults({
           actions={actions}
         />
       ))}
-    </div>
+    </SettingsCard>
   );
 }
 
@@ -221,7 +222,7 @@ function ArchiveListHeader({
             type="button"
             data-testid="archive-delete-all"
             variant="destructive-outline"
-            size="lg"
+            size="default"
             disabled={disabled}
             onClick={() =>
               onRequestBatchDelete({

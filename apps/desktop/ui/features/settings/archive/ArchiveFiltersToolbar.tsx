@@ -4,9 +4,8 @@
  * without decorative icons inside the select triggers.
  */
 import type { ArchivedThreadSort } from "@pamu/contracts";
-import { cn } from "cn";
 import { Search, X } from "lucide-react";
-import { useId, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AppInputGroup,
@@ -41,7 +40,7 @@ export interface ArchiveFiltersToolbarProps {
   onWorkspaceFilterChange: (value: string) => void;
 }
 
-// Renders the search input, external sort label + AppSelect, and conditional workspace filter.
+// Renders the single-row search input, conditional workspace filter, and sort selector.
 export function ArchiveFiltersToolbar({
   query,
   sort,
@@ -52,7 +51,6 @@ export function ArchiveFiltersToolbar({
   onWorkspaceFilterChange,
 }: ArchiveFiltersToolbarProps) {
   const { t } = useTranslation();
-  const sortId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const showWorkspaceFilter =
@@ -113,19 +111,9 @@ export function ArchiveFiltersToolbar({
   return (
     <div
       data-testid="archive-filters"
-      className={cn(
-        "grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2",
-        showWorkspaceFilter
-          ? "lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,13rem)]"
-          : "lg:grid-cols-[minmax(0,1fr)_auto]",
-      )}
+      className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap"
     >
-      <AppInputGroup
-        className={cn(
-          "h-8 rounded-lg sm:col-span-2 lg:col-span-1",
-          !showWorkspaceFilter && "sm:col-span-1",
-        )}
-      >
+      <AppInputGroup className="h-8 min-w-48 flex-1 rounded-lg">
         <InputGroupAddon align="inline-start">
           <Search className="size-4 text-subtle-foreground" />
         </InputGroupAddon>
@@ -159,35 +147,28 @@ export function ArchiveFiltersToolbar({
         )}
       </AppInputGroup>
 
-      <div className="flex min-w-0 items-center justify-end gap-2">
-        <label
-          htmlFor={sortId}
-          className="shrink-0 text-sm text-muted-foreground"
-        >
-          {t("archive.sortLabel")}
-        </label>
+      <div className="flex shrink-0 items-center gap-2">
+        {showWorkspaceFilter && (
+          <AppSelect
+            value={effectiveWorkspaceFilter}
+            onValueChange={onWorkspaceFilterChange}
+            options={workspaceSelectOptions}
+            ariaLabel={t("archive.workspaceFilterLabel")}
+            testId="archive-workspace-filter"
+            triggerClassName="w-40 sm:w-44"
+            popupClassName="min-w-52"
+          />
+        )}
+
         <AppSelect
-          id={sortId}
           value={sort}
           onValueChange={onSortChange}
           options={sortSelectOptions}
           ariaLabel={t("archive.sortLabel")}
           testId="archive-sort"
-          triggerClassName="w-36"
+          triggerClassName="w-40"
         />
       </div>
-
-      {showWorkspaceFilter && (
-        <AppSelect
-          value={effectiveWorkspaceFilter}
-          onValueChange={onWorkspaceFilterChange}
-          options={workspaceSelectOptions}
-          ariaLabel={t("archive.workspaceFilterLabel")}
-          testId="archive-workspace-filter"
-          triggerClassName="w-full"
-          popupClassName="min-w-56"
-        />
-      )}
     </div>
   );
 }
