@@ -25,9 +25,6 @@ export interface BrowserPreviewPaneProps {
 // Renders one right-pane built-in browser tab bound to a native child WebView stage.
 export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
   const { t } = useTranslation();
-  const ctrl = useBrowserPaneController(tab);
-  const isBlank = tab.url === DEFAULT_BROWSER_URL;
-  const canInteractWithPage = !isBlank && ctrl.errorMessage === null;
   const sourceFile = tab.sourceFile ?? null;
   const handleViewSource = sourceFile
     ? () => {
@@ -55,6 +52,12 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
         });
       }
     : undefined;
+  const ctrl = useBrowserPaneController(tab, {
+    onViewSource: handleViewSource,
+    onRevealFile: handleRevealFile,
+  });
+  const isBlank = tab.url === DEFAULT_BROWSER_URL;
+  const canInteractWithPage = !isBlank && ctrl.errorMessage === null;
 
   return (
     <section
@@ -78,6 +81,7 @@ export function BrowserPreviewPane({ tab }: BrowserPreviewPaneProps) {
         onOpenExternal={ctrl.openCurrentExternal}
         onViewSource={handleViewSource}
         onRevealFile={handleRevealFile}
+        onOpenNativeMoreMenu={ctrl.openNativeMoreMenu}
       />
 
       {ctrl.isPickingElement && (

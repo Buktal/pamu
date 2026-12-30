@@ -131,6 +131,9 @@ export const commands = {
 	/** Closes and disposes the native child WebView associated with `tab_id`. */
 	shellBrowserClose: (tabId: string, options?: InvokeOptions) =>
 		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_close", { tabId }, options)),
+	/** Displays an OS-native popup menu for the right-pane browser toolbar without hiding the child WebView. */
+	shellBrowserPopupMoreMenu: (tabId: string, x: number, y: number, items: BrowserMoreMenuItem[], options?: InvokeOptions) =>
+		typedError<null, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_popup_more_menu", { tabId, x, y, items }, options)),
 	/** Registers a workspace `.html`/`.htm` entry on the loopback preview server and returns its URL. */
 	shellBrowserPrepareWorkspaceFile: (workspaceId: string, relativePath: string, worktreePath: string | null, options?: InvokeOptions) =>
 		typedError<string, CommandFailureEnvelope>(__TAURI_INVOKE("shell_browser_prepare_workspace_file", { workspaceId, relativePath, worktreePath }, options)),
@@ -912,8 +915,19 @@ export type BranchPullRequestStatusRequest = {
 	forceRefresh?: boolean,
 };
 
+/**  Action identifier for an item in the right-pane browser toolbar's native "more actions" menu. */
+export type BrowserMoreMenuAction = "view_source" | "open_external" | "reveal_file";
+
+/**  One localized menu item passed from the frontend to the native browser toolbar popup menu. */
+export type BrowserMoreMenuItem = {
+	action: BrowserMoreMenuAction,
+	label: string,
+	enabled: boolean,
+	separatorBefore: boolean,
+};
+
 /**  Backend push event emitted on `pamu://browser-preview-event` for one browser preview tab. */
-export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string };
+export type BrowserPreviewEventPayload = { type: "navigated"; tabId: string; url: string; isLoading: boolean } | { type: "title_changed"; tabId: string; title: string } | { type: "element_picked"; tabId: string; element: PickedWebElement } | { type: "picker_cancelled"; tabId: string } | { type: "more_menu_action"; tabId: string; action: BrowserMoreMenuAction };
 
 /**  Typed backend push event for `pamu://browser-preview-event`. */
 export type BrowserPreviewPushEvent = BrowserPreviewEventPayload;

@@ -244,7 +244,7 @@ describe("ThreadActionMenuItems & TitleBar integration", () => {
     ]) {
       expect(html).toContain(`data-testid="${id}"`);
     }
-    expect(html).toContain("在访达中打开");
+    expect(html).toContain("在访达中显示");
     expect(html).toContain(
       'data-testid="thread-menu-delete" data-variant="destructive"',
     );
@@ -271,7 +271,7 @@ describe("ThreadActionMenuItems & TitleBar integration", () => {
     expect(runningHtml).toContain(
       'data-testid="thread-menu-archive" data-variant="default" data-disabled="true"',
     );
-    expect(runningHtml).toContain("在资源管理器中打开");
+    expect(runningHtml).toContain("在文件资源管理器中显示");
 
     const archivedHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
@@ -292,7 +292,7 @@ describe("ThreadActionMenuItems & TitleBar integration", () => {
     );
     expect(archivedHtml).toContain('data-testid="thread-menu-restore"');
     expect(archivedHtml).not.toContain('data-testid="thread-menu-archive"');
-    expect(archivedHtml).toContain("在文件管理器中打开");
+    expect(archivedHtml).toContain("在文件管理器中显示");
   });
 
   test("TitleBar renders title-adjacent ··· trigger, permanent Chat/Trace switch, and hides chat Search in Trace mode", () => {

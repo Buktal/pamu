@@ -14,6 +14,7 @@ import type {
   BatchThreadDeletePreview,
   BranchPullRequestStatus,
   BranchPullRequestStatusRequest,
+  BrowserMoreMenuItem,
   BrowserPreviewEventPayload,
   BrowserViewportBounds,
   CheckpointDiffRequest,
@@ -710,6 +711,12 @@ export interface ShellTransport {
   startBrowserElementPicker(tabId: string): Promise<void>;
   cancelBrowserElementPicker(tabId: string): Promise<void>;
   closeBrowserPreview(tabId: string): Promise<void>;
+  popupBrowserMoreMenu(params: {
+    tabId: string;
+    x: number;
+    y: number;
+    items: BrowserMoreMenuItem[];
+  }): Promise<void>;
   prepareBrowserWorkspaceFile(params: {
     workspaceId: string;
     relativePath: string;

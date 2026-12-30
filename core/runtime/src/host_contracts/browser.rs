@@ -73,6 +73,46 @@ pub struct PickedWebElement {
     pub computed_style: PickedWebElementStyle,
 }
 
+/// Action identifier for an item in the right-pane browser toolbar's native "more actions" menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserMoreMenuAction {
+    ViewSource,
+    OpenExternal,
+    RevealFile,
+}
+
+impl BrowserMoreMenuAction {
+    /// Returns the stable wire identifier used inside native popup menu item IDs.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ViewSource => "view_source",
+            Self::OpenExternal => "open_external",
+            Self::RevealFile => "reveal_file",
+        }
+    }
+
+    /// Parses a wire identifier back into a `BrowserMoreMenuAction`.
+    pub fn from_str_id(value: &str) -> Option<Self> {
+        match value {
+            "view_source" => Some(Self::ViewSource),
+            "open_external" => Some(Self::OpenExternal),
+            "reveal_file" => Some(Self::RevealFile),
+            _ => None,
+        }
+    }
+}
+
+/// One localized menu item passed from the frontend to the native browser toolbar popup menu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserMoreMenuItem {
+    pub action: BrowserMoreMenuAction,
+    pub label: String,
+    pub enabled: bool,
+    pub separator_before: bool,
+}
+
 /// Backend push event emitted on `pamu://browser-preview-event` for one browser preview tab.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -92,4 +132,9 @@ pub enum BrowserPreviewEventPayload {
     },
     #[serde(rename_all = "camelCase")]
     PickerCancelled { tab_id: String },
+    #[serde(rename_all = "camelCase")]
+    MoreMenuAction {
+        tab_id: String,
+        action: BrowserMoreMenuAction,
+    },
 }

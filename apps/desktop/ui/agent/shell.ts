@@ -4,6 +4,7 @@
  */
 import {
   BROWSER_PREVIEW_EVENT,
+  type BrowserMoreMenuItem,
   type BrowserPreviewEventPayload,
   type BrowserViewportBounds,
   EXIT_PROMPT_EVENT,
@@ -432,6 +433,24 @@ export const closeBrowserPreview = bindCommand(
   "closeBrowserPreview",
   (tabId: string) =>
     unwrapVoidCommand(() => ipcCommands.shellBrowserClose(tabId)),
+);
+
+export const popupBrowserMoreMenu = bindCommand(
+  "popupBrowserMoreMenu",
+  (params: {
+    tabId: string;
+    x: number;
+    y: number;
+    items: BrowserMoreMenuItem[];
+  }) =>
+    unwrapVoidCommand(() =>
+      ipcCommands.shellBrowserPopupMoreMenu(
+        params.tabId,
+        params.x,
+        params.y,
+        params.items,
+      ),
+    ),
 );
 
 export const prepareBrowserWorkspaceFile = bindCommand(

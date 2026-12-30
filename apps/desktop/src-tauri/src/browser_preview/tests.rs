@@ -3,7 +3,10 @@
 
 use std::fs;
 
-use pamu_agent_runtime::host_contracts::{BrowserViewportBounds, MAX_BROWSER_LOCAL_ASSET_BYTES};
+use pamu_agent_runtime::host_contracts::{
+    BrowserMoreMenuAction, BrowserMoreMenuItem, BrowserViewportBounds,
+    MAX_BROWSER_LOCAL_ASSET_BYTES,
+};
 use tauri::Url;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -15,6 +18,10 @@ use super::{
         AppliedWebviewState, PhysicalBoundsRect, compute_physical_bounds, plan_webview_bounds_ops,
     },
     local_server::LocalPreviewServer,
+    more_menu::{
+        BrowserMoreMenuController, format_more_menu_item_id, parse_more_menu_item_id,
+        validate_more_menu_request,
+    },
     picker_script::{PickerPollStatus, parse_picker_poll_output},
     url_policy::{
         MAX_BROWSER_URL_CHARS, is_allowed_child_navigation, tab_id_to_webview_label,
@@ -311,4 +318,82 @@ fn webview_bounds_planner_skips_redundant_show_hide_and_unchanged_rects() {
     assert_eq!(hidden_again.set_bounds, None);
     assert!(!hidden_again.show);
     assert!(!hidden_again.hide);
+}
+
+#[test]
+fn more_menu_item_ids_and_validation_enforce_bounds_and_one_shot_consumption() {
+    let id = format_more_menu_item_id(7, BrowserMoreMenuAction::OpenExternal);
+    assert_eq!(
+        parse_more_menu_item_id(&id),
+        Some((7, BrowserMoreMenuAction::OpenExternal))
+    );
+    assert_eq!(parse_more_menu_item_id("quit-app"), None);
+    assert_eq!(
+        parse_more_menu_item_id("browser-more:abc:view_source"),
+        None
+    );
+    assert_eq!(parse_more_menu_item_id("browser-more:1:unknown"), None);
+
+    let valid_items = vec![
+        BrowserMoreMenuItem {
+            action: BrowserMoreMenuAction::ViewSource,
+            label: "View source".into(),
+            enabled: true,
+            separator_before: false,
+        },
+        BrowserMoreMenuItem {
+            action: BrowserMoreMenuAction::OpenExternal,
+            label: "Open in default browser".into(),
+            enabled: true,
+            separator_before: false,
+        },
+        BrowserMoreMenuItem {
+            action: BrowserMoreMenuAction::RevealFile,
+            label: "Reveal in Finder".into(),
+            enabled: true,
+            separator_before: true,
+        },
+    ];
+    assert!(validate_more_menu_request(1120.0, 88.0, &valid_items).is_ok());
+    assert!(validate_more_menu_request(f64::NAN, 88.0, &valid_items).is_err());
+    assert!(validate_more_menu_request(100.0, 88.0, &[]).is_err());
+    assert!(
+        validate_more_menu_request(
+            100.0,
+            88.0,
+            &[BrowserMoreMenuItem {
+                action: BrowserMoreMenuAction::OpenExternal,
+                label: "   ".into(),
+                enabled: true,
+                separator_before: false,
+            }]
+        )
+        .is_err()
+    );
+
+    let controller = BrowserMoreMenuController::default();
+    let (seq1, attach1) = controller.reserve_menu_slot("browser:tab-1".into());
+    assert!(attach1);
+    let (seq2, attach2) = controller.reserve_menu_slot("browser:tab-2".into());
+    assert!(!attach2);
+    assert_ne!(seq1, seq2);
+
+    // Stale sequence from the superseded menu is ignored.
+    assert_eq!(
+        controller.consume_menu_event(&format_more_menu_item_id(
+            seq1,
+            BrowserMoreMenuAction::ViewSource,
+        )),
+        None
+    );
+    // Active sequence consumes once and rejects duplicate delivery.
+    let active_id = format_more_menu_item_id(seq2, BrowserMoreMenuAction::RevealFile);
+    assert_eq!(
+        controller.consume_menu_event(&active_id),
+        Some((
+            "browser:tab-2".to_string(),
+            BrowserMoreMenuAction::RevealFile
+        ))
+    );
+    assert_eq!(controller.consume_menu_event(&active_id), None);
 }

@@ -3,6 +3,7 @@
 
 mod bounds;
 mod local_server;
+mod more_menu;
 mod picker_script;
 mod url_policy;
 
@@ -17,7 +18,7 @@ use std::{
 };
 
 use pamu_agent_runtime::host_contracts::{
-    BrowserPreviewEventPayload, BrowserViewportBounds, MAX_OPEN_BROWSER_TABS,
+    BrowserMoreMenuItem, BrowserPreviewEventPayload, BrowserViewportBounds, MAX_OPEN_BROWSER_TABS,
 };
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Url, Webview, Window,
@@ -90,6 +91,7 @@ impl Drop for ApplyingBoundsGuard {
 pub struct BrowserPreviewManager {
     state: Arc<Mutex<BrowserPreviewState>>,
     local_server: LocalPreviewServer,
+    more_menu: more_menu::BrowserMoreMenuController,
 }
 
 impl BrowserPreviewManager {
@@ -333,8 +335,24 @@ impl BrowserPreviewManager {
         Ok(())
     }
 
+    /// Displays an OS-native popup menu anchored below the browser toolbar's "more actions" button.
+    pub(crate) async fn popup_more_menu(
+        &self,
+        window: Window,
+        app_handle: AppHandle,
+        tab_id: String,
+        x: f64,
+        y: f64,
+        items: Vec<BrowserMoreMenuItem>,
+    ) -> Result<(), &'static str> {
+        self.more_menu
+            .popup(window, app_handle, tab_id, x, y, items)
+            .await
+    }
+
     /// Aborts active picker polls, shuts down the loopback server, and optionally closes WebViews.
     pub(crate) fn shutdown(&self, close_child_webviews: bool) {
+        self.more_menu.clear_active();
         let entries: Vec<BrowserTabEntry> = {
             let mut guard = self.state.lock().expect("browser preview lock poisoned");
             guard.creating.clear();
