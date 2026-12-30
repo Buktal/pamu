@@ -117,6 +117,7 @@ export const threadsLocale = defineLocaleBundle({
       streamErrorFallback: "无法连接到对话，请点击重新连接。",
       streamRetryAction: "重新连接",
       providerNoticeDismissAction: "关闭提示",
+      providerNoticeOpenExternalMcpSettings: "打开外部 MCP 设置",
       providerNoticePermissionDowngradedTitle: "已按策略降级权限模式",
       providerNoticePermissionDowngradedDescription:
         "当前策略禁止绕过权限检查，已将{{requested}}调整为{{effective}}。",
@@ -254,6 +255,7 @@ export const threadsLocale = defineLocaleBundle({
       failureViewDetails: "查看详情",
       failureCopyDiagnostics: "复制诊断信息",
       failureDiagnosticsCopied: "已复制诊断",
+      failureExportDiagnostics: "导出诊断包",
       failureReportIssue: "反馈问题",
       failureRetryAction: "重试",
       failureModalTitle: "失败详情",
@@ -495,6 +497,7 @@ export const threadsLocale = defineLocaleBundle({
         "Could not subscribe to this chat stream. Click Reconnect to try again.",
       streamRetryAction: "Reconnect",
       providerNoticeDismissAction: "Dismiss notice",
+      providerNoticeOpenExternalMcpSettings: "Open External MCP Settings",
       providerNoticePermissionDowngradedTitle:
         "Permission mode downgraded by policy",
       providerNoticePermissionDowngradedDescription:
@@ -640,6 +643,7 @@ export const threadsLocale = defineLocaleBundle({
       failureViewDetails: "View details",
       failureCopyDiagnostics: "Copy diagnostics",
       failureDiagnosticsCopied: "Copied",
+      failureExportDiagnostics: "Export diagnostic bundle",
       failureReportIssue: "Report issue",
       failureRetryAction: "Retry",
       failureModalTitle: "Failure details",

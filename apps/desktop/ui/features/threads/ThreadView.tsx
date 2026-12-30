@@ -331,7 +331,7 @@ function buildLatestTurnFailureRecovery(params: {
   effectiveInstanceId: string | null;
   projectedInstanceId: string | null;
   providerId: string;
-  onOpenMarketplace: () => void;
+  onOpenProviderSettings: () => void;
 }): TurnFailureRecoveryActions {
   const { providerSwitcher } = params;
   const alternateProviderOption =
@@ -350,7 +350,7 @@ function buildLatestTurnFailureRecovery(params: {
       alternateProviderOption && providerSwitcher
         ? () => providerSwitcher.onSelectInstance(alternateProviderOption)
         : undefined,
-    onOpenMarketplace: params.onOpenMarketplace,
+    onOpenProviderSettings: params.onOpenProviderSettings,
   };
 }
 
@@ -652,7 +652,7 @@ export function ThreadView(props: ThreadViewProps) {
         effectiveInstanceId: providerSwitch.effectiveInstanceId ?? null,
         projectedInstanceId: projectedThread.instanceId ?? null,
         providerId: projectedThread.provider.provider,
-        onOpenMarketplace: openProviderSettings,
+        onOpenProviderSettings: openProviderSettings,
       }),
     [
       openProviderSettings,

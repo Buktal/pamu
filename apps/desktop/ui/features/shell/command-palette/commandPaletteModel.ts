@@ -75,6 +75,7 @@ export interface CommandPaletteActionLabels {
   zoomOut: string;
   zoomReset: string;
   openSettings: string;
+  exportDiagnostics: string;
   openAbout: string;
   settingsSectionLabels: Record<SettingsSection, string>;
 }
@@ -94,6 +95,7 @@ export interface CommandPaletteActionHandlers {
   onZoomReset: () => void;
   onOpenSettingsSection: (section: SettingsSection) => void;
   onSelectWorkspace: (workspaceId: string) => void;
+  onExportDiagnostics: () => void;
   onOpenAbout: () => void;
 }
 
@@ -219,6 +221,23 @@ const ACTION_SPECS: readonly ActionSpec[] = [
     shortcutKey: "zoomReset",
     keywords: ["zoom", "reset", "100%", "default", "重置缩放"],
     resolveHandler: (h) => h.onZoomReset,
+  },
+  {
+    id: "action:export-diagnostics",
+    labelKey: "exportDiagnostics",
+    keywords: [
+      "diagnostics",
+      "diagnostic",
+      "bundle",
+      "export",
+      "logs",
+      "debug",
+      "诊断",
+      "诊断包",
+      "导出",
+      "日志",
+    ],
+    resolveHandler: (h) => h.onExportDiagnostics,
   },
   {
     id: "action:open-about",

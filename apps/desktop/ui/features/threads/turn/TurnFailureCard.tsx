@@ -13,10 +13,11 @@ import {
   Bug,
   Check,
   Copy,
+  FileArchive,
   FileText,
   RefreshCw,
   RotateCcw,
-  Store,
+  Settings,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -36,7 +37,7 @@ import type { SearchTargetHighlight } from "@/features/threads/timeline/timeline
 import type { TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/clipboard";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
-import { openBugReport } from "@/state";
+import { openBugReport, useDialogStore } from "@/state";
 import { formatFailureDiagnosticsText } from "./turnFailureModel";
 
 /** Localized category labels indexed exhaustively by FailureCategory. */
@@ -99,11 +100,12 @@ function TurnFailureActions({
   probing,
   onOpenDetails,
   onCopyDiagnostics,
+  onExportDiagnostics,
   onReportIssue,
   onRetry,
   onSwitchProvider,
   onReprobe,
-  onOpenMarketplace,
+  onOpenProviderSettings,
 }: {
   category: FailureCategory;
   hasDetails: boolean;
@@ -115,11 +117,12 @@ function TurnFailureActions({
   probing: boolean;
   onOpenDetails: () => void;
   onCopyDiagnostics: () => void;
+  onExportDiagnostics: () => void;
   onReportIssue: () => void;
   onRetry: () => void;
   onSwitchProvider?: () => void;
   onReprobe?: () => void;
-  onOpenMarketplace?: () => void;
+  onOpenProviderSettings?: () => void;
 }) {
   const { t } = useTranslation();
   const isRateLimit = category === "rate_limit";
@@ -170,17 +173,17 @@ function TurnFailureActions({
         </Button>
       )}
 
-      {showProviderRecovery && onOpenMarketplace && (
+      {showProviderRecovery && onOpenProviderSettings && (
         <Button
           type="button"
           variant="ghost"
           size="xs"
-          data-testid="turn-failure-marketplace-button"
-          onClick={onOpenMarketplace}
+          data-testid="turn-failure-provider-settings-button"
+          onClick={onOpenProviderSettings}
           className="gap-1.5 text-muted-foreground hover:text-foreground"
         >
-          <Store />
-          <span>{t("usage.recoveryOpenMarketplace")}</span>
+          <Settings />
+          <span>{t("usage.recoveryOpenProviderSettings")}</span>
         </Button>
       )}
 
@@ -209,6 +212,18 @@ function TurnFailureActions({
         type="button"
         variant="ghost"
         size="xs"
+        data-testid="turn-failure-export-diagnostics-button"
+        onClick={onExportDiagnostics}
+        className="gap-1.5 text-muted-foreground hover:text-foreground"
+      >
+        <FileArchive />
+        <span>{t("thread.failureExportDiagnostics")}</span>
+      </Button>
+
+      <Button
+        type="button"
+        variant="ghost"
+        size="xs"
         data-testid="turn-failure-report-issue-button"
         onClick={onReportIssue}
         className="gap-1.5 text-muted-foreground hover:text-foreground"
@@ -229,6 +244,7 @@ function TurnFailureDetailModal({
   modalDetailText,
   copied,
   onCopyDiagnostics,
+  onExportDiagnostics,
   onReportIssue,
 }: {
   open: boolean;
@@ -238,6 +254,7 @@ function TurnFailureDetailModal({
   modalDetailText: string;
   copied: boolean;
   onCopyDiagnostics: () => void;
+  onExportDiagnostics: () => void;
   onReportIssue: () => void;
 }) {
   const { t } = useTranslation();
@@ -301,6 +318,17 @@ function TurnFailureDetailModal({
             type="button"
             variant="ghost"
             size="sm"
+            data-testid="turn-failure-modal-export-diagnostics-button"
+            onClick={onExportDiagnostics}
+            className="gap-1.5"
+          >
+            <FileArchive />
+            <span>{t("thread.failureExportDiagnostics")}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
             onClick={onReportIssue}
             className="gap-1.5"
           >
@@ -325,7 +353,7 @@ export interface TurnFailureRecoveryActions {
   instanceId: string;
   canSwitchProvider: boolean;
   onSwitchProvider?: () => void;
-  onOpenMarketplace?: () => void;
+  onOpenProviderSettings?: () => void;
 }
 
 interface TurnFailureCardProps {
@@ -436,9 +464,12 @@ export function TurnFailureCard({
   const categoryName = t(FAILURE_CATEGORY_KEYS[detail.category]);
   const summaryText = detail.summary || t("thread.turnFailedFallback");
   const modalDetailText = detail.rawDetail ?? summaryText;
-  const isAuthOrNetwork =
-    detail.category === "auth" || detail.category === "network";
-  const showProviderRecovery = Boolean(recovery && isAuthOrNetwork);
+  const isProviderRecoverable =
+    detail.category === "auth" ||
+    detail.category === "network" ||
+    detail.category === "process" ||
+    detail.category === "provider";
+  const showProviderRecovery = Boolean(recovery && isProviderRecoverable);
 
   // Re-probes the failed provider instance when explicitly triggered by the user.
   const handleReprobe = async () => {
@@ -474,6 +505,12 @@ export function TurnFailureCard({
       truncatedNotice: t("thread.failureDetailTruncatedNotice"),
     });
     void copyText(payload);
+  };
+
+  // Opens the offline diagnostic bundle export dialog from inline actions or the detail modal.
+  const handleExportDiagnostics = () => {
+    setDetailsOpen(false);
+    useDialogStore.getState().setDiagnosticBundleOpen(true);
   };
 
   // Opens a privacy-safe prefilled GitHub bug report carrying only version, OS/packaging, and Pamu Error ID inside environment.
@@ -526,11 +563,12 @@ export function TurnFailureCard({
         probing={probing}
         onOpenDetails={() => setDetailsOpen(true)}
         onCopyDiagnostics={handleCopyDiagnostics}
+        onExportDiagnostics={handleExportDiagnostics}
         onReportIssue={handleReportIssue}
         onRetry={onRetry}
         onSwitchProvider={recovery?.onSwitchProvider}
         onReprobe={() => void handleReprobe()}
-        onOpenMarketplace={recovery?.onOpenMarketplace}
+        onOpenProviderSettings={recovery?.onOpenProviderSettings}
       />
 
       <TurnFailureDetailModal
@@ -541,6 +579,7 @@ export function TurnFailureCard({
         modalDetailText={modalDetailText}
         copied={copied}
         onCopyDiagnostics={handleCopyDiagnostics}
+        onExportDiagnostics={handleExportDiagnostics}
         onReportIssue={handleReportIssue}
       />
     </div>
