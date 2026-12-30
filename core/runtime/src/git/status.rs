@@ -80,15 +80,31 @@ pub(crate) fn collect_status_for_resolved(
 ) -> Result<GitStatusSnapshot, RuntimeError> {
     let status_out = run_porcelain_status(cli, &repo.repo_root)?;
     let parsed = parse_status_porcelain_v2(&status_out.stdout_lossy());
-    let staged_stats = read_diff_numstat(cli, &repo.repo_root, true)?;
-    let unstaged_stats = read_diff_numstat(cli, &repo.repo_root, false)?;
+    let has_staged = parsed.entries.iter().any(|entry| {
+        !entry.is_conflicted && !entry.is_untracked && entry.x != '.' && entry.x != ' '
+    });
+    let has_unstaged = parsed.entries.iter().any(|entry| {
+        entry.is_conflicted || (!entry.is_untracked && entry.y != '.' && entry.y != ' ')
+    });
+    let staged_stats = if has_staged {
+        read_diff_numstat(cli, &repo.repo_root, true)?
+    } else {
+        HashMap::new()
+    };
+    let unstaged_stats = if has_unstaged {
+        read_diff_numstat(cli, &repo.repo_root, false)?
+    } else {
+        HashMap::new()
+    };
 
-    let user_name = read_optional_git_config(cli, &repo.repo_root, "user.name");
-    let user_email = read_optional_git_config(cli, &repo.repo_root, "user.email");
+    let config = read_git_config_snapshot(cli, &repo.repo_root);
+    let user_name = config.get_non_empty("user.name");
+    let user_email = config.get_non_empty("user.email");
     let operation_in_progress = detect_operation_in_progress(&repo.git_dir);
     let prepared_commit_message =
         read_prepared_commit_message(&repo.git_dir, operation_in_progress);
-    let remote = collect_local_remote_status(cli, &repo.repo_root, &parsed);
+    let remote =
+        collect_local_remote_status(cli, &repo.repo_root, &repo.git_common_dir, &parsed, &config);
 
     let (staged, unstaged, conflicted_count) =
         classify_porcelain_entries(repo, parsed.entries, &staged_stats, &unstaged_stats);
@@ -375,6 +391,107 @@ fn run_porcelain_status(
         return Err(map_git_command_error("git status", &collapsed));
     }
     Err(map_git_command_error("git status", &detailed))
+}
+
+/// Parsed snapshot of `git config --list --null` with last-value-wins precedence and remote discovery.
+#[derive(Debug, Default)]
+pub(crate) struct GitConfigSnapshot {
+    entries: HashMap<String, Option<String>>,
+    remotes: Vec<String>,
+}
+
+impl GitConfigSnapshot {
+    /// Returns the trimmed non-empty value for `key` (case-insensitive section/key, case-sensitive subsection).
+    pub(crate) fn get_non_empty(&self, key: &str) -> Option<String> {
+        let normalized = normalize_git_config_key(key);
+        let value = self.entries.get(&normalized)?.as_deref()?;
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    }
+
+    /// Returns configured remote names discovered from `remote.<name>.{url,fetch,vcs}` in config order.
+    pub(crate) fn configured_remotes(&self) -> Vec<String> {
+        self.remotes.clone()
+    }
+}
+
+/// Normalizes a Git config key by lowercasing `<section>` and `<variable>` while preserving `<subsection>` case.
+pub(crate) fn normalize_git_config_key(raw: &str) -> String {
+    let Some(first_dot) = raw.find('.') else {
+        return raw.to_ascii_lowercase();
+    };
+    let last_dot = raw.rfind('.').unwrap_or(first_dot);
+    let section = raw[..first_dot].to_ascii_lowercase();
+    let variable = raw[last_dot + 1..].to_ascii_lowercase();
+    if first_dot == last_dot {
+        format!("{section}.{variable}")
+    } else {
+        let subsection = &raw[first_dot + 1..last_dot];
+        format!("{section}.{subsection}.{variable}")
+    }
+}
+
+/// Parses NUL-delimited `git config --list --null` output with last-value-wins precedence.
+pub(crate) fn parse_git_config_list_null(stdout: &str) -> GitConfigSnapshot {
+    let mut snapshot = GitConfigSnapshot::default();
+    for record in stdout.split('\0') {
+        if record.is_empty() {
+            continue;
+        }
+        let (raw_key, value) = match record.split_once('\n') {
+            Some((key, val)) => (key, Some(val.to_string())),
+            None => (record, None),
+        };
+        let normalized = normalize_git_config_key(raw_key);
+        if let Some(rest) = normalized.strip_prefix("remote.")
+            && let Some((remote_name, variable)) = rest.rsplit_once('.')
+            && !remote_name.is_empty()
+            && matches!(variable, "url" | "fetch" | "vcs")
+            && !snapshot
+                .remotes
+                .iter()
+                .any(|existing| existing == remote_name)
+        {
+            snapshot.remotes.push(remote_name.to_string());
+        }
+        snapshot.entries.insert(normalized, value);
+    }
+    snapshot
+}
+
+/// Reads all effective Git configuration entries in one `git config --list --null` subprocess.
+pub(crate) fn read_git_config_snapshot(cli: &GitCli, repo_root: &Path) -> GitConfigSnapshot {
+    let Ok(output) = cli.run(
+        repo_root,
+        &["config", "--list", "--null"],
+        &[],
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+        None,
+    ) else {
+        return GitConfigSnapshot::default();
+    };
+    if !output.succeeded() {
+        return GitConfigSnapshot::default();
+    }
+    parse_git_config_list_null(&output.stdout_lossy())
+}
+
+/// Checks whether the repository index currently contains any unmerged conflict entries.
+pub(crate) fn has_unresolved_conflicts(
+    cli: &GitCli,
+    repo_root: &Path,
+) -> Result<bool, RuntimeError> {
+    let output = cli.run(
+        repo_root,
+        &["ls-files", "--unmerged", "-z"],
+        &[],
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+        None,
+    )?;
+    if !output.succeeded() {
+        return Err(map_git_command_error("git ls-files --unmerged", &output));
+    }
+    Ok(!output.stdout.is_empty())
 }
 
 /// Reads an optional `git config --get <key>` value, returning `None` when unset.

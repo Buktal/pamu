@@ -14,11 +14,14 @@ use crate::RuntimeError;
 use super::{
     cli::{
         DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, GitRunOptions, ResolvedRepository,
-        batch_literal_pathspecs, map_git_command_error, normalize_git_posix_path,
-        validate_and_dedup_repo_paths,
+        batch_literal_pathspecs, detect_operation_in_progress, map_git_command_error,
+        normalize_git_posix_path, validate_and_dedup_repo_paths,
     },
     diff::unavailable_reason_to_error,
-    status::{collect_status_for_resolved, parse_status_porcelain_v2, read_optional_git_config},
+    status::{
+        collect_status_for_resolved, has_unresolved_conflicts, parse_status_porcelain_v2,
+        read_git_config_snapshot,
+    },
     types::{GitCommitResult, GitOperationInProgress, GitStatusSnapshot},
 };
 
@@ -132,42 +135,7 @@ pub(crate) fn commit_workspace_changes(
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
 
-    let pre_status = collect_status_for_resolved(cli, workspace_id, &repo)?;
-    if matches!(
-        pre_status.summary.operation_in_progress,
-        Some(GitOperationInProgress::Rebase | GitOperationInProgress::Bisect)
-    ) {
-        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
-            "Finish or abort the active rebase/bisect before creating a normal commit".into(),
-        )));
-    }
-    if pre_status.summary.conflicted_count > 0 {
-        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
-            "仓库存在未解决的合并冲突，请先解决冲突后再提交".into(),
-        )));
-    }
-    let active_completion_op = pre_status.summary.operation_in_progress.filter(|op| {
-        matches!(
-            op,
-            GitOperationInProgress::Merge
-                | GitOperationInProgress::CherryPick
-                | GitOperationInProgress::Revert
-        )
-    });
-    if active_completion_op.is_some() && paths.is_some() {
-        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
-            "Partial commits are not supported while completing a merge, cherry-pick, or revert"
-                .into(),
-        )));
-    }
-
-    let user_name = read_optional_git_config(cli, &repo.repo_root, "user.name");
-    let user_email = read_optional_git_config(cli, &repo.repo_root, "user.email");
-    if user_name.is_none() || user_email.is_none() {
-        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
-            "缺少 Git 提交身份配置（请先设置 user.name 与 user.email）".into(),
-        )));
-    }
+    let active_completion_op = preflight_commit(cli, &repo, paths)?;
 
     let repo_paths = match paths {
         Some([]) => {
@@ -199,6 +167,50 @@ pub(crate) fn commit_workspace_changes(
         branch: post_status.summary.current_branch.clone(),
         summary: post_status.summary,
     })
+}
+
+/// Validates active Git operations, unresolved index conflicts, and author identity without a full status scan.
+fn preflight_commit(
+    cli: &GitCli,
+    repo: &ResolvedRepository,
+    paths: Option<&[String]>,
+) -> Result<Option<GitOperationInProgress>, RuntimeError> {
+    let operation_in_progress = detect_operation_in_progress(&repo.git_dir);
+    if matches!(
+        operation_in_progress,
+        Some(GitOperationInProgress::Rebase | GitOperationInProgress::Bisect)
+    ) {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            "Finish or abort the active rebase/bisect before creating a normal commit".into(),
+        )));
+    }
+    if has_unresolved_conflicts(cli, &repo.repo_root)? {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            "仓库存在未解决的合并冲突，请先解决冲突后再提交".into(),
+        )));
+    }
+    let active_completion_op = operation_in_progress.filter(|op| {
+        matches!(
+            op,
+            GitOperationInProgress::Merge
+                | GitOperationInProgress::CherryPick
+                | GitOperationInProgress::Revert
+        )
+    });
+    if active_completion_op.is_some() && paths.is_some() {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            "Partial commits are not supported while completing a merge, cherry-pick, or revert"
+                .into(),
+        )));
+    }
+
+    let config = read_git_config_snapshot(cli, &repo.repo_root);
+    if config.get_non_empty("user.name").is_none() || config.get_non_empty("user.email").is_none() {
+        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+            "缺少 Git 提交身份配置（请先设置 user.name 与 user.email）".into(),
+        )));
+    }
+    Ok(active_completion_op)
 }
 
 /// Stages either the selected paths or all repository changes and commits them cleanly.

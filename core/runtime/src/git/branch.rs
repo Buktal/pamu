@@ -13,7 +13,7 @@ use super::{
         map_git_command_error, normalize_git_posix_path, read_head_orientation,
     },
     diff::unavailable_reason_to_error,
-    status::collect_status_for_resolved,
+    status::{collect_status_for_resolved, has_unresolved_conflicts},
     types::{
         GitBranchListResult, GitBranchMutationKind, GitBranchMutationResult, GitLocalBranch,
         GitStatusSummary,
@@ -81,21 +81,23 @@ pub(crate) fn switch_workspace_branch(
     let repo = cli
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
-    let status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     let trimmed = branch_name.trim();
 
     if trimmed.is_empty() {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
         return Ok(mutation_failure(
             GitBranchMutationKind::InvalidBranchName,
             None,
             Vec::new(),
             "Branch name is invalid.",
             None,
-            status.summary,
+            summary,
         ));
     }
 
-    if !status.summary.detached_head && status.summary.current_branch.as_deref() == Some(trimmed) {
+    let (current_branch, detached_head) = read_head_orientation(&repo.git_dir);
+    if !detached_head && current_branch.as_deref() == Some(trimmed) {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
         return Ok(GitBranchMutationResult {
             ok: true,
             kind: GitBranchMutationKind::Ok,
@@ -105,11 +107,11 @@ pub(crate) fn switch_workspace_branch(
             affected_paths: Vec::new(),
             message: None,
             detail: None,
-            summary: status.summary,
+            summary,
         });
     }
 
-    if let Some(blocked) = preflight_branch_mutation(cli, &repo, &status.summary, trimmed)? {
+    if let Some(blocked) = preflight_branch_mutation(cli, workspace_id, &repo, trimmed)? {
         return Ok(blocked);
     }
 
@@ -121,11 +123,12 @@ pub(crate) fn switch_workspace_branch(
         None,
     )?;
     if !output.succeeded() {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
         return Ok(parse_branch_mutation_error(
             &output.stderr,
             &output.stdout_lossy(),
             trimmed,
-            status.summary,
+            summary,
         ));
     }
 
@@ -154,21 +157,21 @@ pub(crate) fn create_workspace_branch(
     let repo = cli
         .resolve_repository(workspace_path)
         .map_err(unavailable_reason_to_error)?;
-    let status = collect_status_for_resolved(cli, workspace_id, &repo)?;
     let trimmed = branch_name.trim();
 
     if trimmed.is_empty() {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
         return Ok(mutation_failure(
             GitBranchMutationKind::InvalidBranchName,
             None,
             Vec::new(),
             "Branch name is invalid.",
             None,
-            status.summary,
+            summary,
         ));
     }
 
-    if let Some(blocked) = preflight_branch_mutation(cli, &repo, &status.summary, trimmed)? {
+    if let Some(blocked) = preflight_branch_mutation(cli, workspace_id, &repo, trimmed)? {
         return Ok(blocked);
     }
 
@@ -187,11 +190,12 @@ pub(crate) fn create_workspace_branch(
 
     let output = cli.run_owned(&repo.repo_root, &args, &[])?;
     if !output.succeeded() {
+        let summary = collect_status_for_resolved(cli, workspace_id, &repo)?.summary;
         return Ok(parse_branch_mutation_error(
             &output.stderr,
             &output.stdout_lossy(),
             trimmed,
-            status.summary,
+            summary,
         ));
     }
 
@@ -209,32 +213,35 @@ pub(crate) fn create_workspace_branch(
     })
 }
 
-/// Runs pre-flight conflict, in-progress operation, and `git check-ref-format --branch` validations.
+/// Runs lightweight pre-flight conflict, in-progress operation, and `git check-ref-format --branch` validations,
+/// collecting full status lazily only when a check blocks the mutation.
 fn preflight_branch_mutation(
     cli: &GitCli,
+    workspace_id: Uuid,
     repo: &ResolvedRepository,
-    summary: &GitStatusSummary,
     branch_name: &str,
 ) -> Result<Option<GitBranchMutationResult>, RuntimeError> {
-    if summary.conflicted_count > 0 {
+    if has_unresolved_conflicts(cli, &repo.repo_root)? {
+        let summary = collect_status_for_resolved(cli, workspace_id, repo)?.summary;
         return Ok(Some(mutation_failure(
             GitBranchMutationKind::ConflictsPresent,
             Some(branch_name.to_string()),
             Vec::new(),
             "Repository still has unresolved conflicts.",
             None,
-            summary.clone(),
+            summary,
         )));
     }
 
     if detect_operation_in_progress(&repo.git_dir).is_some() {
+        let summary = collect_status_for_resolved(cli, workspace_id, repo)?.summary;
         return Ok(Some(mutation_failure(
             GitBranchMutationKind::OperationInProgress,
             Some(branch_name.to_string()),
             Vec::new(),
             "Another Git operation is still in progress.",
             None,
-            summary.clone(),
+            summary,
         )));
     }
 
@@ -247,13 +254,14 @@ fn preflight_branch_mutation(
     )?;
     if check_out.exit_code != Some(0) {
         let detail = check_out.stderr.trim();
+        let summary = collect_status_for_resolved(cli, workspace_id, repo)?.summary;
         return Ok(Some(mutation_failure(
             GitBranchMutationKind::InvalidBranchName,
             Some(branch_name.to_string()),
             Vec::new(),
             "Branch name is invalid.",
             (!detail.is_empty()).then(|| detail.to_string()),
-            summary.clone(),
+            summary,
         )));
     }
 
