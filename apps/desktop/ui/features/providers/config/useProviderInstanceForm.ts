@@ -204,9 +204,12 @@ export function useProviderInstanceForm({
     );
   }, [instance]);
 
+  const acpSource =
+    instance.config.providerKind === "acp" ? instance.config.source : undefined;
   const validationError = useMemo(
-    () => validateEditInstanceDraft(instance.providerKind, draft),
-    [instance.providerKind, draft],
+    () =>
+      validateEditInstanceDraft(instance.providerKind, draft, { acpSource }),
+    [acpSource, instance.providerKind, draft],
   );
   const urlInvalid = validationError === "provider.invalidServerUrl";
 

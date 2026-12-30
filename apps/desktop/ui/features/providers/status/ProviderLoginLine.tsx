@@ -42,6 +42,17 @@ function summarizeLogin(
       detail: null,
     };
   }
+  if (auth?.status === "notRequired") {
+    const parts = [
+      t("provider.authNotRequired"),
+      localizeProviderAuthLabel(auth.label, t),
+    ];
+    return {
+      dotClass: "bg-success",
+      text: parts.filter(Boolean).join(" · "),
+      detail: null,
+    };
+  }
   const backendDetail = localizeProviderAuthDetail(auth?.detail, t);
   if (auth?.status === "unauthenticated") {
     return {
@@ -81,7 +92,9 @@ export function ProviderLoginLine({
     active.readiness.auth?.status === "unauthenticated";
   const auth = active.readiness.auth;
   const backendDetail =
-    auth && auth.status !== "authenticated" ? auth.detail : null;
+    auth && (auth.status === "unauthenticated" || auth.status === "unknown")
+      ? auth.detail
+      : null;
   const showDetail =
     Boolean(summary.detail) && (!children || Boolean(backendDetail));
 

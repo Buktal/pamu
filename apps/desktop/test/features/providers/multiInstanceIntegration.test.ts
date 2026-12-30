@@ -215,35 +215,38 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
         createThread: async (input) => {
           capturedCreateInputs.push(input);
           return {
-            id: "thread-work-1",
-            workspaceId: "ws-app",
-            workspace: input.workspace,
-            worktreePath: input.worktreePath ?? null,
-            worktreeBranch: input.worktreeBranch ?? null,
-            executionRootAvailable: true,
-            provider: input.provider,
-            instanceId: input.instanceId ?? input.provider.provider,
-            instanceDisplayName: workClaude.displayName,
-            instanceAccentColor: workClaude.accentColor,
-            instanceDeleted: false,
-            title: "New thread",
-            isTitleLocked: false,
-            nativeSessionId: null,
-            forkedFromThreadId: null,
-            forkedFromTurnId: null,
-            forkedFromTurnOrdinal: null,
-            importSourceProviderId: null,
-            isImportHistoryTruncated: false,
-            importedAt: null,
-            contextUsage: null,
-            isContextUsagePending: false,
-            permissionMode: input.permissionMode ?? "read_only",
-            modelId: input.modelId ?? null,
-            reasoningEffort: input.reasoningEffort ?? null,
-            pinnedAt: null,
-            archivedAt: null,
-            createdAt: 1_000,
-            updatedAt: 1_000,
+            thread: {
+              id: "thread-work-1",
+              workspaceId: "ws-app",
+              workspace: input.workspace,
+              worktreePath: input.worktreePath ?? null,
+              worktreeBranch: input.worktreeBranch ?? null,
+              executionRootAvailable: true,
+              provider: input.provider,
+              instanceId: input.instanceId ?? input.provider.provider,
+              instanceDisplayName: workClaude.displayName,
+              instanceAccentColor: workClaude.accentColor,
+              instanceDeleted: false,
+              title: "New thread",
+              isTitleLocked: false,
+              nativeSessionId: null,
+              forkedFromThreadId: null,
+              forkedFromTurnId: null,
+              forkedFromTurnOrdinal: null,
+              importSourceProviderId: null,
+              isImportHistoryTruncated: false,
+              importedAt: null,
+              contextUsage: null,
+              isContextUsagePending: false,
+              permissionMode: input.permissionMode ?? "read_only",
+              modelId: input.modelId ?? null,
+              reasoningEffort: input.reasoningEffort ?? null,
+              pinnedAt: null,
+              archivedAt: null,
+              createdAt: 1_000,
+              updatedAt: 1_000,
+            },
+            worktreeBootstrap: null,
           };
         },
       },
@@ -261,9 +264,9 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     expect(capturedCreateInputs).toHaveLength(1);
     expect(capturedCreateInputs[0]?.instanceId).toBe("claude-work");
     expect(capturedCreateInputs[0]?.provider.instanceId).toBe("claude-work");
-    expect(thread.instanceId).toBe("claude-work");
-    expect(thread.provider.instanceId).toBe("claude-work");
-    expect(thread.provider.provider).toBe("claude");
+    expect(thread.thread.instanceId).toBe("claude-work");
+    expect(thread.thread.provider.instanceId).toBe("claude-work");
+    expect(thread.thread.provider.provider).toBe("claude");
   });
 
   test("ComposerToolbar enforces instance modelCatalog capability and ThreadComposerArea renders deleted-instance read-only notice", () => {

@@ -63,7 +63,7 @@ export const providersLocale = defineLocaleBundle({
       piAuthUnknownHint: "开始对话时会自动确认密钥是否可用。",
       piLaunchArgsLabel: "启动参数",
       piLaunchArgsPlaceholder: "例如 --model sonnet --no-telemetry",
-      piLaunchArgsHint: "请勿包含 --mode、--extension 或 --session。",
+      piLaunchArgsHint: "请勿包含 --mode、--no-extensions 或 --session。",
       acpName: "通用 ACP（本地命令）",
       acpShortName: "通用 ACP",
       acpSubtitle: "接入任意符合 Agent Client Protocol 的本地命令与字面参数",
@@ -139,6 +139,7 @@ export const providersLocale = defineLocaleBundle({
       diagClaudeNodeTooOld:
         "需要 Node.js 18.14 或更新版本（当前为 {{version}}）。",
       diagClaudeNodeMissing: "未检测到可用的 Node.js 18.14 或更新版本。",
+      diagClaudeNodeError: "Node.js 运行检测失败。",
       diagClaudeBridgeMissing: "缺少 Claude 运行组件，请重新安装 Pamu。",
       diagClaudeBridgeUnreadable: "无法读取 Claude 运行组件，请重新安装 Pamu。",
       diagClaudeCliError: "未找到可用的 Claude Code 程序，或版本检查失败。",
@@ -175,9 +176,11 @@ export const providersLocale = defineLocaleBundle({
       authLabelAnthropicApiKey: "Anthropic API 密钥",
       authLabelOpenAiApiKey: "OpenAI API 密钥",
       authLabelApiKey: "API 密钥",
+      authLabelCustomProvider: "自定义服务商",
       ...providerGuidanceZhCN,
       authAuthenticated: "已登录",
       authUnauthenticated: "未登录",
+      authNotRequired: "无需登录",
       authUnknown: "登录状态未知",
       authUnknownHint: "开始对话时会自动确认登录状态。",
       antigravityAuthUnknownHint: "请登录 Google 账号或配置 API 密钥。",
@@ -375,7 +378,7 @@ export const providersLocale = defineLocaleBundle({
       piAuthUnknownHint: "Your API key is checked when you start a chat.",
       piLaunchArgsLabel: "Launch arguments",
       piLaunchArgsPlaceholder: "e.g. --model sonnet --no-telemetry",
-      piLaunchArgsHint: "Do not include --mode, --extension, or --session.",
+      piLaunchArgsHint: "Do not include --mode, --no-extensions, or --session.",
       acpName: "Generic ACP (Local Command)",
       acpShortName: "Generic ACP",
       acpSubtitle:
@@ -454,6 +457,7 @@ export const providersLocale = defineLocaleBundle({
       diagClaudeNodeTooOld:
         "Node.js 18.14 or newer is required (found {{version}}).",
       diagClaudeNodeMissing: "Node.js 18.14 or newer was not found.",
+      diagClaudeNodeError: "Node.js version check failed.",
       diagClaudeBridgeMissing:
         "Claude runtime component is missing. Please reinstall Pamu.",
       diagClaudeBridgeUnreadable:
@@ -504,9 +508,11 @@ export const providersLocale = defineLocaleBundle({
       authLabelAnthropicApiKey: "Anthropic API key",
       authLabelOpenAiApiKey: "OpenAI API key",
       authLabelApiKey: "API key",
+      authLabelCustomProvider: "Custom provider",
       ...providerGuidanceEnUS,
       authAuthenticated: "Signed in",
       authUnauthenticated: "Not signed in",
+      authNotRequired: "No sign-in required",
       authUnknown: "Sign-in unknown",
       authUnknownHint: "Sign-in is confirmed when you start a chat.",
       antigravityAuthUnknownHint:

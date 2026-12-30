@@ -18,6 +18,10 @@ import {
   resolveInstanceSwitcherLabel,
 } from "@/features/providers/providerDescriptorUi";
 import {
+  localizeProviderAuthLabel,
+  localizeProviderDiagnostic,
+} from "@/features/providers/status/localizeProviderProbe";
+import {
   DEFAULT_PROVIDER_CAPABILITIES,
   resolveEffectiveCapabilities,
 } from "@/features/providers/status/providerCapabilitiesModel";
@@ -33,6 +37,7 @@ import {
   shouldShowFirstLaunchOnboarding,
   stripWindowsVerbatimPrefix,
 } from "@/features/providers/status/providerReadiness";
+import i18n from "@/i18n";
 import { createDefaultBuiltinInstances } from "@/state/settings/desktopSettingsModel";
 
 const DEFAULT_INSTANCES = Object.values(createDefaultBuiltinInstances());
@@ -158,12 +163,12 @@ describe("deriveProviderReadiness and structured diagnostics", () => {
             summary: "Node v20.11.0 < 24",
           },
           {
-            code: "claude_bridge_ok",
+            code: "claude_bridge_ready",
             severity: "info",
             summary: "Bundled SDK bridge ready",
           },
           {
-            code: "claude_cli_ok",
+            code: "claude_cli_ready",
             severity: "info",
             summary: "CLI 2.1.0 found",
           },
@@ -471,5 +476,85 @@ describe("effective capabilities & status guidance helpers", () => {
       probeError: null,
     });
     expect(resolveGuidanceAction(ocV1, false)).toBe("upgrade");
+  });
+
+  test("maps notRequired auth to ready and allows blank commandPath only for registry ACP", async () => {
+    const { createInstanceFormDraft, validateEditInstanceDraft } = await import(
+      "@/features/providers/config/providerFieldSchema"
+    );
+
+    const notReq = deriveProviderReadiness({
+      status: {
+        status: "available",
+        version: "1.2.3",
+        executablePath: "/usr/bin/local-acp",
+        auth: { status: "notRequired", label: null },
+      },
+      isFetching: false,
+      configuredPath: null,
+      probeError: null,
+    });
+    expect(notReq.kind).toBe("ready");
+    expect(notReq.canEnterWorkbench).toBe(true);
+
+    const registryAcp: ProviderInstanceConfig = {
+      id: "acp-reg",
+      providerKind: "acp",
+      displayName: "Registry ACP",
+      accentColor: "slate",
+      enabled: true,
+      builtinDefault: false,
+      environment: [],
+      config: {
+        providerKind: "acp",
+        source: "registry",
+        agentId: "demo-agent",
+        commandPath: null,
+        commandArgs: [],
+        authMethodId: null,
+        distribution: null,
+        customModels: [],
+      },
+      lastPermissionMode: null,
+      lastModelId: null,
+      lastReasoningEffort: null,
+      hiddenModels: [],
+      favoriteModels: [],
+    };
+    expect(
+      validateEditInstanceDraft("acp", createInstanceFormDraft(registryAcp), {
+        acpSource: "registry",
+      }),
+    ).toBeNull();
+    expect(
+      validateEditInstanceDraft("acp", createInstanceFormDraft(registryAcp), {
+        acpSource: "local",
+      }),
+    ).toBe("provider.acpCommandRequired");
+  });
+
+  test("localizes claude_node_error and Custom Provider auth label in zh-CN and en-US", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const tZh = i18n.t.bind(i18n);
+    expect(localizeProviderAuthLabel("Custom Provider", tZh)).toBe(
+      "自定义服务商",
+    );
+    const diagZh = localizeProviderDiagnostic(
+      {
+        code: "claude_node_error",
+        severity: "error",
+        summary: "Node.js version check timed out",
+      },
+      tZh,
+    );
+    expect(diagZh.summary).not.toContain("未检测到可用");
+    expect(diagZh.summary).toContain("超时");
+
+    await i18n.changeLanguage("en-US");
+    const tEn = i18n.t.bind(i18n);
+    expect(localizeProviderAuthLabel("Custom Provider", tEn)).toBe(
+      "Custom provider",
+    );
+    await i18n.changeLanguage("zh-CN");
   });
 });

@@ -334,16 +334,32 @@ export function ExternalMcpRow({
   const canToggle = !isNative && Boolean(onToggleEnabled);
   const canClickEdit = isUserPamu && Boolean(onEdit) && !disabledActions;
 
+  const isNativeDisabled = Boolean(
+    isNative &&
+      server.nativeImportPreview &&
+      !server.nativeImportPreview.nativeEnabled,
+  );
   const statusLabel = t(`extensions.mcp.statusLabel.${effectiveStatus}`);
   const statusTooltipLabel = isNative
-    ? t("extensions.mcp.nativeReadOnlyStatus")
+    ? isNativeDisabled
+      ? t("extensions.mcp.nativeDisabledBadge")
+      : t("extensions.mcp.nativeReadOnlyStatus")
     : statusLabel;
-  const isDisabled = effectiveStatus === "disabled";
+  const isDisabled = effectiveStatus === "disabled" || isNativeDisabled;
   const summary = formatMcpServerSummary({
     server,
     userConfig,
     statusLabel,
   });
+  const nativeDisabledLabel = t("extensions.mcp.nativeDisabledBadge");
+  const summaryText = isNativeDisabled
+    ? `${summary.text} · ${nativeDisabledLabel}`
+    : summary.text;
+  const summaryTitle = isNativeDisabled
+    ? summary.title
+      ? `${summary.title} · ${nativeDisabledLabel}`
+      : summaryText
+    : summary.title;
 
   const infoContent = (
     <>
@@ -384,6 +400,16 @@ export function ExternalMcpRow({
           >
             {server.name}
           </span>
+          {isUserPamu &&
+            userConfig &&
+            userConfig.enabled !== server.enabled && (
+              <StatusBadge
+                tone="info"
+                data-testid={`mcp-workspace-override-badge-${server.id}`}
+              >
+                {t("extensions.mcp.workspaceOverrideBadge")}
+              </StatusBadge>
+            )}
           {server.conflictState !== "none" && (
             <StatusBadge
               tone={conflictBadgeTone(server.conflictState)}
@@ -395,13 +421,13 @@ export function ExternalMcpRow({
         </span>
 
         <span
-          title={summary.title}
+          title={summaryTitle}
           className={cn(
             "mt-0.5 block truncate text-sm text-subtle-foreground",
             summary.mono && "font-mono",
           )}
         >
-          {summary.text}
+          {summaryText}
         </span>
       </span>
     </>

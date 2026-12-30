@@ -8,6 +8,7 @@ import type {
   CliGuidanceAction,
   ProviderAuthStatus,
   ProviderCapabilities,
+  ProviderDiagnosticCode,
   ProviderDiagnosticItem,
   ProviderInstanceConfig,
   ProviderStatus,
@@ -62,6 +63,33 @@ export const CHECKING_READINESS: ProviderReadiness = {
   authMethods: [],
 };
 
+// Maps a typed `ProviderDiagnosticCode` to a readiness override, or null to fall back to `kind`.
+function mapDiagnosticUnavailableKind(
+  code: ProviderDiagnosticCode,
+  hasCustomPath: boolean,
+): "cli-missing" | "path-invalid" | "cli-unavailable" | null {
+  switch (code) {
+    case "opencode_v1_unsupported":
+    case "claude_node_missing":
+    case "claude_node_too_old":
+    case "claude_node_error":
+    case "claude_bridge_missing":
+    case "claude_bridge_unreadable":
+    case "pi_invalid_launch_args":
+      return "cli-unavailable";
+    case "claude_cli_missing":
+      return hasCustomPath ? "path-invalid" : "cli-missing";
+    case "claude_cli_error":
+      return hasCustomPath ? "path-invalid" : "cli-unavailable";
+    case "claude_node_ready":
+    case "claude_bridge_ready":
+    case "claude_cli_ready":
+    case "codex_shadow_home":
+    case "codex_shadow_link":
+      return null;
+  }
+}
+
 // Classifies a structured Unavailable probe outcome + diagnostics into missing CLI, invalid
 // custom path, or prerequisite failure, branching solely on the Rust-exported unavailability kind.
 function classifyUnavailableKind(
@@ -69,19 +97,14 @@ function classifyUnavailableKind(
   hasCustomPath: boolean,
   diagnostics: readonly ProviderDiagnosticItem[],
 ): "cli-missing" | "path-invalid" | "cli-unavailable" {
-  const codes = new Set(diagnostics.map((item) => item.code));
-  if (
-    codes.has("opencode_v1_unsupported") ||
-    codes.has("claude_node_missing") ||
-    codes.has("claude_node_too_old") ||
-    codes.has("claude_bridge_missing") ||
-    codes.has("pi_invalid_launch_args")
-  ) {
-    return "cli-unavailable";
+  let cliOverride: "cli-missing" | "path-invalid" | "cli-unavailable" | null =
+    null;
+  for (const item of diagnostics) {
+    const mapped = mapDiagnosticUnavailableKind(item.code, hasCustomPath);
+    if (mapped === "cli-unavailable") return "cli-unavailable";
+    if (mapped) cliOverride = mapped;
   }
-  if (codes.has("claude_cli_missing") || codes.has("cli_missing")) {
-    return hasCustomPath ? "path-invalid" : "cli-missing";
-  }
+  if (cliOverride) return cliOverride;
   switch (kind) {
     case "executableNotFound":
       return "path-invalid";
@@ -137,7 +160,8 @@ export function deriveProviderReadiness(input: {
   }
 
   const kind: ProviderReadinessKind =
-    status.auth.status === "authenticated"
+    status.auth.status === "authenticated" ||
+    status.auth.status === "notRequired"
       ? "ready"
       : status.auth.status === "unauthenticated"
         ? "unauthenticated"
