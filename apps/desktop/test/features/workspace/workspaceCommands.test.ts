@@ -449,8 +449,9 @@ describe("workspaceCommands", () => {
     try {
       await i18n.changeLanguage("zh-CN");
       const zhDesc = i18n.t("workspaceRemove.description");
-      expect(zhDesc).toContain("工作副本（Worktree）目录");
+      expect(zhDesc).toContain("不会删除本地文件");
       expect(zhDesc).not.toContain("受管 Worktree");
+      expect(zhDesc).not.toContain("本地记录");
       const zhHtml = renderToStaticMarkup(
         createElement(
           I18nextProvider,
@@ -465,8 +466,9 @@ describe("workspaceCommands", () => {
 
       await i18n.changeLanguage("en-US");
       const enDesc = i18n.t("workspaceRemove.description");
-      expect(enDesc).toContain("worktree copy directories");
+      expect(enDesc).toContain("Local files will not be deleted.");
       expect(enDesc).not.toContain("managed Worktree");
+      expect(enDesc).not.toContain("local records");
     } finally {
       await i18n.changeLanguage(prevLng);
     }

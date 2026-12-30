@@ -282,13 +282,13 @@ export const shellLocale = defineLocaleBundle({
     },
     deleteThreadDialog: {
       title: "永久删除此对话？",
-      description: "永久删除本地记录（不影响外部对话历史），不可撤销。",
+      description:
+        "将从 Pamu 永久删除此对话，不影响外部对话历史。此操作不可撤销。",
       loading: "正在核查关联资源…",
-      localTurnsCount_one: "包含 {{count}} 条本地回复记录",
-      localTurnsCount_other: "包含 {{count}} 条本地回复记录",
-      localTurnsZero: "尚无本地回复记录",
-      activeTurnDescription:
-        "当前存在运行中的任务，删除前将先终止该任务并回收后台进程。",
+      localTurnsCount_one: "{{count}} 条回复",
+      localTurnsCount_other: "{{count}} 条回复",
+      localTurnsZero: "暂无回复",
+      activeTurnDescription: "当前有运行中的任务，删除前将先停止该任务。",
       pendingInteractionsDescription_one:
         "同时关闭 {{count}} 项待处理的审批或问答请求。",
       pendingInteractionsDescription_other:
@@ -332,17 +332,16 @@ export const shellLocale = defineLocaleBundle({
     batchDeleteDialog: {
       title: "永久删除所选归档对话？",
       description:
-        "永久删除所选归档的本地记录并回收空间（不影响外部对话历史），不可撤销。",
+        "将从 Pamu 永久删除所选归档对话，不影响外部对话历史。此操作不可撤销。",
       archivedChatsCount_one: "共 {{count}} 个归档对话",
       archivedChatsCount_other: "共 {{count}} 个归档对话",
-      summaryTurnsCount_one: "{{count}} 条本地回复记录",
-      summaryTurnsCount_other: "{{count}} 条本地回复记录",
+      summaryTurnsCount_one: "{{count}} 条回复",
+      summaryTurnsCount_other: "{{count}} 条回复",
       confirm: "永久删除（{{count}}）",
     },
     workspaceRemove: {
       title: "移除工作区「{{name}}」？",
-      description:
-        "将从 Pamu 移除以下本地记录并保留历史用量统计，不会删除本地磁盘源码目录与工作副本（Worktree）目录。",
+      description: "仅从 Pamu 移除此工作区及以下内容，不会删除本地文件。",
       activeChats: "活跃对话",
       archivedChats: "已归档对话",
       scheduledTasks: "定时任务",
@@ -637,11 +636,11 @@ export const shellLocale = defineLocaleBundle({
     deleteThreadDialog: {
       title: "Permanently delete this chat?",
       description:
-        "Permanently removes local records (external chat history is unaffected). This cannot be undone.",
+        "Permanently deletes this chat from Pamu without affecting external chat history. This cannot be undone.",
       loading: "Checking linked resources…",
-      localTurnsCount_one: "{{count}} local reply record",
-      localTurnsCount_other: "{{count}} local reply records",
-      localTurnsZero: "No local reply records",
+      localTurnsCount_one: "{{count}} reply",
+      localTurnsCount_other: "{{count}} replies",
+      localTurnsZero: "No replies",
       activeTurnDescription:
         "An active task is running and will be stopped before deletion.",
       pendingInteractionsDescription_one:
@@ -690,17 +689,17 @@ export const shellLocale = defineLocaleBundle({
     batchDeleteDialog: {
       title: "Permanently delete archived chats?",
       description:
-        "Permanently removes local records and reclaims storage (external chat history is unaffected). This cannot be undone.",
+        "Permanently deletes the selected archived chats from Pamu without affecting external chat history. This cannot be undone.",
       archivedChatsCount_one: "{{count}} archived chat",
       archivedChatsCount_other: "{{count}} archived chats",
-      summaryTurnsCount_one: "{{count}} local reply record",
-      summaryTurnsCount_other: "{{count}} local reply records",
+      summaryTurnsCount_one: "{{count}} reply",
+      summaryTurnsCount_other: "{{count}} replies",
       confirm: "Delete permanently ({{count}})",
     },
     workspaceRemove: {
       title: 'Remove workspace "{{name}}"?',
       description:
-        "Removes the local records below from Pamu while keeping usage statistics. Local source files and worktree copy directories will NOT be deleted.",
+        "Removes this workspace and the items below from Pamu. Local files will not be deleted.",
       activeChats: "Active chats",
       archivedChats: "Archived chats",
       scheduledTasks: "Scheduled tasks",
