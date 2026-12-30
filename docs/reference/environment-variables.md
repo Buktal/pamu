@@ -4,16 +4,38 @@
 
 ## 运行期环境变量
 
-| 变量                         | 默认 / 行为                   | 作用                                                                            |
-| ---------------------------- | ----------------------------- | ------------------------------------------------------------------------------- |
-| `PAMU_TERMINAL_SHELL`        | 未设                          | 覆盖默认终端 Shell（优先级高于 `settings.json` `terminalShell` 与平台自动探测） |
-| `PAMU_GIT_BINARY`            | 未设                          | 覆盖本机 `git` 可执行文件路径                                                   |
-| `PAMU_GH_BINARY`             | 未设                          | 覆盖本机 `gh` 可执行文件路径                                                    |
-| `PAMU_PRICING_CATALOG_URL`   | `https://models.dev/api.json` | 覆盖模型定价目录远端地址                                                        |
-| `PAMU_UPDATE_ENDPOINT`       | GitHub Releases `latest.json` | 覆盖自动更新清单端点（仅允许 `https://`）                                       |
-| `PAMU_DISABLE_AUTO_UPDATE`   | 未设                          | 设为 `1` / `true` / `yes`（忽略大小写）禁用自动更新                             |
-| `PAMU_CLAUDE_DISABLE_BYPASS` | 未设                          | 设为 `1` / `true` / `disable` 禁用 Claude `bypassPermissions` 权限模式          |
-| `PAMU_CLAUDE_DISABLE_AUTO`   | 未设                          | 配合上项设为 `1` / `true` / `disable` 同步禁用 Claude `auto` 权限模式           |
+| 变量                                       | 默认 / 行为                   | 作用                                                                            |
+| ------------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------- |
+| `PAMU_TERMINAL_SHELL`                      | 未设                          | 覆盖默认终端 Shell（优先级高于 `settings.json` `terminalShell` 与平台自动探测） |
+| `PAMU_GIT_BINARY`                          | 未设                          | 覆盖本机 `git` 可执行文件路径                                                   |
+| `PAMU_GH_BINARY`                           | 未设                          | 覆盖本机 `gh` 可执行文件路径                                                    |
+| `PAMU_PRICING_CATALOG_URL`                 | `https://models.dev/api.json` | 覆盖模型定价目录远端地址                                                        |
+| `PAMU_UPDATE_ENDPOINT`                     | GitHub Releases `latest.json` | 覆盖自动更新清单端点（仅允许 `https://`）                                       |
+| `PAMU_DISABLE_AUTO_UPDATE`                 | 未设                          | 设为 `1` / `true` / `yes`（忽略大小写）禁用自动更新                             |
+| `PAMU_CLAUDE_DISABLE_BYPASS`               | 未设                          | 设为 `1` / `true` / `disable` 禁用 Claude `bypassPermissions` 权限模式          |
+| `PAMU_CLAUDE_DISABLE_AUTO`                 | 未设                          | 配合上项设为 `1` / `true` / `disable` 同步禁用 Claude `auto` 权限模式           |
+| `PAMU_PROBE_VERSION_TIMEOUT_SECS`          | `15 s`（上限 `180 s`）        | 覆盖 CLI 版本探测超时秒数                                                       |
+| `PAMU_CLAUDE_AUTH_TIMEOUT_SECS`            | `20 s`（上限 `180 s`）        | 覆盖 Claude 登录状态探测超时秒数                                                |
+| `PAMU_CODEX_APP_SERVER_PROBE_TIMEOUT_SECS` | `20 s`（上限 `180 s`）        | 覆盖 Codex `app-server` 探测超时秒数                                            |
+| `PAMU_CODEX_LOGIN_STATUS_TIMEOUT_SECS`     | `15 s`（上限 `180 s`）        | 覆盖 Codex `login status` 探测超时秒数                                          |
+| `PAMU_OPENCODE_REMOTE_PROBE_TIMEOUT_SECS`  | `8 s`（上限 `180 s`）         | 覆盖远程 OpenCode 服务探测超时秒数                                              |
+| `PAMU_ACP_HANDSHAKE_TIMEOUT_SECS`          | `30 s`（上限 `180 s`）        | 覆盖通用 ACP `initialize` 与会话建连握手超时秒数                                |
+| `PAMU_ANTIGRAVITY_HANDSHAKE_TIMEOUT_SECS`  | `90 s`（上限 `180 s`）        | 覆盖 Antigravity ACP 握手与会话建连超时秒数                                     |
+| `PAMU_ANTIGRAVITY_VERSION_TIMEOUT_SECS`    | `90 s`（上限 `180 s`）        | 覆盖 Antigravity 版本探测超时秒数                                               |
+| `PAMU_ANTIGRAVITY_USAGE_TIMEOUT_SECS`      | `60 s`（上限 `180 s`）        | 覆盖 Antigravity 配额窗口读取超时秒数                                           |
+| `PAMU_ANTIGRAVITY_CATALOG_TIMEOUT_SECS`    | `90 s`（上限 `180 s`）        | 覆盖 Antigravity 模型目录探测超时秒数                                           |
+
+## 识别的外部 / 适配器环境变量
+
+| 变量                  | 作用                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| `MISE_OFFLINE`        | 仅在 CLI 探测子进程（`probe_command` 与独立目录探测）注入 `1`，避免探测触发网络下载；不影响正常对话 |
+| `CODEX_SQLITE_HOME`   | Codex 影子目录模式下默认指向基准目录（防止多账号 WAL 冲突）；实例显式设置时优先保留用户值           |
+| `CLAUDE_CONFIG_DIR`   | 覆盖 Claude 原生配置、规则、技能与 MCP 发现根目录                                                   |
+| `CODEX_HOME`          | 覆盖 Codex 原生配置、规则、技能与 MCP 发现根目录                                                    |
+| `OPENCODE_CONFIG_DIR` | 覆盖 OpenCode 原生配置、规则、技能与 MCP 发现根目录（优先级高于 `XDG_CONFIG_HOME`）                 |
+| `XDG_CONFIG_HOME`     | 作为 OpenCode 原生配置目录回退前缀（`<XDG_CONFIG_HOME>/opencode`）                                  |
+| `PI_CODING_AGENT_DIR` | 覆盖 Pi 原生规则与技能发现根目录                                                                    |
 
 ## 构建、CI 与发布环境变量
 

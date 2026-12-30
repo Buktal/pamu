@@ -74,8 +74,8 @@ Pamu 直接使用你电脑上已经安装并登录的 AI 编程命令行工具�
 
 ## 4. 自动更新
 
-- **检查更新**：应用启动 15 秒后及持续运行时每 6 小时会自动静默检查一次（可在「**设置 → 关于**」开关）；默认仅在界面提示而不自动下载。如需自动下载并在空闲时重启安装，可开启「**设置 → 关于 → 自动下载并安装**」（有运行中任务时仍会等待确认）。也可点击顶栏「**帮助与关于 → 检查更新**」手动触发。
-- **安装更新**（Windows、macOS、Ubuntu `.AppImage`）：在更新弹窗点击「**下载更新**」→ 验证签名通过 → 点击「**重启并安装更新**」。若当前仍有运行中的对话、审批、工作副本创建、检查点恢复或远端推送，Pamu 会先弹出安全退出确认框，等你确认后再重启升级（空闲终端与短时本地 Git 操作不会拦截）。
+- **检查更新**：应用启动 15 秒后及持续运行时每 6 小时会自动静默检查一次（可在「**设置 → 关于**」开关）；默认仅在界面提示而不自动下载。如需在后台静默下载并校验更新，可开启「**设置 → 关于 → 自动下载更新**」（不会自动安装或重启，需要手动确认重启安装）。也可点击顶栏「**帮助与关于 → 检查更新**」手动触发。
+- **安装更新**（Windows、macOS、Ubuntu `.AppImage`）：在更新弹窗点击「**下载更新**」→ 验证签名通过 → 点击「**重启并安装更新**」。若当前仍有运行中的对话、审批、工作副本创建、检查点恢复、远端推送或上下文压缩，Pamu 会先弹出安全退出确认框，等你确认后再重启升级（空闲终端与短时本地 Git 操作不会拦截）。
 - **Ubuntu `.deb`**：由于 `.deb` 包不支持应用内直接覆盖，发现新版后请按提示下载新版安装包并运行 `sudo apt install ./Pamu_<version>_amd64.deb` 升级（如需应用内自动更新，可改用 `.AppImage`）。
 - **失败保护**：断网、超时或签名验证不通过都不会改动现有安装，界面会保留 `Pamu 错误编号` 和重试按钮。
 
@@ -104,30 +104,30 @@ Pamu 直接使用你电脑上已经安装并登录的 AI 编程命令行工具�
 
 > **安全承诺**：无论卸载还是在应用内重置，Pamu **绝不会**修改或删除你自己的代码仓库与外部 AI 工具的配置目录（如 `~/.claude`、`~/.codex`），且默认**保留** Pamu 创建的独立分支目录（默认位于 `~/.pamu/worktrees/`），防止误删尚未提交的代码。
 
-- **Windows**：在「**系统设置 → 应用 → 已安装的应用**」中卸载。如需一并清理应用数据，可在卸载向导中勾选「**删除应用数据**」（或传 `/DELETEAPPDATA`），仅会清理 `%APPDATA%\pamu` 下的自有文件，并保留 `%USERPROFILE%\.pamu\worktrees`。
+- **Windows**：在「**系统设置 → 应用 → 已安装的应用**」中卸载。如需一并清理应用数据，可在卸载向导中勾选「**删除应用数据**」（或传 `/DELETEAPPDATA`），仅会清理 `%USERPROFILE%\.pamu\data` 下的自有文件与 `%LOCALAPPDATA%\pamu-webview` 缓存，并保留 `%USERPROFILE%\.pamu\worktrees` 与 `%USERPROFILE%\.pamu\dev`。
 - **macOS**：完全退出 Pamu 后将 `/Applications/Pamu.app` 移入废纸篓；如需清理本地数据，可执行：
 
   ```bash
-  PAMU_DATA="$HOME/Library/Application Support/pamu"
+  PAMU_DATA="$HOME/.pamu/data"
   rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
   rm -rf "$PAMU_DATA"/{antigravity-tmp,attachments,backups,cache,logs,providers} \
+    "$HOME/Library/Application Support/pamu" \
     "$HOME/Library/Caches/pamu" \
-    "$HOME/Library/Logs/pamu" \
     "$HOME/Library/WebKit/win.buktal.pamu"
   # 确认没有未提交改动后，再按需删除 worktrees 与钥匙串主密钥：
-  # rm -rf "$HOME/.pamu/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
+  # rm -rf "$HOME/.pamu/worktrees" && rmdir "$PAMU_DATA" "$HOME/.pamu" 2>/dev/null || true
   # security delete-generic-password -s win.buktal.pamu -a master-key-v1
   ```
 
 - **Ubuntu / Linux**：完全退出后执行 `sudo apt remove pamu`（或直接删除 `.AppImage`）；如需清理本地数据，可执行：
 
   ```bash
-  PAMU_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/pamu"
-  PAMU_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/pamu"
+  PAMU_DATA="$HOME/.pamu/data"
+  PAMU_LOCAL="${XDG_DATA_HOME:-$HOME/.local/share}/pamu"
   PAMU_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/pamu"
   rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
-  rm -rf "$PAMU_DATA"/{antigravity-tmp,attachments,backups,cache,logs,providers} "$PAMU_CONFIG" "$PAMU_CACHE"
+  rm -rf "$PAMU_DATA"/{antigravity-tmp,attachments,backups,cache,logs,providers} "$PAMU_LOCAL" "$PAMU_CACHE"
   # 确认没有未提交改动后，再按需删除 worktrees 与系统钥匙串主密钥：
-  # rm -rf "$HOME/.pamu/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
+  # rm -rf "$HOME/.pamu/worktrees" && rmdir "$PAMU_DATA" "$HOME/.pamu" 2>/dev/null || true
   # secret-tool clear service win.buktal.pamu username master-key-v1
   ```

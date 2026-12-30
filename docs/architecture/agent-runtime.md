@@ -22,7 +22,7 @@
 | Codex              | stdio JSON-RPC 连接 `codex app-server`                                       | `CODEX_HOME` 与可选 `shadowHomePath` 隔离；四档权限、分页模型目录、图片附件、MCP 环境变量凭据引用、带内 `account/rateLimits/updated` 配额                         |
 | Antigravity        | 复用 `pamu-adapter-acp` 实现专属 `AcpFlavor`（`agy acp`）                    | 路径+大小+mtime 指纹缓存版本；`--gemini-dir` 隔离；4 种认证与应用内 OAuth；冷启读 `model-catalog-cache.json`；单选+标准表单问答与按需 `agy usage --json`          |
 | OpenCode（仅 2.x） | 本机托管 `opencode serve` 或连接远端 HTTP/SSE                                | 拒收 1.x（`opencode_v1_unsupported`）；按 `(instance_id, executable, env_fingerprint, workspace_mcp_hash)` 隔离进程池；远端 Basic Auth 与登录态探活               |
-| Pi                 | stdio 连接 `pi --mode rpc` 并注入内嵌审批扩展                                | 禁覆盖 `--mode`/`--extension`/`--session`；登录态探活；四档权限门禁（含路径与 symlink 越界拦截）；原生会话文件跨重启恢复                                          |
+| Pi                 | stdio 连接 `pi --mode rpc` 并注入内嵌审批扩展                                | 禁覆盖 `--mode`/`--no-extensions`/`--session`（允许用户 `--extension`）；登录态探活；四档权限门禁（含路径与 symlink 越界拦截）；原生会话文件跨重启恢复            |
 | 通用 ACP           | 单一 `acp` 适配器（无默认实例），支持 `local` 与官方 `registry`              | `initialize` 握手动态收敛能力；未知 `session/update` 静默容错；CLI 就绪与三类标准认证解耦；前台启动经 `ProbePreemptionCoordinator` 抢占后台探测                   |
 
 ### 统一适配器操作契约
@@ -36,7 +36,7 @@
 ## 核心编排不变量
 
 - **锁内零阻塞 I/O**：持有 `tokio::sync::Mutex<State>` 期间严禁执行任何磁盘、SQLite、Git 或网络阻塞 I/O；附件拷贝/删除与 SQLite 读写全部在锁外经 `spawn_blocking` 完成。
-- **存储并发隔离**：`agent.sqlite3`（17 表 `STRICT` / schema v1）经 `StoreHandle` 拆分单专用写线程与 `r2d2_sqlite` 读连接池；规范化路径防重复登记（`MAX_WORKSPACES = 200`）。
+- **存储并发隔离**：`agent.sqlite3`（18 表 `STRICT` / schema v1）经 `StoreHandle` 拆分单专用写线程与 `r2d2_sqlite` 读连接池；规范化路径防重复登记（`MAX_WORKSPACES = 200`）。
 - **单流与活动广播**：单线程事件缓冲 512 条（`seq` 断档重拉快照），独立广播轻量全局线程活动流；重启时未终结轮次统一对账为 `interrupted`。
 - **凭据脱敏与内存水合**：落库、广播与导出前按实例活跃凭据全量脱敏（`[REDACTED]`）；宿主经 `DesktopInstanceResolver` / `DesktopExternalMcpResolver` 在调用前内存水合 `secrets.enc` 凭据。
 - **流订阅追踪**：桌面宿主以泛型 `StreamSubscriptionRegistry<T>` 托管线程与终端流转发协程，统一纳入 `ExitCoordinator` 的 `TaskTracker` 与 `CancellationToken`。
