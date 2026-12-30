@@ -52,6 +52,10 @@ export type NoticeErrorKey =
   | "errors.openDocsFailed"
   | "errors.openExternalUrlFailed";
 
+/** Localized static informational keys owned by `ui/i18n/errors.ts` without importing `@/i18n`. */
+export type NoticeInfoKey =
+  "errors.settingsRecoveredPartial" | "errors.settingsRecoveredQuarantined";
+
 export type AppToastTone = "success" | "info" | "error";
 
 export interface AppToastAction {
@@ -62,6 +66,7 @@ export interface AppToastAction {
 export interface AppToastData {
   tone: AppToastTone;
   errorKey?: NoticeErrorKey;
+  infoKey?: NoticeInfoKey;
   failureEnvelope?: CommandFailureEnvelope;
   action?: AppToastAction;
 }
@@ -86,7 +91,7 @@ function extractFailureEnvelope(
     return {
       code: error.code,
       errorId: error.errorId ?? "",
-      message: error.message.trim(),
+      detail: error.detail?.trim() || null,
     };
   }
   return undefined;
@@ -95,9 +100,9 @@ function extractFailureEnvelope(
 // Zero-i18n fallback extracting plain messages from CommandFailure envelopes, Errors, and strings.
 export function extractPlainErrorMessage(error: unknown): string | null {
   if (isCommandFailure(error) || isCommandFailureEnvelope(error)) {
-    const message = error.message.trim();
-    if (!message) return null;
-    return error.errorId ? `${message}\n${error.errorId}` : message;
+    const detail = error.detail?.trim() || "";
+    if (!detail) return null;
+    return error.errorId ? `${detail}\n${error.errorId}` : detail;
   }
   if (typeof error === "string" && error.trim().length > 0) {
     return error.trim();
@@ -195,6 +200,15 @@ export const appToast = {
       description: "",
       timeout: TOAST_ERROR_TIMEOUT_MS,
       data: { tone: "error", errorKey: key },
+    });
+  },
+
+  // Emits an informational toast resolved from a localized static key without importing `@/i18n` in `ui/state/`.
+  infoKey(key: NoticeInfoKey, options?: { timeout?: number }): void {
+    enqueueOrEmit({
+      description: "",
+      timeout: options?.timeout ?? TOAST_DEFAULT_TIMEOUT_MS,
+      data: { tone: "info", infoKey: key },
     });
   },
 

@@ -140,7 +140,6 @@ export {
 export {
   MAX_UNREAD_THREADS,
   resolveThreadLiveStatus,
-  snapshotHasActiveTurn,
   type ThreadLiveStatus,
   type ThreadNotificationKind,
   useThreadActivityStore,

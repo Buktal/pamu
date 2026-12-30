@@ -56,6 +56,8 @@ import {
 import { CommandFailure } from "@/agent/errors";
 import { importNativeMcpServer } from "@/agent/extensions";
 import {
+  ackDraftsFlushed,
+  ackExitPrompt,
   cancelAppExit,
   confirmAppExit,
   dismissUncleanExit,
@@ -78,9 +80,9 @@ afterEach(() => {
 function hostRejection(
   code: CommandFailureCode,
   errorId: string,
-  message: string,
+  detail: string | null,
 ) {
-  return { code, errorId, message };
+  return { code, errorId, detail };
 }
 
 // Asserts that `action` rejects with a decoded `CommandFailure` carrying `expectedCode` and `errorId`.
@@ -558,9 +560,12 @@ describe("In-memory desktop bridge command wrappers", () => {
         shell_request_exit: () => undefined,
         shell_cancel_exit: () => undefined,
         shell_confirm_exit: () => undefined,
+        shell_ack_exit_prompt: () => undefined,
+        shell_ack_drafts_flushed: () => undefined,
         shell_startup_recovery: () => ({
           reconciledTurns: reconciled,
           uncleanExit: null,
+          settingsRecovery: null,
         }),
         shell_open_log_dir: () => undefined,
         shell_open_provider_docs: () => undefined,
@@ -585,9 +590,12 @@ describe("In-memory desktop bridge command wrappers", () => {
     await requestAppExit();
     await cancelAppExit();
     await confirmAppExit();
+    await ackExitPrompt();
+    await ackDraftsFlushed();
     expect(await getStartupRecovery()).toEqual({
       reconciledTurns: reconciled,
       uncleanExit: null,
+      settingsRecovery: null,
     });
     await dismissUncleanExit();
     await openLocalLogDir();
@@ -625,6 +633,8 @@ describe("In-memory desktop bridge command wrappers", () => {
       { command: "shell_request_exit", args: undefined },
       { command: "shell_cancel_exit", args: undefined },
       { command: "shell_confirm_exit", args: undefined },
+      { command: "shell_ack_exit_prompt", args: undefined },
+      { command: "shell_ack_drafts_flushed", args: undefined },
       { command: "shell_startup_recovery", args: undefined },
       { command: "shell_dismiss_unclean_exit", args: undefined },
       { command: "shell_open_log_dir", args: undefined },

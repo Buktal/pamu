@@ -25,18 +25,18 @@ describe("CommandFailure single-point decoder and type guards", () => {
     const rawEnvelope = {
       code: "git_index_locked",
       errorId: "550e8400-e29b-41d4-a716-446655440000",
-      message: "Git 索引被锁定",
+      detail: "index.lock exists",
     };
 
     expect(isCommandFailureCode(rawEnvelope.code)).toBe(true);
     expect(isCommandFailureCode("not_a_real_code")).toBe(false);
     expect(isCommandFailureEnvelope(rawEnvelope)).toBe(true);
-    expect(isCommandFailureEnvelope({ code: "bogus", message: "x" })).toBe(
+    expect(isCommandFailureEnvelope({ code: "bogus", detail: "x" })).toBe(
       false,
     );
     // The host always assigns an Error ID, so envelope payloads require it.
     expect(
-      isCommandFailureEnvelope({ code: "terminal_not_found", message: "x" }),
+      isCommandFailureEnvelope({ code: "terminal_not_found", detail: "x" }),
     ).toBe(false);
 
     const decoded = decodeCommandFailure(rawEnvelope);
@@ -44,7 +44,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     expect(decoded).toBeInstanceOf(Error);
     expect(decoded.code).toBe("git_index_locked");
     expect(decoded.errorId).toBe("550e8400-e29b-41d4-a716-446655440000");
-    expect(decoded.message).toBe(rawEnvelope.message);
+    expect(decoded.detail).toBe("index.lock exists");
 
     // Passing an already-decoded CommandFailure returns the exact instance unchanged.
     expect(decodeCommandFailure(decoded)).toBe(decoded);
@@ -76,7 +76,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     const fromNull = decodeCommandFailure(null);
     expect(fromNull.code).toBe("unknown_failure");
     expect(fromNull.errorId).toBeNull();
-    expect(fromNull.message).toBe("");
+    expect(fromNull.detail).toBeNull();
   });
 
   test("localizes high-frequency operational failure codes in zh-CN and en-US with correlated Pamu Error ID", async () => {
@@ -84,7 +84,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     const diskFullError = new CommandFailure({
       code: "disk_full",
       errorId,
-      message: "物理磁盘空间不足",
+      detail: null,
     });
 
     await i18n.changeLanguage("en-US");
@@ -96,6 +96,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     const enParts = formatCommandFailureParts(diskFullError);
     expect(enParts.code).toBe("disk_full");
     expect(enParts.errorId).toBe(errorId);
+    expect(enParts.detail).toBeNull();
     expect(enParts.message).toContain("disk space");
     expect(enParts.message).not.toContain(errorId);
 
@@ -104,23 +105,23 @@ describe("CommandFailure single-point decoder and type guards", () => {
     expect(zhFormatted).toContain("磁盘可用空间不足");
     expect(zhFormatted).toContain(`Pamu 错误编号：${errorId}`);
 
-    // Low-level operational codes resolve via errors.codes.<code> + Pamu Error ID.
+    // Low-level operational codes resolve via errors.codes.<code> + optional detail + Pamu Error ID.
     await i18n.changeLanguage("en-US");
     const lowLevel = new CommandFailure({
       code: "io_error",
       errorId,
-      message: "文件系统错误",
+      detail: "permission denied",
     });
     const lowLevelFormatted = extractErrorMessage(lowLevel);
     expect(lowLevelFormatted).toContain("Local file I/O failed");
+    expect(lowLevelFormatted).toContain("permission denied");
     expect(lowLevelFormatted).toContain(`Pamu Error ID: ${errorId}`);
-    expect(lowLevelFormatted).not.toContain("文件系统错误");
 
-    // Unmapped future runtime codes fall back to the sanitized backend message + Pamu Error ID.
+    // Unmapped future runtime codes fall back to the sanitized backend detail + Pamu Error ID.
     const unmapped = new CommandFailure({
       code: "future_unmapped_code" as unknown as CommandFailureCode,
       errorId,
-      message: "Sanitized host fallback",
+      detail: "Sanitized host fallback",
     });
     expect(extractErrorMessage(unmapped)).toBe(
       `Sanitized host fallback\nPamu Error ID: ${errorId}`,
@@ -195,18 +196,16 @@ describe("CommandFailure single-point decoder and type guards", () => {
       const failure = new CommandFailure({
         code,
         errorId,
-        message: "后端中文兜底摘要",
+        detail: null,
       });
       await i18n.changeLanguage("en-US");
       const enText = extractErrorMessage(failure);
       expect(enText).toBeTruthy();
-      expect(enText).not.toContain("后端中文兜底摘要");
       expect(enText).toContain(`Pamu Error ID: ${errorId}`);
 
       await i18n.changeLanguage("zh-CN");
       const zhText = extractErrorMessage(failure);
       expect(zhText).toBeTruthy();
-      expect(zhText).not.toContain("后端中文兜底摘要");
       expect(zhText).toContain(`Pamu 错误编号：${errorId}`);
     }
   });

@@ -4,7 +4,7 @@
  * main stage and right-pane side-chat tabs stream independently without starving or resetting one another.
  */
 
-import type { TurnItemDetail } from "@pamu/contracts";
+import type { ThreadFollowupQueueState, TurnItemDetail } from "@pamu/contracts";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { subscribeThread } from "@/agent/client";
@@ -76,6 +76,10 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   retryThreadSubscription: (threadId: string) => Promise<void>;
   syncActiveThreadSnapshot: () => Promise<void>;
   syncThreadSnapshot: (threadId: string) => Promise<void>;
+  applyFollowupQueueState: (
+    threadId: string,
+    nextState: ThreadFollowupQueueState,
+  ) => void;
   loadTurnItemDetail: (
     threadId: string,
     turnId: string,
@@ -210,6 +214,11 @@ async function resetAndSubscribeSlot(
   slot.deltaBatcher.clear();
   slot.recoveringGeneration = null;
   slot.highestGapSeq = 0;
+  slot.recoveryBuffer = [];
+  if (slot.reconnectTimer !== null) {
+    clearTimeout(slot.reconnectTimer);
+    slot.reconnectTimer = null;
+  }
   slot.pendingAnchor = anchorTurnId
     ? { generation: currentGen, turnId: anchorTurnId }
     : null;
@@ -379,9 +388,56 @@ function createStreamLeaseActions(params: {
     retryThreadSubscription: async (threadId: string) => {
       const slot = session.slots.get(threadId);
       if (!slot) return;
+      slot.reconnectAttempts = 0;
       await resetAndSubscribeSlot(streamCtx, slot, null);
     },
   };
+}
+
+// Applies a Runtime follow-up queue snapshot onto an existing projection, ignoring stale `seq` responses.
+function mergeFollowupQueueProjection(
+  threadId: string,
+  prev: ThreadProjection | undefined,
+  nextState: ThreadFollowupQueueState,
+): ThreadProjection {
+  if (!prev?.snapshot) {
+    return (
+      prev ??
+      buildProjectionEntry(threadId, undefined, {
+        status: "idle",
+        error: null,
+      })
+    );
+  }
+  if (nextState.seq > 0 && nextState.seq < prev.snapshot.seq) {
+    return prev;
+  }
+  return {
+    ...prev,
+    snapshot: {
+      ...prev.snapshot,
+      queuedFollowups: nextState.items,
+      followupPauseReason: nextState.pauseReason,
+      pendingImmediateFollowupId: nextState.pendingImmediateItemId,
+    },
+  };
+}
+
+// Runs an opportunistic monotonic snapshot refresh without throwing into UI event handlers.
+async function syncProjectionSnapshot(
+  streamCtx: ProjectionStreamContext,
+  threadId: string,
+): Promise<void> {
+  try {
+    await fetchAndCommitMonotonicSnapshot(
+      streamCtx,
+      threadId,
+      readThreadGeneration(streamCtx.session, threadId),
+      (prev) => (prev?.status === "error" ? "live" : (prev?.status ?? "live")),
+    );
+  } catch {
+    // Keep the existing projection intact if an opportunistic re-sync fails.
+  }
 }
 
 // Assembles the Zustand state slice and actions bound to one projection store session.
@@ -415,20 +471,20 @@ function buildProjectionStoreState(params: {
     writeItemDetail,
     loadHistoryAroundTurn: (threadId, turnId) =>
       get().loadHistoryAroundTurn(threadId, turnId),
+    resubscribeSlot: (slot) => resetAndSubscribeSlot(streamCtx, slot, null),
   };
 
-  const syncThreadSnapshot = async (threadId: string): Promise<void> => {
-    try {
-      await fetchAndCommitMonotonicSnapshot(
-        streamCtx,
-        threadId,
-        readThreadGeneration(session, threadId),
-        (prev) =>
-          prev?.status === "error" ? "live" : (prev?.status ?? "live"),
-      );
-    } catch {
-      // Keep the existing projection intact if an opportunistic re-sync fails.
-    }
+  const syncThreadSnapshot = (threadId: string): Promise<void> =>
+    syncProjectionSnapshot(streamCtx, threadId);
+
+  const applyFollowupQueueState = (
+    threadId: string,
+    nextState: ThreadFollowupQueueState,
+  ): void => {
+    if (!get().projections[threadId]?.snapshot) return;
+    writeProjection(threadId, (prev) =>
+      mergeFollowupQueueProjection(threadId, prev, nextState),
+    );
   };
 
   const hasActiveStream = (threadId: string): boolean =>
@@ -486,6 +542,7 @@ function buildProjectionStoreState(params: {
       await syncThreadSnapshot(threadId);
     },
     syncThreadSnapshot,
+    applyFollowupQueueState,
     ...historyActions,
     loadTurnItemDetail: (threadId, turnId, itemId) =>
       loadCachedTurnItemDetail(streamCtx, threadId, turnId, itemId),

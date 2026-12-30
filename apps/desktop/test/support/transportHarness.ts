@@ -96,8 +96,13 @@ export function createEventChannel<T>(): TestEventChannel<T> {
 // Builds a typed `CommandFailure` error with a stable Rust-exported `CommandFailureCode` for test stubs.
 export function createCommandFailure(
   code: CommandFailureCode,
-  message: string = code,
+  detail: string | null = code,
   errorId: string | null = null,
 ): CommandFailure {
-  return new CommandFailure({ code, message, errorId });
+  return new CommandFailure({
+    code,
+    detail,
+    errorId,
+    message: detail ?? code,
+  });
 }

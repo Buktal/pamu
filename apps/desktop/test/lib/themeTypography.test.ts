@@ -46,17 +46,17 @@ afterEach(() => {
 });
 
 describe("dual-track typography helpers", () => {
-  test("clamps UI and code font sizes to [12, 20] and falls back on non-finite values", () => {
-    expect(normalizeUiFontSize(11)).toBe(MIN_UI_FONT_SIZE);
-    expect(normalizeUiFontSize(12)).toBe(12);
-    expect(normalizeUiFontSize(20)).toBe(20);
-    expect(normalizeUiFontSize(21)).toBe(MAX_UI_FONT_SIZE);
+  test("clamps UI and code font sizes to [10, 36] and falls back on non-finite values", () => {
+    expect(normalizeUiFontSize(9)).toBe(MIN_UI_FONT_SIZE);
+    expect(normalizeUiFontSize(10)).toBe(10);
+    expect(normalizeUiFontSize(36)).toBe(36);
+    expect(normalizeUiFontSize(37)).toBe(MAX_UI_FONT_SIZE);
     expect(normalizeUiFontSize(Number.NaN)).toBe(DEFAULT_UI_FONT_SIZE);
 
-    expect(normalizeCodeFontSize(11)).toBe(MIN_CODE_FONT_SIZE);
-    expect(normalizeCodeFontSize(12)).toBe(12);
-    expect(normalizeCodeFontSize(20)).toBe(20);
-    expect(normalizeCodeFontSize(21)).toBe(MAX_CODE_FONT_SIZE);
+    expect(normalizeCodeFontSize(9)).toBe(MIN_CODE_FONT_SIZE);
+    expect(normalizeCodeFontSize(10)).toBe(10);
+    expect(normalizeCodeFontSize(36)).toBe(36);
+    expect(normalizeCodeFontSize(37)).toBe(MAX_CODE_FONT_SIZE);
     expect(normalizeCodeFontSize(Number.POSITIVE_INFINITY)).toBe(
       DEFAULT_CODE_FONT_SIZE,
     );

@@ -18,6 +18,14 @@ export const MAX_CONCURRENT_PROJECTION_STREAMS = 16;
 /** Explicit upper bound on retired thread stream generation counters retained to prevent ABA collisions. */
 export const MAX_RETIRED_PROJECTION_GENERATIONS = 128;
 
+/** Explicit upper bound on out-of-band events buffered while gap recovery fetches an authoritative snapshot. */
+export const MAX_RECOVERY_BUFFER_FRAMES = 512;
+
+/** Exponential backoff delays (ms) used when reconnecting after an unexpected `channel_closed` stream frame. */
+export const STREAM_RECONNECT_BACKOFF_MS = [
+  250, 500, 1000, 2000, 4000,
+] as const;
+
 /** Reserved lease identifier held by the main stage (`activateThread`). */
 export const PRIMARY_STAGE_LEASE_ID = "__primary_stage__";
 
@@ -31,6 +39,9 @@ export interface ThreadStreamSlot {
   deltaBatcher: StreamDeltaBatcher;
   recoveringGeneration: number | null;
   highestGapSeq: number;
+  recoveryBuffer: StreamEventMessage[];
+  reconnectAttempts: number;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
   pendingAnchor: { generation: number; turnId: string } | null;
   lastTouchedAt: number;
 }
@@ -110,6 +121,9 @@ export function ensureStreamSlot(params: {
     deltaBatcher,
     recoveringGeneration: null,
     highestGapSeq: 0,
+    recoveryBuffer: [],
+    reconnectAttempts: 0,
+    reconnectTimer: null,
     pendingAnchor: null,
     lastTouchedAt: 0,
   };
@@ -131,6 +145,11 @@ function detachSlotHandle(
   slot.connecting = false;
   slot.recoveringGeneration = null;
   slot.highestGapSeq = 0;
+  slot.recoveryBuffer = [];
+  if (slot.reconnectTimer !== null) {
+    clearTimeout(slot.reconnectTimer);
+    slot.reconnectTimer = null;
+  }
   slot.pendingAnchor = null;
   slot.deltaBatcher.clear();
   slot.leaseIds.clear();

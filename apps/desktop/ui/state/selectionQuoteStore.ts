@@ -9,7 +9,11 @@ import {
   type SelectionQuoteItem,
   type SelectionQuotePayload,
 } from "@/lib/selection-quotes";
-import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
+import {
+  createClientId,
+  MAX_CACHED_THREADS,
+  upsertLruRecord,
+} from "@/lib/utils";
 
 export const HOME_COMPOSER_SCOPE = "home";
 
@@ -74,13 +78,7 @@ const INITIAL_STATE = {
 
 // Creates a stable random ID for one newly quoted excerpt without pulling Node-only APIs.
 export function createSelectionQuoteId(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  return `quote-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return createClientId("quote");
 }
 
 // Retains `focusSeqByScope` entries solely for scopes still resident in `retainedOrder`.

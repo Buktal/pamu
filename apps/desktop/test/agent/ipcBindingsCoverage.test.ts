@@ -28,6 +28,7 @@ import { type HostEventName, listenEvent } from "@/agent/bridge";
 import {
   archiveThread,
   cancelGitPush,
+  cancelGitRemoteSync,
   cancelStagedAttachment,
   cancelWorktreeCreation,
   clearTerminal,
@@ -42,6 +43,7 @@ import {
   deleteThread,
   deleteThreadDraft,
   discardGitFiles,
+  enqueueThreadFollowup,
   fetchGitRemote,
   fetchThreadSnapshot,
   getBranchPullRequestStatus,
@@ -69,28 +71,36 @@ import {
   previewGitPush,
   previewProviderSwitch,
   previewWorkspaceRemove,
+  promoteThreadFollowup,
   pruneManagedWorktrees,
   pullGitRemote,
   pushGitBranch,
   rebuildThreadWorktree,
   registerWorkspace,
   removeManagedWorktree,
+  removeThreadFollowup,
   removeWorkspace,
+  reorderThreadFollowup,
   resizeTerminal,
   restartTerminal,
   restoreCheckpoint,
   restoreThread,
+  resumeThreadFollowups,
   searchThreads,
   setThreadExecutionSettings,
+  setThreadFollowupEditing,
   stageAttachment,
   stageGitFiles,
+  startWorktreeSetup,
   stashPopGitChanges,
   stashPushGitChanges,
   stopTerminal,
   switchGitBranch,
   unstageGitFiles,
+  updateThreadFollowup,
   upsertThreadDraft,
   validateWorkspaceReferences,
+  waitWorktreeSetup,
   watchWorkspaceDirectories,
   writeTerminal,
 } from "@/agent/client";
@@ -304,6 +314,7 @@ describe("generated IPC bindings dispatch coverage", () => {
     await stashPopGitChanges({ workspaceId: "ws-1" });
     await fetchGitRemote({ workspaceId: "ws-1" });
     await pullGitRemote({ workspaceId: "ws-1" });
+    await cancelGitRemoteSync("sync-1");
     await commitGitChanges({
       workspaceId: "ws-1",
       message: "chore: test commit",
@@ -358,6 +369,7 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_git_stash_pop",
       "agent_git_fetch",
       "agent_git_pull",
+      "agent_git_cancel_remote_sync",
       "agent_git_commit",
       "agent_git_list_branches",
       "agent_git_switch_branch",
@@ -385,6 +397,11 @@ describe("generated IPC bindings dispatch coverage", () => {
     });
     await pruneManagedWorktrees("ws-1");
     await rebuildThreadWorktree("th-1");
+    await startWorktreeSetup({
+      workspaceId: "ws-1",
+      worktreePath: "/worktrees/a",
+    });
+    await waitWorktreeSetup("term-setup-1");
 
     await getCheckpointDiff({
       threadId: "th-1",
@@ -415,6 +432,8 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_remove_managed_worktree",
       "agent_prune_managed_worktrees",
       "agent_rebuild_thread_worktree",
+      "agent_start_worktree_setup",
+      "agent_wait_worktree_setup",
       "agent_get_checkpoint_diff",
       "agent_preview_checkpoint_restore",
       "agent_restore_checkpoint",
@@ -495,6 +514,24 @@ describe("generated IPC bindings dispatch coverage", () => {
       threadId: "th-1",
       targetInstanceId: "codex",
     });
+    await enqueueThreadFollowup({
+      threadId: "th-1",
+      input: { prompt: "Follow up" },
+    });
+    await updateThreadFollowup({
+      threadId: "th-1",
+      itemId: "fq-1",
+      input: { prompt: "Updated follow up" },
+    });
+    await removeThreadFollowup({ threadId: "th-1", itemId: "fq-1" });
+    await reorderThreadFollowup({
+      threadId: "th-1",
+      itemId: "fq-1",
+      direction: "up",
+    });
+    await promoteThreadFollowup({ threadId: "th-1", itemId: "fq-1" });
+    await resumeThreadFollowups("th-1");
+    await setThreadFollowupEditing({ threadId: "th-1", editing: true });
 
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "agent_list_provider_catalog",
@@ -520,6 +557,13 @@ describe("generated IPC bindings dispatch coverage", () => {
       "agent_import_native_sessions",
       "agent_preview_provider_switch",
       "agent_commit_provider_switch",
+      "agent_enqueue_thread_followup",
+      "agent_update_thread_followup",
+      "agent_remove_thread_followup",
+      "agent_reorder_thread_followup",
+      "agent_promote_thread_followup",
+      "agent_resume_thread_followups",
+      "agent_set_thread_followup_editing",
     ]);
   });
 

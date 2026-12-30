@@ -7,6 +7,7 @@ import {
   AUTO_THREAD_TITLE_MAX_CHARS,
   MAX_CONNECTION_NOTICES,
   type ProviderNotice,
+  type StreamCloseReason,
   type StreamMessage,
   type ThreadChange,
   type ThreadSnapshot,
@@ -30,7 +31,8 @@ export type ApplyStreamResult =
   | { kind: "replaced"; snapshot: ThreadSnapshot }
   | { kind: "applied"; snapshot: ThreadSnapshot; change: ThreadChange }
   | { kind: "ignored-stale"; snapshot: ThreadSnapshot }
-  | { kind: "gap-detected"; expectedSeq: number; receivedSeq: number };
+  | { kind: "gap-detected"; expectedSeq: number; receivedSeq: number }
+  | { kind: "closed"; reason: StreamCloseReason };
 
 // Returns the currently active (non-terminal) turn in a snapshot, or null when idle.
 export function getActiveTurn(snapshot: ThreadSnapshot | null): Turn | null {
@@ -75,6 +77,7 @@ export function getActiveCompactionTurn(
 // Returns whether the thread currently has a dedicated or inline auto-compaction running or queued.
 export function hasActiveCompaction(snapshot: ThreadSnapshot | null): boolean {
   if (!snapshot) return false;
+  if (snapshot.compactionStarting) return true;
   if (getActiveCompactionTurn(snapshot) !== null) return true;
   const activeStandard = getActiveStandardTurn(snapshot);
   if (!activeStandard) return false;
@@ -102,6 +105,10 @@ export function applyStreamMessage(
         Boolean(options?.detachedTail),
       ),
     };
+  }
+
+  if (message.type === "closed") {
+    return { kind: "closed", reason: message.reason };
   }
 
   if (current === null) {
@@ -334,6 +341,8 @@ export function providerNoticeKey(notice: ProviderNotice): string {
       return `external_mcp_transport_unsupported:${notice.serverName}:${notice.transport}`;
     case "remote_mcp_isolation_notice":
       return `remote_mcp_isolation_notice:${notice.serverUrl}:${notice.unsyncedServers.join(",")}`;
+    case "followup_dispatch_failed":
+      return `followup_dispatch_failed:${notice.detail}`;
   }
 }
 
@@ -536,6 +545,20 @@ export function applyThreadChangeAtSeq(
       };
     case "providerBindingUpdated":
       return applyProviderBindingUpdated(current, nextSeq, change);
+    case "compactionStateUpdated":
+      return {
+        ...current,
+        seq: nextSeq,
+        compactionStarting: change.starting,
+      };
+    case "followupQueueUpdated":
+      return {
+        ...current,
+        seq: nextSeq,
+        queuedFollowups: change.items,
+        followupPauseReason: change.pauseReason,
+        pendingImmediateFollowupId: change.pendingImmediateItemId,
+      };
   }
 }
 

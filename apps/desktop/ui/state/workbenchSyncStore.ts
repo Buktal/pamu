@@ -3,7 +3,11 @@
  * Decouples terminal command launches, clicked terminal workspace file opens, quoted terminal
  * composer inserts, and checkpoint/worktree workbench refreshes without cross-domain sibling imports.
  */
-import type { DesktopUpdatePackagingKind } from "@pamu/contracts";
+import type {
+  DesktopUpdatePackagingKind,
+  TerminalSessionInfo,
+  WorktreeBootstrapSummary,
+} from "@pamu/contracts";
 import { create, type StoreApi } from "zustand";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
 import { useNavigationStore } from "./navigationStore";
@@ -18,6 +22,21 @@ export interface TerminalCommandLaunchRequest {
   root: TerminalExecutionRootRef;
   title: string;
   command: string;
+}
+
+export interface TerminalSessionAdoptionRequest {
+  seq: number;
+  root: TerminalExecutionRootRef;
+  session: TerminalSessionInfo;
+  openDrawer?: boolean;
+}
+
+export interface WorktreeBootstrapRequest {
+  seq: number;
+  workspaceId: string;
+  workspaceName: string;
+  worktreePath: string;
+  bootstrap: WorktreeBootstrapSummary;
 }
 
 export interface ExecutionRootRemovedSignal {
@@ -75,6 +94,8 @@ export interface StartThreadInWorktreeRequest {
 
 export interface WorkbenchSyncStoreState {
   pendingTerminalCommand: TerminalCommandLaunchRequest | null;
+  pendingTerminalSessionAdoption: TerminalSessionAdoptionRequest | null;
+  pendingWorktreeBootstrap: WorktreeBootstrapRequest | null;
   pendingFileOpen: TerminalFileOpenRequest | null;
   pendingFolderReveal: WorkspaceFolderRevealRequest | null;
   pendingChangesFileOpen: WorkspaceChangesOpenRequest | null;
@@ -89,6 +110,19 @@ export interface WorkbenchSyncStoreState {
     command: string;
   }) => void;
   consumePendingTerminalCommand: (seq: number) => void;
+  requestAdoptTerminalSession: (params: {
+    root: TerminalExecutionRootRef;
+    session: TerminalSessionInfo;
+    openDrawer?: boolean;
+  }) => void;
+  consumePendingTerminalSessionAdoption: (seq: number) => void;
+  requestWorktreeBootstrap: (params: {
+    workspaceId: string;
+    workspaceName: string;
+    worktreePath: string;
+    bootstrap: WorktreeBootstrapSummary;
+  }) => void;
+  consumePendingWorktreeBootstrap: (seq: number) => void;
   requestOpenWorkspaceFile: (
     params: WorkspaceRelativeEntryTarget & {
       line?: number;
@@ -132,6 +166,8 @@ const INITIAL_HOST_UPDATE_METADATA: HostUpdateMetadata = {
 
 const INITIAL_WORKBENCH_SYNC_STATE = {
   pendingTerminalCommand: null,
+  pendingTerminalSessionAdoption: null,
+  pendingWorktreeBootstrap: null,
   pendingFileOpen: null,
   pendingFolderReveal: null,
   pendingChangesFileOpen: null,
@@ -143,6 +179,8 @@ const INITIAL_WORKBENCH_SYNC_STATE = {
 } satisfies Pick<
   WorkbenchSyncStoreState,
   | "pendingTerminalCommand"
+  | "pendingTerminalSessionAdoption"
+  | "pendingWorktreeBootstrap"
   | "pendingFileOpen"
   | "pendingFolderReveal"
   | "pendingChangesFileOpen"
@@ -213,12 +251,21 @@ function createWorktreeSyncActions(
   };
 }
 
-export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>(
-  (set, get) => ({
-    ...INITIAL_WORKBENCH_SYNC_STATE,
-
+// Builds terminal command, adopted session, and worktree bootstrap signal actions.
+function createTerminalAndBootstrapSyncActions(
+  set: StoreApi<WorkbenchSyncStoreState>["setState"],
+) {
+  return {
     // Queues one official-channel CLI or ACP auth command for the integrated terminal domain to execute.
-    requestRunInTerminal: ({ root, title, command }) =>
+    requestRunInTerminal: ({
+      root,
+      title,
+      command,
+    }: {
+      root: TerminalExecutionRootRef;
+      title: string;
+      command: string;
+    }) =>
       set((state) => ({
         pendingTerminalCommand: {
           seq: (state.pendingTerminalCommand?.seq ?? 0) + 1,
@@ -229,12 +276,76 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>(
       })),
 
     // Clears a queued terminal launch once handled by the terminal store.
-    consumePendingTerminalCommand: (seq) =>
+    consumePendingTerminalCommand: (seq: number) =>
       set((state) =>
         state.pendingTerminalCommand?.seq === seq
           ? { pendingTerminalCommand: null }
           : state,
       ),
+
+    // Queues registering an already-spawned backend terminal session (e.g. Setup PTY) in the terminal drawer.
+    requestAdoptTerminalSession: ({
+      root,
+      session,
+      openDrawer = true,
+    }: {
+      root: TerminalExecutionRootRef;
+      session: TerminalSessionInfo;
+      openDrawer?: boolean;
+    }) =>
+      set((state) => ({
+        pendingTerminalSessionAdoption: {
+          seq: (state.pendingTerminalSessionAdoption?.seq ?? 0) + 1,
+          root,
+          session,
+          openDrawer,
+        },
+      })),
+
+    // Clears a queued terminal session adoption once handled by the terminal store.
+    consumePendingTerminalSessionAdoption: (seq: number) =>
+      set((state) =>
+        state.pendingTerminalSessionAdoption?.seq === seq
+          ? { pendingTerminalSessionAdoption: null }
+          : state,
+      ),
+
+    // Queues post-creation worktree bootstrap notices and managed setup execution across feature domains.
+    requestWorktreeBootstrap: ({
+      workspaceId,
+      workspaceName,
+      worktreePath,
+      bootstrap,
+    }: {
+      workspaceId: string;
+      workspaceName: string;
+      worktreePath: string;
+      bootstrap: WorktreeBootstrapSummary;
+    }) =>
+      set((state) => ({
+        pendingWorktreeBootstrap: {
+          seq: (state.pendingWorktreeBootstrap?.seq ?? 0) + 1,
+          workspaceId,
+          workspaceName,
+          worktreePath,
+          bootstrap,
+        },
+      })),
+
+    // Clears a queued worktree bootstrap request once dispatched by the shell coordinator.
+    consumePendingWorktreeBootstrap: (seq: number) =>
+      set((state) =>
+        state.pendingWorktreeBootstrap?.seq === seq
+          ? { pendingWorktreeBootstrap: null }
+          : state,
+      ),
+  };
+}
+
+export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>(
+  (set, get) => ({
+    ...INITIAL_WORKBENCH_SYNC_STATE,
+    ...createTerminalAndBootstrapSyncActions(set),
 
     // Queues opening a validated execution-root file (and optional line range) in the Files read-only preview pane.
     requestOpenWorkspaceFile: ({

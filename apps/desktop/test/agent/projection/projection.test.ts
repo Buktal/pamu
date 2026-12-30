@@ -34,6 +34,10 @@ import {
   type StreamFrameScheduler,
   turnItemDetailKey,
 } from "@/agent/projection";
+import {
+  MAX_RECOVERY_BUFFER_FRAMES,
+  STREAM_RECONNECT_BACKOFF_MS,
+} from "@/agent/projection/slots";
 
 afterEach(() => {
   resetTestTransports();
@@ -96,6 +100,10 @@ function makeSnapshot(
     olderCursor: paging?.olderCursor ?? null,
     hasMoreHistory: paging?.hasMoreHistory ?? false,
     totalTurnCount: paging?.totalTurnCount ?? turns.length,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
   };
 }
 
@@ -1419,6 +1427,7 @@ describe("ThreadProjectionStore", () => {
           deletionCount: 1,
           filesTruncated: false,
           headChanged: false,
+          concurrentSiblingTurn: false,
           errorCode: null,
           errorMessage: null,
           restoredAt: null,
@@ -3007,5 +3016,317 @@ describe("Streaming delta batching and frame coalescing", () => {
     resolvePreResetFetch?.(makeSnapshot("pre-reset-1", 7, []));
     await preResetSync;
     expect(floorStore.getState().projections["pre-reset-1"]).toBeUndefined();
+  });
+
+  test("handles stream closed reasons, buffers live frames during gap recovery, preserves detachedTail, and applies compaction/follow-up events", async () => {
+    const queueItem = {
+      id: "fq-1",
+      prompt: "Follow up",
+      richPromptJson: null,
+      references: [],
+      skills: [],
+      attachments: [],
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    // 1. detachedTail preserves anchored historical turns while refreshing live metadata/queue/compaction flags.
+    const anchored = makeSnapshot(
+      "t-detach",
+      5,
+      [makeTurn("old-1", "Old prompt", "Old reply", "completed")],
+      null,
+      null,
+      { olderCursor: "cur-1", hasMoreHistory: true, totalTurnCount: 10 },
+    );
+    const latest = {
+      ...makeSnapshot(
+        "t-detach",
+        9,
+        [makeTurn("new-1", "New prompt", "New reply", "completed")],
+        null,
+        null,
+        { olderCursor: "cur-9", hasMoreHistory: true, totalTurnCount: 12 },
+      ),
+      compactionStarting: true,
+      queuedFollowups: [queueItem],
+      followupPauseReason: "restarted" as const,
+      pendingImmediateFollowupId: "fq-1",
+    };
+    const reconciled = reconcileIncomingSnapshot(anchored, latest, true);
+    expect(reconciled.turns.map((t) => t.id)).toEqual(["old-1"]);
+    expect(reconciled.olderCursor).toBe("cur-1");
+    expect(reconciled.totalTurnCount).toBe(12);
+    expect(reconciled.compactionStarting).toBe(true);
+    expect(reconciled.queuedFollowups).toEqual([queueItem]);
+    expect(reconciled.followupPauseReason).toBe("restarted");
+    expect(reconciled.pendingImmediateFollowupId).toBe("fq-1");
+
+    // 2. compactionStateUpdated and followupQueueUpdated mutate snapshot cleanly.
+    const base = makeSnapshot("t-ev", 1, []);
+    const afterCompaction = applyStreamMessage(base, {
+      type: "event",
+      seq: 2,
+      change: { type: "compactionStateUpdated", starting: true },
+    });
+    expect(afterCompaction.kind).toBe("applied");
+    if (afterCompaction.kind === "applied") {
+      expect(afterCompaction.snapshot.compactionStarting).toBe(true);
+      const afterQueue = applyStreamMessage(afterCompaction.snapshot, {
+        type: "event",
+        seq: 3,
+        change: {
+          type: "followupQueueUpdated",
+          items: [queueItem],
+          pauseReason: "failed",
+          pendingImmediateItemId: "fq-1",
+        },
+      });
+      expect(afterQueue.kind).toBe("applied");
+      if (afterQueue.kind === "applied") {
+        expect(afterQueue.snapshot.queuedFollowups).toEqual([queueItem]);
+        expect(afterQueue.snapshot.followupPauseReason).toBe("failed");
+        expect(afterQueue.snapshot.pendingImmediateFollowupId).toBe("fq-1");
+      }
+    }
+
+    // 3. Recovery buffer drains monotonic frames received while a gap resync snapshot is in flight.
+    let emit: ((msg: StreamMessage) => void) | null = null;
+    let subscribeCount = 0;
+    const gapResolvers: Array<(snap: ThreadSnapshot) => void> = [];
+    installTestTransports({
+      agent: {
+        subscribeThread: async (_threadId, onMessage) => {
+          subscribeCount += 1;
+          emit = onMessage;
+          if (subscribeCount === 1) {
+            onMessage({
+              type: "snapshot",
+              snapshot: makeSnapshot("t-rec", 1, []),
+            });
+          }
+          return {
+            subscriptionId: `sub-${subscribeCount}`,
+            unsubscribe: async () => {},
+          };
+        },
+        fetchThreadSnapshot: () =>
+          new Promise<ThreadSnapshot>((resolve) => {
+            gapResolvers.push(resolve);
+          }),
+        getThreadHistoryPage: async () => {
+          throw new Error("unused");
+        },
+        getThreadHistoryAroundTurn: async () => {
+          throw new Error("unused");
+        },
+        getTurnItemDetail: async () => {
+          throw new Error("unused");
+        },
+      },
+    });
+    const store = createThreadProjectionStore();
+    await store.getState().activateThread("t-rec");
+    const send = (msg: StreamMessage) => {
+      if (!emit) throw new Error("missing emit");
+      emit(msg);
+    };
+
+    // Seq 3 creates a gap (expected 2) -> enters recovering; seq 4 arrives in flight and buffers.
+    send({
+      type: "event",
+      seq: 3,
+      change: { type: "compactionStateUpdated", starting: true },
+    });
+    send({
+      type: "event",
+      seq: 4,
+      change: {
+        type: "followupQueueUpdated",
+        items: [queueItem],
+        pauseReason: "stopped",
+        pendingImmediateItemId: null,
+      },
+    });
+    expect(store.getState().projections["t-rec"]?.status).toBe("recovering");
+    const resolveGapSnapshot = gapResolvers.shift();
+    if (!resolveGapSnapshot) throw new Error("missing gap snapshot resolver");
+    resolveGapSnapshot({
+      ...makeSnapshot("t-rec", 3, []),
+      compactionStarting: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(store.getState().projections["t-rec"]?.status).toBe("live");
+    expect(store.getState().projections["t-rec"]?.snapshot?.seq).toBe(4);
+    expect(
+      store.getState().projections["t-rec"]?.snapshot?.queuedFollowups,
+    ).toEqual([queueItem]);
+
+    // 4. Stream closed reasons: terminal shutdown/thread_deleted do not reconnect; lagged_resync_failed resubscribes.
+    const beforeTerminal = subscribeCount;
+    send({ type: "closed", reason: "shutdown" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(subscribeCount).toBe(beforeTerminal);
+    send({ type: "closed", reason: "thread_deleted" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(subscribeCount).toBe(beforeTerminal);
+
+    send({ type: "closed", reason: "lagged_resync_failed" });
+    expect(store.getState().projections["t-rec"]?.status).toBe("recovering");
+    expect(subscribeCount).toBe(beforeTerminal);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(subscribeCount).toBe(beforeTerminal + 1);
+    send({
+      type: "snapshot",
+      snapshot: makeSnapshot("t-rec", 4, []),
+    });
+    expect(store.getState().projections["t-rec"]?.status).toBe("live");
+
+    // channel_closed schedules exponential backoff reconnect (first tick = 250ms).
+    const beforeBackoff = subscribeCount;
+    send({ type: "closed", reason: "channel_closed" });
+    expect(store.getState().projections["t-rec"]?.status).toBe("recovering");
+    expect(subscribeCount).toBe(beforeBackoff);
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(subscribeCount).toBe(beforeBackoff + 1);
+    store.getState().reset();
+  });
+
+  test("caps recoveryBuffer at MAX_RECOVERY_BUFFER_FRAMES and transitions to error after STREAM_RECONNECT_BACKOFF_MS exhaustion", async () => {
+    const emitRef: { current: ((message: StreamMessage) => void) | null } = {
+      current: null,
+    };
+    let emitSnapshotOnSubscribe = true;
+    const gapResolvers: Array<(snap: ThreadSnapshot) => void> = [];
+    let fetchCalls = 0;
+
+    installTestTransports({
+      agent: {
+        async subscribeThread(threadId, onMessage) {
+          emitRef.current = onMessage;
+          if (emitSnapshotOnSubscribe) {
+            onMessage({
+              type: "snapshot",
+              snapshot: makeSnapshot(threadId, 1, []),
+            });
+          }
+          return {
+            subscriptionId: "sub-bound",
+            async unsubscribe() {},
+          };
+        },
+        async fetchThreadSnapshot() {
+          fetchCalls += 1;
+          return new Promise<ThreadSnapshot>((resolve) => {
+            gapResolvers.push(resolve);
+          });
+        },
+        async getThreadHistoryPage() {
+          throw new Error("unused");
+        },
+        async getThreadHistoryAroundTurn() {
+          throw new Error("unused");
+        },
+        async getTurnItemDetail() {
+          throw new Error("unused");
+        },
+      },
+    });
+
+    const store = createThreadProjectionStore();
+    await store.getState().activateThread("t-bounds");
+    if (!emitRef.current) throw new Error("missing emit");
+    const send: (msg: StreamMessage) => void = emitRef.current;
+
+    // At-cap: exactly MAX_RECOVERY_BUFFER_FRAMES buffered frames drain in a single fetch without clearing.
+    send({
+      type: "event",
+      seq: 3,
+      change: { type: "compactionStateUpdated", starting: true },
+    });
+    for (let i = 0; i < MAX_RECOVERY_BUFFER_FRAMES; i += 1) {
+      send({
+        type: "event",
+        seq: 4 + i,
+        change: { type: "compactionStateUpdated", starting: i % 2 === 0 },
+      });
+    }
+    const atCapSeq = 3 + MAX_RECOVERY_BUFFER_FRAMES;
+    expect(store.getState().projections["t-bounds"]?.status).toBe("recovering");
+    gapResolvers.shift()?.(makeSnapshot("t-bounds", 3, []));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fetchCalls).toBe(1);
+    expect(store.getState().projections["t-bounds"]?.status).toBe("live");
+    expect(store.getState().projections["t-bounds"]?.snapshot?.seq).toBe(
+      atCapSeq,
+    );
+
+    // Over-cap: pushing MAX_RECOVERY_BUFFER_FRAMES + 1 frames clears buffer and triggers a second fetch.
+    const gapStart = atCapSeq + 2;
+    send({
+      type: "event",
+      seq: gapStart,
+      change: { type: "compactionStateUpdated", starting: true },
+    });
+    for (let i = 0; i < MAX_RECOVERY_BUFFER_FRAMES; i += 1) {
+      send({
+        type: "event",
+        seq: gapStart + 1 + i,
+        change: { type: "compactionStateUpdated", starting: i % 2 === 0 },
+      });
+    }
+    const overflowSeq = gapStart + 1 + MAX_RECOVERY_BUFFER_FRAMES;
+    send({
+      type: "event",
+      seq: overflowSeq,
+      change: { type: "compactionStateUpdated", starting: false },
+    });
+    expect(store.getState().projections["t-bounds"]?.status).toBe("recovering");
+
+    // Second gap snapshot (at gapStart) is behind overflowSeq, so recovery must fetch again.
+    gapResolvers.shift()?.(makeSnapshot("t-bounds", gapStart, []));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fetchCalls).toBe(3);
+    gapResolvers.shift()?.(makeSnapshot("t-bounds", overflowSeq, []));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(store.getState().projections["t-bounds"]?.status).toBe("live");
+
+    // Exhaust all STREAM_RECONNECT_BACKOFF_MS slots and confirm projection moves to error.
+    emitSnapshotOnSubscribe = false;
+    const origSetTimeout = globalThis.setTimeout;
+    const scheduled: Array<() => void> = [];
+    const createdTimers: Array<ReturnType<typeof setTimeout>> = [];
+    Reflect.set(globalThis, "setTimeout", (fn: TimerHandler) => {
+      if (typeof fn === "function") {
+        scheduled.push(() => fn());
+      }
+      const handle = origSetTimeout(() => {}, 60_000);
+      createdTimers.push(handle);
+      return handle;
+    });
+    try {
+      for (
+        let attempt = 0;
+        attempt < STREAM_RECONNECT_BACKOFF_MS.length;
+        attempt += 1
+      ) {
+        emitRef.current?.({ type: "closed", reason: "channel_closed" });
+        expect(store.getState().projections["t-bounds"]?.status).toBe(
+          "recovering",
+        );
+        const tick = scheduled.shift();
+        if (!tick) throw new Error("expected scheduled reconnect timer");
+        tick();
+        await new Promise((resolve) => origSetTimeout(resolve, 0));
+      }
+      emitRef.current?.({ type: "closed", reason: "channel_closed" });
+      expect(store.getState().projections["t-bounds"]?.status).toBe("error");
+    } finally {
+      for (const handle of createdTimers) {
+        clearTimeout(handle);
+      }
+      Reflect.set(globalThis, "setTimeout", origSetTimeout);
+      store.getState().reset();
+    }
   });
 });

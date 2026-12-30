@@ -56,7 +56,7 @@ function readFailureEnvelope(
   return {
     code: value.code,
     errorId: value.errorId,
-    message: value.message,
+    detail: value.detail,
   };
 }
 

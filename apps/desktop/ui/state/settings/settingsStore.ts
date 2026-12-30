@@ -13,7 +13,7 @@ import {
   type LanguagePreference,
   MAX_UI_ZOOM_PERCENT,
   MIN_UI_ZOOM_PERCENT,
-  type OutboundProxySettings,
+  type OutboundProxySettingsPatch,
   type PermissionMode,
   type ProviderInstanceConfig,
   type ThemePreference,
@@ -60,7 +60,7 @@ export interface SettingsStoreState {
     worktreesDirectory: string | null,
   ) => Promise<boolean>;
   setAutoCheckUpdates: (autoCheckUpdates: boolean) => Promise<boolean>;
-  setAutoDownloadAndInstallUpdates: (enabled: boolean) => Promise<boolean>;
+  setAutoDownloadUpdates: (enabled: boolean) => Promise<boolean>;
   setAutoArchiveEnabled: (enabled: boolean) => Promise<boolean>;
   setAutoArchiveAfterDays: (days: AutoArchiveRetentionDays) => Promise<boolean>;
   setCloseToTray: (closeToTray: boolean) => Promise<boolean>;
@@ -69,7 +69,9 @@ export interface SettingsStoreState {
   resetUiZoom: () => Promise<boolean>;
   setUiFontSize: (uiFontSize: number) => Promise<boolean>;
   setCodeFontSize: (codeFontSize: number) => Promise<boolean>;
-  setOutboundProxy: (outboundProxy: OutboundProxySettings) => Promise<boolean>;
+  setOutboundProxy: (
+    outboundProxy: OutboundProxySettingsPatch,
+  ) => Promise<boolean>;
   setDisabledUserSkills: (disabledUserSkills: string[]) => Promise<boolean>;
   setWorkspaceReasoningEffort: (
     scopeKey: string,
@@ -431,8 +433,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     commitSettingsPatch(get, set, { worktreesDirectory }),
   setAutoCheckUpdates: (autoCheckUpdates) =>
     commitSettingsPatch(get, set, { autoCheckUpdates }),
-  setAutoDownloadAndInstallUpdates: (autoDownloadAndInstallUpdates) =>
-    commitSettingsPatch(get, set, { autoDownloadAndInstallUpdates }),
+  setAutoDownloadUpdates: (autoDownloadUpdates) =>
+    commitSettingsPatch(get, set, { autoDownloadUpdates }),
   setAutoArchiveEnabled: (autoArchiveEnabled) =>
     commitSettingsPatch(get, set, { autoArchiveEnabled }),
   setAutoArchiveAfterDays: (autoArchiveAfterDays) =>

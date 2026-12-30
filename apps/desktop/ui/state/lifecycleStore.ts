@@ -9,6 +9,8 @@ import type {
 } from "@pamu/contracts";
 import { create } from "zustand";
 import {
+  ackDraftsFlushed,
+  ackExitPrompt,
   cancelAppExit,
   confirmAppExit,
   dismissUncleanExit as dismissUncleanExitHost,
@@ -101,6 +103,23 @@ async function subscribeLifecycleEvents(
   };
 }
 
+let settingsRecoveryNotified = false;
+
+// Displays the startup tolerant settings recovery toast at most once per renderer session.
+function notifySettingsRecoveryOnce(
+  settingsRecovery: Awaited<
+    ReturnType<typeof getStartupRecovery>
+  >["settingsRecovery"],
+) {
+  if (!settingsRecovery || settingsRecoveryNotified) return;
+  settingsRecoveryNotified = true;
+  const noticeKey =
+    settingsRecovery.kind === "quarantined"
+      ? "errors.settingsRecoveredQuarantined"
+      : "errors.settingsRecoveredPartial";
+  appToast.infoKey(noticeKey, { timeout: 8_000 });
+}
+
 export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
   exitSettling: false,
@@ -123,6 +142,7 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
           recovery.uncleanExit !== null &&
           recovery.uncleanExit.previousRunId === dismissedRunId,
       });
+      notifySettingsRecoveryOnce(recovery.settingsRecovery);
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }
@@ -131,15 +151,22 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   openExitPrompt: (exitPrompt) => {
     void useDraftStore.getState().flushAllPendingDrafts();
     set({ exitPrompt, exitSettling: exitPrompt.shuttingDown });
+    void ackExitPrompt().catch(() => {});
   },
   markExitSettling: () => {
-    void useDraftStore.getState().flushAllPendingDrafts();
     set((state) => ({
       exitSettling: true,
       exitPrompt: state.exitPrompt
         ? { ...state.exitPrompt, shuttingDown: true }
         : null,
     }));
+    void useDraftStore
+      .getState()
+      .flushAllPendingDrafts()
+      .catch(() => {})
+      .finally(() => {
+        void ackDraftsFlushed().catch(() => {});
+      });
   },
   clearExitSettling: () =>
     set((state) => ({

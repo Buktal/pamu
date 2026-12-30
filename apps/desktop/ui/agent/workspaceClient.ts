@@ -217,16 +217,18 @@ export const stashPopGitChanges = bindCommand("stashPopGitChanges", (params) =>
   ),
 );
 
-export const fetchGitRemote = bindCommand("fetchGitRemote", (params) =>
-  unwrapCommand(() =>
-    ipcCommands.agentGitFetch(params.workspaceId, params.worktreePath ?? null),
-  ),
+export const fetchGitRemote = bindCommand("fetchGitRemote", (request) =>
+  unwrapCommand(() => ipcCommands.agentGitFetch(request)),
 );
 
-export const pullGitRemote = bindCommand("pullGitRemote", (params) =>
-  unwrapCommand(() =>
-    ipcCommands.agentGitPull(params.workspaceId, params.worktreePath ?? null),
-  ),
+export const pullGitRemote = bindCommand("pullGitRemote", (request) =>
+  unwrapCommand(() => ipcCommands.agentGitPull(request)),
+);
+
+export const cancelGitRemoteSync = bindCommand(
+  "cancelGitRemoteSync",
+  (operationId) =>
+    unwrapCommand(() => ipcCommands.agentGitCancelRemoteSync(operationId)),
 );
 
 export const commitGitChanges = bindCommand("commitGitChanges", (request) =>
@@ -355,6 +357,16 @@ export const rebuildThreadWorktree = bindCommand(
   "rebuildThreadWorktree",
   (threadId) =>
     unwrapCommand(() => ipcCommands.agentRebuildThreadWorktree(threadId)),
+);
+
+export const startWorktreeSetup = bindCommand("startWorktreeSetup", (request) =>
+  unwrapCommand(() => ipcCommands.agentStartWorktreeSetup(request)),
+);
+
+export const waitWorktreeSetup = bindCommand(
+  "waitWorktreeSetup",
+  (terminalId) =>
+    unwrapCommand(() => ipcCommands.agentWaitWorktreeSetup(terminalId)),
 );
 
 export const onWorktreeCreationProgress = bindCommand(

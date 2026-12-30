@@ -237,6 +237,7 @@ describe("draftStore bounded in-memory drafts (64 LRU / 256 KiB)", () => {
                   },
                 ]
               : [],
+          skills: [],
           isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
@@ -245,6 +246,7 @@ describe("draftStore bounded in-memory drafts (64 LRU / 256 KiB)", () => {
           prompt: input.prompt,
           richPromptJson: input.richPromptJson ?? null,
           references: input.references ?? [],
+          skills: input.skills ?? [],
           isTruncated: false,
           updatedAt: 1_700_000_000_000,
         }),
@@ -758,6 +760,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
             prompt: input.prompt,
             richPromptJson: input.richPromptJson ?? null,
             references: input.references ?? [],
+            skills: input.skills ?? [],
             isTruncated: false,
             updatedAt: Date.now(),
           };
@@ -807,6 +810,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
             prompt: "recovered",
             richPromptJson: null,
             references: [],
+            skills: [],
             isTruncated: false,
             updatedAt: 100,
           };
@@ -818,6 +822,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
             prompt: input.prompt,
             richPromptJson: input.richPromptJson ?? null,
             references: input.references ?? [],
+            skills: input.skills ?? [],
             isTruncated: false,
             updatedAt: 200,
           };
@@ -903,6 +908,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
             prompt: input.prompt,
             richPromptJson: input.richPromptJson ?? null,
             references: input.references ?? [],
+            skills: input.skills ?? [],
             isTruncated: false,
             updatedAt: Date.now(),
           };
@@ -937,6 +943,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
               prompt: "stale from sqlite",
               richPromptJson: null,
               references: [],
+              skills: [],
               isTruncated: false,
               updatedAt: 1,
             };
@@ -948,6 +955,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
           prompt: input.prompt,
           richPromptJson: input.richPromptJson ?? null,
           references: input.references ?? [],
+          skills: input.skills ?? [],
           isTruncated: false,
           updatedAt: Date.now(),
         }),
@@ -1034,6 +1042,7 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
               kind: "file",
             },
           ],
+          skills: [],
           isTruncated: false,
           updatedAt: 500,
         }),
@@ -1109,6 +1118,81 @@ describe("draftStore 300ms ADR alignment, forced flush, and persistence error su
     } finally {
       useSelectionQuoteStore.getState().reset();
       useLayoutStore.getState().pruneDynamicTabsForThread(null);
+    }
+  });
+
+  test("persists and hydrates skills-only thread drafts", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    const persisted = new Map<
+      string,
+      {
+        prompt: string;
+        richPromptJson: string | null;
+        references: { relativePath: string; label: string; kind: "file" }[];
+        skills: {
+          name: string;
+          path: string | null;
+          userInvocationOnly: boolean;
+        }[];
+      }
+    >();
+    const skill = {
+      name: "code-review",
+      path: "/skills/code-review/SKILL.md",
+      userInvocationOnly: false,
+    };
+    installTestTransports({
+      agent: {
+        getThreadDraft: async (threadId) => {
+          const row = persisted.get(threadId);
+          return row
+            ? { threadId, ...row, isTruncated: false, updatedAt: 999 }
+            : null;
+        },
+        upsertThreadDraft: async (input) => {
+          const row = {
+            prompt: input.prompt,
+            richPromptJson: input.richPromptJson ?? null,
+            references: (input.references ?? []) as {
+              relativePath: string;
+              label: string;
+              kind: "file";
+            }[],
+            skills: input.skills ?? [],
+          };
+          persisted.set(input.threadId, row);
+          return {
+            threadId: input.threadId,
+            ...row,
+            isTruncated: false,
+            updatedAt: 1000,
+          };
+        },
+        deleteThreadDraft: async (threadId) => {
+          persisted.delete(threadId);
+          return true;
+        },
+      },
+    });
+    try {
+      useDraftStore.getState().reset();
+      useDraftStore.getState().setThreadDraft("t-skills", "", {
+        editorStateJson: "",
+        references: [],
+        skills: [skill],
+      });
+      await useDraftStore.getState().flushThreadDraft("t-skills");
+      expect(persisted.get("t-skills")?.skills).toEqual([skill]);
+
+      useDraftStore.getState().reset();
+      await useDraftStore.getState().hydrateThreadDraft("t-skills");
+      expect(useDraftStore.getState().threadDrafts["t-skills"]).toBe("");
+      expect(
+        useDraftStore.getState().threadRichDrafts["t-skills"]?.skills,
+      ).toEqual([skill]);
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
     }
   });
 });

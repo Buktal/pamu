@@ -323,6 +323,14 @@ export const confirmAppExit = bindCommand("confirmAppExit", () =>
   unwrapVoidCommand(() => ipcCommands.shellConfirmExit()),
 );
 
+export const ackExitPrompt = bindCommand("ackExitPrompt", () =>
+  unwrapVoidCommand(() => ipcCommands.shellAckExitPrompt()),
+);
+
+export const ackDraftsFlushed = bindCommand("ackDraftsFlushed", () =>
+  unwrapVoidCommand(() => ipcCommands.shellAckDraftsFlushed()),
+);
+
 export const subscribeExitPrompt = bindCommand(
   "subscribeExitPrompt",
   (onPrompt) => listenEvent(EXIT_PROMPT_EVENT, onPrompt),

@@ -32,6 +32,7 @@ import type {
   CreateScheduledTaskInput,
   CreateTerminalInput,
   CreateThreadInput,
+  CreateThreadResult,
   CredentialsVaultResetResult,
   DatabaseRestoreRequest,
   DatabaseRestoreResult,
@@ -43,7 +44,9 @@ import type {
   DesktopUpdateInstallOutcome,
   DesktopUpdateState,
   DiagnosticBundleExportResult,
+  EnqueueThreadFollowupInput,
   ExternalMcpServerConfig,
+  FollowupReorderDirection,
   ForkThreadRequest,
   ForkThreadResult,
   GetWorkspaceExtensionsRequest,
@@ -58,6 +61,9 @@ import type {
   GitPushBranchResult,
   GitPushPreview,
   GitPushPreviewRequest,
+  GitRemoteFetchRequest,
+  GitRemotePullRequest,
+  GitRemoteSyncResult,
   GitStatusSnapshot,
   HistoryPageDirection,
   HostInfo,
@@ -108,6 +114,7 @@ import type {
   StageAttachmentInput,
   StagedAttachment,
   StartupRecoveryState,
+  StartWorktreeSetupRequest,
   StreamMessage,
   TerminalSessionInfo,
   TerminalShellInfo,
@@ -121,6 +128,7 @@ import type {
   ThreadExecutionSettingsPatch,
   ThreadExportFormat,
   ThreadExportResult,
+  ThreadFollowupQueueState,
   ThreadHistoryPage,
   ThreadPullRequestLink,
   ThreadSearchQuery,
@@ -135,6 +143,7 @@ import type {
   UpdateExternalMcpServerInput,
   UpdateProviderInstanceInput,
   UpdateScheduledTaskInput,
+  UpdateThreadFollowupInput,
   UpsertThreadDraftInput,
   UsageDashboardQuery,
   UsageDashboardSnapshot,
@@ -153,6 +162,8 @@ import type {
   WorkspaceRemovePreview,
   WorktreeCreationProgressEvent,
   WorktreeCreationRecord,
+  WorktreeSetupStartResult,
+  WorktreeSetupWaitResult,
   WorktreeStartRefsResult,
 } from "@pamu/contracts";
 
@@ -243,10 +254,37 @@ export interface AgentTransport {
   listThreads(): Promise<Thread[]>;
   listSideChats(parentThreadId: string): Promise<Thread[]>;
   searchThreads(query: ThreadSearchQuery): Promise<ThreadSearchResponse>;
-  createThread(input: CreateThreadInput): Promise<Thread>;
+  createThread(input: CreateThreadInput): Promise<CreateThreadResult>;
   getThreadDraft(threadId: string): Promise<ThreadDraftRecord | null>;
   upsertThreadDraft(input: UpsertThreadDraftInput): Promise<ThreadDraftRecord>;
   deleteThreadDraft(threadId: string): Promise<boolean>;
+  enqueueThreadFollowup(params: {
+    threadId: string;
+    input: EnqueueThreadFollowupInput;
+  }): Promise<ThreadFollowupQueueState>;
+  updateThreadFollowup(params: {
+    threadId: string;
+    itemId: string;
+    input: UpdateThreadFollowupInput;
+  }): Promise<ThreadFollowupQueueState>;
+  removeThreadFollowup(params: {
+    threadId: string;
+    itemId: string;
+  }): Promise<ThreadFollowupQueueState>;
+  reorderThreadFollowup(params: {
+    threadId: string;
+    itemId: string;
+    direction: FollowupReorderDirection;
+  }): Promise<ThreadFollowupQueueState>;
+  promoteThreadFollowup(params: {
+    threadId: string;
+    itemId: string;
+  }): Promise<ThreadFollowupQueueState>;
+  resumeThreadFollowups(threadId: string): Promise<ThreadFollowupQueueState>;
+  setThreadFollowupEditing(params: {
+    threadId: string;
+    editing: boolean;
+  }): Promise<ThreadFollowupQueueState>;
   renameThread(params: { threadId: string; title: string }): Promise<Thread>;
   setThreadPinned(params: {
     threadId: string;
@@ -364,14 +402,9 @@ export interface AgentTransport {
     workspaceId: string;
     worktreePath?: string | null;
   }): Promise<GitStatusSnapshot>;
-  fetchGitRemote(params: {
-    workspaceId: string;
-    worktreePath?: string | null;
-  }): Promise<GitStatusSnapshot>;
-  pullGitRemote(params: {
-    workspaceId: string;
-    worktreePath?: string | null;
-  }): Promise<GitStatusSnapshot>;
+  fetchGitRemote(request: GitRemoteFetchRequest): Promise<GitRemoteSyncResult>;
+  pullGitRemote(request: GitRemotePullRequest): Promise<GitRemoteSyncResult>;
+  cancelGitRemoteSync(operationId: string): Promise<boolean>;
   commitGitChanges(request: GitCommitRequest): Promise<GitCommitResult>;
   listGitBranches(
     workspaceId: string,
@@ -422,6 +455,10 @@ export interface AgentTransport {
     workspaceId: string,
   ): Promise<PruneManagedWorktreesResult>;
   rebuildThreadWorktree(threadId: string): Promise<RebuildThreadWorktreeResult>;
+  startWorktreeSetup(
+    request: StartWorktreeSetupRequest,
+  ): Promise<WorktreeSetupStartResult>;
+  waitWorktreeSetup(terminalId: string): Promise<WorktreeSetupWaitResult>;
   onWorktreeCreationProgress(
     onEvent: (event: WorktreeCreationProgressEvent) => void,
   ): Promise<UnlistenFn>;
@@ -628,6 +665,8 @@ export interface ShellTransport {
   requestAppExit(): Promise<void>;
   cancelAppExit(): Promise<void>;
   confirmAppExit(): Promise<void>;
+  ackExitPrompt(): Promise<void>;
+  ackDraftsFlushed(): Promise<void>;
   subscribeExitPrompt(
     onPrompt: (summary: RuntimeExitSummary) => void,
   ): Promise<UnlistenFn>;

@@ -17,6 +17,17 @@ export function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).byteLength;
 }
 
+// Generates a collision-resistant client ID via `crypto.randomUUID`, falling back in non-secure contexts.
+export function createClientId(fallbackPrefix = "id"): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `${fallbackPrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 // Returns whether `key` is shielded from LRU eviction by a single key or key set.
 function isProtectedLruKey(
   key: string,

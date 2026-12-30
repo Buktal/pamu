@@ -50,6 +50,7 @@ function makeCheckpoint(
     deletionCount: 3,
     filesTruncated: false,
     headChanged: false,
+    concurrentSiblingTurn: false,
     errorCode: null,
     errorMessage: null,
     restoredAt: null,
@@ -144,6 +145,10 @@ function makeSnapshot(
     olderCursor: options?.olderCursor ?? null,
     hasMoreHistory: options?.hasMoreHistory ?? false,
     totalTurnCount: options?.totalTurnCount ?? turns.length,
+    compactionStarting: false,
+    queuedFollowups: [],
+    followupPauseReason: null,
+    pendingImmediateFollowupId: null,
   };
 }
 
