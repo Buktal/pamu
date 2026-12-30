@@ -11,11 +11,20 @@ use super::{
         parse_gh_auth_status_text, parse_gh_pr_list_json, parse_gh_pr_view_json,
         parse_gh_version_output,
     },
+    github_feedback::{
+        GH_REVIEW_THREADS_GRAPHQL_QUERY, build_check_log_excerpt_result,
+        classify_unavailable_log_reason, parse_gh_review_threads_json, parse_github_actions_target,
+        split_repository_owner_and_name, unavailable_check_log,
+    },
     provider::{
         CreateProviderPullRequestParams, ProviderAuthProbe, PullRequestBranchRef,
         PullRequestProvider, PullRequestProviderFuture,
     },
-    types::{PullRequestSnapshot, PullRequestState},
+    types::{
+        PullRequestCheckLogRequest, PullRequestCheckLogResult,
+        PullRequestCheckLogUnavailableReason, PullRequestReviewThreadsResult, PullRequestSnapshot,
+        PullRequestState,
+    },
 };
 
 /// JSON field list requested from `gh pr list --json` for fast branch PR discovery.
@@ -288,6 +297,171 @@ impl PullRequestProvider for GitHubCliProvider {
                 ))
             })
         })
+    }
+
+    /// Queries unresolved inline review threads via `gh api graphql` through `GhCliRunner`.
+    fn list_review_threads<'a>(
+        &'a self,
+        host: &'a str,
+        repository_key: &'a str,
+        pr_number: u64,
+    ) -> PullRequestProviderFuture<'a, Result<PullRequestReviewThreadsResult, RuntimeError>> {
+        Box::pin(async move {
+            let (owner, name) = split_repository_owner_and_name(repository_key)?;
+            let owner_arg = format!("owner={owner}");
+            let name_arg = format!("name={name}");
+            let number_arg = format!("number={pr_number}");
+            let normalized_host = host.trim().to_ascii_lowercase();
+            let mut args: Vec<&str> = vec!["api", "graphql"];
+            if !normalized_host.is_empty() && normalized_host != "github.com" {
+                args.push("--hostname");
+                args.push(&normalized_host);
+            }
+            args.extend_from_slice(&[
+                "-f",
+                GH_REVIEW_THREADS_GRAPHQL_QUERY,
+                "-F",
+                &owner_arg,
+                "-F",
+                &name_arg,
+                "-F",
+                &number_arg,
+            ]);
+            let output = self.runner.run(None, &args).await?;
+            if !output.succeeded() {
+                return Err(RuntimeError::PullRequest(classify_gh_cli_failure(
+                    &output.stderr,
+                )));
+            }
+            parse_gh_review_threads_json(&output.stdout, now_epoch_millis())
+        })
+    }
+
+    /// Fetches a bounded failing GitHub Actions log excerpt using `gh api` (job) or `gh run view --log-failed`.
+    fn get_check_log<'a>(
+        &'a self,
+        request: PullRequestCheckLogRequest,
+    ) -> PullRequestProviderFuture<'a, Result<PullRequestCheckLogResult, RuntimeError>> {
+        Box::pin(async move {
+            let fetched_at = now_epoch_millis();
+            let Some(details_url) = request
+                .details_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+            else {
+                return Ok(unavailable_check_log(
+                    None,
+                    None,
+                    PullRequestCheckLogUnavailableReason::NonGithubActions,
+                    "In-app failure logs are only available for GitHub Actions checks.",
+                    fetched_at,
+                ));
+            };
+            let Some(target) = parse_github_actions_target(&request.host, details_url) else {
+                return Ok(unavailable_check_log(
+                    None,
+                    None,
+                    PullRequestCheckLogUnavailableReason::NonGithubActions,
+                    "In-app failure logs are unavailable for external status checks.",
+                    fetched_at,
+                ));
+            };
+
+            self.fetch_github_actions_check_log(
+                &request.host,
+                &request.repository_key,
+                &target,
+                fetched_at,
+            )
+            .await
+        })
+    }
+}
+
+impl GitHubCliProvider {
+    /// Runs `gh api` (when a job ID is known) and falls back to `gh run view --log-failed`.
+    async fn fetch_github_actions_check_log(
+        &self,
+        host: &str,
+        repository_key: &str,
+        target: &super::github_feedback::GitHubActionsTarget,
+        fetched_at: i64,
+    ) -> Result<PullRequestCheckLogResult, RuntimeError> {
+        let (owner, name) = split_repository_owner_and_name(repository_key)?;
+        let normalized_host = host.trim().to_ascii_lowercase();
+        let mut last_stderr = String::new();
+
+        if let Some(job_id) = target.job_id {
+            let endpoint = format!("repos/{owner}/{name}/actions/jobs/{job_id}/logs");
+            let mut args: Vec<&str> = vec!["api"];
+            if !normalized_host.is_empty() && normalized_host != "github.com" {
+                args.push("--hostname");
+                args.push(&normalized_host);
+            }
+            args.push(&endpoint);
+            let output = self.runner.run(None, &args).await?;
+            if output.succeeded() && !output.stdout.trim().is_empty() {
+                return Ok(build_check_log_excerpt_result(
+                    target,
+                    &output.stdout,
+                    fetched_at,
+                ));
+            }
+            last_stderr = output.stderr;
+        }
+
+        let repo_arg = format_gh_repo_arg(host, repository_key);
+        let run_id_str = target.run_id.to_string();
+        let output = self
+            .runner
+            .run(
+                None,
+                &[
+                    "run",
+                    "view",
+                    &run_id_str,
+                    "--repo",
+                    &repo_arg,
+                    "--log-failed",
+                ],
+            )
+            .await?;
+        if output.succeeded() {
+            return Ok(build_check_log_excerpt_result(
+                target,
+                &output.stdout,
+                fetched_at,
+            ));
+        }
+
+        let combined_stderr = if output.stderr.trim().is_empty() {
+            last_stderr
+        } else {
+            output.stderr
+        };
+        let classified = classify_gh_cli_failure(&combined_stderr);
+        if matches!(
+            classified,
+            PullRequestError::GhUnauthenticated | PullRequestError::PermissionDenied
+        ) {
+            return Err(RuntimeError::PullRequest(classified));
+        }
+
+        let reason = classify_unavailable_log_reason(&combined_stderr);
+        let message = match reason {
+            PullRequestCheckLogUnavailableReason::LogsExpired => {
+                "GitHub Actions logs for this run have expired."
+            }
+            _ => "Failure logs could not be loaded for this check.",
+        };
+        Ok(unavailable_check_log(
+            Some(target.run_id),
+            target.job_id,
+            reason,
+            message,
+            fetched_at,
+        ))
     }
 }
 

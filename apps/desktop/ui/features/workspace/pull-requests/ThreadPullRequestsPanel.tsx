@@ -18,14 +18,25 @@ import {
   GitPullRequest,
   ListChecks,
   RefreshCw,
+  Sparkles,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
+import {
+  AppTooltipContent,
+  Tooltip,
+  TooltipTrigger,
+} from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { appToast, useLayoutStore } from "@/state";
+import { appToast, useLayoutStore, useThreadActivityStore } from "@/state";
+import {
+  type AgentDispatchAvailability,
+  resolveAgentDispatchAvailability,
+  runPullRequestAutoFixAll,
+} from "./pullRequestAgentActions";
 import {
   resolveChecksStateMeta,
   resolvePullRequestStateMeta,
@@ -44,10 +55,13 @@ export interface ThreadPullRequestsPanelBodyProps {
   error?: string | null;
   activeBranchPullRequest?: PullRequestSnapshot | null;
   collapsed?: boolean;
+  agentAvailability?: AgentDispatchAvailability;
+  autoFixingAll?: boolean;
   onToggleCollapsed?: () => void;
   onRefresh: () => void;
   onOpenExternalUrl: (url: string) => void;
   onInspectActivePullRequest?: () => void;
+  onAutoFixActivePullRequest?: () => void;
 }
 
 export interface ThreadPullRequestsPanelProps {
@@ -68,17 +82,73 @@ export function isMatchingActiveBranchPullRequest(
   );
 }
 
+// Renders the guarded Auto-fix button on a linked PR card when failing checks or changes are requested.
+function ThreadPullRequestAutoFixButton({
+  prNumber,
+  agentAvailability,
+  autoFixingAll,
+  onAutoFixActivePullRequest,
+}: {
+  prNumber: number;
+  agentAvailability: AgentDispatchAvailability;
+  autoFixingAll: boolean;
+  onAutoFixActivePullRequest: () => void;
+}) {
+  const { t } = useTranslation();
+  const button = (
+    <Button
+      type="button"
+      variant="default"
+      size="xs"
+      data-testid={`thread-linked-pr-autofix-${prNumber}`}
+      disabled={agentAvailability.disabled || autoFixingAll}
+      onClick={onAutoFixActivePullRequest}
+      className="gap-1 rounded-md"
+    >
+      <Sparkles className="size-3" />
+      <span>
+        {autoFixingAll
+          ? t("pullRequests.autoFixAllSending")
+          : t("pullRequests.autoFixAllAction")}
+      </span>
+    </Button>
+  );
+
+  if (!agentAvailability.disabled || !agentAvailability.reasonKey) {
+    return button;
+  }
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+        {button}
+      </TooltipTrigger>
+      <AppTooltipContent side="top">
+        <span className="text-sm">{t(agentAvailability.reasonKey)}</span>
+      </AppTooltipContent>
+    </Tooltip>
+  );
+}
+
 // Renders one associated pull-request row with state, review, CI checks, conflict, and jump actions.
 function ThreadPullRequestCard({
   link,
   matchesActiveBranchPr,
+  hasActionableFeedback,
+  agentAvailability,
+  autoFixingAll,
   onOpenExternalUrl,
   onInspectActivePullRequest,
+  onAutoFixActivePullRequest,
 }: {
   link: ThreadPullRequestLink;
   matchesActiveBranchPr: boolean;
+  hasActionableFeedback: boolean;
+  agentAvailability: AgentDispatchAvailability;
+  autoFixingAll: boolean;
   onOpenExternalUrl: (url: string) => void;
   onInspectActivePullRequest?: () => void;
+  onAutoFixActivePullRequest?: () => void;
 }) {
   const { t } = useTranslation();
   const stateMeta = resolvePullRequestStateMeta(
@@ -107,6 +177,16 @@ function ThreadPullRequestCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          {matchesActiveBranchPr &&
+            hasActionableFeedback &&
+            onAutoFixActivePullRequest && (
+              <ThreadPullRequestAutoFixButton
+                prNumber={link.prNumber}
+                agentAvailability={agentAvailability}
+                autoFixingAll={autoFixingAll}
+                onAutoFixActivePullRequest={onAutoFixActivePullRequest}
+              />
+            )}
           {matchesActiveBranchPr && onInspectActivePullRequest && (
             <Button
               type="button"
@@ -180,10 +260,13 @@ export function ThreadPullRequestsPanelBody({
   error = null,
   activeBranchPullRequest = null,
   collapsed = false,
+  agentAvailability = { disabled: false, reasonKey: null },
+  autoFixingAll = false,
   onToggleCollapsed,
   onRefresh,
   onOpenExternalUrl,
   onInspectActivePullRequest,
+  onAutoFixActivePullRequest,
 }: ThreadPullRequestsPanelBodyProps) {
   const { t } = useTranslation();
 
@@ -290,18 +373,34 @@ export function ThreadPullRequestsPanelBody({
 
             {!collapsed && (
               <div className="flex max-h-56 flex-col divide-y divide-border-subtle overflow-y-auto border-t border-border-subtle">
-                {links.map((link) => (
-                  <ThreadPullRequestCard
-                    key={`${link.host}|${link.repositoryKey}|${link.prNumber}`}
-                    link={link}
-                    matchesActiveBranchPr={isMatchingActiveBranchPullRequest(
+                {links.map((link) => {
+                  const matchesActiveBranchPr =
+                    isMatchingActiveBranchPullRequest(
                       link,
                       activeBranchPullRequest,
-                    )}
-                    onOpenExternalUrl={onOpenExternalUrl}
-                    onInspectActivePullRequest={onInspectActivePullRequest}
-                  />
-                ))}
+                    );
+                  const hasActionableFeedback =
+                    link.checksState === "failing" ||
+                    link.reviewDecision === "changes_requested" ||
+                    (matchesActiveBranchPr &&
+                      (activeBranchPullRequest?.checksState === "failing" ||
+                        activeBranchPullRequest?.reviewDecision ===
+                          "changes_requested"));
+
+                  return (
+                    <ThreadPullRequestCard
+                      key={`${link.host}|${link.repositoryKey}|${link.prNumber}`}
+                      link={link}
+                      matchesActiveBranchPr={matchesActiveBranchPr}
+                      hasActionableFeedback={hasActionableFeedback}
+                      agentAvailability={agentAvailability}
+                      autoFixingAll={autoFixingAll}
+                      onOpenExternalUrl={onOpenExternalUrl}
+                      onInspectActivePullRequest={onInspectActivePullRequest}
+                      onAutoFixActivePullRequest={onAutoFixActivePullRequest}
+                    />
+                  );
+                })}
               </div>
             )}
           </section>
@@ -317,6 +416,7 @@ export function ThreadPullRequestsPanel({
 }: ThreadPullRequestsPanelProps) {
   const { t } = useTranslation();
   const [expandedThreadId, setExpandedThreadId] = useState<string | null>(null);
+  const [autoFixingAll, setAutoFixingAll] = useState(false);
   const collapsed = expandedThreadId !== threadId;
 
   const threadLinksByThreadId = usePullRequestStore(
@@ -324,6 +424,12 @@ export function ThreadPullRequestsPanel({
   );
   const byRoot = usePullRequestStore((state) => state.byRoot);
   const activeRootKey = usePullRequestStore((state) => state.activeRootKey);
+  const threadBusy = useThreadActivityStore((state) =>
+    Boolean(
+      state.runningThreadIds[threadId] ||
+        state.pendingApprovalThreadIds[threadId],
+    ),
+  );
 
   const linksSlice = getThreadPullRequestLinksSlice(
     threadLinksByThreadId,
@@ -332,6 +438,11 @@ export function ThreadPullRequestsPanel({
   const activeBranchPr =
     getExecutionRootPullRequestSlice(byRoot, activeRootKey).status
       ?.pullRequest ?? null;
+  const agentAvailability = resolveAgentDispatchAvailability({
+    activeThreadId: threadId,
+    activeThreadBusy: threadBusy,
+    dispatching: autoFixingAll,
+  });
 
   const handleOpenExternalUrl = (url: string) => {
     void openExternalUrl(url).catch(() => {
@@ -352,6 +463,29 @@ export function ThreadPullRequestsPanel({
     pullRequestStore.getState().openStatusPopover();
   };
 
+  // Loads unresolved review threads and failing check logs on demand and dispatches Auto-fix all.
+  const handleAutoFixActivePullRequest = () => {
+    if (!activeBranchPr) return;
+    setAutoFixingAll(true);
+    const store = pullRequestStore.getState();
+    void runPullRequestAutoFixAll({
+      pr: activeBranchPr,
+      activeThreadId: threadId,
+      loadReviewThreads: (pr) => store.loadReviewThreads(pr),
+      loadCheckLog: (pr, check) => store.loadCheckLog(pr, check),
+      getCheckLogsByKey: () => pullRequestStore.getState().checkLogsByKey,
+    })
+      .then(() => {
+        appToast.success(t("pullRequests.sendToAgentSuccess"));
+      })
+      .catch(() => {
+        appToast.error(t("pullRequests.sendToAgentFailed"));
+      })
+      .finally(() => {
+        setAutoFixingAll(false);
+      });
+  };
+
   return (
     <ThreadPullRequestsPanelBody
       links={linksSlice.items}
@@ -359,12 +493,15 @@ export function ThreadPullRequestsPanel({
       error={linksSlice.error}
       activeBranchPullRequest={activeBranchPr}
       collapsed={collapsed}
+      agentAvailability={agentAvailability}
+      autoFixingAll={autoFixingAll}
       onToggleCollapsed={() =>
         setExpandedThreadId((prev) => (prev === threadId ? null : threadId))
       }
       onRefresh={handleRefresh}
       onOpenExternalUrl={handleOpenExternalUrl}
       onInspectActivePullRequest={handleInspectActivePullRequest}
+      onAutoFixActivePullRequest={handleAutoFixActivePullRequest}
     />
   );
 }

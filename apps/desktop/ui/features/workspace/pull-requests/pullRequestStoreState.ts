@@ -6,7 +6,10 @@ import type {
   CommandFailureCode,
   CreatePullRequestResult,
   PreparePullRequestResult,
+  PullRequestCheck,
+  PullRequestCheckLogResult,
   PullRequestLinkedThread,
+  PullRequestReviewThreadsResult,
   PullRequestSnapshot,
   ThreadPullRequestLink,
 } from "@pamu/contracts";
@@ -16,6 +19,12 @@ export const MAX_CACHED_PR_ROOTS = 32;
 
 /** Maximum cached per-thread linked PR lists kept in memory (LRU eviction). */
 export const MAX_CACHED_PR_THREADS = 64;
+
+/** Maximum cached per-PR review thread lists kept in memory (LRU eviction). */
+export const MAX_CACHED_PR_REVIEW_THREADS = 32;
+
+/** Maximum cached per-check failure log excerpts kept in memory (LRU eviction). */
+export const MAX_CACHED_PR_CHECK_LOGS = 64;
 
 export interface PullRequestStoreOptions {
   now?: () => number;
@@ -36,6 +45,20 @@ export interface ExecutionRootPullRequestSlice {
 
 export interface ThreadPullRequestLinksSlice {
   items: ThreadPullRequestLink[];
+  loading: boolean;
+  error: string | null;
+  loaded: boolean;
+}
+
+export interface PullRequestReviewThreadsSlice {
+  result: PullRequestReviewThreadsResult | null;
+  loading: boolean;
+  error: string | null;
+  loaded: boolean;
+}
+
+export interface PullRequestCheckLogSlice {
+  result: PullRequestCheckLogResult | null;
   loading: boolean;
   error: string | null;
   loaded: boolean;
@@ -65,6 +88,10 @@ export interface PullRequestStoreState {
   rootOrder: string[];
   threadLinksByThreadId: Record<string, ThreadPullRequestLinksSlice>;
   threadLinksOrder: string[];
+  reviewThreadsByPr: Record<string, PullRequestReviewThreadsSlice>;
+  reviewThreadsOrder: string[];
+  checkLogsByKey: Record<string, PullRequestCheckLogSlice>;
+  checkLogsOrder: string[];
 
   dialogOpen: boolean;
   statusPopoverOpen: boolean;
@@ -99,6 +126,16 @@ export interface PullRequestStoreState {
     threadId: string,
     options?: { silent?: boolean },
   ) => Promise<ThreadPullRequestLink[]>;
+  loadReviewThreads: (
+    pr?: PullRequestSnapshot | null,
+    options?: { forceRefresh?: boolean },
+  ) => Promise<PullRequestReviewThreadsResult | null>;
+  loadCheckLog: (
+    pr: PullRequestSnapshot,
+    check: PullRequestCheck,
+    options?: { forceRefresh?: boolean },
+  ) => Promise<PullRequestCheckLogResult | null>;
+  invalidatePullRequestFeedback: (pr: PullRequestSnapshot) => void;
   openCreatePullRequestDialog: () => Promise<void>;
   recheckPreparePullRequest: () => Promise<void>;
   closePullRequestDialog: () => void;
@@ -130,6 +167,20 @@ export const EMPTY_ROOT_SLICE: ExecutionRootPullRequestSlice = {
 
 export const EMPTY_THREAD_LINKS_SLICE: ThreadPullRequestLinksSlice = {
   items: [],
+  loading: false,
+  error: null,
+  loaded: false,
+};
+
+export const EMPTY_REVIEW_THREADS_SLICE: PullRequestReviewThreadsSlice = {
+  result: null,
+  loading: false,
+  error: null,
+  loaded: false,
+};
+
+export const EMPTY_CHECK_LOG_SLICE: PullRequestCheckLogSlice = {
+  result: null,
   loading: false,
   error: null,
   loaded: false,
@@ -171,6 +222,10 @@ export const INITIAL_PR_DATA_STATE = {
   rootOrder: [] as string[],
   threadLinksByThreadId: {} as Record<string, ThreadPullRequestLinksSlice>,
   threadLinksOrder: [] as string[],
+  reviewThreadsByPr: {} as Record<string, PullRequestReviewThreadsSlice>,
+  reviewThreadsOrder: [] as string[],
+  checkLogsByKey: {} as Record<string, PullRequestCheckLogSlice>,
+  checkLogsOrder: [] as string[],
   statusPopoverOpen: false,
   ...EMPTY_DIALOG_STATE,
 };
@@ -210,9 +265,40 @@ export function getThreadPullRequestLinksSlice(
   return byThreadId[threadId] ?? EMPTY_THREAD_LINKS_SLICE;
 }
 
-// Builds a stable identity key for one pull request's reverse linked-threads query.
+// Builds a stable identity key for one pull request's reverse linked-threads and review-threads queries.
 export function buildLinkedThreadsKey(pr: PullRequestSnapshot): string {
   return `${pr.host}|${pr.repositoryKey}|${pr.number}`;
+}
+
+// Builds a stable identity key for one CI check log cache entry scoped to a pull request.
+export function buildPullRequestCheckLogKey(
+  pr: Pick<PullRequestSnapshot, "host" | "repositoryKey" | "number">,
+  check: Pick<PullRequestCheck, "workflowName" | "name" | "detailsUrl">,
+): string {
+  return `${pr.host}|${pr.repositoryKey}|${pr.number}|${check.workflowName ?? ""}|${check.name}|${check.detailsUrl ?? ""}`;
+}
+
+// Returns the cached review-threads slice for `pr`, falling back to an immutable empty slice.
+export function getPullRequestReviewThreadsSlice(
+  reviewThreadsByPr: Record<string, PullRequestReviewThreadsSlice>,
+  pr: PullRequestSnapshot | null | undefined,
+): PullRequestReviewThreadsSlice {
+  if (!pr) return EMPTY_REVIEW_THREADS_SLICE;
+  return (
+    reviewThreadsByPr[buildLinkedThreadsKey(pr)] ?? EMPTY_REVIEW_THREADS_SLICE
+  );
+}
+
+// Returns the cached check-log slice for one check on `pr`, falling back to an immutable empty slice.
+export function getPullRequestCheckLogSlice(
+  checkLogsByKey: Record<string, PullRequestCheckLogSlice>,
+  pr: Pick<PullRequestSnapshot, "host" | "repositoryKey" | "number">,
+  check: Pick<PullRequestCheck, "workflowName" | "name" | "detailsUrl">,
+): PullRequestCheckLogSlice {
+  return (
+    checkLogsByKey[buildPullRequestCheckLogKey(pr, check)] ??
+    EMPTY_CHECK_LOG_SLICE
+  );
 }
 
 // Builds a fresh `BranchPullRequestStatus` wrapper when a PR is discovered or created locally.

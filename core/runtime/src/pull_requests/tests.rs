@@ -1791,4 +1791,203 @@ github.com
         assert_eq!(ctx_origin.pr_target_remote.as_deref(), Some("origin"));
         assert_eq!(ctx_origin.default_branch.as_deref(), Some("develop"));
     }
+
+    /// Verifies GraphQL review-thread parsing filters resolved threads and preserves file, line,
+    /// outdated flag, author metadata, and truncation state.
+    #[test]
+    fn parse_gh_review_threads_json_maps_unresolved_threads_and_comments() {
+        use super::super::github_feedback::parse_gh_review_threads_json;
+
+        let raw = r#"{
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "reviewThreads": {
+                            "pageInfo": { "hasNextPage": true },
+                            "nodes": [
+                                {
+                                    "id": "PRRT_unresolved_1",
+                                    "path": "core/runtime/src/pull_requests/service.rs",
+                                    "line": 42,
+                                    "originalLine": 40,
+                                    "isResolved": false,
+                                    "isOutdated": false,
+                                    "comments": {
+                                        "nodes": [
+                                            {
+                                                "id": "PRRC_1",
+                                                "body": "Please handle empty repository keys.",
+                                                "createdAt": "2026-04-10T10:00:00Z",
+                                                "url": "https://github.com/Buktal/pamu/pull/42#discussion_r1",
+                                                "author": { "login": "alice", "name": "Alice" }
+                                            },
+                                            {
+                                                "id": "PRRC_2",
+                                                "body": "Also add a unit test.",
+                                                "createdAt": "2026-04-10T10:05:00Z",
+                                                "url": "https://github.com/Buktal/pamu/pull/42#discussion_r2",
+                                                "author": { "login": "bob" }
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "id": "PRRT_resolved_1",
+                                    "path": "README.md",
+                                    "line": 10,
+                                    "originalLine": 10,
+                                    "isResolved": true,
+                                    "isOutdated": false,
+                                    "comments": {
+                                        "nodes": [
+                                            {
+                                                "id": "PRRC_3",
+                                                "body": "Already fixed.",
+                                                "author": { "login": "carol" }
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "id": "PRRT_outdated_1",
+                                    "path": "apps/desktop/ui/App.tsx",
+                                    "line": null,
+                                    "originalLine": 88,
+                                    "isResolved": false,
+                                    "isOutdated": true,
+                                    "comments": {
+                                        "nodes": [
+                                            {
+                                                "id": "PRRC_4",
+                                                "body": "Avoid raw button tags.",
+                                                "author": null
+                                            }
+                                        ]
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        }"#;
+
+        let parsed = parse_gh_review_threads_json(raw, 1_700_000_000_000).unwrap();
+        assert_eq!(parsed.threads.len(), 2);
+        assert_eq!(parsed.total_unresolved_count, 2);
+        assert!(parsed.truncated);
+        assert_eq!(parsed.fetched_at, 1_700_000_000_000);
+
+        let first = &parsed.threads[0];
+        assert_eq!(first.id, "PRRT_unresolved_1");
+        assert_eq!(first.path, "core/runtime/src/pull_requests/service.rs");
+        assert_eq!(first.line, Some(42));
+        assert_eq!(first.original_line, Some(40));
+        assert!(!first.is_resolved);
+        assert!(!first.is_outdated);
+        assert_eq!(first.comments.len(), 2);
+        assert_eq!(first.comments[0].author_login, "alice");
+        assert_eq!(first.comments[0].author_name.as_deref(), Some("Alice"));
+        assert_eq!(first.comments[1].author_login, "bob");
+
+        let second = &parsed.threads[1];
+        assert_eq!(second.id, "PRRT_outdated_1");
+        assert_eq!(second.line, None);
+        assert_eq!(second.original_line, Some(88));
+        assert!(second.is_outdated);
+        assert_eq!(second.comments[0].author_login, "ghost");
+    }
+
+    /// Verifies GitHub Actions run/job extraction and non-Actions URL rejection.
+    #[test]
+    fn parse_github_actions_target_extracts_run_and_job_ids_and_rejects_external_checks() {
+        use super::super::github_feedback::{GitHubActionsTarget, parse_github_actions_target};
+
+        assert_eq!(
+            parse_github_actions_target(
+                "github.com",
+                "https://github.com/Buktal/pamu/actions/runs/123456789/job/987654321?pr=42"
+            ),
+            Some(GitHubActionsTarget {
+                run_id: 123_456_789,
+                job_id: Some(987_654_321),
+            })
+        );
+        assert_eq!(
+            parse_github_actions_target(
+                "ghe.corp.example",
+                "https://ghe.corp.example/org/repo/actions/runs/555"
+            ),
+            Some(GitHubActionsTarget {
+                run_id: 555,
+                job_id: None,
+            })
+        );
+        assert_eq!(
+            parse_github_actions_target(
+                "github.com",
+                "https://vercel.com/team/project/deployments/abc123"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_github_actions_target(
+                "github.com",
+                "https://ghe.corp.example/org/repo/actions/runs/555/job/999"
+            ),
+            None
+        );
+    }
+
+    /// Verifies CI log tail truncation respects both line and byte bounds on UTF-8 boundaries.
+    #[test]
+    fn truncate_log_tail_enforces_line_and_byte_caps_safely() {
+        use super::super::github_feedback::truncate_log_tail;
+
+        let raw = (1..=10)
+            .map(|i| format!("line-{i}: 失败详情"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (excerpt, truncated, total_lines) = truncate_log_tail(&raw, 4096, 3);
+        assert!(truncated);
+        assert_eq!(total_lines, 10);
+        assert_eq!(excerpt.lines().count(), 3);
+        assert!(excerpt.starts_with("line-8:"));
+        assert!(excerpt.ends_with("line-10: 失败详情"));
+
+        let (byte_capped, byte_truncated, _) = truncate_log_tail(&raw, 30, 100);
+        assert!(byte_truncated);
+        assert!(byte_capped.len() <= 30);
+        assert!(byte_capped.ends_with("失败详情"));
+    }
+
+    /// Verifies `GitHubCliProvider::get_check_log` degrades cleanly for non-Actions checks without spawning `gh`.
+    #[tokio::test]
+    async fn github_provider_degrades_non_actions_check_log_without_spawning_gh() {
+        use super::super::github_cli::GhBinaryPolicy;
+        use super::super::github_provider::GitHubCliProvider;
+        use super::super::provider::PullRequestProvider;
+        use super::super::types::{
+            PullRequestCheckLogRequest, PullRequestCheckLogUnavailableReason,
+        };
+
+        let provider = GitHubCliProvider::new(GhBinaryPolicy::Disabled);
+        let result = provider
+            .get_check_log(PullRequestCheckLogRequest {
+                host: "github.com".into(),
+                repository_key: "Buktal/pamu".into(),
+                pr_number: 42,
+                check_name: "vercel/preview".into(),
+                workflow_name: None,
+                details_url: Some("https://vercel.com/buktal/pamu/deployments/123".into()),
+            })
+            .await
+            .unwrap();
+        assert!(!result.available);
+        assert_eq!(
+            result.unavailable_reason,
+            Some(PullRequestCheckLogUnavailableReason::NonGithubActions)
+        );
+        assert!(result.excerpt.is_none());
+    }
 }

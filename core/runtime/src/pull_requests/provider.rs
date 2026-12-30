@@ -8,7 +8,10 @@ pub use crate::git_delivery::{
     infer_forge_kind, parse_remote_repository,
 };
 
-use super::types::PullRequestSnapshot;
+use super::types::{
+    PullRequestCheckLogRequest, PullRequestCheckLogResult, PullRequestCheckLogUnavailableReason,
+    PullRequestReviewThreadsResult, PullRequestSnapshot,
+};
 
 /// Boxed `Send` future alias keeping `PullRequestProvider` object-safe without extra proc-macro deps.
 pub type PullRequestProviderFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -73,4 +76,41 @@ pub trait PullRequestProvider: Send + Sync {
         &'a self,
         params: CreateProviderPullRequestParams,
     ) -> PullRequestProviderFuture<'a, Result<PullRequestSnapshot, RuntimeError>>;
+
+    /// Fetches unresolved inline review comment threads for pull request `#pr_number` on demand.
+    fn list_review_threads<'a>(
+        &'a self,
+        _host: &'a str,
+        _repository_key: &'a str,
+        _pr_number: u64,
+    ) -> PullRequestProviderFuture<'a, Result<PullRequestReviewThreadsResult, RuntimeError>> {
+        Box::pin(async {
+            Ok(PullRequestReviewThreadsResult {
+                threads: Vec::new(),
+                total_unresolved_count: 0,
+                truncated: false,
+                fetched_at: 0,
+            })
+        })
+    }
+
+    /// Fetches a bounded tail log excerpt for a failing CI check on demand.
+    fn get_check_log<'a>(
+        &'a self,
+        _request: PullRequestCheckLogRequest,
+    ) -> PullRequestProviderFuture<'a, Result<PullRequestCheckLogResult, RuntimeError>> {
+        Box::pin(async {
+            Ok(PullRequestCheckLogResult {
+                available: false,
+                unavailable_reason: Some(PullRequestCheckLogUnavailableReason::LogsUnavailable),
+                message: Some("In-app CI log retrieval is not supported by this provider.".into()),
+                run_id: None,
+                job_id: None,
+                excerpt: None,
+                truncated: false,
+                total_lines: 0,
+                fetched_at: 0,
+            })
+        })
+    }
 }

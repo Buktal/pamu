@@ -24,6 +24,8 @@ import type { AgentTransport } from "@/agent/transport";
 import {
   createPullRequestStore,
   getExecutionRootPullRequestSlice,
+  getPullRequestCheckLogSlice,
+  getPullRequestReviewThreadsSlice,
   getThreadPullRequestLinksSlice,
   MAX_CACHED_PR_THREADS,
   selectActiveBranchPullRequest,
@@ -1080,5 +1082,155 @@ describe("createPullRequestStore", () => {
         .branchName,
     ).toBe("main");
     expect(selectActiveBranchPullRequest(store.getState())?.number).toBe(912);
+  });
+
+  test("loads review threads and check logs strictly on demand, caches per PR, and invalidates on manual forceRefresh", async () => {
+    const store = createPullRequestStore();
+    const pr = makePr({
+      number: 204,
+      checksState: "failing",
+      checks: [
+        {
+          name: "unit-tests",
+          workflowName: "CI",
+          status: "failure",
+          group: "attention",
+          description: "Failed",
+          detailsUrl: "https://github.com/Buktal/pamu/actions/runs/555/job/777",
+          isRequired: true,
+          startedAt: null,
+          completedAt: null,
+        },
+      ],
+    });
+    const failingCheck = pr.checks[0];
+    if (!failingCheck) throw new Error("expected check fixture");
+
+    let reviewThreadCalls = 0;
+    let checkLogCalls = 0;
+
+    installTestTransports({
+      agent: {
+        getBranchPullRequestStatus: async () =>
+          makeBranchStatus({ pullRequest: pr }),
+        listPullRequestLinkedThreads: async () => [],
+        listPullRequestReviewThreads: async () => {
+          reviewThreadCalls += 1;
+          return {
+            threads: [
+              {
+                id: "PRRT_1",
+                path: "src/app.ts",
+                line: 42,
+                originalLine: 42,
+                isResolved: false,
+                isOutdated: false,
+                comments: [
+                  {
+                    id: "PRRC_1",
+                    authorLogin: "alice",
+                    authorName: "Alice",
+                    body: `Pass #${reviewThreadCalls}`,
+                    url: "https://github.com/Buktal/pamu/pull/204#discussion_r1",
+                    createdAt: "2026-12-03T10:00:00Z",
+                  },
+                ],
+              },
+            ],
+            totalUnresolvedCount: 1,
+            truncated: false,
+            fetchedAt: 1_700_000_000_000,
+          };
+        },
+        getPullRequestCheckLog: async () => {
+          checkLogCalls += 1;
+          return {
+            available: true,
+            unavailableReason: null,
+            message: null,
+            excerpt: `error line #${checkLogCalls}`,
+            truncated: true,
+            totalLines: 320,
+            runId: 555,
+            jobId: 777,
+            fetchedAt: 1_700_000_000_000,
+          };
+        },
+      },
+    });
+
+    const rootKey = buildExecutionRootKey("ws-1", null);
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey,
+      branchName: "feat/pr-panel",
+      threadId: "thread-1",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    // Background branch refresh must NOT eagerly fetch review threads or check logs.
+    await store.getState().refreshBranchStatus();
+    expect(reviewThreadCalls).toBe(0);
+    expect(checkLogCalls).toBe(0);
+
+    // Opening the status popover triggers on-demand review thread load, cached on repeat calls.
+    store.getState().setStatusPopoverOpen(true);
+    await store.getState().loadReviewThreads(pr);
+    expect(reviewThreadCalls).toBe(1);
+    expect(
+      getPullRequestReviewThreadsSlice(store.getState().reviewThreadsByPr, pr)
+        .result?.threads[0]?.comments[0]?.body,
+    ).toBe("Pass #1");
+
+    // Expanding a failing check triggers on-demand check log load, cached on repeat calls.
+    await store.getState().loadCheckLog(pr, failingCheck);
+    await store.getState().loadCheckLog(pr, failingCheck);
+    expect(checkLogCalls).toBe(1);
+    expect(
+      getPullRequestCheckLogSlice(
+        store.getState().checkLogsByKey,
+        pr,
+        failingCheck,
+      ).result?.excerpt,
+    ).toBe("error line #1");
+
+    // Manual forceRefresh while popover is open invalidates check logs and refreshes visible review threads.
+    await store.getState().refreshBranchStatus({ forceRefresh: true });
+    expect(
+      getPullRequestCheckLogSlice(
+        store.getState().checkLogsByKey,
+        pr,
+        failingCheck,
+      ).loaded,
+    ).toBe(false);
+    await store.getState().loadReviewThreads(pr);
+    expect(reviewThreadCalls).toBe(2);
+    expect(
+      getPullRequestReviewThreadsSlice(store.getState().reviewThreadsByPr, pr)
+        .result?.threads[0]?.comments[0]?.body,
+    ).toBe("Pass #2");
+
+    await store.getState().loadCheckLog(pr, failingCheck);
+    expect(checkLogCalls).toBe(2);
+
+    // Manual forceRefresh while popover is closed invalidates caches without eagerly fetching in background.
+    store.getState().setStatusPopoverOpen(false);
+    await store.getState().refreshBranchStatus({ forceRefresh: true });
+    expect(
+      getPullRequestReviewThreadsSlice(store.getState().reviewThreadsByPr, pr)
+        .loaded,
+    ).toBe(false);
+    expect(
+      getPullRequestCheckLogSlice(
+        store.getState().checkLogsByKey,
+        pr,
+        failingCheck,
+      ).loaded,
+    ).toBe(false);
+    expect(reviewThreadCalls).toBe(2);
+    expect(checkLogCalls).toBe(2);
   });
 });

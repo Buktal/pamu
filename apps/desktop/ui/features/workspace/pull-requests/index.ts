@@ -6,13 +6,20 @@ export {
   GitPullRequestDialogBody,
   type GitPullRequestDialogBodyProps,
 } from "./GitPullRequestDialog";
-
+export { getPullRequestCheckRowKey } from "./PullRequestChecksList";
 export { navigateToPullRequestLinkedThread } from "./PullRequestLinkedThreads";
 export {
   PullRequestStatusPopover,
   PullRequestStatusPopoverBody,
   type PullRequestStatusPopoverBodyProps,
 } from "./PullRequestStatusPopover";
+export {
+  buildAutoFixAllPrompt,
+  buildCheckFailurePrompt,
+  buildReviewThreadPrompt,
+  PR_AGENT_PROMPT_MAX_CHARS,
+  resolveAgentDispatchAvailability,
+} from "./pullRequestAgentActions";
 export {
   evaluatePullRequestCreateGuard,
   evaluatePullRequestPushAndCreateGuard,
@@ -27,8 +34,11 @@ export {
   resolveUnavailableGuidance,
 } from "./pullRequestModel";
 export {
+  buildPullRequestCheckLogKey,
   createPullRequestStore,
   getExecutionRootPullRequestSlice,
+  getPullRequestCheckLogSlice,
+  getPullRequestReviewThreadsSlice,
   getThreadPullRequestLinksSlice,
   MAX_CACHED_PR_THREADS,
   pullRequestStore,

@@ -6,6 +6,9 @@
 import {
   type BranchPullRequestStatus,
   PR_CACHE_TTL_MS,
+  type PullRequestCheck,
+  type PullRequestCheckLogResult,
+  type PullRequestReviewThreadsResult,
   type PullRequestSnapshot,
   type ThreadPullRequestLink,
 } from "@pamu/contracts";
@@ -13,7 +16,9 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
   getBranchPullRequestStatus,
+  getPullRequestCheckLog,
   listPullRequestLinkedThreads,
+  listPullRequestReviewThreads,
   listThreadPullRequests,
 } from "@/agent/client";
 import { formatCommandFailureParts } from "@/i18n";
@@ -22,14 +27,21 @@ import { upsertLruRecord } from "@/lib/utils";
 import { createPullRequestDialogActions } from "./pullRequestDialogActions";
 import {
   buildLinkedThreadsKey,
+  buildPullRequestCheckLogKey,
+  EMPTY_CHECK_LOG_SLICE,
   EMPTY_DIALOG_STATE,
+  EMPTY_REVIEW_THREADS_SLICE,
   EMPTY_ROOT_SLICE,
   EMPTY_THREAD_LINKS_SLICE,
   type ExecutionRootPullRequestSlice,
   getExecutionRootPullRequestSlice,
   INITIAL_PR_DATA_STATE,
+  MAX_CACHED_PR_CHECK_LOGS,
+  MAX_CACHED_PR_REVIEW_THREADS,
   MAX_CACHED_PR_ROOTS,
   MAX_CACHED_PR_THREADS,
+  type PullRequestCheckLogSlice,
+  type PullRequestReviewThreadsSlice,
   type PullRequestStoreOptions,
   type PullRequestStoreState,
   type SyncExecutionRootParams,
@@ -37,10 +49,14 @@ import {
 } from "./pullRequestStoreState";
 
 export {
+  buildPullRequestCheckLogKey,
   type ExecutionRootPullRequestSlice,
   getExecutionRootPullRequestSlice,
+  getPullRequestCheckLogSlice,
+  getPullRequestReviewThreadsSlice,
   getThreadPullRequestLinksSlice,
   MAX_CACHED_PR_THREADS,
+  type PullRequestCheckLogSlice,
   type PullRequestStoreOptions,
   type PullRequestStoreState,
   selectActiveBranchPullRequest,
@@ -59,6 +75,13 @@ interface PullRequestRuntimeContext {
   statusGenByRoot: Map<string, number>;
   linkedThreadsGenByRoot: Map<string, number>;
   threadLinksGenByThread: Map<string, number>;
+  reviewThreadsGenByPr: Map<string, number>;
+  checkLogGenByKey: Map<string, number>;
+  reviewThreadsInFlightByPr: Map<
+    string,
+    Promise<PullRequestReviewThreadsResult | null>
+  >;
+  checkLogInFlightByKey: Map<string, Promise<PullRequestCheckLogResult | null>>;
 }
 
 // Returns whether an execution-root PR slice is still within its refresh/backoff cooldown window.
@@ -293,8 +316,12 @@ async function executeRefreshBranchStatus(
       latest.activeRootKey === rootKey &&
       ctx.gens.activeRoot === expectedRootGen
     ) {
+      if (forceRefresh && result.pullRequest) {
+        executeInvalidatePullRequestFeedback(ctx, result.pullRequest);
+      }
       if (result.pullRequest && latest.statusPopoverOpen) {
         void ctx.get().loadLinkedThreads(result.pullRequest);
+        void ctx.get().loadReviewThreads(result.pullRequest, { forceRefresh });
       }
       if (result.pullRequest && state.activeThreadId) {
         void ctx.get().loadThreadPullRequests(state.activeThreadId, {
@@ -418,6 +445,233 @@ async function executeLoadThreadPullRequests(
   }
 }
 
+// Updates one per-PR review-threads slice inside the bounded LRU map.
+function patchReviewThreadsSlice(
+  ctx: PullRequestRuntimeContext,
+  prKey: string,
+  updater: (
+    prev: PullRequestReviewThreadsSlice,
+  ) => PullRequestReviewThreadsSlice,
+): PullRequestReviewThreadsSlice {
+  const prev = ctx.get().reviewThreadsByPr[prKey] ?? EMPTY_REVIEW_THREADS_SLICE;
+  const next = updater(prev);
+  ctx.set((state) => {
+    const updated = upsertLruRecord(
+      state.reviewThreadsByPr,
+      state.reviewThreadsOrder,
+      prKey,
+      next,
+      prKey,
+      MAX_CACHED_PR_REVIEW_THREADS,
+    );
+    pruneGenMap(ctx.reviewThreadsGenByPr, updated.record, prKey);
+    return {
+      reviewThreadsByPr: updated.record,
+      reviewThreadsOrder: updated.order,
+    };
+  });
+  return next;
+}
+
+// Updates one per-check log slice inside the bounded LRU map.
+function patchCheckLogSlice(
+  ctx: PullRequestRuntimeContext,
+  logKey: string,
+  updater: (prev: PullRequestCheckLogSlice) => PullRequestCheckLogSlice,
+): PullRequestCheckLogSlice {
+  const prev = ctx.get().checkLogsByKey[logKey] ?? EMPTY_CHECK_LOG_SLICE;
+  const next = updater(prev);
+  ctx.set((state) => {
+    const updated = upsertLruRecord(
+      state.checkLogsByKey,
+      state.checkLogsOrder,
+      logKey,
+      next,
+      logKey,
+      MAX_CACHED_PR_CHECK_LOGS,
+    );
+    pruneGenMap(ctx.checkLogGenByKey, updated.record, logKey);
+    return {
+      checkLogsByKey: updated.record,
+      checkLogsOrder: updated.order,
+    };
+  });
+  return next;
+}
+
+// Clears cached review threads and check logs for one PR (used on manual refresh).
+function executeInvalidatePullRequestFeedback(
+  ctx: PullRequestRuntimeContext,
+  pr: PullRequestSnapshot,
+): void {
+  const prKey = buildLinkedThreadsKey(pr);
+  const checkPrefix = `${prKey}|`;
+  ctx.reviewThreadsGenByPr.delete(prKey);
+  ctx.reviewThreadsInFlightByPr.delete(prKey);
+  for (const key of ctx.checkLogGenByKey.keys()) {
+    if (key.startsWith(checkPrefix)) {
+      ctx.checkLogGenByKey.delete(key);
+      ctx.checkLogInFlightByKey.delete(key);
+    }
+  }
+  ctx.set((state) => {
+    const nextReviewThreads = { ...state.reviewThreadsByPr };
+    delete nextReviewThreads[prKey];
+    const nextCheckLogs: Record<string, PullRequestCheckLogSlice> = {};
+    for (const [key, value] of Object.entries(state.checkLogsByKey)) {
+      if (!key.startsWith(checkPrefix)) {
+        nextCheckLogs[key] = value;
+      }
+    }
+    return {
+      reviewThreadsByPr: nextReviewThreads,
+      reviewThreadsOrder: state.reviewThreadsOrder.filter((k) => k !== prKey),
+      checkLogsByKey: nextCheckLogs,
+      checkLogsOrder: state.checkLogsOrder.filter(
+        (k) => !k.startsWith(checkPrefix),
+      ),
+    };
+  });
+}
+
+// Loads unresolved review threads on demand for one PR, reusing cached data unless `forceRefresh`.
+async function executeLoadReviewThreads(
+  ctx: PullRequestRuntimeContext,
+  explicitPr?: PullRequestSnapshot | null,
+  options?: { forceRefresh?: boolean },
+): Promise<PullRequestReviewThreadsResult | null> {
+  const state = ctx.get();
+  const slice = getExecutionRootPullRequestSlice(
+    state.byRoot,
+    state.activeRootKey,
+  );
+  const pr = explicitPr ?? slice.status?.pullRequest ?? null;
+  if (!pr) return null;
+
+  const prKey = buildLinkedThreadsKey(pr);
+  const existing = state.reviewThreadsByPr[prKey];
+  if (!options?.forceRefresh && existing?.loaded && !existing.error) {
+    return existing.result;
+  }
+  const inFlight = ctx.reviewThreadsInFlightByPr.get(prKey);
+  if (!options?.forceRefresh && inFlight) {
+    return inFlight;
+  }
+
+  const nextGen = (ctx.reviewThreadsGenByPr.get(prKey) ?? 0) + 1;
+  ctx.reviewThreadsGenByPr.set(prKey, nextGen);
+  patchReviewThreadsSlice(ctx, prKey, (prev) => ({
+    ...prev,
+    loading: true,
+    error: null,
+  }));
+
+  const request = (async (): Promise<PullRequestReviewThreadsResult | null> => {
+    try {
+      const result = await listPullRequestReviewThreads({
+        host: pr.host,
+        repositoryKey: pr.repositoryKey,
+        prNumber: pr.number,
+      });
+      if (ctx.reviewThreadsGenByPr.get(prKey) !== nextGen) {
+        return null;
+      }
+      patchReviewThreadsSlice(ctx, prKey, () => ({
+        result,
+        loading: false,
+        error: null,
+        loaded: true,
+      }));
+      return result;
+    } catch (error) {
+      if (ctx.reviewThreadsGenByPr.get(prKey) !== nextGen) {
+        return null;
+      }
+      const parts = formatCommandFailureParts(error);
+      patchReviewThreadsSlice(ctx, prKey, (prev) => ({
+        ...prev,
+        loading: false,
+        error: parts.message,
+        loaded: true,
+      }));
+      return null;
+    } finally {
+      if (ctx.reviewThreadsGenByPr.get(prKey) === nextGen) {
+        ctx.reviewThreadsInFlightByPr.delete(prKey);
+      }
+    }
+  })();
+  ctx.reviewThreadsInFlightByPr.set(prKey, request);
+  return request;
+}
+
+// Loads a bounded CI failure log excerpt on demand for one failing check, reusing cached results.
+async function executeLoadCheckLog(
+  ctx: PullRequestRuntimeContext,
+  pr: PullRequestSnapshot,
+  check: PullRequestCheck,
+  options?: { forceRefresh?: boolean },
+): Promise<PullRequestCheckLogResult | null> {
+  const logKey = buildPullRequestCheckLogKey(pr, check);
+  const existing = ctx.get().checkLogsByKey[logKey];
+  if (!options?.forceRefresh && existing?.loaded && !existing.error) {
+    return existing.result;
+  }
+  const inFlight = ctx.checkLogInFlightByKey.get(logKey);
+  if (!options?.forceRefresh && inFlight) {
+    return inFlight;
+  }
+
+  const nextGen = (ctx.checkLogGenByKey.get(logKey) ?? 0) + 1;
+  ctx.checkLogGenByKey.set(logKey, nextGen);
+  patchCheckLogSlice(ctx, logKey, (prev) => ({
+    ...prev,
+    loading: true,
+    error: null,
+  }));
+
+  const request = (async (): Promise<PullRequestCheckLogResult | null> => {
+    try {
+      const result = await getPullRequestCheckLog({
+        host: pr.host,
+        repositoryKey: pr.repositoryKey,
+        prNumber: pr.number,
+        checkName: check.name,
+        workflowName: check.workflowName,
+        detailsUrl: check.detailsUrl,
+      });
+      if (ctx.checkLogGenByKey.get(logKey) !== nextGen) {
+        return null;
+      }
+      patchCheckLogSlice(ctx, logKey, () => ({
+        result,
+        loading: false,
+        error: null,
+        loaded: true,
+      }));
+      return result;
+    } catch (error) {
+      if (ctx.checkLogGenByKey.get(logKey) !== nextGen) {
+        return null;
+      }
+      const parts = formatCommandFailureParts(error);
+      patchCheckLogSlice(ctx, logKey, (prev) => ({
+        ...prev,
+        loading: false,
+        error: parts.message,
+        loaded: true,
+      }));
+      return null;
+    } finally {
+      if (ctx.checkLogGenByKey.get(logKey) === nextGen) {
+        ctx.checkLogInFlightByKey.delete(logKey);
+      }
+    }
+  })();
+  ctx.checkLogInFlightByKey.set(logKey, request);
+  return request;
+}
+
 // Creates an isolated per-ExecutionRoot pull-request store with optional clock injection.
 export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
   const clock = options.now ?? (() => Date.now());
@@ -426,6 +680,16 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
   const statusGenByRoot = new Map<string, number>();
   const linkedThreadsGenByRoot = new Map<string, number>();
   const threadLinksGenByThread = new Map<string, number>();
+  const reviewThreadsGenByPr = new Map<string, number>();
+  const checkLogGenByKey = new Map<string, number>();
+  const reviewThreadsInFlightByPr = new Map<
+    string,
+    Promise<PullRequestReviewThreadsResult | null>
+  >();
+  const checkLogInFlightByKey = new Map<
+    string,
+    Promise<PullRequestCheckLogResult | null>
+  >();
 
   return createStore<PullRequestStoreState>((set, get) => {
     const ctx: PullRequestRuntimeContext = {
@@ -436,6 +700,10 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
       statusGenByRoot,
       linkedThreadsGenByRoot,
       threadLinksGenByThread,
+      reviewThreadsGenByPr,
+      checkLogGenByKey,
+      reviewThreadsInFlightByPr,
+      checkLogInFlightByKey,
     };
 
     const dialogActions = createPullRequestDialogActions({
@@ -458,6 +726,12 @@ export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
         executeLoadLinkedThreads(ctx, explicitPr),
       loadThreadPullRequests: (threadId, options) =>
         executeLoadThreadPullRequests(ctx, threadId, options),
+      loadReviewThreads: (explicitPr, options) =>
+        executeLoadReviewThreads(ctx, explicitPr, options),
+      loadCheckLog: (pr, check, options) =>
+        executeLoadCheckLog(ctx, pr, check, options),
+      invalidatePullRequestFeedback: (pr) =>
+        executeInvalidatePullRequestFeedback(ctx, pr),
     };
   });
 }

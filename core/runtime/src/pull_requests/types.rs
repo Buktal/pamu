@@ -18,6 +18,18 @@ pub const PR_CACHE_MAX_ENTRIES: usize = 128;
 /// Cache freshness TTL (60 seconds) for pull-request status snapshots before re-fetching.
 pub const PR_CACHE_TTL_MS: u64 = 60_000;
 
+/// Maximum unresolved review threads requested and returned per pull request.
+pub const PR_REVIEW_THREADS_MAX_ITEMS: usize = 50;
+
+/// Maximum comments requested per review thread.
+pub const PR_REVIEW_COMMENTS_PER_THREAD_MAX: usize = 20;
+
+/// Maximum UTF-8 byte length of a bounded CI failure log tail excerpt returned to the UI.
+pub const PR_CHECK_LOG_MAX_BYTES: usize = 16 * 1024;
+
+/// Maximum line count of a bounded CI failure log tail excerpt returned to the UI.
+pub const PR_CHECK_LOG_MAX_LINES: usize = 200;
+
 /// Structured reason explaining why pull-request delivery or status is currently unavailable.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -460,4 +472,86 @@ pub struct PullRequestLinkedThread {
     pub source: PullRequestLinkSource,
     pub linked_at: i64,
     pub updated_at: i64,
+}
+
+/// One inline review comment inside a pull-request review thread.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestReviewComment {
+    pub id: String,
+    pub author_login: String,
+    pub author_name: Option<String>,
+    pub body: String,
+    pub created_at: Option<String>,
+    pub url: Option<String>,
+}
+
+/// One inline pull-request review thread anchored to a file path and optional line number.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestReviewThread {
+    pub id: String,
+    pub path: String,
+    pub line: Option<u32>,
+    pub original_line: Option<u32>,
+    pub is_resolved: bool,
+    pub is_outdated: bool,
+    pub comments: Vec<PullRequestReviewComment>,
+}
+
+/// Request payload for on-demand fetching of unresolved pull-request review threads.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestReviewThreadsRequest {
+    pub host: String,
+    pub repository_key: String,
+    pub pr_number: u64,
+}
+
+/// Bounded unresolved review threads returned for one pull request.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestReviewThreadsResult {
+    pub threads: Vec<PullRequestReviewThread>,
+    pub total_unresolved_count: u32,
+    pub truncated: bool,
+    pub fetched_at: i64,
+}
+
+/// Structured reason explaining why in-app CI failure logs could not be fetched for a check.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PullRequestCheckLogUnavailableReason {
+    NonGithubActions,
+    LogsExpired,
+    LogsUnavailable,
+}
+
+/// Request payload for on-demand fetching of a failing GitHub Actions check log excerpt.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestCheckLogRequest {
+    pub host: String,
+    pub repository_key: String,
+    pub pr_number: u64,
+    pub check_name: String,
+    #[serde(default)]
+    pub workflow_name: Option<String>,
+    #[serde(default)]
+    pub details_url: Option<String>,
+}
+
+/// Bounded tail log excerpt (or graceful unavailable notice) for one failing CI check.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestCheckLogResult {
+    pub available: bool,
+    pub unavailable_reason: Option<PullRequestCheckLogUnavailableReason>,
+    pub message: Option<String>,
+    pub run_id: Option<u64>,
+    pub job_id: Option<u64>,
+    pub excerpt: Option<String>,
+    pub truncated: bool,
+    pub total_lines: u32,
+    pub fetched_at: i64,
 }
