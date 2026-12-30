@@ -113,6 +113,7 @@ export interface SchedulePromptComposerValue {
 
 export interface SchedulePromptComposerProps {
   editorKey: string;
+  isEditing: boolean;
   value: SchedulePromptComposerValue;
   placeholder: string;
   ariaLabel: string;

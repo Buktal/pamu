@@ -5,12 +5,14 @@
  */
 
 import type { ScheduledTask } from "@pamu/contracts";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   appToast,
   hasRichDraftTokens,
+  persistStickyWorkspaceAndProviderPresets,
   resolveWorkspaceExecutionPreset,
   useSettingsStore,
 } from "@/state";
@@ -141,7 +143,7 @@ function useScheduleListFilters(tasks: readonly ScheduledTask[]) {
 }
 
 // Builds a new blank or template-prefilled schedule draft seeded with workspace presets.
-function buildInitialScheduleDraft(
+export function buildInitialScheduleDraft(
   params: UseSchedulesControllerParams,
   template: ScheduleTemplateSpec | undefined,
   t: TFunction,
@@ -183,12 +185,59 @@ function buildInitialScheduleDraft(
   });
 }
 
+// Validates and persists a schedule draft, updating workspace defaults when creating a new task.
+export async function saveScheduleDraft(params: {
+  editorDraft: ScheduleEditorDraft;
+  mutations: ReturnType<typeof useScheduledTaskMutations>;
+  queryClient: QueryClient;
+  validateComposerBeforeSave?: (
+    value: SchedulePromptComposerValue,
+  ) => Promise<string | null>;
+  t: TFunction;
+}): Promise<{ ok: true; saved: ScheduledTask } | { ok: false; error: string }> {
+  const { editorDraft, mutations, queryClient, validateComposerBeforeSave, t } =
+    params;
+  const validated = await buildValidatedPayload(
+    editorDraft,
+    t,
+    validateComposerBeforeSave,
+  );
+  if (!validated.ok) {
+    return validated;
+  }
+  const isCreating = !editorDraft.id;
+  const saved = editorDraft.id
+    ? await mutations.updateMutation.mutateAsync({
+        id: editorDraft.id,
+        ...validated.payload,
+      })
+    : await mutations.createMutation.mutateAsync(validated.payload);
+  if (isCreating) {
+    await persistStickyWorkspaceAndProviderPresets({
+      workspaceId: saved.workspaceId,
+      instanceId: saved.instanceId,
+      modelId: saved.modelId,
+      permissionMode: saved.permissionMode,
+      reasoningEffort: saved.reasoningEffort,
+      updateWorkspace: true,
+      updateProviderPermission: true,
+      updateProviderModelAndEffort: true,
+      queryClient,
+    });
+  }
+  appToast.success(
+    editorDraft.id ? t("schedules.savedToast") : t("schedules.createdToast"),
+  );
+  return { ok: true, saved };
+}
+
 // Manages create/edit draft state, dirty comparison, and validated save persistence.
 function useScheduleEditorState(
   params: UseSchedulesControllerParams,
   mutations: ReturnType<typeof useScheduledTaskMutations>,
   t: TFunction,
 ) {
+  const queryClient = useQueryClient();
   const [editorDraft, setEditorDraft] = useState<ScheduleEditorDraft | null>(
     null,
   );
@@ -236,34 +285,31 @@ function useScheduleEditorState(
     if (!editorDraft) return;
     setFormError(null);
     try {
-      const validated = await buildValidatedPayload(
+      const result = await saveScheduleDraft({
         editorDraft,
+        mutations,
+        queryClient,
+        validateComposerBeforeSave: params.validateComposerBeforeSave,
         t,
-        params.validateComposerBeforeSave,
-      );
-      if (!validated.ok) {
-        setFormError(validated.error);
+      });
+      if (!result.ok) {
+        setFormError(result.error);
         return;
       }
-      const saved = editorDraft.id
-        ? await mutations.updateMutation.mutateAsync({
-            id: editorDraft.id,
-            ...validated.payload,
-          })
-        : await mutations.createMutation.mutateAsync(validated.payload);
-      appToast.success(
-        editorDraft.id
-          ? t("schedules.savedToast")
-          : t("schedules.createdToast"),
-      );
-      const nextDraft = taskToEditorDraft(saved);
+      const nextDraft = taskToEditorDraft(result.saved);
       setEditorDraft(nextDraft);
       setInitialSnapshot(JSON.stringify(nextDraft));
       setEditorNonce((n) => n + 1);
     } catch (error) {
       appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
-  }, [editorDraft, mutations, params.validateComposerBeforeSave, t]);
+  }, [
+    editorDraft,
+    mutations,
+    params.validateComposerBeforeSave,
+    queryClient,
+    t,
+  ]);
 
   return {
     editorDraft,
