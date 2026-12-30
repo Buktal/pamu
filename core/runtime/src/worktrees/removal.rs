@@ -21,6 +21,10 @@ use crate::{
     error::WorktreeError,
     git::cli::GitCli,
     host_contracts::CommandFailureCode,
+    support::{
+        WindowsFileSymlinkUnlinkMode, clear_readonly_if_needed, remove_file_clearing_readonly,
+        unlink_symlink_or_junction,
+    },
     workspace::{extract_managed_worktree_parts, normalize_identity_key},
 };
 
@@ -180,7 +184,7 @@ pub(super) fn remove_worktree_directory_git_last_with(
         })?;
     }
 
-    remove_single_file_clearing_readonly(&dot_git).map_err(|err| {
+    remove_file_clearing_readonly(&dot_git, None).map_err(|err| {
         RuntimeError::Worktree(WorktreeError::RemovalFailed(format!("remove .git: {err}")))
     })?;
 
@@ -204,7 +208,11 @@ pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
     };
 
     if is_symlink_or_name_surrogate(path, &meta).unwrap_or(true) {
-        return unlink_link_or_junction(path, &meta);
+        return unlink_symlink_or_junction(
+            path,
+            &meta,
+            WindowsFileSymlinkUnlinkMode::ClearReadonlyUpfront,
+        );
     }
 
     if meta.is_dir() {
@@ -215,55 +223,7 @@ pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
         clear_readonly_if_needed(path, &meta);
         fs::remove_dir(path)
     } else {
-        remove_single_file_clearing_readonly(path)
-    }
-}
-
-/// Unlinks a symlink or Windows NTFS directory junction without touching the link target.
-fn unlink_link_or_junction(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0 {
-            // `RemoveDirectoryW` removes only the NTFS junction / directory symlink reparse point.
-            return fs::remove_dir(path);
-        }
-        clear_readonly_if_needed(path, meta);
-        fs::remove_file(path)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        fs::remove_file(path)
-    }
-}
-
-/// Removes one regular file, clearing the read-only attribute first when required on Windows.
-fn remove_single_file_clearing_readonly(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-            if let Ok(meta) = fs::symlink_metadata(path) {
-                clear_readonly_if_needed(path, &meta);
-            }
-            fs::remove_file(path)
-        }
-        Err(err) => Err(err),
-    }
-}
-
-/// Clears the read-only flag on `path` if set so Git objects/files on Windows can be removed cleanly.
-#[expect(
-    clippy::permissions_set_readonly_false,
-    reason = "clearing read-only attributes is required before deleting Windows worktree or checkpoint files"
-)]
-fn clear_readonly_if_needed(path: &Path, meta: &fs::Metadata) {
-    let mut perms = meta.permissions();
-    if perms.readonly() {
-        perms.set_readonly(false);
-        let _ = fs::set_permissions(path, perms);
+        remove_file_clearing_readonly(path, Some(&meta))
     }
 }
 

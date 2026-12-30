@@ -1,6 +1,12 @@
-//! Unit tests for foundational debounced watcher identity caching and UTC timestamp utilities.
+//! Unit tests for foundational debounced watcher identity caching, read-only file removal, and UTC timestamp utilities.
 
-use super::time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp};
+use std::{fs, io};
+
+use super::{
+    WindowsFileSymlinkUnlinkMode, clear_readonly_if_needed, remove_file_clearing_readonly,
+    time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp},
+    unlink_symlink_or_junction,
+};
 
 /// Verifies native identities retain recent entries and clear removed subtrees.
 #[test]
@@ -99,4 +105,104 @@ fn bounded_file_ids_suppression_is_thread_scoped() {
     .join()
     .unwrap();
     assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+/// Verifies `remove_file_clearing_readonly` deletes read-only files with pre-fetched or fetched metadata and ignores `NotFound`.
+#[test]
+fn remove_file_clearing_readonly_handles_readonly_and_missing_files() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // Case 1: pre-fetched metadata (`Some(&meta)`).
+    let with_meta = dir.path().join("readonly_with_meta.txt");
+    fs::write(&with_meta, "a").unwrap();
+    let mut perms = fs::symlink_metadata(&with_meta).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&with_meta, perms).unwrap();
+    let meta = fs::symlink_metadata(&with_meta).unwrap();
+    assert!(meta.permissions().readonly());
+    remove_file_clearing_readonly(&with_meta, Some(&meta)).unwrap();
+    assert!(fs::symlink_metadata(&with_meta).is_err());
+
+    // Case 2: fallback metadata fetch (`None`).
+    let without_meta = dir.path().join("readonly_without_meta.txt");
+    fs::write(&without_meta, "b").unwrap();
+    let mut perms = fs::symlink_metadata(&without_meta).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&without_meta, perms).unwrap();
+    assert!(
+        fs::symlink_metadata(&without_meta)
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    remove_file_clearing_readonly(&without_meta, None).unwrap();
+    assert!(fs::symlink_metadata(&without_meta).is_err());
+
+    // Case 3: missing file returns `Ok(())`.
+    let missing = dir.path().join("does_not_exist.txt");
+    remove_file_clearing_readonly(&missing, None).unwrap();
+    remove_file_clearing_readonly(&missing, Some(&meta)).unwrap();
+}
+
+/// Verifies `clear_readonly_if_needed` clears the read-only attribute on directories before removal.
+#[test]
+fn clear_readonly_if_needed_clears_directory_readonly_attribute() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("readonly_dir");
+    fs::create_dir(&sub).unwrap();
+
+    let mut perms = fs::symlink_metadata(&sub).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&sub, perms).unwrap();
+
+    let meta = fs::symlink_metadata(&sub).unwrap();
+    assert!(meta.permissions().readonly());
+
+    clear_readonly_if_needed(&sub, &meta);
+    assert!(!fs::symlink_metadata(&sub).unwrap().permissions().readonly());
+    fs::remove_dir(&sub).unwrap();
+    assert!(!sub.exists());
+}
+
+/// Verifies `unlink_symlink_or_junction` unlinks directory links without touching targets and preserves `NotFound` propagation.
+#[test]
+fn unlink_symlink_or_junction_preserves_targets_and_propagates_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let target_dir = dir.path().join("target_dir");
+    fs::create_dir(&target_dir).unwrap();
+    let sentinel = target_dir.join("keep.txt");
+    fs::write(&sentinel, "intact").unwrap();
+
+    for (name, mode) in [
+        (
+            "link_retry",
+            WindowsFileSymlinkUnlinkMode::RetryClearingReadonlyIgnoreNotFound,
+        ),
+        (
+            "link_upfront",
+            WindowsFileSymlinkUnlinkMode::ClearReadonlyUpfront,
+        ),
+    ] {
+        let link_path = dir.path().join(name);
+        #[cfg(windows)]
+        {
+            pamu_platform::process::create_windows_junction(&link_path, &target_dir)
+                .expect("create NTFS junction");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target_dir, &link_path).expect("create directory symlink");
+        }
+
+        let meta = fs::symlink_metadata(&link_path).unwrap();
+        unlink_symlink_or_junction(&link_path, &meta, mode).unwrap();
+        assert!(fs::symlink_metadata(&link_path).is_err());
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "intact");
+
+        // Non-Windows always propagates `NotFound`, and Windows `ClearReadonlyUpfront` also propagates `NotFound`.
+        if cfg!(not(windows)) || mode == WindowsFileSymlinkUnlinkMode::ClearReadonlyUpfront {
+            let err = unlink_symlink_or_junction(&link_path, &meta, mode).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        }
+    }
 }

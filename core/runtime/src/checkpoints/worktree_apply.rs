@@ -17,6 +17,9 @@ use crate::{
     RuntimeError,
     error::{CheckpointError, GitError},
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, batch_literal_pathspecs},
+    support::{
+        WindowsFileSymlinkUnlinkMode, remove_file_clearing_readonly, unlink_symlink_or_junction,
+    },
     workspace::normalize_identity_key,
 };
 
@@ -367,7 +370,12 @@ pub(super) fn safe_delete_worktree_file(
     match fs::symlink_metadata(&abs_path) {
         Ok(meta) => {
             if is_symlink_or_name_surrogate(&abs_path, &meta).unwrap_or(true) {
-                unlink_symlink_or_junction(&abs_path, &meta).map_err(|err| {
+                unlink_symlink_or_junction(
+                    &abs_path,
+                    &meta,
+                    WindowsFileSymlinkUnlinkMode::RetryClearingReadonlyIgnoreNotFound,
+                )
+                .map_err(|err| {
                     RuntimeError::Checkpoint(CheckpointError::RestoreFailed(err.to_string()))
                 })?;
             } else if meta.is_dir() {
@@ -375,7 +383,7 @@ pub(super) fn safe_delete_worktree_file(
                     "expected file for checkpoint delete but found directory".into(),
                 )));
             } else {
-                remove_file_clearing_readonly(&abs_path, &meta).map_err(|err| {
+                remove_file_clearing_readonly(&abs_path, Some(&meta)).map_err(|err| {
                     RuntimeError::Checkpoint(CheckpointError::RestoreFailed(err.to_string()))
                 })?;
             }
@@ -390,45 +398,6 @@ pub(super) fn safe_delete_worktree_file(
 
     prune_empty_ancestor_dirs(abs_path.parent(), repo_root, execution_root);
     Ok(())
-}
-
-/// Unlinks a POSIX symlink or Windows NTFS junction/directory symlink without touching its target.
-fn unlink_symlink_or_junction(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0010;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY) != 0 {
-            return fs::remove_dir(path);
-        }
-        remove_file_clearing_readonly(path, meta)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        fs::remove_file(path)
-    }
-}
-
-/// Removes one regular file, clearing the Windows read-only attribute first if required.
-#[expect(
-    clippy::permissions_set_readonly_false,
-    reason = "clearing read-only attributes is required before deleting Windows worktree or checkpoint files"
-)]
-fn remove_file_clearing_readonly(path: &Path, meta: &fs::Metadata) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-            let mut perms = meta.permissions();
-            if perms.readonly() {
-                perms.set_readonly(false);
-                let _ = fs::set_permissions(path, perms);
-            }
-            fs::remove_file(path)
-        }
-        Err(err) => Err(err),
-    }
 }
 
 /// Removes empty ancestor directories created exclusively by the deleted file, stopping before
