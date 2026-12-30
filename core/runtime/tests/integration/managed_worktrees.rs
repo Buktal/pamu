@@ -2529,3 +2529,204 @@ async fn worktree_bootstrap_summary_and_setup_pty_runner_lifecycle() {
 
     services.runtime.shutdown().await;
 }
+
+/// Verifies two-phase worktree listing (`list_metadata` + bounded-parallel `stream_worktree_probes`),
+/// workspace-scoped thread batching, cancellation, backward-compatible `list()`, and backend
+/// removal safety when removal is attempted before probes finish.
+#[tokio::test]
+async fn list_metadata_and_stream_worktree_probes_enriches_and_preserves_removal_safety() {
+    use tokio_util::sync::CancellationToken;
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let other_repo = dir.path().join("other-repo");
+    init_git_repo(&repo);
+    init_git_repo(&other_repo);
+    let managed_root = dir.path().join("managed");
+
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = pamu_agent_runtime::RuntimeBuilder::new(
+        dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+        managed_root.clone()
+    ])))
+    .build_services()
+    .unwrap();
+
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+    let other_ws = services
+        .runtime
+        .register_workspace(other_repo.clone())
+        .await
+        .unwrap();
+
+    // Create 3 managed worktrees in `ws` and 1 thread in `other_ws` to verify workspace scoping.
+    let wt_clean = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/clean".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    let wt_dirty = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/dirty".into()),
+        })
+        .await
+        .unwrap()
+        .worktree;
+    let wt_with_threads = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/threaded".into()),
+            }),
+            PermissionMode::ReadOnly,
+        ))
+        .await
+        .unwrap();
+    let wt_threaded_path = wt_with_threads
+        .thread
+        .worktree_path
+        .clone()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let _other_thread = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &other_repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/other".into()),
+            }),
+            PermissionMode::ReadOnly,
+        ))
+        .await
+        .unwrap();
+
+    // Dirty one worktree on disk.
+    fs::write(Path::new(&wt_dirty.path).join("untracked.txt"), "dirty\n").unwrap();
+
+    // Phase 1: `list_metadata` returns immediately with pending probes and accurate batch thread refs.
+    let (metadata, targets) = services.worktrees.list_metadata(ws.id).await.unwrap();
+    assert!(metadata.is_git_repo);
+    assert_eq!(metadata.worktrees.len(), 3);
+    assert_eq!(targets.len(), 3);
+    for wt in &metadata.worktrees {
+        assert!(wt.probe_pending, "metadata phase must mark probe_pending");
+        assert!(
+            wt.dirty.is_none(),
+            "metadata phase must leave dirty as None"
+        );
+        assert!(
+            !wt.has_submodules,
+            "metadata phase must leave has_submodules false"
+        );
+    }
+    let threaded_entry = metadata
+        .worktrees
+        .iter()
+        .find(|w| w.path == wt_threaded_path)
+        .expect("threaded worktree present");
+    assert_eq!(threaded_entry.threads.len(), 1);
+    assert_eq!(
+        threaded_entry.threads[0].thread_id,
+        wt_with_threads.thread.id
+    );
+    assert!(
+        metadata
+            .worktrees
+            .iter()
+            .all(|w| w.branch.as_deref() != Some("feat/other")),
+        "other workspace worktrees must not leak"
+    );
+
+    // Backend removal safety: unforced remove on dirty worktree BEFORE probes finish still refuses.
+    let unforced = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: wt_dirty.path.clone(),
+            force: false,
+            delete_merged_branch: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(unforced.status, RemoveManagedWorktreeStatus::RequiresForce);
+    assert!(unforced.dirty.as_ref().is_some_and(|d| d.is_dirty));
+
+    // Phase 2: `stream_worktree_probes` emits accurate updates keyed by `request_seq`.
+    let collected = Arc::new(StdMutex::new(Vec::new()));
+    let collected_ref = Arc::clone(&collected);
+    services
+        .worktrees
+        .stream_worktree_probes(
+            ws.id,
+            42,
+            targets.clone(),
+            CancellationToken::new(),
+            move |update| {
+                collected_ref.lock().unwrap().push(update);
+                true
+            },
+        )
+        .await;
+    let updates = collected.lock().unwrap().clone();
+    assert_eq!(updates.len(), 3);
+    assert!(
+        updates
+            .iter()
+            .all(|u| u.workspace_id == ws.id && u.request_seq == 42)
+    );
+    let dirty_update = updates.iter().find(|u| u.path == wt_dirty.path).unwrap();
+    assert!(dirty_update.dirty.as_ref().is_some_and(|d| d.is_dirty));
+    let clean_update = updates.iter().find(|u| u.path == wt_clean.path).unwrap();
+    assert!(clean_update.dirty.as_ref().is_some_and(|d| !d.is_dirty));
+
+    // Cancellation stops probing immediately.
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    let cancelled_count = Arc::new(AtomicUsize::new(0));
+    let cancelled_ref = Arc::clone(&cancelled_count);
+    services
+        .worktrees
+        .stream_worktree_probes(ws.id, 43, targets, cancelled, move |_| {
+            cancelled_ref.fetch_add(1, Ordering::SeqCst);
+            true
+        })
+        .await;
+    assert_eq!(cancelled_count.load(Ordering::SeqCst), 0);
+
+    // Backward-compatible `list()` returns fully probed entries (`probe_pending == false`).
+    let full_list = services.worktrees.list(ws.id).await.unwrap();
+    assert_eq!(full_list.worktrees.len(), 3);
+    assert!(full_list.worktrees.iter().all(|w| !w.probe_pending));
+    let full_dirty = full_list
+        .worktrees
+        .iter()
+        .find(|w| w.path == wt_dirty.path)
+        .unwrap();
+    assert!(full_dirty.dirty.as_ref().is_some_and(|d| d.is_dirty));
+    assert_eq!(other_ws.id, other_ws.id);
+
+    services.runtime.shutdown().await;
+}

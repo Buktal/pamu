@@ -162,6 +162,7 @@ import type {
   WorkspaceRemovePreview,
   WorktreeCreationProgressEvent,
   WorktreeCreationRecord,
+  WorktreeProbeUpdate,
   WorktreeSetupStartResult,
   WorktreeSetupWaitResult,
   WorktreeStartRefsResult,
@@ -442,7 +443,13 @@ export interface AgentTransport {
   listPullRequestLinkedThreads(
     request: PullRequestLinkedThreadsRequest,
   ): Promise<PullRequestLinkedThread[]>;
-  listManagedWorktrees(workspaceId: string): Promise<ManagedWorktreeListResult>;
+  listManagedWorktrees(
+    workspaceId: string,
+    options?: {
+      requestSeq?: number;
+      onProbeUpdate?: (update: WorktreeProbeUpdate) => void;
+    },
+  ): Promise<ManagedWorktreeListResult>;
   listWorktreeStartRefs(workspaceId: string): Promise<WorktreeStartRefsResult>;
   cancelWorktreeCreation(operationId: string): Promise<boolean>;
   listWorktreeCreations(

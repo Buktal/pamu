@@ -72,10 +72,23 @@ pub struct ManagedWorktreeInfo {
     pub prunable_reason: Option<String>,
     pub has_submodules: bool,
     pub dirty: Option<WorktreeDirtySummary>,
+    #[serde(default)]
+    pub probe_pending: bool,
     pub threads: Vec<ManagedWorktreeThreadRef>,
     pub active_operation_id: Option<Uuid>,
     #[serde(default)]
     pub terminal_count: usize,
+}
+
+/// Asynchronous dirty and submodule probe result streamed for one verified managed worktree.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeProbeUpdate {
+    pub workspace_id: Uuid,
+    pub request_seq: u32,
+    pub path: String,
+    pub dirty: Option<WorktreeDirtySummary>,
+    pub has_submodules: bool,
 }
 
 /// Reconciled managed worktree listing for one workspace derived directly from local Git metadata.

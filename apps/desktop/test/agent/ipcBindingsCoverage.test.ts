@@ -388,7 +388,21 @@ describe("generated IPC bindings dispatch coverage", () => {
     const fake = installFakeTauriBridge();
     restoreBridge = fake.restore;
 
-    await listManagedWorktrees("ws-1");
+    await listManagedWorktrees("ws-1", {
+      requestSeq: 7,
+      onProbeUpdate: () => {},
+    });
+    const listWorktreesInvoke = fake.invokes.find(
+      (entry) => entry.command === "agent_list_managed_worktrees",
+    );
+    expect(listWorktreesInvoke?.args).toMatchObject({
+      workspaceId: "ws-1",
+      requestSeq: 7,
+    });
+    expect(
+      (listWorktreesInvoke?.args as Record<string, unknown> | undefined)
+        ?.onProbe,
+    ).toBeDefined();
     await cancelWorktreeCreation("op-wt-1");
     await listWorktreeCreations("ws-1");
     await removeManagedWorktree({

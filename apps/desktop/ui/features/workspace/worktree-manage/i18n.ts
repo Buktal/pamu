@@ -22,6 +22,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       badgeMissing: "目录缺失",
       badgeLocked: "已锁定",
       badgeSubmodules: "含子模块",
+      badgeCheckingStatus: "检查状态中…",
       badgeDirty: "未提交改动（{{count}}）",
       dirtyBreakdown:
         "已暂存 {{staged}} · 未暂存 {{unstaged}} · 未跟踪 {{untracked}}",
@@ -91,6 +92,8 @@ export const worktreeManageLocale = defineLocaleBundle({
         lockedNotice: "该工作副本当前处于锁定状态（原因：{{reason}}）。",
         lockedNoticeGeneric: "该工作副本当前处于锁定状态。",
         submodulesNotice: "该工作副本包含已初始化的 Git 子模块。",
+        probePendingNotice:
+          "仍在检查未提交改动与子模块状态，请等待检查完成或勾选强制确认后移除。",
         crashLeftoverNotice:
           "该目录为上次异常中断遗留的半成品工作副本，勾选强制确认后可解锁并安全清理。",
         forceCheckboxDirty: "我已确认丢弃未提交改动并强制移除",
@@ -126,6 +129,7 @@ export const worktreeManageLocale = defineLocaleBundle({
       badgeMissing: "Missing on disk",
       badgeLocked: "Locked",
       badgeSubmodules: "Submodules",
+      badgeCheckingStatus: "Checking status…",
       badgeDirty: "Uncommitted ({{count}})",
       dirtyBreakdown:
         "{{staged}} staged · {{unstaged}} unstaged · {{untracked}} untracked",
@@ -199,6 +203,8 @@ export const worktreeManageLocale = defineLocaleBundle({
         lockedNotice: "This worktree is locked (reason: {{reason}}).",
         lockedNoticeGeneric: "This worktree is locked.",
         submodulesNotice: "This worktree contains initialized Git submodules.",
+        probePendingNotice:
+          "Still checking uncommitted changes and submodules. Wait for the check to finish or confirm force removal.",
         crashLeftoverNotice:
           "This directory is a leftover from an interrupted creation. Confirm force removal to unlock and clean it up.",
         forceCheckboxDirty:

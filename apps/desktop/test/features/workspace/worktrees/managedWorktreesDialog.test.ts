@@ -70,6 +70,7 @@ function makeWorktree(
       totalCount: 0,
       isDirty: false,
     },
+    probePending: false,
     threads: [
       {
         threadId: "t-1",
@@ -786,6 +787,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
           locked: false,
           lockReason: null,
           hasSubmodules: false,
+          probePending: false,
           serverRequiresForce: false,
           forceConfirmed: false,
           deleteMergedBranch: false,
@@ -828,6 +830,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
           locked: false,
           lockReason: null,
           hasSubmodules: false,
+          probePending: false,
           serverRequiresForce: false,
           forceConfirmed: false,
           deleteMergedBranch: false,
@@ -1035,5 +1038,188 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
     } finally {
       infoSpy.mockRestore();
     }
+  });
+
+  test("applies progressive probe updates, buffers pre-resolve updates, discards stale sequences, and gates pending removal conservatively", async () => {
+    const wtA = makeWorktree({
+      bucket: "aaaa1111",
+      dirty: null,
+      hasSubmodules: false,
+      probePending: true,
+    });
+    const wtB = makeWorktree({
+      bucket: "bbbb2222",
+      dirty: null,
+      hasSubmodules: false,
+      probePending: true,
+    });
+    const removeCalls: RemoveManagedWorktreeRequest[] = [];
+    const callbacksBySeq = new Map<
+      number,
+      (update: {
+        workspaceId: string;
+        requestSeq: number;
+        path: string;
+        dirty: ManagedWorktreeInfo["dirty"];
+        hasSubmodules: boolean;
+      }) => void
+    >();
+    let resolveSecondReload!: (value: ManagedWorktreeListResult) => void;
+    let callCount = 0;
+
+    installTestTransports({
+      agent: {
+        listManagedWorktrees: async (_workspaceId, options) => {
+          callCount += 1;
+          const seq = options?.requestSeq ?? 0;
+          if (options?.onProbeUpdate) {
+            callbacksBySeq.set(seq, options.onProbeUpdate);
+          }
+          if (callCount === 1) {
+            // Emit a pre-resolve probe update for wtA before the metadata promise resolves.
+            options?.onProbeUpdate?.({
+              workspaceId: "ws-1",
+              requestSeq: seq,
+              path: wtA.path,
+              dirty: {
+                stagedCount: 0,
+                unstagedCount: 0,
+                untrackedCount: 0,
+                totalCount: 0,
+                isDirty: false,
+              },
+              hasSubmodules: false,
+            });
+            return makeListResult([wtA, wtB]);
+          }
+          return new Promise<ManagedWorktreeListResult>((resolve) => {
+            resolveSecondReload = resolve;
+          });
+        },
+        removeManagedWorktree: async (req) => {
+          removeCalls.push(req);
+          return {
+            status: "removed",
+            worktreePath: req.worktreePath,
+            branchPreserved: wtB.branch,
+            deletedBranch: null,
+            branchRetentionReason: null,
+            failureCode: null,
+            errorMessage: null,
+            blockers: [],
+            dirty: null,
+            locked: false,
+            lockReason: null,
+            hasSubmodules: false,
+          };
+        },
+      },
+    });
+
+    const store = createManagedWorktreesDialogStore();
+    await store.getState().openDialog("ws-1");
+    const firstSeq = [...callbacksBySeq.keys()][0];
+    expect(firstSeq).toBeDefined();
+    if (firstSeq === undefined) return;
+
+    // Pre-resolve buffered probe for wtA applied immediately; wtB remains pending.
+    const itemsAfterOpen = store.getState().list?.worktrees ?? [];
+    expect(itemsAfterOpen.find((w) => w.path === wtA.path)?.probePending).toBe(
+      false,
+    );
+    expect(itemsAfterOpen.find((w) => w.path === wtB.path)?.probePending).toBe(
+      true,
+    );
+
+    // Pending badge renders in ManagedWorktreesDialogBody.
+    const pendingRowHtml = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "Pamu",
+        list: store.getState().list,
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+    expect(pendingRowHtml).toContain(
+      'data-testid="worktree-badge-probe-pending"',
+    );
+
+    // Opening removal confirm while wtB is still probePending gates behind force confirmation.
+    const pendingWtB = itemsAfterOpen.find((w) => w.path === wtB.path);
+    expect(pendingWtB).toBeDefined();
+    if (!pendingWtB) return;
+    store.getState().requestRemove(pendingWtB);
+    const confirmTarget = store.getState().confirmTarget;
+    expect(confirmTarget?.probePending).toBe(true);
+    if (!confirmTarget) return;
+    expect(await store.getState().confirmRemove()).toBe(false);
+    expect(removeCalls).toHaveLength(0);
+
+    const pendingConfirmHtml = await renderInLocale(
+      "en-US",
+      createElement(RemoveWorktreeConfirmDialogBody, {
+        target: confirmTarget,
+        removing: false,
+        onForceConfirmedChange: () => {},
+        onCancel: () => {},
+        onConfirm: () => {},
+      }),
+    );
+    expect(pendingConfirmHtml).toContain(
+      'data-testid="remove-worktree-probe-pending-notice"',
+    );
+    expect(pendingConfirmHtml).toContain(
+      'data-testid="remove-worktree-force-checkbox"',
+    );
+
+    // When the probe finishes while the confirm modal is open, both list & confirmTarget update live.
+    callbacksBySeq.get(firstSeq)?.({
+      workspaceId: "ws-1",
+      requestSeq: firstSeq,
+      path: wtB.path,
+      dirty: {
+        stagedCount: 0,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        totalCount: 0,
+        isDirty: false,
+      },
+      hasSubmodules: false,
+    });
+    expect(store.getState().confirmTarget?.probePending).toBe(false);
+    expect(store.getState().confirmTarget?.dirty?.isDirty).toBe(false);
+
+    // Stale sequence updates after a new reload starts are discarded.
+    const secondReloadPromise = store.getState().reload();
+    callbacksBySeq.get(firstSeq)?.({
+      workspaceId: "ws-1",
+      requestSeq: firstSeq,
+      path: wtA.path,
+      dirty: {
+        stagedCount: 9,
+        unstagedCount: 0,
+        untrackedCount: 0,
+        totalCount: 9,
+        isDirty: true,
+      },
+      hasSubmodules: true,
+    });
+    expect(
+      store.getState().list?.worktrees.find((w) => w.path === wtA.path)
+        ?.hasSubmodules,
+    ).toBe(false);
+
+    resolveSecondReload(makeListResult([wtA]));
+    await secondReloadPromise;
   });
 });

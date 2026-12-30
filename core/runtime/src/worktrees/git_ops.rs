@@ -565,7 +565,7 @@ pub(crate) fn parse_porcelain_v1_z_dirty(raw: &[u8]) -> WorktreeDirtySummary {
 }
 
 /// Detects whether a linked worktree contains any initialized submodule (`<admin_dir>/modules`
-/// or a gitlink `160000` entry with a populated `.git` entry inside the checkout).
+/// or, when `.gitmodules` is present, a gitlink `160000` entry with a populated `.git` entry).
 pub(crate) fn detect_initialized_submodules(
     cli: &GitCli,
     worktree_root: &Path,
@@ -573,6 +573,9 @@ pub(crate) fn detect_initialized_submodules(
 ) -> bool {
     if admin_dir.join("modules").exists() {
         return true;
+    }
+    if !worktree_root.join(".gitmodules").exists() {
+        return false;
     }
     let dot_git = worktree_root.join(".git");
     let git_dir_str = dot_git.to_string_lossy().into_owned();

@@ -9,6 +9,7 @@ import {
   type TerminalStreamEvent,
   WORKSPACE_DIRS_CHANGED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
+  type WorktreeProbeUpdate,
 } from "@pamu/contracts";
 import {
   createChannel,
@@ -317,8 +318,19 @@ export const listPullRequestLinkedThreads = bindCommand(
 // Managed worktrees
 export const listManagedWorktrees = bindCommand(
   "listManagedWorktrees",
-  (workspaceId) =>
-    unwrapCommand(() => ipcCommands.agentListManagedWorktrees(workspaceId)),
+  (workspaceId, options) => {
+    const channel = createChannel<WorktreeProbeUpdate>();
+    channel.onmessage = (update) => {
+      options?.onProbeUpdate?.(update);
+    };
+    return unwrapCommand(() =>
+      ipcCommands.agentListManagedWorktrees(
+        workspaceId,
+        options?.requestSeq ?? 0,
+        channel,
+      ),
+    );
+  },
 );
 
 export const listWorktreeStartRefs = bindCommand(

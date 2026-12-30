@@ -387,6 +387,7 @@ impl ManagedWorktreeService {
             prunable_reason: None,
             has_submodules: false,
             dirty: Some(rebuilt.dirty),
+            probe_pending: false,
             threads: thread_refs,
             active_operation_id: None,
             terminal_count,

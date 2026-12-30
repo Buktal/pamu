@@ -96,6 +96,7 @@ function makeWorktree(
       totalCount: 3,
       isDirty: true,
     },
+    probePending: false,
     threads: [],
     activeOperationId: null,
     terminalCount: 0,

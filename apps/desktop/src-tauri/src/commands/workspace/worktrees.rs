@@ -5,27 +5,47 @@
 use pamu_agent_runtime::worktrees::{
     ManagedWorktreeListResult, PruneManagedWorktreesResult, RebuildThreadWorktreeResult,
     RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, StartWorktreeSetupRequest,
-    WorktreeCreationRecord, WorktreeSetupStartResult, WorktreeSetupWaitResult,
+    WorktreeCreationRecord, WorktreeProbeUpdate, WorktreeSetupStartResult, WorktreeSetupWaitResult,
     WorktreeStartRefsResult,
 };
-use tauri::State;
+use tauri::{State, ipc::Channel};
 use uuid::Uuid;
 
 use crate::commands::{HostCommandError, HostResult, MainWindow};
 use crate::host::DesktopHost;
 
-/// Lists all Pamu-managed worktrees for `workspace_id` reconciled against live Git metadata and threads.
+/// Lists all Pamu-managed worktrees for `workspace_id` in two phases: returns fast metadata immediately
+/// and streams bounded-parallel dirty/submodule probe updates keyed by `request_seq` over `on_probe`.
 #[tauri::command]
 pub async fn agent_list_managed_worktrees(
     _main: MainWindow,
     host: State<'_, DesktopHost>,
     workspace_id: Uuid,
+    request_seq: u32,
+    on_probe: Channel<WorktreeProbeUpdate>,
 ) -> HostResult<ManagedWorktreeListResult> {
-    host.require_services()?
+    let services = host.require_services()?;
+    let (result, probe_targets) = services
         .worktrees
-        .list(workspace_id)
+        .list_metadata(workspace_id)
         .await
-        .map_err(HostCommandError::from)
+        .map_err(HostCommandError::from)?;
+    if !probe_targets.is_empty() {
+        let worktrees = services.worktrees.clone();
+        let shutdown = host.exit.shutdown_token();
+        host.exit.track_background_task(async move {
+            worktrees
+                .stream_worktree_probes(
+                    workspace_id,
+                    request_seq,
+                    probe_targets,
+                    shutdown,
+                    |update| on_probe.send(update).is_ok(),
+                )
+                .await;
+        });
+    }
+    Ok(result)
 }
 
 /// Lists local branches, remote-tracking branches, and current HEAD available as start refs without fetching.

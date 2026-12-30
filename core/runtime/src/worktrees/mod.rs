@@ -24,6 +24,7 @@ use crate::WORKTREE_CREATE_TIMEOUT_SECS;
 pub use self::bootstrap::{
     MAX_WORKTREE_INCLUDE_BYTES, MAX_WORKTREE_INCLUDE_FILES, MAX_WORKTREE_SETUP_COMMAND_CHARS,
 };
+pub use self::reconcile::{WORKTREE_PROBE_CONCURRENCY, WorktreeProbeTarget};
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
 pub(crate) use self::service::ExecutionRootWatcherControl;
 pub use self::service::ManagedWorktreeService;
@@ -36,7 +37,7 @@ pub use self::types::{
     RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, StartWorktreeSetupRequest,
     ThreadWorktreeStrategy, WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorktreeBootstrapSummary,
     WorktreeBranchRetentionReason, WorktreeCreationPhase, WorktreeCreationProgressEvent,
-    WorktreeCreationRecord, WorktreeDirtySummary, WorktreeRemovalBlocker,
+    WorktreeCreationRecord, WorktreeDirtySummary, WorktreeProbeUpdate, WorktreeRemovalBlocker,
     WorktreeRemovalBlockerKind, WorktreeSetupDiagnostic, WorktreeSetupDiagnosticCode,
     WorktreeSetupHookInfo, WorktreeSetupStartResult, WorktreeSetupWaitResult, WorktreeStartHead,
     WorktreeStartRefsResult,
