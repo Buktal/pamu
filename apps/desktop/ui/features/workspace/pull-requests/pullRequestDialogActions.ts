@@ -2,10 +2,20 @@
  * Create/Open PR dialog, status popover, pre-flight preparation, and submission actions for `pullRequestStore`.
  */
 import type { StoreApi } from "zustand/vanilla";
-import { createPullRequest, preparePullRequest } from "@/agent/client";
+import {
+  cancelGitPush,
+  createPullRequest,
+  preparePullRequest,
+  previewGitPush,
+  pushGitBranch,
+} from "@/agent/client";
 import i18n, { formatCommandFailureParts } from "@/i18n";
+import { createClientId } from "@/lib/utils";
 import { appToast } from "@/state";
-import { evaluatePullRequestCreateGuard } from "./pullRequestModel";
+import {
+  evaluatePullRequestCreateGuard,
+  evaluatePullRequestPushAndCreateGuard,
+} from "./pullRequestModel";
 import {
   buildStatusFromSnapshot,
   EMPTY_DIALOG_STATE,
@@ -21,6 +31,7 @@ export interface PullRequestDialogActionContext {
     activeRoot: number;
     dialogSession: number;
     prepare: number;
+    pushCancel: number;
   };
   patchRootSlice: (
     rootKey: string,
@@ -33,8 +44,8 @@ export interface PullRequestDialogActionContext {
 // Loads pre-flight readiness for the active root and initializes create-form defaults.
 async function runPreparePullRequest(
   ctx: PullRequestDialogActionContext,
-  options: { preserveForm: boolean },
-): Promise<void> {
+  options: { preserveForm: boolean; resetBaseBranch?: boolean },
+): Promise<boolean> {
   const state = ctx.get();
   if (!state.activeWorkspaceId || !state.activeRootKey) {
     ctx.set({
@@ -43,7 +54,7 @@ async function runPreparePullRequest(
       prepareError: null,
       prepareErrorId: null,
     });
-    return;
+    return false;
   }
 
   const expectedRootGen = ctx.gens.activeRoot;
@@ -63,18 +74,20 @@ async function runPreparePullRequest(
       workspaceId: state.activeWorkspaceId,
       worktreePath: state.activeWorktreePath,
       threadId: state.activeThreadId,
+      targetRemote: state.selectedTargetRemote,
     });
     if (
       ctx.gens.activeRoot !== expectedRootGen ||
       ctx.gens.dialogSession !== expectedDialogGen ||
       ctx.gens.prepare !== expectedPrepareGen
     ) {
-      return;
+      return false;
     }
 
     const current = ctx.get();
-    const nextBase =
-      options.preserveForm && current.baseBranch.trim()
+    const nextBase = options.resetBaseBranch
+      ? (result.defaultBaseBranch ?? current.baseBranch)
+      : options.preserveForm && current.baseBranch.trim()
         ? current.baseBranch
         : (result.defaultBaseBranch ?? "");
     const nextTitle =
@@ -91,6 +104,8 @@ async function runPreparePullRequest(
       prepareResult: result,
       prepareError: null,
       prepareErrorId: null,
+      selectedTargetRemote:
+        result.targetRemoteName ?? current.selectedTargetRemote,
       baseBranch: nextBase,
       title: nextTitle,
       body: nextBody,
@@ -101,7 +116,7 @@ async function runPreparePullRequest(
       const existingPr = result.existingPullRequest;
       ctx.patchRootSlice(rootKey, (prev) => ({
         ...prev,
-        branchName: existingPr.headBranch,
+        branchName: current.activeBranch ?? existingPr.headBranch,
         status: buildStatusFromSnapshot(prev.status, existingPr),
         lastFetchedAt: ctx.clock(),
         error: null,
@@ -113,13 +128,14 @@ async function runPreparePullRequest(
         });
       }
     }
+    return true;
   } catch (error) {
     if (
       ctx.gens.activeRoot !== expectedRootGen ||
       ctx.gens.dialogSession !== expectedDialogGen ||
       ctx.gens.prepare !== expectedPrepareGen
     ) {
-      return;
+      return false;
     }
     const parts = formatCommandFailureParts(error);
     ctx.set({
@@ -127,6 +143,7 @@ async function runPreparePullRequest(
       prepareError: parts.message,
       prepareErrorId: parts.errorId,
     });
+    return false;
   }
 }
 
@@ -145,6 +162,7 @@ async function executeSubmitCreatePullRequest(
     title: state.title,
     preparing: state.preparing,
     creating: state.creating,
+    pushingBeforeCreate: state.pushingBeforeCreate,
   });
   if (!guard.canSubmit) return false;
 
@@ -162,6 +180,10 @@ async function executeSubmitCreatePullRequest(
       workspaceId,
       worktreePath: state.activeWorktreePath,
       threadId: state.activeThreadId,
+      targetRemote:
+        state.selectedTargetRemote ??
+        state.prepareResult?.targetRemoteName ??
+        null,
       baseBranch: state.baseBranch.trim(),
       title: state.title.trim(),
       body: state.body,
@@ -177,7 +199,7 @@ async function executeSubmitCreatePullRequest(
     const pr = result.pullRequest;
     ctx.patchRootSlice(rootKey, (prev) => ({
       ...prev,
-      branchName: pr.headBranch,
+      branchName: ctx.get().activeBranch ?? pr.headBranch,
       status: buildStatusFromSnapshot(prev.status, pr),
       loading: false,
       refreshing: false,
@@ -222,6 +244,141 @@ async function executeSubmitCreatePullRequest(
   }
 }
 
+// Executes the inline push step before PR creation and returns whether branch push succeeded.
+async function runInlinePushBeforePr(
+  ctx: PullRequestDialogActionContext,
+  operationId: string,
+  isAborted: () => boolean,
+): Promise<boolean> {
+  const state = ctx.get();
+  const workspaceId = state.activeWorkspaceId;
+  const prepare = state.prepareResult;
+  if (!workspaceId || !prepare) return false;
+
+  ctx.set({
+    pushingBeforeCreate: true,
+    pushOperationId: operationId,
+    pushError: null,
+    createError: null,
+    createErrorCode: null,
+    createErrorId: null,
+  });
+
+  try {
+    const preview = await previewGitPush({
+      workspaceId,
+      worktreePath: state.activeWorktreePath,
+      remoteOverride: prepare.pushRemoteName,
+    });
+    if (isAborted()) return false;
+    if (!preview.available || !preview.localBranch || !preview.remoteName) {
+      ctx.set({
+        pushingBeforeCreate: false,
+        pushOperationId: null,
+        pushError:
+          preview.message ??
+          String(i18n.t("pullRequests.pushBeforeCreateFailed")),
+      });
+      return false;
+    }
+    if (preview.isDefaultBranch && !state.confirmDefaultBranchPush) {
+      ctx.set({
+        pushingBeforeCreate: false,
+        pushOperationId: null,
+        requiresDefaultBranchPushConfirm: true,
+        pushError: String(
+          i18n.t("pullRequests.defaultBranchPushConfirmRequired"),
+        ),
+      });
+      return false;
+    }
+
+    const pushResult = await pushGitBranch({
+      workspaceId,
+      worktreePath: state.activeWorktreePath,
+      operationId,
+      expectedBranch: preview.localBranch,
+      remoteName: preview.remoteName,
+      setUpstream: preview.setUpstream,
+      confirmDefaultBranch: preview.isDefaultBranch
+        ? state.confirmDefaultBranchPush
+        : false,
+    });
+    if (isAborted()) return false;
+    if (!pushResult.ok) {
+      const isCancelled = pushResult.failureKind === "cancelled";
+      ctx.set({
+        pushingBeforeCreate: false,
+        pushOperationId: null,
+        pushError: isCancelled
+          ? null
+          : (pushResult.message ??
+            pushResult.outputExcerpt ??
+            String(i18n.t("pullRequests.pushBeforeCreateFailed"))),
+      });
+      return false;
+    }
+    return true;
+  } catch (error) {
+    if (isAborted()) return false;
+    const parts = formatCommandFailureParts(error);
+    ctx.set({
+      pushingBeforeCreate: false,
+      pushOperationId: null,
+      pushError:
+        parts.message ?? String(i18n.t("pullRequests.pushBeforeCreateFailed")),
+    });
+    return false;
+  }
+}
+
+// Pushes the unpushed head branch inline and immediately creates the PR while preserving user draft fields.
+async function executePushAndCreatePullRequest(
+  ctx: PullRequestDialogActionContext,
+): Promise<boolean> {
+  const state = ctx.get();
+  const prepare = state.prepareResult;
+  if (
+    !state.activeWorkspaceId ||
+    !prepare ||
+    !evaluatePullRequestPushAndCreateGuard({
+      prepare,
+      baseBranch: state.baseBranch,
+      title: state.title,
+      preparing: state.preparing,
+      creating: state.creating,
+      pushingBeforeCreate: state.pushingBeforeCreate,
+    })
+  ) {
+    return false;
+  }
+
+  const expectedRootGen = ctx.gens.activeRoot;
+  const expectedDialogGen = ctx.gens.dialogSession;
+  const expectedPushCancelGen = ctx.gens.pushCancel;
+  const operationId = createClientId("pr-push");
+  const isAborted = () =>
+    ctx.gens.activeRoot !== expectedRootGen ||
+    ctx.gens.dialogSession !== expectedDialogGen ||
+    ctx.gens.pushCancel !== expectedPushCancelGen;
+
+  const pushed = await runInlinePushBeforePr(ctx, operationId, isAborted);
+  if (!pushed || isAborted()) return false;
+
+  const prepared = await runPreparePullRequest(ctx, { preserveForm: true });
+  if (isAborted()) return false;
+  ctx.set({
+    pushingBeforeCreate: false,
+    pushOperationId: null,
+    pushError: null,
+    confirmDefaultBranchPush: false,
+    requiresDefaultBranchPushConfirm: false,
+  });
+  if (!prepared) return false;
+  if (ctx.get().prepareResult?.existingPullRequest) return true;
+  return await executeSubmitCreatePullRequest(ctx);
+}
+
 // Builds PR dialog lifecycle, popover toggle, form field, and creation submission actions.
 export function createPullRequestDialogActions(
   ctx: PullRequestDialogActionContext,
@@ -240,18 +397,56 @@ export function createPullRequestDialogActions(
 
     // Re-runs pre-flight checks inside the open PR dialog while preserving any user-typed draft fields.
     recheckPreparePullRequest: async () => {
-      if (!ctx.get().dialogOpen || ctx.get().creating) return;
+      if (
+        !ctx.get().dialogOpen ||
+        ctx.get().creating ||
+        ctx.get().pushingBeforeCreate
+      ) {
+        return;
+      }
       ctx.set({
         createError: null,
         createErrorCode: null,
         createErrorId: null,
+        pushError: null,
       });
       await runPreparePullRequest(ctx, { preserveForm: true });
     },
 
-    // Closes the PR dialog unless a creation request is actively in flight.
+    // Switches target remote repository and re-prepares while preserving draft title, body, and draft flag.
+    setTargetRemote: async (remoteName: string) => {
+      if (
+        !ctx.get().dialogOpen ||
+        ctx.get().creating ||
+        ctx.get().pushingBeforeCreate
+      ) {
+        return;
+      }
+      ctx.set({
+        selectedTargetRemote: remoteName,
+        createError: null,
+        createErrorCode: null,
+        createErrorId: null,
+        pushError: null,
+        confirmDefaultBranchPush: false,
+        requiresDefaultBranchPushConfirm: false,
+      });
+      await runPreparePullRequest(ctx, {
+        preserveForm: true,
+        resetBaseBranch: true,
+      });
+    },
+
+    // Updates inline default-branch confirmation for Push & Create PR.
+    setConfirmDefaultBranchPush: (confirmed: boolean) =>
+      ctx.set({
+        confirmDefaultBranchPush: confirmed,
+        pushError: null,
+      }),
+
+    // Closes the PR dialog unless a creation or inline push request is actively in flight.
     closePullRequestDialog: () => {
-      if (ctx.get().creating) return;
+      if (ctx.get().creating || ctx.get().pushingBeforeCreate) return;
       ctx.gens.dialogSession += 1;
       ctx.gens.prepare += 1;
       ctx.set({ ...EMPTY_DIALOG_STATE });
@@ -268,7 +463,11 @@ export function createPullRequestDialogActions(
 
     // Opens the PR status/checks popover (closing the create dialog if idle) and refreshes linked threads.
     openStatusPopover: () => {
-      if (!ctx.get().creating && ctx.get().dialogOpen) {
+      if (
+        !ctx.get().creating &&
+        !ctx.get().pushingBeforeCreate &&
+        ctx.get().dialogOpen
+      ) {
         ctx.gens.dialogSession += 1;
         ctx.gens.prepare += 1;
         ctx.set({ ...EMPTY_DIALOG_STATE, statusPopoverOpen: true });
@@ -311,5 +510,26 @@ export function createPullRequestDialogActions(
 
     // Creates a pull request (or reuses an existing open PR), updates root cache, and loads linked threads.
     submitCreatePullRequest: () => executeSubmitCreatePullRequest(ctx),
+
+    // Pushes the unpushed head branch inline and immediately creates the PR, preserving user drafts.
+    pushAndCreatePullRequest: () => executePushAndCreatePullRequest(ctx),
+
+    // Requests cancellation of the active inline push started by "Push & Create PR".
+    cancelPushBeforeCreate: async () => {
+      const opId = ctx.get().pushOperationId;
+      if (!opId) return;
+      ctx.gens.pushCancel += 1;
+      ctx.gens.prepare += 1;
+      ctx.set({
+        pushingBeforeCreate: false,
+        pushOperationId: null,
+        preparing: false,
+      });
+      try {
+        await cancelGitPush(opId);
+      } catch {
+        // Ignore late cancel errors after the remote command has already settled.
+      }
+    },
   };
 }

@@ -115,6 +115,16 @@ export function canCommitAndPush(summary: GitStatusSummary | null): boolean {
   return summary.remotes.length > 0;
 }
 
+// Returns whether Commit & Push targets the repository default branch and requires inline confirmation.
+export function isCommitTargetDefaultBranch(
+  summary: GitStatusSummary | null,
+): boolean {
+  if (!canCommitAndPush(summary) || !summary) return false;
+  const current = summary.currentBranch?.trim() ?? "";
+  const defaultBranch = summary.defaultBranch?.trim() ?? "";
+  return Boolean(current && defaultBranch && current === defaultBranch);
+}
+
 // Evaluates whether submitting `pushGitBranch` is currently allowed from the active push preview state.
 export function evaluatePushSubmitGuard(params: {
   preview: GitPushPreview | null;

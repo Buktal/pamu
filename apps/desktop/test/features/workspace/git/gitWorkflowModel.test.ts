@@ -52,6 +52,7 @@ function makeSummary(
     userName: "Pamu Dev",
     userEmail: "dev@pamu.local",
     operationInProgress: null,
+    preparedCommitMessage: null,
     ...overrides,
   };
 }
@@ -478,5 +479,47 @@ describe("gitWorkflowModel", () => {
         pending: false,
       }),
     ).toEqual({ canSubmit: false, blockReason: "conflicts_present" });
+  });
+
+  test("allows zero-diff completion commit for merge, cherry_pick, and revert while blocking rebase, bisect, and conflicts", () => {
+    for (const op of ["merge", "cherry_pick", "revert"] as const) {
+      const cleanOp = makeSnapshot({
+        summary: { operationInProgress: op },
+      });
+      expect(
+        evaluateCommitSubmitGuard({
+          status: cleanOp,
+          includeUnstaged: false,
+          message: `Complete ${op}`,
+          pending: false,
+        }),
+      ).toEqual({ canSubmit: true, blockReason: null });
+
+      const conflictedOp = makeSnapshot({
+        summary: { operationInProgress: op, conflictedCount: 1 },
+      });
+      expect(
+        evaluateCommitSubmitGuard({
+          status: conflictedOp,
+          includeUnstaged: false,
+          message: `Complete ${op}`,
+          pending: false,
+        }),
+      ).toEqual({ canSubmit: false, blockReason: "conflicts_present" });
+    }
+
+    for (const op of ["rebase", "bisect"] as const) {
+      const blockedOp = makeSnapshot({
+        summary: { operationInProgress: op },
+      });
+      expect(
+        evaluateCommitSubmitGuard({
+          status: blockedOp,
+          includeUnstaged: false,
+          message: `Blocked ${op}`,
+          pending: false,
+        }),
+      ).toEqual({ canSubmit: false, blockReason: "operation_in_progress" });
+    }
   });
 });

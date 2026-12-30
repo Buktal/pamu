@@ -42,6 +42,30 @@ export const worktreeFlowLocale = defineLocaleBundle({
       existingDirtyBadge: "{{count}} 处改动",
       existingRequiredError: "请先选择要复用的工作副本，或切换为新建工作副本。",
       creationCreatingTitle: "正在创建工作副本（Worktree）…",
+      creationRunningSetupTitle: "正在运行 Worktree Setup 脚本…",
+      creationRunningSetupHint:
+        "实时输出已在底部终端抽屉打开；你可以等待完成、跳过等待继续对话，或取消 Setup。",
+      setupSkipWaitAction: "跳过等待并继续",
+      setupCancelAction: "取消 Setup",
+      setupSkippedWaitNotice: "Setup 仍在终端后台运行，已继续启动对话。",
+      setupCancelledNotice: "已取消 Setup 脚本，你的首条提示词已保留在草稿中。",
+      setupFailedNotice:
+        "Setup 脚本退出失败（{{code}}），你的首条提示词已保留在草稿中。",
+      setupStartFailedNotice:
+        "无法启动 Worktree Setup 脚本，你的首条提示词已保留在草稿中。",
+      setupDiagnosticSymlink:
+        "已忽略 .pamu/worktree-setup.json（拒绝符号链接配置）。",
+      setupDiagnosticTooLarge:
+        "已忽略 .pamu/worktree-setup.json（配置文件过大）。",
+      setupDiagnosticReadFailed: "读取 .pamu/worktree-setup.json 失败。",
+      setupDiagnosticInvalidJson:
+        "已忽略 .pamu/worktree-setup.json（JSON 格式无效）。",
+      setupDiagnosticEmptyCommand:
+        "已忽略 .pamu/worktree-setup.json（setupCommand 字段为空）。",
+      setupDiagnosticCommandTooLong:
+        "已忽略 .pamu/worktree-setup.json（命令长度超出上限）。",
+      setupDiagnosticControlChars:
+        "已忽略 .pamu/worktree-setup.json（命令包含非法控制字符）。",
       creationStartingSessionTitle: "工作副本已就绪，正在启动对话…",
       creationFailedTitle: "创建工作副本失败",
       creationCancelledTitle: "已取消创建工作副本",
@@ -118,6 +142,32 @@ export const worktreeFlowLocale = defineLocaleBundle({
       existingRequiredError:
         "Select an existing worktree copy or switch to New Worktree before continuing.",
       creationCreatingTitle: "Creating worktree copy…",
+      creationRunningSetupTitle: "Running worktree setup script…",
+      creationRunningSetupHint:
+        "Live output is open in the terminal drawer below. Wait for completion, skip waiting to continue, or cancel setup.",
+      setupSkipWaitAction: "Skip wait & continue",
+      setupCancelAction: "Cancel setup",
+      setupSkippedWaitNotice:
+        "Setup is still running in the terminal. Continuing to start your chat.",
+      setupCancelledNotice:
+        "Setup was cancelled. Your initial prompt has been saved in the draft.",
+      setupFailedNotice:
+        "Setup failed ({{code}}). Your initial prompt has been saved in the draft.",
+      setupStartFailedNotice:
+        "Failed to start worktree setup. Your initial prompt has been saved in the draft.",
+      setupDiagnosticSymlink:
+        "Ignored .pamu/worktree-setup.json (symlink configs are rejected).",
+      setupDiagnosticTooLarge:
+        "Ignored .pamu/worktree-setup.json (config file exceeds size limit).",
+      setupDiagnosticReadFailed: "Failed to read .pamu/worktree-setup.json.",
+      setupDiagnosticInvalidJson:
+        "Ignored .pamu/worktree-setup.json (invalid JSON syntax).",
+      setupDiagnosticEmptyCommand:
+        "Ignored .pamu/worktree-setup.json (setupCommand field is empty).",
+      setupDiagnosticCommandTooLong:
+        "Ignored .pamu/worktree-setup.json (command exceeds length limit).",
+      setupDiagnosticControlChars:
+        "Ignored .pamu/worktree-setup.json (command contains invalid control characters).",
       creationStartingSessionTitle: "Worktree ready — starting chat…",
       creationFailedTitle: "Failed to create worktree copy",
       creationCancelledTitle: "Worktree copy creation cancelled",

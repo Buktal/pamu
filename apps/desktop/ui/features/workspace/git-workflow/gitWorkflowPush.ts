@@ -13,10 +13,12 @@ import {
 } from "@/agent/client";
 import type { WorkspaceGitStoreState } from "@/features/workspace/git/workspaceGitStore";
 import { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
+import { createClientId } from "@/lib/utils";
 import {
   canCommitAndPush,
   evaluatePushSubmitGuard,
   type GitPushFailureState,
+  isCommitTargetDefaultBranch,
   mapCommandFailureCodeToPushFailureKind,
 } from "./gitPushModel";
 import { evaluateCommitSubmitGuard } from "./gitWorkflowModel";
@@ -49,19 +51,14 @@ interface PostCommitPushParams {
   commitOid: string;
   shortOid: string;
   committedBranch: string | null;
+  confirmDefaultBranch: boolean;
   expectedWsGen: number;
   isRetry: boolean;
 }
 
 // Generates a unique client operation ID for controlled push cancellation before the RPC settles.
 function createPushOperationId(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  return `push-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return createClientId("push");
 }
 
 // Builds a structured push failure payload from an unsuccessful `GitPushBranchResult`.
@@ -201,11 +198,16 @@ async function resolvePostCommitPreview(
 
   if (ctx.getWorkspaceGen() !== expectedWsGen) return { outcome: "failed" };
 
-  // Never bypass default-branch protection: hand off directly to GitPushDialog for explicit confirmation.
-  if (preview.available && preview.isDefaultBranch) {
+  // Never bypass default-branch protection unless explicitly confirmed inline in GitCommitDialog.
+  if (
+    preview.available &&
+    preview.isDefaultBranch &&
+    !params.confirmDefaultBranch
+  ) {
     ctx.set({
       mutationPending: false,
       commitDialogOpen: false,
+      commitConfirmDefaultBranch: false,
       commitPushPartial: null,
       ...EMPTY_PUSH_STATE,
       pushDialogOpen: true,
@@ -272,7 +274,9 @@ async function executePostCommitPush(
       expectedBranch: localBranch,
       remoteName,
       setUpstream: preview.setUpstream,
-      confirmDefaultBranch: false,
+      confirmDefaultBranch: preview.isDefaultBranch
+        ? params.confirmDefaultBranch
+        : false,
     });
     if (ctx.getWorkspaceGen() !== expectedWsGen) return false;
 
@@ -297,6 +301,7 @@ async function executePostCommitPush(
       cancellingPush: false,
       activePushOperationId: null,
       commitDialogOpen: false,
+      commitConfirmDefaultBranch: false,
       commitPushPartial: null,
     });
     invalidateGitWorkflowQueries();
@@ -432,6 +437,18 @@ async function executeSubmitCommitAndPush(
   if (!canCommitAndPush(gitState.status?.summary ?? null)) {
     return false;
   }
+  const onDefaultBranch = isCommitTargetDefaultBranch(
+    gitState.status?.summary ?? null,
+  );
+  if (onDefaultBranch && !state.commitConfirmDefaultBranch) {
+    ctx.set({
+      commitErrorKey: "git.commitAndPushDisabledDefaultBranch",
+      commitError: null,
+    });
+    return false;
+  }
+  const confirmDefaultBranch =
+    onDefaultBranch && state.commitConfirmDefaultBranch;
 
   const expectedWsGen = ctx.getWorkspaceGen();
   ctx.set({
@@ -481,6 +498,7 @@ async function executeSubmitCommitAndPush(
     commitOid,
     shortOid: commitOid.slice(0, 7),
     committedBranch,
+    confirmDefaultBranch,
     expectedWsGen,
     isRetry: false,
   });
@@ -496,12 +514,14 @@ async function executeRetryCommitPush(
     return false;
   }
   const expectedWsGen = ctx.getWorkspaceGen();
+  const confirmDefaultBranch = ctx.get().commitConfirmDefaultBranch;
   ctx.set({ mutationPending: true, commitErrorKey: null, commitError: null });
   return await executePostCommitPush(ctx, {
     root,
     commitOid: partial.commitOid,
     shortOid: partial.shortOid,
     committedBranch: partial.branchName,
+    confirmDefaultBranch,
     expectedWsGen,
     isRetry: true,
   });

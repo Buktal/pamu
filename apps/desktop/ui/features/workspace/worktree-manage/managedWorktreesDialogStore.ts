@@ -17,6 +17,7 @@ import {
   listManagedWorktrees,
   pruneManagedWorktrees,
   removeManagedWorktree,
+  setWorkspaceAutoRunWorktreeSetup,
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
@@ -29,8 +30,11 @@ import {
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
-import { useWorkbenchSyncStore } from "@/state";
-import { requiresWorktreeForceConfirmation } from "./worktreeManageModel";
+import { appToast, useWorkbenchSyncStore } from "@/state";
+import {
+  requiresWorktreeForceConfirmation,
+  worktreeBranchRetentionReasonKey,
+} from "./worktreeManageModel";
 
 export interface WorktreeRowError {
   message: string;
@@ -60,6 +64,7 @@ export interface ManagedWorktreesDialogState {
   rowErrors: Record<string, WorktreeRowError>;
   confirmTarget: RemoveWorktreeConfirmState | null;
   removing: boolean;
+  togglingAutoRun: boolean;
   openDialog: (workspaceId: string) => Promise<void>;
   closeDialog: () => void;
   reload: () => Promise<void>;
@@ -69,6 +74,7 @@ export interface ManagedWorktreesDialogState {
   setDeleteMergedBranch: (checked: boolean) => void;
   confirmRemove: () => Promise<boolean>;
   pruneWorktree: (worktree: ManagedWorktreeInfo) => Promise<boolean>;
+  toggleAutoRunWorktreeSetup: (next: boolean) => Promise<boolean>;
   reset: () => void;
 }
 
@@ -127,6 +133,7 @@ function createIdleDialogSlice(): Pick<
   | "rowErrors"
   | "confirmTarget"
   | "removing"
+  | "togglingAutoRun"
 > {
   return {
     open: false,
@@ -138,6 +145,7 @@ function createIdleDialogSlice(): Pick<
     rowErrors: {},
     confirmTarget: null,
     removing: false,
+    togglingAutoRun: false,
   };
 }
 
@@ -255,6 +263,29 @@ async function settleRemoveResult(
 ): Promise<boolean> {
   switch (result.status) {
     case "removed": {
+      if (target.deleteMergedBranch) {
+        if (result.deletedBranch) {
+          appToast.success(
+            String(
+              i18n.t("worktreeManage.removedWithBranchDeletedNotice", {
+                branch: result.deletedBranch,
+              }),
+            ),
+          );
+        } else if (result.branchRetentionReason) {
+          appToast.info(
+            String(
+              i18n.t(
+                worktreeBranchRetentionReasonKey(result.branchRetentionReason),
+                {
+                  branch:
+                    result.branchPreserved ?? target.worktree.branch ?? "",
+                },
+              ),
+            ),
+          );
+        }
+      }
       notifyRemovedWorktreeEffects(workspaceId, target.worktree.path);
       await Promise.all([
         invalidateWorkspaceQueries(),
@@ -464,6 +495,31 @@ export function createManagedWorktreesDialogStore(): UseBoundStore<
     // Prunes stale missing/prunable worktree metadata for the workspace and reloads the live list.
     pruneWorktree: (worktree) =>
       executePruneWorktree(get, set, worktree, getSessionGen),
+
+    // Toggles workspace-level automatic execution of `.pamu/worktree-setup.json`.
+    toggleAutoRunWorktreeSetup: async (next) => {
+      const workspaceId = get().workspaceId;
+      if (!workspaceId || get().togglingAutoRun) return false;
+      set({ togglingAutoRun: true });
+      try {
+        await setWorkspaceAutoRunWorktreeSetup({
+          workspaceId,
+          autoRunWorktreeSetup: next,
+        });
+        await appQueryClient.invalidateQueries({
+          queryKey: WORKSPACES_QUERY_KEY,
+        });
+        set({ togglingAutoRun: false });
+        return true;
+      } catch (error) {
+        set({ togglingAutoRun: false });
+        appToast.error(
+          extractErrorMessage(error) ||
+            String(i18n.t("worktreeManage.autoRunToggleError")),
+        );
+        return false;
+      }
+    },
 
     // Resets dialog state completely for clean isolation between unit tests.
     reset: () => {

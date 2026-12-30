@@ -6,11 +6,14 @@ import type {
   GitChangeEntry,
   GitDiffResult,
   GitDiffScope,
+  GitRemoteSyncResult,
   GitStatusSnapshot,
 } from "@pamu/contracts";
+import i18n from "@/i18n";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
 
 export type GitDiffViewStyle = "unified" | "split";
+export type GitRemoteSyncOperationKind = "fetch" | "pull";
 
 export interface WorkspaceGitDataState {
   workspaceId: string | null;
@@ -21,6 +24,9 @@ export interface WorkspaceGitDataState {
   loading: boolean;
   refreshing: boolean;
   mutating: boolean;
+  remoteSyncing: GitRemoteSyncOperationKind | null;
+  cancellingRemoteSync: boolean;
+  activeRemoteSyncOperationId: string | null;
   error: string | null;
   mutationError: string | null;
   revision: number;
@@ -58,8 +64,9 @@ export interface WorkspaceGitStoreState extends WorkspaceGitDataState {
     includeUntracked?: boolean;
   }) => Promise<boolean>;
   stashPop: () => Promise<boolean>;
-  fetchRemote: () => Promise<boolean>;
-  pullRemote: () => Promise<boolean>;
+  fetchRemote: () => Promise<GitRemoteSyncResult | null>;
+  pullRemote: () => Promise<GitRemoteSyncResult | null>;
+  cancelRemoteSync: () => Promise<boolean>;
   stageAll: () => Promise<boolean>;
   unstageAll: () => Promise<boolean>;
   setDiffStyle: (style: GitDiffViewStyle) => void;
@@ -78,6 +85,9 @@ export const INITIAL_WORKSPACE_GIT_STATE: WorkspaceGitDataState = {
   loading: false,
   refreshing: false,
   mutating: false,
+  remoteSyncing: null,
+  cancellingRemoteSync: false,
+  activeRemoteSyncOperationId: null,
   error: null,
   mutationError: null,
   revision: 0,
@@ -112,4 +122,23 @@ export function reconcileSelection(
     return currentPath;
   }
   return entries[0]?.path ?? null;
+}
+
+// Formats a structured remote fetch/pull failure into a localized error banner string.
+export function resolveRemoteSyncErrorMessage(
+  kind: GitRemoteSyncOperationKind,
+  result: GitRemoteSyncResult,
+): string {
+  const detail = result.message?.trim() || result.outputExcerpt?.trim() || null;
+  const action = kind === "fetch" ? "Fetch" : "Pull";
+  switch (result.status) {
+    case "diverged":
+      return String(i18n.t("git.remoteSyncDivergedError"));
+    case "conflict":
+      return String(i18n.t("git.remoteSyncConflictError"));
+    case "timeout":
+      return String(i18n.t("git.remoteSyncTimeoutError", { action }));
+    default:
+      return detail || String(i18n.t("git.remoteSyncFailedError", { action }));
+  }
 }

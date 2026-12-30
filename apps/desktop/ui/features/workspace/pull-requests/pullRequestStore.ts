@@ -54,6 +54,7 @@ interface PullRequestRuntimeContext {
     activeRoot: number;
     dialogSession: number;
     prepare: number;
+    pushCancel: number;
   };
   statusGenByRoot: Map<string, number>;
   linkedThreadsGenByRoot: Map<string, number>;
@@ -421,7 +422,7 @@ async function executeLoadThreadPullRequests(
 export function createPullRequestStore(options: PullRequestStoreOptions = {}) {
   const clock = options.now ?? (() => Date.now());
 
-  const gens = { activeRoot: 0, dialogSession: 0, prepare: 0 };
+  const gens = { activeRoot: 0, dialogSession: 0, prepare: 0, pushCancel: 0 };
   const statusGenByRoot = new Map<string, number>();
   const linkedThreadsGenByRoot = new Map<string, number>();
   const threadLinksGenByThread = new Map<string, number>();

@@ -72,10 +72,16 @@ export interface PullRequestStoreState {
   prepareResult: PreparePullRequestResult | null;
   prepareError: string | null;
   prepareErrorId: string | null;
+  selectedTargetRemote: string | null;
   baseBranch: string;
   title: string;
   body: string;
   draft: boolean;
+  pushingBeforeCreate: boolean;
+  pushOperationId: string | null;
+  pushError: string | null;
+  confirmDefaultBranchPush: boolean;
+  requiresDefaultBranchPushConfirm: boolean;
   creating: boolean;
   createResult: CreatePullRequestResult | null;
   createError: string | null;
@@ -99,10 +105,14 @@ export interface PullRequestStoreState {
   setStatusPopoverOpen: (open: boolean) => void;
   openStatusPopover: () => void;
   setBaseBranch: (baseBranch: string) => void;
+  setTargetRemote: (remoteName: string) => Promise<void>;
+  setConfirmDefaultBranchPush: (confirmed: boolean) => void;
   setTitle: (title: string) => void;
   setBody: (body: string) => void;
   setDraft: (draft: boolean) => void;
   submitCreatePullRequest: () => Promise<boolean>;
+  pushAndCreatePullRequest: () => Promise<boolean>;
+  cancelPushBeforeCreate: () => Promise<void>;
 }
 
 export const EMPTY_ROOT_SLICE: ExecutionRootPullRequestSlice = {
@@ -131,10 +141,16 @@ export const EMPTY_DIALOG_STATE = {
   prepareResult: null as PreparePullRequestResult | null,
   prepareError: null as string | null,
   prepareErrorId: null as string | null,
+  selectedTargetRemote: null as string | null,
   baseBranch: "",
   title: "",
   body: "",
   draft: false,
+  pushingBeforeCreate: false,
+  pushOperationId: null as string | null,
+  pushError: null as string | null,
+  confirmDefaultBranchPush: false,
+  requiresDefaultBranchPushConfirm: false,
   creating: false,
   createResult: null as CreatePullRequestResult | null,
   createError: null as string | null,

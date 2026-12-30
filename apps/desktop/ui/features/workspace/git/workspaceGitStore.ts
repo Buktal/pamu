@@ -4,10 +4,15 @@
  * watcher revision invalidation, and file-level staging/unstaging mutations.
  */
 
-import type { GitDiffScope, GitStatusSnapshot } from "@pamu/contracts";
+import type {
+  GitDiffScope,
+  GitRemoteSyncResult,
+  GitStatusSnapshot,
+} from "@pamu/contracts";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
+  cancelGitRemoteSync,
   discardGitFiles,
   fetchGitRemote,
   getGitDiff,
@@ -23,18 +28,21 @@ import {
   type ExecutionRootTarget,
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
-import { upsertLruRecord } from "@/lib/utils";
+import { createClientId, upsertLruRecord } from "@/lib/utils";
 import { buildGitDiffCacheKey, MAX_CACHED_GIT_DIFFS } from "./gitModel";
 import {
   entriesForScope,
   type GitDiffViewStyle,
+  type GitRemoteSyncOperationKind,
   INITIAL_WORKSPACE_GIT_STATE,
   reconcileSelection,
+  resolveRemoteSyncErrorMessage,
   type WorkspaceGitStoreState,
 } from "./workspaceGitStoreHelpers";
 
 export type {
   GitDiffViewStyle,
+  GitRemoteSyncOperationKind,
   WorkspaceGitStoreState,
 } from "./workspaceGitStoreHelpers";
 
@@ -74,6 +82,19 @@ type SnapshotCommitter = (
 type StatusMutationRunner = (
   execute: (targetRoot: BoundGitRoot) => Promise<GitStatusSnapshot>,
 ) => Promise<boolean>;
+
+type RemoteSyncRunner = (
+  kind: GitRemoteSyncOperationKind,
+  execute: (
+    targetRoot: BoundGitRoot,
+    operationId: string,
+  ) => Promise<GitRemoteSyncResult>,
+) => Promise<GitRemoteSyncResult | null>;
+
+// Generates a unique client operation ID so fetch/pull can be cancelled before settling.
+function createRemoteSyncOperationId(): string {
+  return createClientId("sync");
+}
 
 // Returns the currently bound execution root descriptor, or null when unbound.
 function getCurrentBoundRoot(
@@ -441,10 +462,60 @@ function createGitSelectionAndViewActions(
   };
 }
 
-// Builds staging, discarding, stash, and remote sync mutation actions backed by `runStatusMutation`.
+// Runs a cancellable remote fetch/pull independently of local staging/commit mutations.
+function createRemoteSyncRunner(
+  ctx: GitStoreRuntimeContext,
+  commitSnapshot: SnapshotCommitter,
+): RemoteSyncRunner {
+  return async (kind, execute) => {
+    const targetRoot = getCurrentBoundRoot(ctx.get);
+    if (!targetRoot || ctx.get().remoteSyncing !== null) return null;
+
+    const expectedRootGen = ctx.gens.root;
+    const operationId = createRemoteSyncOperationId();
+    ctx.set({
+      remoteSyncing: kind,
+      cancellingRemoteSync: false,
+      activeRemoteSyncOperationId: operationId,
+      mutationError: null,
+    });
+
+    try {
+      const result = await execute(targetRoot, operationId);
+      if (ctx.gens.root !== expectedRootGen) return null;
+      ctx.set({
+        remoteSyncing: null,
+        cancellingRemoteSync: false,
+        activeRemoteSyncOperationId: null,
+        mutationError:
+          !result.ok && result.status !== "cancelled"
+            ? resolveRemoteSyncErrorMessage(kind, result)
+            : null,
+      });
+      await commitSnapshot(targetRoot, result.snapshot, {
+        bumpRevision: true,
+        clearDiffCache: true,
+        reloadDiff: true,
+      });
+      return result;
+    } catch (error) {
+      if (ctx.gens.root !== expectedRootGen) return null;
+      ctx.set({
+        remoteSyncing: null,
+        cancellingRemoteSync: false,
+        activeRemoteSyncOperationId: null,
+        mutationError: extractErrorMessage(error),
+      });
+      return null;
+    }
+  };
+}
+
+// Builds staging, discarding, stash, and remote sync mutation actions.
 function createGitMutationActions(
   ctx: GitStoreRuntimeContext,
   runStatusMutation: StatusMutationRunner,
+  runRemoteSync: RemoteSyncRunner,
 ) {
   return {
     // Stages one or more execution-root files.
@@ -506,23 +577,44 @@ function createGitMutationActions(
         }),
       ),
 
-    // Fetches remote refs with `--prune` for the bound execution root.
+    // Fetches remote refs with `--prune` for the bound execution root without blocking local staging.
     fetchRemote: () =>
-      runStatusMutation((root) =>
+      runRemoteSync("fetch", (root, operationId) =>
         fetchGitRemote({
           workspaceId: root.workspaceId,
           worktreePath: root.worktreePath,
+          operationId,
         }),
       ),
 
-    // Fast-forward pulls (`git pull --ff-only`) the current branch for the bound execution root.
+    // Fast-forward pulls the current branch for the bound execution root without blocking local staging.
     pullRemote: () =>
-      runStatusMutation((root) =>
+      runRemoteSync("pull", (root, operationId) =>
         pullGitRemote({
           workspaceId: root.workspaceId,
           worktreePath: root.worktreePath,
+          operationId,
         }),
       ),
+
+    // Requests cancellation of the currently active fetch/pull remote sync operation.
+    cancelRemoteSync: async () => {
+      const state = ctx.get();
+      if (
+        state.remoteSyncing === null ||
+        !state.activeRemoteSyncOperationId ||
+        state.cancellingRemoteSync
+      ) {
+        return false;
+      }
+      ctx.set({ cancellingRemoteSync: true });
+      try {
+        return await cancelGitRemoteSync(state.activeRemoteSyncOperationId);
+      } catch {
+        ctx.set({ cancellingRemoteSync: false });
+        return false;
+      }
+    },
 
     // Stages every currently unstaged file in the bound execution root.
     stageAll: () => {
@@ -556,12 +648,13 @@ export function createWorkspaceGitStore(
     const loadDiffForSelection = createDiffLoader(ctx);
     const commitSnapshot = createSnapshotCommitter(ctx, loadDiffForSelection);
     const runStatusMutation = createStatusMutationRunner(ctx, commitSnapshot);
+    const runRemoteSync = createRemoteSyncRunner(ctx, commitSnapshot);
 
     return {
       ...INITIAL_WORKSPACE_GIT_STATE,
       ...createGitLifecycleActions(ctx, commitSnapshot),
       ...createGitSelectionAndViewActions(ctx, loadDiffForSelection),
-      ...createGitMutationActions(ctx, runStatusMutation),
+      ...createGitMutationActions(ctx, runStatusMutation, runRemoteSync),
     };
   });
 }

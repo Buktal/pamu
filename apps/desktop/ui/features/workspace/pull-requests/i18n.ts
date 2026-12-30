@@ -36,6 +36,7 @@ export const pullRequestsLocale = defineLocaleBundle({
       headEqualsBaseDescription:
         "当前源分支与目标分支均为「{{branch}}」。请修改目标基础分支，或切换至独立特性分支后再创建 PR。",
       headBranchLabel: "源分支",
+      targetRemoteLabel: "目标仓库远端",
       baseBranchLabel: "目标基础分支",
       baseBranchPlaceholder: "例如 main",
       baseBranchHelper: "默认使用当前分支的基准分支，否则回退仓库默认分支。",
@@ -47,6 +48,15 @@ export const pullRequestsLocale = defineLocaleBundle({
       draftDescription: "草稿 PR 在你准备就绪前不会自动触发正式合入。",
       createAction: "创建 PR",
       createDraftAction: "创建 Draft PR",
+      pushAndCreateAction: "推送并创建 PR",
+      pushAndCreateDraftAction: "推送并创建 Draft PR",
+      pushingBeforeCreateAction: "正在推送分支…",
+      pushBeforeCreateFailed: "推送当前分支失败，已保留你填写的 PR 草稿。",
+      pushBeforeCreateErrorTitle: "推送分支失败",
+      defaultBranchPushConfirmRequired:
+        "当前分支为仓库默认分支，请勾选下方确认后再推送并创建 PR。",
+      confirmDefaultBranchPushLabel:
+        "我已确认直接推送至默认分支 {{branch}} 并创建 PR",
       creatingAction: "正在创建 PR…",
       createErrorTitle: "创建 PR 失败",
       createRetryAction: "重试创建",
@@ -182,6 +192,7 @@ export const pullRequestsLocale = defineLocaleBundle({
       headEqualsBaseDescription:
         'Both head and base branches are "{{branch}}". Choose a different target base branch or switch to a feature branch.',
       headBranchLabel: "Head branch",
+      targetRemoteLabel: "Target remote repository",
       baseBranchLabel: "Base branch",
       baseBranchPlaceholder: "e.g. main",
       baseBranchHelper:
@@ -196,6 +207,16 @@ export const pullRequestsLocale = defineLocaleBundle({
         "Draft pull requests stay in work-in-progress state until marked ready for review.",
       createAction: "Create PR",
       createDraftAction: "Create Draft PR",
+      pushAndCreateAction: "Push & Create PR",
+      pushAndCreateDraftAction: "Push & Create Draft PR",
+      pushingBeforeCreateAction: "Pushing branch…",
+      pushBeforeCreateFailed:
+        "Failed to push the current branch. Your PR draft has been preserved.",
+      pushBeforeCreateErrorTitle: "Failed to push branch",
+      defaultBranchPushConfirmRequired:
+        "This is the repository default branch. Confirm below before pushing and creating a PR.",
+      confirmDefaultBranchPushLabel:
+        "I confirm pushing directly to default branch {{branch}} and creating a PR",
       creatingAction: "Creating PR…",
       createErrorTitle: "Failed to create pull request",
       createRetryAction: "Retry create",

@@ -66,6 +66,7 @@ function makeSnapshot(
       userName: "Tester",
       userEmail: "tester@pamu.local",
       operationInProgress: null,
+      preparedCommitMessage: null,
     },
     unstaged: [],
     staged: [],

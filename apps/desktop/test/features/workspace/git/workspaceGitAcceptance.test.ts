@@ -132,6 +132,7 @@ function makeStatusSnapshot(params: {
       userName: "Pamu Tester",
       userEmail: "tester@pamu.local",
       operationInProgress: null,
+      preparedCommitMessage: null,
     },
     unstaged,
     staged,

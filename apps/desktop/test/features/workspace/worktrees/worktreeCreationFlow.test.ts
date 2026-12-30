@@ -29,15 +29,16 @@ import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnS
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
-  notifyWorktreeBootstrap,
   rebuildMissingThreadWorktree,
   requestCancelWorktreeCreation,
+  runWorktreeBootstrap,
 } from "@/features/workspace/worktree-creation/worktreeCreationFlow";
 import { useWorktreeSetupConfirmStore } from "@/features/workspace/worktree-creation/worktreeSetupConfirmStore";
 import i18n from "@/i18n";
 import {
   useDraftStore,
   useNavigationStore,
+  useSettingsStore,
   useWorkbenchSyncStore,
 } from "@/state";
 
@@ -127,8 +128,7 @@ describe("worktreeCreationFlow", () => {
               branchName: "feat/my-wt",
               worktreePath: "/data/worktrees/a1b2c3d4/pamu",
               executionPath: "/data/worktrees/a1b2c3d4/pamu",
-              copiedIncludeFiles: [],
-              setupHook: null,
+              bootstrap: null,
               output: "Preparing worktree (new branch 'feat/my-wt')\n",
               failureCode: null,
               errorDetail: null,
@@ -136,7 +136,7 @@ describe("worktreeCreationFlow", () => {
               updatedAt: 200,
             },
           });
-          return createdThread;
+          return { thread: createdThread, worktreeBootstrap: null };
         },
         sendTurn: async (params) => {
           capturedSentPrompts.push(params.input.prompt);
@@ -266,7 +266,7 @@ describe("worktreeCreationFlow", () => {
       agent: {
         createThread: async (input) => {
           capturedStrategies.push(input.worktreeStrategy);
-          return mainThread;
+          return { thread: mainThread, worktreeBootstrap: null };
         },
         sendTurn: async (params) => {
           sentThreadIds.push(params.threadId);
@@ -313,7 +313,10 @@ describe("worktreeCreationFlow", () => {
       agent: {
         onWorktreeCreationProgress: progressChannel.subscribe,
         listWorktreeCreations: async () => [],
-        createThread: async () => createdThread,
+        createThread: async () => ({
+          thread: createdThread,
+          worktreeBootstrap: null,
+        }),
         sendTurn: async () => {
           throw createCommandFailure(
             "connection_unavailable",
@@ -393,6 +396,14 @@ describe("worktreeCreationFlow", () => {
         activeOperationId: null,
         terminalCount: 0,
       },
+      bootstrap: {
+        copiedIncludeFiles: [],
+        skippedIncludeFilesCount: 0,
+        truncatedByFileLimit: false,
+        truncatedByByteLimit: false,
+        setupHook: null,
+        setupDiagnostic: null,
+      },
     };
 
     let shouldFail = false;
@@ -447,7 +458,10 @@ describe("worktreeCreationFlow", () => {
       agent: {
         onWorktreeCreationProgress: progressChannel.subscribe,
         listWorktreeCreations: async () => [],
-        createThread: async () => createdThread,
+        createThread: async () => ({
+          thread: createdThread,
+          worktreeBootstrap: null,
+        }),
         sendTurn: async () => {
           if (shouldFailSend) {
             throw createCommandFailure(
@@ -606,61 +620,97 @@ describe("worktreeCreationFlow", () => {
             autoRunWorktreeSetup: params.autoRunWorktreeSetup,
           };
         },
+        startWorktreeSetup: async (req) => ({
+          terminal: {
+            terminalId: "term-setup-1",
+            workspaceId: req.workspaceId,
+            worktreePath: req.worktreePath,
+            executionRootKey: req.worktreePath,
+            cwd: req.worktreePath,
+            shell: "/bin/sh",
+            label: req.label ?? "Worktree Setup",
+            status: "running",
+            exitCode: null,
+            exitSignal: null,
+            pid: 1234,
+            error: null,
+            cols: 100,
+            rows: 30,
+            createdAt: 100,
+            updatedAt: 100,
+          },
+          command: "bun install",
+        }),
+        waitWorktreeSetup: async (terminalId) => ({
+          terminalId,
+          status: "exited",
+          exitCode: 0,
+          exitSignal: null,
+          cancelled: false,
+        }),
       },
     });
-    const baseRecord = {
-      operationId: "op-setup-1",
-      workspaceId: "ws-1",
-      phase: "completed" as const,
-      startRef: "main",
-      branchName: "feat/setup",
-      worktreePath: "/data/worktrees/a1b2c3d4/pamu",
-      executionPath: "/data/worktrees/a1b2c3d4/pamu",
+    const baseBootstrap = {
       copiedIncludeFiles: [],
-      output: "",
-      failureCode: null,
-      errorDetail: null,
-      startedAt: 100,
-      updatedAt: 200,
+      skippedIncludeFilesCount: 0,
+      truncatedByFileLimit: false,
+      truncatedByByteLimit: false,
+      setupDiagnostic: null,
     };
 
     try {
-      // 1. First encounter (autoRunEnabled = false) opens confirmation dialog; checking auto-run saves preference and runs command.
-      notifyWorktreeBootstrap(makeWorkspace(), baseRecord.worktreePath, {
-        ...baseRecord,
-        setupHook: { command: "bun install", autoRunEnabled: false },
+      // 1. First encounter (autoRunEnabled = false) opens confirmation dialog; checking auto-run saves preference and runs Setup PTY.
+      const firstRun = runWorktreeBootstrap({
+        workspaceId: "ws-1",
+        workspaceName: makeWorkspace().name,
+        worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+        bootstrap: {
+          ...baseBootstrap,
+          setupHook: { command: "bun install", autoRunEnabled: false },
+        },
       });
+      await new Promise((resolve) => setTimeout(resolve, 10));
       expect(useWorktreeSetupConfirmStore.getState().pending?.command).toBe(
         "bun install",
       );
       useWorktreeSetupConfirmStore
         .getState()
         .respond({ run: true, rememberAutoRun: true });
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      const firstOutcome = await firstRun;
+      expect(firstOutcome.outcome).toBe("completed");
       expect(savedPreferences).toEqual([
         { workspaceId: "ws-1", autoRunWorktreeSetup: true },
       ]);
       expect(
-        useWorkbenchSyncStore.getState().pendingTerminalCommand?.command,
-      ).toBe("bun install");
+        useWorkbenchSyncStore.getState().pendingTerminalSessionAdoption?.session
+          .terminalId,
+      ).toBe("term-setup-1");
 
-      // 2. Subsequent Worktree with autoRunEnabled = true runs immediately even when command text changed.
-      const pending = useWorkbenchSyncStore.getState().pendingTerminalCommand;
-      if (!pending) throw new Error("expected pending terminal command");
+      // 2. Subsequent Worktree with autoRunEnabled = true runs immediately without prompting.
+      const adopted =
+        useWorkbenchSyncStore.getState().pendingTerminalSessionAdoption;
+      if (!adopted) throw new Error("expected pending terminal adoption");
       useWorkbenchSyncStore
         .getState()
-        .consumePendingTerminalCommand(pending.seq);
-      notifyWorktreeBootstrap(makeWorkspace(), baseRecord.worktreePath, {
-        ...baseRecord,
-        setupHook: {
-          command: "bun install && bun run build",
-          autoRunEnabled: true,
+        .consumePendingTerminalSessionAdoption(adopted.seq);
+      const secondOutcome = await runWorktreeBootstrap({
+        workspaceId: "ws-1",
+        workspaceName: makeWorkspace().name,
+        worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+        bootstrap: {
+          ...baseBootstrap,
+          setupHook: {
+            command: "bun install && bun run build",
+            autoRunEnabled: true,
+          },
         },
       });
+      expect(secondOutcome.outcome).toBe("completed");
       expect(useWorktreeSetupConfirmStore.getState().pending).toBeNull();
       expect(
-        useWorkbenchSyncStore.getState().pendingTerminalCommand?.command,
-      ).toBe("bun install && bun run build");
+        useWorkbenchSyncStore.getState().pendingTerminalSessionAdoption?.session
+          .terminalId,
+      ).toBe("term-setup-1");
     } finally {
       restore();
     }
@@ -696,5 +746,229 @@ describe("worktreeCreationFlow", () => {
       .respond({ run: false, rememberAutoRun: false });
     expect(await second).toEqual({ run: false, rememberAutoRun: false });
     expect(useWorktreeSetupConfirmStore.getState().pending).toBeNull();
+  });
+
+  test("consumes worktreeBootstrap directly without listWorktreeCreations, surfaces notices, supports skip-wait, and keeps draft on setup failure", async () => {
+    let listCreationsCalls = 0;
+    const sentPrompts: string[] = [];
+    const seenPhases: string[] = [];
+    const infoMessages: string[] = [];
+    const { appToast } = await import("@/state");
+    const infoSpy = (await import("bun:test"))
+      .spyOn(appToast, "info")
+      .mockImplementation((msg) => {
+        infoMessages.push(String(msg));
+        return "toast-info";
+      });
+    const errorSpy = (await import("bun:test"))
+      .spyOn(appToast, "error")
+      .mockImplementation(() => "toast-err");
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+
+    let resolveWait!: (res: {
+      terminalId: string;
+      status: "exited";
+      exitCode: number | null;
+      exitSignal: string | null;
+      cancelled: boolean;
+    }) => void;
+    let shouldFailSetup = false;
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => {
+          listCreationsCalls += 1;
+          return [];
+        },
+        createThread: async () => ({
+          thread: makeThread({
+            id: shouldFailSetup ? "th-setup-fail" : "th-setup-skip",
+          }),
+          worktreeBootstrap: {
+            copiedIncludeFiles: [".env"],
+            skippedIncludeFilesCount: 2,
+            truncatedByFileLimit: true,
+            truncatedByByteLimit: false,
+            setupHook: { command: "bun install", autoRunEnabled: true },
+            setupDiagnostic: {
+              code: "invalid_json",
+              message: "bad json",
+            },
+          },
+        }),
+        startWorktreeSetup: async (req) => ({
+          terminal: {
+            terminalId: "term-setup-race",
+            workspaceId: req.workspaceId,
+            worktreePath: req.worktreePath,
+            executionRootKey: req.worktreePath,
+            cwd: req.worktreePath,
+            shell: "/bin/sh",
+            label: req.label ?? "Worktree Setup",
+            status: "running",
+            exitCode: null,
+            exitSignal: null,
+            pid: 99,
+            error: null,
+            cols: 80,
+            rows: 24,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          command: "bun install",
+        }),
+        waitWorktreeSetup: () =>
+          shouldFailSetup
+            ? Promise.resolve({
+                terminalId: "term-setup-race",
+                status: "exited",
+                exitCode: 1,
+                exitSignal: null,
+                cancelled: false,
+              })
+            : new Promise((resolve) => {
+                resolveWait = resolve;
+              }),
+        sendTurn: async (params) => {
+          sentPrompts.push(params.input.prompt);
+        },
+      },
+      shell: {
+        updateDesktopSettings: async () => useSettingsStore.getState().settings,
+      },
+    });
+
+    try {
+      let triggerSkip!: () => void;
+      const skipWaitSignal = new Promise<void>((resolve) => {
+        triggerSkip = resolve;
+      });
+      const skipLaunch = executeNewWorktreeThreadLaunch({
+        operationId: "op-skip",
+        workspace: makeWorkspace(),
+        startRef: null,
+        branchName: null,
+        promptText: "Start after skip",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        skipWaitSignal,
+        onProgress: () => {},
+        onPhaseChange: (phase) => seenPhases.push(phase),
+        onSetupStarted: () => triggerSkip(),
+        queryClient: new QueryClient(),
+      });
+
+      const skipOutcome = await skipLaunch;
+      expect(skipOutcome.status).toBe("completed");
+      expect(listCreationsCalls).toBe(0);
+      expect(seenPhases).toEqual(["running_setup", "starting_session"]);
+      expect(sentPrompts).toEqual(["Start after skip"]);
+      expect(infoMessages.length).toBeGreaterThanOrEqual(3);
+      resolveWait({
+        terminalId: "term-setup-race",
+        status: "exited",
+        exitCode: 0,
+        exitSignal: null,
+        cancelled: false,
+      });
+
+      // Failed setup must NOT fire sendTurn; prompt stays in the created thread draft.
+      shouldFailSetup = true;
+      sentPrompts.length = 0;
+      const failOutcome = await executeNewWorktreeThreadLaunch({
+        operationId: "op-fail",
+        workspace: makeWorkspace(),
+        startRef: null,
+        branchName: null,
+        promptText: "Preserve on fail",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [],
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        queryClient: new QueryClient(),
+      });
+      expect(failOutcome.status).toBe("completed");
+      expect(sentPrompts).toEqual([]);
+      expect(useNavigationStore.getState().activeThreadId).toBe(
+        "th-setup-fail",
+      );
+      expect(useDraftStore.getState().threadDrafts["th-setup-fail"]).toBe(
+        "Preserve on fail",
+      );
+
+      // Failed setup invokes onHandoffFailedSubmission when provided so attachments/quotes move cleanly.
+      const handedOff: Array<{
+        threadId: string;
+        hasAttachments: boolean;
+        prompt: string;
+      }> = [];
+      const failWithHandoff = await executeNewWorktreeThreadLaunch({
+        operationId: "op-fail-handoff",
+        workspace: makeWorkspace(),
+        startRef: null,
+        branchName: null,
+        promptText: "Keep attachments on fail",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: [
+          {
+            id: "att-1",
+            fileName: "a.txt",
+            mimeType: "text/plain",
+            sizeBytes: 10,
+            source: "picker",
+            delivery: "path_reference",
+            claimedPath: null,
+            thumbnailDataUrl: null,
+          },
+        ],
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        onHandoffFailedSubmission: (payload) => {
+          handedOff.push({
+            threadId: payload.threadId,
+            hasAttachments: payload.hasAttachments,
+            prompt: payload.submission.prompt,
+          });
+        },
+        queryClient: new QueryClient(),
+      });
+      expect(failWithHandoff).toMatchObject({ status: "completed" });
+      expect(handedOff).toEqual([
+        {
+          threadId: "th-setup-fail",
+          hasAttachments: true,
+          prompt: "Keep attachments on fail",
+        },
+      ]);
+    } finally {
+      infoSpy.mockRestore();
+      errorSpy.mockRestore();
+      restore();
+    }
   });
 });

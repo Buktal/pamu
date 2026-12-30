@@ -26,6 +26,10 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
   const loading = useWorkspaceGitStore((state) => state.loading);
   const refreshing = useWorkspaceGitStore((state) => state.refreshing);
   const mutating = useWorkspaceGitStore((state) => state.mutating);
+  const remoteSyncing = useWorkspaceGitStore((state) => state.remoteSyncing);
+  const cancellingRemoteSync = useWorkspaceGitStore(
+    (state) => state.cancellingRemoteSync,
+  );
   const error = useWorkspaceGitStore((state) => state.error);
   const mutationError = useWorkspaceGitStore((state) => state.mutationError);
   const activeSource = useWorkspaceGitStore((state) => state.activeSource);
@@ -60,6 +64,8 @@ function useChangesStoreState(executionRoot: ExecutionRootContext | null) {
     loading,
     refreshing,
     mutating,
+    remoteSyncing,
+    cancellingRemoteSync,
     error,
     mutationError,
     activeSource,
@@ -150,8 +156,13 @@ function useChangesGitActions(
     void workspaceGitStore
       .getState()
       .fetchRemote()
-      .then((ok) => {
-        if (ok) appToast.info(t("git.fetchedRemoteNotice"));
+      .then((result) => {
+        if (!result) return;
+        if (result.status === "ok") {
+          appToast.info(t("git.fetchedRemoteNotice"));
+        } else if (result.status === "cancelled") {
+          appToast.info(t("git.remoteSyncCancelledNotice"));
+        }
       });
   }, [t]);
 
@@ -159,10 +170,19 @@ function useChangesGitActions(
     void workspaceGitStore
       .getState()
       .pullRemote()
-      .then((ok) => {
-        if (ok) appToast.info(t("git.pulledRemoteNotice"));
+      .then((result) => {
+        if (!result) return;
+        if (result.status === "ok") {
+          appToast.info(t("git.pulledRemoteNotice"));
+        } else if (result.status === "cancelled") {
+          appToast.info(t("git.remoteSyncCancelledNotice"));
+        }
       });
   }, [t]);
+
+  const handleCancelRemoteSync = useCallback(() => {
+    void workspaceGitStore.getState().cancelRemoteSync();
+  }, []);
 
   const handleStashPush = useCallback(() => {
     void workspaceGitStore
@@ -213,6 +233,7 @@ function useChangesGitActions(
     handleToggleStageEntry,
     handleFetchRemote,
     handlePullRemote,
+    handleCancelRemoteSync,
     handleStashPush,
     handleStashPop,
     handleBatchStageAction,

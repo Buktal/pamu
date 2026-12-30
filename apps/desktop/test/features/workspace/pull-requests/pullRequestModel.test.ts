@@ -13,8 +13,10 @@ import {
 } from "@pamu/contracts";
 import {
   evaluatePullRequestCreateGuard,
+  evaluatePullRequestPushAndCreateGuard,
   formatPullRequestBranchRange,
   groupPullRequestChecks,
+  isPullRequestHeadEqualBase,
   resolveCheckStatusMeta,
   resolveChecksStateMeta,
   resolvePullRequestStateMeta,
@@ -52,11 +54,17 @@ function makePrepareResult(
     host: "github.com",
     repositoryKey: "Buktal/pamu",
     headBranch: "feat/pr-panel",
+    headOwner: null,
     defaultBaseBranch: "main",
     branchPushed: true,
     aheadCount: 0,
     behindCount: 0,
     headEqualsBase: false,
+    pushRemoteName: "origin",
+    targetRemoteName: "origin",
+    availableTargetRemotes: [],
+    isCrossRepoFork: false,
+    pushedRemoteBranch: "feat/pr-panel",
     existingPullRequest: null,
     suggestedTitle: "feat: add PR review panel",
     suggestedBody: "",
@@ -80,6 +88,7 @@ function makePr(
     state: "open",
     isDraft: false,
     headBranch: "feat/pr-panel",
+    headOwner: null,
     baseBranch: "main",
     authorLogin: "Buktal",
     reviewDecision: "review_required",
@@ -307,5 +316,61 @@ describe("pullRequestModel", () => {
     expect(formatPullRequestBranchRange("feat/pr-panel", "main")).toBe(
       "feat/pr-panel → main",
     );
+  });
+
+  test("allows cross-repo fork main -> main and gates inline Push & Create PR accurately", () => {
+    const forkPrepare = makePrepareResult({
+      isCrossRepoFork: true,
+      headOwner: "contributor",
+      headBranch: "main",
+      defaultBaseBranch: "main",
+      headEqualsBase: false,
+      branchPushed: false,
+      pushRemoteName: "fork",
+      targetRemoteName: "upstream",
+      ready: true,
+    });
+    expect(isPullRequestHeadEqualBase(forkPrepare, "main")).toBe(false);
+    expect(
+      evaluatePullRequestPushAndCreateGuard({
+        prepare: forkPrepare,
+        baseBranch: "main",
+        title: "feat: fork fix",
+        preparing: false,
+        creating: false,
+        pushingBeforeCreate: false,
+      }),
+    ).toBe(true);
+    expect(
+      evaluatePullRequestCreateGuard({
+        prepare: { ...forkPrepare, branchPushed: true },
+        baseBranch: "main",
+        title: "feat: fork fix",
+        preparing: false,
+        creating: false,
+      }),
+    ).toEqual({ canSubmit: true, blockReason: null });
+    expect(
+      evaluatePullRequestPushAndCreateGuard({
+        prepare: forkPrepare,
+        baseBranch: "main",
+        title: "   ",
+        preparing: false,
+        creating: false,
+        pushingBeforeCreate: false,
+      }),
+    ).toBe(false);
+  });
+
+  test("evaluates head == base against pushedRemoteBranch on renamed same-repo upstreams", () => {
+    const renamed = makePrepareResult({
+      isCrossRepoFork: false,
+      headBranch: "main",
+      pushedRemoteBranch: "feat-x",
+      defaultBaseBranch: "main",
+      headEqualsBase: false,
+    });
+    expect(isPullRequestHeadEqualBase(renamed, "main")).toBe(false);
+    expect(isPullRequestHeadEqualBase(renamed, "feat-x")).toBe(true);
   });
 });

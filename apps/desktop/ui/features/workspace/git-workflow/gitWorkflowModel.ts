@@ -380,6 +380,13 @@ export function computeCommitScopeSummary(
   };
 }
 
+// Returns whether an in-progress Git operation can be finalized with a commit (allowing zero diff).
+export function isCompletableGitOperation(
+  op: GitOperationInProgress | null,
+): boolean {
+  return op === "merge" || op === "cherry_pick" || op === "revert";
+}
+
 // Evaluates whether a local commit submission is currently permitted and returns the primary blocking reason if not.
 export function evaluateCommitSubmitGuard(params: {
   status: GitStatusSnapshot | null;
@@ -396,7 +403,9 @@ export function evaluateCommitSubmitGuard(params: {
   if (params.status.summary.conflictedCount > 0) {
     return { canSubmit: false, blockReason: "conflicts_present" };
   }
-  if (params.status.summary.operationInProgress !== null) {
+  const op = params.status.summary.operationInProgress;
+  const completableOp = isCompletableGitOperation(op);
+  if (op !== null && !completableOp) {
     return { canSubmit: false, blockReason: "operation_in_progress" };
   }
   if (!hasGitIdentity(params.status.summary)) {
@@ -406,7 +415,7 @@ export function evaluateCommitSubmitGuard(params: {
     params.status,
     params.includeUnstaged,
   );
-  if (scope.fileCount === 0) {
+  if (scope.fileCount === 0 && !completableOp) {
     return { canSubmit: false, blockReason: "no_changes" };
   }
   if (params.message.trim().length === 0) {

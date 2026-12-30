@@ -29,13 +29,17 @@ import {
   TooltipTrigger,
 } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
+import { AppSpinner } from "@/components/Spinner";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   DropdownMenu,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { hasMatchingBranchUpstream } from "@/features/workspace/git";
+import {
+  type GitRemoteSyncOperationKind,
+  hasMatchingBranchUpstream,
+} from "@/features/workspace/git";
 import { PullRequestStatusPopover } from "@/features/workspace/pull-requests";
 
 export interface WorkspaceChangesToolbarProps {
@@ -52,6 +56,9 @@ export interface WorkspaceChangesToolbarProps {
   detachedHead: boolean;
   branchPullRequest: PullRequestSnapshot | null;
   mutating: boolean;
+  remoteSyncing?: GitRemoteSyncOperationKind | null;
+  cancellingRemoteSync?: boolean;
+  canCompleteOperation?: boolean;
   refreshing: boolean;
   displayedMutationError: string | null;
   onSourceChange: (next: GitDiffScope) => void;
@@ -61,6 +68,7 @@ export interface WorkspaceChangesToolbarProps {
   onOpenCreatePullRequest: () => void;
   onFetchRemote?: () => void;
   onPullRemote?: () => void;
+  onCancelRemoteSync?: () => void;
   onStashPush?: () => void;
   onStashPop?: () => void;
   onManualRefresh: () => void;
@@ -216,40 +224,83 @@ function ChangesSourceToggle({
   );
 }
 
-// Renders dismissible mutation-error status alerts below the Changes toolbar.
+// Renders in-progress remote sync progress and dismissible mutation-error alerts below the Changes toolbar.
 function ChangesToolbarStatusBanners({
+  remoteSyncing,
+  cancellingRemoteSync,
+  onCancelRemoteSync,
   displayedMutationError,
   onDismissMutationError,
 }: {
+  remoteSyncing: GitRemoteSyncOperationKind | null;
+  cancellingRemoteSync: boolean;
+  onCancelRemoteSync?: () => void;
   displayedMutationError: string | null;
   onDismissMutationError: () => void;
 }) {
   const { t } = useTranslation();
 
-  if (!displayedMutationError) return null;
+  if (!remoteSyncing && !displayedMutationError) return null;
 
   return (
-    <StatusAlert
-      flush
-      data-testid="git-mutation-error-banner"
-      tone="destructive"
-      density="compact"
-      icon={<AlertCircle />}
-      description={displayedMutationError}
-      className="shrink-0 border-b border-border-subtle"
-      action={
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={t("errors.dismiss")}
-          onClick={onDismissMutationError}
-          className="text-destructive-surface-foreground"
-        >
-          <X />
-        </Button>
-      }
-    />
+    <>
+      {remoteSyncing && (
+        <StatusAlert
+          flush
+          data-testid="git-remote-sync-banner"
+          tone="info"
+          density="compact"
+          icon={<AppSpinner className="size-3.5" />}
+          description={t(
+            remoteSyncing === "fetch"
+              ? "git.fetchingRemoteBanner"
+              : "git.pullingRemoteBanner",
+          )}
+          className="shrink-0 border-b border-border-subtle"
+          action={
+            onCancelRemoteSync && (
+              <Button
+                type="button"
+                variant="destructive-outline"
+                size="xs"
+                data-testid="git-remote-sync-cancel"
+                disabled={cancellingRemoteSync}
+                onClick={onCancelRemoteSync}
+              >
+                {t(
+                  cancellingRemoteSync
+                    ? "git.cancellingRemoteSyncAction"
+                    : "git.cancelRemoteSyncAction",
+                )}
+              </Button>
+            )
+          }
+        />
+      )}
+      {displayedMutationError && (
+        <StatusAlert
+          flush
+          data-testid="git-mutation-error-banner"
+          tone="destructive"
+          density="compact"
+          icon={<AlertCircle />}
+          description={displayedMutationError}
+          className="shrink-0 border-b border-border-subtle"
+          action={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("errors.dismiss")}
+              onClick={onDismissMutationError}
+              className="text-destructive-surface-foreground"
+            >
+              <X />
+            </Button>
+          }
+        />
+      )}
+    </>
   );
 }
 
@@ -258,6 +309,7 @@ function ChangesStageAndCommitButtons({
   activeSource,
   visibleCount,
   totalChangeCount,
+  canCompleteOperation,
   mutating,
   onBatchStageAction,
   onOpenCommitDialog,
@@ -265,6 +317,7 @@ function ChangesStageAndCommitButtons({
   activeSource: GitDiffScope;
   visibleCount: number;
   totalChangeCount: number;
+  canCompleteOperation: boolean;
   mutating: boolean;
   onBatchStageAction: () => void;
   onOpenCommitDialog: () => void;
@@ -274,9 +327,10 @@ function ChangesStageAndCommitButtons({
   const batchDisabled = mutating || visibleCount === 0;
   const batchLabel = isStagedSource ? t("git.unstageAll") : t("git.stageAll");
   const batchTooltip = batchLabel;
-  const commitDisabled = mutating || totalChangeCount === 0;
+  const commitDisabled =
+    mutating || (totalChangeCount === 0 && !canCompleteOperation);
   const commitTooltip =
-    totalChangeCount === 0
+    totalChangeCount === 0 && !canCompleteOperation
       ? t("git.composerPillCommitCleanTooltip")
       : t("git.commitChangesAction");
 
@@ -371,6 +425,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             activeSource={props.activeSource}
             visibleCount={props.visibleCount}
             totalChangeCount={props.totalChangeCount}
+            canCompleteOperation={Boolean(props.canCompleteOperation)}
             mutating={props.mutating}
             onBatchStageAction={props.onBatchStageAction}
             onOpenCommitDialog={props.onOpenCommitDialog}
@@ -443,7 +498,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
               )}
               {props.onFetchRemote && (
                 <AppDropdownMenuItem
-                  disabled={!props.hasRemotes}
+                  disabled={!props.hasRemotes || Boolean(props.remoteSyncing)}
                   onClick={props.onFetchRemote}
                 >
                   <CloudDownload className="size-3.5" />
@@ -452,7 +507,11 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
               )}
               {props.onPullRemote && (
                 <AppDropdownMenuItem
-                  disabled={!props.hasRemotes || props.detachedHead}
+                  disabled={
+                    !props.hasRemotes ||
+                    props.detachedHead ||
+                    Boolean(props.remoteSyncing)
+                  }
                   onClick={props.onPullRemote}
                 >
                   <CloudDownload className="size-3.5" />
@@ -484,6 +543,9 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
       </div>
 
       <ChangesToolbarStatusBanners
+        remoteSyncing={props.remoteSyncing ?? null}
+        cancellingRemoteSync={Boolean(props.cancellingRemoteSync)}
+        onCancelRemoteSync={props.onCancelRemoteSync}
         displayedMutationError={props.displayedMutationError}
         onDismissMutationError={props.onDismissMutationError}
       />

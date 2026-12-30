@@ -12,17 +12,20 @@ import type {
   TurnAttachmentMeta,
   Workspace,
   WorkspaceReference,
+  WorktreeBootstrapSummary,
   WorktreeCreationRecord,
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   cancelWorktreeCreation,
   createThread,
-  listWorktreeCreations,
   onWorktreeCreationProgress,
   rebuildThreadWorktree,
   sendTurn,
   setWorkspaceAutoRunWorktreeSetup,
+  startWorktreeSetup,
+  stopTerminal,
+  waitWorktreeSetup,
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
@@ -37,6 +40,7 @@ import {
   ARCHIVED_THREADS_QUERY_KEY,
   appToast,
   type ComposerRichDraftPayload,
+  clampGlobalSeedPermissionMode,
   THREADS_QUERY_KEY,
   useDraftStore,
   useNavigationStore,
@@ -44,7 +48,10 @@ import {
   useWorkbenchSyncStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
-import type { PendingCreationExecutionSettings } from "./worktreeCreationModel";
+import {
+  type PendingCreationExecutionSettings,
+  worktreeSetupDiagnosticTranslationKey,
+} from "./worktreeCreationModel";
 import { requestWorktreeSetupConfirmation } from "./worktreeSetupConfirmStore";
 
 /** Payload handed off when the initial Home turn fails after a managed worktree thread is created. */
@@ -70,7 +77,9 @@ export interface ExecuteNewWorktreeLaunchParams {
   attachments: TurnAttachmentMeta[];
   references: WorkspaceReference[];
   onProgress: (record: WorktreeCreationRecord) => void;
-  onPhaseChange: (phase: "starting_session") => void;
+  onPhaseChange: (phase: "running_setup" | "starting_session") => void;
+  onSetupStarted?: (terminalId: string) => void;
+  skipWaitSignal?: Promise<void>;
   onThreadCreatedAndCleared?: (thread: Thread) => void;
   onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
@@ -184,9 +193,9 @@ async function finishCreatedThreadHandoff(params: {
     void useSettingsStore
       .getState()
       .setProviderExecutionDefaults(execution.instanceId, {
-        ...(execution.permissionMode !== "full_access"
-          ? { lastPermissionMode: execution.permissionMode }
-          : {}),
+        lastPermissionMode: clampGlobalSeedPermissionMode(
+          execution.permissionMode,
+        ),
         lastModelId: execution.modelId,
         lastReasoningEffort: execution.reasoningEffort,
       })
@@ -223,7 +232,11 @@ async function createThreadWithStrategy(params: {
   execution: PendingCreationExecutionSettings;
   worktreeStrategy: ThreadWorktreeStrategy;
 }): Promise<
-  | { ok: true; thread: Thread }
+  | {
+      ok: true;
+      thread: Thread;
+      worktreeBootstrap: WorktreeBootstrapSummary | null;
+    }
   | {
       ok: false;
       status: "failed" | "cancelled";
@@ -233,7 +246,7 @@ async function createThreadWithStrategy(params: {
     }
 > {
   try {
-    const thread = await createThread({
+    const result = await createThread({
       workspace: params.workspace.path,
       worktreeStrategy: params.worktreeStrategy,
       provider: buildProviderSettingsForInstance(params.execution.instanceId),
@@ -242,7 +255,11 @@ async function createThreadWithStrategy(params: {
       modelId: params.execution.modelId,
       reasoningEffort: params.execution.reasoningEffort,
     });
-    return { ok: true, thread };
+    return {
+      ok: true,
+      thread: result.thread,
+      worktreeBootstrap: result.worktreeBootstrap,
+    };
   } catch (error) {
     const parts = formatCommandFailureParts(error);
     const fallback = String(i18n.t("errors.createThreadFailed"));
@@ -258,70 +275,187 @@ async function createThreadWithStrategy(params: {
   }
 }
 
-// Runs the discovered `.pamu/worktree-setup.json` command directly when `autoRunEnabled` is true,
-// or prompts once with the workspace-level "auto-run Setup" preference checkbox.
-export function notifyWorktreeBootstrap(
-  workspace: Workspace,
-  worktreePath: string | null,
-  record: WorktreeCreationRecord | null,
-  queryClient: QueryClient = appQueryClient,
+export interface WorktreeBootstrapOutcome {
+  outcome:
+    | "none"
+    | "skipped"
+    | "completed"
+    | "skipped_wait"
+    | "cancelled"
+    | "failed";
+  exitCode?: number | null;
+}
+
+export interface RunWorktreeBootstrapParams {
+  workspaceId: string;
+  workspaceName: string;
+  worktreePath: string | null;
+  bootstrap: WorktreeBootstrapSummary | null;
+  queryClient?: QueryClient;
+  onSetupStarted?: (terminalId: string) => void;
+  skipWaitSignal?: Promise<void>;
+}
+
+// Emits `.worktreeinclude` copy/truncation and setup-config diagnostic toasts from `bootstrap`.
+function notifyWorktreeBootstrapSummaries(
+  bootstrap: WorktreeBootstrapSummary,
 ): void {
-  if (!record) return;
-  if (record.copiedIncludeFiles.length > 0) {
+  const copiedCount = bootstrap.copiedIncludeFiles.length;
+  if (bootstrap.truncatedByFileLimit || bootstrap.truncatedByByteLimit) {
+    appToast.info(
+      String(
+        i18n.t("worktreeManage.confirm.copiedIncludeFilesTruncatedNotice", {
+          count: copiedCount,
+          skipped: bootstrap.skippedIncludeFilesCount,
+        }),
+      ),
+    );
+  } else if (copiedCount > 0) {
     appToast.info(
       String(
         i18n.t("worktreeManage.confirm.copiedIncludeFilesNotice", {
-          count: record.copiedIncludeFiles.length,
+          count: copiedCount,
         }),
       ),
     );
   }
-  if (!record.setupHook || !worktreePath) return;
-
-  const setupHook = record.setupHook;
-  const runHookInTerminal = () => {
-    useWorkbenchSyncStore.getState().requestRunInTerminal({
-      root: {
-        workspaceId: workspace.id,
-        worktreePath,
-        rootKey: buildExecutionRootKey(workspace.id, worktreePath),
-        workspaceName: workspace.name,
-      },
-      title: String(i18n.t("worktreeManage.confirm.setupHookTerminalTitle")),
-      command: setupHook.command,
-    });
-  };
-
-  if (setupHook.autoRunEnabled) {
-    runHookInTerminal();
-    return;
+  if (bootstrap.setupDiagnostic) {
+    appToast.info(
+      String(
+        i18n.t(
+          worktreeSetupDiagnosticTranslationKey(bootstrap.setupDiagnostic.code),
+        ),
+      ),
+    );
   }
+}
 
-  void requestWorktreeSetupConfirmation({
-    workspaceId: workspace.id,
-    workspaceName: workspace.name,
-    command: setupHook.command,
-  }).then((decision) => {
-    if (!decision.run) return;
-    if (!decision.rememberAutoRun) {
-      runHookInTerminal();
-      return;
+// Awaits the Setup PTY result, optionally letting the user skip waiting while setup continues.
+async function waitForSetupWithOptionalSkip(
+  terminalId: string,
+  skipWaitSignal?: Promise<void>,
+): Promise<WorktreeBootstrapOutcome> {
+  if (skipWaitSignal) {
+    const settledPromise = waitWorktreeSetup(terminalId).then(
+      (result) => ({ kind: "settled" as const, result }),
+      (error: unknown) => ({ kind: "error" as const, error }),
+    );
+    const raced = await Promise.race([
+      settledPromise,
+      skipWaitSignal.then(() => ({ kind: "skipped_wait" as const })),
+    ]);
+    if (raced.kind === "skipped_wait") {
+      appToast.info(String(i18n.t("worktreeFlow.setupSkippedWaitNotice")));
+      return { outcome: "skipped_wait" };
     }
-    void setWorkspaceAutoRunWorktreeSetup({
-      workspaceId: workspace.id,
-      autoRunWorktreeSetup: true,
-    })
-      .then(() => {
+    if (raced.kind === "error") {
+      throw raced.error;
+    }
+    return settleSetupWaitResult(raced.result);
+  }
+  return settleSetupWaitResult(await waitWorktreeSetup(terminalId));
+}
+
+// Maps backend `WorktreeSetupWaitResult` into a toast and typed bootstrap outcome.
+function settleSetupWaitResult(result: {
+  exitCode: number | null;
+  exitSignal: string | null;
+  cancelled: boolean;
+}): WorktreeBootstrapOutcome {
+  if (result.cancelled) {
+    appToast.info(String(i18n.t("worktreeFlow.setupCancelledNotice")));
+    return { outcome: "cancelled", exitCode: result.exitCode };
+  }
+  if (
+    (result.exitCode !== null && result.exitCode !== 0) ||
+    result.exitSignal !== null
+  ) {
+    appToast.error(
+      String(
+        i18n.t("worktreeFlow.setupFailedNotice", {
+          code: result.exitCode ?? result.exitSignal ?? "",
+        }),
+      ),
+    );
+    return { outcome: "failed", exitCode: result.exitCode };
+  }
+  return { outcome: "completed", exitCode: result.exitCode };
+}
+
+// Surfaces bootstrap notices and executes `.pamu/worktree-setup.json` via the managed Setup PTY seam.
+export async function runWorktreeBootstrap(
+  params: RunWorktreeBootstrapParams,
+): Promise<WorktreeBootstrapOutcome> {
+  const { bootstrap, worktreePath, workspaceId, workspaceName } = params;
+  if (!bootstrap) return { outcome: "none" };
+  notifyWorktreeBootstrapSummaries(bootstrap);
+  if (!bootstrap.setupHook || !worktreePath) return { outcome: "none" };
+
+  const queryClient = params.queryClient ?? appQueryClient;
+  if (!bootstrap.setupHook.autoRunEnabled) {
+    const decision = await requestWorktreeSetupConfirmation({
+      workspaceId,
+      workspaceName,
+      command: bootstrap.setupHook.command,
+    });
+    if (!decision.run) return { outcome: "skipped" };
+    if (decision.rememberAutoRun) {
+      try {
+        await setWorkspaceAutoRunWorktreeSetup({
+          workspaceId,
+          autoRunWorktreeSetup: true,
+        });
         void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
-        runHookInTerminal();
-      })
-      .catch((error) => {
+      } catch (error) {
         appToast.error(
           extractErrorMessage(error) ||
             String(i18n.t("worktreeManage.confirm.setupHookAutoRunError")),
         );
-      });
-  });
+        return { outcome: "failed" };
+      }
+    }
+  }
+
+  try {
+    const started = await startWorktreeSetup({
+      workspaceId,
+      worktreePath,
+      label: String(i18n.t("worktreeManage.confirm.setupHookTerminalTitle")),
+    });
+    useWorkbenchSyncStore.getState().requestAdoptTerminalSession({
+      root: {
+        workspaceId,
+        worktreePath,
+        rootKey: buildExecutionRootKey(workspaceId, worktreePath),
+        workspaceName,
+      },
+      session: started.terminal,
+      openDrawer: true,
+    });
+    params.onSetupStarted?.(started.terminal.terminalId);
+    return await waitForSetupWithOptionalSkip(
+      started.terminal.terminalId,
+      params.skipWaitSignal,
+    );
+  } catch (error) {
+    appToast.error(
+      extractErrorMessage(error) ||
+        String(i18n.t("worktreeFlow.setupStartFailedNotice")),
+    );
+    return { outcome: "failed" };
+  }
+}
+
+// Requests stopping an active Setup PTY session launched during worktree bootstrap.
+export async function requestStopWorktreeSetup(
+  terminalId: string,
+): Promise<boolean> {
+  try {
+    await stopTerminal(terminalId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Creates a new thread inside a newly created managed worktree while streaming live progress events.
@@ -330,13 +464,9 @@ export async function executeNewWorktreeThreadLaunch(
 ): Promise<WorktreeThreadLaunchOutcome> {
   const queryClient = params.queryClient ?? appQueryClient;
   let unlisten: (() => void) | null = null;
-  let completedRecord: WorktreeCreationRecord | null = null;
   try {
     unlisten = await onWorktreeCreationProgress((event) => {
       if (event.record.operationId === params.operationId) {
-        if (event.record.phase === "completed") {
-          completedRecord = event.record;
-        }
         params.onProgress(event.record);
       }
     });
@@ -364,22 +494,53 @@ export async function executeNewWorktreeThreadLaunch(
       };
     }
 
-    let finalRecord: WorktreeCreationRecord | null = completedRecord;
-    if (!finalRecord) {
-      const records = await listWorktreeCreations(params.workspace.id).catch(
-        () => [] as WorktreeCreationRecord[],
-      );
-      finalRecord =
-        records.find((entry) => entry.operationId === params.operationId) ??
-        null;
-    }
-
-    notifyWorktreeBootstrap(
-      params.workspace,
-      created.thread.worktreePath,
-      finalRecord,
+    const bootstrapOutcome = await runWorktreeBootstrap({
+      workspaceId: params.workspace.id,
+      workspaceName: params.workspace.name,
+      worktreePath: created.thread.worktreePath,
+      bootstrap: created.worktreeBootstrap,
       queryClient,
-    );
+      onSetupStarted: (terminalId) => {
+        params.onPhaseChange("running_setup");
+        params.onSetupStarted?.(terminalId);
+      },
+      skipWaitSignal: params.skipWaitSignal,
+    });
+
+    if (
+      bootstrapOutcome.outcome === "failed" ||
+      bootstrapOutcome.outcome === "cancelled"
+    ) {
+      await invalidateAfterThreadCreation(queryClient);
+      if (params.hasDraft || params.attachments.length > 0) {
+        if (params.onHandoffFailedSubmission) {
+          params.onHandoffFailedSubmission({
+            threadId: created.thread.id,
+            workspaceId: created.thread.workspaceId,
+            submission: {
+              turnId: "",
+              prompt: params.promptText,
+            },
+            richDraft: params.richDraft,
+            hasAttachments: params.attachments.length > 0,
+            errorMessage: "",
+          });
+        } else {
+          useDraftStore
+            .getState()
+            .setThreadDraft(
+              created.thread.id,
+              params.promptText,
+              params.richDraft,
+            );
+        }
+      }
+      useNavigationStore
+        .getState()
+        .selectThread(created.thread.id, created.thread.workspaceId);
+      params.onThreadCreatedAndCleared?.(created.thread);
+      return { status: "completed", thread: created.thread };
+    }
 
     params.onPhaseChange("starting_session");
     await finishCreatedThreadHandoff({
@@ -460,6 +621,20 @@ export async function rebuildMissingThreadWorktree(
       queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
     ]);
     await threadProjectionStore.getState().syncActiveThreadSnapshot();
+    if (result.thread.workspaceId) {
+      const workspaces =
+        queryClient.getQueryData<Workspace[]>(WORKSPACES_QUERY_KEY);
+      const workspaceName =
+        workspaces?.find((ws) => ws.id === result.thread.workspaceId)?.name ??
+        result.worktree.repoName;
+      void runWorktreeBootstrap({
+        workspaceId: result.thread.workspaceId,
+        workspaceName,
+        worktreePath: result.worktree.path,
+        bootstrap: result.bootstrap,
+        queryClient,
+      });
+    }
     return { ok: true, result };
   } catch (error) {
     const parts = formatCommandFailureParts(error);

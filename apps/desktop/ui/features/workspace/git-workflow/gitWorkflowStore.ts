@@ -92,11 +92,12 @@ function executeSyncWorkspaceGitSnapshot(
   const branchOrRevisionChanged =
     current.syncedRevision !== revision || branchChanged;
   if (branchOrRevisionChanged) {
-    // Drop stale local branch list snapshots after external Git updates.
+    // Drop stale local branch list snapshots and default-branch confirmation after branch or external Git updates.
     ctx.set({
       syncedRevision: revision,
       syncedBranch: currentBranch,
       branchesResult: null,
+      ...(branchChanged ? { commitConfirmDefaultBranch: false } : {}),
     });
   }
 }
@@ -402,13 +403,19 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
         createBranchErrorDetail: null,
       }),
 
-    // Opens the local Commit Dialog with smart default `includeUnstaged` initialization.
+    // Opens the local Commit Dialog with smart default `includeUnstaged` and prepared message prefill.
     openCommitDialog: () => {
       const status = ctx.gitStore.getState().status;
+      const prepared = status?.summary.preparedCommitMessage?.trim() ?? "";
       ctx.set((state) => ({
         ...(state.pushing ? {} : EMPTY_PUSH_STATE),
         commitDialogOpen: true,
         commitIncludeUnstaged: resolveDefaultIncludeUnstaged(status),
+        commitConfirmDefaultBranch: false,
+        commitMessageDraft:
+          state.commitMessageDraft.trim().length === 0 && prepared.length > 0
+            ? prepared
+            : state.commitMessageDraft,
         commitErrorKey: null,
         commitError: null,
         commitPushPartial: null,
@@ -421,6 +428,7 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
         if (state.pushing || state.mutationPending) return state;
         return {
           commitDialogOpen: false,
+          commitConfirmDefaultBranch: false,
           commitErrorKey: null,
           commitError: null,
           commitPushPartial: null,
@@ -442,6 +450,14 @@ function createWorkflowDialogControlActions(ctx: WorkflowRuntimeContext) {
     setCommitIncludeUnstaged: (includeUnstaged: boolean) =>
       ctx.set({
         commitIncludeUnstaged: includeUnstaged,
+        commitErrorKey: null,
+        commitError: null,
+      }),
+
+    // Updates inline default-branch push confirmation inside the Commit dialog.
+    setCommitConfirmDefaultBranch: (confirmed: boolean) =>
+      ctx.set({
+        commitConfirmDefaultBranch: confirmed,
         commitErrorKey: null,
         commitError: null,
       }),

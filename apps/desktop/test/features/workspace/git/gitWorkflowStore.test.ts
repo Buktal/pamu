@@ -100,6 +100,7 @@ function makeSnapshot(
           ? overrides.userEmail
           : "tester@pamu.local",
       operationInProgress: overrides?.operationInProgress ?? null,
+      preparedCommitMessage: null,
     },
     staged,
     unstaged,
@@ -823,8 +824,34 @@ describe("gitWorkflowStore", () => {
         discardGitFiles: async () => makeSnapshot("main"),
         stashPushGitChanges: async () => makeSnapshot("main"),
         stashPopGitChanges: async () => makeSnapshot("main"),
-        fetchGitRemote: async () => makeSnapshot("main"),
-        pullGitRemote: async () => makeSnapshot("main"),
+        fetchGitRemote: async () => {
+          const snapshot = makeSnapshot("main");
+          return {
+            ok: true,
+            status: "ok",
+            operationId: "op-fetch",
+            failureKind: null,
+            message: null,
+            outputExcerpt: null,
+            outputTruncated: false,
+            summary: snapshot.summary,
+            snapshot,
+          };
+        },
+        pullGitRemote: async () => {
+          const snapshot = makeSnapshot("main");
+          return {
+            ok: true,
+            status: "ok",
+            operationId: "op-pull",
+            failureKind: null,
+            message: null,
+            outputExcerpt: null,
+            outputTruncated: false,
+            summary: snapshot.summary,
+            snapshot,
+          };
+        },
         listGitBranches: async () => ({
           available: true,
           reason: null,
@@ -894,5 +921,37 @@ describe("gitWorkflowStore", () => {
       summary: makeSnapshot("develop").summary,
     });
     expect(await firstSwitch).toBe(true);
+  });
+
+  test("openCommitDialog prefills preparedCommitMessage only when draft is empty", async () => {
+    const base = makeSnapshot("main");
+    const withPrepared: GitStatusSnapshot = {
+      ...base,
+      summary: {
+        ...base.summary,
+        operationInProgress: "merge",
+        preparedCommitMessage: "Merge branch 'feature'\n",
+      },
+    };
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => withPrepared,
+      },
+    });
+    const gitStore = createWorkspaceGitStore();
+    const workflowStore = createGitWorkflowStore(gitStore);
+    await gitStore.getState().bindExecutionRoot(mainRoot("ws-prefill"));
+
+    workflowStore.getState().openCommitDialog();
+    expect(workflowStore.getState().commitMessageDraft).toBe(
+      "Merge branch 'feature'",
+    );
+
+    workflowStore.getState().setCommitMessage("Custom user draft");
+    workflowStore.getState().closeCommitDialog();
+    workflowStore.getState().openCommitDialog();
+    expect(workflowStore.getState().commitMessageDraft).toBe(
+      "Custom user draft",
+    );
   });
 });

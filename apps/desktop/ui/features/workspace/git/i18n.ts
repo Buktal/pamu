@@ -35,6 +35,16 @@ export const gitLocale = defineLocaleBundle({
       stashPopAction: "恢复最近一条储藏",
       fetchedRemoteNotice: "已完成远端 Fetch",
       pulledRemoteNotice: "已完成快进 Pull",
+      fetchingRemoteBanner: "正在获取远端更新…",
+      pullingRemoteBanner: "正在拉取远端更新…",
+      cancelRemoteSyncAction: "取消",
+      cancellingRemoteSyncAction: "正在取消…",
+      remoteSyncCancelledNotice: "已取消远端同步。",
+      remoteSyncDivergedError:
+        "本地与远端分支已分叉，无法快进拉取，请先在终端合并或变基。",
+      remoteSyncConflictError: "拉取产生合并冲突，请先解决冲突后再继续。",
+      remoteSyncTimeoutError: "{{action}} 远端超时，请检查网络或代理后重试。",
+      remoteSyncFailedError: "{{action}} 远端失败，请检查远端状态后重试。",
       stashedChangesNotice: "已将当前变更储藏到 Git Stash",
       poppedStashNotice: "已从 Git Stash 恢复最近变更",
       discardedFileNotice: "已放弃 {{path}} 的本地更改",
@@ -152,6 +162,12 @@ export const gitLocale = defineLocaleBundle({
         "当前仓库未配置 Git 远端，暂不可提交并推送",
       commitAndPushDisabledDetached:
         "当前处于分离 HEAD，请先切换或新建分支后再推送",
+      commitAndPushDisabledDefaultBranch:
+        "请先勾选上方默认分支确认后再执行提交并推送",
+      commitConfirmDefaultBranchLabel:
+        "我已确认提交后直接推送至默认分支 {{branch}}",
+      commitCompletingOperationNotice:
+        "正在完成进行中的 {{operation}} 操作，如无额外文件改动也可直接提交完成。",
       commitAndPushSuccess:
         "已提交 {{shortOid}} 并推送至 {{remote}}/{{branch}}",
       commitAndPushPartialTitle: "本地提交 {{shortOid}} 已创建，但推送失败",
@@ -321,6 +337,19 @@ export const gitLocale = defineLocaleBundle({
       stashPopAction: "Pop latest stash",
       fetchedRemoteNotice: "Fetched remote updates",
       pulledRemoteNotice: "Pulled fast-forward updates",
+      fetchingRemoteBanner: "Fetching remote updates…",
+      pullingRemoteBanner: "Pulling remote updates…",
+      cancelRemoteSyncAction: "Cancel",
+      cancellingRemoteSyncAction: "Cancelling…",
+      remoteSyncCancelledNotice: "Remote sync cancelled.",
+      remoteSyncDivergedError:
+        "Local and remote branches have diverged and cannot fast-forward. Merge or rebase in your terminal first.",
+      remoteSyncConflictError:
+        "Pull produced merge conflicts. Resolve conflicts before continuing.",
+      remoteSyncTimeoutError:
+        "Remote {{action}} timed out. Check network or proxy settings and retry.",
+      remoteSyncFailedError:
+        "Remote {{action}} failed. Check remote state and retry.",
       stashedChangesNotice: "Saved local changes to Git stash",
       poppedStashNotice: "Restored latest Git stash",
       discardedFileNotice: "Discarded local changes in {{path}}",
@@ -439,6 +468,12 @@ export const gitLocale = defineLocaleBundle({
         "No Git remote is configured for this repository",
       commitAndPushDisabledDetached:
         "Detached HEAD cannot be pushed; switch to or create a branch first",
+      commitAndPushDisabledDefaultBranch:
+        "Confirm direct push to the default branch above before committing & pushing",
+      commitConfirmDefaultBranchLabel:
+        "I confirm pushing directly to default branch {{branch}}",
+      commitCompletingOperationNotice:
+        "Completing an in-progress {{operation}} operation. You may commit even with no extra diff.",
       commitAndPushSuccess:
         "Committed {{shortOid}} and pushed to {{remote}}/{{branch}}",
       commitAndPushPartialTitle:

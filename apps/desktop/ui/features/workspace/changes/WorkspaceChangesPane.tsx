@@ -21,6 +21,7 @@ import {
   openPushDialog,
 } from "@/features/workspace/delivery/executionRootDelivery";
 import { workspaceGitStore } from "@/features/workspace/git";
+import { isCompletableGitOperation } from "@/features/workspace/git-workflow/gitWorkflowModel";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { GitChangeList } from "./GitChangeList";
 import { GitDiffViewerPane } from "./GitDiffViewerPane";
@@ -204,6 +205,9 @@ export function WorkspaceChangesPane({
   }
 
   const totalChangeCount = vm.unstagedEntries.length + vm.stagedEntries.length;
+  const canCompleteOperation =
+    isCompletableGitOperation(vm.status?.summary.operationInProgress ?? null) &&
+    (vm.status?.summary.conflictedCount ?? 0) === 0;
   const displayedMutationError = vm.mutationError;
 
   const listSection = (
@@ -285,6 +289,9 @@ export function WorkspaceChangesPane({
         detachedHead={Boolean(vm.status?.summary.detachedHead)}
         branchPullRequest={vm.branchPullRequest}
         mutating={vm.mutating}
+        remoteSyncing={vm.remoteSyncing}
+        cancellingRemoteSync={vm.cancellingRemoteSync}
+        canCompleteOperation={canCompleteOperation}
         refreshing={vm.refreshing}
         displayedMutationError={displayedMutationError}
         onSourceChange={vm.handleSourceChange}
@@ -296,6 +303,7 @@ export function WorkspaceChangesPane({
         }
         onFetchRemote={vm.handleFetchRemote}
         onPullRemote={vm.handlePullRemote}
+        onCancelRemoteSync={vm.handleCancelRemoteSync}
         onStashPush={vm.handleStashPush}
         onStashPop={vm.handleStashPop}
         onManualRefresh={vm.handleManualRefresh}

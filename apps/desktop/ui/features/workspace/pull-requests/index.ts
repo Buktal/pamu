@@ -15,8 +15,10 @@ export {
 } from "./PullRequestStatusPopover";
 export {
   evaluatePullRequestCreateGuard,
+  evaluatePullRequestPushAndCreateGuard,
   formatPullRequestBranchRange,
   groupPullRequestChecks,
+  isPullRequestHeadEqualBase,
   resolveCheckStatusMeta,
   resolveChecksStateMeta,
   resolvePullRequestStateMeta,

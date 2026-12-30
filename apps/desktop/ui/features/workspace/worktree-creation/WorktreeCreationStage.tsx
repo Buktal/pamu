@@ -27,6 +27,8 @@ export interface WorktreeCreationStageProps {
   creation: PendingWorktreeCreationState;
   busyAction: boolean;
   onCancel: () => void;
+  onCancelSetup?: () => void;
+  onSkipSetupWait?: () => void;
   onRetry: () => void;
   onContinueMain: () => void;
   onDiscardDraft: () => void;
@@ -38,6 +40,7 @@ function creationStageTitleKey(
 ):
   | "worktreeFlow.creationFailedTitle"
   | "worktreeFlow.creationCancelledTitle"
+  | "worktreeFlow.creationRunningSetupTitle"
   | "worktreeFlow.creationStartingSessionTitle"
   | "worktreeFlow.creationCreatingTitle" {
   switch (phase) {
@@ -45,6 +48,8 @@ function creationStageTitleKey(
       return "worktreeFlow.creationFailedTitle";
     case "cancelled":
       return "worktreeFlow.creationCancelledTitle";
+    case "running_setup":
+      return "worktreeFlow.creationRunningSetupTitle";
     case "starting_session":
       return "worktreeFlow.creationStartingSessionTitle";
     case "creating":
@@ -52,15 +57,19 @@ function creationStageTitleKey(
   }
 }
 
-// Renders the phase status icon, localized title, and Cancel trigger (always enabled while `creating` unless already cancelling).
+// Renders the phase status icon, localized title, and Cancel/Skip triggers for active phases.
 function WorktreeCreationHeader({
   creation,
   isTerminalFailure,
   onCancel,
+  onCancelSetup,
+  onSkipSetupWait,
 }: {
   creation: PendingWorktreeCreationState;
   isTerminalFailure: boolean;
   onCancel: () => void;
+  onCancelSetup?: () => void;
+  onSkipSetupWait?: () => void;
 }) {
   const { t } = useTranslation();
   const title = t(creationStageTitleKey(creation.phase));
@@ -99,6 +108,40 @@ function WorktreeCreationHeader({
               : t("worktreeFlow.creationCancelAction")}
           </span>
         </Button>
+      )}
+
+      {creation.phase === "running_setup" && (
+        <div className="flex items-center gap-1.5">
+          {onSkipSetupWait && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="worktree-setup-skip-wait"
+              onClick={onSkipSetupWait}
+            >
+              {t("worktreeFlow.setupSkipWaitAction")}
+            </Button>
+          )}
+          {onCancelSetup && (
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive-outline"
+              data-testid="worktree-setup-cancel"
+              disabled={Boolean(creation.cancellingSetup)}
+              onClick={onCancelSetup}
+              className="gap-1.5"
+            >
+              {creation.cancellingSetup && <AppSpinner className="size-3" />}
+              <span>
+                {creation.cancellingSetup
+                  ? t("worktreeFlow.creationCancellingAction")
+                  : t("worktreeFlow.setupCancelAction")}
+              </span>
+            </Button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -224,6 +267,8 @@ export function WorktreeCreationStage({
   creation,
   busyAction,
   onCancel,
+  onCancelSetup,
+  onSkipSetupWait,
   onRetry,
   onContinueMain,
   onDiscardDraft,
@@ -265,7 +310,15 @@ export function WorktreeCreationStage({
             creation={creation}
             isTerminalFailure={isTerminalFailure}
             onCancel={onCancel}
+            onCancelSetup={onCancelSetup}
+            onSkipSetupWait={onSkipSetupWait}
           />
+
+          {creation.phase === "running_setup" && (
+            <p className="m-0 text-xs text-muted-foreground">
+              {t("worktreeFlow.creationRunningSetupHint")}
+            </p>
+          )}
 
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className="rounded-md bg-surface px-2 py-0.5 font-mono">
