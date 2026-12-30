@@ -11,6 +11,7 @@ pub use patch::{
     CreateExternalMcpServerInput, DefaultExternalMcpResolver, ExternalMcpAuthPatch,
     ExternalMcpHeaderPatch, ExternalMcpRemoteTransportInput, ExternalMcpResolveError,
     ExternalMcpResolver, ExternalMcpTransportInput, HydratedExternalMcpRemoteTransport,
-    HydratedExternalMcpTransport, ResolvedExternalMcpServer, UpdateExternalMcpServerInput,
-    compute_external_mcp_fingerprint,
+    HydratedExternalMcpTransport, HydratedMcpEnvEntry, ResolvedExternalMcpServer,
+    UpdateExternalMcpServerInput, compute_external_mcp_fingerprint,
+    compute_session_mcp_policy_hash,
 };

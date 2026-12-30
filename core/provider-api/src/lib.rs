@@ -21,8 +21,8 @@ mod tests;
 pub use adapter::{
     AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, ProviderAdapter, ProviderAuthStatus,
     ProviderCapabilities, ProviderCatalog, ProviderCatalogSnapshot, ProviderDescription,
-    ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError, ProviderFuture,
-    ProviderLaunchSpec, ProviderSession, ProviderStatus, ProviderUnavailableKind,
+    ProviderDiagnosticCode, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderError,
+    ProviderFuture, ProviderLaunchSpec, ProviderSession, ProviderStatus, ProviderUnavailableKind,
     ResolvedProviderLaunch, SessionContext, SessionMcpPolicy, SlashCommandInfo, SlashCommandSource,
     WorkspaceBinding,
 };
@@ -34,13 +34,14 @@ pub use external_mcp::{
     ExternalMcpRemoteTransportConfig, ExternalMcpRemoteTransportInput, ExternalMcpResolveError,
     ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
     ExternalMcpTransportInput, ExternalMcpTransportKind, HydratedExternalMcpRemoteTransport,
-    HydratedExternalMcpTransport, MAX_EXTERNAL_MCP_ARGS, MAX_EXTERNAL_MCP_ENV_VARS,
-    MAX_EXTERNAL_MCP_HEADER_NAME_LEN, MAX_EXTERNAL_MCP_HEADERS, MAX_EXTERNAL_MCP_ID_LEN,
-    MAX_EXTERNAL_MCP_NAME_CHARS, MAX_EXTERNAL_MCP_URL_LEN, MAX_PROJECT_RULE_PREVIEW_BYTES,
-    MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
-    MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, ResolvedExternalMcpServer,
-    UpdateExternalMcpServerInput, compute_external_mcp_fingerprint, is_valid_external_mcp_id,
-    is_valid_header_name, validate_external_mcp_config,
+    HydratedExternalMcpTransport, HydratedMcpEnvEntry, MAX_EXTERNAL_MCP_ARGS,
+    MAX_EXTERNAL_MCP_ENV_VARS, MAX_EXTERNAL_MCP_HEADER_NAME_LEN, MAX_EXTERNAL_MCP_HEADERS,
+    MAX_EXTERNAL_MCP_ID_LEN, MAX_EXTERNAL_MCP_NAME_CHARS, MAX_EXTERNAL_MCP_URL_LEN,
+    MAX_PROJECT_RULE_PREVIEW_BYTES, MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
+    MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS,
+    ResolvedExternalMcpServer, UpdateExternalMcpServerInput, compute_external_mcp_fingerprint,
+    compute_session_mcp_policy_hash, is_valid_external_mcp_id, is_valid_header_name,
+    is_valid_remote_mcp_url_template, validate_external_mcp_config,
 };
 pub use instances::{
     ALL_PROVIDER_KINDS, AcpDistributionKind, AcpInstanceConfig, AcpRegistryLaunchHint,

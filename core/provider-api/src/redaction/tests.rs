@@ -39,6 +39,10 @@ mod secrets {
         ] {
             assert!(!redacted.contains(leaked), "secret leaked: {leaked}");
         }
+        // Unambiguous multi-segment prefixes embedded after `_` or `-` (e.g. filenames) still redact.
+        let embedded = redact_secrets("id_rsa_sk-ant-api03-secretvalue1234567890");
+        assert!(!embedded.contains("sk-ant-"));
+        assert!(embedded.contains("[REDACTED]"));
     }
 
     /// Verifies sensitive-key families, URL query params, and plural credential tokens are redacted
