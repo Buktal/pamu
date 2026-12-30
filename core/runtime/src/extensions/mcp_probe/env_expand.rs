@@ -19,24 +19,6 @@ pub enum EnvExpandError {
     InvalidUrl(String),
 }
 
-/// Expands `${env:VAR}` placeholders inside `input` using `lookup`.
-/// Appends any missing variable names into `missing` (deduplicated, sorted order).
-pub fn expand_env_placeholders<F>(input: &str, lookup: &F, missing: &mut BTreeSet<String>) -> String
-where
-    F: Fn(&str) -> Option<String>,
-{
-    let mut ignored = Vec::new();
-    let mut expanded_any = false;
-    expand_placeholders_inner(
-        input,
-        lookup,
-        false,
-        missing,
-        &mut ignored,
-        &mut expanded_any,
-    )
-}
-
 /// Expands `${env:VAR}` (and optionally `${VAR}` / `${VAR:-default}` for workspace `.mcp.json`)
 /// while tracking whether any placeholder resolved and collecting expanded values for redaction.
 fn expand_placeholders_inner<F>(
@@ -203,15 +185,6 @@ pub fn expand_stdio_fields_with_options(
         expanded_secrets,
         expanded_env_flags,
     })
-}
-
-/// Expands `${env:VAR}` across a remote HTTP/SSE server's URL, headers, and optional bearer token.
-pub fn expand_remote_fields(
-    url: &str,
-    headers: &[(String, String)],
-    bearer_token: Option<&str>,
-) -> Result<ExpandedRemoteFields, Vec<String>> {
-    expand_remote_fields_with_options(url, headers, bearer_token, false)
 }
 
 /// Expands remote fields with explicit workspace bare-var syntax toggle.

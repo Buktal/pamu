@@ -107,11 +107,3 @@ impl vte::Perform for AnsiStripCollector {
         }
     }
 }
-
-/// Strips ANSI CSI/OSC/DCS/ESC sequences and carriage returns from `input` via `vte::Parser`.
-pub fn strip_ansi_sequences(input: &str) -> String {
-    let mut parser = vte::Parser::new();
-    let mut collector = AnsiStripCollector(String::with_capacity(input.len()));
-    parser.advance(&mut collector, input.as_bytes());
-    collector.0
-}

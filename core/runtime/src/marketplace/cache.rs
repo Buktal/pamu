@@ -58,11 +58,6 @@ impl AcpRegistryCache {
         }
     }
 
-    /// Creates a cache at an explicit file path with a custom TTL (useful for deterministic tests).
-    pub fn with_path_and_ttl(cache_path: PathBuf, ttl_ms: u64) -> Self {
-        Self { cache_path, ttl_ms }
-    }
-
     /// Returns the absolute file path of the atomic disk cache.
     pub fn path(&self) -> &Path {
         &self.cache_path

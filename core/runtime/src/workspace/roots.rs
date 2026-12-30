@@ -3,7 +3,7 @@
 //! exposing SQLite or runtime internals.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     future::Future,
     path::{Component, Path, PathBuf},
     pin::Pin,
@@ -219,8 +219,6 @@ impl WorkspaceRoots {
 #[derive(Default)]
 pub struct InMemoryWorkspaceRoots {
     entries: RwLock<HashMap<Uuid, PathBuf>>,
-    managed_roots: RwLock<Vec<PathBuf>>,
-    known_thread_worktrees: RwLock<HashMap<Uuid, HashSet<String>>>,
 }
 
 impl InMemoryWorkspaceRoots {
@@ -228,8 +226,6 @@ impl InMemoryWorkspaceRoots {
     pub fn from_entries(entries: impl IntoIterator<Item = (Uuid, PathBuf)>) -> Self {
         Self {
             entries: RwLock::new(entries.into_iter().collect()),
-            managed_roots: RwLock::new(Vec::new()),
-            known_thread_worktrees: RwLock::new(HashMap::new()),
         }
     }
 
@@ -247,29 +243,6 @@ impl InMemoryWorkspaceRoots {
             .write()
             .expect("lock poisoned")
             .remove(&workspace_id);
-        self.known_thread_worktrees
-            .write()
-            .expect("lock poisoned")
-            .remove(&workspace_id);
-    }
-
-    /// Adds a managed worktree root directory recognized during execution-root ownership checks.
-    pub fn add_managed_worktree_root(&self, root: PathBuf) {
-        self.managed_roots
-            .write()
-            .expect("lock poisoned")
-            .push(root);
-    }
-
-    /// Registers a known thread-bound worktree path belonging to `workspace_id`.
-    pub fn register_thread_worktree(&self, workspace_id: Uuid, worktree_path: &Path) {
-        let key = normalize_identity_key(&worktree_path.to_string_lossy().replace('\\', "/"));
-        self.known_thread_worktrees
-            .write()
-            .expect("lock poisoned")
-            .entry(workspace_id)
-            .or_default()
-            .insert(key);
     }
 
     /// Looks up a registered workspace path or returns `WorkspaceNotFound`.
@@ -282,21 +255,6 @@ impl InMemoryWorkspaceRoots {
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::WorkspaceNotFound,
             ))
-    }
-
-    /// Checks whether `worktree_path` is registered as a known thread worktree of `workspace_id`.
-    fn is_known_worktree(&self, workspace_id: Uuid, worktree_path: &str) -> bool {
-        let key = normalize_identity_key(&worktree_path.trim().replace('\\', "/"));
-        let canonical_key = dunce::canonicalize(worktree_path.trim())
-            .ok()
-            .map(|path| normalize_identity_key(&path.to_string_lossy().replace('\\', "/")));
-        let guard = self.known_thread_worktrees.read().expect("lock poisoned");
-        guard.get(&workspace_id).is_some_and(|set| {
-            set.contains(&key)
-                || canonical_key
-                    .as_deref()
-                    .is_some_and(|canon| set.contains(canon))
-        })
     }
 }
 
@@ -312,22 +270,17 @@ impl WorkspaceRootResolver for InMemoryWorkspaceRoots {
         self.resolve(workspace_id)
     }
 
-    /// Validates and resolves `target` against the in-memory workspace table and managed roots.
+    /// Validates and resolves `target` against the in-memory workspace table.
     fn resolve_execution_root(&self, target: ExecutionRoot) -> ExecutionRootFuture<'_> {
         let main_result = self.lookup(target.workspace_id);
-        let managed_roots = self.managed_roots.read().expect("lock poisoned").clone();
-        let is_known = target
-            .worktree_path
-            .as_deref()
-            .is_some_and(|wt| self.is_known_worktree(target.workspace_id, wt));
         Box::pin(async move {
             let main_path = main_result?;
             resolve_validated_execution_root(
                 target.workspace_id,
                 main_path,
                 target.worktree_path.as_deref(),
-                &managed_roots,
-                is_known,
+                &[],
+                false,
             )
         })
     }

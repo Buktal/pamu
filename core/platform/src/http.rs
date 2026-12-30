@@ -206,11 +206,6 @@ impl OutboundProxyConfig {
         }
     }
 
-    /// Builds a validated `reqwest::Proxy` for `Custom` mode without separate credentials.
-    pub fn build_reqwest_proxy(&self) -> Result<Option<Proxy>, String> {
-        self.build_reqwest_proxy_with_credentials(None)
-    }
-
     /// Computes environment variable overrides (`Some` = set, `None` = remove) for child processes.
     pub fn child_env_overrides(&self) -> Vec<(&'static str, Option<String>)> {
         self.child_env_overrides_with_credentials(None)

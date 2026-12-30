@@ -410,15 +410,4 @@ impl AgentRuntime {
             .await;
         Ok(())
     }
-
-    /// Returns whether any active or queued turn targets an execution root matching `execution_root_key`.
-    pub async fn has_active_or_queued_turn_for_execution_root(
-        &self,
-        execution_root_key: &str,
-    ) -> bool {
-        let activity = self
-            .collect_execution_root_thread_activity(execution_root_key, None)
-            .await;
-        !activity.active_turns.is_empty()
-    }
 }
