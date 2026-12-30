@@ -4,7 +4,7 @@
  * WorkspaceSidePane multi-tab header rendering.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   MAX_OPEN_SUBAGENT_TABS,
   MAX_SUBAGENT_TRACE_ITEM_BYTES,
@@ -14,6 +14,7 @@ import {
 } from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { resetAppStateForTests } from "#test/support/resetAppState";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AssistantCodeCommentCards } from "@/features/threads/code-comments";
 import { SubagentDetailPaneContent } from "@/features/threads/turn/SubagentDetailPane";
@@ -94,13 +95,12 @@ function makeSubagentItem(
   };
 }
 
+beforeEach(() => {
+  resetAppStateForTests();
+});
+
 afterEach(() => {
-  useLayoutStore.setState({
-    sidePaneOpen: false,
-    activeSidePaneTabId: "files",
-    subagentTabs: [],
-    subagentDirectoryThreadId: null,
-  });
+  resetAppStateForTests();
 });
 
 describe("Single-source subagent capacity contracts and LRU side-pane tab management", () => {

@@ -5,7 +5,7 @@
  * normalized selection quoting via `useWorkbenchSyncStore`, horizontal/vertical split panes,
  * and unified execution-root concurrency cap terminology.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
   type TerminalSessionInfo,
@@ -17,10 +17,8 @@ import type { IBufferCell, IBufferLine } from "@xterm/xterm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "#test/support/transportHarness";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import { CommandFailure } from "@/agent/errors";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -152,11 +150,12 @@ function makeWideBufferLine(
   };
 }
 
+beforeEach(() => {
+  resetAppStateForTests();
+});
+
 afterEach(async () => {
-  resetTestTransports();
-  useDraftStore.getState().reset();
-  useLayoutStore.getState().setSidePaneOpen(false);
-  useWorkbenchSyncStore.setState(useWorkbenchSyncStore.getInitialState(), true);
+  resetAppStateForTests();
   await i18n.changeLanguage("zh-CN");
 });
 

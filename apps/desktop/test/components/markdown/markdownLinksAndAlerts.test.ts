@@ -2,14 +2,12 @@
  * Component and store-routing tests for workspace Markdown links, inline-code file chips,
  * GFM callout alerts, code-fence titles, clickable `@` reference chips, and tool-row targets.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
-import {
-  installTestTransports,
-  resetTestTransports,
-} from "#test/support/transportHarness";
+import { resetAppStateForTests } from "#test/support/resetAppState";
+import { installTestTransports } from "#test/support/transportHarness";
 import {
   MarkdownContent,
   MarkdownWorkspaceContext,
@@ -58,8 +56,12 @@ function renderMarkdown(
 }
 
 describe("Markdown workspace links, inline-code chips, alerts, and fence titles", () => {
+  beforeEach(() => {
+    resetAppStateForTests();
+  });
+
   afterEach(() => {
-    resetTestTransports();
+    resetAppStateForTests();
   });
 
   test("renders workspace file links and inline-code paths when bound to an execution root", () => {
