@@ -1,6 +1,6 @@
 /**
  * Read-only subagent detail pane rendered inside a dynamic side-pane tab.
- * Projects live and persisted `TurnItem::SubagentSummary` fields directly from `useThreadProjection`
+ * Projects live and persisted `TurnItem::SubagentSummary` fields directly from `useThreadStructuralProjection`
  * with a full-width collapsible prompt card, bounded trace rendering, inline review comment cards,
  * honest summary fallback, and optional Stop action.
  */
@@ -20,7 +20,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cancelSubagent } from "@/agent/client";
-import { useThreadProjection } from "@/agent/projection";
+import { useThreadStructuralProjection } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { MarkdownContent } from "@/components/markdown";
@@ -587,7 +587,7 @@ export function SubagentDetailPane({
   onOpenCodeComment?: (comment: CodeReviewCommentTarget) => void;
 }) {
   const { t } = useTranslation();
-  const projection = useThreadProjection(tab.threadId);
+  const projection = useThreadStructuralProjection(tab.threadId);
   const [cancelling, setCancelling] = useState(false);
   const mountedRef = useRef(true);
 

@@ -84,27 +84,61 @@ export function isSyntheticForkNoticeTurn(turn: Turn): boolean {
   );
 }
 
+interface CachedTimelineRowEntry {
+  hasPendingInteraction: boolean;
+  canRetry: boolean;
+  row: TimelineRow;
+}
+
+// Memoizes projected TimelineRow objects per immutable Turn reference to preserve row identity across unrelated updates.
+const timelineRowCache = new WeakMap<Turn, CachedTimelineRowEntry>();
+
+// Projects one Turn into a cached TimelineRow, reusing presentation when only retry eligibility changes.
+export function buildSingleTimelineRow(
+  turn: Turn,
+  hasPendingInteraction: boolean,
+  canRetry: boolean,
+): TimelineRow {
+  const cached = timelineRowCache.get(turn);
+  if (
+    cached &&
+    cached.hasPendingInteraction === hasPendingInteraction &&
+    cached.canRetry === canRetry
+  ) {
+    return cached.row;
+  }
+  const presentation =
+    cached && cached.hasPendingInteraction === hasPendingInteraction
+      ? cached.row.presentation
+      : buildTurnWorkPresentation(turn, {
+          hasPendingInteraction,
+        });
+  const row: TimelineRow = {
+    key: turn.id,
+    turnId: turn.id,
+    turn,
+    showUserRow: turn.kind !== "compaction" && !isSyntheticForkNoticeTurn(turn),
+    hasPendingInteraction,
+    presentation,
+    status: turn.status,
+    canRetry,
+  };
+  timelineRowCache.set(turn, { hasPendingInteraction, canRetry, row });
+  return row;
+}
+
 // Projects each Turn into one stable-keyed per-turn virtual row, hiding user bubbles for compaction and fork-notice turns.
 export function buildTimelineRows(
   turns: readonly Turn[],
   pendingInteractionTurnId: string | null = null,
 ): TimelineRow[] {
-  return turns.map((turn) => {
-    const hasPendingInteraction = pendingInteractionTurnId === turn.id;
-    return {
-      key: turn.id,
-      turnId: turn.id,
+  return turns.map((turn) =>
+    buildSingleTimelineRow(
       turn,
-      showUserRow:
-        turn.kind !== "compaction" && !isSyntheticForkNoticeTurn(turn),
-      hasPendingInteraction,
-      presentation: buildTurnWorkPresentation(turn, {
-        hasPendingInteraction,
-      }),
-      status: turn.status,
-      canRetry: isLatestFailedTurn(turns, turn.id),
-    };
-  });
+      pendingInteractionTurnId === turn.id,
+      isLatestFailedTurn(turns, turn.id),
+    ),
+  );
 }
 
 // Splits frozen historical turns (virtualized) from trailing active/queued turns (normal flow outside virtualizer).

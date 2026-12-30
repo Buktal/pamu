@@ -3,7 +3,6 @@
  * `TimelineViewportController`, ResizeObservers, turn-navigator scroll tracking, and search highlight sync.
  */
 
-import type { Turn } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   type RefObject,
@@ -13,9 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
-import { threadProjectionStore } from "@/agent/projection";
 import { prefersReducedMotion } from "@/components/motion";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import { isImeComposing } from "@/lib/shortcuts";
@@ -28,11 +25,11 @@ import {
 import {
   createDomTimelineViewportPort,
   escapeAttrValue,
-  reconcileFrozenRowElementHeight,
+  readTimelineElementHeight,
+  reconcileMountedFrozenRows,
   TIMELINE_ROW_KEY_ATTR,
 } from "./timelineDomPort";
 import {
-  type LiveTailRowEntry,
   partitionTimelineRows,
   type TimelineRow,
   type TimelineSearchMatch,
@@ -103,148 +100,31 @@ export function findActiveNavIndexInViewport(
   return bestIndex;
 }
 
-// Extracts a ResizeObserver entry's rendered block height without forcing synchronous layout reflow when box sizes exist.
-function readResizeObserverEntryHeight(entry: ResizeObserverEntry): number {
-  const borderBox = Array.isArray(entry.borderBoxSize)
-    ? entry.borderBoxSize[0]
-    : entry.borderBoxSize;
-  if (borderBox && borderBox.blockSize > 0) {
-    return borderBox.blockSize;
-  }
-  if (entry.contentRect.height > 0) {
-    return entry.contentRect.height;
-  }
-  return entry.target.getBoundingClientRect().height;
-}
-
-// Observes mounted frozen row wrappers via ResizeObserver and updates height cache and virtualizer sizes on >0.5px deltas.
-function useFrozenRowResizeObserver(params: {
-  frozenHistoryRef: RefObject<HTMLDivElement | null>;
-  hasFrozenRows: boolean;
-  mountedFrozenWindowKey: string;
-  virtualizerRef: RefObject<
-    ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>
-  >;
-}) {
-  const {
-    frozenHistoryRef,
-    hasFrozenRows,
-    mountedFrozenWindowKey,
-    virtualizerRef,
-  } = params;
-  const observerRef = useRef<ResizeObserver | null>(null);
-  const observedElementsRef = useRef<Set<Element>>(new Set());
-
-  useEffect(() => {
-    if (!hasFrozenRows || typeof ResizeObserver === "undefined") {
-      observerRef.current?.disconnect();
-      observerRef.current = null;
-      observedElementsRef.current.clear();
-      return;
-    }
-    const observer = new ResizeObserver((entries) => {
-      const virtualizer = virtualizerRef.current;
-      for (const entry of entries) {
-        const height = readResizeObserverEntryHeight(entry);
-        reconcileFrozenRowElementHeight(
-          entry.target,
-          height,
-          virtualizer,
-          timelineRowHeightCache,
-        );
-      }
-    });
-    observerRef.current = observer;
-    return () => {
-      observer.disconnect();
-      if (observerRef.current === observer) {
-        observerRef.current = null;
-      }
-      observedElementsRef.current.clear();
-    };
-  }, [hasFrozenRows, virtualizerRef]);
-
-  useEffect(() => {
-    void mountedFrozenWindowKey;
-    const observer = observerRef.current;
-    const container = frozenHistoryRef.current;
-    if (!observer || !container || !hasFrozenRows) return;
-
-    const currentElements = new Set<Element>(
-      container.querySelectorAll<HTMLElement>(":scope > [data-index]"),
-    );
-    const observed = observedElementsRef.current;
-    for (const element of observed) {
-      if (!currentElements.has(element)) {
-        observer.unobserve(element);
-        observed.delete(element);
-      }
-    }
-    for (const element of currentElements) {
-      if (!observed.has(element)) {
-        observer.observe(element);
-        observed.add(element);
-      }
-    }
-  }, [frozenHistoryRef, hasFrozenRows, mountedFrozenWindowKey]);
-}
-
-// Subscribes directly to active live-tail Turn records in threadProjectionStore without re-rendering parent shells.
-export function useLiveTailTurns(
-  threadId: string,
-  liveTailRows: readonly LiveTailRowEntry[],
-): readonly (Turn | null)[] {
-  const turnIds = useMemo(
-    () => liveTailRows.map((entry) => entry.row.turnId),
-    [liveTailRows],
-  );
-  const cacheRef = useRef<{
-    threadId: string;
-    turns: readonly (Turn | null)[];
-  }>({ threadId: "", turns: [] });
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      threadProjectionStore.subscribe(onStoreChange),
-    [],
-  );
-
-  const getSnapshot = useCallback((): readonly (Turn | null)[] => {
-    const storeTurns =
-      threadProjectionStore.getState().projections[threadId]?.snapshot?.turns;
-    const nextTurns = turnIds.map((turnId) => {
-      if (!storeTurns) return null;
-      for (let i = storeTurns.length - 1; i >= 0; i -= 1) {
-        const candidate = storeTurns[i];
-        if (candidate?.id === turnId) return candidate;
-      }
-      return null;
-    });
-    const prev = cacheRef.current;
+// Returns a referentially stable array of frozen row keys when the ordered key sequence is unchanged.
+function useStableFrozenRowKeys(
+  frozenRows: readonly TimelineRow[],
+): readonly string[] {
+  const prevKeysRef = useRef<readonly string[]>([]);
+  return useMemo(() => {
+    const prev = prevKeysRef.current;
     if (
-      prev.threadId === threadId &&
-      prev.turns.length === nextTurns.length &&
-      prev.turns.every((turn, index) => turn === nextTurns[index])
+      prev.length === frozenRows.length &&
+      frozenRows.every((row, index) => row.key === prev[index])
     ) {
-      return prev.turns;
+      return prev;
     }
-    cacheRef.current = { threadId, turns: nextTurns };
-    return nextTurns;
-  }, [threadId, turnIds]);
-
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    const next = frozenRows.map((row) => row.key);
+    prevKeysRef.current = next;
+    return next;
+  }, [frozenRows]);
 }
 
-// Attaches outer scroll-container width tracking, content-column resize remeasurement, frozen-row observer, and live-tail observers.
+// Attaches outer scroll-container width tracking, content-column resize remeasurement, and live-tail observers.
 function useTimelineDomObservers(params: {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   frozenHistoryRef: RefObject<HTMLDivElement | null>;
   liveTailRef: RefObject<HTMLDivElement | null>;
   frozenCount: number;
-  mountedFrozenWindowKey: string;
-  virtualizerRef: RefObject<
-    ReturnType<typeof useVirtualizer<HTMLDivElement, Element>>
-  >;
   controller: TimelineViewportController;
   liveTailCount: number;
   onWidthChange: (width: number) => void;
@@ -254,8 +134,6 @@ function useTimelineDomObservers(params: {
     frozenHistoryRef,
     liveTailRef,
     frozenCount,
-    mountedFrozenWindowKey,
-    virtualizerRef,
     controller,
     liveTailCount,
     onWidthChange,
@@ -309,13 +187,6 @@ function useTimelineDomObservers(params: {
     return () => observer.disconnect();
   }, [controller, frozenHistoryRef, hasFrozenRows]);
 
-  useFrozenRowResizeObserver({
-    frozenHistoryRef,
-    hasFrozenRows,
-    mountedFrozenWindowKey,
-    virtualizerRef,
-  });
-
   useEffect(() => {
     const tailNode = liveTailRef.current;
     if (
@@ -356,7 +227,8 @@ function useTimelineControllerSync(params: {
   rows: readonly TimelineRow[];
   frozenRows: readonly TimelineRow[];
   liveTailCount: number;
-  mountedFrozenWindowKey: string;
+  virtualWindowKey: string;
+  containerWidth: number;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   frozenHistoryRef: RefObject<HTMLDivElement | null>;
   liveTailRef: RefObject<HTMLDivElement | null>;
@@ -378,7 +250,8 @@ function useTimelineControllerSync(params: {
     rows,
     frozenRows,
     liveTailCount,
-    mountedFrozenWindowKey,
+    virtualWindowKey,
+    containerWidth,
     scrollContainerRef,
     frozenHistoryRef,
     liveTailRef,
@@ -396,10 +269,7 @@ function useTimelineControllerSync(params: {
   const totalSize = virtualizer.getTotalSize();
   const uiFontSize = useSettingsStore((state) => state.settings.uiFontSize);
   const codeFontSize = useSettingsStore((state) => state.settings.codeFontSize);
-  const frozenRowKeys = useMemo(
-    () => frozenRows.map((row) => row.key),
-    [frozenRows],
-  );
+  const frozenRowKeys = useStableFrozenRowKeys(frozenRows);
   const lastRow = rows[rows.length - 1];
   const tailSignature = `${lastRow?.key ?? ""}:${computeRowContentLength(lastRow)}:${lastRow?.status ?? ""}`;
 
@@ -444,6 +314,26 @@ function useTimelineControllerSync(params: {
     }
   }, [codeFontSize, controller, uiFontSize]);
 
+  // Reconcile mounted frozen rows only when layout-affecting inputs change, keeping streaming frames reflow-free.
+  useLayoutEffect(() => {
+    void frozenRowKeys;
+    void virtualWindowKey;
+    void uiFontSize;
+    void codeFontSize;
+    void containerWidth;
+    const container = frozenHistoryRef.current;
+    if (!container) return;
+    reconcileMountedFrozenRows(container, virtualizer, timelineRowHeightCache);
+  }, [
+    codeFontSize,
+    containerWidth,
+    frozenHistoryRef,
+    frozenRowKeys,
+    uiFontSize,
+    virtualWindowKey,
+    virtualizer,
+  ]);
+
   useEffect(() => {
     controller.syncAnchoredTurn({
       anchoredTurnId,
@@ -465,8 +355,6 @@ function useTimelineControllerSync(params: {
     frozenHistoryRef,
     liveTailRef,
     frozenCount: frozenRows.length,
-    mountedFrozenWindowKey,
-    virtualizerRef,
     controller,
     liveTailCount,
     onWidthChange: handleWidthChange,
@@ -595,8 +483,8 @@ function useFrozenTimelineVirtualizer(
         instance.options.count,
       );
     },
-    measureElement: (element) => {
-      const measured = element.getBoundingClientRect().height;
+    measureElement: (element, entry) => {
+      const measured = readTimelineElementHeight(element, entry);
       const rowKey = element.getAttribute(TIMELINE_ROW_KEY_ATTR);
       if (rowKey && measured > 0) timelineRowHeightCache.set(rowKey, measured);
       return measured;
@@ -725,9 +613,6 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
 
   const virtualItems = virtualizer.getVirtualItems();
   const virtualWindowKey = virtualItems.map((item) => item.index).join(",");
-  const mountedFrozenWindowKey = virtualItems
-    .map((item) => `${item.index}:${String(item.key)}`)
-    .join(",");
   const { showMarkdownFallbackRing, syncHighlightsNow } = useTimelineSearchSync(
     {
       scrollContainerRef,
@@ -748,7 +633,8 @@ export function useTimelineViewport(params: UseTimelineViewportParams) {
     rows,
     frozenRows,
     liveTailCount: liveTailRows.length,
-    mountedFrozenWindowKey,
+    virtualWindowKey,
+    containerWidth,
     scrollContainerRef,
     frozenHistoryRef,
     liveTailRef,

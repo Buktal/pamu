@@ -5,7 +5,7 @@
  * height handoff without scroll jumps, and 0.5px-threshold frozen-row height reconciliation.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type {
   ExecutionPlan,
   InteractionRequest,
@@ -14,17 +14,22 @@ import type {
   Turn,
   TurnItem,
 } from "@pamu/contracts";
-import { applyStreamMessage, type ThreadProjection } from "@/agent/projection";
-import { areThreadProjectionsStructurallyEqual } from "@/features/threads/submission/useThreadProjectionState";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  applyStreamMessage,
+  areThreadProjectionsStructurallyEqual,
+  type ThreadProjection,
+  threadProjectionStore,
+} from "@/agent/projection";
 import { ThreadViewMemory } from "@/features/threads/threadViewMemory";
+import { readTimelineElementHeight } from "@/features/threads/timeline/timelineDomPort";
 import {
-  reconcileFrozenRowElementHeight,
-  TIMELINE_ROW_KEY_ATTR,
-} from "@/features/threads/timeline/timelineDomPort";
-import {
+  buildSingleTimelineRow,
   buildTimelineRows,
   findTimelineMatches,
   partitionTimelineRows,
+  type TimelineRow,
 } from "@/features/threads/timeline/timelineModel";
 import {
   DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
@@ -34,6 +39,11 @@ import {
   TimelineViewportController,
   type TimelineViewportPort,
 } from "@/features/threads/timeline/timelineViewportController";
+import {
+  isLiveSearchQueryActive,
+  useThreadSearch,
+} from "@/features/threads/useThreadSearch";
+import { useNavigationStore } from "@/state";
 
 // Builds a deterministic Thread fixture for projection selector tests.
 function makeThread(id = "thread-iso-1"): Thread {
@@ -402,95 +412,236 @@ describe("structural projection selector isolation", () => {
         error: "disconnected",
       }),
     ).toBe(false);
+
+    // 7. contextUsageUpdated mutates snapshot.thread and notifies.
+    const usageUpdated = applyStreamMessage(baseSnapshot, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "contextUsageUpdated",
+        usage: { usedTokens: 4200, maxTokens: 128000 },
+        pending: false,
+      },
+    });
+    expect(usageUpdated.kind).toBe("applied");
+    if (usageUpdated.kind === "applied") {
+      expect(
+        areThreadProjectionsStructurallyEqual(
+          baseProjection,
+          makeProjection(usageUpdated.snapshot),
+        ),
+      ).toBe(false);
+    }
+
+    // 8. subagent_summary upsert on the active turn notifies.
+    const subagentUpsert = applyStreamMessage(baseSnapshot, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "turnItemUpserted",
+        turnId: "t-active",
+        item: {
+          kind: "subagent_summary",
+          id: "sub-1",
+          subagentId: "sub-1",
+          nativeSubagentId: "native-sub-1",
+          name: "worker",
+          role: "researcher",
+          taskTitle: "Inspect code",
+          status: "running",
+          summary: null,
+          error: null,
+          canCancel: true,
+          startedAt: 2600,
+          endedAt: null,
+          trace: [],
+          traceTruncated: false,
+        } as unknown as TurnItem,
+      },
+    });
+    expect(subagentUpsert.kind).toBe("applied");
+    if (subagentUpsert.kind === "applied") {
+      expect(
+        areThreadProjectionsStructurallyEqual(
+          baseProjection,
+          makeProjection(subagentUpsert.snapshot),
+        ),
+      ).toBe(false);
+    }
   });
 });
 
-describe("frozen-row ResizeObserver height reconciliation", () => {
-  test("updates heightCache and virtualizer.resizeItem only when height delta exceeds 0.5px", () => {
-    const heightCache = new TimelineRowHeightCache();
-    const resizedCalls: Array<{ index: number; size: number }> = [];
-    const measurementsCache: Array<{ size: number } | undefined> = [];
-    const virtualizer = {
-      measurementsCache: measurementsCache as unknown as Array<{
-        index: number;
-        key: string;
-        start: number;
-        end: number;
-        size: number;
-        lane: number;
-      }>,
-      resizeItem(index: number, size: number) {
-        resizedCalls.push({ index, size });
-        measurementsCache[index] = { size };
+describe("native ResizeObserver element height reading", () => {
+  test("prefers borderBoxSize and contentRect without calling getBoundingClientRect, falling back when entry is absent", () => {
+    let rectCalls = 0;
+    const element = {
+      getBoundingClientRect: () => {
+        rectCalls += 1;
+        return { height: 195 };
       },
+    } as unknown as Element;
+
+    const borderBoxEntry = {
+      borderBoxSize: [{ blockSize: 248, inlineSize: 800 }],
+      contentRect: { height: 220 },
+    } as unknown as ResizeObserverEntry;
+    expect(readTimelineElementHeight(element, borderBoxEntry)).toBe(248);
+    expect(rectCalls).toBe(0);
+
+    const contentRectEntry = {
+      borderBoxSize: [],
+      contentRect: { height: 212 },
+    } as unknown as ResizeObserverEntry;
+    expect(readTimelineElementHeight(element, contentRectEntry)).toBe(212);
+    expect(rectCalls).toBe(0);
+
+    expect(readTimelineElementHeight(element)).toBe(195);
+    expect(rectCalls).toBe(1);
+  });
+});
+
+describe("buildTimelineRows WeakMap identity caching", () => {
+  test("preserves TimelineRow and TurnWorkPresentation identity for unchanged turns and invalidates only affected rows", () => {
+    const historical0 = makeTurn("t-hist-0", "completed", "Done 0");
+    const historical1 = {
+      ...makeTurn("t-hist-1", "failed", ""),
+      error: "boom",
     };
+    const activeTurn = makeTurn("t-live", "running", "Streaming ");
 
-    const rowElement = {
-      getAttribute(name: string) {
-        if (name === "data-index") return "4";
-        if (name === TIMELINE_ROW_KEY_ATTR) return "turn-4";
-        return null;
-      },
-    } as unknown as Element;
-
-    // Initial uncached height reconciles immediately.
-    expect(
-      reconcileFrozenRowElementHeight(
-        rowElement,
-        220,
-        virtualizer,
-        heightCache,
-      ),
-    ).toBe(true);
-    expect(resizedCalls).toEqual([{ index: 4, size: 220 }]);
-    expect(heightCache.estimate("turn-4", DEFAULT_ROW_HEIGHT_ESTIMATE_PX)).toBe(
-      220,
-    );
-
-    // Sub-threshold jitter (<= 0.5px) is ignored without triggering resizeItem.
-    expect(
-      reconcileFrozenRowElementHeight(
-        rowElement,
-        220.4,
-        virtualizer,
-        heightCache,
-      ),
-    ).toBe(false);
-    expect(resizedCalls).toHaveLength(1);
-
-    // Disclosure expansion (> 0.5px delta) updates only that row.
-    expect(
-      reconcileFrozenRowElementHeight(
-        rowElement,
-        388,
-        virtualizer,
-        heightCache,
-      ),
-    ).toBe(true);
-    expect(resizedCalls).toEqual([
-      { index: 4, size: 220 },
-      { index: 4, size: 388 },
+    const firstRows = buildTimelineRows([historical0, historical1, activeTurn]);
+    const updatedActiveTurn: Turn = {
+      ...activeTurn,
+      response: `${activeTurn.response}delta`,
+    };
+    const secondRows = buildTimelineRows([
+      historical0,
+      historical1,
+      updatedActiveTurn,
     ]);
-    expect(heightCache.estimate("turn-4", DEFAULT_ROW_HEIGHT_ESTIMATE_PX)).toBe(
-      388,
-    );
 
-    // Invalid or zero-height entries are ignored safely.
-    const invalidElement = {
-      getAttribute: () => null,
-    } as unknown as Element;
-    expect(
-      reconcileFrozenRowElementHeight(
-        invalidElement,
-        300,
-        virtualizer,
-        heightCache,
+    expect(secondRows[0]).toBe(firstRows[0]);
+    expect(secondRows[0]?.presentation).toBe(firstRows[0]?.presentation);
+    expect(secondRows[1]).toBe(firstRows[1]);
+    expect(secondRows[1]?.presentation).toBe(firstRows[1]?.presentation);
+    expect(secondRows[2]).not.toBe(firstRows[2]);
+
+    // When failed turn becomes latest, only canRetry invalidates while presentation is reused.
+    const latestFailedRows = buildTimelineRows([historical0, historical1]);
+    expect(latestFailedRows[0]).toBe(firstRows[0]);
+    expect(latestFailedRows[1]).not.toBe(firstRows[1]);
+    expect(latestFailedRows[1]?.canRetry).toBe(true);
+    expect(latestFailedRows[1]?.presentation).toBe(firstRows[1]?.presentation);
+
+    // Toggling pendingInteractionTurnId invalidates only the affected turn.
+    const withPendingRows = buildTimelineRows(
+      [historical0, historical1],
+      historical0.id,
+    );
+    expect(withPendingRows[0]).not.toBe(latestFailedRows[0]);
+    expect(withPendingRows[0]?.hasPendingInteraction).toBe(true);
+    expect(withPendingRows[1]).toBe(latestFailedRows[1]);
+  });
+
+  test("buildSingleTimelineRow shares WeakMap identity cache with buildTimelineRows", () => {
+    const turn = makeTurn("t-shared", "running", "Initial output");
+    const batchRows = buildTimelineRows([turn]);
+    const singleRow = buildSingleTimelineRow(turn, false, false);
+    expect(singleRow).toBe(batchRows[0]);
+    expect(singleRow.presentation).toBe(batchRows[0]?.presentation);
+
+    const updatedTurn: Turn = {
+      ...turn,
+      response: "Updated output",
+    };
+    const updatedSingle = buildSingleTimelineRow(updatedTurn, false, false);
+    expect(updatedSingle).not.toBe(batchRows[0]);
+    expect(buildTimelineRows([updatedTurn])[0]).toBe(updatedSingle);
+  });
+});
+
+// Top-level harness capturing useThreadSearch outputs during SSR checks.
+function SearchHarness({
+  rows,
+  onCapture,
+}: {
+  rows: readonly TimelineRow[];
+  onCapture: (result: {
+    searchRows: readonly TimelineRow[];
+    matchCount: number;
+  }) => void;
+}) {
+  const search = useThreadSearch({
+    threadId: "thread-iso-1",
+    rows,
+    anchorNonce: 0,
+    hasPendingInteraction: false,
+    activeTurnInterruptible: false,
+    onInterrupt: async () => {},
+  });
+  onCapture({
+    searchRows: search.searchRows,
+    matchCount: search.matches.length,
+  });
+  return null;
+}
+
+describe("in-thread search live-tail gating", () => {
+  afterEach(() => {
+    useNavigationStore.setState({ searchOpen: false, primedSearch: null });
+    threadProjectionStore.getState().reset();
+  });
+
+  test("activates live search tracking only when search is open with a non-empty query", () => {
+    expect(isLiveSearchQueryActive(false, "")).toBe(false);
+    expect(isLiveSearchQueryActive(false, "needle")).toBe(false);
+    expect(isLiveSearchQueryActive(true, "")).toBe(false);
+    expect(isLiveSearchQueryActive(true, "   \t\n")).toBe(false);
+    expect(isLiveSearchQueryActive(true, "needle")).toBe(true);
+    expect(isLiveSearchQueryActive(true, " needle ")).toBe(true);
+  });
+
+  test("keeps searchRows bound to structural rows when search is open with an empty query", () => {
+    const baseSnapshot = makeStreamingSnapshot();
+    const baseRows = buildTimelineRows(baseSnapshot.turns);
+    const liveSnapshot: ThreadSnapshot = {
+      ...baseSnapshot,
+      seq: 2,
+      turns: baseSnapshot.turns.map((turn) =>
+        turn.id === "t-active"
+          ? {
+              ...turn,
+              response: "streaming live delta",
+              items: turn.items.map((item) =>
+                item.kind === "assistant_text"
+                  ? { ...item, text: "streaming live delta" }
+                  : item,
+              ),
+            }
+          : turn,
       ),
-    ).toBe(false);
-    expect(
-      reconcileFrozenRowElementHeight(rowElement, 0, virtualizer, heightCache),
-    ).toBe(false);
-    expect(resizedCalls).toHaveLength(2);
+    };
+    threadProjectionStore.setState({
+      projections: { "thread-iso-1": makeProjection(liveSnapshot) },
+      projectionOrder: ["thread-iso-1"],
+    });
+    useNavigationStore.setState({ searchOpen: true, primedSearch: null });
+
+    const captured: {
+      searchRows: readonly TimelineRow[] | null;
+      matchCount: number;
+    } = { searchRows: null, matchCount: -1 };
+    renderToStaticMarkup(
+      createElement(SearchHarness, {
+        rows: baseRows,
+        onCapture: ({ searchRows, matchCount }) => {
+          captured.searchRows = searchRows;
+          captured.matchCount = matchCount;
+        },
+      }),
+    );
+    expect(captured.searchRows).toBe(baseRows);
+    expect(captured.matchCount).toBe(0);
   });
 });
 

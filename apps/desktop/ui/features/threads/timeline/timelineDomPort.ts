@@ -48,29 +48,39 @@ export function measureMountedFrozenRows(
   return measurements;
 }
 
-// Updates cached and virtualized size for one mounted frozen row element when its height diverges beyond 0.5px.
-export function reconcileFrozenRowElementHeight(
+// Reads a timeline row element's border-box height from ResizeObserverEntry without forcing layout reflow.
+export function readTimelineElementHeight(
   element: Element,
-  height: number,
+  entry?: ResizeObserverEntry,
+): number {
+  const borderBox = Array.isArray(entry?.borderBoxSize)
+    ? entry.borderBoxSize[0]
+    : entry?.borderBoxSize;
+  if (borderBox && borderBox.blockSize > 0) {
+    return borderBox.blockSize;
+  }
+  if (entry && entry.contentRect.height > 0) {
+    return entry.contentRect.height;
+  }
+  return element.getBoundingClientRect().height;
+}
+
+// Updates cached and virtualized sizes for any mounted frozen row whose committed DOM height diverged.
+export function reconcileMountedFrozenRows(
+  container: HTMLElement,
   virtualizer: Pick<
     Virtualizer<HTMLDivElement, Element>,
     "measurementsCache" | "resizeItem"
   >,
   heightCache: TimelineHeightCachePort,
-): boolean {
-  const rawIndex = element.getAttribute("data-index");
-  const key = element.getAttribute(TIMELINE_ROW_KEY_ATTR);
-  const index = rawIndex !== null ? Number(rawIndex) : Number.NaN;
-  if (!Number.isInteger(index) || index < 0 || !key || !(height > 0)) {
-    return false;
+): void {
+  for (const entry of measureMountedFrozenRows(container)) {
+    const cached = virtualizer.measurementsCache[entry.index]?.size;
+    if (cached === undefined || Math.abs(entry.height - cached) > 0.5) {
+      heightCache.set(entry.key, entry.height);
+      virtualizer.resizeItem(entry.index, entry.height);
+    }
   }
-  const cached = virtualizer.measurementsCache[index]?.size;
-  if (cached === undefined || Math.abs(height - cached) > 0.5) {
-    heightCache.set(key, height);
-    virtualizer.resizeItem(index, height);
-    return true;
-  }
-  return false;
 }
 
 // Creates a DOM-backed TimelineViewportPort bound to live container, frozen-history, virtualizer, and height cache.

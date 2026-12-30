@@ -15,6 +15,7 @@ import { ComposerTray } from "@/features/threads/composer";
 import { InteractionDock } from "@/features/threads/interactions/InteractionDock";
 import { SelectionQuotesStrip } from "@/features/threads/selection-quotes";
 import { ConversationTimeline } from "@/features/threads/timeline/ConversationTimeline";
+import { EMPTY_TIMELINE_MATCHES } from "@/features/threads/timeline/TimelineTurnRow";
 import type { SideChatSidePaneTab } from "@/state";
 import { useSideChatSession } from "./useSideChatSession";
 
@@ -143,7 +144,7 @@ export function SideChatPane({
             retryDisabled={isRunning || session.submitting}
             onRetryTurn={session.handleRetryTurn}
             searchQuery=""
-            matches={[]}
+            matches={EMPTY_TIMELINE_MATCHES}
             activeMatchIndex={-1}
             jumpNonce={0}
             executionPath={parentThread.worktreePath ?? parentThread.workspace}

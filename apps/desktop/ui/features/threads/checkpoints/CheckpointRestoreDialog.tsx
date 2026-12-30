@@ -16,7 +16,7 @@ import type {
 import { AlertCircle, AlertTriangle, RefreshCw, Undo2 } from "lucide-react";
 import { useEffect, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useThreadProjection } from "@/agent/projection";
+import { useThreadStructuralProjection } from "@/agent/projection";
 import { Button } from "@/components/Button";
 import { AppCheckbox } from "@/components/FormField";
 import {
@@ -585,7 +585,7 @@ export function CheckpointRestoreDialog() {
   const threadId = state.request?.threadId ?? null;
   const turnId = state.request?.turnId ?? null;
   const executionRoot = state.request?.executionRoot ?? "";
-  const projection = useThreadProjection(threadId);
+  const projection = useThreadStructuralProjection(threadId);
   const cumulativeAvailable = useMemo(() => {
     if (!turnId || !executionRoot) return false;
     return hasLaterRestorableCheckpoint(
