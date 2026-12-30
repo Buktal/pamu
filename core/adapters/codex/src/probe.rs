@@ -14,9 +14,25 @@ use crate::{
     rpc_client::{CodexRpcClient, locate},
 };
 
-const APP_SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(6);
-const LOGIN_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const LOGIN_STATUS_MAX_BYTES: u64 = 64 * 1024;
+
+/// Returns the bounded Codex `app-server` auth probe timeout (default 20 s).
+fn app_server_probe_timeout() -> Duration {
+    process::bounded_timeout_from_env(
+        "PAMU_CODEX_APP_SERVER_PROBE_TIMEOUT_SECS",
+        Duration::from_secs(20),
+        Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
+
+/// Returns the bounded Codex `login status` probe timeout (default 15 s).
+fn login_status_timeout() -> Duration {
+    process::bounded_timeout_from_env(
+        "PAMU_CODEX_LOGIN_STATUS_TIMEOUT_SECS",
+        Duration::from_secs(15),
+        Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+    )
+}
 
 /// Probes Codex CLI launchability, version, and account authentication state separately
 /// under the instance's resolved `CODEX_HOME` (including optional `shadowHomePath`) and custom env.
@@ -28,7 +44,7 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
             .unwrap_or_else(|_| home::prepare_codex_home(&launch.spec));
     let cli = async {
         let path = locate(&launch.spec)?;
-        let mut command = process::cli_command(&path)?;
+        let mut command = process::cli_probe_command(&path)?;
         home::apply_codex_env(&mut command, &launch, &resolved_home);
         let version = process::read_version(command, "Codex").await?;
         Ok::<_, CliProbeError>((path, version))
@@ -57,16 +73,35 @@ pub(crate) async fn run_probe(launch: ResolvedProviderLaunch) -> ProviderStatus 
     }
 }
 
-/// Probes Codex authentication state using `app-server` first, then `codex login status`.
+/// Probes Codex authentication state using `app-server` first, then `codex login status`,
+/// falling back to configured `OPENAI_API_KEY` ONLY when both probes return `Unknown`.
 async fn probe_auth(
     executable_path: &Path,
     launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> ProviderAuthStatus {
-    if let Some(status) = probe_auth_via_app_server(executable_path, launch, resolved_home).await {
+    let app_status = probe_auth_via_app_server(executable_path, launch, resolved_home).await;
+    if let Some(status) = app_status
+        && !matches!(status, ProviderAuthStatus::Unknown { .. })
+    {
         return status;
     }
-    probe_auth_via_login_status(executable_path, launch, resolved_home).await
+    let cli_status = probe_auth_via_login_status(executable_path, launch, resolved_home).await;
+    if !matches!(cli_status, ProviderAuthStatus::Unknown { .. }) {
+        return cli_status;
+    }
+    if pamu_adapter_support::auth::detect_named_env_var(
+        &launch.runtime.environment,
+        &["OPENAI_API_KEY"],
+    )
+    .is_some()
+    {
+        return ProviderAuthStatus::Authenticated {
+            label: Some("OpenAI API Key".into()),
+            account: None,
+        };
+    }
+    cli_status
 }
 
 /// Queries `account/read` over a short-lived `codex app-server` stdio connection.
@@ -75,16 +110,14 @@ async fn probe_auth_via_app_server(
     launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> Option<ProviderAuthStatus> {
+    let budget = app_server_probe_timeout();
     let payload = CodexRpcClient::run(
         launch,
         Some(executable_path),
         Some(resolved_home),
         None,
-        APP_SERVER_PROBE_TIMEOUT,
-        async |peer| {
-            peer.call_within("account/read", json!({}), APP_SERVER_PROBE_TIMEOUT)
-                .await
-        },
+        budget,
+        async |peer| peer.call_within("account/read", json!({}), budget).await,
     )
     .await
     .ok()?;
@@ -97,7 +130,7 @@ async fn probe_auth_via_login_status(
     launch: &ResolvedProviderLaunch,
     resolved_home: &ResolvedCodexHome,
 ) -> ProviderAuthStatus {
-    let Ok(mut command) = process::cli_command(executable_path) else {
+    let Ok(mut command) = process::cli_probe_command(executable_path) else {
         return ProviderAuthStatus::Unknown { detail: None };
     };
     command.args(["login", "status"]);
@@ -105,7 +138,7 @@ async fn probe_auth_via_login_status(
     let Ok((stdout_bytes, stderr_bytes, status)) = process::read_bounded_output_within(
         command,
         "Codex CLI",
-        LOGIN_STATUS_TIMEOUT,
+        login_status_timeout(),
         LOGIN_STATUS_MAX_BYTES,
         true,
     )
@@ -148,7 +181,10 @@ pub(crate) fn parse_account_read_response(result: &Value) -> ProviderAuthStatus 
 
     match result.get("requiresOpenaiAuth").and_then(Value::as_bool) {
         Some(true) => ProviderAuthStatus::Unauthenticated { detail: None },
-        Some(false) | None => ProviderAuthStatus::Unknown { detail: None },
+        Some(false) => ProviderAuthStatus::NotRequired {
+            label: Some("Custom Provider".into()),
+        },
+        None => ProviderAuthStatus::Unknown { detail: None },
     }
 }
 

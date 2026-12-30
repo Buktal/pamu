@@ -465,8 +465,11 @@ impl Session {
             return self.peer.reject(id).await;
         }
         let Some(turn_id) = self.turn.as_ref().and_then(|turn| {
-            let turn_matches =
-                child_thread.is_some() || params["turnId"].as_str() == turn.native.as_deref();
+            let is_thread_scoped_elicitation =
+                method == "mcpServer/elicitation/request" && params["turnId"].is_null();
+            let turn_matches = child_thread.is_some()
+                || is_thread_scoped_elicitation
+                || params["turnId"].as_str() == turn.native.as_deref();
             (turn_matches && !turn.driver.is_stopping()).then(|| turn.driver.id())
         }) else {
             return self.peer.reject(id).await;

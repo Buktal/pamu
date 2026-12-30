@@ -10,7 +10,7 @@ use std::{
 
 use pamu_platform::{paths::user_home_dir, process};
 use pamu_provider_api::{
-    HydratedExternalMcpTransport, ProviderConfig, ProviderDiagnosticItem,
+    HydratedExternalMcpTransport, ProviderConfig, ProviderDiagnosticCode, ProviderDiagnosticItem,
     ProviderDiagnosticSeverity, ProviderLaunchSpec, ProviderNotice, ResolvedExternalMcpServer,
     ResolvedProviderLaunch, SessionMcpPolicy,
 };
@@ -73,26 +73,57 @@ pub fn fingerprint_auth_file(auth_path: &Path) -> AuthFileFingerprint {
     }
 }
 
-/// Shared Codex state subdirectories linked from the base home into an auth-isolated shadow home.
-/// Auth files (`auth.json`, `auth.lock`, `models_cache.json`) are intentionally excluded so accounts stay isolated.
-pub(crate) const CODEX_SHADOW_SHARED_DIRS: &[&str] = &[
-    "sessions",
-    "archived_sessions",
-    "sqlite",
-    "shell_snapshots",
-    "worktrees",
-    "skills",
-    "plugins",
-    "cache",
-    "logs",
-    "mcp-oauth-locks",
-    "thread-writer-locks",
-];
+/// Private or isolated Codex home entries excluded when mirroring a base home into a shadow home.
+/// Auth files stay isolated per account, and SQLite databases use `CODEX_SQLITE_HOME` instead.
+const CODEX_SHADOW_DENYLIST: &[&str] = &["auth.json", "auth.lock", "sqlite", "tmp", ".tmp"];
+
+/// Returns whether a base Codex home entry name must stay isolated per shadow account.
+fn is_shadow_excluded_entry(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    CODEX_SHADOW_DENYLIST.iter().any(|denied| lower == *denied)
+        || lower.starts_with("models_cache")
+        || lower.ends_with(".sqlite")
+        || lower.ends_with(".sqlite-wal")
+        || lower.ends_with(".sqlite-shm")
+        || lower.ends_with(".sqlite3")
+        || lower.ends_with(".sqlite3-wal")
+        || lower.ends_with(".sqlite3-shm")
+}
+
+/// Removes stale `sqlite` link or `*.sqlite*` files left in a shadow home so `CODEX_SQLITE_HOME`
+/// owns database state without dual WAL corruption.
+fn cleanup_stale_shadow_sqlite(shadow: &Path) {
+    let Ok(entries) = fs::read_dir(shadow) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        let is_sqlite_artifact = lower == "sqlite"
+            || lower.ends_with(".sqlite")
+            || lower.ends_with(".sqlite-wal")
+            || lower.ends_with(".sqlite-shm")
+            || lower.ends_with(".sqlite3")
+            || lower.ends_with(".sqlite3-wal")
+            || lower.ends_with(".sqlite3-shm");
+        if !is_sqlite_artifact {
+            continue;
+        }
+        let path = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if meta.is_dir() && fs::read_link(&path).is_err() {
+                continue;
+            }
+            let _ = fs::remove_file(&path).or_else(|_| fs::remove_dir(&path));
+        }
+    }
+}
 
 /// Resolved Codex home directory, optional CLI override arguments, and non-fatal layout warnings.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ResolvedCodexHome {
     pub(crate) codex_home: Option<PathBuf>,
+    pub(crate) sqlite_home: Option<PathBuf>,
     pub(crate) extra_args: Vec<String>,
     pub(crate) warnings: Vec<ProviderDiagnosticItem>,
 }
@@ -170,12 +201,13 @@ pub(crate) fn prepare_codex_home(spec: &ProviderLaunchSpec) -> ResolvedCodexHome
     if let Some(shadow) = shadow_home {
         let mut resolved = ResolvedCodexHome {
             codex_home: Some(shadow.clone()),
+            sqlite_home: None,
             extra_args: Vec::new(),
             warnings: Vec::new(),
         };
         if let Err(err) = fs::create_dir_all(&shadow) {
             resolved.warnings.push(ProviderDiagnosticItem {
-                code: "codex_shadow_home".into(),
+                code: ProviderDiagnosticCode::CodexShadowHome,
                 severity: ProviderDiagnosticSeverity::Warning,
                 summary: "Could not create Codex shadow home directory".into(),
                 detail: Some(format!("{} ({err})", shadow.display())),
@@ -190,24 +222,9 @@ pub(crate) fn prepare_codex_home(spec: &ProviderLaunchSpec) -> ResolvedCodexHome
                 let _ = fs::create_dir_all(&base);
             }
             if base.is_dir() && !same_path(&base, &shadow) {
-                for subdir in CODEX_SHADOW_SHARED_DIRS {
-                    let target = base.join(subdir);
-                    if explicit_base && !target.exists() {
-                        let _ = fs::create_dir_all(&target);
-                    }
-                    if !target.is_dir() {
-                        continue;
-                    }
-                    let link = shadow.join(subdir);
-                    if let Err(err) = ensure_dir_link(&link, &target) {
-                        resolved.warnings.push(ProviderDiagnosticItem {
-                            code: "codex_shadow_link".into(),
-                            severity: ProviderDiagnosticSeverity::Warning,
-                            summary: format!("Could not link Codex shared directory: {subdir}"),
-                            detail: Some(err),
-                        });
-                    }
-                }
+                cleanup_stale_shadow_sqlite(&shadow);
+                resolved.sqlite_home = Some(base.clone());
+                link_codex_shadow_entries(&base, &shadow, &mut resolved.warnings);
                 let bundled_marketplace = base.join("marketplaces").join("openai-bundled");
                 if bundled_marketplace.is_dir()
                     && let Some(arg) = format_bundled_marketplace_override(&bundled_marketplace)
@@ -224,12 +241,49 @@ pub(crate) fn prepare_codex_home(spec: &ProviderLaunchSpec) -> ResolvedCodexHome
         let _ = fs::create_dir_all(&home);
         return ResolvedCodexHome {
             codex_home: Some(home),
+            sqlite_home: None,
             extra_args: Vec::new(),
             warnings: Vec::new(),
         };
     }
 
     ResolvedCodexHome::default()
+}
+
+/// Links non-isolated directories and regular files from `base` into `shadow`, ensuring
+/// `config.toml`, `AGENTS.md`, `rules/`, and session history stay shared across accounts.
+fn link_codex_shadow_entries(
+    base: &Path,
+    shadow: &Path,
+    warnings: &mut Vec<ProviderDiagnosticItem>,
+) {
+    let Ok(entries) = fs::read_dir(base) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        if is_shadow_excluded_entry(&name) {
+            continue;
+        }
+        let target = entry.path();
+        let link = shadow.join(&file_name);
+        let result = if target.is_dir() {
+            ensure_dir_link(&link, &target)
+        } else if target.is_file() {
+            pamu_platform::paths::ensure_file_link(&link, &target)
+        } else {
+            continue;
+        };
+        if let Err(err) = result {
+            warnings.push(ProviderDiagnosticItem {
+                code: ProviderDiagnosticCode::CodexShadowLink,
+                severity: ProviderDiagnosticSeverity::Warning,
+                summary: format!("Could not link Codex shared entry: {name}"),
+                detail: Some(err),
+            });
+        }
+    }
 }
 
 /// Formats `marketplaces.openai-bundled.source` as a valid TOML-quoted `-c` key-value override.
@@ -337,17 +391,9 @@ fn append_codex_stdio_mcp_args(
     launch: &mut CodexMcpLaunch,
     forwarded_env_bindings: &mut std::collections::HashMap<String, String>,
 ) {
-    let HydratedExternalMcpTransport::Stdio {
-        command,
-        args,
-        cwd,
-        env,
-    } = &server.transport
-    else {
+    let HydratedExternalMcpTransport::Stdio { command, args, env } = &server.transport else {
         return;
     };
-    let cwd = cwd.as_deref();
-    let secret_values = &server.secret_values;
     let quoted_cmd = format_toml_string(command);
     launch.args.push("-c".into());
     launch
@@ -360,19 +406,11 @@ fn append_codex_stdio_mcp_args(
             .args
             .push(format!("mcp_servers.{key}.args={encoded}"));
     }
-    if let Some(dir) = cwd.filter(|s| !s.trim().is_empty()) {
-        let quoted_cwd = format_toml_string(dir);
-        launch.args.push("-c".into());
-        launch
-            .args
-            .push(format!("mcp_servers.{key}.cwd={quoted_cwd}"));
-    }
     let mut forwarded_env_vars = Vec::new();
-    for (env_name, env_val) in env {
-        let is_secret = secret_values
-            .iter()
-            .any(|s| !s.is_empty() && env_val.contains(s.as_str()));
-        if !is_secret {
+    for entry in env {
+        let env_name = &entry.name;
+        let env_val = &entry.value;
+        if !entry.sensitive {
             let ek = format_toml_key(env_name);
             let quoted_val = format_toml_string(env_val);
             launch.args.push("-c".into());
@@ -490,11 +528,18 @@ pub(crate) fn apply_codex_env(
     launch: &ResolvedProviderLaunch,
     home: &ResolvedCodexHome,
 ) {
+    let has_explicit_sqlite_home = launch
+        .runtime
+        .env_value_non_empty("CODEX_SQLITE_HOME")
+        .is_some();
     for (key, value) in &launch.runtime.environment {
         command.env(key, value);
     }
     if let Some(codex_home) = &home.codex_home {
         command.env("CODEX_HOME", codex_home);
+    }
+    if !has_explicit_sqlite_home && let Some(sqlite_home) = &home.sqlite_home {
+        command.env("CODEX_SQLITE_HOME", sqlite_home);
     }
 }
 

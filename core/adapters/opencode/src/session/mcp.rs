@@ -219,7 +219,12 @@ pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> 
             if !env.is_empty() {
                 let env_map: serde_json::Map<String, serde_json::Value> = env
                     .iter()
-                    .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                    .map(|entry| {
+                        (
+                            entry.name.clone(),
+                            serde_json::Value::String(entry.value.clone()),
+                        )
+                    })
                     .collect();
                 config.insert("environment".into(), serde_json::Value::Object(env_map));
             }
@@ -376,6 +381,15 @@ async fn sync_remote_mcp_state(
     }
     ctx.registry
         .record_disconnect_results(ctx.origin, &removed_names, &unsynced_servers);
+    for disabled_name in &ctx.context.workspace_trust.disabled_workspace_mcp_names {
+        if !registered_names.iter().any(|name| name == disabled_name)
+            && !unsynced_servers
+                .iter()
+                .any(|existing| existing == disabled_name)
+        {
+            unsynced_servers.push(disabled_name.clone());
+        }
+    }
 
     if !ctx.context.workspace_trust.external_mcp_servers.is_empty()
         || !ctx

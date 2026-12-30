@@ -87,6 +87,14 @@ impl ProviderAdapter for OpenCodeAdapter {
         true
     }
 
+    /// Immediately drains any idle retained local `opencode serve` processes on runtime shutdown.
+    fn shutdown(&self) -> ProviderFuture<()> {
+        let servers = Arc::clone(&self.local_servers);
+        Box::pin(async move {
+            servers.shutdown();
+        })
+    }
+
     /// Probes local CLI or remote server availability, auth readiness, and rejects OpenCode 1.x with upgrade diagnostics.
     fn probe(&self, launch: ResolvedProviderLaunch) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {

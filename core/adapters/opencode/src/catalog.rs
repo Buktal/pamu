@@ -19,6 +19,7 @@ use crate::{
     http::Endpoint,
     local_server::{self, LocalServers},
 };
+use std::sync::Arc;
 
 /// Bounded timeout for fetching the OpenCode 2.x model list.
 const MODEL_LIST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -28,7 +29,7 @@ const AUX_CATALOG_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Discovers OpenCode 2.x models and native slash commands against a remote or shared local server.
 pub(crate) async fn run_list_catalog(
-    servers: &LocalServers,
+    servers: &Arc<LocalServers>,
     workspace: PathBuf,
     launch: ResolvedProviderLaunch,
 ) -> Result<ProviderCatalog, ProviderError> {

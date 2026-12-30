@@ -251,7 +251,7 @@ async fn rejects_local_opencode_v1_cli_with_upgrade_diagnostic() {
             );
             let items = diagnostics.expect("expected structured diagnostic for 1.x CLI");
             assert!(items.iter().any(|item| {
-                item.code == "opencode_v1_unsupported"
+                item.code == pamu_provider_api::ProviderDiagnosticCode::OpenCodeV1Unsupported
                     && item.severity == ProviderDiagnosticSeverity::Error
             }));
         }
@@ -319,7 +319,7 @@ async fn rejects_remote_opencode_v1_server_with_upgrade_diagnostic() {
             );
             let items = diagnostics.expect("expected structured diagnostic for remote 1.x");
             assert!(items.iter().any(|item| {
-                item.code == "opencode_v1_unsupported"
+                item.code == pamu_provider_api::ProviderDiagnosticCode::OpenCodeV1Unsupported
                     && item.severity == ProviderDiagnosticSeverity::Error
             }));
         }
@@ -1551,7 +1551,6 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
         transport: HydratedExternalMcpTransport::Stdio {
             command: "node".into(),
             args: vec!["-v".into()],
-            cwd: None,
             env: Vec::new(),
         },
         secret_values: Vec::new(),
@@ -1806,7 +1805,8 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
             .any(|p| p == "POST /api/mcp/github/disconnect")
     );
 
-    // Session C retries with remote disconnect now succeeding (200) -> unsyncedServers cleared.
+    // Session C retries with remote disconnect now succeeding (200); `github` stays reported
+    // because remote servers still cannot honor per-session `disabled_workspace_mcp_names`.
     fail_disconnect.store(false, std::sync::atomic::Ordering::SeqCst);
     let mut sc = adapter
         .connect(SessionContext {
@@ -1837,7 +1837,7 @@ async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
                 ref unsynced_servers,
             },
             ..
-        } if server_url == &dyn_url && unsynced_servers.is_empty()
+        } if server_url == &dyn_url && unsynced_servers == &vec!["github".to_string()]
     ));
     dyn_task.abort();
 }

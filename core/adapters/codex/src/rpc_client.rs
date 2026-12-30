@@ -16,7 +16,7 @@ use pamu_adapter_support::{
     stdio::JsonProcess,
 };
 use pamu_platform::{paths as platform_paths, process};
-use pamu_provider_api::{ProviderLaunchSpec, ResolvedProviderLaunch, SessionMcpPolicy};
+use pamu_provider_api::{ProviderLaunchSpec, ResolvedProviderLaunch};
 
 use crate::home;
 
@@ -221,13 +221,9 @@ impl CodexRpcClient {
 
         let mut command = process::cli_command(executable).map_err(CodexRpcError::Spawn)?;
         command.args(&resolved_home.extra_args);
+        command.arg("app-server");
         if let Some(dir) = workspace.filter(|p| p.is_dir()) {
-            let trust_launch = home::build_codex_mcp_launch(&SessionMcpPolicy::default());
-            command.args(&trust_launch.args);
-            command.arg("app-server");
             command.current_dir(dir);
-        } else {
-            command.arg("app-server");
         }
         home::apply_codex_env(&mut command, launch, resolved_home);
 

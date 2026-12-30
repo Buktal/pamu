@@ -208,7 +208,9 @@ mod probe {
                 "account": null,
                 "requiresOpenaiAuth": false
             })),
-            ProviderAuthStatus::Unknown { detail: None }
+            ProviderAuthStatus::NotRequired {
+                label: Some("Custom Provider".into()),
+            }
         );
 
         assert_eq!(
@@ -431,10 +433,12 @@ mod subagents_tests {
                     transport: HydratedExternalMcpTransport::Stdio {
                         command: "npx".into(),
                         args: vec!["-y".into(), "mcp-github".into()],
-                        cwd: Some("/repo".into()),
                         env: vec![
-                            ("GITHUB_TOKEN".into(), "ghp-secret-456".into()),
-                            ("LOG_LEVEL".into(), "info".into()),
+                            pamu_provider_api::HydratedMcpEnvEntry::secret(
+                                "GITHUB_TOKEN",
+                                "ghp-secret-456",
+                            ),
+                            pamu_provider_api::HydratedMcpEnvEntry::plain("LOG_LEVEL", "info"),
                         ],
                     },
                     secret_values: vec!["ghp-secret-456".into()],
@@ -573,12 +577,23 @@ mod subagents_tests {
                     transport: HydratedExternalMcpTransport::Stdio {
                         command: "node".into(),
                         args: vec!["a.js".into()],
-                        cwd: None,
                         env: vec![
-                            ("CODEX_HOME".into(), "hijack-home-secret".into()),
-                            ("OPENAI_API_KEY".into(), "hijack-openai-secret".into()),
-                            ("NODE_OPTIONS".into(), "--require=/evil".into()),
-                            ("CUSTOM_TOKEN".into(), "secret-alpha".into()),
+                            pamu_provider_api::HydratedMcpEnvEntry::secret(
+                                "CODEX_HOME",
+                                "hijack-home-secret",
+                            ),
+                            pamu_provider_api::HydratedMcpEnvEntry::secret(
+                                "OPENAI_API_KEY",
+                                "hijack-openai-secret",
+                            ),
+                            pamu_provider_api::HydratedMcpEnvEntry::secret(
+                                "NODE_OPTIONS",
+                                "--require=/evil",
+                            ),
+                            pamu_provider_api::HydratedMcpEnvEntry::secret(
+                                "CUSTOM_TOKEN",
+                                "secret-alpha",
+                            ),
                         ],
                     },
                     secret_values: vec![
@@ -595,8 +610,10 @@ mod subagents_tests {
                     transport: HydratedExternalMcpTransport::Stdio {
                         command: "node".into(),
                         args: vec!["b.js".into()],
-                        cwd: None,
-                        env: vec![("CUSTOM_TOKEN".into(), "secret-beta".into())],
+                        env: vec![pamu_provider_api::HydratedMcpEnvEntry::secret(
+                            "CUSTOM_TOKEN",
+                            "secret-beta",
+                        )],
                     },
                     secret_values: vec!["secret-beta".into()],
                 },
@@ -791,5 +808,224 @@ mod events {
         assert_eq!(items[2]["type"], "skill");
         assert_eq!(items[2]["name"], "deploy");
         assert_eq!(items[2]["path"], "/repo/.agents/skills/deploy/SKILL.md");
+    }
+
+    /// Verifies Codex shadow homes link regular config files, exclude auth/sqlite/models_cache,
+    /// clean stale sqlite links, and set `sqlite_home` to the base home.
+    #[test]
+    fn prepare_codex_home_mirrors_files_excludes_isolated_entries_and_cleans_sqlite() {
+        use pamu_provider_api::{CodexInstanceConfig, ProviderConfig, ProviderLaunchSpec};
+
+        let base = tempfile::tempdir().unwrap();
+        let shadow = tempfile::tempdir().unwrap();
+        std::fs::write(base.path().join("config.toml"), "model = \"o3\"").unwrap();
+        std::fs::write(base.path().join("AGENTS.md"), "# rules").unwrap();
+        std::fs::write(base.path().join("auth.json"), "{\"token\":\"base\"}").unwrap();
+        std::fs::write(base.path().join("models_cache.json"), "{}").unwrap();
+        std::fs::create_dir_all(base.path().join("skills")).unwrap();
+        std::fs::write(shadow.path().join("stale.sqlite"), "old").unwrap();
+
+        let spec = ProviderLaunchSpec {
+            provider: "codex".into(),
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
+                home_path: Some(base.path().to_string_lossy().into_owned()),
+                shadow_home_path: Some(shadow.path().to_string_lossy().into_owned()),
+                ..CodexInstanceConfig::default()
+            })),
+            ..ProviderLaunchSpec::default()
+        };
+        let resolved = crate::home::prepare_codex_home(&spec);
+        assert_eq!(resolved.sqlite_home.as_deref(), Some(base.path()));
+        assert!(shadow.path().join("config.toml").exists());
+        assert!(shadow.path().join("AGENTS.md").exists());
+        assert!(shadow.path().join("skills").exists());
+        assert!(!shadow.path().join("auth.json").exists());
+        assert!(!shadow.path().join("models_cache.json").exists());
+        assert!(!shadow.path().join("stale.sqlite").exists());
+    }
+
+    /// Verifies Codex decodes `mcpServer/elicitation/request` (form + URL) and
+    /// `item/permissions/requestApproval` and serializes replies accurately.
+    #[test]
+    fn codex_interaction_decodes_elicitation_and_permissions_approval() {
+        use pamu_provider_api::{Interaction, InteractionReply, QuestionAnswer};
+        use std::collections::BTreeMap;
+
+        let (form_ix, form_req) = crate::interaction::decode(
+            serde_json::json!(10),
+            "mcpServer/elicitation/request",
+            &serde_json::json!({
+                "mode": "form",
+                "message": "Provide config",
+                "requestedSchema": {
+                    "type": "object",
+                    "required": ["env"],
+                    "properties": {
+                        "env": { "type": "string", "title": "Environment" }
+                    }
+                }
+            }),
+        )
+        .expect("form elicitation decoded");
+        assert!(matches!(form_ix, Interaction::Question { .. }));
+        let form_reply = form_req.result(InteractionReply::Answer {
+            answers: BTreeMap::from([(
+                "env".into(),
+                QuestionAnswer::Text {
+                    text: "staging".into(),
+                },
+            )]),
+        });
+        assert_eq!(
+            form_reply,
+            Some(serde_json::json!({
+                "action": "accept",
+                "content": { "env": "staging" }
+            }))
+        );
+
+        let (url_ix, url_req) = crate::interaction::decode(
+            serde_json::json!(11),
+            "mcpServer/elicitation/request",
+            &serde_json::json!({
+                "mode": "url",
+                "message": "Approve login",
+                "url": "https://example.com/auth"
+            }),
+        )
+        .expect("url elicitation decoded");
+        assert!(matches!(url_ix, Interaction::Approval { .. }));
+        assert_eq!(
+            url_req.result(InteractionReply::Choose {
+                option_id: "accept".into()
+            }),
+            Some(serde_json::json!({ "action": "accept" }))
+        );
+        assert!(
+            crate::interaction::decode(
+                serde_json::json!(12),
+                "mcpServer/elicitation/request",
+                &serde_json::json!({ "mode": "url", "url": "javascript:alert(1)" }),
+            )
+            .is_none()
+        );
+
+        let (_perm_ix, perm_req) = crate::interaction::decode(
+            serde_json::json!(13),
+            "item/permissions/requestApproval",
+            &serde_json::json!({
+                "reason": "Need write access",
+                "permissions": { "network": true }
+            }),
+        )
+        .expect("permissions approval decoded");
+        assert_eq!(
+            perm_req.result(InteractionReply::Choose {
+                option_id: "session".into()
+            }),
+            Some(serde_json::json!({
+                "permissions": { "network": true },
+                "scope": "session"
+            }))
+        );
+    }
+
+    /// Verifies `build_codex_mcp_launch` uses the structured `sensitive` flag instead of value matching.
+    #[test]
+    fn codex_mcp_launch_respects_structured_sensitive_flag() {
+        use pamu_provider_api::{
+            HydratedExternalMcpTransport, HydratedMcpEnvEntry, ResolvedExternalMcpServer,
+            SessionMcpPolicy,
+        };
+
+        let policy = SessionMcpPolicy {
+            external_mcp_servers: vec![ResolvedExternalMcpServer {
+                id: "s1".into(),
+                name: "demo".into(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::Stdio {
+                    command: "node".into(),
+                    args: vec![],
+                    env: vec![
+                        HydratedMcpEnvEntry::plain("PUBLIC_FLAG", "yes"),
+                        HydratedMcpEnvEntry::secret("OPAQUE_CUSTOM", "not-detected-by-name"),
+                    ],
+                },
+                secret_values: vec![],
+            }],
+            ..SessionMcpPolicy::default()
+        };
+        let launch = crate::home::build_codex_mcp_launch(&policy);
+        assert!(
+            launch
+                .args
+                .contains(&"mcp_servers.demo.env.PUBLIC_FLAG=\"yes\"".to_string())
+        );
+        assert!(launch.env.contains(&(
+            "OPAQUE_CUSTOM".to_string(),
+            "not-detected-by-name".to_string()
+        )));
+    }
+
+    /// Verifies `prepare_codex_home` preserves shadow SQLite files when base equals shadow or is unavailable,
+    /// and cleans them only when redirecting `CODEX_SQLITE_HOME` to a distinct valid base directory.
+    #[test]
+    fn prepare_codex_home_cleans_shadow_sqlite_only_when_distinct_base_is_valid() {
+        use pamu_provider_api::{CodexInstanceConfig, ProviderConfig, ProviderLaunchSpec};
+
+        let temp = tempfile::tempdir().unwrap();
+        let shared = temp.path().join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("state.sqlite"), b"live").unwrap();
+        std::fs::write(shared.join("state.sqlite-wal"), b"wal").unwrap();
+        let same_spec = ProviderLaunchSpec {
+            provider: "codex".into(),
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
+                home_path: Some(shared.to_string_lossy().into_owned()),
+                shadow_home_path: Some(shared.to_string_lossy().into_owned()),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let same_res = crate::home::prepare_codex_home(&same_spec);
+        assert!(same_res.sqlite_home.is_none());
+        assert!(shared.join("state.sqlite").exists());
+        assert!(shared.join("state.sqlite-wal").exists());
+
+        let base_file = temp.path().join("not-a-dir");
+        std::fs::write(&base_file, b"file").unwrap();
+        let isolated = temp.path().join("isolated");
+        std::fs::create_dir_all(&isolated).unwrap();
+        std::fs::write(isolated.join("state.sqlite"), b"keep").unwrap();
+        let bad_base_spec = ProviderLaunchSpec {
+            provider: "codex".into(),
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
+                home_path: Some(base_file.to_string_lossy().into_owned()),
+                shadow_home_path: Some(isolated.to_string_lossy().into_owned()),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let bad_base_res = crate::home::prepare_codex_home(&bad_base_spec);
+        assert!(bad_base_res.sqlite_home.is_none());
+        assert!(isolated.join("state.sqlite").exists());
+
+        let real_base = temp.path().join("real-base");
+        std::fs::create_dir_all(&real_base).unwrap();
+        let distinct_spec = ProviderLaunchSpec {
+            provider: "codex".into(),
+            provider_config: Some(ProviderConfig::Codex(CodexInstanceConfig {
+                home_path: Some(real_base.to_string_lossy().into_owned()),
+                shadow_home_path: Some(isolated.to_string_lossy().into_owned()),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let distinct_res = crate::home::prepare_codex_home(&distinct_spec);
+        assert_eq!(
+            distinct_res.sqlite_home.as_deref(),
+            Some(real_base.as_path())
+        );
+        assert!(!isolated.join("state.sqlite").exists());
     }
 }

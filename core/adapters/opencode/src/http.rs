@@ -10,15 +10,15 @@ use serde_json::Value;
 use pamu_adapter_support::{auth::format_provider_list, failure::CliProbeError};
 use pamu_platform::{
     http::{
-        BoundedHttpError, read_bounded_response, shared_loopback_http_client,
+        BoundedHttpError, is_loopback_url, read_bounded_response, shared_loopback_http_client,
         shared_no_redirect_http_client,
     },
     process,
 };
 use pamu_provider_api::{
-    ProviderAuthStatus, ProviderConfig, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
-    ProviderLaunchSpec, ProviderUnavailableKind, redaction::redact_secrets_with_values,
-    util::encode_base64,
+    ProviderAuthStatus, ProviderConfig, ProviderDiagnosticCode, ProviderDiagnosticItem,
+    ProviderDiagnosticSeverity, ProviderLaunchSpec, ProviderUnavailableKind,
+    redaction::redact_secrets_with_values, util::encode_base64,
 };
 
 use crate::sse::Sse;
@@ -52,7 +52,8 @@ async fn read_bounded_body(
 }
 
 /// Diagnostic code emitted whenever a local CLI or remote server reports OpenCode 1.x.
-pub(crate) const LEGACY_V1_DIAGNOSTIC_CODE: &str = "opencode_v1_unsupported";
+pub(crate) const LEGACY_V1_DIAGNOSTIC_CODE: ProviderDiagnosticCode =
+    ProviderDiagnosticCode::OpenCodeV1Unsupported;
 
 /// Structured probe failure distinguishing OpenCode 1.x rejection from generic transport or auth errors.
 #[derive(Clone, Debug)]
@@ -105,7 +106,7 @@ impl ProbeError {
             kind: ProviderUnavailableKind::Other,
             message: message.clone(),
             diagnostics: Some(vec![ProviderDiagnosticItem {
-                code: LEGACY_V1_DIAGNOSTIC_CODE.into(),
+                code: LEGACY_V1_DIAGNOSTIC_CODE,
                 severity: ProviderDiagnosticSeverity::Error,
                 summary: message,
                 detail: Some(detail),
@@ -290,9 +291,14 @@ impl Endpoint {
     /// Verifies that the target server is OpenCode 2.x via `GET /api/info`, and checks `/global/health`
     /// solely to produce a clear upgrade-to-2.x diagnostic when a legacy 1.x server answers.
     pub(crate) async fn probe_v2_version(&self) -> Result<String, ProbeError> {
+        let budget = process::bounded_timeout_from_env(
+            "PAMU_OPENCODE_REMOTE_PROBE_TIMEOUT_SECS",
+            Duration::from_secs(8),
+            Duration::from_secs(process::MAX_PROBE_TIMEOUT_SECS),
+        );
         let response = self
             .request(Method::GET, &["api", "info"], &[])
-            .timeout(Duration::from_secs(5))
+            .timeout(budget)
             .send()
             .await
             .map_err(|error| ProbeError::message(describe_transport_error(&error)))?;
@@ -539,17 +545,6 @@ fn utf8_basic_auth(password: &str) -> String {
         "Basic {}",
         encode_base64(format!("opencode:{password}").as_bytes())
     )
-}
-
-/// Checks whether a `Url` targets a true loopback host (`localhost`, `127.0.0.0/8`, or `::1`)
-/// so local requests bypass external proxies without misclassifying domains like `127.example.com`.
-pub(crate) fn is_loopback_url(url: &Url) -> bool {
-    match url.host() {
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
-        None => false,
-    }
 }
 
 /// Checks whether an HTTP response declares a JSON `Content-Type` header.
